@@ -830,6 +830,205 @@ MARKET DATA CONTEXT:
         assert item1.impact == "HIGH"
         assert item2.impact == "LOW"
 
+    @pytest.mark.asyncio
+    async def test_classify_unscored_news_micro_retry_missing_impact_escalation_safe(self):
+        """Verify that micro-retried item lacking 'impact' key does not trigger KeyError upon escalation."""
+        processor = NewsDigestProcessor({})
+        item1 = NewsItem(id=101, title="Routine Treasury Auction", summary="Auction results as expected")
+        item2 = NewsItem(id=102, title="Breaking Central Bank Policy Shock", summary="Central bank unexpected move")
+        mock_session = create_mock_async_session()
+        mock_session.add = MagicMock()
+        mock_session.commit = AsyncMock()
+
+        called = False
+
+        def mock_execute_side_effect(*args, **kwargs):
+            nonlocal called
+            query_str = str(args[0])
+            m_res = MagicMock()
+            if "news_item" in query_str.lower() and not called:
+                called = True
+                m_res.scalars().all.return_value = [item1, item2]
+            else:
+                m_res.scalars().all.return_value = []
+            return m_res
+
+        mock_session.execute = AsyncMock(side_effect=mock_execute_side_effect)
+
+        # Primary pass returns item1 only; micro-retry pass returns item2 lacking 'impact' key
+        primary_res = [
+            {
+                "index": 1,
+                "news_id": 101,
+                "impact": "LOW",
+                "confidence": 0.9,
+                "surprise_magnitude": "none",
+                "currencies": ["USD"],
+                "sentiments": ["NEUTRAL"],
+                "key_data_point": "",
+            }
+        ]
+        micro_res = [
+            {
+                "index": 1,
+                "news_id": 102,
+                "reasoning": "Uncertain statement",
+                "confidence": 0.52,
+                "currencies": ["USD"],
+                "sentiments": [],
+                "surprise_magnitude": "none",
+            }
+        ]
+
+        call_count = 0
+
+        async def mock_call(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                return primary_res
+            elif call_count == 2:
+                return micro_res
+            return []
+
+        mock_cf = AsyncMock(side_effect=mock_call)
+        processor._flash_lite.classify_json = mock_cf
+        processor._classifier = processor._flash_lite
+
+        # Escalation returns HIGH
+        processor._classification_escalation.classify_json = AsyncMock(
+            return_value=[
+                {
+                    "index": 1,
+                    "news_id": 102,
+                    "impact": "HIGH",
+                    "confidence": 0.85,
+                    "reasoning": "High impact after institutional re-eval",
+                }
+            ]
+        )
+
+        count = await processor.classify_unscored_news(mock_session, hours_back=2)
+        assert count == 2
+        assert item1.impact == "LOW"
+        assert item2.impact == "HIGH"
+        assert mock_session.commit.called
+
+    @pytest.mark.asyncio
+    async def test_classify_unscored_news_under_classification_missing_impact_safe(self):
+        """Verify under-classification detection safely handles item lacking 'impact' without KeyError."""
+        processor = NewsDigestProcessor({})
+        # Title has shock keyword 'military strikes on'
+        item = NewsItem(id=201, title="Breaking: Military strikes on strategic facility", summary="Major escalation")
+        mock_session = create_mock_async_session()
+        mock_session.add = MagicMock()
+        mock_session.commit = AsyncMock()
+
+        called = False
+
+        def mock_execute_side_effect(*args, **kwargs):
+            nonlocal called
+            query_str = str(args[0])
+            m_res = MagicMock()
+            if "news_item" in query_str.lower() and not called:
+                called = True
+                m_res.scalars().all.return_value = [item]
+            else:
+                m_res.scalars().all.return_value = []
+            return m_res
+
+        mock_session.execute = AsyncMock(side_effect=mock_execute_side_effect)
+
+        # Primary pass returns item without 'impact' key and high confidence
+        processor._flash_lite.classify_json = AsyncMock(
+            return_value=[
+                {
+                    "index": 1,
+                    "news_id": 201,
+                    "confidence": 0.85,
+                    "currencies": ["XAU"],
+                    "sentiments": ["RISK_OFF"],
+                    "surprise_magnitude": "none",
+                }
+            ]
+        )
+        processor._classifier = processor._flash_lite
+
+        # Reverification catches under-classification and upgrades to BREAKING
+        processor._classification_escalation.classify_json = AsyncMock(
+            return_value=[
+                {
+                    "index": 1,
+                    "news_id": 201,
+                    "impact": "BREAKING",
+                    "confidence": 0.90,
+                }
+            ]
+        )
+
+        with patch.object(processor, "_build_5day_macro_context", AsyncMock(return_value="5D_CONTEXT")):
+            count = await processor.classify_unscored_news(mock_session, hours_back=2)
+        assert count == 1
+        assert item.impact == "BREAKING"
+        assert mock_session.commit.called
+
+    @pytest.mark.asyncio
+    async def test_classify_unscored_news_escalation_returns_invalid_or_none_impact(self):
+        """Verify that when escalation returns impact: None or invalid string, system fails closed safely."""
+        processor = NewsDigestProcessor({})
+        item = NewsItem(id=301, title="Fed statement update", summary="Fed policy communication")
+        mock_session = create_mock_async_session()
+        mock_session.add = MagicMock()
+        mock_session.commit = AsyncMock()
+
+        called = False
+
+        def mock_execute_side_effect(*args, **kwargs):
+            nonlocal called
+            query_str = str(args[0])
+            m_res = MagicMock()
+            if "news_item" in query_str.lower() and not called:
+                called = True
+                m_res.scalars().all.return_value = [item]
+            else:
+                m_res.scalars().all.return_value = []
+            return m_res
+
+        mock_session.execute = AsyncMock(side_effect=mock_execute_side_effect)
+
+        processor._flash_lite.classify_json = AsyncMock(
+            return_value=[
+                {
+                    "index": 1,
+                    "news_id": 301,
+                    "impact": "MEDIUM",
+                    "confidence": 0.45,
+                    "currencies": ["USD"],
+                    "sentiments": ["NEUTRAL"],
+                    "surprise_magnitude": "none",
+                }
+            ]
+        )
+        processor._classifier = processor._flash_lite
+
+        # Escalation returns invalid impact and None
+        processor._classification_escalation.classify_json = AsyncMock(
+            return_value=[
+                {
+                    "index": 1,
+                    "news_id": 301,
+                    "impact": None,
+                    "confidence": 0.85,
+                }
+            ]
+        )
+
+        count = await processor.classify_unscored_news(mock_session, hours_back=2)
+        assert count == 1
+        # Should retain safe fallback impact (LOW from confidence downgrade or MEDIUM), never None
+        assert item.impact in ("MEDIUM", "LOW")
+        assert mock_session.commit.called
+
     def test_sanitize_ungrounded_tokens_prefixed_and_unprefixed(self):
         from monika.application.analysis.prefetch.news_digest import _sanitize_ungrounded_tokens
 

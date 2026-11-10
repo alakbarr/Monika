@@ -478,6 +478,9 @@ Respond JSON array of objects:
             item_result["index"] = idx + 1
             news_item = batch[idx]
             impact = item_result.get("impact", "MEDIUM")
+            if impact not in ("BREAKING", "HIGH", "MEDIUM", "LOW", "NONE"):
+                impact = "MEDIUM"
+            item_result["impact"] = impact
             mag = item_result.get("surprise_magnitude", "none")
 
             # === NEW: hard calendar-based cap (deterministic, cannot be bypassed by LLM) ===
@@ -630,7 +633,7 @@ Respond JSON array of objects:
             # Validate impact value
             if impact not in ("BREAKING", "HIGH", "MEDIUM", "LOW", "NONE"):
                 impact = "MEDIUM"
-                item_result["impact"] = "MEDIUM"
+            item_result["impact"] = impact
 
             # Validate currencies
             valid_currencies = {"USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "BTC", "NON"}

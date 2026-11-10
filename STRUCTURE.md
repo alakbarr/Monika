@@ -2164,6 +2164,7 @@ Monika/
 │   └── vite.config.ts
 │   ├── agent/
 │   │   ├── test_agent_loop.py
+│   │   ├── test_cache_reaper_nonblocking.py
 │   │   ├── test_chat_grounding_and_causal_inquiry.py
 │   │   ├── test_chat_memory_budget.py
 │   │   ├── test_chat_router_tiers.py
@@ -3274,4 +3275,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 282 | **Total Tracked Files**: 2962
+**Total Tracked Directories**: 282 | **Total Tracked Files**: 2963
