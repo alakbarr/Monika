@@ -535,6 +535,24 @@ class TestNewsDigestProcessor:
         assert "$9,999" in ungrounded_fake or "9,999" in ungrounded_fake
         assert "$888B" in ungrounded_fake or "888B" in ungrounded_fake
 
+    def test_flag_ungrounded_numbers_with_benchmark_spot_prices(self):
+        from monika.application.analysis.prefetch.news_digest import _flag_ungrounded_numbers
+
+        # Skenario Spot Prices di Market Data Context: Gold mendekati level psikologis $4,000
+        sec_macro = (
+            "Macro Overview: Gold rallied toward the key psychological level of $4,000 as safe haven demand surged."
+        )
+        src_news = "Geopolitical tensions remain elevated across the Middle East. Inflation metrics remain sticky."
+        ctx_with_spot = """
+MARKET DATA CONTEXT:
+- VIX: 18.5 (moderate)
+- DXY 5-day trend: strengthening (latest: 104.2)
+- Fed expectations: hold
+- Benchmark Spot Prices: XAUUSD=4036.62, BTCUSD=74096.8, EURUSD=1.1184, GBPUSD=1.3381, USDJPY=158.69, XTIUSD=84.69
+"""
+        # $4,000 berada dalam toleransi 1% dari spot 4036.62 (selisih 0.9%)
+        assert _flag_ungrounded_numbers(sec_macro, src_news, extra_context_text=ctx_with_spot) == []
+
     def test_normalize_contradictions_various_keys(self):
         from monika.application.analysis.prefetch.news_digest import _normalize_contradictions
 

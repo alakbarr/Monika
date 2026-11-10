@@ -2633,6 +2633,7 @@ Monika/
 │   │   ├── test_dual_checkpointer.py
 │   │   ├── test_duplicate_entry_guard.py
 │   │   ├── test_reactive_graph.py
+│   │   ├── test_risk_gate_live_equity.py
 │   │   ├── test_risk_gate_node_levels.py
 │   │   ├── test_state_pruner_and_checkpointer.py
 │   │   ├── test_team_compiler_live.py
@@ -3273,4 +3274,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 282 | **Total Tracked Files**: 2961
+**Total Tracked Directories**: 282 | **Total Tracked Files**: 2962

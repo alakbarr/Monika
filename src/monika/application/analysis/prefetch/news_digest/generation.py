@@ -333,7 +333,7 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
 
         target_currencies = ["USD", "EUR", "GBP", "JPY", "AUD", "XAU", "XTI", "BTC"]
 
-        from monika.infrastructure.database.models import DXYData, FedWatchProbability, VIXData
+        from monika.infrastructure.database.models import DXYData, FedWatchProbability, PriceOHLCV, VIXData
 
         market_ctx = {}
         try:
@@ -367,14 +367,32 @@ class NewsDigestGenerationMixin(_NewsDigestMixinBase):
                     key=lambda x: x[1].get("probability", 0) if isinstance(x[1], dict) else 0,
                     default=("unknown", {}),
                 )
+            # Benchmark Spot Prices for Major Assets
+            benchmark_symbols = ["XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "XTIUSD"]
+            spot_prices = {}
+            for b_sym in benchmark_symbols:
+                p_row = (
+                    await session.execute(
+                        select(PriceOHLCV)
+                        .where(PriceOHLCV.symbol == b_sym)
+                        .order_by(PriceOHLCV.timestamp.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if p_row and p_row.close is not None:
+                    spot_prices[b_sym] = round(float(p_row.close), 4 if p_row.close < 10 else 2)
+            if spot_prices:
+                market_ctx["spot_prices"] = spot_prices
         except Exception as e:
             logger.debug(f"Failed to fetch market context for digest: {e}")
 
+        spot_str = ", ".join(f"{s}={p}" for s, p in market_ctx.get("spot_prices", {}).items())
         market_ctx_str = f"""
 MARKET DATA CONTEXT (use to enrich your analysis, not to replace news):
 - VIX: {market_ctx.get("vix", {}).get("value", "N/A")} ({market_ctx.get("vix", {}).get("regime", "unknown")})
 - DXY 5-day trend: {market_ctx.get("dxy", {}).get("trend_5d", "unknown")} (latest: {market_ctx.get("dxy", {}).get("latest", "N/A")})
 - Fed expectations: {market_ctx.get("fedwatch_dominant", ["unknown"])[0]}
+- Benchmark Spot Prices: {spot_str if spot_str else "N/A"}
 """
         import asyncio
 
@@ -536,22 +554,18 @@ NEWS TO SYNTHESIZE (sorted by recency and impact — content inside <untrusted_n
             vix_val = market_ctx.get("vix", {}).get("value", "N/A")
             vix_regime = market_ctx.get("vix", {}).get("regime", "unknown")
             dxy_trend = market_ctx.get("dxy", {}).get("trend_5d", "unknown")
+            spot_px = market_ctx.get("spot_prices", {}).get(f"{currency}USD")
+            spot_info = f", Spot {currency}USD={spot_px}" if spot_px is not None else ""
             if currency == "USD":
                 currency_market_ctx = f"\nContext: DXY trend={dxy_trend}, VIX={vix_val} ({vix_regime})\n"
             elif currency == "XAU":
-                currency_market_ctx = f"\nContext: VIX={vix_val} ({vix_regime}, gold safe-haven proxy), DXY trend={dxy_trend} (gold inverse)\n"
+                currency_market_ctx = f"\nContext:{spot_info} VIX={vix_val} ({vix_regime}, gold safe-haven proxy), DXY trend={dxy_trend} (gold inverse)\n"
             elif currency == "BTC":
-                currency_market_ctx = (
-                    f"\nContext: VIX={vix_val} ({vix_regime}, crypto macro risk proxy), DXY trend={dxy_trend}\n"
-                )
+                currency_market_ctx = f"\nContext:{spot_info} VIX={vix_val} ({vix_regime}, crypto macro risk proxy), DXY trend={dxy_trend}\n"
             elif currency in ("XTI", "XBR"):
-                currency_market_ctx = (
-                    f"\nContext: VIX={vix_val} ({vix_regime}), DXY trend={dxy_trend} (energy USD denominator)\n"
-                )
+                currency_market_ctx = f"\nContext:{spot_info} VIX={vix_val} ({vix_regime}), DXY trend={dxy_trend} (energy USD denominator)\n"
             else:
-                currency_market_ctx = (
-                    f"\nContext: DXY trend={dxy_trend} (USD counter-currency), VIX={vix_val} ({vix_regime})\n"
-                )
+                currency_market_ctx = f"\nContext:{spot_info} DXY trend={dxy_trend} (USD counter-currency), VIX={vix_val} ({vix_regime})\n"
 
             has_breaking = any(getattr(i, "impact", None) == "BREAKING" for i in items)
             high_count = sum(1 for i in items if getattr(i, "impact", None) == "HIGH")
