@@ -212,10 +212,21 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
             settings=settings,
         )
 
+        if not optimal_levels.get("entry_allowed", True):
+            return EdgeSignal(
+                strategy_id=self.strategy_id,
+                symbol=symbol,
+                direction=None,
+                valid=False,
+                confidence=0.0,
+                rationale=f"Optimal levels rejected: {optimal_levels.get('rejection_reason', 'insufficient ADR room')}",
+                meta={"factor_scores": factor_scores, "timesfm_skew": skew_data},
+            )
+
         entry_price = optimal_levels.get("entry_price", curr_price)
-        stop_loss = optimal_levels.get("stop_loss")
-        take_profit = optimal_levels.get("take_profit")
-        rr_ratio = optimal_levels.get("rr_ratio", 1.5)
+        stop_loss = optimal_levels.get("stop_loss") or optimal_levels.get("sl")
+        take_profit = optimal_levels.get("take_profit") or optimal_levels.get("tp1")
+        rr_ratio = optimal_levels.get("rr_ratio") or optimal_levels.get("selected_rr", 1.5)
 
         if not stop_loss or not take_profit or rr_ratio < 1.3:
             # Fallback level derivation using robust True Range ATR (no NaN)

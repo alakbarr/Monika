@@ -225,13 +225,15 @@ async def compute_optimal_levels(
     # (e.g. pre-event range squeeze or volatility expansion), dynamically harmonize the ceiling
     # so floor and ceiling never form an empty set.
     raw_min_sl = atr * min_sl_mult
+    sl_ceiling_harmonized = False
     if sl_max < raw_min_sl * 1.15:
         effective_sl_ceiling = max(sl_max, raw_min_sl * 1.35)
-        logger.info(
+        logger.debug(
             f"[{symbol}] Harmonizing SL ceiling from {sl_max:.5f} to {effective_sl_ceiling:.5f} "
             f"to accommodate ATR noise floor ({raw_min_sl:.5f})"
         )
         sl_max = effective_sl_ceiling
+        sl_ceiling_harmonized = True
     tp_max = max(tp_max, sl_max * max(min_rr, 1.65))
     adr_ctx["target_sl_max_distance"] = max(float(adr_ctx.get("target_sl_max_distance", 0) or 0), sl_max)
     adr_ctx["target_tp_max_distance"] = max(float(adr_ctx.get("target_tp_max_distance", 0) or 0), tp_max)
@@ -434,6 +436,10 @@ async def compute_optimal_levels(
         "tp1": top_tp[0]["price"] if top_tp else None,
         "tp2": top_tp[1]["price"] if len(top_tp) > 1 else (top_tp[0]["price"] if top_tp else None),
         "sl": top_sl[0]["price"] if top_sl else None,
+        "stop_loss": top_sl[0]["price"] if top_sl else None,
+        "take_profit": top_tp[0]["price"] if top_tp else None,
+        "rr_ratio": selected_rr,
+        "sl_ceiling_harmonized": sl_ceiling_harmonized,
         "instruction": (
             "Prefer the highest-scored candidate for both TP and SL. If no candidate scores "
             "> 0, no valid structural intraday setup exists right now — prefer WAIT."
