@@ -13,7 +13,6 @@ import aiohttp
 from textual.widgets import RichLog
 
 from monika.interfaces.cli.analysis_tree import AnalysisCycleTree
-from monika.interfaces.cli.theme import BULL_PROFIT, PHOSPHOR_AMBER
 from monika.interfaces.cli.tui_app.base import _TuiMixinBase
 from monika.interfaces.cli.tui_app.widgets import LiveTickerBanner
 
@@ -40,7 +39,9 @@ class WebSocketMixin(_TuiMixinBase):
                         self._refresh_status_bar()
 
                         activity_log = self.query_one("#activity_log", RichLog)
-                        activity_log.write(f"[bold {BULL_PROFIT}][OK] WebSocket connected to live market stream.[/]")
+                        activity_log.write(
+                            f"[bold {self.theme_pack.profit}]\\[OK] WebSocket connected to live market stream.[/]"
+                        )
 
                         async for msg in ws:
                             if msg.type == aiohttp.WSMsgType.TEXT:
@@ -100,7 +101,7 @@ class WebSocketMixin(_TuiMixinBase):
             vol = payload.get("volume", 0.0)
             act_id = f"ws_trade_{time.time()}"
             self._seen_activity_ids.add(act_id)
-            activity_log.write(f"[bold {BULL_PROFIT}] Trade Approved:[/] {sym} {vol} lots.")
+            activity_log.write(f"[bold {self.theme_pack.profit}] Trade Approved:[/] {sym} {vol} lots.")
             await self.refresh_data()
 
         # -----------------------------------------------------------------------
@@ -113,7 +114,9 @@ class WebSocketMixin(_TuiMixinBase):
                 tree = self.query_one("#cycle_tree", AnalysisCycleTree)
                 tree.start_cycle(cycle_id, sym)
                 det_log = self.query_one("#analysis_detail_log", RichLog)
-                det_log.write(f"[bold {PHOSPHOR_AMBER}]◉ ANALYSIS CYCLE #{cycle_id} INITIATED[/] — Symbol: {sym}")
+                det_log.write(
+                    f"[bold {self.theme_pack.accent}]◉ ANALYSIS CYCLE #{cycle_id} INITIATED[/] — Symbol: {sym}"
+                )
             except Exception:
                 pass
 
@@ -153,7 +156,7 @@ class WebSocketMixin(_TuiMixinBase):
                     token_history=tok_hist,
                 )
                 det_log = self.query_one("#analysis_detail_log", RichLog)
-                det_log.write(f"[green][OK] Stage Completed:[/] {step} ({dur_s:.1f}s, ↑{inp} ↓{out} tokens)")
+                det_log.write(f"[green]\\[OK] Stage Completed:[/] {step} ({dur_s:.1f}s, ↑{inp} ↓{out} tokens)")
             except Exception:
                 pass
 

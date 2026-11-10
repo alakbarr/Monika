@@ -7,38 +7,69 @@ function safeNum(val: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+const TWO_DECIMAL_INSTRUMENT_TOKENS = [
+  'JPY',
+  'XAU',
+  'XAG',
+  'BTC',
+  'ETH',
+  'XTI',
+  'XBR',
+  'US30',
+  'NAS',
+  'SPX',
+  'DE40',
+  'UK100',
+  'DXY',
+  'VIX',
+] as const;
+
+function isTwoDecimalInstrument(symbol?: string, absVal = 0): boolean {
+  if (absVal >= 100) return true;
+  if (!symbol) return false;
+  const upper = symbol.toUpperCase();
+  return TWO_DECIMAL_INSTRUMENT_TOKENS.some((tok) => upper.includes(tok));
+}
+
 export const fmt = {
-  // Currency
-  usd: (raw: unknown, showSign = false) => {
+  // Currency (canonical sign before currency symbol: +$1,234.56 / −$25.50 / $0.00)
+  usd: (raw: unknown, showSign = false, decimals = 2) => {
     const val = safeNum(raw);
     if (val === null) return '—';
+    const threshold = 0.5 * Math.pow(10, -decimals);
+    if (Math.abs(val) < threshold) {
+      return `$${(0).toFixed(decimals)}`;
+    }
     const formatted = new Intl.NumberFormat('en-US', {
       style: 'currency',
       currency: 'USD',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
     }).format(Math.abs(val));
-    if (Math.abs(val) < 0.005) return '$0.00';
     if (val < 0) return `−${formatted}`;
     return showSign ? `+${formatted}` : formatted;
   },
 
-  // Percentage
+  // Percentage (canonical sign: +1.25% / −0.45% / 0.00%)
   pct: (raw: unknown, showSign = false, decimals = 2) => {
     const val = safeNum(raw);
     if (val === null) return '—';
-    if (Math.abs(val) < 0.005) return `${(0).toFixed(decimals)}%`;
+    const threshold = 0.5 * Math.pow(10, -decimals);
+    if (Math.abs(val) < threshold) return `${(0).toFixed(decimals)}%`;
+    if (val < 0) return `−${Math.abs(val).toFixed(decimals)}%`;
     const sign = showSign && val > 0 ? '+' : '';
     return `${sign}${val.toFixed(decimals)}%`;
   },
 
-  // Price (auto-decimals based on magnitude)
+  // Price (instrument-aware decimals matching institutional conventions)
   price: (raw: unknown, symbol?: string) => {
     const val = safeNum(raw);
     if (val === null) return '—';
-    if (symbol?.includes('JPY') || val > 100) return val.toFixed(2);
-    if (val > 1) return val.toFixed(4);
-    return val.toFixed(5);
+    const decimals = isTwoDecimalInstrument(symbol, Math.abs(val)) ? 2 : 5;
+    return new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(val);
   },
 
   // Large numbers (K, M, B) supporting negative values
@@ -53,11 +84,11 @@ export const fmt = {
     return `${sign}${absVal.toFixed(0)}`;
   },
 
-  // Lots
+  // Lots (canonical 2-decimal volume)
   lots: (raw: unknown) => {
     const val = safeNum(raw);
     if (val === null) return '—';
-    return `${val.toFixed(2)}L`;
+    return val.toFixed(2);
   },
 
   // Date/time with dynamic UTC / LOCAL selection

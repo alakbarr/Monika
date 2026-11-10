@@ -19,13 +19,12 @@ from typing import Any, Dict, List, Optional
 from textual.reactive import reactive
 from textual.widget import Widget
 
+from monika.interfaces.cli.formatters import glyph, rich_escape_brackets
 from monika.interfaces.cli.sparklines import braille_sparkline
 from monika.interfaces.cli.theme import (
     BEAR_LOSS,
-    BRASS,
     BULL_PROFIT,
     MUTED,
-    PAPER,
     PHOSPHOR_AMBER,
     ThemePack,
     get_theme,
@@ -44,9 +43,10 @@ class AnalysisCycleTree(Widget):
 
     ICONS = {
         "running": f"[{PHOSPHOR_AMBER}]⟳[/]",
-        "completed": f"[{BULL_PROFIT}][/]",
-        "failed": f"[{BEAR_LOSS}][/]",
+        "completed": f"[{BULL_PROFIT}]✓[/]",
+        "failed": f"[{BEAR_LOSS}]✗[/]",
         "waiting": f"[{MUTED}]○[/]",
+        "skipped": f"[{MUTED}]─[/]",
     }
 
     RAILS = {
@@ -111,10 +111,11 @@ class AnalysisCycleTree(Widget):
     def get_icons(self) -> Dict[str, str]:
         t = self.theme
         return {
-            "running": f"[{t.step_running}]⟳[/]",
-            "completed": f"[{t.step_completed}][/]",
-            "failed": f"[{t.step_failed}][/]",
-            "waiting": f"[{t.step_waiting}]○[/]",
+            "running": f"[{t.step_running}]{glyph('step_running')}[/]",
+            "completed": f"[{t.step_completed}]{glyph('step_completed')}[/]",
+            "failed": f"[{t.step_failed}]{glyph('step_failed')}[/]",
+            "waiting": f"[{t.step_waiting}]{glyph('step_waiting')}[/]",
+            "skipped": f"[{t.step_waiting}]{glyph('step_skipped')}[/]",
         }
 
     def start_cycle(self, cycle_id: str, symbol: str) -> None:
@@ -290,11 +291,12 @@ class AnalysisCycleTree(Widget):
                 tok_summary = f"↑{tot_inp / 1000:.1f}k ↓{tot_out / 1000:.1f}k" if (tot_inp or tot_out) else ""
 
                 is_expanded = self.expanded_cycle_id == str(hcid)
-                glyph = "▲" if is_expanded else "▽"
+                exp_glyph = "▲" if is_expanded else "▽"
+                safe_dec = rich_escape_brackets(str(dec))
 
                 lines.append(
-                    f"  [{t.accent}]{glyph}[/] [bold {t.text}]#{hcid}[/] {hsym} ({helapsed}) "
-                    f"[{dec_color}][ {dec} ][/] [dim {t.muted}]{tok_summary}[/]"
+                    f"  [{t.accent}]{exp_glyph}[/] [bold {t.text}]#{hcid}[/] {hsym} ({helapsed}) "
+                    f"[{dec_color}]\\[{safe_dec}][/] [dim {t.muted}]{tok_summary}[/]"
                 )
 
                 if is_expanded:

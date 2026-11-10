@@ -1,17 +1,18 @@
 # ==============================================================================
-# File: cli/overlays/approval_modal.py
+# File: src/monika/interfaces/cli/overlays/approval_modal.py
 # Description: Textual Modal Screen for Operator Action & Trade Approval (HITL)
 # ==============================================================================
 
-"""
-Interactive Modal Dialog for Human-in-the-Loop (HITL) trade action approvals.
+"""Interactive Modal Dialog for Human-in-the-Loop (HITL) trade action approvals.
 
 Features:
 - Full risk preview (Symbol, Action, Direction, Lots, Entry, SL, TP, Risk/Reward)
 - 3-tier approval choices: Allow Once, Allow Session (4h), Deny
 - Keyboard shortcuts: [1] Allow Once, [2] Allow Session, [3 / Esc] Deny
-- Authentic Monika retro-vintage styling with double brass border
+- Monika Swiss Precision token-driven styling (theme-adaptive)
 """
+
+from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
@@ -21,41 +22,43 @@ from textual.containers import Container, Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, Static
 
+from monika.interfaces.cli.formatters import (
+    fmt_lots,
+    fmt_price,
+    fmt_usd,
+    rich_escape_brackets,
+)
+from monika.interfaces.cli.theme import ThemePack, get_theme
+
 
 class ApprovalModalScreen(ModalScreen[Optional[str]]):
-    """
-    Modal screen prompting the operator to review and approve/deny a proposed agent action.
+    """Modal screen prompting the operator to review and approve/deny a proposed agent action.
+
     Returns: 'allow_once' | 'allow_session' | 'deny' | None
     """
 
     DEFAULT_CSS = """
     ApprovalModalScreen {
         align: center middle;
-        background: rgba(14, 12, 10, 0.85);
+        background: rgba(10, 12, 16, 0.78);
     }
 
     #approval_dialog {
         width: 78;
         height: auto;
         max-height: 85%;
-        background: #1C1917;
-        border: double #F5BD38;
         padding: 1 2;
-        box-shadow: 0 4 8 rgba(0, 0, 0, 0.7);
     }
 
     #approval_title {
         text-align: center;
         width: 100%;
-        color: #F5BD38;
         text-style: bold;
         padding-bottom: 1;
-        border-bottom: heavy #3A352A;
     }
 
     #approval_desc {
         padding: 1 0;
-        color: #D8D2C2;
     }
 
     .detail_row {
@@ -65,21 +68,16 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
 
     .detail_label {
         width: 22;
-        color: #877F75;
         text-style: bold;
     }
 
     .detail_value {
         width: 1fr;
-        color: #FAF7F2;
     }
 
     #approval_warning {
         margin: 1 0;
         padding: 1;
-        background: #2D1B17;
-        border: solid #E25B45;
-        color: #E25B45;
         text-align: center;
         text-style: bold;
     }
@@ -89,7 +87,6 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
         height: auto;
         margin-top: 1;
         padding-top: 1;
-        border-top: solid #3A352A;
     }
 
     #button_bar Button {
@@ -97,27 +94,8 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
         min-width: 18;
     }
 
-    #btn_allow_once {
-        background: #1E4620;
-        color: #86EFAC;
-        border: solid #4CAF50;
-    }
-
-    #btn_allow_session {
-        background: #1E3A5F;
-        color: #93C5FD;
-        border: solid #3B82F6;
-    }
-
-    #btn_deny {
-        background: #4A1E17;
-        color: #FCA5A5;
-        border: solid #E25B45;
-    }
-
     #shortcut_hint {
         text-align: center;
-        color: #5C544C;
         margin-top: 1;
     }
     """
@@ -139,13 +117,24 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
         self.description = action.get("description", "Proposed trade execution action")
         self.params = action.get("parameters", {}) or {}
 
+    def _active_theme(self) -> ThemePack:
+        try:
+            pack = getattr(self.app, "theme_pack", None)
+            if isinstance(pack, ThemePack):
+                return pack
+        except Exception:
+            pass
+        return get_theme()
+
     def compose(self) -> ComposeResult:
+        t = self._active_theme()
+        sym_str = str(self.params.get("symbol") or self.action.get("symbol") or "")
+
         with Container(id="approval_dialog"):
-            yield Label(" OPERATOR HUMAN-IN-THE-LOOP APPROVAL", id="approval_title")
+            yield Label(r"◆ \[HITL] OPERATOR ACTION APPROVAL REQUIRED", id="approval_title")
 
-            yield Static(f"[bold white]{self.description}[/]", id="approval_desc")
+            yield Static(f"[bold {t.text}]{rich_escape_brackets(self.description)}[/]", id="approval_desc")
 
-            # Structured trade parameters if available
             symbol = self.params.get("symbol") or self.action.get("symbol")
             direction = self.params.get("direction") or self.action.get("direction")
             volume = self.params.get("volume") or self.params.get("lots") or self.action.get("volume")
@@ -159,49 +148,57 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
                     if symbol:
                         with Horizontal(classes="detail_row"):
                             yield Label("INSTRUMENT / SYMBOL:", classes="detail_label")
-                            yield Label(f"[bold yellow]{symbol}[/]", classes="detail_value")
+                            yield Label(f"[bold {t.accent}]{symbol}[/]", classes="detail_value")
                     if direction:
-                        dir_color = "green" if str(direction).lower() == "buy" else "red"
+                        is_buy = str(direction).lower() == "buy"
+                        dir_color = t.profit if is_buy else t.loss
+                        dir_glyph = "▲" if is_buy else "▼"
                         with Horizontal(classes="detail_row"):
                             yield Label("ORDER DIRECTION:", classes="detail_label")
-                            yield Label(f"[bold {dir_color}]{str(direction).upper()}[/]", classes="detail_value")
+                            yield Label(
+                                f"[bold {dir_color}]{dir_glyph} {str(direction).upper()}[/]",
+                                classes="detail_value",
+                            )
                     if volume is not None:
                         with Horizontal(classes="detail_row"):
                             yield Label("POSITION VOLUME:", classes="detail_label")
-                            yield Label(f"{volume} Lots", classes="detail_value")
+                            yield Label(f"{fmt_lots(volume)} Lots", classes="detail_value")
                     if entry is not None:
                         with Horizontal(classes="detail_row"):
                             yield Label("PROPOSED ENTRY:", classes="detail_label")
-                            yield Label(f"{entry}", classes="detail_value")
+                            yield Label(f"{fmt_price(entry, sym_str)}", classes="detail_value")
                     if sl is not None:
                         with Horizontal(classes="detail_row"):
                             yield Label("STOP LOSS (SL):", classes="detail_label")
-                            yield Label(f"[red]{sl}[/]", classes="detail_value")
+                            yield Label(f"[{t.loss}]{fmt_price(sl, sym_str)}[/]", classes="detail_value")
                     if tp is not None:
                         with Horizontal(classes="detail_row"):
                             yield Label("TAKE PROFIT (TP):", classes="detail_label")
-                            yield Label(f"[green]{tp}[/]", classes="detail_value")
+                            yield Label(f"[{t.profit}]{fmt_price(tp, sym_str)}[/]", classes="detail_value")
                     if risk_usd is not None:
                         try:
                             clean_risk = float(str(risk_usd).replace("$", "").replace(",", "").strip())
-                            risk_str = f"${clean_risk:.2f}"
+                            risk_str = fmt_usd(clean_risk)
                         except ValueError, TypeError:
                             risk_str = str(risk_usd)
                         with Horizontal(classes="detail_row"):
                             yield Label("PROJECTED RISK:", classes="detail_label")
-                            yield Label(risk_str, classes="detail_value")
+                            yield Label(f"[bold {t.warn}]{risk_str}[/]", classes="detail_value")
 
             yield Static(
-                "[PERINGATAN] Live capital at risk. Verifying MT5 margin and RiskGate invariants before placement.",
+                f"[bold {t.warn}]\\[WARNING] Capital at risk. Verifying MT5 margin and RiskGate invariants before placement.[/]",
                 id="approval_warning",
             )
 
             with Horizontal(id="button_bar"):
-                yield Button("[1] Allow Once", id="btn_allow_once", variant="success")
-                yield Button("[2] Allow Session (4h)", id="btn_allow_session", variant="primary")
-                yield Button("[3 / Esc] Deny", id="btn_deny", variant="error")
+                yield Button(r"[1] Allow Once", id="btn_allow_once", variant="success")
+                yield Button(r"[2] Allow Session (4h)", id="btn_allow_session", variant="primary")
+                yield Button(r"[3 / Esc] Deny", id="btn_deny", variant="error")
 
-            yield Label("Shortcuts: [1/a] Allow Once • [2/s] Allow 4h • [3/d/Esc] Deny", id="shortcut_hint")
+            yield Label(
+                r"Shortcuts: \[1/a] Allow Once • \[2/s] Allow 4h • \[3/d/Esc] Deny",
+                id="shortcut_hint",
+            )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id

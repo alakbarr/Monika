@@ -1,19 +1,22 @@
 # ==============================================================================
-# File: cli/theme.py
-# Description: Theme Engine for CLI & Textual TUI (Retro-Vintage & Presets)
+# File: src/monika/interfaces/cli/theme.py
+# Description: Unified Monika Swiss Precision Theme Engine for CLI & Textual TUI
 # ==============================================================================
 
-"""
-Central theme definitions for Monika AI Trading Agent terminal interfaces.
+"""Central theme definitions for Monika AI Trading Agent terminal interfaces.
 
-Includes:
-- Default retro-vintage ledger & telegraph aesthetic.
-- ThemePack semantic token system with 4 presets:
-  1. retro_vintage (default): Amber phosphor, deep ledger green/wax red, charcoal.
-  2. modern_dark: Slate, blue-indigo accents, clean high-tech dark.
-  3. high_contrast: Pure black/white with vivid red/green/yellow for accessibility.
-  4. daylight: Warm parchment light mode for bright ambient environments.
+Powered by the single-source design token system (`design/tokens/monika-tokens.json`
+-> `src/monika/interfaces/cli/generated_tokens.py`), ensuring 100% visual identity,
+color palette, and contrast parity with the React 19 Web Dashboard.
+
+Supports:
+- Truecolor hex palettes (`obsidian` dark default, `alabaster` light, `high_contrast`)
+- Legacy preset aliases (`retro_vintage` -> Obsidian, `modern_dark` -> Obsidian, `daylight` -> Alabaster)
+- Automatic CIELAB perceptual nearest-neighbor fallbacks for 256-color and 16-color terminals
+- Strict `NO_COLOR` compliance (https://no-color.org/)
 """
+
+from __future__ import annotations
 
 import os
 from dataclasses import dataclass
@@ -23,17 +26,30 @@ from rich import box
 from rich.console import Console
 from rich.theme import Theme
 
-# Core color constants (retro_vintage defaults)
-PHOSPHOR_AMBER = "#E8B94A"
-BRASS = "#F5BD38"
-BULL_PROFIT = "#4CAF50"
-BEAR_LOSS = "#E25B45"
-MUTED = "#877F75"
-DIM = "#5C544C"
-PAPER = "#D8D2C2"
-CHARCOAL = "#14120E"
-SURFACE = "#1C1917"
-BORDER = "#3A352A"
+from monika.interfaces.cli.generated_tokens import (
+    ANSI16_FALLBACKS,
+    TOKEN_PALETTES,
+    XTERM256_FALLBACKS,
+)
+
+_OBSIDIAN = TOKEN_PALETTES["obsidian"]
+_ALABASTER = TOKEN_PALETTES["alabaster"]
+_HIGH_CONTRAST = TOKEN_PALETTES["high_contrast"]
+
+# Core semantic constants mapped to Monika Swiss Precision (Obsidian Dark default)
+PHOSPHOR_AMBER = _OBSIDIAN["text/primary"]
+BRASS = _OBSIDIAN["accent/primary"]
+BULL_PROFIT = _OBSIDIAN["status/profit"]
+BEAR_LOSS = _OBSIDIAN["status/loss"]
+WARN_AMBER = _OBSIDIAN["status/warn"]
+INFO_BLUE = _OBSIDIAN["status/info"]
+MUTED = _OBSIDIAN["text/secondary"]
+DIM = _OBSIDIAN["text/muted"]
+PAPER = _OBSIDIAN["text/primary"]
+CHARCOAL = _OBSIDIAN["surface/0"]
+SURFACE = _OBSIDIAN["surface/1"]
+SURFACE_RAISED = _OBSIDIAN["surface/2"]
+BORDER = _OBSIDIAN["border/default"]
 
 MONIKA_THEME = Theme(
     {
@@ -41,20 +57,21 @@ MONIKA_THEME = Theme(
         "brass": BRASS,
         "profit": BULL_PROFIT,
         "loss": BEAR_LOSS,
-        "warning": BRASS,
+        "warning": WARN_AMBER,
         "muted": MUTED,
         "dim": DIM,
         "paper": PAPER,
-        "info": BRASS,
+        "info": INFO_BLUE,
         "stamp.ok": f"bold {BULL_PROFIT}",
         "stamp.err": f"bold {BEAR_LOSS}",
-        "stamp.warn": f"bold {BRASS}",
-        "stamp.info": f"bold {BRASS}",
-        "stamp.exec": f"bold {PHOSPHOR_AMBER}",
+        "stamp.warn": f"bold {WARN_AMBER}",
+        "stamp.info": f"bold {INFO_BLUE}",
+        "stamp.exec": f"bold {BRASS}",
     }
 )
 
-LEDGER_BOX = box.DOUBLE
+# Clean single-line architectural border replacing legacy double brass box
+LEDGER_BOX = box.ROUNDED
 
 
 @dataclass
@@ -63,171 +80,219 @@ class ThemePack:
 
     name: str = "retro_vintage"
     # Core brand & state colors
-    primary: str = PHOSPHOR_AMBER
-    accent: str = BRASS
-    profit: str = BULL_PROFIT
-    loss: str = BEAR_LOSS
-    muted: str = MUTED
-    dim: str = DIM
-    text: str = PAPER
-    # Surfaces & structure
-    background: str = CHARCOAL
-    surface: str = SURFACE
-    border: str = BORDER
+    primary: str = _OBSIDIAN["text/primary"]
+    accent: str = _OBSIDIAN["accent/primary"]
+    profit: str = _OBSIDIAN["status/profit"]
+    loss: str = _OBSIDIAN["status/loss"]
+    warn: str = _OBSIDIAN["status/warn"]
+    info: str = _OBSIDIAN["status/info"]
+    muted: str = _OBSIDIAN["text/secondary"]
+    dim: str = _OBSIDIAN["text/muted"]
+    text: str = _OBSIDIAN["text/primary"]
+    # Layered surfaces & structure
+    background: str = _OBSIDIAN["surface/0"]
+    surface: str = _OBSIDIAN["surface/1"]
+    surface_raised: str = _OBSIDIAN["surface/2"]
+    surface_overlay: str = _OBSIDIAN["surface/3"]
+    border_subtle: str = _OBSIDIAN["border/subtle"]
+    border: str = _OBSIDIAN["border/default"]
+    border_strong: str = _OBSIDIAN["border/strong"]
+    # Status fills
+    profit_bg: str = _OBSIDIAN["status/profit_bg"]
+    loss_bg: str = _OBSIDIAN["status/loss_bg"]
+    warn_bg: str = _OBSIDIAN["status/warn_bg"]
+    info_bg: str = _OBSIDIAN["status/info_bg"]
     # Badges / Stamps
-    stamp_ok_color: str = BULL_PROFIT
-    stamp_err_color: str = BEAR_LOSS
-    stamp_warn_color: str = BRASS
-    stamp_exec_color: str = PHOSPHOR_AMBER
+    stamp_ok_color: str = _OBSIDIAN["status/profit"]
+    stamp_err_color: str = _OBSIDIAN["status/loss"]
+    stamp_warn_color: str = _OBSIDIAN["status/warn"]
+    stamp_exec_color: str = _OBSIDIAN["accent/primary"]
     # Analysis Tree steps
-    step_running: str = PHOSPHOR_AMBER
-    step_completed: str = BULL_PROFIT
-    step_failed: str = BEAR_LOSS
-    step_waiting: str = MUTED
+    step_running: str = _OBSIDIAN["status/info"]
+    step_completed: str = _OBSIDIAN["status/profit"]
+    step_failed: str = _OBSIDIAN["status/loss"]
+    step_waiting: str = _OBSIDIAN["text/muted"]
     # Context / Bar gauges
-    gauge_ok: str = BULL_PROFIT
-    gauge_warn: str = BRASS
-    gauge_critical: str = BEAR_LOSS
+    gauge_ok: str = _OBSIDIAN["status/profit"]
+    gauge_warn: str = _OBSIDIAN["status/warn"]
+    gauge_critical: str = _OBSIDIAN["status/loss"]
+
+    @property
+    def warning(self) -> str:
+        """Alias for `warn` semantic token."""
+        return self.warn
+
+
+def _pack_from_mapping(
+    name: str,
+    m: dict[str, str],
+    *,
+    primary_override: str | None = None,
+    background_override: str | None = None,
+) -> ThemePack:
+    return ThemePack(
+        name=name,
+        primary=primary_override or m["text/primary"],
+        accent=m["accent/primary"],
+        profit=m["status/profit"],
+        loss=m["status/loss"],
+        warn=m["status/warn"],
+        info=m["status/info"],
+        muted=m["text/secondary"],
+        dim=m["text/muted"],
+        text=m["text/primary"],
+        background=background_override or m["surface/0"],
+        surface=m["surface/1"],
+        surface_raised=m["surface/2"],
+        surface_overlay=m["surface/3"],
+        border_subtle=m["border/subtle"],
+        border=m["border/default"],
+        border_strong=m["border/strong"],
+        profit_bg=m["status/profit_bg"],
+        loss_bg=m["status/loss_bg"],
+        warn_bg=m["status/warn_bg"],
+        info_bg=m["status/info_bg"],
+        stamp_ok_color=m["status/profit"],
+        stamp_err_color=m["status/loss"],
+        stamp_warn_color=m["status/warn"],
+        stamp_exec_color=m["accent/primary"],
+        step_running=m["status/info"],
+        step_completed=m["status/profit"],
+        step_failed=m["status/loss"],
+        step_waiting=m["text/muted"],
+        gauge_ok=m["status/profit"],
+        gauge_warn=m["status/warn"],
+        gauge_critical=m["status/loss"],
+    )
 
 
 THEMES: Dict[str, ThemePack] = {
-    "retro_vintage": ThemePack(name="retro_vintage"),
-    "modern_dark": ThemePack(
-        name="modern_dark",
-        primary="#2A7991",
-        accent="#B8851B",
-        profit="#4CAF50",
-        loss="#E25B45",
-        muted="#ADA296",
-        dim="#5C544C",
-        text="#F6F1EA",
-        background="#1A1715",
-        surface="#24201D",
-        border="#443D36",
-        stamp_ok_color="#4CAF50",
-        stamp_err_color="#E25B45",
-        stamp_warn_color="#B8851B",
-        stamp_exec_color="#2A7991",
-        step_running="#2A7991",
-        step_completed="#4CAF50",
-        step_failed="#E25B45",
-        step_waiting="#ADA296",
-        gauge_ok="#4CAF50",
-        gauge_warn="#B8851B",
-        gauge_critical="#E25B45",
+    "retro_vintage": _pack_from_mapping("retro_vintage", _OBSIDIAN),
+    "obsidian": _pack_from_mapping("obsidian", _OBSIDIAN),
+    "modern_dark": _pack_from_mapping(
+        "modern_dark",
+        _OBSIDIAN,
+        primary_override=_OBSIDIAN["accent/primary"],
+        background_override="#1A1715",
     ),
-    "high_contrast": ThemePack(
-        name="high_contrast",
-        primary="#FFFFFF",
-        accent="#FFFF00",
-        profit="#00FF00",
-        loss="#FF0000",
-        muted="#888888",
-        dim="#555555",
-        text="#FFFFFF",
-        background="#000000",
-        surface="#111111",
-        border="#FFFFFF",
-        stamp_ok_color="#00FF00",
-        stamp_err_color="#FF0000",
-        stamp_warn_color="#FFFF00",
-        stamp_exec_color="#FFFFFF",
-        step_running="#FFFF00",
-        step_completed="#00FF00",
-        step_failed="#FF0000",
-        step_waiting="#888888",
-        gauge_ok="#00FF00",
-        gauge_warn="#FFFF00",
-        gauge_critical="#FF0000",
-    ),
-    "daylight": ThemePack(
-        name="daylight",
-        primary="#92400E",
-        accent="#A16207",
-        profit="#166534",
-        loss="#991B1B",
-        muted="#78716C",
-        dim="#A8A29E",
-        text="#1C1917",
-        background="#FFFBEB",
-        surface="#FEF3C7",
-        border="#D97706",
-        stamp_ok_color="#166534",
-        stamp_err_color="#991B1B",
-        stamp_warn_color="#A16207",
-        stamp_exec_color="#92400E",
-        step_running="#92400E",
-        step_completed="#166534",
-        step_failed="#991B1B",
-        step_waiting="#78716C",
-        gauge_ok="#166534",
-        gauge_warn="#A16207",
-        gauge_critical="#991B1B",
-    ),
+    "high_contrast": _pack_from_mapping("high_contrast", _HIGH_CONTRAST),
+    "daylight": _pack_from_mapping("daylight", _ALABASTER),
+    "alabaster": _pack_from_mapping("alabaster", _ALABASTER),
     "no_color": ThemePack(
         name="no_color",
-        primary="#CCCCCC",
+        primary="#FFFFFF",
         accent="#FFFFFF",
         profit="#FFFFFF",
-        loss="#888888",
-        muted="#888888",
-        dim="#555555",
+        loss="#CCCCCC",
+        warn="#CCCCCC",
+        info="#FFFFFF",
+        muted="#AAAAAA",
+        dim="#888888",
         text="#FFFFFF",
         background="#000000",
         surface="#000000",
+        surface_raised="#111111",
+        surface_overlay="#111111",
+        border_subtle="#444444",
         border="#FFFFFF",
+        border_strong="#FFFFFF",
+        profit_bg="#000000",
+        loss_bg="#000000",
+        warn_bg="#000000",
+        info_bg="#000000",
         stamp_ok_color="#FFFFFF",
-        stamp_err_color="#888888",
+        stamp_err_color="#CCCCCC",
         stamp_warn_color="#CCCCCC",
         stamp_exec_color="#FFFFFF",
         step_running="#FFFFFF",
         step_completed="#FFFFFF",
-        step_failed="#888888",
-        step_waiting="#555555",
+        step_failed="#CCCCCC",
+        step_waiting="#888888",
         gauge_ok="#FFFFFF",
         gauge_warn="#CCCCCC",
-        gauge_critical="#888888",
+        gauge_critical="#CCCCCC",
     ),
 }
 
 
-def get_theme(name: Optional[str] = None) -> ThemePack:
-    """Retrieve ThemePack by name; defaults to retro_vintage; honors NO_COLOR."""
+def resolve_terminal_color_system(explicit: Optional[str] = None) -> str:
+    """Detect active terminal color capability ('truecolor', '256', '16', or 'no_color')."""
     if os.environ.get("NO_COLOR"):
+        return "no_color"
+    mode = (explicit or os.environ.get("MONIKA_COLOR_SYSTEM") or "").strip().lower()
+    if mode in ("no_color", "none", "monochrome"):
+        return "no_color"
+    if mode in ("256", "256color", "xterm-256color"):
+        return "256"
+    if mode in ("16", "16color", "ansi", "standard"):
+        return "16"
+    if mode in ("truecolor", "24bit"):
+        return "truecolor"
+
+    colorterm = os.environ.get("COLORTERM", "").strip().lower()
+    if colorterm in ("truecolor", "24bit"):
+        return "truecolor"
+    term = os.environ.get("TERM", "").strip().lower()
+    if "256color" in term:
+        return "256"
+    if term in ("ansi", "vt100", "vt220", "xterm", "linux", "dumb"):
+        return "16"
+    return "truecolor"
+
+
+def get_theme(name: Optional[str] = None, *, color_system: Optional[str] = None) -> ThemePack:
+    """Retrieve ThemePack by name; defaults to retro_vintage (Obsidian); honors NO_COLOR and color_system."""
+    if os.environ.get("NO_COLOR") or color_system == "no_color":
         return THEMES["no_color"]
     if not name:
-        return THEMES["retro_vintage"]
-    normalized = name.strip().lower().replace("-", "_")
-    return THEMES.get(normalized, THEMES["retro_vintage"])
+        base_pack = THEMES["retro_vintage"]
+    else:
+        normalized = name.strip().lower().replace("-", "_")
+        base_pack = THEMES.get(normalized, THEMES["retro_vintage"])
+
+    active_system = color_system or os.environ.get("MONIKA_COLOR_SYSTEM", "").strip().lower()
+    if active_system in ("256", "256color", "16", "16color", "ansi"):
+        palette_key = (
+            "alabaster"
+            if base_pack.name in ("daylight", "alabaster")
+            else ("high_contrast" if base_pack.name == "high_contrast" else "obsidian")
+        )
+        fallback_table = (
+            XTERM256_FALLBACKS[palette_key] if active_system in ("256", "256color") else ANSI16_FALLBACKS[palette_key]
+        )
+        return _pack_from_mapping(base_pack.name, fallback_table)
+
+    return base_pack
 
 
 def get_console() -> Console:
-    """Return a Rich Console preconfigured with Monika's retro-vintage theme."""
-    return Console(theme=MONIKA_THEME)
+    """Return a Rich Console preconfigured with Monika's unified Swiss Precision theme."""
+    no_color = bool(os.environ.get("NO_COLOR"))
+    return Console(theme=MONIKA_THEME, no_color=no_color)
 
 
 def stamp_ok(text: str = "OK") -> str:
-    return f"[{BULL_PROFIT}][ {text} ][/]"
+    return f"[bold {BULL_PROFIT}]\\[{text}][/]"
 
 
 def stamp_err(text: str = "FAILED") -> str:
-    return f"[{BEAR_LOSS}][ {text} ][/]"
+    return f"[bold {BEAR_LOSS}]\\[{text}][/]"
 
 
 def stamp_warn(text: str = "WARNING") -> str:
-    return f"[{BRASS}][ {text} ][/]"
+    return f"[bold {WARN_AMBER}]\\[{text}][/]"
 
 
 def stamp_info(text: str = "INFO") -> str:
-    return f"[{BRASS}][ {text} ][/]"
+    return f"[bold {INFO_BLUE}]\\[{text}][/]"
 
 
 def stamp_exec(text: str = "EXECUTE") -> str:
-    return f"[{PHOSPHOR_AMBER}][ {text} ][/]"
+    return f"[bold {BRASS}]\\[{text}][/]"
 
 
 def build_tui_css(theme: Optional[ThemePack] = None) -> str:
-    """Generate theme-aware CSS for Textual TUI dashboard."""
+    """Generate theme-aware CSS for Textual TUI dashboard (Monika Swiss Precision)."""
     t = theme or THEMES["retro_vintage"]
     return f"""
 Screen {{
@@ -235,9 +300,15 @@ Screen {{
     color: {t.text};
 }}
 
+Header {{
+    background: {t.surface_raised};
+    color: {t.text};
+    text-style: bold;
+}}
+
 #ticker {{
     height: 3;
-    background: {t.surface};
+    background: {t.surface_raised};
     color: {t.primary};
     padding: 0 1;
     border-bottom: solid {t.border};
@@ -266,11 +337,11 @@ Tab {{
 Tabs > Tab.-active,
 Tab.-active {{
     color: {t.background} !important;
-    background: {t.primary} !important;
+    background: {t.accent} !important;
     text-style: bold;
 }}
 
-#tab_overview, #tab_analysis, #tab_signals, #tab_risk, #tab_performance, #tab_market, #tab_plugins, #tab_chat {{
+#tab_overview, #tab_analysis, #tab_signals, #tab_risk, #tab_performance, #tab_market, #tab_plugins, #tab_benchmark, #tab_chat {{
     height: 1fr;
     padding: 0;
 }}
@@ -298,7 +369,7 @@ Tab.-active {{
 #positions_container {{
     width: 55%;
     height: 100%;
-    border: double {t.accent};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
@@ -306,18 +377,18 @@ Tab.-active {{
 #activity_container {{
     width: 45%;
     height: 100%;
-    border: double {t.border};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
 
 .panel_title {{
-    background: {t.surface};
+    background: {t.surface_raised};
     color: {t.primary};
     text-style: bold;
     padding: 0 1;
     height: 2;
-    border-bottom: solid {t.accent};
+    border-bottom: solid {t.border};
 }}
 
 #positions_table {{
@@ -327,24 +398,30 @@ Tab.-active {{
 
 DataTable {{
     background: {t.background};
+    color: {t.text};
 }}
 
 DataTable > .datatable--header {{
-    background: {t.surface};
-    color: {t.primary};
+    background: {t.surface_raised};
+    color: {t.muted};
     text-style: bold;
 }}
 
 DataTable > .datatable--cursor {{
-    background: {t.border};
-    color: {t.primary};
+    background: {t.surface_overlay};
+    color: {t.accent};
     text-style: bold;
 }}
 
-Toast {{
-    background: {t.surface};
+RichLog {{
+    background: {t.background};
     color: {t.text};
-    border: solid {t.border};
+}}
+
+Toast {{
+    background: {t.surface_overlay};
+    color: {t.text};
+    border: solid {t.border_strong};
 }}
 
 .toast--title {{
@@ -370,24 +447,32 @@ Toast.-error {{
     color: {t.text};
 }}
 
-#analysis_horizontal, #perf_horizontal, #market_horizontal {{
+#analysis_horizontal, #perf_horizontal, #market_horizontal, #benchmark_horizontal {{
     height: 1fr;
     margin: 0;
     padding: 0;
 }}
 
-#signals_container, #risk_container, #plugins_container {{
+#signals_container, #risk_container, #plugins_container, #benchmark_left_container, #benchmark_right_container {{
     width: 100%;
     height: 100%;
-    border: double {t.accent};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
+}}
+
+#benchmark_left_container {{
+    width: 55%;
+}}
+
+#benchmark_right_container {{
+    width: 45%;
 }}
 
 #market_macro_container {{
     width: 55%;
     height: 100%;
-    border: double {t.accent};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
@@ -395,12 +480,12 @@ Toast.-error {{
 #market_rates_container {{
     width: 45%;
     height: 100%;
-    border: double {t.border};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
 
-#signals_table, #risk_table, #market_table, #market_rates_table, #plugins_table, #perf_table {{
+#signals_table, #risk_table, #market_table, #market_rates_table, #plugins_table, #perf_table, #benchmark_leaderboard_table, #benchmark_experiments_table {{
     height: 1fr;
     background: {t.background};
 }}
@@ -408,7 +493,7 @@ Toast.-error {{
 #analysis_container {{
     width: 50%;
     height: 100%;
-    border: double {t.accent};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
@@ -423,7 +508,7 @@ Toast.-error {{
 #analysis_log_container {{
     width: 50%;
     height: 100%;
-    border: double {t.border};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
@@ -437,7 +522,7 @@ Toast.-error {{
 #perf_left_container {{
     width: 45%;
     height: 100%;
-    border: double {t.accent};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
@@ -445,14 +530,14 @@ Toast.-error {{
 #perf_right_container {{
     width: 55%;
     height: 100%;
-    border: double {t.border};
+    border: solid {t.border};
     background: {t.surface};
     padding: 0;
 }}
 
 #perf_sparkline {{
     padding: 1;
-    color: {t.primary};
+    color: {t.accent};
     background: {t.background};
     height: auto;
 }}
@@ -466,60 +551,82 @@ Toast.-error {{
 #cmd_input {{
     dock: bottom;
     height: 3;
-    background: {t.surface};
-    color: {t.primary};
+    background: {t.surface_raised};
+    color: {t.text};
     border-top: solid {t.border};
-    border: solid {t.accent};
+    border: solid {t.border_strong};
+}}
+
+#cmd_input:focus {{
+    border: heavy {t.accent};
 }}
 
 #status_bar {{
     dock: bottom;
     height: 1;
-    background: {t.surface};
+    background: {t.surface_raised};
     color: {t.muted};
     padding: 0 1;
     border-top: solid {t.border};
 }}
 
 Footer {{
-    background: {t.surface};
+    background: {t.surface_raised};
     color: {t.muted};
 }}
 
-KillConfirmModalScreen {{
+KillConfirmModalScreen, ApprovalModalScreen, PluginInstallModalScreen {{
     align: center middle;
-    background: rgba(0, 0, 0, 0.7);
+    background: rgba(0, 0, 0, 0.75);
 }}
 
-#kill_dialog {{
-    width: 60;
+#kill_dialog, #approval_dialog, #plugin_install_dialog {{
+    width: 68;
     height: auto;
-    background: {t.surface};
-    border: double {t.stamp_err_color};
+    background: {t.surface_overlay};
+    border: heavy {t.stamp_err_color};
     padding: 1 2;
 }}
 
-#kill_title {{
+#approval_dialog {{
+    border: heavy {t.accent};
+}}
+
+#plugin_install_dialog {{
+    width: 72;
+    border: heavy {t.stamp_warn_color};
+}}
+
+#kill_title, #approval_title, #plugin_title {{
     text-align: center;
     width: 100%;
     color: {t.stamp_err_color};
     text-style: bold;
     padding-bottom: 1;
+    border-bottom: solid {t.border};
 }}
 
-#kill_msg {{
+#approval_title {{
+    color: {t.accent};
+}}
+
+#plugin_title {{
+    color: {t.stamp_warn_color};
+}}
+
+#kill_msg, #approval_desc {{
     text-align: center;
     color: {t.text};
     padding: 1 0;
 }}
 
-#kill_buttons {{
+#kill_buttons, #approval_buttons, #plugin_buttons {{
     align: center middle;
     height: auto;
     margin-top: 1;
 }}
 
-#kill_buttons Button {{
+#kill_buttons Button, #approval_buttons Button, #plugin_buttons Button {{
     margin: 0 1;
 }}
 """
@@ -536,10 +643,10 @@ ChatScreen {{
 
 #chat_header {{
     height: 2;
-    background: {t.surface};
+    background: {t.surface_raised};
     color: {t.primary};
     padding: 0 1;
-    border-bottom: solid {t.accent};
+    border-bottom: solid {t.border};
 }}
 
 #transcript {{
@@ -553,23 +660,27 @@ ChatScreen {{
     height: auto;
     max-height: 4;
     background: {t.background};
-    color: {t.primary};
+    color: {t.accent};
     padding: 0 2;
 }}
 
 #chat_input {{
     dock: bottom;
-    background: {t.surface};
+    background: {t.surface_raised};
     color: {t.text};
-    border: solid {t.accent};
+    border: solid {t.border_strong};
     height: 3;
+}}
+
+#chat_input:focus {{
+    border: heavy {t.accent};
 }}
 """
 
 
 def persist_theme_to_settings(theme_name: str, config_path: Optional[str] = None) -> bool:
     """Persist the selected theme name into settings.yaml under ui.theme (Q3)."""
-    import os
+    import re
 
     import yaml
 
@@ -616,8 +727,6 @@ def persist_theme_to_settings(theme_name: str, config_path: Optional[str] = None
 
     # 2. Fallback: Surgical regex replacement to preserve comments and structure 100%
     try:
-        import re
-
         with open(target_path, "r", encoding="utf-8") as f:
             content = f.read()
 

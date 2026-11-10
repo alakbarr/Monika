@@ -18,7 +18,6 @@ interface GlobalStatusBarProps {
 export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandPalette }) => {
   const {
     activeTab,
-    setActiveTab,
     positions,
     agentSheetOpen,
     toggleAgentSheet,
@@ -29,14 +28,11 @@ export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandP
 
   const activeWorkspace =
     WORKSPACES.find((w) => w.subTabs.some((s) => s.id === activeTab)) || WORKSPACES[0];
-
-  const handleSelectChapter = (defaultTab: string) => {
-    sounds.playClick('typewriter');
-    setActiveTab(defaultTab);
-  };
+  const activeSubTab =
+    activeWorkspace.subTabs.find((s) => s.id === activeTab) || activeWorkspace.subTabs[0];
 
   return (
-    <div className="floating-dock-wrapper no-print" role="navigation" aria-label="Primary Chapter Dock">
+    <div className="floating-dock-wrapper no-print" role="region" aria-label="Status and Command Bar">
       {/* Expandable Agent Dialogue Sheet (kept mounted so WebSocket stream stays live) */}
       <div
         className="floating-dock-sheet"
@@ -81,56 +77,50 @@ export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandP
         </div>
       </div>
 
-      {/* Floating Architectural Command Dock */}
+      {/* Institutional Sticky Status & Command Bar (Non-Occluding) */}
       <div className="floating-dock-bar">
-        {/* Left: 5 Editorial Chapters (I - V) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', overflowX: 'auto' }}>
-          {WORKSPACES.map((w) => {
-            const isActive = activeWorkspace.id === w.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => handleSelectChapter(w.defaultTab)}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  height: '32px',
-                  padding: '0 11px',
-                  background: isActive ? 'var(--color-ink)' : 'transparent',
-                  color: isActive ? 'var(--color-on-inverted)' : 'var(--color-ink-secondary)',
-                  border: isActive ? '1px solid var(--color-ink)' : '1px solid transparent',
-                  borderRadius: 'var(--radius-lg)',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 'var(--text-xs)',
-                  fontWeight: isActive ? 600 : 500,
-                  letterSpacing: '0.04em',
-                  cursor: 'pointer',
-                  whiteSpace: 'nowrap',
-                  transition: 'background-color 120ms ease, color 120ms ease',
-                }}
-              >
-                <span style={{ opacity: isActive ? 0.85 : 0.65 }}>{w.roman}.</span>
-                <span>{w.label}</span>
-                {w.id === 'capital' && openPositionsCount > 0 && (
-                  <span
-                    className="tabular-nums"
-                    style={{
-                      padding: '1px 5px',
-                      fontSize: 'var(--text-xs)',
-                      fontWeight: 700,
-                      background: isActive ? 'var(--color-on-inverted)' : 'var(--color-gain)',
-                      color: isActive ? 'var(--color-ink)' : 'var(--color-on-inverted)',
-                      borderRadius: 'var(--radius-xs)',
-                    }}
-                  >
-                    {openPositionsCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        {/* Left: Active Context & Keyboard Reference */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+            overflowX: 'auto',
+            fontFamily: 'var(--font-mono)',
+            fontSize: 'var(--text-xs)',
+            color: 'var(--color-ink-secondary)',
+          }}
+        >
+          <span style={{ fontWeight: 600, color: 'var(--color-ink)', whiteSpace: 'nowrap' }}>
+            {activeWorkspace.roman}. {activeWorkspace.label.toUpperCase()} / {activeSubTab.label.toUpperCase()}
+          </span>
+          {openPositionsCount > 0 && (
+            <span
+              className="tabular-nums"
+              style={{
+                padding: '1px 6px',
+                fontSize: 'var(--text-xs)',
+                fontWeight: 700,
+                background: 'var(--color-gain-bg)',
+                color: 'var(--color-gain)',
+                border: '1px solid var(--color-gain-border)',
+                borderRadius: 'var(--radius-xs)',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {openPositionsCount} OPEN POS
+            </span>
+          )}
+          <span
+            style={{
+              color: 'var(--color-ink-muted)',
+              whiteSpace: 'nowrap',
+              borderLeft: '1px solid var(--color-rule)',
+              paddingLeft: '12px',
+            }}
+          >
+            [1–5] Chapters · [C] Console · [R] Refresh · [?] Shortcuts
+          </span>
         </div>
 
         {/* Right: Expandable Agent Dialogue Trigger + Command Palette Trigger */}
@@ -145,12 +135,12 @@ export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandP
               display: 'inline-flex',
               alignItems: 'center',
               gap: '7px',
-              height: '32px',
+              height: '28px',
               padding: '0 12px',
               background: agentSheetOpen ? 'var(--color-gain)' : 'var(--color-well)',
               color: agentSheetOpen ? 'var(--color-on-inverted)' : 'var(--color-ink)',
               border: '1px solid var(--color-glass-border)',
-              borderRadius: 'var(--radius-lg)',
+              borderRadius: 'var(--radius-md)',
               boxShadow: 'var(--shadow-btn)',
               fontFamily: 'var(--font-sans)',
               fontSize: 'var(--text-body-sm)',
@@ -173,13 +163,13 @@ export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandP
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '5px',
-                height: '32px',
+                gap: '4px',
+                height: '28px',
                 padding: '0 9px',
                 background: 'var(--color-well)',
                 color: 'var(--color-ink-secondary)',
                 border: '1px solid var(--color-glass-border)',
-                borderRadius: 'var(--radius-lg)',
+                borderRadius: 'var(--radius-md)',
                 fontFamily: 'var(--font-mono)',
                 fontSize: 'var(--text-xs)',
                 fontWeight: 600,
@@ -187,7 +177,7 @@ export const GlobalStatusBar: React.FC<GlobalStatusBarProps> = ({ onOpenCommandP
               }}
             >
               <Command size={12} />
-              <span>⌘K</span>
+              <span>K</span>
             </button>
           )}
         </div>

@@ -90,24 +90,25 @@ export const BreadcrumbBar: React.FC = () => {
 
           {/* Quick Chapter Switcher Ribbon (I - V) */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-            {WORKSPACES.map((w) => {
+            {WORKSPACES.map((w, idx) => {
               const isCurrentChapter = activeWorkspace.id === w.id;
               return (
                 <button
                   key={w.id}
                   type="button"
+                  title={`Switch to Chapter ${w.roman}: ${w.label} (Shortcut: ${idx + 1})`}
                   onClick={() => handleSelectSubTab(w.defaultTab)}
                   style={{
-                    height: '26px',
+                    height: '28px',
                     padding: '0 10px',
                     background: isCurrentChapter ? 'var(--color-ink)' : 'var(--color-well)',
                     color: isCurrentChapter ? 'var(--color-on-inverted)' : 'var(--color-ink-secondary)',
                     border: '1px solid var(--color-glass-border)',
-                    borderRadius: 'var(--radius-pill)',
+                    borderRadius: 'var(--radius-md)',
                     fontFamily: 'var(--font-mono)',
                     fontSize: 'var(--text-xs)',
                     fontWeight: isCurrentChapter ? 600 : 500,
-                    letterSpacing: '0.05em',
+                    letterSpacing: '0.04em',
                     cursor: 'pointer',
                     transition: 'all 120ms ease',
                   }}

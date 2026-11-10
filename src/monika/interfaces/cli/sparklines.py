@@ -1,21 +1,23 @@
 # ==============================================================================
-# File: cli/sparklines.py
-# Description: Terminal Braille Sparklines & Gauge Renderers
+# File: src/monika/interfaces/cli/sparklines.py
+# Description: Terminal Braille Sparklines & Gauge Renderers (with ASCII Fallback)
 # ==============================================================================
 
-"""
-Terminal charting utilities for Monika AI Trading Agent.
+"""Terminal charting utilities for Monika AI Trading Agent.
 
 Pure Python braille sparklines and bar gauges with zero third-party dependencies.
-Renders PnL trends, VIX curves, equity trajectories, and context window gauges.
+Renders PnL trends, VIX curves, equity trajectories, and context window gauges,
+with automatic ASCII fallback when `MONIKA_ASCII_ONLY=1` is set.
 """
 
+from __future__ import annotations
+
 import math
+import os
 from typing import Any, List, Optional, Sequence, Tuple
 
 BRAILLE_BASE = 0x2800
 # (left_dot, right_dot) for rows from top (row 3) down to bottom (row 0)
-# Dot 1 & 4 (top), Dot 2 & 5 (upper-mid), Dot 3 & 6 (lower-mid), Dot 7 & 8 (bottom)
 BRAILLE_DOTS: Tuple[Tuple[int, int], ...] = (
     (0x01, 0x08),  # Row 3 (top)
     (0x02, 0x10),  # Row 2
@@ -23,25 +25,28 @@ BRAILLE_DOTS: Tuple[Tuple[int, int], ...] = (
     (0x40, 0x80),  # Row 0 (bottom)
 )
 
+ASCII_SPARK_RAMP = "._-=+*#%"
 
-def braille_sparkline(values: Sequence[float], width: int = 20) -> str:
-    """
-    Render values as a braille sparkline.
 
-    Each braille character provides 2 horizontal columns and 4 vertical levels.
-    Supports padding when fewer values than required, truncating when more.
+def _use_ascii(explicit: Optional[bool]) -> bool:
+    if explicit is not None:
+        return explicit
+    return bool(os.environ.get("MONIKA_ASCII_ONLY", "").strip())
 
-    Args:
-        values: Sequence of numeric values.
-        width: Number of terminal character columns to render.
 
-    Returns:
-        String of braille characters of length `width`.
-    """
+def braille_sparkline(
+    values: Sequence[float],
+    width: int = 20,
+    *,
+    ascii_only: Optional[bool] = None,
+) -> str:
+    """Render values as a braille sparkline (or ASCII ramp when ascii_only=True)."""
     if width <= 0:
         return ""
+    use_ascii = _use_ascii(ascii_only)
+    empty_char = "." if use_ascii else chr(BRAILLE_BASE)
     if not values:
-        return chr(BRAILLE_BASE) * width
+        return empty_char * width
 
     clean_vals: List[float] = []
     for v in values:
@@ -53,12 +58,20 @@ def braille_sparkline(values: Sequence[float], width: int = 20) -> str:
             continue
 
     if not clean_vals:
-        return chr(BRAILLE_BASE) * width
+        return empty_char * width
 
     mn, mx = min(clean_vals), max(clean_vals)
     rng = mx - mn
     if rng <= 0.0:
         rng = 1.0
+
+    if use_ascii:
+        norm_ascii = [int((v - mn) / rng * (len(ASCII_SPARK_RAMP) - 0.01)) for v in clean_vals]
+        if len(norm_ascii) > width:
+            norm_ascii = norm_ascii[-width:]
+        elif len(norm_ascii) < width:
+            norm_ascii = [0] * (width - len(norm_ascii)) + norm_ascii
+        return "".join(ASCII_SPARK_RAMP[max(0, min(len(ASCII_SPARK_RAMP) - 1, idx))] for idx in norm_ascii)
 
     target = width * 2
     norm = [int((v - mn) / rng * 3.99) for v in clean_vals]
@@ -90,21 +103,10 @@ def bar_gauge(
     thresholds: Tuple[float, float] = (0.5, 0.8),
     colors: Optional[Tuple[str, str, str]] = None,
     theme: Optional[Any] = None,
+    *,
+    ascii_only: Optional[bool] = None,
 ) -> Tuple[str, str]:
-    """
-    Render a horizontal text bar gauge with threshold-based coloring.
-
-    Args:
-        value: Current numeric value.
-        max_val: Maximum expected value.
-        width: Total character width of the gauge.
-        thresholds: (warn_threshold, critical_threshold) as ratios 0.0 - 1.0.
-        colors: Optional (ok_color, warn_color, critical_color) hex codes.
-        theme: Optional ThemePack instance to derive semantic colors.
-
-    Returns:
-        (bar_string, color_hex) tuple.
-    """
+    """Render a horizontal text bar gauge with threshold-based coloring."""
     if colors is None:
         if (
             theme is not None
@@ -133,7 +135,9 @@ def bar_gauge(
 
     filled = int(round(ratio * width))
     filled = max(0, min(width, filled))
-    bar = "█" * filled + "░" * (width - filled)
+    use_ascii = _use_ascii(ascii_only)
+    fill_ch, empty_ch = ("#", "-") if use_ascii else ("█", "░")
+    bar = fill_ch * filled + empty_ch * (width - filled)
 
     if ratio < thresholds[0]:
         color = colors[0]

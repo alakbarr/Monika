@@ -68,26 +68,33 @@ class TradingDashboard(
     - Keybindings: q quit, p pause, k kill, c chat, r refresh, Tab switch tabs
     """
 
-    TITLE = "TradeAgent — Terminal Dashboard"
+    TITLE = "MONIKA — Autonomous Trading Harness"
 
     BINDINGS = [
-        Binding("f1", "help", "F1 Help", show=True),
-        Binding("f2", "tab_overview", "F2 Desk", show=True),
-        Binding("f3", "tab_analysis", "F3 Intel", show=True),
-        Binding("f4", "tab_performance", "F4 Perf", show=True),
-        Binding("f5", "tab_chat", "F5 Chat", show=True),
-        Binding("f6", "tab_plugins", "F6 Plug", show=True),
-        Binding("f8", "pause", "F8 Pause", show=True),
-        Binding("f9", "kill", "F9 Kill", show=True),
-        Binding("f10", "quit", "F10 Quit", show=True),
+        Binding("f1", "help", "Help", show=True),
+        Binding("1", "tab_overview", "I.Capital", show=True),
+        Binding("2", "tab_signals", "II.Journal", show=True),
+        Binding("3", "tab_risk", "III.Risk", show=True),
+        Binding("4", "tab_analysis", "IV.Lab", show=True),
+        Binding("5", "tab_chat", "V.Atelier", show=True),
+        Binding("f8", "pause", "Pause", show=True),
+        Binding("f9", "kill", "Halt/Kill", show=True),
+        Binding("f10", "quit", "Quit", show=True),
+        Binding("f2", "tab_overview", "Desk", show=False),
+        Binding("f3", "tab_analysis", "Intel", show=False),
+        Binding("f4", "tab_performance", "Perf", show=False),
+        Binding("f5", "tab_chat", "Chat", show=False),
+        Binding("f6", "tab_plugins", "Plugins", show=False),
+        Binding("f7", "tab_market", "Market", show=False),
         Binding("tab", "switch_tab", "Next Tab", show=False),
         Binding("shift+tab", "prev_tab", "Prev Tab", show=False),
-        Binding("1", "tab_overview", "Overview", show=False),
-        Binding("2", "tab_analysis", "Analysis", show=False),
-        Binding("3", "tab_performance", "Performance", show=False),
-        Binding("4", "tab_chat", "Chat", show=False),
+        Binding("6", "tab_performance", "Performance", show=False),
+        Binding("7", "tab_market", "Market", show=False),
+        Binding("8", "tab_plugins", "Plugins", show=False),
+        Binding("9", "tab_benchmark", "Benchmark", show=False),
         Binding("q", "quit", "Quit", show=False),
         Binding("p", "pause", "Pause Trading", show=False),
+        Binding("k", "kill", "Emergency Kill Switch", show=False),
         Binding("c", "chat", "Chat Mode", show=False),
         Binding("r", "refresh", "Refresh", show=False),
         Binding("t", "toggle_plugin", "Toggle ON/OFF", show=False),
@@ -179,7 +186,7 @@ class TradingDashboard(
                 with Horizontal(id="analysis_horizontal"):
                     with Vertical(id="analysis_container"):
                         yield Static("MULTI-AGENT PIPELINE EXECUTION TREE", classes="panel_title")
-                        yield AnalysisCycleTree(id="cycle_tree")
+                        yield AnalysisCycleTree(theme=self.theme_pack, id="cycle_tree")
                     with Vertical(id="analysis_log_container"):
                         yield Static("ANALYSIS PIPELINE & ARBITRATION AUDIT", classes="panel_title")
                         yield RichLog(id="analysis_detail_log", wrap=True, highlight=True, markup=True, max_lines=1000)
@@ -235,8 +242,11 @@ class TradingDashboard(
 
     async def on_mount(self) -> None:
         """Initialize UI widgets, start WebSocket listener and polling timer."""
+        if getattr(self, "size", None) and self.size.width > 0:
+            self.terminal_width = self.size.width
         # Setup DataTable with progressive width budgeting
         table = self.query_one("#positions_table", DataTable)
+        table.clear(columns=True)
         self._positions_narrow_mode = getattr(self, "terminal_width", 100) < 90
         if self._positions_narrow_mode:
             table.add_columns("Symbol", "Side", "Lots", "Entry", "PnL")
@@ -290,21 +300,20 @@ class TradingDashboard(
         )
 
         # Setup Activity Log
+        t = self.theme_pack
         log = self.query_one("#activity_log", RichLog)
-        log.write(
-            f"[bold {PHOSPHOR_AMBER}][ INITIALIZATION ][/] Monika Terminal TUI Active (Theme: {self.theme_pack.name})"
-        )
-        log.write(f"[dim {MUTED}]Connecting to market data feed...[/]")
+        log.write(f"[bold {t.accent}]\\[INITIALIZATION][/] Monika Terminal TUI Active (Theme: {t.name})")
+        log.write(f"[dim {t.muted}]Connecting to market data feed...[/]")
 
         # Setup Analysis Detail Log
         analysis_log = self.query_one("#analysis_detail_log", RichLog)
-        analysis_log.write(f"[dim {MUTED}]Analysis pipeline ready for cycle execution stream...[/]")
+        analysis_log.write(f"[dim {t.muted}]Analysis pipeline ready for cycle execution stream...[/]")
 
         # Setup Inline Chat Log
         inline_chat = self.query_one("#inline_chat_log", RichLog)
-        inline_chat.write(f"[bold {PHOSPHOR_AMBER}][ DESK CONSOLE ][/] Monika Autonomous AI Desk Console Ready.")
+        inline_chat.write(f"[bold {t.accent}]\\[DESK CONSOLE][/] Monika Autonomous AI Desk Console Ready.")
         inline_chat.write(
-            f"[dim {MUTED}]Type your query in the bottom input bar to chat inline, or press 'c' for full overlay.[/]\n"
+            f"[dim {t.muted}]Type your query in the bottom input bar to chat inline, or press 'c' for full overlay.[/]\n"
         )
 
         # Setup Plugins Table
@@ -319,8 +328,9 @@ class TradingDashboard(
         bench_table.add_columns("Rank", "Model", "Avg Score", "Pass Rate", "Avg Latency", "Avg Cost", "Tasks")
         asyncio.create_task(self.refresh_benchmark_table())
 
-        # Initial refresh
+        # Initial refresh and keyboard-first focus on active workspace table (press ':' for command bar)
         await self.refresh_data()
+        self.set_focus(table)
 
         # Start periodic polling timer
         self.set_interval(self.refresh_interval, self._scheduled_refresh)

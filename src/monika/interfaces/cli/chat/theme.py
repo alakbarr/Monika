@@ -1,16 +1,18 @@
 # ==============================================================================
-# File: cli/chat/theme.py
-# Description: Design System tokens, Glyphs, and Palette for Monika CLI Chat
+# File: src/monika/interfaces/cli/chat/theme.py
+# Description: Design System Tokens, Glyphs, and Palette for Monika CLI Chat
 # ==============================================================================
 
+"""Design tokens, typographic glyphs, and box-drawing elements for Monika Chat CLI.
+
+Harmonized with the Monika Swiss Precision design system (`generated_tokens.py`).
 """
-Design tokens, typographic glyphs, and box-drawing elements for Monika Chat CLI.
-Harmonized with Monika's institutional brass & phosphor amber aesthetic.
-"""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict
 
+from monika.interfaces.cli.generated_tokens import SHARED_GLYPHS
 from monika.interfaces.cli.theme import (
     BEAR_LOSS,
     BORDER,
@@ -22,18 +24,19 @@ from monika.interfaces.cli.theme import (
     PAPER,
     PHOSPHOR_AMBER,
     SURFACE,
+    WARN_AMBER,
     ThemePack,
     get_theme,
 )
 
-# Semantic UI Glyphs
-GLYPH_USER = ""
-GLYPH_AGENT = "◈"
-GLYPH_THINK = ""
-GLYPH_TOOL = ""
-GLYPH_SUCCESS = "[OK]"
-GLYPH_ERROR = ""
-GLYPH_WARN = "[PERINGATAN]"
+# Semantic UI Glyphs (non-color role differentiators for WCAG 1.4.1)
+GLYPH_USER = SHARED_GLYPHS["chat_user"]["unicode"]
+GLYPH_AGENT = SHARED_GLYPHS["chat_agent"]["unicode"]
+GLYPH_THINK = SHARED_GLYPHS["chat_think"]["unicode"]
+GLYPH_TOOL = SHARED_GLYPHS["chat_tool"]["unicode"]
+GLYPH_SUCCESS = SHARED_GLYPHS["step_completed"]["unicode"]
+GLYPH_ERROR = SHARED_GLYPHS["chat_error"]["unicode"]
+GLYPH_WARN = "!"
 GLYPH_ARROW_RIGHT = "→"
 GLYPH_DOT = "•"
 GLYPH_BRANCH = "├──"
@@ -69,7 +72,7 @@ class ChatPalette:
     tool_dim: str = MUTED
     success: str = BULL_PROFIT
     danger: str = BEAR_LOSS
-    warning: str = BRASS
+    warning: str = WARN_AMBER
     text: str = PAPER
     muted: str = MUTED
     dim: str = DIM
@@ -92,7 +95,7 @@ def get_chat_palette(theme_name: str = "retro_vintage") -> ChatPalette:
         tool_dim=tp.muted,
         success=tp.profit,
         danger=tp.loss,
-        warning=tp.accent,
+        warning=tp.warn,
         text=tp.text,
         muted=tp.muted,
         dim=tp.dim,

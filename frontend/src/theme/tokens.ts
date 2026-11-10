@@ -6,6 +6,14 @@
 // ==============================================================================
 
 import type { ITheme } from '@xterm/xterm';
+import {
+  ALABASTER_TOKENS,
+  CANONICAL_CHAPTERS,
+  OBSIDIAN_TOKENS,
+  SHARED_GLYPHS,
+} from './generated-tokens';
+
+export { ALABASTER_TOKENS, CANONICAL_CHAPTERS, OBSIDIAN_TOKENS, SHARED_GLYPHS };
 
 export const colors = {
   // Architectural Surfaces & Swiss Liquid Glass v4.0
@@ -125,21 +133,23 @@ export const radii = {
 /**
  * Lightweight-Charts Canvas Palette (requires resolved hex/rgba strings for HTML5 Canvas)
  */
-export const getChartPalette = (isLight: boolean) => ({
-  background: isLight ? '#FFFFFF' : '#121316',
-  textColor: isLight ? '#525660' : '#9CA3AF',
-  gridColor: isLight ? 'rgba(17, 18, 21, 0.05)' : 'rgba(243, 244, 246, 0.05)',
-  borderScale: isLight ? '#E5E7EB' : '#23262D',
-  upColor: isLight ? '#0D7A52' : '#10B981',
-  downColor: isLight ? '#C82838' : '#F43F5E',
-  obBull: isLight ? '#0D7A52' : '#10B981',
-  obBear: isLight ? '#C82838' : '#F43F5E',
-  fvgBull: isLight ? '#1D4ED8' : '#60A5FA',
-  fvgBear: isLight ? '#9A5B00' : '#F59E0B',
-  chochColor: isLight ? '#9A5B00' : '#F59E0B',
-  bosColor: isLight ? '#111215' : '#F3F4F6',
-  timesfmMedian: isLight ? '#1D4ED8' : '#60A5FA',
-  timesfmCone: isLight ? 'rgba(29, 78, 216, 0.28)' : 'rgba(96, 165, 250, 0.28)',
+export const getChartPalette = (isLight: boolean) => {
+  const t = isLight ? ALABASTER_TOKENS : OBSIDIAN_TOKENS;
+  return {
+    background: t['surface/0'],
+    textColor: t['text/secondary'],
+    gridColor: isLight ? 'rgba(17, 18, 21, 0.05)' : 'rgba(243, 244, 246, 0.05)',
+    borderScale: t['border/default'],
+    upColor: t['status/profit'],
+    downColor: t['status/loss'],
+    obBull: t['status/profit'],
+    obBear: t['status/loss'],
+    fvgBull: t['status/info'],
+    fvgBear: t['status/warn'],
+    chochColor: t['status/warn'],
+    bosColor: t['text/primary'],
+    timesfmMedian: t['status/info'],
+    timesfmCone: isLight ? 'rgba(29, 78, 216, 0.28)' : 'rgba(96, 165, 250, 0.28)',
 
   // Moving Averages (EMA / SMA / WMA)
   ema9: isLight ? '#2563EB' : '#60A5FA',
@@ -208,33 +218,34 @@ export const getChartPalette = (isLight: boolean) => ({
   yzVolLine: isLight ? '#6366F1' : '#818CF8',
 
   // Execution & AI Overlay Markers
-  posEntry: isLight ? '#1D4ED8' : '#3B82F6',
-  posSl: isLight ? '#DC2626' : '#EF4444',
-  posTp: isLight ? '#0D7A52' : '#10B981',
+  posEntry: t['status/info'],
+  posSl: t['status/loss'],
+  posTp: t['status/profit'],
   aiEntry: isLight ? '#7C3AED' : '#8B5CF6',
   aiSl: isLight ? '#B91C1C' : '#F87171',
   aiTp: isLight ? '#059669' : '#34D399',
-});
+  };
+};
 
 /**
- * XTerm.js Terminal Themes (Swiss Editorial Light & Obsidian Dark)
+ * XTerm.js Terminal Themes (Monika Swiss Precision Obsidian & Alabaster)
  */
 export const DARK_TERMINAL_THEME: ITheme = {
-  background: '#0E0F12',
-  foreground: '#F3F4F6',
-  cursor: '#10B981',
-  cursorAccent: '#0E0F12',
-  selectionBackground: 'rgba(243, 244, 246, 0.2)',
+  background: OBSIDIAN_TOKENS['surface/0'],
+  foreground: OBSIDIAN_TOKENS['text/primary'],
+  cursor: OBSIDIAN_TOKENS['accent/primary'],
+  cursorAccent: OBSIDIAN_TOKENS['surface/0'],
+  selectionBackground: 'rgba(56, 189, 248, 0.22)',
   selectionForeground: '#FFFFFF',
-  black: '#121316',
-  red: '#F43F5E',
-  green: '#10B981',
-  yellow: '#F59E0B',
-  blue: '#60A5FA',
+  black: OBSIDIAN_TOKENS['surface/0'],
+  red: OBSIDIAN_TOKENS['status/loss'],
+  green: OBSIDIAN_TOKENS['status/profit'],
+  yellow: OBSIDIAN_TOKENS['status/warn'],
+  blue: OBSIDIAN_TOKENS['status/info'],
   magenta: '#A78BFA',
-  cyan: '#34D399',
-  white: '#F3F4F6',
-  brightBlack: '#686D78',
+  cyan: OBSIDIAN_TOKENS['accent/primary'],
+  white: OBSIDIAN_TOKENS['text/primary'],
+  brightBlack: OBSIDIAN_TOKENS['text/muted'],
   brightRed: '#FB7185',
   brightGreen: '#34D399',
   brightYellow: '#FBBF24',
@@ -245,21 +256,21 @@ export const DARK_TERMINAL_THEME: ITheme = {
 };
 
 export const LIGHT_TERMINAL_THEME: ITheme = {
-  background: '#FFFFFF',
-  foreground: '#111215',
-  cursor: '#111215',
-  cursorAccent: '#FFFFFF',
-  selectionBackground: 'rgba(17, 18, 21, 0.14)',
-  selectionForeground: '#111215',
-  black: '#111215',
-  red: '#C82838',
-  green: '#0D7A52',
-  yellow: '#9A5B00',
-  blue: '#1D4ED8',
+  background: ALABASTER_TOKENS['surface/0'],
+  foreground: ALABASTER_TOKENS['text/primary'],
+  cursor: ALABASTER_TOKENS['accent/primary'],
+  cursorAccent: ALABASTER_TOKENS['surface/0'],
+  selectionBackground: 'rgba(3, 105, 161, 0.16)',
+  selectionForeground: ALABASTER_TOKENS['text/primary'],
+  black: ALABASTER_TOKENS['text/primary'],
+  red: ALABASTER_TOKENS['status/loss'],
+  green: ALABASTER_TOKENS['status/profit'],
+  yellow: ALABASTER_TOKENS['status/warn'],
+  blue: ALABASTER_TOKENS['status/info'],
   magenta: '#6D28D9',
-  cyan: '#0F766E',
-  white: '#F7F8FA',
-  brightBlack: '#525660',
+  cyan: ALABASTER_TOKENS['accent/primary'],
+  white: ALABASTER_TOKENS['surface/1'],
+  brightBlack: ALABASTER_TOKENS['text/muted'],
   brightRed: '#E11D48',
   brightGreen: '#059669',
   brightYellow: '#B45309',

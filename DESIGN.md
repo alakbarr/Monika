@@ -1,75 +1,125 @@
 ---
 name: monika-design-system
-description: Authoritative design specification for the Monika Autonomous Quantitative Trading Desk featuring the original Monika Swiss Editorial & Unboxed Sculptural architecture. Reference whenever editing UI components, layouts, or stylesheets. Interactive visual specification located at docs/design_system.html.
+description: Authoritative unified design specification for the Monika Autonomous Quantitative Trading Desk across Web Dashboard (React 19 + Vite) and Terminal UI / TUI (Textual + Rich). Reference whenever editing UI components, layouts, or stylesheets.
 ---
 
-# DESIGN.md — Monika Design System Specification (v4.0)
-### Original Monika Visual & Typographic Grammar · Swiss Liquid Glass & Editorial Precision · Dual Mode
+# DESIGN.md — Monika Unified Design System Specification (v5.0)
+### Monika Swiss Precision · Unified Web & Terminal UI Architecture · Dual Mode
 
-> "Where autonomous quantitative rigor meets optical crystal clarity — zero AI-slop neon gradients, zero fail-open fallbacks, and 100% typographic and numerical truth."
-
-> **Interactive Reference**: Open [`docs/design_system.html`](docs/design_system.html) in any browser to inspect the live interactive Light (`#FFFFFF`) Frosted Quartz and Dark (`#121316`) Smoked Obsidian Liquid Glass surface spectrum, specular rim lighting, typographic hierarchy, sculptural equity monument, and borderless ledger primitives.
-
----
-
-## 1. Design Philosophy & Original Monika Identity
-
-Monika establishes its own original **Swiss Liquid Glass & Editorial Precision** visual architecture engineered specifically for institutional quantitative trading and autonomous multi-agent reasoning:
-
-1. **Three-Plane Optical Material Hierarchy (Swiss Liquid Glass)**:
-   - **Plane 0 — Ambient Optical Canvas**: Subtle radial luminance pools (`--glass-ambient-canvas`) beneath the workspace provide depth for floating crystal surfaces to refract.
-   - **Plane 1 — Machined Crystal Wells (`.liquid-glass-panel`, `.ledger-card`, `.cockpit-bar`)**: Translucent crystal surfaces (`--color-glass-surface`) with saturated optical blur (`backdrop-filter: blur(16px) saturate(175%)`), `1px solid var(--color-glass-border)`, and physical **Specular Rim Lighting** (`inset 0 1px 0 0 var(--color-glass-specular-top)`).
-   - **Plane 2 — Floating Liquid Glass Chrome (`.liquid-glass-chrome`, `.floating-dock-bar`, modals & drawers)**: High-refraction Liquid Glass (`backdrop-filter: blur(24px) saturate(200%)`), dual-edge specular bevels, and SVG optical refraction (`#monika-liquid-refraction`).
-2. **Sculptural Hero Equity Monument (Strict Fail-Closed Telemetry)**: Portfolio net liquidation value is rendered at `56px–64px` (`tabular-nums`) with muted cents (`.80`) and an interactive scrubbing equity curve. If verified account equity is unavailable, the monument fails closed (`UNVERIFIED`) and never displays fabricated fallback numbers.
-3. **Achromatic Discipline (90% Achromatic Crystal, 10% Signal)**: Focus rings, active buttons, and chapter tabs use pure black/white inversion (`var(--color-ink)` / `var(--color-on-inverted)`). Chromatic color is strictly reserved for financial truth and safety state: Emerald Gain (`--color-gain`), Crimson Loss/Halt (`--color-loss`), and Amber Paper/Warning (`--color-warn`).
-4. **Tri-Font Editorial System**:
-   - `Instrument Serif` (`--font-editorial`): Chapter titles, narrative synthesis headlines, and Bull/Bear dialectic pull-quotes.
-   - `Plus Jakarta Sans` (`--font-sans`): UI labels, structural headers, and readable prose.
-   - `JetBrains Mono` (`--font-mono`): Tabular financial figures (`tabular-nums`), tickets, latencies, and SHA-256 hashes.
+> "Where autonomous quantitative rigor meets optical architectural clarity — one unified visual identity across Web and Terminal, zero decorative noise, zero fail-open fallbacks, and 100% typographic and numerical truth."
 
 ---
 
-## 2. Color System (WCAG 2.2 AA Verified)
+## 1. Unified Design Philosophy ("Monika Swiss Precision")
 
-### 2.1 Light Mode — Clean Pure Alabaster (`:root[data-theme="light"]`)
+Monika is a single product experienced across two first-class surfaces:
+- **Web Dashboard**: React 19 + Vite (`frontend/`)
+- **Terminal UI (TUI) & CLI**: Textual + Rich (`src/monika/interfaces/cli/`)
 
-| Token | Hex | Contrast vs `#FFFFFF` | Role |
+Operators switching between browser and terminal experience **one unified design family**:
+1. **Single Source of Truth (`design/tokens/monika-tokens.json`)**:
+   - All semantic colors (`obsidian`, `alabaster`, `high_contrast`), spacing scales, radius scales, motion timings, status glyphs, and the 5 canonical chapters are defined in W3C Design Tokens format at `design/tokens/monika-tokens.json`.
+   - `venv\Scripts\python.exe scripts/generate_design_tokens.py` deterministically generates:
+     - `frontend/src/theme/generated-tokens.css`
+     - `frontend/src/theme/generated-tokens.ts`
+     - `src/monika/interfaces/cli/generated_tokens.py` (including CIELAB $\Delta E_{76}$ nearest-neighbor `XTERM256_FALLBACKS` and `ANSI16_FALLBACKS`).
+   - Drift check: `venv\Scripts\python.exe scripts/generate_design_tokens.py --check`.
+2. **Solid Layered Architectural Surfaces (No Decorative Refraction)**:
+   - Depth is communicated via 4 crisp surface steps (`surface/0` through `surface/3`) and `1px solid` structural hairlines (`border/subtle`, `border/default`, `border/strong`).
+   - Web avoids heavy `backdrop-filter: blur(24px)` or SVG refraction filters; TUI avoids legacy `double` box-drawing borders in favor of clean `solid` (`─ │ ┌ ┐ └ ┘`) and `heavy` (`━ ┃`) borders.
+3. **Strict Non-Color Redundancy (WCAG 2.2 AA — 1.4.1 & 1.4.3)**:
+   - Every semantic state pairs hex color with an explicit symbol or glyph (`+`/`-`, `▲`/`▼`, `✓`/`✗`, `●`/`◐`/`○`, `■`, `◆`, `›`) so meaning is preserved even under `NO_COLOR=1` or monochrome terminals.
+4. **Sculptural Hero Equity Monument (Strict Fail-Closed Telemetry)**:
+   - Portfolio net liquidation value is rendered with `tabular-nums`. If verified account equity is unavailable, the display fails closed (`UNVERIFIED`) and never fabricates fallback numbers.
+
+---
+
+## 2. Canonical Color Tokens (WCAG 2.2 AA Verified)
+
+### 2.1 Dark Mode — Graphite Obsidian (`obsidian` — Default on TUI & Dark Web)
+
+| Semantic Token | Hex | Contrast vs `surface/0` (`#121316`) | Role |
 |---|---|---|---|
-| `--color-canvas` | `#FFFFFF` | — | Open architectural canvas |
-| `--color-well` | `#F7F8FA` | — | Subtle secondary well / hover row |
-| `--color-ink` | `#111215` | `18.8:1` | Primary carbon ink & active inversion |
-| `--color-ink-secondary` | `#525660` | `7.3:1` | Secondary labels & prose |
-| `--color-ink-muted` | `#686D78` | `5.1:1` | Captions, kickers, & timestamps |
-| `--color-rule` | `#E5E7EB` | — | 1px structural hairline divider |
-| `--color-gain` | `#0D7A52` | `5.4:1` | Verified profit, long/buy, nominal status |
-| `--color-loss` | `#C82838` | `5.6:1` | Loss, short/sell, circuit breaker halt |
-| `--color-warn` | `#9A5B00` | `5.3:1` | Paper trading mode, caution thresholds |
+| `surface/0` | `#121316` | — | Base architectural canvas (Web & TUI `Screen`) |
+| `surface/1` | `#17191D` | — | Standard panel, card, and even table row surface |
+| `surface/2` | `#1E2026` | — | Raised surface, table header, input control, L0 ribbon |
+| `surface/3` | `#252830` | — | Modal, command palette, active tab surface |
+| `border/subtle` | `#22252D` | — | Internal row divider hairline |
+| `border/default` | `#2E323D` | — | Standard 1px structural panel border |
+| `border/strong` | `#4B5263` | `3.1:1` | Focused or emphasized structural border |
+| `text/primary` | `#F3F4F6` | `16.4:1` | Primary crisp ink |
+| `text/secondary` | `#A1A8B8` | `7.6:1` | Secondary labels & column headers |
+| `text/muted` | `#828B9E` | `5.5:1` (`5.14:1` vs `surface/1`) | Captions, kickers, & timestamps |
+| `accent/primary` | `#38BDF8` | `8.9:1` | Interactive focus ring & active indicator |
+| `status/profit` | `#10B981` | `7.4:1` | Positive PnL (`+`), BUY (`▲`), NOMINAL (`●`), PASS (`✓`) |
+| `status/loss` | `#F43F5E` | `5.1:1` | Negative PnL (`-`), SELL (`▼`), HALTED (`■`), FAIL (`✗`) |
+| `status/warn` | `#F59E0B` | `8.6:1` | PAPER mode (`◆`), STALE (`◐`), warning threshold |
+| `status/info` | `#60A5FA` | `6.7:1` | Running pipeline stage (`▶`), telemetry info |
 
-### 2.2 Dark Mode — Neutral Graphite Obsidian (`:root[data-theme="dark"]`)
+### 2.2 Light Mode — Pure Alabaster (`alabaster` — Light Web & TUI `daylight`/`alabaster`)
 
-| Token | Hex | Contrast vs `#121316` | Role |
+| Semantic Token | Hex | Contrast vs `surface/0` (`#FFFFFF`) | Role |
 |---|---|---|---|
-| `--color-canvas` | `#121316` | — | Neutral graphite obsidian canvas |
-| `--color-well` | `#17191D` | — | Subtle recessed well / hover row |
-| `--color-ink` | `#F3F4F6` | `16.4:1` | Primary alabaster ink |
-| `--color-ink-secondary` | `#9CA3AF` | `7.4:1` | Secondary labels & prose |
-| `--color-ink-muted` | `#848B98` | `5.2:1` | Captions, kickers, & timestamps |
-| `--color-rule` | `#23262D` | — | 1px structural hairline divider |
-| `--color-gain` | `#10B981` | `7.6:1` | Verified profit, long/buy, nominal status |
-| `--color-loss` | `#F43F5E` | `5.1:1` | Loss, short/sell, circuit breaker halt |
-| `--color-warn` | `#F59E0B` | `8.9:1` | Paper trading mode, caution thresholds |
+| `surface/0` | `#FFFFFF` | — | Pure Alabaster base canvas |
+| `surface/1` | `#F7F6F2` | — | Warm stone panel and card surface |
+| `surface/2` | `#EFECE6` | — | Raised surface, table header, input control |
+| `surface/3` | `#E5E0D5` | — | Modal, command palette, active tab surface |
+| `border/subtle` | `#E8E4DB` | — | Internal row divider hairline |
+| `border/default` | `#D5CFC2` | — | Standard 1px structural panel border |
+| `border/strong` | `#7A7365` | `4.6:1` | Focused or emphasized structural border |
+| `text/primary` | `#111315` | `18.6:1` | Primary carbon ink |
+| `text/secondary` | `#4B5262` | `7.9:1` | Secondary labels & column headers |
+| `text/muted` | `#5C6475` | `5.9:1` (`5.46:1` vs `surface/1`) | Captions, kickers, & timestamps |
+| `accent/primary` | `#0369A1` | `6.1:1` | Interactive focus ring & active indicator |
+| `status/profit` | `#047857` | `5.5:1` | Positive PnL (`+`), BUY (`▲`), NOMINAL (`●`), PASS (`✓`) |
+| `status/loss` | `#BE123C` | `6.5:1` | Negative PnL (`-`), SELL (`▼`), HALTED (`■`), FAIL (`✗`) |
+| `status/warn` | `#B45309` | `5.0:1` | PAPER mode (`◆`), STALE (`◐`), warning threshold |
+| `status/info` | `#1D4ED8` | `6.7:1` | Running pipeline stage (`▶`), telemetry info |
 
 ---
 
-## 3. Spatial Architecture & 5 Editorial Chapters
+## 3. Cross-Medium Translation Matrix (Web ↔ TUI)
 
-1. **L0 Whisper Horizon Safety Bar (`48px` top)**:
-   - Displays Monika emblem, unmistakable `PAPER` / `LIVE` mode badge with Graduation Gate progress (`32/50`), MT5/DB/WS telemetry dots, UTC clock, Theme switch, `+ NEW ORDER` drawer trigger, and guarded `#emergency-halt-btn` (`EMERGENCY HALT` / `RESUME TRADING`).
-2. **Open Canvas Chapters (Navigated via Unified Bottom Floating Dock)**:
-   - **I. Capital**: Sculptural 64px Equity Monument, interactive scrubbing equity curve, Multi-Asset SMC Candlestick chart, 6-cell continuous telemetry ribbon, and Asymmetric 7:5 Position Ledger + Editorial Investment Dispatch.
-   - **II. Journal**: Bull vs Bear Dialectics, Market Dispatches & Macro Brief, Interactive 5-Stage LangGraph DAG + Live Cycle Steering, Autonomous Memory Vault (with Playbook rollback), and Crystallized Skills.
-   - **III. Risk**: Mechanical Fortress & Circuit Breakers, Swiss linear exposure gauges, 8-Factor Risk Scorecard, Correlation Matrix, 50-Trade Graduation Gate, and Rolling Expectancy (`7d`/`14d`/`30d`).
-   - **IV. Lab**: Point-in-Time Historical Backtest Engine, Multi-Model LLM Benchmark Lab, and Token Consumption & Cost Ledger.
-   - **V. Atelier**: Configuration & YAML Diff Editor, OpenTelemetry Trace Waterfall & SHA-256 Lineage, Plugin Marketplace, Host Diagnostics, and PTY OS Terminal + Session Transcripts.
-3. **Unified Bottom Floating Dock & Expandable Agent Dialogue Sheet**:
-   - Persistent bottom dock switching Chapters `I–V` (`1–5` keys) and expanding the live `/ws/agent-chat` dialogue sheet (`Ask or Steer Monika… ⌘K`).
+| Design Dimension | Web Dashboard (CSS / Pixels) | Terminal UI (Textual / Cells) |
+|---|---|---|
+| **Spacing Scale** | `4px` (`xs`), `8px` (`sm`), `12px` (`md`), `16px` (`lg`), `24px` (`xl`), `32px` (`2xl`) | `0 1` (`xs`/`sm`), `1 1` (`md`), `1 2` (`lg`/`xl`), `2 3` (`2xl`) |
+| **Elevation & Borders** | `surface/0..3` + `1px solid var(--token-border-default)` + `border-radius: 4px..6px` | `surface/0..3` + `border: solid <border/default>` (focused/modal: `border: heavy <accent/primary>`) |
+| **Typography** | `--font-sans` (`Plus Jakarta Sans`), `--font-mono` (`JetBrains Mono`, `tabular-nums`), `--font-editorial` (`Instrument Serif`) | Terminal monospace with hierarchy via `bold`, `dim`, UPPERCASE tracking, and right-aligned tabular numeric columns |
+| **Motion** | `150ms cubic-bezier(0.16, 1, 0.3, 1)` (`0ms` under `prefers-reduced-motion: reduce`) | Flicker-free in-place cell updates (`update_cell`) and semantic highlight stamps |
+
+---
+
+## 4. Shared Navigation & 5 Canonical Chapters
+
+Both Web and TUI share the 5 canonical chapters bound to keys `1`–`5`:
+
+| Key | Chapter | Web Default Sub-Tab | TUI Tab ID | Scope |
+|---|---|---|---|---|
+| `1` | **I. Capital** | `overview` | `tab_overview` | Equity, Open Positions, Market Quotes & Macro Rates |
+| `2` | **II. Journal** | `intelligence` | `tab_analysis` | LangGraph 5-Stage Pipeline DAG, Signals & Dialectics |
+| `3` | **III. Risk** | `risk` | `tab_risk` | Mechanical Fortress 8-Check Scorecard, Drawdown & Graduation Gate |
+| `4` | **IV. Lab** | `backtest` | `tab_performance` | Performance Metrics, Backtest Engine & Token Cost Audit |
+| `5` | **V. Atelier** | `config` | `tab_plugins` | System Configuration, Plugins, Observability & Console (`c` for `tab_chat`) |
+
+---
+
+## 5. Cross-Language Data Formatting Contract
+
+Implemented in `frontend/src/lib/formatters.ts` and `src/monika/interfaces/cli/formatters.py`, verified against `tests/fixtures/format_cases.json`:
+- **Currency (`usd`)**: Sign always precedes `$`: `+$1,250.50`, `-$25.50`, `$0.00` (never `$-25.50`).
+- **Percentage (`pct`)**: `+2.45%`, `-0.80%`, `0.00%`.
+- **Instrument Price (`price`)**:
+  - `JPY` pairs, metals (`XAU`, `XAG`), crypto (`BTC`, `ETH`), oil (`XTI`, `XBR`), indices, or prices $\ge 100$: **2 decimals** (`2645.30`, `154.32`).
+  - Standard FX pairs (`EURUSD`, `GBPUSD`, `AUDUSD`, etc.): **5 decimals** (`1.08452`).
+- **Lots (`lots`)**: Always **2 decimals** (`0.10`).
+- **Rich Markup Safety (TUI)**: Literal bracketed badges (`\[NOMINAL]`, `\[HALTED]`, `\[PAPER·AUTO]`) must always escape `[` as `\[` via `rich_escape_brackets()`.
+
+---
+
+## 6. Anti-Regression Checklist (Mandatory Before Every UI Commit)
+
+1. Run `venv\Scripts\python.exe scripts/generate_design_tokens.py --check` (must report `0 drift`).
+2. Never hardcode legacy hex colors (`#14120E`, `#F5BD38`, `#D97724`) or `border: double` in TUI or Web components.
+3. Never write unescaped `[TAG]` in Rich/Textual strings where `TAG` is not a valid Rich style.
+4. Preserve explicit confirmation modals on all dangerous actions (`kill`, `close ticket`, `pause`, HITL order approve/veto).
+5. Verify WCAG 2.2 AA contrast ($\ge 4.5:1$) and multi-resolution layout (`tests/interfaces/test_design_token_drift.py`).

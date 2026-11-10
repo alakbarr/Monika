@@ -318,17 +318,40 @@ export const ConfigEditorPanel: React.FC = () => {
         <div style={{
           display: 'flex',
           alignItems: 'center',
+          justifyContent: 'space-between',
           gap: '10px',
           padding: '12px 16px',
           borderRadius: '2px',
           border: `1px solid ${feedback.type === 'success' ? 'var(--color-profit)' : 'var(--color-loss)'}`,
-          background: feedback.type === 'success' ? 'rgba(14,203,129,0.08)' : 'rgba(246,70,93,0.08)',
+          background: feedback.type === 'success' ? 'var(--color-gain-bg)' : 'var(--color-loss-bg)',
           color: feedback.type === 'success' ? 'var(--color-profit)' : 'var(--color-loss)',
           fontSize: '12px',
           fontFamily: 'var(--font-precision)',
         }}>
-          {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-          <span>{feedback.message}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+            <span>{feedback.message}</span>
+          </div>
+          {feedback.type === 'error' && (
+            <button
+              type="button"
+              onClick={loadConfig}
+              style={{
+                padding: '4px 10px',
+                background: 'transparent',
+                border: '1px solid var(--color-loss)',
+                borderRadius: '2px',
+                color: 'var(--color-loss)',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textTransform: 'uppercase',
+              }}
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 

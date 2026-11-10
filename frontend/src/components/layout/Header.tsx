@@ -79,7 +79,8 @@ export const Header: React.FC<HeaderProps> = ({
       <header
         className="liquid-glass-chrome"
         style={{
-          height: 'var(--header-height)',
+          minHeight: 'var(--header-height)',
+          height: 'auto',
           background: 'var(--color-glass-chrome)',
           backdropFilter: 'var(--glass-blur-chrome)',
           WebkitBackdropFilter: 'var(--glass-blur-chrome)',
@@ -88,11 +89,12 @@ export const Header: React.FC<HeaderProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 24px',
+          flexWrap: 'wrap',
+          padding: '8px 20px',
           position: 'sticky',
           top: 0,
           zIndex: 200,
-          gap: '16px',
+          gap: '10px 16px',
         }}
       >
         {/* Left: Brand Identity & L0 Mode Pill */}
@@ -204,36 +206,42 @@ export const Header: React.FC<HeaderProps> = ({
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <span
               style={{
-                width: 6,
-                height: 6,
-                background: health?.mt5_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-                display: 'inline-block',
+                color: health?.mt5_connected ? 'var(--color-gain)' : 'var(--color-loss)',
+                fontSize: '10px',
+                lineHeight: 1,
               }}
-            />
+              aria-hidden="true"
+            >
+              {health?.mt5_connected ? '●' : '○'}
+            </span>
             <span>MT5 {health?.mt5_connected ? 'SYNC' : 'OFFLINE'}</span>
           </span>
 
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <span
               style={{
-                width: 6,
-                height: 6,
-                background: health?.db_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-                display: 'inline-block',
+                color: health?.db_connected ? 'var(--color-gain)' : 'var(--color-loss)',
+                fontSize: '10px',
+                lineHeight: 1,
               }}
-            />
+              aria-hidden="true"
+            >
+              {health?.db_connected ? '●' : '○'}
+            </span>
             <span>PGSQL</span>
           </span>
 
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <span
               style={{
-                width: 6,
-                height: 6,
-                background: wsConnected ? 'var(--color-gain)' : 'var(--color-warn)',
-                display: 'inline-block',
+                color: wsConnected ? 'var(--color-gain)' : 'var(--color-warn)',
+                fontSize: '10px',
+                lineHeight: 1,
               }}
-            />
+              aria-hidden="true"
+            >
+              {wsConnected ? '●' : '◐'}
+            </span>
             <span>{wsConnected ? 'STREAM' : 'POLL'}</span>
           </span>
 

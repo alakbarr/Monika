@@ -12,7 +12,7 @@ from textual.widgets import Input, RichLog
 
 from monika.core.config.settings import load_settings
 from monika.interfaces.cli.busy_input import InputDelivery
-from monika.interfaces.cli.theme import BRASS, MUTED, PAPER, PHOSPHOR_AMBER, THEMES
+from monika.interfaces.cli.theme import THEMES
 from monika.interfaces.cli.tui_app.base import _TuiMixinBase
 from monika.interfaces.cli.tui_app.widgets import KillConfirmModalScreen
 
@@ -76,10 +76,10 @@ class ActionsMixin(_TuiMixinBase):
 
         try:
             det_log = self.query_one("#analysis_detail_log", RichLog)
-            det_log.write(f"[bold green][OK] Steer Dispatched ({mode}):[/] {msg}")
+            det_log.write(f"[bold green]\\[OK] Steer Dispatched ({mode}):[/] {msg}")
         except Exception:
             pass
-        activity_log.write(f"[bold {PHOSPHOR_AMBER}]⟳ Mid-stream steer injected into cycle:[/] {msg}")
+        activity_log.write(f"[bold {self.theme_pack.accent}]⟳ Mid-stream steer injected into cycle:[/] {msg}")
 
     async def action_quit(self) -> None:
         """Cleanly exit the dashboard."""
@@ -92,7 +92,7 @@ class ActionsMixin(_TuiMixinBase):
         if self._is_input_focused():
             return
         activity_log = self.query_one("#activity_log", RichLog)
-        activity_log.write("[bold yellow][DIJEDA] Pausing system trading...[/]")
+        activity_log.write("[bold yellow]\\[PAUSED] Pausing system trading...[/]")
         from monika.application.services.trading_service import TradingService
         from monika.infrastructure.database.db import get_session, init_db
 
@@ -125,7 +125,7 @@ class ActionsMixin(_TuiMixinBase):
     async def _execute_kill(self) -> None:
         """Execute emergency kill switch after confirmation."""
         activity_log = self.query_one("#activity_log", RichLog)
-        activity_log.write("[bold red][EMERGENCY] TRIGGERING EMERGENCY KILL SWITCH...[/]")
+        activity_log.write("[bold red]\\[EMERGENCY] TRIGGERING EMERGENCY KILL SWITCH...[/]")
         from monika.application.services.trading_service import TradingService
         from monika.infrastructure.database.db import get_session, init_db
 
@@ -148,8 +148,8 @@ class ActionsMixin(_TuiMixinBase):
         """Process inline chat input and render AI response directly to inline_chat_log."""
         try:
             inline_log = self.query_one("#inline_chat_log", RichLog)
-            inline_log.write(f"[bold {PAPER}]Operator:[/] {prompt}")
-            inline_log.write(f"[dim {MUTED}]Thinking...[/]")
+            inline_log.write(f"[bold {self.theme_pack.text}]Operator:[/] {prompt}")
+            inline_log.write(f"[dim {self.theme_pack.muted}]Thinking...[/]")
 
             if self._inline_chat_agent is None:
                 from monika.application.agent.chat_agent import ChatAgent
@@ -157,16 +157,16 @@ class ActionsMixin(_TuiMixinBase):
                 settings = getattr(self, "settings", None) or load_settings()
                 self._inline_chat_agent = ChatAgent(settings=settings, user_id="cli:tui_inline")
             reply_text, pending = await self._inline_chat_agent.handle(prompt)
-            inline_log.write(f"[bold {PHOSPHOR_AMBER}]Monika:[/] {reply_text}\n")
+            inline_log.write(f"[bold {self.theme_pack.accent}]Monika:[/] {reply_text}\n")
             if pending:
                 inline_log.write(
-                    f"\n[bold yellow][PERINGATAN] APPROVAL REQUIRED:[/] {pending.description}\n"
+                    f"\n[bold yellow]\\[WARNING] APPROVAL REQUIRED:[/] {pending.description}\n"
                     f"[dim]Press 'c' to enter interactive console and approve/reject.[/]\n"
                 )
         except Exception as e:
             try:
                 inline_log = self.query_one("#inline_chat_log", RichLog)
-                inline_log.write(f"[bold red][GAGAL] Chat Error:[/] {e}\n")
+                inline_log.write(f"[bold red]\\[ERROR] Chat Error:[/] {e}\n")
             except Exception:
                 pass
 
@@ -183,7 +183,7 @@ class ActionsMixin(_TuiMixinBase):
         if self._is_input_focused():
             return
         activity_log = self.query_one("#activity_log", RichLog)
-        activity_log.write("[cyan][SYNC] Refreshing dashboard data...[/]")
+        activity_log.write("[cyan]\\[SYNC] Refreshing dashboard data...[/]")
         await self.refresh_data()
 
     async def action_focus_input(self) -> None:
@@ -312,7 +312,7 @@ class ActionsMixin(_TuiMixinBase):
             if len(parts) > 1:
                 target_theme = parts[1].lower()
                 if self.set_theme(target_theme):
-                    activity_log.write(f"[bold {PHOSPHOR_AMBER}] Active theme set to:[/] {target_theme}")
+                    activity_log.write(f"[bold {self.theme_pack.accent}] Active theme set to:[/] {target_theme}")
                 else:
                     activity_log.write(f"[yellow]Unknown theme '{target_theme}'. Options: {list(THEMES.keys())}[/]")
             else:
@@ -320,12 +320,12 @@ class ActionsMixin(_TuiMixinBase):
         elif cmd == "steer":
             msg = " ".join(parts[1:])
             self.busy_buffer.submit(msg, InputDelivery.STEER)
-            activity_log.write(f"[bold {PHOSPHOR_AMBER}]⟳ Steer directive queued:[/] {msg}")
+            activity_log.write(f"[bold {self.theme_pack.accent}]⟳ Steer directive queued:[/] {msg}")
             self._refresh_status_bar()
         elif cmd in ("queue", "followup"):
             msg = " ".join(parts[1:])
             self.busy_buffer.submit(msg, InputDelivery.FOLLOW_UP)
-            activity_log.write(f"[bold {BRASS}]▷ Follow-up directive queued:[/] {msg}")
+            activity_log.write(f"[bold {self.theme_pack.warning}]▷ Follow-up directive queued:[/] {msg}")
             self._refresh_status_bar()
         elif cmd == "dequeue":
             restored = self.busy_buffer.dequeue_all()
@@ -417,13 +417,14 @@ class ActionsMixin(_TuiMixinBase):
         elif cmd in ("help", "h", "?"):
             activity_log.write(
                 "[bold cyan]Interactive Command & Keyboard Reference:[/]\n"
+                " • [bold white]1-5[/]           : Switch Canonical Chapter (I. Capital, II. Journal, III. Risk, IV. Lab, V. Atelier)\n"
                 " • [bold white]Tab[/]           : Cycle Active Workspace (Overview, Analysis, Signals, Risk, Performance, Market, Plugins, Chat)\n"
                 " • [bold white]t[/]             : Toggle ON/OFF selected plugin (Plugins tab)\n"
                 " • [bold white]i[/]             : Install new plugin via pip modal (Plugins tab)\n"
-                " • [bold white]plugin [cmd][/]  : Manage plugins (:plugin toggle <id>, :plugin install <pkg>, :plugin on/off <id>)\n"
-                " • [bold white]theme [name][/]  : Switch UI theme (retro_vintage, modern_dark, high_contrast, daylight)\n"
-                " • [bold white]steer [msg][/]   : Inject mid-stream steering guidance into active analysis cycle\n"
-                " • [bold white]queue [msg][/]   : Queue follow-up directive for subsequent cycle evaluation\n"
+                " • [bold white]plugin \\[cmd][/]  : Manage plugins (:plugin toggle <id>, :plugin install <pkg>, :plugin on/off <id>)\n"
+                " • [bold white]theme \\[name][/]  : Switch UI theme (obsidian, alabaster, high_contrast, retro_vintage, modern_dark, daylight)\n"
+                " • [bold white]steer \\[msg][/]   : Inject mid-stream steering guidance into active analysis cycle\n"
+                " • [bold white]queue \\[msg][/]   : Queue follow-up directive for subsequent cycle evaluation\n"
                 " • [bold white]dequeue[/]       : Flush and restore queued input buffer to editor\n"
                 " • [bold white]q[/] / [bold white]quit[/]   : Exit trading desk terminal\n"
                 " • [bold white]p[/] / [bold white]pause[/]  : Suspend new trade proposal generation\n"
@@ -431,12 +432,12 @@ class ActionsMixin(_TuiMixinBase):
                 " • [bold white]k[/] / [bold white]kill[/]   : Trigger emergency kill switch\n"
                 " • [bold white]c[/] / [bold white]chat[/]   : Launch interactive desk chat console\n"
                 " • [bold white]r[/] / [bold white]refresh[/]: Force immediate data refresh\n"
-                " • [bold white]config [path][/]: Inspect system configuration parameters\n"
+                " • [bold white]config \\[path][/]: Inspect system configuration parameters\n"
                 " • [bold white]sessions[/]     : Display active operator conversation sessions\n"
                 " • [bold white]status[/]       : Display real-time telemetry and risk metrics"
             )
         else:
             # If not a recognized command, buffer as steer instruction if agent is busy
             self.busy_buffer.submit(cmd_text, InputDelivery.STEER)
-            activity_log.write(f"[bold {PHOSPHOR_AMBER}]⟳ Steer directive queued:[/] {cmd_text}")
+            activity_log.write(f"[bold {self.theme_pack.accent}]⟳ Steer directive queued:[/] {cmd_text}")
             self._refresh_status_bar()

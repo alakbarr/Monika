@@ -1,7 +1,9 @@
 # ==============================================================================
-# File: interfaces/cli/tui_app/widgets.py
+# File: src/monika/interfaces/cli/tui_app/widgets.py
 # Description: Custom Textual UI widgets for Monika TUI Terminal Dashboard
 # ==============================================================================
+
+from __future__ import annotations
 
 from typing import Dict, List, Optional
 
@@ -11,15 +13,36 @@ from textual.containers import Container, Horizontal
 from textual.screen import ModalScreen
 from textual.widgets import Button, Label, Static
 
-from monika.interfaces.cli.sparklines import bar_gauge, braille_sparkline
-from monika.interfaces.cli.theme import (
-    BEAR_LOSS,
-    BRASS,
-    BULL_PROFIT,
-    MUTED,
-    PAPER,
-    PHOSPHOR_AMBER,
+from monika.interfaces.cli.formatters import (
+    fmt_pct,
+    fmt_price,
+    fmt_usd,
+    glyph,
+    rich_escape_brackets,
 )
+from monika.interfaces.cli.sparklines import bar_gauge, braille_sparkline
+from monika.interfaces.cli.theme import ThemePack, get_theme
+
+
+def _resolve_widget_theme(widget: Static) -> ThemePack:
+    """Resolve active ThemePack from parent Textual app, falling back to default theme."""
+    try:
+        app = widget.app
+        pack = getattr(app, "theme_pack", None)
+        if isinstance(pack, ThemePack):
+            return pack
+    except Exception:
+        pass
+    return get_theme()
+
+
+def _resolve_terminal_width(widget: Static) -> int:
+    """Resolve current terminal width from parent Textual app, falling back to 100 cols."""
+    try:
+        app = widget.app
+        return int(getattr(app, "terminal_width", 100) or 100)
+    except Exception:
+        return 100
 
 
 class LiveTickerBanner(Static):
@@ -43,46 +66,82 @@ class LiveTickerBanner(Static):
         pnl_history: Optional[List[float]] = None,
         vix_history: Optional[List[float]] = None,
     ) -> None:
+        t = _resolve_widget_theme(self)
         quotes = quotes or {}
         quote_strs = []
+        up_glyph = glyph("trend_up")
+        down_glyph = glyph("trend_down")
+        flat_glyph = glyph("trend_flat")
+
         for sym, price in quotes.items():
             prev = self._prev_quotes.get(sym)
-            if prev is None:
-                trend = f"[dim {MUTED}]•[/]"
+            if prev is None or price == prev:
+                trend = f"[dim {t.muted}]{flat_glyph}[/]"
             elif price > prev:
-                trend = f"[bold {BULL_PROFIT}]▲[/]"
-            elif price < prev:
-                trend = f"[bold {BEAR_LOSS}]▼[/]"
+                trend = f"[bold {t.profit}]{up_glyph}[/]"
             else:
-                trend = f"[dim {MUTED}]•[/]"
-            quote_strs.append(f"[bold {PAPER}]{sym}[/] {trend} [{PHOSPHOR_AMBER}]{price:.4f}[/]")
+                trend = f"[bold {t.loss}]{down_glyph}[/]"
+            price_str = fmt_price(price, sym)
+            quote_strs.append(f"[bold {t.text}]{sym}[/] {trend} [{t.primary}]{price_str}[/]")
         self._prev_quotes = dict(quotes)
+        term_w = _resolve_terminal_width(self)
+        compact = term_w < 95
+        sep = " │ " if compact else "  │  "
+
         if not quote_strs:
-            ticker_line = f"[dim {MUTED}]MARKET FEED: AWAITING ACTIVE TICK DATA...[/]"
+            ticker_line = f"[dim {t.muted}]MARKET FEED: AWAITING ACTIVE TICK DATA...[/]"
         else:
-            ticker_line = "  │  ".join(quote_strs)
+            ticker_line = sep.join(quote_strs)
 
         if vix is not None:
-            vix_spark = f" [{PHOSPHOR_AMBER}]{braille_sparkline(vix_history, width=8)}[/]" if vix_history else ""
-            ticker_line += f"  │  [bold {PAPER}]VIX[/] [{BRASS}]{vix:.2f}[/]{vix_spark}"
+            vix_spark = (
+                f" [{t.accent}]{braille_sparkline(vix_history, width=8)}[/]" if (vix_history and not compact) else ""
+            )
+            ticker_line += f"{sep}[bold {t.text}]VIX[/] [{t.warn}]{vix:.2f}[/]{vix_spark}"
 
-        pnl_color = BULL_PROFIT if daily_pnl >= 0 else BEAR_LOSS
-        pnl_sign = "+" if daily_pnl >= 0 else ""
-        pct_str = f" ({pnl_sign}{pnl_pct:.2f}%)" if pnl_pct is not None else ""
-        pnl_spark = f"  [{pnl_color}]{braille_sparkline(pnl_history, width=10)}[/]" if pnl_history else ""
-        pnl_str = f"[{pnl_color}]{pnl_sign}${daily_pnl:,.2f}{pct_str}[/]{pnl_spark}"
-
-        ks_str = f"[bold {BEAR_LOSS}][ACTIVE][/]" if kill_switch else f"[{BULL_PROFIT}][NOMINAL][/]"
-        state_str = f"[bold {BRASS}][PAUSED][/]" if system_paused else f"[{BULL_PROFIT}][LIVE][/]"
-        exec_str = f"[{PHOSPHOR_AMBER}][AUTO][/]" if auto_execute else f"[dim {MUTED}][MANUAL][/]"
-
-        status_line = (
-            f"Positions: [bold {PHOSPHOR_AMBER}]{real_count}R/{paper_count}S[/]  │  "
-            f"PnL: {pnl_str}  │  "
-            f"Kill: {ks_str}  │  "
-            f"Status: {state_str}  │  "
-            f"Mode: {exec_str}"
+        pnl_color = t.profit if daily_pnl >= 0 else t.loss
+        pnl_formatted = fmt_usd(daily_pnl, signed=True)
+        pct_str = f" ({fmt_pct(pnl_pct, signed=True)})" if pnl_pct is not None else ""
+        pnl_spark = (
+            f"  [{pnl_color}]{braille_sparkline(pnl_history, width=10)}[/]" if (pnl_history and not compact) else ""
         )
+        pnl_str = f"[bold {pnl_color}]{pnl_formatted}{pct_str}[/]{pnl_spark}"
+
+        ks_str = (
+            f"[bold {t.loss}]{glyph('status_halted')} \\[HALTED][/]"
+            if kill_switch
+            else f"[bold {t.profit}]{glyph('status_nominal')} \\[NOMINAL][/]"
+        )
+        state_str = (
+            f"[bold {t.warn}]{glyph('status_paused')} \\[PAUSED][/]"
+            if system_paused
+            else f"[bold {t.profit}]{glyph('status_nominal')} \\[ACTIVE][/]"
+        )
+        exec_str = (
+            f"[bold {t.loss}]{glyph('mode_live')} \\[LIVE][/]"
+            if (auto_execute and real_count > 0 and paper_count == 0)
+            else (
+                f"[bold {t.warn}]{glyph('mode_paper')} \\[PAPER·AUTO][/]"
+                if auto_execute
+                else f"[dim {t.muted}]{glyph('mode_paper')} \\[MANUAL][/]"
+            )
+        )
+
+        if compact:
+            status_line = (
+                f"Pos: [bold {t.text}]{real_count}R/{paper_count}P[/]{sep}"
+                f"PnL: {pnl_str}{sep}"
+                f"Gate: {ks_str}{sep}"
+                f"Mode: {exec_str}"
+            )
+        else:
+            status_line = (
+                f"Positions: [bold {t.text}]{real_count}R/{paper_count}P[/]  │  "
+                f"Daily PnL: {pnl_str}  │  "
+                f"Kill Gate: {ks_str}  │  "
+                f"System: {state_str}  │  "
+                f"Mode: {exec_str}"
+            )
 
         self.update(f"{ticker_line}\n{status_line}")
 
@@ -105,6 +164,7 @@ class StatusBar(Static):
         budget_tier: str = "T1 (100%)",
         terminal_width: int = 100,
     ) -> None:
+        t = _resolve_widget_theme(self)
         hours, rem = divmod(uptime_seconds, 3600)
         minutes, seconds = divmod(rem, 60)
         uptime_str = f"{hours}h {minutes}m {seconds}s" if hours else f"{minutes}m {seconds}s"
@@ -112,37 +172,39 @@ class StatusBar(Static):
         tok_str = f"↑{input_tokens / 1000:.1f}k ↓{output_tokens / 1000:.1f}k"
 
         # Context window gauge
-        gauge_bar, gauge_color = bar_gauge(context_used, context_max, width=8 if terminal_width < 110 else 10)
+        gauge_bar, _ = bar_gauge(context_used, context_max, width=8 if terminal_width < 110 else 10)
         pct = (context_used / context_max * 100) if context_max > 0 else 0.0
-        ctx_str = f"[{gauge_color}]{gauge_bar}[/] [{PAPER}]{pct:.0f}%[/]"
+        gauge_color = t.profit if pct < 50 else (t.warn if pct < 80 else t.loss)
+        ctx_str = f"[{gauge_color}]{gauge_bar}[/] [{t.text}]{pct:.0f}%[/]"
 
         # Cache hit rate
-        cache_str = f"[{BRASS}]◎ {cache_hit_rate:.1f}%[/]"
+        cache_str = f"[{t.accent}]◎ {cache_hit_rate:.1f}%[/]"
 
         # Budget Tier
-        tier_color = BULL_PROFIT if "T1" in budget_tier else (BRASS if "T2" in budget_tier else BEAR_LOSS)
-        budget_str = f"  │  [dim {MUTED}]Budget:[/] [{tier_color}]{budget_tier}[/]"
+        tier_color = t.profit if "T1" in budget_tier else (t.warn if "T2" in budget_tier else t.loss)
+        budget_str = f"  │  [dim {t.muted}]Budget:[/] [{tier_color}]{rich_escape_brackets(budget_tier)}[/]"
 
         # Busy input indicator
-        busy_str = f"  │  [{PHOSPHOR_AMBER}]{busy_status}[/]" if busy_status else ""
+        busy_str = f"  │  [{t.accent}]{rich_escape_brackets(busy_status)}[/]" if busy_status else ""
+        safe_ws = rich_escape_brackets(ws_status)
 
         # Width-budget aware formatting: compact when terminal is constrained (< 90 cols)
         if terminal_width < 90:
             content = (
-                f"[dim {MUTED}]Tok:[/] [{PAPER}]{tok_str}[/] │ "
-                f"[dim {MUTED}]Hit:[/] {cache_str} │ "
-                f"[dim {MUTED}]Cost:[/] [{BRASS}]${cost_usd:.3f}[/] │ "
-                f"[dim {MUTED}]Feed:[/] {ws_status}{busy_str}"
+                f"[dim {t.muted}]Tok:[/] [{t.text}]{tok_str}[/] │ "
+                f"[dim {t.muted}]Hit:[/] {cache_str} │ "
+                f"[dim {t.muted}]Cost:[/] [{t.accent}]${cost_usd:.3f}[/] │ "
+                f"[dim {t.muted}]Feed:[/] {safe_ws}{busy_str}"
             )
         else:
             content = (
-                f"[dim {MUTED}]Tokens:[/] [{PAPER}]{tok_str}[/]  │  "
-                f"[dim {MUTED}]Cache:[/] {cache_str}  │  "
-                f"[dim {MUTED}]Context:[/] {ctx_str}  │  "
-                f"[dim {MUTED}]Cost:[/] [{BRASS}]${cost_usd:.4f}[/]  │  "
-                f"[dim {MUTED}]Uptime:[/] [{PAPER}]{uptime_str}[/]"
+                f"[dim {t.muted}]Tokens:[/] [{t.text}]{tok_str}[/]  │  "
+                f"[dim {t.muted}]Cache:[/] {cache_str}  │  "
+                f"[dim {t.muted}]Context:[/] {ctx_str}  │  "
+                f"[dim {t.muted}]Cost:[/] [{t.accent}]${cost_usd:.4f}[/]  │  "
+                f"[dim {t.muted}]Uptime:[/] [{t.text}]{uptime_str}[/]"
                 f"{budget_str}  │  "
-                f"[dim {MUTED}]Feed:[/] {ws_status}{busy_str}"
+                f"[dim {t.muted}]Feed:[/] {safe_ws}{busy_str}"
             )
         self.update(content)
 
@@ -153,10 +215,10 @@ class KillConfirmModalScreen(ModalScreen[bool]):
     DEFAULT_CSS = """
     KillConfirmModalScreen {
         align: center middle;
-        background: rgba(14, 12, 10, 0.85);
+        background: rgba(10, 12, 16, 0.78);
     }
     #kill_dialog {
-        width: 64;
+        width: 66;
         height: auto;
         padding: 1 2;
     }
@@ -187,13 +249,14 @@ class KillConfirmModalScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Container(id="kill_dialog"):
-            yield Label("[EMERGENCY] EMERGENCY KILL SWITCH CONFIRMATION", id="kill_title")
+            yield Label(r"■ \[EMERGENCY] KILL SWITCH CONFIRMATION", id="kill_title")
             yield Label(
-                "Are you sure you want to trigger the KILL SWITCH?\nThis will close all open positions and halt trading.",
+                "Are you sure you want to trigger the EMERGENCY KILL SWITCH?\n"
+                "This will close all open positions and halt autonomous trading.",
                 id="kill_msg",
             )
             with Horizontal(id="kill_buttons"):
-                yield Button("CONFIRM [Y]", variant="error", id="btn_confirm")
+                yield Button("CONFIRM HALT [Y]", variant="error", id="btn_confirm")
                 yield Button("CANCEL [Esc/N]", variant="default", id="btn_cancel")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:

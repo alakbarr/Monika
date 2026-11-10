@@ -1,0 +1,38 @@
+{
+  "$description": "Canonical cross-language formatting test cases shared between TypeScript (frontend/src/lib/formatters.ts) and Python (src/monika/interfaces/cli/formatters.py).",
+  "usd": [
+    { "value": 1234.56, "signed": false, "decimals": 2, "expected": "$1,234.56" },
+    { "value": 1234.56, "signed": true, "decimals": 2, "expected": "+$1,234.56" },
+    { "value": -25.5, "signed": false, "decimals": 2, "expected": "−$25.50" },
+    { "value": -25.5, "signed": true, "decimals": 2, "expected": "−$25.50" },
+    { "value": 0.0, "signed": true, "decimals": 2, "expected": "$0.00" },
+    { "value": -0.002, "signed": true, "decimals": 2, "expected": "$0.00" },
+    { "value": 100000.0, "signed": false, "decimals": 2, "expected": "$100,000.00" },
+    { "value": null, "signed": false, "decimals": 2, "expected": "—" }
+  ],
+  "pct": [
+    { "value": 1.254, "decimals": 2, "signed": true, "expected": "+1.25%" },
+    { "value": -0.45, "decimals": 2, "signed": true, "expected": "−0.45%" },
+    { "value": -0.45, "decimals": 2, "signed": false, "expected": "−0.45%" },
+    { "value": 0.0, "decimals": 2, "signed": true, "expected": "0.00%" },
+    { "value": 0.001, "decimals": 2, "signed": true, "expected": "0.00%" },
+    { "value": 64.5, "decimals": 1, "signed": false, "expected": "64.5%" },
+    { "value": null, "decimals": 2, "signed": false, "expected": "—" }
+  ],
+  "price": [
+    { "value": 1.08452, "symbol": "EURUSD", "expected": "1.08452" },
+    { "value": 1.2654, "symbol": "GBPUSD", "expected": "1.26540" },
+    { "value": 154.326, "symbol": "USDJPY", "expected": "154.33" },
+    { "value": 2745.1, "symbol": "XAUUSD", "expected": "2,745.10" },
+    { "value": 89450.55, "symbol": "BTCUSD", "expected": "89,450.55" },
+    { "value": 71.248, "symbol": "XTIUSD", "expected": "71.25" },
+    { "value": 0.65432, "symbol": "AUDUSD", "expected": "0.65432" },
+    { "value": null, "symbol": "EURUSD", "expected": "—" }
+  ],
+  "lots": [
+    { "value": 0.1, "expected": "0.10" },
+    { "value": 1.25, "expected": "1.25" },
+    { "value": 0.01, "expected": "0.01" },
+    { "value": null, "expected": "—" }
+  ]
+}

@@ -115,7 +115,7 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
     const currentPrice = price ? parseFloat(price) : (livePrice ?? null);
 
     if (!currentPrice || isNaN(currentPrice) || currentPrice <= 0) {
-      setErrorMsg(`Harga pasar terkini untuk ${symbol} belum tersedia. Masukkan harga entri terlebih dahulu.`);
+      setErrorMsg(`Live market price for ${symbol} is not yet available. Please enter an entry price first.`);
       return;
     }
 
@@ -223,7 +223,7 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup form order"
+            aria-label="Close order drawer"
             className="editorial-btn editorial-btn--ghost"
             style={{ padding: '6px 10px' }}
           >

@@ -13,15 +13,15 @@ import aiohttp
 from textual.widgets import DataTable, RichLog, Static
 
 from monika.core.config.settings import load_settings
-from monika.interfaces.cli.sparklines import braille_sparkline
-from monika.interfaces.cli.theme import (
-    BEAR_LOSS,
-    BRASS,
-    BULL_PROFIT,
-    MUTED,
-    PAPER,
-    PHOSPHOR_AMBER,
+from monika.interfaces.cli.formatters import (
+    fmt_lots,
+    fmt_price,
+    fmt_usd,
+    glyph,
+    rich_escape_brackets,
 )
+from monika.interfaces.cli.sparklines import braille_sparkline
+from monika.interfaces.cli.theme import get_theme
 from monika.interfaces.cli.tui_app.base import _TuiMixinBase
 from monika.interfaces.cli.tui_app.constants import DETERMINISTIC_RISK_CHECKS
 from monika.interfaces.cli.tui_app.widgets import LiveTickerBanner, StatusBar
@@ -399,29 +399,27 @@ class DataSyncMixin(_TuiMixinBase):
                 except Exception:
                     pass
 
+        t = getattr(self, "theme_pack", None) or get_theme()
         col_keys = list(table.columns.keys())
         for p in positions:
             pos_id = str(p.get("id", "N/A"))
             pos_type = p.get("type", "REAL" if "mt5_ticket" in p else "PAPER")
             sym = str(p.get("symbol", "N/A"))
             direction = str(p.get("direction", "BUY")).upper()
-            dir_styled = (
-                f"[bold {BULL_PROFIT}]{direction}[/]" if direction == "BUY" else f"[bold {BEAR_LOSS}]{direction}[/]"
-            )
-            vol = f"{float(p.get('volume') or p.get('lots') or 0.01):.2f}"
-            entry = f"{float(p.get('entry_price') or 0.0):.4f}"
+            dir_styled = f"[bold {t.profit}]{direction}[/]" if direction == "BUY" else f"[bold {t.loss}]{direction}[/]"
+            vol = fmt_lots(p.get("volume") or p.get("lots") or 0.01)
+            entry = fmt_price(p.get("entry_price") or 0.0, sym)
             sl = (
-                f"{float(p.get('sl') or p.get('stop_loss') or 0.0):.4f}" if (p.get("sl") or p.get("stop_loss")) else "-"
+                fmt_price(p.get("sl") or p.get("stop_loss") or 0.0, sym) if (p.get("sl") or p.get("stop_loss")) else "-"
             )
             tp = (
-                f"{float(p.get('tp') or p.get('take_profit') or 0.0):.4f}"
+                fmt_price(p.get("tp") or p.get("take_profit") or 0.0, sym)
                 if (p.get("tp") or p.get("take_profit"))
                 else "-"
             )
             pnl_val = float(p.get("pnl") or 0.0)
-            pnl_color = BULL_PROFIT if pnl_val >= 0 else BEAR_LOSS
-            pnl_sign = "+" if pnl_val >= 0 else ""
-            pnl_styled = f"[{pnl_color}]{pnl_sign}${pnl_val:,.2f}[/]"
+            pnl_color = t.profit if pnl_val >= 0 else t.loss
+            pnl_styled = f"[{pnl_color}]{fmt_usd(pnl_val, signed=True)}[/]"
 
             if getattr(self, "_positions_narrow_mode", False):
                 row_vals = [sym, dir_styled, vol, entry, pnl_styled]
@@ -453,21 +451,21 @@ class DataSyncMixin(_TuiMixinBase):
                     ts_fmt = datetime.now().strftime("%H:%M:%S")
 
                 cat = str(act.get("category", "system")).lower()
-                desc = act.get("description") or act.get("message") or ""
-                actor = act.get("actor", "agent")
+                desc = rich_escape_brackets(str(act.get("description") or act.get("message") or ""))
+                actor = rich_escape_brackets(str(act.get("actor", "agent")))
 
                 if cat in ("error", "critical"):
-                    prefix = f"[bold {BEAR_LOSS}][ FAILED ][/]"
+                    prefix = f"[bold {t.loss}]\\[ FAILED ][/]"
                 elif cat in ("warn", "warning", "risk"):
-                    prefix = f"[bold {BRASS}][ RISK ][/]"
+                    prefix = f"[bold {t.warning}]\\[ RISK ][/]"
                 elif cat in ("trade", "trading", "order"):
-                    prefix = f"[bold {BULL_PROFIT}][ EXECUTE ][/]"
+                    prefix = f"[bold {t.profit}]\\[ EXECUTE ][/]"
                 elif cat in ("analysis", "debate"):
-                    prefix = f"[bold {PHOSPHOR_AMBER}][ ANALYSIS ][/]"
+                    prefix = f"[bold {t.accent}]\\[ ANALYSIS ][/]"
                 else:
-                    prefix = f"[dim {MUTED}][ SYSTEM ][/]"
+                    prefix = f"[dim {t.muted}]\\[ SYSTEM ][/]"
 
-                activity_log.write(f"[dim {MUTED}]{ts_fmt}[/] {prefix} [bold {PAPER}]{actor}:[/] {desc}")
+                activity_log.write(f"[dim {t.muted}]{ts_fmt}[/] {prefix} [bold {t.text}]{actor}:[/] {desc}")
 
         # 5. Update Status Bar
         self._cached_tokens = int(tokens.get("total_cached_tokens", 0) or 0)
@@ -519,8 +517,8 @@ class DataSyncMixin(_TuiMixinBase):
                 braille_sparkline(self._pnl_history, width=30) if self._pnl_history else "No PnL history recorded yet"
             )
             self.query_one("#perf_sparkline", Static).update(
-                f"[bold cyan]Intraday PnL Trajectory:[/]\n{pnl_chart}\n\n"
-                f"[bold white]Daily Realized PnL:[/] ${self.daily_pnl:,.2f}"
+                f"[bold {t.accent}]Intraday PnL Trajectory:[/]\n{pnl_chart}\n\n"
+                f"[bold {t.text}]Daily Realized PnL:[/] {fmt_usd(self.daily_pnl, signed=True)}"
             )
         except Exception as perf_err:
             logger.debug(f"[TUI] Performance update error: {perf_err}")
@@ -530,22 +528,23 @@ class DataSyncMixin(_TuiMixinBase):
             sig_table = self.query_one("#signals_table", DataTable)
             sig_table.clear()
             for s in data.get("signals", []):
+                sym_sig = str(s.get("symbol", ""))
                 side = str(s.get("direction", "HOLD")).upper()
                 side_styled = (
-                    f"[bold {BULL_PROFIT}]{side}[/]"
+                    f"[bold {t.profit}]{side}[/]"
                     if side == "BUY"
-                    else f"[bold {BEAR_LOSS}]{side}[/]"
+                    else f"[bold {t.loss}]{side}[/]"
                     if side == "SELL"
                     else f"[dim]{side}[/]"
                 )
                 conf_val = float(s.get("confidence") or 0.0)
                 conf = f"{(conf_val * 100):.0f}%" if conf_val <= 1.0 else f"{conf_val:.0f}%"
-                entry = f"{float(s.get('entry') or 0.0):.4f}" if s.get("entry") else "—"
-                sl = f"{float(s.get('sl') or 0.0):.4f}" if s.get("sl") else "—"
-                tp = f"{float(s.get('tp') or 0.0):.4f}" if s.get("tp") else "—"
+                entry = fmt_price(s.get("entry"), sym_sig) if s.get("entry") else "—"
+                sl = fmt_price(s.get("sl"), sym_sig) if s.get("sl") else "—"
+                tp = fmt_price(s.get("tp"), sym_sig) if s.get("tp") else "—"
                 sig_table.add_row(
                     str(s.get("id", "")),
-                    str(s.get("symbol", "")),
+                    sym_sig,
                     side_styled,
                     conf,
                     entry,
@@ -587,14 +586,29 @@ class DataSyncMixin(_TuiMixinBase):
             elif isinstance(scorecard_raw, (list, tuple)):
                 items = list(scorecard_raw)
 
+            max_limit_len = max(22, min(52, getattr(self, "terminal_width", 100) - 46))
+            g_pass = glyph("pass")
+            g_fail = glyph("fail")
+
             if items:
                 for item in items:
-                    pass_val = item.get("passed", False)
-                    status_styled = f"[bold {BULL_PROFIT}]PASS[/]" if pass_val else f"[bold {BEAR_LOSS}]FAIL[/]"
+                    pass_val = bool(item.get("passed", False))
+                    status_styled = (
+                        f"[bold {t.profit}]{g_pass} PASS[/]" if pass_val else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                    )
                     name = str(item.get("name", "Check")).replace("_", " ").title()
-                    curr = str(item.get("current_value", "-"))
-                    limit = str(item.get("limit_value", "-"))
-                    r_table.add_row(name, curr, limit, status_styled)
+                    curr_raw = str(item.get("current_value", "-"))
+                    if curr_raw.upper() in ("OK", "PASS", "ACTIVE", "DISARMED"):
+                        curr_styled = f"[{t.profit}]{g_pass} {curr_raw}[/]"
+                    elif curr_raw.upper() in ("BREACH", "FAIL", "HALTED", "PAUSED"):
+                        curr_styled = f"[{t.loss}]{g_fail} {curr_raw}[/]"
+                    else:
+                        curr_styled = rich_escape_brackets(curr_raw)
+                    limit_raw = str(item.get("limit_value", "-"))
+                    if len(limit_raw) > max_limit_len:
+                        limit_raw = limit_raw[: max_limit_len - 1] + "…"
+                    limit_styled = rich_escape_brackets(limit_raw)
+                    r_table.add_row(name, curr_styled, limit_styled, status_styled)
             else:
                 pnl_pct = abs(float(self.daily_pnl_pct or 0.0))
                 dd_pass = pnl_pct < 3.0
@@ -603,15 +617,21 @@ class DataSyncMixin(_TuiMixinBase):
                 for name, curr, limit, _ in DETERMINISTIC_RISK_CHECKS:
                     if "Daily Drawdown" in name:
                         curr = f"{pnl_pct:.2f}%"
-                        st_styled = f"[bold {BULL_PROFIT}]PASS[/]" if dd_pass else f"[bold {BEAR_LOSS}]FAIL[/]"
+                        st_styled = (
+                            f"[bold {t.profit}]{g_pass} PASS[/]" if dd_pass else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                        )
                     elif "Trading Not Paused" in name:
                         curr = "Active" if cb_pass else "Paused"
-                        st_styled = f"[bold {BULL_PROFIT}]PASS[/]" if cb_pass else f"[bold {BEAR_LOSS}]FAIL[/]"
+                        st_styled = (
+                            f"[bold {t.profit}]{g_pass} PASS[/]" if cb_pass else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                        )
                     elif "Kill Switch" in name:
                         curr = "Disarmed" if ks_pass else "HALTED"
-                        st_styled = f"[bold {BULL_PROFIT}]PASS[/]" if ks_pass else f"[bold {BEAR_LOSS}]FAIL[/]"
+                        st_styled = (
+                            f"[bold {t.profit}]{g_pass} PASS[/]" if ks_pass else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                        )
                     else:
-                        st_styled = f"[bold {BULL_PROFIT}]PASS[/]"
+                        st_styled = f"[bold {t.profit}]{g_pass} PASS[/]"
                     r_table.add_row(name, curr, limit, st_styled)
         except Exception as r_err:
             logger.debug(f"[TUI] Risk update error: {r_err}")
@@ -627,15 +647,15 @@ class DataSyncMixin(_TuiMixinBase):
                 is_inv = yields_info.get("is_inverted", False)
                 spread_txt = f"{spread:+.2f}%" if spread is not None else "+0.23%"
                 curve_bias = (
-                    f"[bold {BEAR_LOSS}]INVERTED (RECESSION)[/]" if is_inv else f"[bold {BULL_PROFIT}]NORMAL CURVE[/]"
+                    f"[bold {t.loss}]INVERTED (RECESSION)[/]" if is_inv else f"[bold {t.profit}]NORMAL CURVE[/]"
                 )
 
                 fg_val = fg_info.get("current_value", 50)
                 fg_cls = fg_info.get("classification", "Neutral")
                 fg_style = (
-                    f"[bold {BEAR_LOSS}]{fg_cls.upper()}[/]"
+                    f"[bold {t.loss}]{fg_cls.upper()}[/]"
                     if fg_val <= 30
-                    else f"[bold {BULL_PROFIT}]{fg_cls.upper()}[/]"
+                    else f"[bold {t.profit}]{fg_cls.upper()}[/]"
                     if fg_val >= 70
                     else f"[dim]{fg_cls.upper()}[/]"
                 )
@@ -673,11 +693,11 @@ class DataSyncMixin(_TuiMixinBase):
                     event_name = str(ev.get("event_name", "Macro Event"))
                     imp = str(ev.get("impact", "LOW")).upper()
                     if imp in ("HIGH", "RED"):
-                        imp_styled = f"[bold {BEAR_LOSS}]HIGH[/]"
+                        imp_styled = f"[bold {t.loss}]HIGH[/]"
                     elif imp in ("MED", "MEDIUM", "ORANGE"):
-                        imp_styled = f"[bold {BRASS}]MED[/]"
+                        imp_styled = f"[bold {t.warning}]MED[/]"
                     else:
-                        imp_styled = f"[dim]LOW[/]"
+                        imp_styled = "[dim]LOW[/]"
                     fcast = str(ev.get("forecast") or "—")
                     act = str(ev.get("actual") or "—")
                     m_cal.add_row(time_display, curr, event_name, imp_styled, fcast, act)

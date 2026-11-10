@@ -10,16 +10,16 @@ import type { ChatMessage, ChatToolEvent, ChatProposedAction } from '../types/ap
 const DEFAULT_WELCOME: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
-  text: `### Asisten Analisis Perdagangan MT5 Monika
+  text: `### Monika Autonomous Trading Desk Console
 
-Selamat datang di konsol interaktif. Saya siap mendampingi Anda dalam mengelola dan menganalisis aktivitas perdagangan:
+Welcome to the interactive execution and research console. Ready to assist with live desk operations:
 
-• **Analisis Pasar**: Evaluasi instrumen (contoh: *"analisis XAUUSD"* atau *"evaluasi EURUSD"*).
-• **Portofolio & Posisi**: Tinjau posisi aktif, order pending, dan saldo akun.
-• **Manajemen Risiko**: Audit batasan risiko harian, level drawdown, dan kepatuhan aturan.
-• **Riset & Berita Makro**: Pantau kalender ekonomi dan sentimen pasar global.
+• **Market Analysis**: Evaluate instruments (e.g., *"analyze XAUUSD"* or *"evaluate EURUSD"*).
+• **Portfolio & Positions**: Review open tickets, pending triggers, and account equity.
+• **Risk Governance**: Audit daily drawdown thresholds, portfolio heat, and RiskGate compliance.
+• **Macro & Catalyst Research**: Inspect economic calendar releases and cross-asset sentiment.
 
-Silakan masukkan instruksi atau pertanyaan Anda untuk memulai.`,
+Enter an analytical query or execution directive below to begin.`,
   timestamp: new Date().toISOString(),
 };
 

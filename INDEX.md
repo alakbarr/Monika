@@ -14126,22 +14126,24 @@
 #### `sparklines.py` - *Terminal charting utilities for Monika AI Trading Agent.*
 - **Path**: [`src/monika/interfaces/cli/sparklines.py`](src/monika/interfaces/cli/sparklines.py)
 - **Top-Level Functions**:
-  - `braille_sparkline(values: Sequence[float], width: int) -> str`: Render values as a braille sparkline.
+  - `braille_sparkline(values: Sequence[float], width: int) -> str`: Render values as a braille sparkline (or ASCII ramp when ascii_only=True).
   - `bar_gauge(value: float, max_val: float, width: int, ...) -> Tuple[str, str]`: Render a horizontal text bar gauge with threshold-based coloring.
 
 #### `theme.py` - *Central theme definitions for Monika AI Trading Agent terminal interfaces.*
 - **Path**: [`src/monika/interfaces/cli/theme.py`](src/monika/interfaces/cli/theme.py)
 - **Classes**:
   - `class ThemePack`: Semantic color token palette for CLI and Textual UI.
+    - `warning() -> str` - *Alias for `warn` semantic token.*
 - **Top-Level Functions**:
-  - `get_theme(name: Optional[str]) -> ThemePack`: Retrieve ThemePack by name; defaults to retro_vintage; honors NO_COLOR.
-  - `get_console() -> Console`: Return a Rich Console preconfigured with Monika's retro-vintage theme.
+  - `resolve_terminal_color_system(explicit: Optional[str]) -> str`: Detect active terminal color capability ('truecolor', '256', '16', or 'no_color').
+  - `get_theme(name: Optional[str]) -> ThemePack`: Retrieve ThemePack by name; defaults to retro_vintage (Obsidian); honors NO_COLOR and color_system.
+  - `get_console() -> Console`: Return a Rich Console preconfigured with Monika's unified Swiss Precision theme.
   - `stamp_ok(text: str) -> str`
   - `stamp_err(text: str) -> str`
   - `stamp_warn(text: str) -> str`
   - `stamp_info(text: str) -> str`
   - `stamp_exec(text: str) -> str`
-  - `build_tui_css(theme: Optional[ThemePack]) -> str`: Generate theme-aware CSS for Textual TUI dashboard.
+  - `build_tui_css(theme: Optional[ThemePack]) -> str`: Generate theme-aware CSS for Textual TUI dashboard (Monika Swiss Precision).
   - `build_chat_css(theme: Optional[ThemePack]) -> str`: Generate theme-aware CSS for Textual chat screen.
   - `persist_theme_to_settings(theme_name: str, config_path: Optional[str]) -> bool`: Persist the selected theme name into settings.yaml under ui.theme (Q3).
 
@@ -14299,7 +14301,7 @@
 #### `plugin_install_modal.py` - *Interactive Modal Dialog for Installing Third-Party & Community Plugins into Monika.*
 - **Path**: [`src/monika/interfaces/cli/overlays/plugin_install_modal.py`](src/monika/interfaces/cli/overlays/plugin_install_modal.py)
 - **Classes**:
-  - `class PluginInstallModalScreen(ModalScreen[Optional[bool]])`: Modal dialog allowing operator to input a package name or pick a preset catalog plugin
+  - `class PluginInstallModalScreen(ModalScreen[Optional[bool]])`: Modal dialog allowing operator to input a package name or pick a preset catalog plugin.
     - `__init__() -> None`
     - `compose() -> ComposeResult`
     - `on_mount() -> None`

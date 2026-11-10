@@ -161,15 +161,16 @@ class NavigationMixin(_TuiMixinBase):
         if event.tab.id == "tab_plugins":
             asyncio.create_task(self.refresh_plugins_table())
         try:
-            self.notify(f"Switched to [{label.upper()}] workspace", title="MONIKA TUI", timeout=1.5)
+            self.notify(f"Switched to \\[{label.upper()}] workspace", title="MONIKA TUI", timeout=1.5)
         except Exception:
             pass
 
     def set_theme(self, theme_name: str, persist: bool = True) -> bool:
         """Switch current UI theme pack, dynamically reload styles, and optionally persist."""
-        if theme_name not in THEMES:
+        norm_name = theme_name.strip().lower().replace("-", "_")
+        if norm_name not in THEMES:
             return False
-        self.theme_pack = THEMES[theme_name]
+        self.theme_pack = THEMES[norm_name]
         try:
             new_css = build_tui_css(self.theme_pack)
             if hasattr(self, "stylesheet") and hasattr(self.stylesheet, "add_source"):
@@ -179,11 +180,26 @@ class NavigationMixin(_TuiMixinBase):
         except Exception as e:
             logger.debug(f"[TUI] Dynamic CSS reload: {e}")
 
+        try:
+            from monika.interfaces.cli.analysis_tree import AnalysisCycleTree
+
+            tree = self.query_one("#cycle_tree", AnalysisCycleTree)
+            tree.set_theme(self.theme_pack)
+        except Exception:
+            pass
+
+        try:
+            self._refresh_status_bar()
+            if self.is_running:
+                asyncio.create_task(self.refresh_data())
+        except Exception:
+            pass
+
         if persist:
             try:
                 from monika.interfaces.cli.theme import persist_theme_to_settings
 
-                persist_theme_to_settings(theme_name)
+                persist_theme_to_settings(norm_name)
             except Exception as pe:
                 logger.debug(f"[TUI] Persist theme error: {pe}")
         return True

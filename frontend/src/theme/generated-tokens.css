@@ -1,0 +1,87 @@
+/* ==========================================================================
+ * AUTO-GENERATED FILE — DO NOT EDIT MANUALLY
+ * Source: design/tokens/monika-tokens.json
+ * Generator: scripts/generate_design_tokens.py
+ * ========================================================================== */
+
+:root,
+[data-theme="dark"] {
+  /* Semantic Surface Hierarchy (Obsidian Dark) */
+  --token-surface-0: #121316;
+  --token-surface-1: #17191D;
+  --token-surface-2: #1E2026;
+  --token-surface-3: #252830;
+
+  /* Semantic Borders */
+  --token-border-subtle: #22252D;
+  --token-border-default: #2E323D;
+  --token-border-strong: #4B5263;
+
+  /* Semantic Typography Ink */
+  --token-text-primary: #F3F4F6;
+  --token-text-secondary: #A1A8B8;
+  --token-text-muted: #828B9E;
+
+  /* Semantic Accent & Financial Status */
+  --token-accent-primary: #38BDF8;
+  --token-accent-muted: #1E3A5F;
+  --token-status-profit: #10B981;
+  --token-status-profit-bg: #082F27;
+  --token-status-loss: #F43F5E;
+  --token-status-loss-bg: #38101C;
+  --token-status-warn: #F59E0B;
+  --token-status-warn-bg: #362407;
+  --token-status-info: #60A5FA;
+  --token-status-info-bg: #132647;
+
+  /* Spacing Scale (4/8px Grid) */
+  --token-space-1: 4px;
+  --token-space-2: 8px;
+  --token-space-3: 12px;
+  --token-space-4: 16px;
+  --token-space-5: 20px;
+  --token-space-6: 24px;
+
+  /* Radius Scale */
+  --token-radius-none: 0px;
+  --token-radius-xs: 2px;
+  --token-radius-sm: 4px;
+  --token-radius-md: 6px;
+  --token-radius-lg: 8px;
+
+  /* Motion Scale */
+  --token-motion-fast: 120ms;
+  --token-motion-normal: 180ms;
+  --token-motion-slow: 250ms;
+  --token-motion-easing: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="light"] {
+  /* Semantic Surface Hierarchy (Pure Alabaster Light) */
+  --token-surface-0: #FFFFFF;
+  --token-surface-1: #F7F6F2;
+  --token-surface-2: #EFECE6;
+  --token-surface-3: #E5E0D5;
+
+  /* Semantic Borders */
+  --token-border-subtle: #ECEAE2;
+  --token-border-default: #D5D2C8;
+  --token-border-strong: #767268;
+
+  /* Semantic Typography Ink */
+  --token-text-primary: #111215;
+  --token-text-secondary: #3F424A;
+  --token-text-muted: #5C606B;
+
+  /* Semantic Accent & Financial Status */
+  --token-accent-primary: #0369A1;
+  --token-accent-muted: #E0F2FE;
+  --token-status-profit: #0D7A52;
+  --token-status-profit-bg: #DCFCE7;
+  --token-status-loss: #C82838;
+  --token-status-loss-bg: #FEE2E2;
+  --token-status-warn: #9A5B00;
+  --token-status-warn-bg: #FEF3C7;
+  --token-status-info: #1D4ED8;
+  --token-status-info-bg: #DBEAFE;
+}
