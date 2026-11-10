@@ -79,7 +79,34 @@ DISALLOWED_CALL_ATTRS = {
 }
 
 
-def validate_code_safety(code_str: str) -> bool:
+KNOWN_EVALUATE_ALIASES: Set[str] = {
+    "evaluate",
+    "generate_signals",
+    "generate_signal",
+    "calculate_signals",
+    "calculate_signal",
+    "compute_signals",
+    "compute_signal",
+    "get_signal",
+    "get_signals",
+    "evaluate_strategy",
+    "evaluate_symbol",
+    "evaluate_market",
+    "analyze",
+    "execute",
+    "run",
+    "produce_signal",
+    "entry_signal",
+    "on_bar",
+    "on_candle",
+    "process",
+    "predict",
+    "trade",
+    "calculate",
+}
+
+
+def validate_code_safety_detailed(code_str: str) -> tuple[bool, str]:
     """
     Institutional-grade AST validation:
     1. Verifies valid Python syntax.
@@ -87,31 +114,39 @@ def validate_code_safety(code_str: str) -> bool:
        while allowing standard constructor chaining (.__init__).
     3. Restricts imports strictly to quantitative allowlist (math, numpy, pandas, logging, decimal, etc.).
     4. Prohibits dynamic evaluation and dangerous introspection primitives (eval, exec, unsafe getattr, etc.).
+    5. Verifies structural completeness: EdgeStrategy subclasses must implement evaluate() or supported alias with return/raise.
+    6. Verifies static name resolution and clean lint status.
+    Returns (is_valid, error_reason).
     """
     try:
         tree = ast.parse(code_str)
     except SyntaxError as e:
-        logger.warning(f"[StrategySynthesis] Syntax error in synthesized code: {e}")
-        return False
+        msg = f"Syntax error in synthesized code: {e}"
+        logger.warning(f"[StrategySynthesis] {msg}")
+        return False, msg
 
     for node in ast.walk(tree):
         # Prohibit unauthorized private / dunder attribute traversal (e.g., .__subclasses__, .__class__, .__globals__)
         if isinstance(node, ast.Attribute):
             if node.attr.startswith("__") and node.attr not in ALLOWED_DUNDER_ATTRS:
-                logger.warning(f"[StrategySynthesis] Security check failed: dunder attribute traversal '.{node.attr}'")
-                return False
+                msg = f"Security check failed: dunder attribute traversal '.{node.attr}'"
+                logger.warning(f"[StrategySynthesis] {msg}")
+                return False, msg
             if node.attr in DISALLOWED_CALL_ATTRS:
-                logger.warning(f"[StrategySynthesis] Security check failed: disallowed attribute call '.{node.attr}'")
-                return False
+                msg = f"Security check failed: disallowed attribute call '.{node.attr}'"
+                logger.warning(f"[StrategySynthesis] {msg}")
+                return False, msg
 
         # Prohibit any dunder names or dynamic execution primitives
         elif isinstance(node, ast.Name):
             if node.id.startswith("__") and node.id not in ALLOWED_DUNDER_NAMES:
-                logger.warning(f"[StrategySynthesis] Security check failed: dunder name '{node.id}'")
-                return False
+                msg = f"Security check failed: dunder name '{node.id}'"
+                logger.warning(f"[StrategySynthesis] {msg}")
+                return False, msg
             if node.id in DISALLOWED_CALL_NAMES:
-                logger.warning(f"[StrategySynthesis] Security check failed: disallowed primitive '{node.id}'")
-                return False
+                msg = f"Security check failed: disallowed primitive '{node.id}'"
+                logger.warning(f"[StrategySynthesis] {msg}")
+                return False, msg
 
         # Prohibit dangerous call expressions
         elif isinstance(node, ast.Call):
@@ -135,11 +170,13 @@ def validate_code_safety(code_str: str) -> bool:
                             is_safe_getattr = True
 
                 if not is_safe_getattr:
-                    logger.warning(f"[StrategySynthesis] Security check failed: disallowed or dynamic call 'getattr'")
-                    return False
+                    msg = "Security check failed: disallowed or dynamic call 'getattr'"
+                    logger.warning(f"[StrategySynthesis] {msg}")
+                    return False, msg
             elif func_name in DISALLOWED_CALL_NAMES or func_name in DISALLOWED_CALL_ATTRS:
-                logger.warning(f"[StrategySynthesis] Security check failed: disallowed call '{func_name}'")
-                return False
+                msg = f"Security check failed: disallowed call '{func_name}'"
+                logger.warning(f"[StrategySynthesis] {msg}")
+                return False, msg
 
         # Enforce module import allowlist
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -148,10 +185,9 @@ def validate_code_safety(code_str: str) -> bool:
             for n in names:
                 target_root = (mod_name or n).split(".")[0].strip()
                 if target_root and target_root not in ALLOWED_MODULE_ROOTS:
-                    logger.warning(
-                        f"[StrategySynthesis] Security check failed: module '{target_root}' not in allowlist"
-                    )
-                    return False
+                    msg = f"Security check failed: module '{target_root}' not in allowlist"
+                    logger.warning(f"[StrategySynthesis] {msg}")
+                    return False, msg
 
     # Structural completeness: if an EdgeStrategy class is declared, ensure evaluate() exists and contains returns
     for node in ast.walk(tree):
@@ -166,24 +202,56 @@ def validate_code_safety(code_str: str) -> bool:
             if has_edge_base:
                 evaluate_node = None
                 for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == "evaluate":
-                        evaluate_node = item
-                        break
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        if item.name in KNOWN_EVALUATE_ALIASES:
+                            evaluate_node = item
+                            break
+
+                # If still None, check if there is any custom method taking self other than __init__
+                if evaluate_node is None:
+                    custom_methods = [
+                        item
+                        for item in node.body
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and not item.name.startswith("__")
+                    ]
+                    if len(custom_methods) == 1:
+                        evaluate_node = custom_methods[0]
+
+                # Also check module-level definitions for evaluate or aliases taking self
+                if evaluate_node is None:
+                    mod_eval = [
+                        n
+                        for n in tree.body
+                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and (n.name in KNOWN_EVALUATE_ALIASES or (n.args.args and n.args.args[0].arg == "self"))
+                    ]
+                    if mod_eval:
+                        evaluate_node = mod_eval[0]
+
                 if evaluate_node is not None:
                     returns_or_raises = [n for n in ast.walk(evaluate_node) if isinstance(n, (ast.Return, ast.Raise))]
                     if not returns_or_raises:
-                        logger.warning(
-                            f"[StrategySynthesis] Security check failed: class '{node.name}' evaluate() has no return or raise statement"
+                        msg = (
+                            f"Structural check failed: class '{node.name}' method "
+                            f"'{evaluate_node.name}()' has no return or raise statement"
                         )
-                        return False
+                        logger.warning(f"[StrategySynthesis] {msg}")
+                        return False, msg
 
     # Static name resolution and lint validation
     lint_ok, lint_err = lint_check_code(code_str)
     if not lint_ok:
-        logger.warning(f"[StrategySynthesis] Security/lint check failed: {lint_err}")
-        return False
+        msg = f"Security/lint check failed: {lint_err}"
+        logger.warning(f"[StrategySynthesis] {msg}")
+        return False, msg
 
-    return True
+    return True, ""
+
+
+def validate_code_safety(code_str: str) -> bool:
+    """AST code safety validation returning boolean for backward compatibility."""
+    ok, _ = validate_code_safety_detailed(code_str)
+    return ok
 
 
 def lint_check_code(code_str: str) -> tuple[bool, str]:
@@ -492,11 +560,20 @@ def reindent_unindented_methods(code_str: str) -> str:
             new_lines.append(line)
             continue
 
+        is_method_def = (
+            bool(re.match(r"^(?:async\s+)?def\s+[a-zA-Z0-9_]+\s*\(\s*self\b", stripped))
+            or any(
+                stripped.startswith(f"async def {alias}") or stripped.startswith(f"def {alias}")
+                for alias in KNOWN_EVALUATE_ALIASES
+            )
+            or any(stripped.startswith(trig) for trig in method_triggers)
+        )
+
         if in_class and indent <= class_indent:
-            if any(stripped.startswith(trig) for trig in method_triggers):
+            if is_method_def:
                 reindent_active = True
-            elif stripped.startswith(("class ", "import ", "from ")) and not any(
-                stripped.startswith(trig) for trig in method_triggers
+            elif stripped.startswith(("class ", "import ", "from ")) or (
+                (stripped.startswith("def ") or stripped.startswith("async def ")) and not is_method_def
             ):
                 reindent_active = False
 

@@ -10947,7 +10947,9 @@
   - `class StrategySynthesisScheduler`: Autonomous scheduler that synthesizes novel EdgeStrategy code,
     - `__init__(settings: dict, interval_hours: float, min_sharpe: float, ...)`
     - `validate_code_safety(code_str: str) -> bool` - *AST code safety validation delegated to synthesis_validator.*
+    - `validate_code_safety_detailed(code_str: str) -> tuple[bool, str]` - *Detailed AST code safety validation delegated to synthesis_validator.*
     - `sanitize_strategy_code(code_str: str) -> str` - *Code sanitization and AST repair delegated to synthesis_validator.*
+    - `compile_strategy_class_detailed(code_str: str, class_name: str) -> tuple[Optional[Type[EdgeStrategy]], str]` - *Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.*
     - `compile_strategy_class(code_str: str, class_name: str) -> Optional[Type[EdgeStrategy]]` - *Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.*
     - `run_backtest_sandbox(strategy_cls: Type[EdgeStrategy], symbol: str, simulated_returns: Optional[List[float]]) -> Dict[str, float]` - *Tests the strategy in an institutional backtest sandbox.*
     - `async run_historical_simulation(strategy_cls: Type[EdgeStrategy], symbol: str, lookback_candles: int, ...) -> List[float]` - *Simulates candidate EdgeStrategy bar-by-bar across real historical PriceOHLCV candles*
@@ -10961,7 +10963,8 @@
 #### `synthesis_validator.py` - *AST Code Safety Validator, Security Scanner, and Delimiter/Indent Repair Engine.*
 - **Path**: [`src/monika/application/scheduler/synthesis_validator.py`](src/monika/application/scheduler/synthesis_validator.py)
 - **Top-Level Functions**:
-  - `validate_code_safety(code_str: str) -> bool`: Institutional-grade AST validation:
+  - `validate_code_safety_detailed(code_str: str) -> tuple[bool, str]`: Institutional-grade AST validation:
+  - `validate_code_safety(code_str: str) -> bool`: AST code safety validation returning boolean for backward compatibility.
   - `lint_check_code(code_str: str) -> tuple[bool, str]`: Static verification using symtable (stdlib) and ruff (if available).
   - `sanitize_strategy_code(code_str: str) -> str`: Sanitizes synthesized strategy code for modern pandas compatibility (>= 2.1/2.2)
   - `repair_invalid_replace_calls(code_str: str) -> str`: Auto-repairs invalid pandas .replace([inf, -inf], <non_scalar>) calls.

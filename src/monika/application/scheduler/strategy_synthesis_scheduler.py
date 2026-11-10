@@ -151,6 +151,11 @@ class StrategySynthesisScheduler:
         return synthesis_validator.validate_code_safety(code_str)
 
     @staticmethod
+    def validate_code_safety_detailed(code_str: str) -> tuple[bool, str]:
+        """Detailed AST code safety validation delegated to synthesis_validator."""
+        return synthesis_validator.validate_code_safety_detailed(code_str)
+
+    @staticmethod
     def _lint_check_code(code_str: str) -> tuple[bool, str]:
         """Code lint check delegated to synthesis_validator."""
         return synthesis_validator.lint_check_code(code_str)
@@ -180,14 +185,59 @@ class StrategySynthesisScheduler:
         """Repair unclosed try blocks delegated to synthesis_validator."""
         return synthesis_validator.repair_unclosed_try_blocks(code_str)
 
-    def compile_strategy_class(self, code_str: str, class_name: str) -> Optional[Type[EdgeStrategy]]:
+    @staticmethod
+    def _extract_code_from_response(content: str, class_name: str) -> str:
+        """
+        Robustly extracts strategy Python code from LLM response.
+        Handles single or multi-block markdown fences, combining split class definitions
+        and evaluate implementations if emitted across separate blocks.
+        """
+        matches = [m.strip() for m in re.findall(r"```(?:python)?\s*(.*?)(?:```|$)", content, re.DOTALL) if m.strip()]
+        if not matches:
+            if "```" in content:
+                parts = content.split("```")
+                return parts[1].strip() if len(parts) > 1 else content.strip()
+            return content.strip()
+
+        if len(matches) == 1:
+            return matches[0]
+
+        # Multiple code blocks:
+        # 1. Prefer a block that contains both class definition and evaluate (or alias)
+        for b in matches:
+            if (f"class {class_name}" in b or "class " in b) and any(
+                k in b for k in ("def evaluate", "async def evaluate", "calculate_signals", "generate_signals")
+            ):
+                return b
+
+        # 2. Look for block that contains class_name
+        class_block = next((b for b in matches if f"class {class_name}" in b or "(EdgeStrategy" in b), None)
+        if class_block:
+            # If it lacks evaluate, combine with subsequent method/function blocks
+            if not any(
+                k in class_block
+                for k in ("def evaluate", "async def evaluate", "calculate_signals", "generate_signals")
+            ):
+                method_blocks = [b for b in matches if b != class_block and ("def " in b or "async def " in b)]
+                if method_blocks:
+                    return class_block + "\n\n" + "\n\n".join(method_blocks)
+            return class_block
+
+        # Default to joining all python blocks in order
+        return "\n\n".join(matches)
+
+    def compile_strategy_class_detailed(
+        self, code_str: str, class_name: str
+    ) -> tuple[Optional[Type[EdgeStrategy]], str]:
         """
         Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.
         Auto-injects strategy_id, applicable_symbols, and polymorphic safe_init.
+        Returns (strat_cls, error_reason).
         """
         code_str = self.sanitize_strategy_code(code_str)
-        if not self.validate_code_safety(code_str):
-            return None
+        is_safe, safety_err = self.validate_code_safety_detailed(code_str)
+        if not is_safe:
+            return None, safety_err
 
         import builtins
 
@@ -249,42 +299,97 @@ class StrategySynthesisScheduler:
             compiled = compile(code_str, filename="<synthesized_strategy>", mode="exec")
             exec(compiled, namespace)
             strat_cls = namespace.get(class_name)
-            if not strat_cls or not isinstance(strat_cls, type) or not issubclass(strat_cls, EdgeStrategy):
-                logger.warning(f"[StrategySynthesis] '{class_name}' is not a valid EdgeStrategy subclass.")
-                return None
+            if (
+                not strat_cls
+                or not isinstance(strat_cls, type)
+                or not issubclass(strat_cls, EdgeStrategy)
+                or strat_cls is EdgeStrategy
+            ):
+                # If class_name is a dynamic synthesis class, allow matching candidate SynthesizedStrategy_ subclass
+                if class_name.startswith("SynthesizedStrategy_"):
+                    candidates = [
+                        v
+                        for k, v in namespace.items()
+                        if isinstance(v, type)
+                        and issubclass(v, EdgeStrategy)
+                        and v is not EdgeStrategy
+                        and v.__name__.startswith("SynthesizedStrategy_")
+                    ]
+                    if len(candidates) >= 1:
+                        strat_cls = candidates[0]
+
+            if (
+                not strat_cls
+                or not isinstance(strat_cls, type)
+                or not issubclass(strat_cls, EdgeStrategy)
+                or strat_cls is EdgeStrategy
+            ):
+                msg = f"'{class_name}' is not a valid EdgeStrategy subclass."
+                logger.warning(f"[StrategySynthesis] {msg}")
+                return None, msg
 
             # Resolve abstract method 'evaluate' if missing or aliased
             if getattr(strat_cls, "__abstractmethods__", None) and "evaluate" in strat_cls.__abstractmethods__:
-                # 1. Check if 'evaluate' was defined at module scope in namespace
-                if "evaluate" in namespace and callable(namespace["evaluate"]):
-                    setattr(strat_cls, "evaluate", namespace["evaluate"])
-                    strat_cls.__abstractmethods__ = strat_cls.__abstractmethods__ - {"evaluate"}
+                candidate_aliases = [
+                    "generate_signals",
+                    "generate_signal",
+                    "calculate_signals",
+                    "calculate_signal",
+                    "compute_signals",
+                    "compute_signal",
+                    "get_signal",
+                    "get_signals",
+                    "evaluate_strategy",
+                    "evaluate_symbol",
+                    "evaluate_market",
+                    "analyze",
+                    "execute",
+                    "run",
+                    "produce_signal",
+                    "entry_signal",
+                    "on_bar",
+                    "on_candle",
+                    "process",
+                    "predict",
+                    "trade",
+                    "calculate",
+                ]
+
+                # 1. Check if 'evaluate' or any candidate alias was defined at module scope in namespace
+                for alias in ["evaluate"] + candidate_aliases:
+                    if alias in namespace and callable(namespace[alias]):
+                        setattr(strat_cls, "evaluate", namespace[alias])
+                        strat_cls.__abstractmethods__ = strat_cls.__abstractmethods__ - {"evaluate"}
+                        break
 
                 # 2. Check known method aliases on strat_cls
                 if getattr(strat_cls, "__abstractmethods__", None) and "evaluate" in strat_cls.__abstractmethods__:
-                    candidate_aliases = [
-                        "generate_signals",
-                        "generate_signal",
-                        "analyze",
-                        "execute",
-                        "evaluate_strategy",
-                        "evaluate_symbol",
-                        "evaluate_market",
-                        "run",
-                    ]
                     for alias in candidate_aliases:
                         if hasattr(strat_cls, alias) and callable(getattr(strat_cls, alias)):
                             setattr(strat_cls, "evaluate", getattr(strat_cls, alias))
                             strat_cls.__abstractmethods__ = strat_cls.__abstractmethods__ - {"evaluate"}
                             break
 
+                # 3. Check if strat_cls has any single custom callable (not dunder, not __init__)
+                if getattr(strat_cls, "__abstractmethods__", None) and "evaluate" in strat_cls.__abstractmethods__:
+                    custom_callables = [
+                        attr_val
+                        for attr_name, attr_val in strat_cls.__dict__.items()
+                        if callable(attr_val)
+                        and not attr_name.startswith("__")
+                        and attr_name
+                        not in ("strategy_id", "applicable_symbols", "compatible_regimes", "factor_family")
+                    ]
+                    if len(custom_callables) == 1:
+                        setattr(strat_cls, "evaluate", custom_callables[0])
+                        strat_cls.__abstractmethods__ = strat_cls.__abstractmethods__ - {"evaluate"}
+
             # If still missing abstract methods, fail compilation cleanly
             if getattr(strat_cls, "__abstractmethods__", None):
-                logger.warning(
-                    f"[StrategySynthesis] '{class_name}' cannot be compiled: missing abstract method(s): "
-                    f"{set(strat_cls.__abstractmethods__)}"
-                )
-                return None
+                missing_set = set(strat_cls.__abstractmethods__)
+                msg = f"'{class_name}' cannot be compiled: missing abstract method(s): {missing_set}"
+                logger.warning(f"[StrategySynthesis] {msg}")
+                return None, msg
 
             # Auto-inject default strategy_id if omitted
             if not getattr(strat_cls, "strategy_id", None):
@@ -336,9 +441,15 @@ class StrategySynthesisScheduler:
             async def safe_evaluate(self, session, symbol, settings, as_of: Optional[datetime] = None):
                 try:
                     if accepts_as_of:
-                        res = await orig_evaluate(self, session, symbol, settings, as_of=as_of)
+                        raw_res = orig_evaluate(self, session, symbol, settings, as_of=as_of)
                     else:
-                        res = await orig_evaluate(self, session, symbol, settings)
+                        raw_res = orig_evaluate(self, session, symbol, settings)
+
+                    if inspect.isawaitable(raw_res):
+                        res = await raw_res
+                    else:
+                        res = raw_res
+
                     if res is None:
                         sid = getattr(self, "strategy_id", class_name)
                         return EdgeSignal(
@@ -370,10 +481,19 @@ class StrategySynthesisScheduler:
             setattr(strat_cls, "evaluate", safe_evaluate)
             # Explicitly clear __abstractmethods__ so ABCMeta allows clean instantiation
             strat_cls.__abstractmethods__ = frozenset()
-            return strat_cls
+            return strat_cls, ""
         except Exception as e:
-            logger.warning(f"[StrategySynthesis] Compilation failed for {class_name}: {e}")
-            return None
+            msg = f"Compilation failed for {class_name}: {e}"
+            logger.warning(f"[StrategySynthesis] {msg}")
+            return None, msg
+
+    def compile_strategy_class(self, code_str: str, class_name: str) -> Optional[Type[EdgeStrategy]]:
+        """
+        Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.
+        Auto-injects strategy_id, applicable_symbols, and polymorphic safe_init.
+        """
+        strat_cls, _ = self.compile_strategy_class_detailed(code_str, class_name)
+        return strat_cls
 
     def run_backtest_sandbox(
         self,
@@ -547,15 +667,15 @@ class StrategySynthesisScheduler:
             client = get_client_for_task("strategy_discovery", self.settings)
             prompt = (
                 "You are an elite institutional quantitative trading engineer. Write a Python EdgeStrategy subclass conforming to the following specification.\n\n"
-                "STRICT SKELETON (Class attributes and constructor must strictly match):\n"
+                "STRICT SKELETON (Class attributes, constructor, and evaluate() must strictly match):\n"
                 f"```python\n"
                 f"from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal\n"
                 f"from sqlalchemy.ext.asyncio import AsyncSession\n"
                 f"from typing import Optional, Dict, Any, List\n"
                 f"import math, numpy as np, pandas as pd, datetime, logging, decimal\n\n"
-                "class <TargetClassName>(EdgeStrategy):\n"
-                '    strategy_id: str = "<target_strategy_id>"\n'
-                '    applicable_symbols: set = {"<target_symbol>"}\n'
+                f"class {class_name}(EdgeStrategy):\n"
+                f'    strategy_id: str = "{raw_id}"\n'
+                f'    applicable_symbols: set = {{"{symbol}"}}\n'
                 f'    compatible_regimes: set = {{"TREND", "STRONG_TREND", "RANGE", "WEAK_TREND", "VOLATILE_CHOP"}}\n'
                 f"    factor_family: str = \"trend\"  # choose from 'trend', 'momentum', 'reversal', 'breakout', 'volatility'\n\n"
                 f"    def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:\n"
@@ -564,9 +684,22 @@ class StrategySynthesisScheduler:
                 f"    async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:\n"
                 f"        try:\n"
                 f"            candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe='H1', limit=100)\n"
+                f"            if not candles or len(candles) < 30:\n"
+                f"                return EdgeSignal(strategy_id=self.strategy_id, symbol=symbol, direction=None, valid=False, confidence=0.0, rationale='Insufficient candle history')\n"
                 f"            # Compute indicators and calculate ATR/structural levels\n"
                 f"            # Return EdgeSignal with directional entry, valid=True, confidence, stop_loss, and take_profit\n"
-                f"            return EdgeSignal(strategy_id=self.strategy_id, symbol=symbol, direction='buy'|'sell'|None, valid=bool, confidence=float, stop_loss=float, take_profit=float, factor_family=self.factor_family, rationale=str, tags=list)\n"
+                f"            return EdgeSignal(\n"
+                f"                strategy_id=self.strategy_id,\n"
+                f"                symbol=symbol,\n"
+                f'                direction="buy",  # "buy", "sell", or None\n'
+                f"                valid=True,\n"
+                f"                confidence=0.80,\n"
+                f"                stop_loss=1.0500,\n"
+                f"                take_profit=1.0650,\n"
+                f"                factor_family=self.factor_family,\n"
+                f'                rationale="Signal thesis rationale",\n'
+                f'                tags=["trend", "momentum"],\n'
+                f"            )\n"
                 f"        except Exception as e:\n"
                 f'            return EdgeSignal(strategy_id=self.strategy_id, symbol=symbol, direction=None, valid=False, confidence=0.0, rationale=f"Calculation error: {{e}}", tags=["error"])\n'
                 f"```\n\n"
@@ -577,7 +710,7 @@ class StrategySynthesisScheduler:
                 f"- CANDLE ACCESS: get_historical_candles() returns a list of dictionaries (CandleDict). Directly use pd.DataFrame(candles) or candle['close']. NEVER use dunder attributes like .__dict__ or .__class__.\n"
                 f"- PANDAS COMPATIBILITY: NEVER use .fillna(method='ffill') or .fillna(method='bfill') as the 'method' parameter is removed in pandas 2.1+. Always use .ffill() and .bfill() directly.\n"
                 f"- NUMERICAL STABILITY: Always sanitize NaNs/Infs using scalar targets e.g. .replace([np.inf, -np.inf], np.nan).ffill().bfill().fillna(0.0) or min_periods=1 in rolling. NEVER pass a Series, DataFrame, or method call as the replacement value to .replace([np.inf, -np.inf], ...).\n"
-                "- MANDATORY METHOD: You MUST implement 'async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:' directly inside the target strategy class.\n"
+                "- MANDATORY METHOD: You MUST implement 'async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:' directly inside the target strategy class. The method name MUST BE EXACTLY 'evaluate'. Never omit, misname, or place it outside the class.\n"
                 f"- RISK CONTROL: When emitting a trade signal, calculate dynamic ATR-based or structural stop_loss and take_profit (e.g. 1.2-1.5x ATR for SL, 2.4-3.5x ATR for TP). Never leave them unspecified.\n"
                 f"- ERROR RESILIENCE: Wrap indicator calculations inside evaluate() in try-except blocks and return EdgeSignal(..., valid=False, rationale=f'Calculation error: {{e}}', tags=['error']) if an unexpected exception occurs.\n"
                 f"- VARIABLE COMPLETENESS: Every indicator or price variable used in conditions MUST be explicitly defined and assigned locally before being referenced.\n"
@@ -611,34 +744,36 @@ class StrategySynthesisScheduler:
                     break
 
                 content = getattr(response, "content", str(response))
-                m = re.search(r"```(?:python)?\s*(.*?)(?:```|$)", content, re.DOTALL)
-                if m and m.group(1).strip():
-                    raw_extracted = m.group(1).strip()
-                elif "```" in content:
-                    raw_extracted = content.split("```")[1].strip()
-                else:
-                    raw_extracted = content.strip()
+                raw_extracted = self._extract_code_from_response(content, class_name)
 
                 sanitized = self.sanitize_strategy_code(raw_extracted)
-                if not self.validate_code_safety(sanitized):
+                is_safe, safety_err = self.validate_code_safety_detailed(sanitized)
+                if not is_safe:
                     logger.info(
-                        f"[StrategySynthesis] Code safety check failed on attempt {attempt + 1} for {symbol}. Prompting repair."
+                        f"[StrategySynthesis] Code validation check failed on attempt {attempt + 1} for {symbol}: {safety_err}. Prompting repair."
                     )
                     current_prompt = (
-                        f"Your previous code violated safety policies or module allowlists.\n"
-                        f"STRICT INSTRUCTION: Only use math, numpy, pandas, datetime, sqlalchemy, logging.\n"
-                        f"Please rewrite the strategy class {class_name} completely:\n```python\n{sanitized}\n```"
+                        f"Your previous code failed code validation: {safety_err}\n"
+                        f"STRICT INSTRUCTIONS:\n"
+                        f"1. Fix any syntax errors, unclosed delimiters, or incomplete statements.\n"
+                        f"2. Ensure class {class_name}(EdgeStrategy) defines 'async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:' directly inside the class body.\n"
+                        f"3. Only use allowed modules: math, numpy, pandas, datetime, sqlalchemy, logging, decimal.\n"
+                        f"Please rewrite the complete strategy class {class_name}:\n```python\n{sanitized}\n```"
                     )
                     continue
 
-                strat_cls = self.compile_strategy_class(sanitized, class_name)
+                strat_cls, compile_err = self.compile_strategy_class_detailed(sanitized, class_name)
                 if strat_cls is None:
                     logger.info(
-                        f"[StrategySynthesis] Compilation failed on attempt {attempt + 1} for {symbol}. Prompting repair."
+                        f"[StrategySynthesis] Compilation failed on attempt {attempt + 1} for {symbol}: {compile_err}. Prompting repair."
                     )
                     current_prompt = (
-                        f"Your previous code failed compilation or AST parsing.\n"
-                        f"Please fix syntax, indentation, and undefined variables in {class_name}:\n```python\n{sanitized}\n```"
+                        f"Your previous code failed compilation: {compile_err}\n"
+                        f"STRICT INSTRUCTIONS:\n"
+                        f"1. The strategy class '{class_name}' MUST inherit from EdgeStrategy.\n"
+                        f"2. You MUST define 'async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:' directly inside the class.\n"
+                        f"3. Every variable referenced in calculations must be explicitly defined beforehand.\n"
+                        f"Please fix and provide the complete strategy class {class_name}:\n```python\n{sanitized}\n```"
                     )
                     continue
 

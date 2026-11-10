@@ -866,3 +866,171 @@ class SynthesizedStrategy_alpha_test_replace(EdgeStrategy):
     assert sig.valid is True
     assert "error" not in getattr(sig, "tags", [])
     assert sig.direction == "buy"
+
+
+@pytest.mark.asyncio
+async def test_compile_strategy_resolves_calculate_signals_alias():
+    """Verify compile_strategy_class maps common alias 'calculate_signals' to 'evaluate' without abstract error."""
+    alias_code = """
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Optional, Dict, Any
+
+class SynthesizedStrategy_alpha_calc_alias_test(EdgeStrategy):
+    strategy_id: str = "alpha_calc_alias_test"
+    applicable_symbols: set = {"GBPUSD"}
+
+    def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
+        super().__init__(settings or {}, *args, **kwargs)
+
+    async def calculate_signals(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+        return EdgeSignal(
+            strategy_id=self.strategy_id,
+            symbol=symbol,
+            direction="buy",
+            valid=True,
+            confidence=0.89,
+            rationale="calculate_signals alias mapped seamlessly"
+        )
+"""
+    scheduler = StrategySynthesisScheduler({})
+    compiled_cls = scheduler.compile_strategy_class(alias_code, "SynthesizedStrategy_alpha_calc_alias_test")
+    assert compiled_cls is not None
+    inst = compiled_cls()
+    sig = await inst.evaluate(create_mock_async_session(), "GBPUSD", {})
+    assert sig.direction == "buy"
+    assert sig.confidence == 0.89
+
+
+@pytest.mark.asyncio
+async def test_reindent_and_compile_unindented_method_with_self():
+    """Verify unindented method with 'self' at column 0 is automatically re-indented into the class."""
+    unindented_code = """
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Optional, Dict, Any
+
+class SynthesizedStrategy_alpha_unindented_self(EdgeStrategy):
+    strategy_id: str = "alpha_unindented_self"
+    applicable_symbols: set = {"EURUSD"}
+
+    def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
+        super().__init__(settings or {}, *args, **kwargs)
+
+async def calculate_signals(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+    return EdgeSignal(
+        strategy_id=self.strategy_id,
+        symbol=symbol,
+        direction="sell",
+        valid=True,
+        confidence=0.77,
+        rationale="Unindented self method reindented and mapped"
+    )
+"""
+    sanitized = StrategySynthesisScheduler.sanitize_strategy_code(unindented_code)
+    scheduler = StrategySynthesisScheduler({})
+    compiled_cls = scheduler.compile_strategy_class(sanitized, "SynthesizedStrategy_alpha_unindented_self")
+    assert compiled_cls is not None
+    inst = compiled_cls()
+    sig = await inst.evaluate(create_mock_async_session(), "EURUSD", {})
+    assert sig.direction == "sell"
+    assert sig.confidence == 0.77
+
+
+def test_extract_code_from_response_multiblock_merge():
+    """Verify _extract_code_from_response merges class and evaluate if emitted across split markdown blocks."""
+    multiblock_response = """
+Here is the class definition:
+```python
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Optional, Dict, Any
+
+class SynthesizedStrategy_alpha_split_test(EdgeStrategy):
+    strategy_id: str = "alpha_split_test"
+    applicable_symbols: set = {"GBPUSD"}
+
+    def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
+        super().__init__(settings or {}, *args, **kwargs)
+```
+
+Now here is the evaluate method implementation:
+```python
+    async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+        return EdgeSignal(strategy_id=self.strategy_id, symbol=symbol, direction="buy", valid=True, confidence=0.8)
+```
+"""
+    extracted = StrategySynthesisScheduler._extract_code_from_response(
+        multiblock_response, "SynthesizedStrategy_alpha_split_test"
+    )
+    assert "class SynthesizedStrategy_alpha_split_test" in extracted
+    assert "async def evaluate" in extracted
+
+    scheduler = StrategySynthesisScheduler({})
+    compiled_cls = scheduler.compile_strategy_class(extracted, "SynthesizedStrategy_alpha_split_test")
+    assert compiled_cls is not None
+
+
+@pytest.mark.asyncio
+async def test_safe_evaluate_handles_synchronous_evaluate_cleanly():
+    """Verify safe_evaluate seamlessly executes synchronous evaluate methods without TypeError on await."""
+    sync_code = """
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Optional, Dict, Any
+
+class SynthesizedStrategy_alpha_sync_test(EdgeStrategy):
+    strategy_id: str = "alpha_sync_test"
+    applicable_symbols: set = {"EURUSD"}
+
+    def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
+        super().__init__(settings or {}, *args, **kwargs)
+
+    def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
+        return EdgeSignal(
+            strategy_id=self.strategy_id,
+            symbol=symbol,
+            direction="buy",
+            valid=True,
+            confidence=0.85,
+            rationale="Synchronous evaluate executed cleanly"
+        )
+"""
+    scheduler = StrategySynthesisScheduler({})
+    compiled_cls = scheduler.compile_strategy_class(sync_code, "SynthesizedStrategy_alpha_sync_test")
+    assert compiled_cls is not None
+    inst = compiled_cls()
+    sig = await inst.evaluate(create_mock_async_session(), "EURUSD", {})
+    assert sig.valid is True
+    assert sig.direction == "buy"
+    assert "Synchronous evaluate executed cleanly" in sig.rationale
+
+
+def test_validate_code_safety_detailed_reports_syntax_error():
+    """Verify validate_code_safety_detailed reports syntax errors with exact line number and message."""
+    bad_code = "a = 1\n" * 56 + "df['atr'] = \n"
+    is_safe, err_msg = StrategySynthesisScheduler.validate_code_safety_detailed(bad_code)
+    assert is_safe is False
+    assert "Syntax error" in err_msg
+    assert "line 57" in err_msg
+
+
+def test_compile_strategy_detailed_reports_missing_abstract_methods():
+    """Verify compile_strategy_class_detailed reports missing abstract methods explicitly."""
+    code_no_eval = """
+from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
+from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Optional, Dict, Any
+
+class SynthesizedStrategy_alpha_no_methods(EdgeStrategy):
+    strategy_id: str = "alpha_no_methods"
+    applicable_symbols: set = {"EURUSD"}
+
+    def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
+        super().__init__(settings or {}, *args, **kwargs)
+"""
+    scheduler = StrategySynthesisScheduler({})
+    cls, err_msg = scheduler.compile_strategy_class_detailed(code_no_eval, "SynthesizedStrategy_alpha_no_methods")
+    assert cls is None
+    assert "missing abstract method" in err_msg
+    assert "evaluate" in err_msg
