@@ -169,7 +169,7 @@ async def execute_macro_sentiment(executor, symbols: Optional[List[str]] = None,
     for s in quote_syms:
         q_data = res.pop(f"_quote_{s}", None)
         if isinstance(q_data, dict):
-            px = q_data.get("price") or q_data.get("close") or q_data.get("last")
+            px = q_data.get("price") or q_data.get("spot") or q_data.get("close") or q_data.get("last")
             if px is not None:
                 try:
                     spot_quotes[s] = float(px)

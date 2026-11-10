@@ -2305,6 +2305,7 @@ Monika/
 │   │   ├── test_arbitrator_borderline_guard.py
 │   │   ├── test_audit_sota_enhancements.py
 │   │   ├── test_bracket_adoption_submission.py
+│   │   ├── test_brief_submission_semantic_guard.py
 │   │   ├── test_calculators_and_stage2_bundler_fixes.py
 │   │   ├── test_candidate_lessons_shadow_validation.py
 │   │   ├── test_cb_differ_wiring.py
@@ -3276,4 +3277,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 282 | **Total Tracked Files**: 2964
+**Total Tracked Directories**: 282 | **Total Tracked Files**: 2965
