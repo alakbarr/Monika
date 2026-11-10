@@ -168,7 +168,7 @@ class MemorySupervisor:
                         self._last_critical_log_time = now
                         self._last_critical_rss = rss
 
-                    self.compact_memory(reason=f"hard_limit_exceeded_{rss:.1f}mb", tier=3)
+                    await asyncio.to_thread(self.compact_memory, reason=f"hard_limit_exceeded_{rss:.1f}mb", tier=3)
                 elif rss >= self.compact_mb:
                     should_log = (self._last_compact_log_time == 0.0) or (
                         now - self._last_compact_log_time >= self.cooldown_seconds
@@ -179,7 +179,7 @@ class MemorySupervisor:
                         )
                         self._last_compact_log_time = now
 
-                    self.compact_memory(reason=f"compact_threshold_{rss:.1f}mb", tier=2)
+                    await asyncio.to_thread(self.compact_memory, reason=f"compact_threshold_{rss:.1f}mb", tier=2)
                 elif rss >= self.warn_mb:
                     should_log = (self._last_warn_log_time == 0.0) or (
                         now - self._last_warn_log_time >= self.cooldown_seconds

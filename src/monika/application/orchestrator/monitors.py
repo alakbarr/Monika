@@ -400,12 +400,10 @@ class AgentMonitorsMixin:
         await run_db_health_check(self)
 
     async def _run_cache_reaper_loop(self) -> None:
-        """Periodic memory reaper loop (60s): evicts expired entries and enforces generational GC."""
-        import gc
+        """Periodic memory reaper loop (60s): evicts expired entries and cleans completed event bus tasks."""
         from monika.application.agent.readonly_replay_cache import ReadOnlyReplayCache
 
         logger.info("Starting memory cache reaper loop (interval: 60s)")
-        reaper_counter = 0
         while not self.shutdown_event.is_set():
             try:
                 cache = ReadOnlyReplayCache.get_instance()
@@ -419,12 +417,6 @@ class AgentMonitorsMixin:
                     cleaned_tasks = getattr(eb, "clean_finished_tasks", lambda: 0)()
                     if cleaned_tasks > 0:
                         logger.debug(f"[CacheReaper] Cleaned {cleaned_tasks} finished event tasks")
-
-                # Perform generational GC pass every 5 cycles (5 min) to break unreferenced cyclic graphs
-                reaper_counter += 1
-                if reaper_counter % 5 == 0:
-                    collected = gc.collect()
-                    logger.debug(f"[MemoryReaper] Generational GC pass: collected {collected} objects")
             except Exception as e:
                 logger.debug(f"CacheReaper loop iteration error (non-fatal): {e}")
 
