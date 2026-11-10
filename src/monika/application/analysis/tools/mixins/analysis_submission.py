@@ -140,6 +140,29 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
         except Exception as pi_enforcement_err:
             logger.warning(f"Auto-PI enforcement check failed (non-fatal): {pi_enforcement_err}")
 
+        # Normalisasi dan validasi koherensi semantik confluence_factors jika ada
+        factors = inp.get("confluence_factors")
+        if isinstance(factors, list):
+            factors = ["uncrowded_institutional_synergy" if f == "uncrowded_synergy_bonus" else f for f in factors]
+            # Semantic Coherence: Prevent mutually exclusive factor claims (e.g. rsi_neutral vs momentum_expansion)
+            if "rsi_neutral" in factors and "momentum_expansion" in factors:
+                logger.warning(
+                    f"[{symbol}] Contradictory factors detected ('rsi_neutral' and 'momentum_expansion'). "
+                    "Pruning 'rsi_neutral' to maintain semantic coherence."
+                )
+                factors = [f for f in factors if f != "rsi_neutral"]
+
+            raw_bracket = str(inp.get("adopted_bracket") or "").upper().strip()
+            is_pullback_bracket = bool(raw_bracket in ("LONG_OPTION_A", "SHORT_OPTION_B"))
+            if is_pullback_bracket and "breakout_expansion" in factors:
+                logger.warning(
+                    f"[{symbol}] Conflicting setup regime: adopted_bracket '{raw_bracket}' represents "
+                    "a zone pullback/range entry, but 'breakout_expansion' was claimed. "
+                    "Pruning 'breakout_expansion' to align with adopted bracket geometry."
+                )
+                factors = [f for f in factors if f != "breakout_expansion"]
+            inp["confluence_factors"] = factors
+
         # Require confluence_score and priced_in_score for actionable decisions
         if decision in ("buy", "sell"):
             await self._auto_verify_position_sizing(symbol, decision, inp)
@@ -174,9 +197,6 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
 
             # Validasi confluence_factors (Fase 6 Task 3)
             factors = inp.get("confluence_factors", [])
-            if isinstance(factors, list):
-                factors = ["uncrowded_institutional_synergy" if f == "uncrowded_synergy_bonus" else f for f in factors]
-                inp["confluence_factors"] = factors
             valid_factors = {
                 "fundamental_bias",
                 "dxy_confirms",

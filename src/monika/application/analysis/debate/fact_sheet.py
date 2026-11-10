@@ -403,6 +403,27 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
     except Exception as bo_err:
         logger.debug(f"FactSheet bracket_options note: {bo_err}")
 
+    active_market_session = "Standard Trading"
+    try:
+        from monika.domain.market.session_info import get_current_market_session
+
+        s_info = get_current_market_session(as_of_fact)
+        if isinstance(s_info, dict) and s_info.get("active_sessions"):
+            active_market_session = "+".join(s_info["active_sessions"])
+    except Exception as s_err:
+        logger.debug(f"FactSheet session fetch note: {s_err}")
+
+    spread_pips = None
+    try:
+        from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS
+
+        spec = DEFAULT_INSTRUMENTS.get(analysis.symbol.upper())
+        val = getattr(spec, "typical_spread_pips", None) if spec else None
+        if val is not None:
+            spread_pips = float(val)
+    except Exception:
+        pass
+
     fact_sheet = {
         "symbol": analysis.symbol,
         "proposed_decision": analysis.decision,
@@ -436,6 +457,8 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
         "active_core_regime_and_lessons": core_mem_str[:400] if core_mem_str else None,
         "active_market_chronicle": chronicle_str,
         "order_flow": order_flow_data,
+        "active_market_session": active_market_session,
+        "broker_spread_pips": spread_pips,
     }
 
     try:

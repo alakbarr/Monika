@@ -203,15 +203,13 @@ async def calculate_confluence(
     intraday_min_sl_atr_mult = float(risk_cfg.get("intraday_min_sl_atr_multiplier", 1.0))
     adr_ctx = await compute_daily_range_context(session, symbol, settings, as_of=as_of)
 
-    # 1. Fetch data with look-ahead bias immunity (bar duration offsets)
-    from datetime import timedelta
-
-    h4_cutoff = (as_of - timedelta(hours=4)) if as_of else None
-    d1_cutoff = (as_of - timedelta(days=1)) if as_of else None
+    # 1. Fetch data with look-ahead bias immunity
+    h4_cutoff = as_of
+    d1_cutoff = as_of
 
     # 0. Check in-memory ground-truth MarketSnapshotService first (Zero-DB path)
     snap = None
-    if not h4_cutoff:
+    if as_of is None or (clock.now() - as_of).total_seconds() < 120:
         try:
             from monika.application.services.market_snapshot_service import MarketSnapshotService
 
@@ -257,7 +255,12 @@ async def calculate_confluence(
         if rsi_row:
             try:
                 rsi_data = json.loads(rsi_row.value_json)
-                rsi_val = float(rsi_data.get("rsi", 50))
+                if isinstance(rsi_data, dict):
+                    rsi_val = float(rsi_data.get("rsi", rsi_data.get("value", 50.0)))
+                elif isinstance(rsi_data, (int, float)):
+                    rsi_val = float(rsi_data)
+                elif isinstance(rsi_data, str):
+                    rsi_val = float(rsi_data.strip())
             except Exception as e:
                 logger.debug(f"Confluence RSI sub-calculation skipped: {e}")
 
@@ -279,7 +282,12 @@ async def calculate_confluence(
         if ema20_row and ema20_row.value_json:
             try:
                 d = json.loads(ema20_row.value_json)
-                ema20_val = float(d.get("value", d.get("ema", 0.0)))
+                if isinstance(d, dict):
+                    ema20_val = float(d.get("value", d.get("ema", 0.0)))
+                elif isinstance(d, (int, float)):
+                    ema20_val = float(d)
+                elif isinstance(d, str):
+                    ema20_val = float(d.strip())
             except Exception as e:
                 logger.debug(f"Confluence EMA20 sub-calculation skipped: {e}")
 
@@ -300,7 +308,12 @@ async def calculate_confluence(
         if ema50_row and ema50_row.value_json:
             try:
                 d = json.loads(ema50_row.value_json)
-                ema50_val = float(d.get("value", d.get("ema", 0.0)))
+                if isinstance(d, dict):
+                    ema50_val = float(d.get("value", d.get("ema", 0.0)))
+                elif isinstance(d, (int, float)):
+                    ema50_val = float(d)
+                elif isinstance(d, str):
+                    ema50_val = float(d.strip())
             except Exception as e:
                 logger.debug(f"Confluence EMA50 sub-calculation skipped: {e}")
 
@@ -325,40 +338,40 @@ async def calculate_confluence(
     h4_sb_stmt = h4_sb_stmt.order_by(StructureBreak.formed_at.desc()).limit(1)
     h4_breaks = (await session.execute(h4_sb_stmt)).scalars().first()
 
-    # FVG (H4 with H1/D1 multi-timeframe fallback)
-    fvg_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe == "H4")
-    if h4_cutoff:
-        fvg_stmt = fvg_stmt.where(FVGZone.formed_at <= h4_cutoff).where(
+    # FVG (H4 and H1 multi-timeframe SMC zones with D1 fallback)
+    fvg_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe.in_(["H4", "H1"]))
+    if as_of:
+        fvg_stmt = fvg_stmt.where(FVGZone.formed_at <= as_of).where(
             or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > as_of)
         )
     else:
         fvg_stmt = fvg_stmt.where(FVGZone.filled_at.is_(None))
-    fvg_stmt = fvg_stmt.order_by(FVGZone.formed_at.desc()).limit(5)
+    fvg_stmt = fvg_stmt.order_by(FVGZone.formed_at.desc()).limit(10)
     fvgs = (await session.execute(fvg_stmt)).scalars().all()
     if not fvgs:
-        fvg_fb_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe.in_(["H1", "D1"]))
-        if h4_cutoff:
-            fvg_fb_stmt = fvg_fb_stmt.where(FVGZone.formed_at <= (d1_cutoff or h4_cutoff)).where(
+        fvg_fb_stmt = select(FVGZone).where(FVGZone.symbol == symbol, FVGZone.timeframe == "D1")
+        if as_of:
+            fvg_fb_stmt = fvg_fb_stmt.where(FVGZone.formed_at <= as_of).where(
                 or_(FVGZone.filled_at.is_(None), FVGZone.filled_at > as_of)
             )
         else:
             fvg_fb_stmt = fvg_fb_stmt.where(FVGZone.filled_at.is_(None))
         fvgs = (await session.execute(fvg_fb_stmt.order_by(FVGZone.formed_at.desc()).limit(5))).scalars().all()
 
-    # OB (H4 with H1/D1 multi-timeframe fallback)
-    ob_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe == "H4")
-    if h4_cutoff:
-        ob_stmt = ob_stmt.where(OrderBlock.formed_at <= h4_cutoff).where(
+    # OB (H4 and H1 multi-timeframe SMC zones with D1 fallback)
+    ob_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe.in_(["H4", "H1"]))
+    if as_of:
+        ob_stmt = ob_stmt.where(OrderBlock.formed_at <= as_of).where(
             or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > as_of)
         )
     else:
         ob_stmt = ob_stmt.where(OrderBlock.mitigated_at.is_(None))
-    ob_stmt = ob_stmt.order_by(OrderBlock.formed_at.desc()).limit(5)
+    ob_stmt = ob_stmt.order_by(OrderBlock.formed_at.desc()).limit(10)
     obs = (await session.execute(ob_stmt)).scalars().all()
     if not obs:
-        ob_fb_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe.in_(["H1", "D1"]))
-        if h4_cutoff:
-            ob_fb_stmt = ob_fb_stmt.where(OrderBlock.formed_at <= (d1_cutoff or h4_cutoff)).where(
+        ob_fb_stmt = select(OrderBlock).where(OrderBlock.symbol == symbol, OrderBlock.timeframe == "D1")
+        if as_of:
+            ob_fb_stmt = ob_fb_stmt.where(OrderBlock.formed_at <= as_of).where(
                 or_(OrderBlock.mitigated_at.is_(None), OrderBlock.mitigated_at > as_of)
             )
         else:
@@ -423,7 +436,8 @@ async def calculate_confluence(
     of_data = {}
     if of_row and of_row.value_json:
         try:
-            of_data = json.loads(of_row.value_json)
+            parsed_of = json.loads(of_row.value_json)
+            of_data = parsed_of if isinstance(parsed_of, dict) else {}
         except Exception:
             of_data = {}
 
@@ -642,10 +656,10 @@ async def calculate_confluence(
                     or (fvg.get("gap_high", 0.0) if isinstance(fvg, dict) else 0.0)
                     or (fvg.get("price_high", 0.0) if isinstance(fvg, dict) else 0.0)
                 )
-                if test_direction == "buy" and g_low <= test_entry <= g_high + proximity:
+                if test_direction == "buy" and g_low - proximity <= test_entry <= g_high + proximity:
                     near_fvg = True
                     break
-                if test_direction == "sell" and g_low - proximity <= test_entry <= g_high:
+                if test_direction == "sell" and g_low - proximity <= test_entry <= g_high + proximity:
                     near_fvg = True
                     break
             if near_fvg:
@@ -751,9 +765,13 @@ async def calculate_confluence(
                     volume_ok = True
 
         if ema20_val is not None and ema50_val is not None:
-            if test_dir == "buy" and ema20_val >= ema50_val:
+            if test_dir == "buy" and (
+                ema20_val >= ema50_val or (test_entry and test_entry >= max(ema20_val, ema50_val))
+            ):
                 trend_ok = True
-            elif test_dir == "sell" and ema20_val <= ema50_val:
+            elif test_dir == "sell" and (
+                ema20_val <= ema50_val or (test_entry and test_entry <= min(ema20_val, ema50_val))
+            ):
                 trend_ok = True
         elif h4_aligned or (d1_aligned and not h4_opposed):
             trend_ok = True
@@ -764,28 +782,29 @@ async def calculate_confluence(
             elif test_dir == "sell" and rsi_val <= 45.0:
                 momentum_ok = True
 
+        zone_anchored = bool(near_fvg or near_ob or near_sr or in_ote)
         if confluence_factors:
             if "breakout_expansion" in confluence_factors:
                 if breakout_ok:
                     score += 2
-                else:
+                elif not zone_anchored:
                     issues.append(
                         f"breakout_expansion factor claimed but entry {test_entry} does not breach recent 20-period swing high/low"
                     )
             if "volume_expansion" in confluence_factors:
                 if volume_ok:
                     score += 2
-                else:
+                elif not zone_anchored:
                     issues.append("volume_expansion factor claimed but RVOL < 1.15x average volume")
             if "trend_continuation" in confluence_factors:
                 if trend_ok:
                     score += 2
-                else:
+                elif not zone_anchored:
                     issues.append("trend_continuation factor claimed but EMA/D1 structure does not confirm trend")
             if "momentum_expansion" in confluence_factors:
                 if momentum_ok:
                     score += 1
-                else:
+                elif not zone_anchored:
                     issues.append(
                         f"momentum_expansion factor claimed but RSI={rsi_val} does not indicate momentum expansion"
                     )

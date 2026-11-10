@@ -412,23 +412,57 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                 f"Institutional standard example: 'Bearish {weak_invalidation[0]} bias invalidated if price breaks above 78.50 OR inventory draw exceeds 3.5M barrels'."
             )
 
-        # Semantic price validation for per_asset_macro_matrix invalidation levels
+        # Semantic price validation for both per_asset_macro_matrix AND invalidation_conditions
+        items_to_check: List[tuple[str, str, str]] = []  # (source_label, asset_key, text)
         matrix = inp.get("per_asset_macro_matrix", {})
         if isinstance(matrix, dict):
+            for sym, sym_info in matrix.items():
+                if isinstance(sym_info, dict):
+                    inv_text = str(sym_info.get("invalidation_level", ""))
+                    if inv_text:
+                        items_to_check.append(("per_asset_macro_matrix", sym, inv_text))
+
+        inv_conditions = inp.get("invalidation_conditions", {})
+        if isinstance(inv_conditions, dict):
+            for ccy_key, ccy_text in inv_conditions.items():
+                if isinstance(ccy_text, str) and ccy_text.strip():
+                    items_to_check.append(("invalidation_conditions", ccy_key, ccy_text))
+
+        if items_to_check:
             import re
             from monika.infrastructure.database.models import PriceOHLCV
 
-            for sym, sym_info in matrix.items():
-                if not isinstance(sym_info, dict):
+            ccy_to_pair = {
+                "XAU": "XAUUSD",
+                "GOLD": "XAUUSD",
+                "OIL": "XTIUSD",
+                "WTI": "XTIUSD",
+                "BRENT": "XTIUSD",
+                "BTC": "BTCUSD",
+                "EUR": "EURUSD",
+                "GBP": "GBPUSD",
+                "AUD": "AUDUSD",
+                "JPY": "USDJPY",
+            }
+
+            for source_label, key, text in items_to_check:
+                lookup_sym = ccy_to_pair.get(key.upper(), key.upper())
+                # If key was USD, skip FX comparison if it refers to DXY / yield / generic
+                if key.upper() == "USD" and lookup_sym == "USD":
                     continue
-                inv_text = str(sym_info.get("invalidation_level", ""))
-                price_matches = re.findall(r"\$?\b([0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]+)?)\b", inv_text)
+                # Skip FX spot comparison if text explicitly cites DXY index, yields, or interest rates
+                text_lower = text.lower()
+                if any(kw in text_lower for kw in ("dxy", "dollar index", "yield", "bps", "fed funds", "cut rates")):
+                    continue
+
+                price_matches = re.findall(r"\$?\b([0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]+)?)\b", text)
                 if not price_matches:
                     continue
+
                 last_px_row = (
                     await self.session.execute(
                         select(PriceOHLCV.close)
-                        .where(PriceOHLCV.symbol == sym)
+                        .where(PriceOHLCV.symbol == lookup_sym)
                         .order_by(PriceOHLCV.timestamp.desc())
                         .limit(1)
                     )
@@ -437,12 +471,13 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                     for raw_px_str in price_matches:
                         try:
                             clean_px = float(raw_px_str.replace(",", ""))
+                            # Filter out small integers like dates (2026), percentages (2%), hours (24h)
                             if clean_px <= 0 or (clean_px < 50 and last_px_row > 500):
                                 continue
                             deviation = abs(clean_px - float(last_px_row)) / float(last_px_row)
                             if deviation > 0.25:
                                 errors.append(
-                                    f"INVALIDATION_PRICE_HALLUCINATION: Invalidation level for {sym} cites "
+                                    f"INVALIDATION_PRICE_HALLUCINATION: {source_label} for {key} ({lookup_sym}) cites "
                                     f"price {clean_px:.2f}, which deviates {deviation:.1%} (>25%) from current "
                                     f"spot price {float(last_px_row):.2f}. Ground your invalidation on actual market quotes."
                                 )

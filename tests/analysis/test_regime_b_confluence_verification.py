@@ -894,3 +894,109 @@ async def test_calculate_confluence_macro_currency_fallbacks_and_error_paths(db_
                 db_session, "GBPUSD", direction="sell", entry_price=1.3000, as_of=as_of_rem3
             )
             assert "computed_score" in res_gbp3
+
+
+@pytest.mark.asyncio
+async def test_confluence_calculator_production_scalar_parsing_and_smart_taxonomy(db_session):
+    """Verify that confluence calculator handles production scalar float indicators and smart safety taxonomy."""
+    from datetime import timedelta
+    from monika.infrastructure.database.models import (
+        FVGZone,
+        PriceOHLCV,
+        TechnicalIndicator,
+    )
+
+    as_of = datetime(2026, 11, 10, 14, 51, tzinfo=timezone.utc)
+    h4_ts = as_of - timedelta(hours=4, minutes=51)  # 10:00 UTC
+
+    # 1. Seed production-parity scalar float JSON indicators
+    db_session.add_all(
+        [
+            TechnicalIndicator(
+                symbol="GBPUSD", timeframe="H4", indicator_name="ATR_14", timestamp=h4_ts, value_json="0.00283"
+            ),
+            TechnicalIndicator(
+                symbol="GBPUSD", timeframe="H4", indicator_name="RSI_14", timestamp=h4_ts, value_json="43.49"
+            ),
+            TechnicalIndicator(
+                symbol="GBPUSD", timeframe="H4", indicator_name="EMA_20", timestamp=h4_ts, value_json="1.34182"
+            ),
+            TechnicalIndicator(
+                symbol="GBPUSD", timeframe="H4", indicator_name="EMA_50", timestamp=h4_ts, value_json="1.34079"
+            ),
+            # Seed 10 H4 bars inside range
+            *[
+                PriceOHLCV(
+                    symbol="GBPUSD",
+                    timeframe="H4",
+                    timestamp=h4_ts - timedelta(hours=4 * i),
+                    open=1.3400,
+                    high=1.3450,
+                    low=1.3340,
+                    close=1.3390,
+                    volume=150.0,
+                )
+                for i in range(10)
+            ],
+            # Seed an active FVG zone near entry to simulate zone anchoring
+            FVGZone(
+                symbol="GBPUSD",
+                timeframe="H4",
+                gap_low=1.3370,
+                gap_high=1.3390,
+                direction="bearish",
+                formed_at=h4_ts - timedelta(hours=4),
+                filled_at=None,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    with (
+        patch(
+            "monika.application.analysis.calculators.daily_range_calculator.compute_daily_range_context",
+            new_callable=AsyncMock,
+            return_value={
+                "target_tp_min_distance": 0.0030,
+                "target_tp_max_distance": 0.0080,
+                "target_sl_max_distance": 0.0035,
+            },
+        ),
+        patch(
+            "monika.application.analysis.calculators.liquidity_sweep_detector.detect_liquidity_sweep",
+            new_callable=AsyncMock,
+            return_value={"structure_confirmed": False},
+        ),
+    ):
+        # Test A: SELL entry at 1.33803 with RSI=43.49 (<= 45.0) and entry below both EMAs
+        res = await calculate_confluence(
+            db_session,
+            "GBPUSD",
+            direction="sell",
+            entry_price=1.33803,
+            sl=1.34149,
+            tp=1.33180,
+            as_of=as_of,
+            confluence_factors=["momentum_expansion", "trend_continuation", "volume_expansion"],
+        )
+
+        # momentum_expansion must be awarded (+1) without "RSI=None" error!
+        assert not any("RSI=None" in issue for issue in res["blocking_issues"])
+        # trend_continuation must be awarded (+2) because entry 1.33803 is displaced below both EMAs (1.34182 & 1.34079)
+        assert not any("trend_continuation" in issue for issue in res["blocking_issues"])
+        # Because setup is zone-anchored (near FVG), unverified volume_expansion does not hard-block
+        assert not any("volume_expansion" in issue for issue in res["blocking_issues"])
+        assert res["computed_score"] >= 3
+
+        # Test B: In no man's land (no zone), unverified breakout MUST still fail closed into blocking_issues
+        res_no_zone = await calculate_confluence(
+            db_session,
+            "EURUSD",  # no FVG for EURUSD seeded
+            direction="sell",
+            entry_price=1.33803,
+            sl=1.34149,
+            tp=1.33180,
+            as_of=as_of,
+            confluence_factors=["breakout_expansion"],
+        )
+        assert any("breakout_expansion factor claimed" in issue for issue in res_no_zone["blocking_issues"])

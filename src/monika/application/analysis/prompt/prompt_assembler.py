@@ -713,10 +713,11 @@ Do NOT skip phases or jump to conclusions prematurely. Reason about each layer b
   * Evaluate DXY momentum against key support and resistance levels.
 
 ### PHASE 2: Macro Stress, Volatility & Institutional Positioning (Apply COT Playbook)
-- Mandatory Queries: Call `get_macro_sentiment` (fetches VIX, volatility regime, cross-asset correlations, precomputed COT signals, retail sentiment, and Crypto Fear & Greed).
+- Mandatory Queries: Call `get_macro_sentiment` (fetches VIX, volatility regime, cross-asset correlations, precomputed COT signals, retail sentiment, Crypto Fear & Greed, and live spot quotes for EURUSD, GBPUSD, USDJPY, XAUUSD, XTIUSD, BTCUSD). You can also call `get_market_quote` for any specific symbol.
 - Reasoning Checkpoint:
   * Gauge macro risk appetite via VIX regime.
   * Inspect CFTC COT positioning percentiles to identify institutional crowdedness or extreme unwinds.
+  * Inspect live spot quotes (`spot_quotes`) to ground all price targets and invalidation boundaries on current market reality.
 
 ### PHASE 3: Economic Calendar, Breaking News Catalysts & Crypto Context
 - Mandatory Queries: Call `get_macro_events` (fetches high/medium economic calendar, news digest, breaking news, and Treasury auctions) and `get_crypto_context` (if crypto/cross-asset relevant).
@@ -752,10 +753,10 @@ When you complete Phase 5 and call `submit_fundamental_brief`, you MUST satisfy 
    - US labor market & economic surprise transmission
 2. `currency_bias`: Decisive directional bias ('bullish', 'bearish', or 'neutral') for each major asset (USD, EUR, GBP, JPY, AUD, XAU, OIL, BTC).
 3. `currency_confidence`: Explicit float 0.0 to 1.0 for each currency in currency_bias.
-4. `invalidation_conditions`: Strict numerical falsification levels (>=40 chars with price/yield numbers) for every non-neutral currency.
+4. `invalidation_conditions`: Strict numerical falsification levels (>=40 chars with price/yield numbers) for every non-neutral currency. ALL price targets MUST be grounded on live spot prices (from 'get_macro_sentiment.spot_quotes' or 'current_px'). NEVER hallucinate obsolete historical prices (e.g. Gold at $2,640). Any price level deviating >25% from live spot will trigger immediate schema validation rejection.
 5. `key_drivers`: 2 to 4 concrete fundamental drivers.
 6. `strongest_counter_thesis`: Falsifiable counter-argument (>= 50 chars with concrete numbers/data).
-7. `per_asset_macro_matrix`: Context for EURUSD, GBPUSD, USDJPY, AUDUSD, XAUUSD, BTCUSD, XTIUSD with distinct structural_driver and tactical_catalyst.
+7. `per_asset_macro_matrix`: Context for EURUSD, GBPUSD, USDJPY, AUDUSD, XAUUSD, BTCUSD, XTIUSD with distinct structural_driver, tactical_catalyst, and live-grounded invalidation_level (deviations >25% from spot price are rejected).
 8. `asset_priced_in_scores`: Specific 1-10 priced-in scores per asset.
 9. `yield_curve_regime`: 'bull_steepener', 'bear_steepener', 'bull_flattener', 'bear_flattener', or 'neutral'.
 10. `systemic_liquidity_trend`: 'expanding', 'contracting', or 'neutral'.

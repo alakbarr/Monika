@@ -26,6 +26,7 @@ COMPOSITE_BUNDLE_SUBTOOLS_MAP: dict[str, tuple[str, ...]] = {
         "get_precomputed_cot_signals",
         "get_retail_sentiment",
         "get_fear_greed_index",
+        "get_market_quote",
     ),
     "get_macro_events": (
         "get_economic_calendar",
@@ -145,8 +146,9 @@ async def execute_macro_sentiment(executor, symbols: Optional[List[str]] = None,
     - Precomputed COT institutional positioning signals
     - Retail sentiment
     - Crypto Fear & Greed index
+    - Live cross-asset spot quotes (grounding anchors)
     """
-    syms = symbols or ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
+    syms = symbols or ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XTIUSD", "BTCUSD"]
     primary_sym = syms[0] if syms else "EURUSD"
     tasks = {
         "vix": executor.execute("get_vix", {"days_back": 10}),
@@ -156,7 +158,26 @@ async def execute_macro_sentiment(executor, symbols: Optional[List[str]] = None,
         "retail_sentiment": executor.execute("get_retail_sentiment", {"symbol": primary_sym}),
         "fear_greed": executor.execute("get_fear_greed_index", {}),
     }
+    # Fetch live spot quotes for cross-asset grounding
+    quote_syms = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "XTIUSD", "BTCUSD"]
+    for s in quote_syms:
+        tasks[f"_quote_{s}"] = executor.execute("get_market_quote", {"symbol": s})
+
     res = await _run_tasks_gather(tasks)
+
+    spot_quotes: Dict[str, float] = {}
+    for s in quote_syms:
+        q_data = res.pop(f"_quote_{s}", None)
+        if isinstance(q_data, dict):
+            px = q_data.get("price") or q_data.get("close") or q_data.get("last")
+            if px is not None:
+                try:
+                    spot_quotes[s] = float(px)
+                except ValueError, TypeError:
+                    pass
+    if spot_quotes:
+        res["spot_quotes"] = spot_quotes
+
     _record_bundle_tools(executor, "get_macro_sentiment")
     return res
 

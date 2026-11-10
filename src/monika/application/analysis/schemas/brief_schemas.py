@@ -499,7 +499,11 @@ class SubmitFundamentalBriefSchema(BaseModel):
                         extracted_bias = _extract_bias(existing_entry) if existing_entry is not None else None
                         dir_bias = extracted_bias or _calc_net_bias(b_bias, q_bias)
 
-                        inv_text = inv.get(base_c) or inv.get(asset_sym) if isinstance(inv, dict) else None
+                        inv_text = (
+                            inv.get(asset_sym) or (inv.get(base_c) if base_c != "USD" else None)
+                            if isinstance(inv, dict)
+                            else None
+                        )
                         if not inv_text or len(str(inv_text).strip()) < 20:
                             inv_text = f"Bias {asset_sym} {dir_bias} invalid if structural price levels break with regime shift"
 

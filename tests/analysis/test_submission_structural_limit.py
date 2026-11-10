@@ -225,3 +225,55 @@ async def test_submission_cleans_and_bounds_long_playbook_id():
     assert res2.get("status") == "saved"
     saved_analysis2 = added_objects[0]
     assert saved_analysis2.source_strategy_id is None
+
+
+@pytest.mark.asyncio
+async def test_submission_prunes_contradictory_and_conflicting_regime_factors():
+    """Verify that submit_asset_analysis prunes contradictory factors and conflicting regime claims."""
+    session = create_mock_async_session()
+    settings = {
+        "trading": {
+            "edge_strategy": {"macro_bias": {"enabled": False}},
+            "risk": {"min_rr_ratio": 1.3, "intraday_range_strategy_enabled": False},
+        }
+    }
+    tool = ToolExecutor(session=session, settings=settings, symbol="GBPUSD")
+    tool.called_tools.add("get_price_history")
+
+    inp = {
+        "symbol": "GBPUSD",
+        "decision": "wait",
+        "confluence_score": 6,
+        "confluence_factors": [
+            "fundamental_bias",
+            "rsi_neutral",
+            "momentum_expansion",
+            "breakout_expansion",
+        ],
+        "adopted_bracket": "SHORT_OPTION_B",
+        "confidence": 0.70,
+        "priced_in_score": 3,
+        "invalidation": "H4 close > 1.3450",
+        "rationale": "GBPUSD test pruning.",
+    }
+
+    added_objects = []
+    session.add = lambda obj: added_objects.append(obj)
+
+    with (
+        patch.object(tool, "_cross_validate_priced_in", AsyncMock(return_value=(inp["rationale"], None))),
+        patch.object(tool, "_cross_validate_directional_coherence", AsyncMock(return_value=inp["rationale"])),
+        patch.object(tool, "_validate_ssvp_and_context_drift", AsyncMock(return_value=("snap_1", 0.85))),
+    ):
+        res = await tool.execute("submit_asset_analysis", inp)
+
+    assert res.get("status") == "saved"
+    saved = added_objects[0]
+    import json
+
+    saved_factors = json.loads(saved.confluence_factors_json)
+    # rsi_neutral must be pruned because momentum_expansion is present
+    assert "rsi_neutral" not in saved_factors
+    assert "momentum_expansion" in saved_factors
+    # breakout_expansion must be pruned because adopted_bracket is SHORT_OPTION_B (pullback bracket)
+    assert "breakout_expansion" not in saved_factors

@@ -669,6 +669,26 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
             except Exception as e:
                 logger.warning(f"[{symbol}] Volatility regime gate pre-check failed (non-fatal): {e}")
 
+        # Inject Temporal Anchor and Active Session metadata
+        current_utc_str = _get_clock().now().strftime("%Y-%m-%d %H:%M UTC (%A)")
+        active_sess_str = "Standard Trading"
+        try:
+            from monika.domain.market.session_info import get_current_market_session
+
+            s_info = get_current_market_session(_get_clock().now())
+            if isinstance(s_info, dict) and s_info.get("active_sessions"):
+                active_sess_str = "+".join(s_info["active_sessions"])
+        except Exception:
+            pass
+
+        ref_px_str = f"{float(curr_px):.5f}" if curr_px is not None else "N/A"
+        user_message += (
+            f"\n\n[EXECUTION_METADATA]: Current date/time is {current_utc_str}. "
+            f"Active Trading Session: {active_sess_str}. "
+            f"Reference Spot Price: {ref_px_str}. "
+            f"Ground all price reasoning in these live coordinates."
+        )
+
         stage2_max_turns = (
             self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 25)
             if is_agentic
