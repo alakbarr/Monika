@@ -72,9 +72,10 @@ async def resolve_and_repair_levels(
         raw_aa = state_asset_analyses[symbol]
         entry_p = _safe_num(raw_aa.get("entry_price"))
 
-    if entry_p <= 0.0 and hasattr(scheduler, "mt5") and scheduler.mt5:
+    mt5_client = getattr(scheduler, "mt5", None) or getattr(scheduler, "_mt5", None)
+    if entry_p <= 0.0 and mt5_client:
         try:
-            info = await scheduler.mt5.get_symbol_info(symbol)
+            info = await mt5_client.get_symbol_info(symbol)
             if isinstance(info, dict):
                 entry_p = _safe_num(info.get("ask" if dec_u == "BUY" else "bid") or info.get("price"))
         except Exception:

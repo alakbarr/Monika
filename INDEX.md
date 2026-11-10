@@ -10694,6 +10694,8 @@
     - `fundamental_stage() -> Any`
     - `per_asset_stage() -> Any`
     - `paper_tracker() -> Any`
+    - `mt5() -> Optional[Any]`
+    - `mt5(value: Optional[Any]) -> None`
     - `execution_service()`
     - `execution_service(value)`
     - `risk_gate()`
@@ -10728,6 +10730,12 @@
     - `fundamental_stage() -> Any`
     - `per_asset_stage() -> Any`
     - `paper_tracker() -> Any`
+    - `mt5() -> Optional[Any]`
+    - `mt5(value: Optional[Any]) -> None`
+    - `risk_gate() -> Optional[Any]`
+    - `risk_gate(value: Optional[Any]) -> None`
+    - `execution_service() -> Optional[Any]`
+    - `execution_service(value: Optional[Any]) -> None`
     - `async should_skip_full_cycle() -> tuple[bool, str]`
     - `async log(session: Any, message: str) -> None`
     - `record_stage1_failure() -> int`

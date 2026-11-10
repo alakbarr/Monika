@@ -2263,6 +2263,7 @@ Monika/
 │   │   │   ├── test_strategy_governance_and_brackets.py
 │   │   │   ├── test_strategy_registry_summary.py
 │   │   │   ├── test_synthesized_strategy_resilience.py
+│   │   │   ├── test_tri_convergent_alpha_levels.py
 │   │   │   └── test_xti_pairs_readiness.py
 │   │   ├── tools/
 │   │   │   ├── test_domain_handlers.py
@@ -3272,4 +3273,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 282 | **Total Tracked Files**: 2960
+**Total Tracked Directories**: 282 | **Total Tracked Files**: 2961

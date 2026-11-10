@@ -124,22 +124,28 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
             from monika.infrastructure.database.db import get_session as _gs_rg
             from monika.infrastructure.database.models import AssetAnalysis
 
-            risk_gate = getattr(scheduler, "risk_gate", None) or RiskGate(
-                scheduler.settings, mt5_client=getattr(scheduler, "mt5", None)
+            from monika.core.config.settings import get_paper_trading_config
+
+            mt5_client = (
+                getattr(scheduler, "mt5", None)
+                or getattr(scheduler, "_mt5", None)
+                or getattr(getattr(scheduler, "execution_service", None), "mt5", None)
+            )
+            risk_gate = getattr(scheduler, "risk_gate", getattr(scheduler, "_risk_gate", None)) or RiskGate(
+                scheduler.settings, mt5_client=mt5_client
             )
             gate_approved = []
 
-            is_paper = bool(
-                scheduler.settings.get("paper_trading", {}).get("enabled", True)
-                if hasattr(scheduler, "settings") and isinstance(scheduler.settings, dict)
-                else True
+            sched_settings = (
+                scheduler.settings if hasattr(scheduler, "settings") and isinstance(scheduler.settings, dict) else {}
             )
+            is_paper = bool(get_paper_trading_config(sched_settings).get("enabled", True))
             equity: Optional[float] = None
-            if hasattr(scheduler, "mt5") and scheduler.mt5:
+            if mt5_client:
                 try:
-                    acc = await scheduler.mt5.get_account_info()
+                    acc = await mt5_client.get_account_info()
                     if isinstance(acc, dict):
-                        raw_eq = acc.get("equity")
+                        raw_eq = acc.get("normalized_equity") if acc.get("is_cent_account") else acc.get("equity")
                         if raw_eq is not None:
                             val = float(raw_eq)
                             if val > 0 and not (math.isnan(val) or math.isinf(val)):
@@ -149,11 +155,7 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
 
             if equity is None:
                 if is_paper:
-                    equity = float(
-                        scheduler.settings.get("paper_trading", {}).get("initial_balance", 10000.0)
-                        if hasattr(scheduler, "settings") and isinstance(scheduler.settings, dict)
-                        else 10000.0
-                    )
+                    equity = float(get_paper_trading_config(sched_settings).get("initial_balance", 10000.0))
                 else:
                     logger.critical(
                         "[RiskGateNode] Live trading active but account equity unavailable from MT5. "

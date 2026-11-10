@@ -100,6 +100,14 @@ class AdHocSchedulerProxy:
         return self._paper_tracker
 
     @property
+    def mt5(self) -> Optional[Any]:
+        return self._mt5
+
+    @mt5.setter
+    def mt5(self, value: Optional[Any]) -> None:
+        self._mt5 = value
+
+    @property
     def execution_service(self):
         return self._execution_service
 

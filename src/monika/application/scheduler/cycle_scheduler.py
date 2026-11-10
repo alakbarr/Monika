@@ -73,6 +73,30 @@ class CycleScheduler:
     def paper_tracker(self) -> Any:
         return self._paper_tracker
 
+    @property
+    def mt5(self) -> Optional[Any]:
+        return self._mt5
+
+    @mt5.setter
+    def mt5(self, value: Optional[Any]) -> None:
+        self._mt5 = value
+
+    @property
+    def risk_gate(self) -> Optional[Any]:
+        return self._risk_gate
+
+    @risk_gate.setter
+    def risk_gate(self, value: Optional[Any]) -> None:
+        self._risk_gate = value
+
+    @property
+    def execution_service(self) -> Optional[Any]:
+        return self._execution_service
+
+    @execution_service.setter
+    def execution_service(self, value: Optional[Any]) -> None:
+        self._execution_service = value
+
     async def should_skip_full_cycle(self) -> tuple[bool, str]:
         return await self._should_skip_full_cycle()
 
