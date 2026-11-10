@@ -102,6 +102,19 @@ class VIXFetcher:
         """
         logger.info(f"Fetching VIX data (multi-tier resilient) for period={period}...")
 
+        # Tier 0: MetaTrader 5 Real-Time CFD Ingestion (Zero-cost, Live MT5 connection)
+        try:
+            from monika.infrastructure.data_ingestion.sources.vix_mt5 import MT5VIXFetcher
+
+            mt5_res = await MT5VIXFetcher.fetch_vix()
+            if mt5_res is not None:
+                vix_val, vix_ts = mt5_res
+                saved = await self._save_single(vix_ts, vix_val)
+                logger.info(f"VIX Tier 0 (MT5 Real-Time) succeeded: {vix_val:.2f} at {vix_ts}")
+                return max(1, saved)
+        except Exception as mt5_err:
+            logger.debug(f"VIX Tier 0 (MT5) probe non-fatal: {mt5_err}")
+
         # Tier 1: Direct Async Yahoo Finance Chart API (Fast & Pure Async)
         df = await self._fetch_yahoo_direct(period)
 
@@ -382,6 +395,21 @@ class VIXFetcher:
                 return 0
 
         return saved
+
+    async def _save_single(self, record_dt: datetime, close_val: float) -> int:
+        """Menyimpan atau memperbarui satu record VIX real-time ke DB."""
+        from monika.infrastructure.database.safe_ops import safe_commit
+
+        norm_dt = record_dt.astimezone(timezone.utc) if record_dt.tzinfo else record_dt.replace(tzinfo=timezone.utc)
+        existing = (await self.session.execute(select(VIXData).where(VIXData.date == norm_dt))).scalar_one_or_none()
+        if existing:
+            existing.close = close_val
+            ok = await safe_commit(self.session, label="VIXData_update")
+            return 1 if ok else 0
+        record = VIXData(date=norm_dt, close=close_val)
+        self.session.add(record)
+        ok = await safe_commit(self.session, label="VIXData_insert")
+        return 1 if ok else 0
 
     # ------------------------------------------------------------------
     # Kemudahan: mendapatkan nilai VIX terbaru dari DB

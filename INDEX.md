@@ -12242,6 +12242,12 @@
   - `validate_ohlcv_freshness(data: List[Dict[str, Any]], symbol: str, reference_date: Optional[datetime], ...) -> List[Dict[str, Any]]`: Validates:
   - `is_intraday_cache_expired(last_cached_at: Union[datetime, str, int, float], ttl_seconds: int, now: Optional[datetime]) -> bool`: Checks whether intraday candle cache is expired based on TTL.
 
+#### `vix_mt5.py` - *MetaTrader 5 Real-Time VIX CFD Fetcher (Tier 0).*
+- **Path**: [`src/monika/infrastructure/data_ingestion/sources/vix_mt5.py`](src/monika/infrastructure/data_ingestion/sources/vix_mt5.py)
+- **Classes**:
+  - `class MT5VIXFetcher`: Fetches real-time VIX CFD rates from active MetaTrader 5 broker terminal if available.
+    - `async fetch_vix() -> Optional[Tuple[float, datetime]]` - *Attempts to read live VIX rate from local MT5 connection.*
+
 #### `vix_yfinance.py` - *Resilient Multi-Tier VIX Data Fetcher.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/vix_yfinance.py`](src/monika/infrastructure/data_ingestion/sources/vix_yfinance.py)
 - **Classes**:

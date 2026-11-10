@@ -176,24 +176,15 @@ class VerifiersMixin:
 
             if brief_check and brief_check.structured_json:
                 b_data = _j.loads(brief_check.structured_json)
-                from sqlalchemy import select as _asel
 
-                last_tradeable = (
-                    await session.execute(
-                        _asel(AssetAnalysis.decision)
-                        .where(AssetAnalysis.symbol == symbol)
-                        .where(AssetAnalysis.decision.in_(["buy", "sell"]))
-                        .order_by(AssetAnalysis.generated_at.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                last_tradeable_decision = last_tradeable if last_tradeable else "wait"
-
+                # Pre-analysis verification: current trade decision is not yet formed.
+                # current_decision=None ensures task drift is not phantom-penalized based
+                # on historical decisions from prior cycles.
                 cds_score, breakdown = await compute_composite_cds(
                     session=session,
                     symbol=symbol,
                     brief_data=b_data,
-                    current_decision=last_tradeable_decision,
+                    current_decision=None,
                     settings=self.settings,
                 )
 

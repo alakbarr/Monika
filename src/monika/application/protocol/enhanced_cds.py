@@ -103,11 +103,21 @@ async def compute_spatial_cds(
 
     from monika.domain.market.bias_utils import normalize_bias
 
-    base_brief_bias = normalize_bias(brief_currency_bias.get(base_currency, "neutral"))
+    # Resolve commodity and crypto aliases in brief_currency_bias
+    bias_key = base_currency
+    if base_currency in ("XTI", "XBR", "WTI", "BRENT") and "OIL" in brief_currency_bias:
+        bias_key = "OIL"
+    elif base_currency in ("BTC", "BTCUSD") and "BTC" in brief_currency_bias:
+        bias_key = "BTC"
+    elif base_currency in ("XAU", "GOLD") and "XAU" in brief_currency_bias:
+        bias_key = "XAU"
+
+    base_brief_bias = normalize_bias(brief_currency_bias.get(bias_key, "neutral"))
     quote_brief_bias = normalize_bias(brief_currency_bias.get(quote_currency, "neutral"))
 
-    # Count divergences weighted by magnitude of price move
-    magnitude_factor = min(abs(pct_change) / 0.01, 3.0)  # Cap at 3x for >1% moves
+    # Count divergences weighted by magnitude of price move relative to asset volatility threshold
+    ref_scale = max(signal_threshold * 2.0, 0.005)
+    magnitude_factor = min(abs(pct_change) / ref_scale, 3.0)
     if is_reversal:
         # For macro-backed reversal/inflection theses, past momentum naturally opposes
         # the new forward-looking fundamental thesis. Moderate magnitude penalty and cap at 0.30.
@@ -141,6 +151,7 @@ async def compute_temporal_cds(
     symbol: str,
     settings: Optional[dict] = None,
     is_weekend: Optional[bool] = None,
+    now: Optional[datetime] = None,
 ) -> float:
     """
     Compute temporal CDS: how synchronized are data sources in time?
@@ -151,7 +162,8 @@ async def compute_temporal_cds(
     from monika.core.primitives import clock
     from monika.infrastructure.database.models import FundamentalBrief, PriceOHLCV, TechnicalIndicator, VIXData
 
-    now = clock.now()
+    if now is None:
+        now = clock.now()
     weekday = now.weekday()  # 0=Monday, 5=Saturday, 6=Sunday
     if is_weekend is None:
         is_weekend = weekday >= 5
@@ -200,16 +212,18 @@ async def compute_temporal_cds(
     ).scalar_one_or_none()
     if brief_ts:
         ts = brief_ts.replace(tzinfo=timezone.utc) if brief_ts.tzinfo is None else brief_ts
-        timestamps["brief"] = (now - ts).total_seconds() / 3600
+        raw_brief_age_h = max(0.0, (now - ts).total_seconds() / 3600)
+        max_brief_cadence = float(
+            settings.get("data_quality", {}).get("max_stage2_brief_age_hours", 12.0) if settings else 12.0
+        )
+        timestamps["brief"] = max(0.0, raw_brief_age_h - max_brief_cadence)
 
     # VIX: SKIP di weekend dan Senin pagi (normal tidak ada update)
     if not (is_weekend or is_monday_open):
+        eod_cutoff = clock.get_eod_cutoff(now)
         vix_ts = (
             await session.execute(
-                select(VIXData.date)
-                .where(VIXData.date <= clock.get_eod_cutoff(now))
-                .order_by(VIXData.date.desc())
-                .limit(1)
+                select(VIXData.date).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
             )
         ).scalar_one_or_none()
         if vix_ts:
@@ -217,8 +231,13 @@ async def compute_temporal_cds(
                 vix_dt = vix_ts.replace(tzinfo=timezone.utc) if vix_ts.tzinfo is None else vix_ts
             else:
                 vix_dt = datetime(vix_ts.year, vix_ts.month, vix_ts.day, tzinfo=timezone.utc)
-            raw_vix_age_h = max(0.0, (now - vix_dt).total_seconds() / 3600.0)
-            timestamps["vix"] = max(0.0, raw_vix_age_h - 24.0)
+            vix_date = vix_dt.date()
+            cutoff_date = eod_cutoff.date()
+            if vix_date >= cutoff_date:
+                timestamps["vix"] = 0.0
+            else:
+                days_behind = max(0, (cutoff_date - vix_date).days)
+                timestamps["vix"] = float(days_behind * 24.0)
 
     if len(timestamps) < 2:
         return 0.0

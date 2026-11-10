@@ -708,12 +708,19 @@ class Stage1DataBundler:
                 )
                 c_5d = m_data.get("change_5d_pct", m_data.get("roc_pct", m_data.get("pct_change", "N/A")))
                 trend_str = m_data.get("trend", m_data.get("direction", m_data.get("momentum_bias", "N/A")))
-                mom_entries.append(f"{sym}: change_1d_pct={c_1d}% | change_5d_pct={c_5d}% | trend={trend_str}")
+                curr_px = m_data.get("current_price", m_data.get("latest_close"))
+                px_str = (
+                    f"current_px={curr_px:.2f} | "
+                    if isinstance(curr_px, (int, float))
+                    else (f"current_px={curr_px} | " if curr_px else "")
+                )
+                mom_entries.append(f"{sym}: {px_str}change_1d_pct={c_1d}% | change_5d_pct={c_5d}% | trend={trend_str}")
             if mom_entries:
                 terminal["cross_asset_momentum_matrix"] = (
                     "[CROSS-ASSET 24H/5D PRICE MOMENTUM & RECONCILIATION MATRIX] "
                     + " ; ".join(mom_entries)
-                    + " | ANTI-STICKY RECONCILIATION: Reconcile static yield levels against active 24h/5d cross-asset price momentum. "
+                    + " | CRITICAL SPOT GROUNDING: Use current_px above as the mandatory anchor reference for all price levels and invalidation_level in per_asset_macro_matrix. Do NOT hallucinate obsolete historical price levels. "
+                    "ANTI-STICKY RECONCILIATION: Reconcile static yield levels against active 24h/5d cross-asset price momentum. "
                     "Do NOT output a sticky one-way counter-trend bias if 24h & 5d momentum are moving in the opposite direction without a fresh <12h catalyst."
                 )
 
