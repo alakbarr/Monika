@@ -225,13 +225,18 @@ def get_engine():
                 except Exception:
                     pass
 
-                pool_size = int(cfg_db.get("pool_size", 25 if "postgresql" in db_url else 10))
-                max_overflow = int(cfg_db.get("max_overflow", 35 if "postgresql" in db_url else 20))
-                pool_timeout = float(cfg_db.get("pool_timeout", 60.0))
+                is_pg = "postgresql" in db_url
+                default_pool = 15 if is_pg else 5
+                default_overflow = 15 if is_pg else 5
+                default_timeout = 30.0 if is_pg else 15.0
+
+                pool_size = int(cfg_db.get("pool_size", default_pool))
+                max_overflow = int(cfg_db.get("max_overflow", default_overflow))
+                pool_timeout = float(cfg_db.get("pool_timeout", default_timeout))
                 echo = bool(cfg_db.get("echo", False))
 
                 engine_kwargs: dict[str, Any] = {"echo": echo}
-                if "postgresql" in db_url:
+                if is_pg:
                     engine_kwargs.update(
                         {
                             "pool_size": pool_size,
@@ -285,7 +290,7 @@ def get_engine():
                         cursor.execute("PRAGMA journal_mode=WAL")
                         cursor.execute("PRAGMA busy_timeout=60000")
                         cursor.execute("PRAGMA synchronous=NORMAL")
-                        cursor.execute("PRAGMA cache_size=-64000")
+                        cursor.execute("PRAGMA cache_size=-4000")
                         cursor.execute("PRAGMA journal_size_limit=67108864")
                         cursor.close()
 
@@ -666,3 +671,20 @@ async def close_db() -> None:
             else:
                 raise
         logger.info("Database engine disposed.")
+
+
+async def shrink_sqlite_memory(target_engine=None) -> None:
+    """
+    Execute PRAGMA shrink_memory on the active SQLite engine to return
+    unmanaged SQLite cache pages to the OS C-heap.
+    No-op on non-SQLite engines.
+    """
+    eng = target_engine or get_engine()
+    if eng is None or "sqlite" not in str(eng.url):
+        return
+    try:
+        async with eng.connect() as conn:
+            await conn.exec_driver_sql("PRAGMA shrink_memory;")
+        logger.debug("Successfully executed PRAGMA shrink_memory on SQLite engine.")
+    except Exception as e:
+        logger.debug(f"Failed to execute PRAGMA shrink_memory (non-fatal): {e}")

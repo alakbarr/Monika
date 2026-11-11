@@ -153,3 +153,25 @@ class TestDB:
             startup_logger.disabled = False
             cli_logger.disabled = False
             agent_root.removeHandler(dummy_handler)
+
+    @pytest.mark.asyncio
+    async def test_shrink_sqlite_memory(self):
+        from monika.infrastructure.database.db import shrink_sqlite_memory
+
+        mock_engine = MagicMock()
+        mock_engine.url = "sqlite+aiosqlite:///monika.db"
+        mock_conn = AsyncMock()
+        mock_engine.connect.return_value.__aenter__ = AsyncMock(return_value=mock_conn)
+        mock_engine.connect.return_value.__aexit__ = AsyncMock(return_value=None)
+
+        await shrink_sqlite_memory(target_engine=mock_engine)
+        mock_conn.exec_driver_sql.assert_awaited_once_with("PRAGMA shrink_memory;")
+
+    @pytest.mark.asyncio
+    async def test_shrink_sqlite_memory_noop_on_postgres(self):
+        from monika.infrastructure.database.db import shrink_sqlite_memory
+
+        mock_engine = MagicMock()
+        mock_engine.url = "postgresql+asyncpg://user:pass@localhost/monika"
+        await shrink_sqlite_memory(target_engine=mock_engine)
+        mock_engine.connect.assert_not_called()

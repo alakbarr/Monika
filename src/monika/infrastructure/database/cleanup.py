@@ -455,8 +455,13 @@ async def run_post_cleanup_maintenance(engine: Optional[AsyncEngine] = None, for
                 try:
                     await autocommit_conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE);"))
                     await autocommit_conn.execute(text("PRAGMA optimize;"))
-                    results["operations"].extend(["PRAGMA wal_checkpoint(TRUNCATE)", "PRAGMA optimize"])
-                    logger.info("[DBMaintenance] SQLite WAL checkpoint (TRUNCATE) and optimize completed.")
+                    await autocommit_conn.execute(text("PRAGMA shrink_memory;"))
+                    results["operations"].extend(
+                        ["PRAGMA wal_checkpoint(TRUNCATE)", "PRAGMA optimize", "PRAGMA shrink_memory"]
+                    )
+                    logger.info(
+                        "[DBMaintenance] SQLite WAL checkpoint (TRUNCATE), optimize, and shrink_memory completed."
+                    )
                 except Exception as e:
                     logger.debug(f"[DBMaintenance] SQLite optimize skipped: {e}")
                     results["operations"].append(f"SKIP sqlite optimize: {e}")

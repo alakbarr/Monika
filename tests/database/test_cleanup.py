@@ -266,4 +266,5 @@ class TestPostCleanupMaintenance:
         assert res["status"] == "ok"
         assert "PRAGMA wal_checkpoint(TRUNCATE)" in res["operations"]
         assert "PRAGMA optimize" in res["operations"]
-        assert mock_autocommit_conn.execute.call_count == 2
+        assert "PRAGMA shrink_memory" in res["operations"]
+        assert mock_autocommit_conn.execute.call_count == 3
