@@ -59,8 +59,31 @@ class PTCHandler:
             "httpx",
             "aiohttp",
             "pathlib",
+            "importlib",
+            "builtins",
+            "code",
+            "codecs",
+            "runpy",
+            "pickle",
+            "shelve",
+            "marshal",
+            "io",
+            "tempfile",
+            "inspect",
+            "traceback",
+            "ffi",
         }
-        FORBIDDEN_CALLS = {"eval", "exec", "__import__", "compile", "open"}
+        FORBIDDEN_CALLS = {
+            "eval",
+            "exec",
+            "__import__",
+            "compile",
+            "open",
+            "getattr",
+            "setattr",
+            "delattr",
+            "hasattr",
+        }
         DANGEROUS_ATTRIBUTES = {
             "system",
             "popen",
@@ -71,6 +94,15 @@ class PTCHandler:
             "__subclasses__",
             "__builtins__",
             "__base__",
+            "__bases__",
+            "__mro__",
+            "__globals__",
+            "__code__",
+            "__closure__",
+            "getattr",
+            "setattr",
+            "delattr",
+            "hasattr",
         }
 
         try:
@@ -97,7 +129,20 @@ class PTCHandler:
                     if node.func.attr in DANGEROUS_ATTRIBUTES:
                         return False, f"Invocation of dangerous attribute '{node.func.attr}' is prohibited"
             elif isinstance(node, ast.Attribute):
-                if node.attr in {"__subclasses__", "__builtins__", "__base__"}:
+                if node.attr in {
+                    "__subclasses__",
+                    "__builtins__",
+                    "__base__",
+                    "__bases__",
+                    "__mro__",
+                    "__globals__",
+                    "__code__",
+                    "__closure__",
+                    "getattr",
+                    "setattr",
+                    "delattr",
+                    "hasattr",
+                }:
                     return False, f"Access to reflective attribute '{node.attr}' is prohibited"
 
         return True, ""
@@ -178,7 +223,19 @@ class PTCHandler:
                         out, err = p.communicate(timeout=PTC_TIMEOUT_SECONDS)
                         return p.returncode, out, err, False
                     except subprocess.TimeoutExpired:
-                        p.kill()
+                        try:
+                            if sys.platform == "win32":
+                                subprocess.run(
+                                    ["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                                    capture_output=True,
+                                    timeout=5,
+                                )
+                            else:
+                                import signal
+
+                                os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                        except Exception:
+                            p.kill()
                         p.wait()
                         return -1, b"", b"", True
 
@@ -293,6 +350,23 @@ tools = _ToolBridge({rpc_port}, "{auth_token}")
         import secrets
 
         token = auth_token or secrets.token_urlsafe(32)
+
+        DEFAULT_ALLOWED_PTC_TOOLS = frozenset(
+            {
+                "get_price_history",
+                "get_technical_indicators",
+                "get_market_quote",
+                "get_economic_calendar",
+                "get_atr",
+                "get_spread",
+                "get_market_snapshot",
+                "get_support_resistance",
+                "calculate_indicators",
+                "query_market_regime",
+                "get_sentiment_summary",
+            }
+        )
+
         FORBIDDEN_PTC_TOOLS = {
             "place_order",
             "close_position",
@@ -310,12 +384,21 @@ tools = _ToolBridge({rpc_port}, "{auth_token}")
             "execute_trade",
             "order_send",
             "emergency_stop",
+            "run_command",
+            "manage_cron",
+            "execute_sql",
+            "read_file",
+            "write_file",
+            "delete_file",
         }
 
         class _RPCServer:
             def __init__(self, executor, allowed, token):
                 self.executor = executor
-                self.allowed = set(allowed) if allowed else None
+                if allowed:
+                    self.allowed = set(allowed).intersection(DEFAULT_ALLOWED_PTC_TOOLS)
+                else:
+                    self.allowed = set(DEFAULT_ALLOWED_PTC_TOOLS)
                 self.token = token
                 self.call_count = 0
                 self._server: Optional[asyncio.Server] = None
@@ -335,15 +418,24 @@ tools = _ToolBridge({rpc_port}, "{auth_token}")
                     tool_name = request.get("tool", "")
                     tool_args = request.get("args", {})
 
-                    is_mutating_tool = tool_name in FORBIDDEN_PTC_TOOLS or any(
-                        w in tool_name.lower() for w in ("order", "trade", "position", "kill", "submit_asset")
+                    is_mutating_or_system = tool_name in FORBIDDEN_PTC_TOOLS or any(
+                        w in tool_name.lower()
+                        for w in (
+                            "order",
+                            "trade",
+                            "position",
+                            "kill",
+                            "submit_asset",
+                            "command",
+                            "cron",
+                            "file",
+                            "sql",
+                        )
                     )
-                    if is_mutating_tool:
+                    if is_mutating_or_system or tool_name not in self.allowed:
                         result = {
-                            "error": f"Tool '{tool_name}' involves trade/order mutation and is forbidden in PTC environment (fail-closed)"
+                            "error": f"Tool '{tool_name}' involves forbidden operations or is not in whitelist and is forbidden in PTC environment (fail-closed)"
                         }
-                    elif self.allowed and tool_name not in self.allowed:
-                        result = {"error": f"Tool '{tool_name}' not in allowed list"}
                     else:
                         self.call_count += 1
                         result = await self.executor.execute(tool_name, tool_args)

@@ -31,7 +31,6 @@ class HttpClientFactory:
     """
 
     _instance: Optional[HttpClientFactory] = None
-    _lock = asyncio.Lock()
 
     def __init__(
         self,
@@ -48,6 +47,8 @@ class HttpClientFactory:
         self._session: Optional[aiohttp.ClientSession] = None
         self._connector: Optional[aiohttp.TCPConnector] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._async_lock: Optional[asyncio.Lock] = None
+        self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
 
     @classmethod
     def get_instance(cls) -> HttpClientFactory:
@@ -62,47 +63,65 @@ class HttpClientFactory:
     async def get_session(self) -> aiohttp.ClientSession:
         """
         Retrieves or initializes the active pooled aiohttp ClientSession.
-        Ensures the session matches the currently running event loop.
+        Ensures the session matches the currently running event loop and synchronizes concurrent requests.
         """
         current_loop = asyncio.get_running_loop()
 
         if self._session is not None and not self._session.closed and self._loop == current_loop:
             return self._session
 
-        # Needs creation or recreation
-        if self._session is not None and not self._session.closed:
-            try:
-                await self._session.close()
-            except Exception:
-                pass
+        # Ensure lock is instantiated within the active event loop
+        if self._async_lock is None or self._lock_loop != current_loop:
+            self._async_lock = asyncio.Lock()
+            self._lock_loop = current_loop
 
-        self._loop = current_loop
-        self._connector = aiohttp.TCPConnector(
-            limit=self._total_limit,
-            limit_per_host=self._per_host_limit,
-            ttl_dns_cache=self._dns_cache_ttl,
-            keepalive_timeout=self._keepalive_timeout,
-        )
-        default_timeout = aiohttp.ClientTimeout(total=30.0, connect=10.0)
-        self._session = aiohttp.ClientSession(
-            connector=self._connector,
-            timeout=default_timeout,
-        )
-        logger.debug(
-            f"[HttpClientFactory] Initialized shared connection pool (limit={self._total_limit}, "
-            f"per_host={self._per_host_limit}, dns_ttl={self._dns_cache_ttl}s)"
-        )
-        return self._session
+        async with self._async_lock:
+            # Double check pattern inside lock
+            if self._session is not None and not self._session.closed and self._loop == current_loop:
+                return self._session
+
+            # Needs creation or recreation
+            if self._session is not None and not self._session.closed:
+                try:
+                    await self._session.close()
+                except Exception:
+                    pass
+
+            self._loop = current_loop
+            self._connector = aiohttp.TCPConnector(
+                limit=self._total_limit,
+                limit_per_host=self._per_host_limit,
+                ttl_dns_cache=self._dns_cache_ttl,
+                keepalive_timeout=self._keepalive_timeout,
+            )
+            default_timeout = aiohttp.ClientTimeout(total=30.0, connect=10.0)
+            self._session = aiohttp.ClientSession(
+                connector=self._connector,
+                timeout=default_timeout,
+            )
+            logger.debug(
+                f"[HttpClientFactory] Initialized shared connection pool (limit={self._total_limit}, "
+                f"per_host={self._per_host_limit}, dns_ttl={self._dns_cache_ttl}s)"
+            )
+            return self._session
 
     async def close_all(self) -> None:
         """Gracefully closes all open connections and underlying pooled connector."""
         if self._session is not None and not self._session.closed:
             logger.debug("[HttpClientFactory] Closing shared HTTP connection pool...")
-            await self._session.close()
-            self._session = None
+            try:
+                await self._session.close()
+            except Exception as e:
+                logger.warning(f"[HttpClientFactory] Error closing session: {e}")
+            finally:
+                self._session = None
         if self._connector is not None and not self._connector.closed:
-            await self._connector.close()
-            self._connector = None
+            try:
+                await self._connector.close()
+            except Exception as e:
+                logger.warning(f"[HttpClientFactory] Error closing connector: {e}")
+            finally:
+                self._connector = None
         self._loop = None
 
 

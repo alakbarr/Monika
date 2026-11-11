@@ -52,9 +52,9 @@ class PositionGuardian:
         self.settings = settings
         self.execution_service = execution_service
         self.recovery_event: Optional[asyncio.Event] = recovery_event
-        from monika.application.scheduler.position_state_cache import ActivePositionStateCache
+        from monika.application.scheduler.position_state_cache import get_position_state_cache
 
-        self.state_cache = state_cache or ActivePositionStateCache()
+        self.state_cache = state_cache or get_position_state_cache()
         guardian_cfg = settings.get("trading", {}).get("position_guardian", {})
         self.enabled = guardian_cfg.get("enabled", True)
         # Options: "alert_only", "close_before_news"

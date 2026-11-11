@@ -659,6 +659,15 @@ class AgentLifecycleMixin:
         except Exception as e:
             logger.warning(f"  [WARN] DB close error: {e}")
 
+        # Close shared HTTP connection pool
+        try:
+            from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+            await HttpClientFactory.get_instance().close_all()
+            logger.info("  [OK] HTTP connection pool closed")
+        except Exception as http_err:
+            logger.warning(f"  [WARN] HTTP client pool close error: {http_err}")
+
         # Shutdown Telegram bot after all notifications are sent
         if hasattr(self, "_tg_task") and self._tg_task and not self._tg_task.done():
             self._tg_task.cancel()

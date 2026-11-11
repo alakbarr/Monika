@@ -12,6 +12,7 @@ and multi-channel dispatch delivery (CLI, Telegram, Discord, Webhook, Log).
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import datetime
 import hashlib
 import json
@@ -200,6 +201,8 @@ class UnifiedCronEngine:
         self._loop: Optional[asyncio.AbstractEventLoop] = loop
         self._is_running = False
         self._worker_thread: Optional[threading.Thread] = None
+        self._outbox_thread: Optional[threading.Thread] = None
+        self._dispatch_executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
         self._execution_callbacks: List[Callable[[UnifiedCronJob], None]] = []
         self._running_jobs: Dict[str, float] = {}
         self._channel_dispatcher: Optional[Callable[[UnifiedCronJob, str], None]] = None
@@ -476,7 +479,7 @@ class UnifiedCronEngine:
         self._channel_dispatcher = dispatcher
 
     def start(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
-        """Starts the background scheduler tick thread."""
+        """Starts the background scheduler tick thread and outbox flusher."""
         with self._lock:
             if self._is_running:
                 return
@@ -488,16 +491,29 @@ class UnifiedCronEngine:
                 except RuntimeError:
                     pass
             self._is_running = True
+            if self._dispatch_executor is None or getattr(self._dispatch_executor, "_shutdown", False):
+                self._dispatch_executor = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=8, thread_name_prefix="UnifiedCronWorker"
+                )
             self._worker_thread = threading.Thread(target=self._tick_loop, daemon=True, name="UnifiedCronTick")
             self._worker_thread.start()
-        logger.info("[UnifiedCronEngine] Engine background ticker started.")
+            self._outbox_thread = threading.Thread(
+                target=self._run_outbox_flusher_loop, daemon=True, name="UnifiedCronOutbox"
+            )
+            self._outbox_thread.start()
+        logger.info("[UnifiedCronEngine] Engine background ticker and outbox flusher started.")
 
     def stop(self) -> None:
-        """Stops the background scheduler thread."""
+        """Stops the background scheduler thread and outbox flusher."""
         with self._lock:
             self._is_running = False
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=2.0)
+        if self._outbox_thread and self._outbox_thread.is_alive():
+            self._outbox_thread.join(timeout=2.0)
+        if self._dispatch_executor is not None:
+            self._dispatch_executor.shutdown(wait=False)
+            self._dispatch_executor = None
         logger.info("[UnifiedCronEngine] Engine background ticker stopped.")
 
     def close(self) -> None:
@@ -515,16 +531,18 @@ class UnifiedCronEngine:
         """Main periodic evaluation loop."""
         while self._is_running:
             try:
-                self._evaluate_due_jobs()
                 self.check_hung_jobs()
+                self._evaluate_due_jobs(async_dispatch=True)
             except Exception as exc:
                 logger.error(f"[UnifiedCronEngine] Error in tick loop: {exc}", exc_info=True)
             time.sleep(self.tick_interval_seconds)
 
-    def _evaluate_due_jobs(self) -> None:
+    def _evaluate_due_jobs(self, async_dispatch: bool = False) -> None:
         """
         Finds due jobs and dispatches them under the strict At-Most-Once invariant:
         Updates next_run_at and sets pending_slot=1 in DB BEFORE dispatching.
+        When async_dispatch=True (the default in _tick_loop), jobs are dispatched
+        asynchronously to prevent blocking the ticker thread.
         """
         now = time.time()
         due_jobs: List[UnifiedCronJob] = []
@@ -573,7 +591,13 @@ class UnifiedCronEngine:
 
         # Dispatch due jobs
         for job in due_jobs:
-            self._dispatch_job(job)
+            if async_dispatch:
+                if self._dispatch_executor is not None:
+                    self._dispatch_executor.submit(self._dispatch_job, job)
+                else:
+                    threading.Thread(target=self._dispatch_job, args=(job,), daemon=True).start()
+            else:
+                self._dispatch_job(job)
 
     def _dispatch_job(self, job: UnifiedCronJob) -> None:
         """
@@ -867,6 +891,82 @@ class UnifiedCronEngine:
                 conn.commit()
             finally:
                 conn.close()
+
+    def _run_outbox_flusher_loop(self) -> None:
+        """Background worker periodically flushing pending and failed outbox deliveries."""
+        logger.info("[UnifiedCronEngine] Outbox delivery flusher loop started.")
+        while self._is_running:
+            try:
+                self._flush_outbox()
+            except Exception as exc:
+                logger.error(f"[UnifiedCronEngine] Error in outbox flusher loop: {exc}", exc_info=True)
+            for _ in range(15):
+                if not self._is_running:
+                    break
+                time.sleep(1.0)
+        logger.info("[UnifiedCronEngine] Outbox delivery flusher loop stopped.")
+
+    def _flush_outbox(self, batch_size: int = 10) -> int:
+        """
+        Acquires outbox leases and attempts delivery transmission for pending/retryable messages.
+        Retries up to max_retries=3.
+        """
+        deliveries = self.acquire_outbox_lease(batch_size=batch_size, lease_seconds=DELIVERY_LEASE_SECONDS)
+        if not deliveries:
+            return 0
+
+        flushed = 0
+        for item in deliveries:
+            del_id = item["delivery_id"]
+            channel = item["channel"]
+            payload = item["payload"]
+            dest = item.get("destination")
+            retry_count = item.get("retry_count", 0)
+
+            if retry_count >= 3:
+                self.mark_outbox_failed(del_id, f"Permanent delivery failure: exceeded max retries ({retry_count})")
+                continue
+
+            try:
+                if self._channel_dispatcher:
+                    job = self.get_job(item["job_id"]) or UnifiedCronJob(
+                        job_id=item["job_id"],
+                        schedule_expression="",
+                        prompt="",
+                        name=f"job_{item['job_id']}",
+                        target_delivery=channel,
+                        target_destination=dest,
+                    )
+                    self._channel_dispatcher(job, payload)
+                elif channel == "telegram":
+                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+
+                    notifier = AgentNotifier()
+                    header = f"<b>[JADWAL OTOMATIS: {item['job_id']}]</b>\n\n"
+                    msg = header + payload
+                    target_loop = self._loop
+                    if target_loop is not None and target_loop.is_running():
+                        fut = asyncio.run_coroutine_threadsafe(notifier.send(msg), target_loop)
+                        fut.result(timeout=30.0)
+                    else:
+                        try:
+                            loop = asyncio.get_event_loop()
+                            if loop.is_running():
+                                fut = asyncio.run_coroutine_threadsafe(notifier.send(msg), loop)
+                                fut.result(timeout=30.0)
+                            else:
+                                loop.run_until_complete(notifier.send(msg))
+                        except RuntimeError:
+                            asyncio.run(notifier.send(msg))
+                elif channel in ("log", "cli"):
+                    logger.info(f"[UnifiedCronEngine.Outbox] ({channel}) {payload}")
+                self.mark_outbox_sent(del_id)
+                flushed += 1
+            except Exception as exc:
+                logger.warning(f"[UnifiedCronEngine] Outbox delivery attempt failed for {del_id}: {exc}")
+                self.mark_outbox_failed(del_id, str(exc))
+
+        return flushed
 
     def _release_pending_slot(self, job_id: str, exit_code: int = 0, output: Optional[str] = None) -> None:
         """Releases pending lock and updates execution status in DB."""

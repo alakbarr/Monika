@@ -55,6 +55,7 @@ flowchart TD
 | [Mechanical Fortress & Execution Hardening](risk_gate_and_execution_fortress_hardening.md) | Antigravity AI Engine / 2026-11-11 | `In Review` | `domain/risk`, `application/execution`, `application/graph/nodes` | `src/monika/domain/risk/`, `src/monika/application/execution/`, `src/monika/application/graph/nodes/` |
 | [Market Intelligence & Cognitive Graph Hardening](intelligence_and_cognitive_graph_hardening.md) | Antigravity AI Engine / 2026-11-11 | `Draft` | `application/graph`, `infrastructure/ml`, `domain/indicators`, `domain/macro` | `src/monika/application/graph/nodes/`, `src/monika/infrastructure/ml/`, `src/monika/domain/macro/` |
 | [24/7 Runtime Hardening & Performance](monika_performance_and_architecture_hardening.md) | Antigravity Core / 2026-11-11 | `Draft` | `database`, `ml`, `indicators`, `orchestrator`, `core/native` | `src/monika/infrastructure/database/`, `src/monika/infrastructure/ml/`, `src/monika/core/native/` |
+| [Autonomous Runtime & Orchestrator Hardening](autonomous_runtime_and_orchestrator_hardening.md) | Antigravity AI Engine / 2026-11-12 | `Draft` | `application/scheduler`, `application/orchestrator`, `infrastructure/database`, `application/analysis/tools` | `src/monika/application/scheduler/`, `src/monika/infrastructure/database/`, `src/monika/application/analysis/tools/` |
 | *(Example / Template)* | Monika Team | Template | `domain/risk` | `src/monika/domain/risk/` |
 
 > *Status values: `Draft` | `In Review` | `Approved` | `Implemented` | `Deprecated`*

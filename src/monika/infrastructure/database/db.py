@@ -302,7 +302,8 @@ def get_engine():
                         if conn.get_execution_options().get("immediate_write", False):
                             conn.exec_driver_sql("BEGIN IMMEDIATE")
                             return
-                        conn.exec_driver_sql("BEGIN DEFERRED")
+                        # Default all read-write sessions to BEGIN IMMEDIATE to eliminate lock escalation deadlocks
+                        conn.exec_driver_sql("BEGIN IMMEDIATE")
 
                 _engine_loop = current_loop
                 engine = new_engine
@@ -415,12 +416,18 @@ def _get_write_lock() -> asyncio.Lock:
 
 
 @asynccontextmanager
-async def get_session(read_only: bool = False) -> AsyncGenerator[AsyncSession, None]:
+async def get_session(
+    read_only: bool = False, immediate_write: Optional[bool] = None
+) -> AsyncGenerator[AsyncSession, None]:
     """Yield an async session as an asynchronous context manager (optimistic / non-blocking).
 
     Args:
         read_only: If True, executes under SQLite BEGIN DEFERRED to prevent writer starvation.
+        immediate_write: If True, executes under SQLite BEGIN IMMEDIATE to eliminate deadlocks.
     """
+    if immediate_write is not None:
+        read_only = not immediate_write
+
     sm = (
         AsyncSessionLocal
         if (AsyncSessionLocal is not None and not isinstance(AsyncSessionLocal, _AsyncSessionLocalProxy))
@@ -429,6 +436,8 @@ async def get_session(read_only: bool = False) -> AsyncGenerator[AsyncSession, N
     async with sm() as session:
         if read_only:
             await session.connection(execution_options={"read_only": True})
+        else:
+            await session.connection(execution_options={"immediate_write": True})
         try:
             yield session
         except (Exception, asyncio.CancelledError) as e:

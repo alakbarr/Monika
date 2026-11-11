@@ -699,6 +699,10 @@
   - `find_sr_zones_f64(prices: np.ndarray | Sequence[float], timestamps: np.ndarray | Sequence[float], tolerance: float, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds S/R zones from swing points via native Rust C-ABI with 100% NumPy fallback.
   - `detect_structure_breaks_f64(closes: np.ndarray | Sequence[float], swing_indices: np.ndarray | Sequence[int], swing_prices: np.ndarray | Sequence[float], ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Detects BOS and CHoCH breaks via native Rust C-ABI with 100% NumPy fallback.
   - `keltner_channels_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Keltner Channels: (upper, mid, lower).
+  - `find_wick_fvg_f64(highs: np.ndarray, lows: np.ndarray, min_atr: float) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Finds Wick-to-Wick / Implied Fair Value Gaps using compiled Rust SIMD kernel.
+  - `dtw_distance_f64(series_a: np.ndarray, series_b: np.ndarray, radius: int) -> Optional[float]`: Computes Dynamic Time Warping (DTW) distance with Sakoe-Chiba constraint band via Rust.
+  - `adx_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Wilder's ADX, +DI, and -DI using compiled Rust kernel.
+  - `solve_risk_parity_f64(cov_matrix: np.ndarray, max_iter: int) -> Optional[np.ndarray]`: Solves Equal Risk Contribution (ERC) Risk Parity via Cyclical Coordinate Descent in Rust.
 
 ### Folder: `src/monika/core/primitives` <a id="folder-srcmonikacoreprimitives"></a>
 
@@ -1578,7 +1582,7 @@
   - `compute_macd(close: pd.Series, fast: int, slow: int, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes MACD line, signal line, and histogram with native Rust acceleration and Polars fallback.
   - `compute_bollinger_bands(close: pd.Series, period: int, std_dev: float) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]`: Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth with native Rust acceleration and Polars fallback.
   - `compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes Average True Range with native Rust acceleration and Polars fallback.
-  - `compute_adx(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes ADX, +DI, and -DI using vectorized Polars engine.
+  - `compute_adx(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes ADX, +DI, and -DI using compiled Rust kernel or vectorized Polars engine.
   - `compute_pivot_points(high: float, low: float, close: float, ...) -> dict[str, Any]`: Menghitung Classical / Camarilla / Fibonacci / Woodie Pivot Points dari satu bar D1/W1.
   - `compute_ichimoku(df: pd.DataFrame, tenkan_period: int, kijun_period: int, ...) -> dict[str, Any]`: Menghitung komponen Ichimoku Kinko Hyo:
   - `detect_rsi_divergence(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, Any]`: Detect regular bullish and bearish RSI divergences:
@@ -11031,8 +11035,8 @@
     - `list_jobs(active_only: bool) -> List[UnifiedCronJob]` - *Lists all registered jobs.*
     - `register_execution_callback(cb: Callable[[UnifiedCronJob], None]) -> None` - *Registers a runner callback function for executing scheduled jobs.*
     - `set_channel_dispatcher(dispatcher: Callable[[UnifiedCronJob, str], None]) -> None` - *Sets the multi-channel notification dispatcher for delivery results.*
-    - `start(loop: Optional[asyncio.AbstractEventLoop]) -> None` - *Starts the background scheduler tick thread.*
-    - `stop() -> None` - *Stops the background scheduler thread.*
+    - `start(loop: Optional[asyncio.AbstractEventLoop]) -> None` - *Starts the background scheduler tick thread and outbox flusher.*
+    - `stop() -> None` - *Stops the background scheduler thread and outbox flusher.*
     - `close() -> None` - *Closes workers and checkpoints WAL database.*
     - `enqueue_outbox_delivery(job_id: str, channel: str, destination: Optional[str], ...) -> str` - *Enqueues an outbox delivery with initial PENDING status.*
     - `acquire_outbox_lease(batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]` - *Acquires lease on pending or expired sending deliveries.*
@@ -12330,7 +12334,7 @@
   - `get_sessionmaker()`: Lazy sessionmaker factory bound to engine (thread-safe, loop-aware).
   - `async init_db() -> None`: Initialize database schema via Alembic migrations, falling back to create_all if offline/testing.
   - `async get_db() -> AsyncGenerator[AsyncSession, None]`: Yield database session for FastAPI dependency injection.
-  - `async get_session(read_only: bool) -> AsyncGenerator[AsyncSession, None]`: Yield an async session as an asynchronous context manager (optimistic / non-blocking).
+  - `async get_session(read_only: bool, immediate_write: Optional[bool]) -> AsyncGenerator[AsyncSession, None]`: Yield an async session as an asynchronous context manager (optimistic / non-blocking).
   - `async get_read_session() -> AsyncGenerator[AsyncSession, None]`: Yield an async session explicitly configured for non-locking read-only operations.
   - `async get_write_session() -> AsyncGenerator[AsyncSession, None]`: Yield an async session serialized for write operations.
   - `async transactional_advisory_lock(session: AsyncSession, lock_key: Union[int, str]) -> AsyncGenerator[bool, None]`: Acquires a PostgreSQL transaction-level advisory lock (pg_try_advisory_xact_lock).
@@ -12376,6 +12380,7 @@
 - **Top-Level Functions**:
   - `async safe_db_op(session: AsyncSession, operation: Callable) -> Any`: Execute a DB operation with automatic rollback/savepoint isolation on failure.
   - `async safe_nested_db_op(session: AsyncSession, operation: Callable) -> Any`: Convenience helper: Execute a DB operation isolated inside a SAVEPOINT.
+  - `async with_db_retry(operation: Callable[..., Coroutine[Any, Any, T]]) -> T`: Execute an asynchronous database operation with exponential backoff on transient lock collisions.
   - `async safe_commit(session: AsyncSession, label: str, max_retries: int) -> bool`: Commit an active transaction with guaranteed automatic rollback on failure.
   - `async safe_upsert(session: AsyncSession, model: type, values: Dict[str, Any], ...) -> None`: Execute an upsert statement compatible with PostgreSQL and SQLite.
   - `async atomic_upsert_system_config(session: AsyncSession, key: str, value: str, ...) -> None`: Atomically upsert a key-value pair in SystemConfig table.

@@ -19,6 +19,7 @@ from typing import Optional
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 import monika.core.primitives.clock as clock
 from monika.infrastructure.database.db import get_session
@@ -754,8 +755,10 @@ class TriggerChecker:
         return expired_count
 
     async def _get_pending_triggers(self, session: AsyncSession) -> list[TradeTrigger]:
-        """Ambil pending triggers."""
-        result = await session.execute(select(TradeTrigger).where(TradeTrigger.status == "pending"))
+        """Ambil pending triggers with eagerly loaded analysis relationship."""
+        result = await session.execute(
+            select(TradeTrigger).options(selectinload(TradeTrigger.analysis)).where(TradeTrigger.status == "pending")
+        )
         return list(result.scalars().all())
 
     async def _fire_trigger(self, session: AsyncSession, trigger: TradeTrigger) -> Optional[str]:
@@ -872,6 +875,20 @@ class TriggerChecker:
         raw_price = condition.get("price") if condition.get("price") is not None else condition.get("target_price")
         direction = condition.get("direction") or condition.get("condition")  # "above" or "below"
         symbol = condition.get("symbol")
+        if not symbol:
+            try:
+                if hasattr(trigger, "analysis") and trigger.analysis:
+                    symbol = getattr(trigger.analysis, "symbol", None)
+            except Exception:
+                symbol = None
+            if not symbol and getattr(trigger, "asset_analysis_id", None):
+                try:
+                    async with get_session() as s:
+                        row = await s.get(AssetAnalysis, trigger.asset_analysis_id)
+                        if row:
+                            symbol = row.symbol
+                except Exception:
+                    pass
 
         if (raw_price is None or not direction) and condition.get("detail"):
             import re
@@ -956,6 +973,21 @@ class TriggerChecker:
         """Evaluasi nilai indikator crossing threshold."""
         indicator_name = condition.get("indicator")
         symbol = condition.get("symbol")
+        if not symbol:
+            try:
+                if hasattr(trigger, "analysis") and trigger.analysis:
+                    symbol = getattr(trigger.analysis, "symbol", None)
+            except Exception:
+                symbol = None
+            if not symbol and getattr(trigger, "asset_analysis_id", None):
+                try:
+                    async with get_session() as s:
+                        row = await s.get(AssetAnalysis, trigger.asset_analysis_id)
+                        if row:
+                            symbol = row.symbol
+                except Exception:
+                    pass
+
         timeframe = condition.get("timeframe", "H4")
         raw_threshold = condition.get("threshold")
         direction = condition.get("direction")  # "above" or "below"
@@ -989,9 +1021,40 @@ class TriggerChecker:
                 # Untuk nilai numerik sederhana (RSI, SMA, dll.)
                 if isinstance(value, (int, float)):
                     numeric = float(value)
-                # Untuk struktur dict (MACD, BBANDS, STOCH) — ambil nilai numerik pertama
+                # Untuk struktur dict (MACD, BBANDS, STOCH)
                 elif isinstance(value, dict):
-                    numeric = float(next(v for v in value.values() if v is not None))
+                    requested_key = condition.get("field") or condition.get("key") or condition.get("sub_key")
+                    if requested_key and requested_key in value and value[requested_key] is not None:
+                        numeric = float(value[requested_key])
+                    else:
+                        ind_upper = indicator_name.upper() if indicator_name else ""
+                        if "BBAND" in ind_upper or "BOLLINGER" in ind_upper:
+                            target_k = "lower" if direction == "above" else "upper"
+                            if target_k in value and value[target_k] is not None:
+                                numeric = float(value[target_k])
+                            elif "middle" in value and value["middle"] is not None:
+                                numeric = float(value["middle"])
+                            else:
+                                numeric = float(next(v for v in value.values() if v is not None))
+                        elif "MACD" in ind_upper:
+                            target_k = condition.get("field", "macd")
+                            if target_k in value and value[target_k] is not None:
+                                numeric = float(value[target_k])
+                            elif "macd" in value and value["macd"] is not None:
+                                numeric = float(value["macd"])
+                            elif "hist" in value and value["hist"] is not None:
+                                numeric = float(value["hist"])
+                            else:
+                                numeric = float(next(v for v in value.values() if v is not None))
+                        elif "STOCH" in ind_upper:
+                            if "k" in value and value["k"] is not None:
+                                numeric = float(value["k"])
+                            elif "slowk" in value and value["slowk"] is not None:
+                                numeric = float(value["slowk"])
+                            else:
+                                numeric = float(next(v for v in value.values() if v is not None))
+                        else:
+                            numeric = float(next(v for v in value.values() if v is not None))
                 else:
                     return False
 

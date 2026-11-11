@@ -1401,7 +1401,10 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
 
         # Save trigger
         if reeval_trigger:
-            raw_type = reeval_trigger.get("type", "time")
+            if isinstance(reeval_trigger, dict) and "symbol" not in reeval_trigger and symbol:
+                reeval_trigger = dict(reeval_trigger)
+                reeval_trigger["symbol"] = symbol
+            raw_type = reeval_trigger.get("type", "time") if isinstance(reeval_trigger, dict) else "time"
             norm_type = "price_level" if raw_type in ("price", "price_level") else raw_type
             trigger = TradeTrigger(
                 asset_analysis_id=analysis.id,

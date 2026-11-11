@@ -36,9 +36,9 @@ class TrailingStopManager:
         self.settings = settings
         self.execution_service = execution_service
         self._recovery_event = recovery_event
-        from monika.application.scheduler.position_state_cache import ActivePositionStateCache
+        from monika.application.scheduler.position_state_cache import get_position_state_cache
 
-        self.state_cache = state_cache or ActivePositionStateCache()
+        self.state_cache = state_cache or get_position_state_cache()
         trail_cfg = settings.get("trading", {}).get("trailing_stop") or settings.get("trailing_stop", {})
         self.enabled = trail_cfg.get("enabled", True)
         self.breakeven_atr_multiple = float(trail_cfg.get("breakeven_atr_multiple", 1.8))

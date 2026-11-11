@@ -12,9 +12,11 @@ DB operations with proper savepoint/rollback isolation on failure.
 import asyncio
 import inspect
 import logging
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+import random
+from typing import Any, Callable, Coroutine, Dict, List, Optional, TypeVar
 
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -113,33 +115,84 @@ async def safe_nested_db_op(
     return await safe_db_op(session, operation, *args, default=default, label=label, nested=True, **kwargs)
 
 
-async def safe_commit(session: AsyncSession, label: str = "commit", max_retries: int = 1) -> bool:
+async def with_db_retry(
+    operation: Callable[..., Coroutine[Any, Any, T]],
+    *args: Any,
+    max_retries: int = 3,
+    base_delay: float = 0.05,
+    max_delay: float = 0.5,
+    label: str = "db_retry",
+    **kwargs: Any,
+) -> T:
+    """Execute an asynchronous database operation with exponential backoff on transient lock collisions."""
+    last_err: Optional[Exception] = None
+    for attempt in range(max(1, max_retries)):
+        try:
+            return await operation(*args, **kwargs)
+        except OperationalError as oe:
+            last_err = oe
+            err_msg = str(oe).lower()
+            if any(term in err_msg for term in ("locked", "busy", "timeout")):
+                if attempt < max_retries - 1:
+                    delay = min(base_delay * (2**attempt) + random.uniform(0.01, 0.05), max_delay)
+                    logger.warning(
+                        f"with_db_retry [{label}] lock collision on attempt {attempt + 1}/{max_retries}: {oe}. Retrying in {delay:.3f}s..."
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+            raise
+        except Exception:
+            raise
+    if last_err is not None:
+        raise last_err
+    raise RuntimeError(f"with_db_retry [{label}] exhausted retries without result")
+
+
+async def safe_commit(session: AsyncSession, label: str = "commit", max_retries: int = 3) -> bool:
     """Commit an active transaction with guaranteed automatic rollback on failure.
 
     Guarantees clean rollback and expunge on failure, preventing PendingRollbackError cascades.
-    Note: In SQLAlchemy 2.0, once commit fails, the transaction is invalidated and must be rolled back.
+    Automatically retries on transient SQLite lock collisions before rolling back.
 
     Returns:
         True if commit succeeded, False if failed and rolled back.
     """
-    try:
-        await session.commit()
-        return True
-    except asyncio.CancelledError:
+    for attempt in range(max(1, max_retries)):
         try:
-            await asyncio.shield(session.rollback())
-            await _safe_expunge_all(session)
-        except Exception:
-            pass
-        raise
-    except Exception as e:
-        logger.warning(f"safe_commit [{label}] failed: {e}. Rolling back transaction cleanly.")
-        try:
-            await asyncio.shield(session.rollback())
-            await _safe_expunge_all(session)
-        except Exception as rb_err:
-            logger.error(f"safe_commit [{label}] rollback failed: {rb_err}")
-        return False
+            await session.commit()
+            return True
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(session.rollback())
+                await _safe_expunge_all(session)
+            except Exception:
+                pass
+            raise
+        except OperationalError as oe:
+            err_msg = str(oe).lower()
+            if any(term in err_msg for term in ("locked", "busy", "timeout")) and attempt < max_retries - 1:
+                delay = min(0.05 * (2**attempt) + random.uniform(0.01, 0.05), 0.5)
+                logger.warning(
+                    f"safe_commit [{label}] lock collision (attempt {attempt + 1}/{max_retries}): {oe}. Retrying in {delay:.3f}s..."
+                )
+                await asyncio.sleep(delay)
+                continue
+            logger.warning(f"safe_commit [{label}] failed: {oe}. Rolling back transaction cleanly.")
+            try:
+                await asyncio.shield(session.rollback())
+                await _safe_expunge_all(session)
+            except Exception as rb_err:
+                logger.error(f"safe_commit [{label}] rollback failed: {rb_err}")
+            return False
+        except Exception as e:
+            logger.warning(f"safe_commit [{label}] failed: {e}. Rolling back transaction cleanly.")
+            try:
+                await asyncio.shield(session.rollback())
+                await _safe_expunge_all(session)
+            except Exception as rb_err:
+                logger.error(f"safe_commit [{label}] rollback failed: {rb_err}")
+            return False
+    return False
 
 
 async def safe_upsert(
