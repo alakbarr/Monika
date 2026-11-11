@@ -83,6 +83,28 @@ class MemorySupervisor:
         except Exception as reg_err:
             logger.debug(f"[MemorySupervisor] Compaction registry error: {reg_err}")
 
+        # 0b. In-memory indicator hot cache trim
+        try:
+            from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+
+            max_items = 15 if tier >= 3 else (25 if tier >= 2 else 35)
+            hot_cache_freed = TechnicalIndicatorService.trim_hot_cache(max_items=max_items)
+            registry_freed += hot_cache_freed
+        except Exception:
+            pass
+
+        # 0c. SQLite connection page-cache release (Tier 2 & 3)
+        if tier >= 2:
+            try:
+                from monika.infrastructure.database.db import get_engine
+
+                eng = get_engine()
+                if eng and "sqlite" in str(eng.url):
+                    with eng.sync_engine.connect() as conn:
+                        conn.exec_driver_sql("PRAGMA shrink_memory;")
+            except Exception as shrink_err:
+                logger.debug(f"[MemorySupervisor] SQLite shrink_memory failed: {shrink_err}")
+
         # 1. Python GC (progressive multi-generational collection)
         c0 = gc.collect(0)
         c1 = gc.collect(1) if tier >= 2 else 0
@@ -106,8 +128,17 @@ class MemorySupervisor:
         except Exception:
             pass
 
-        # 4. Memory sanitation without anti-pattern OS paging
+        # 4. OS Working Set trimming (Windows CRT heap compaction in Tier 3)
         os_trimmed = False
+        if sys.platform.startswith("win") and tier >= 3:
+            try:
+                import ctypes
+
+                handle = ctypes.windll.kernel32.GetCurrentProcess()
+                res = ctypes.windll.kernel32.SetProcessWorkingSetSize(handle, -1, -1)
+                os_trimmed = bool(res)
+            except Exception as win_err:
+                logger.debug(f"[MemorySupervisor] Windows SetProcessWorkingSetSize failed: {win_err}")
 
         rss_after = self.get_rss_mb()
         delta = rss_before - rss_after
