@@ -18,6 +18,7 @@ import asyncio
 import inspect
 import json
 import logging
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, cast
 
@@ -49,6 +50,73 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
         service = TechnicalIndicatorService(session, settings)
         await service.compute_and_save("XAUUSD", "H1")
     """
+
+    _HOT_CACHE: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    _HOT_CACHE_LOCK = threading.Lock()
+
+    @classmethod
+    def get_cached_indicator(cls, symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, Any]]:
+        """Retrieve most recent computed indicator from in-memory hot cache."""
+        with cls._HOT_CACHE_LOCK:
+            history = cls._HOT_CACHE.get((symbol, timeframe, indicator_name))
+            if history:
+                return history[-1]
+        return None
+
+    @classmethod
+    def get_cached_history(
+        cls, symbol: str, timeframe: str, indicator_name: str, limit: int = 15
+    ) -> list[dict[str, Any]]:
+        """Retrieve recent historical computed indicators from in-memory hot cache."""
+        with cls._HOT_CACHE_LOCK:
+            history = cls._HOT_CACHE.get((symbol, timeframe, indicator_name))
+            if history:
+                return history[-limit:]
+        return []
+
+    @classmethod
+    def update_hot_cache(
+        cls,
+        symbol: str,
+        timeframe: str,
+        clean_indicators: dict[datetime, list[dict[str, Any]]],
+    ) -> None:
+        """Update in-memory hot cache with newly computed indicators."""
+        with cls._HOT_CACHE_LOCK:
+            for ts, entries in clean_indicators.items():
+                for entry in entries:
+                    name = entry.get("name")
+                    if not name:
+                        continue
+                    val = entry.get("value")
+                    if val is None and "value_json" in entry:
+                        try:
+                            val = fast_json.loads(entry["value_json"])
+                        except Exception:
+                            val = entry["value_json"]
+
+                    key = (symbol, timeframe, name)
+                    if key not in cls._HOT_CACHE:
+                        cls._HOT_CACHE[key] = []
+                    item = {"timestamp": ts, "value": val}
+                    history = cls._HOT_CACHE[key]
+                    if history and history[-1]["timestamp"] == ts:
+                        history[-1] = item
+                    elif not history or history[-1]["timestamp"] < ts:
+                        history.append(item)
+                    if len(history) > 50:
+                        cls._HOT_CACHE[key] = history[-50:]
+
+    @classmethod
+    def trim_hot_cache(cls, max_items: int = 30) -> int:
+        """Trims in-memory indicator hot cache for CompactionRegistry."""
+        trimmed = 0
+        with cls._HOT_CACHE_LOCK:
+            for key, history in list(cls._HOT_CACHE.items()):
+                if len(history) > max_items:
+                    trimmed += len(history) - max_items
+                    cls._HOT_CACHE[key] = history[-max_items:]
+        return trimmed
 
     def __init__(self, session: Any, settings: Optional[dict] = None):
         super().__init__(session=session, settings=settings)
@@ -608,6 +676,9 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
 
             clean_indicators[ts_final] = entries
 
+        # Update in-memory hot cache immediately (sub-millisecond in RAM, zero disk I/O)
+        self.update_hot_cache(symbol, timeframe, clean_indicators)
+
         timestamps = sorted(clean_indicators.keys())
         if not timestamps:
             return 0
@@ -686,7 +757,11 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
     # ------------------------------------------------------------------
 
     async def get_latest(self, symbol: str, timeframe: str, indicator_name: str) -> Optional[dict]:
-        """Mengambil metrik indikator terbaru untuk suatu symbol/timeframe."""
+        """Mengambil metrik indikator terbaru untuk suatu symbol/timeframe (Hot cache first)."""
+        cached = self.get_cached_indicator(symbol, timeframe, indicator_name)
+        if cached is not None:
+            return cached
+
         if not self.session:
             return None
 

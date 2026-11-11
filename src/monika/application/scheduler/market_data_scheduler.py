@@ -164,6 +164,12 @@ class MarketDataScheduler:
                 analyzer._last_analysis_counts = self._structure_counts_cache
                 struct_results = await analyzer.analyze_all(target_symbols, indicator_timeframes)
                 summary["structure"] = {k: sum(v.values()) for k, v in struct_results.items()}
+                try:
+                    from monika.infrastructure.database.safe_ops import _safe_expunge_all
+
+                    await _safe_expunge_all(sess)
+                except Exception:
+                    pass
 
             try:
                 if session is not None:

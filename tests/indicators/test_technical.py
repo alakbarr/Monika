@@ -352,3 +352,36 @@ class TestTechnicalIndicatorCalculator:
         assert saved > 0
         assert calc.session.execute.call_count >= 2
         calc.session.commit.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_indicator_hot_cache_integration(self):
+        from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+        from datetime import datetime, timezone
+
+        ts1 = datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
+        ts2 = datetime(2026, 1, 1, 11, 0, tzinfo=timezone.utc)
+        payload = {
+            ts1: [{"name": "RSI_14", "value": 55.2}],
+            ts2: [{"name": "RSI_14", "value": 58.7}],
+        }
+        TechnicalIndicatorService.update_hot_cache("EURUSD", "H1", payload)
+
+        # 1. Hot cache direct retrieval
+        latest = TechnicalIndicatorService.get_cached_indicator("EURUSD", "H1", "RSI_14")
+        assert latest is not None
+        assert latest["timestamp"] == ts2
+        assert latest["value"] == 58.7
+
+        # 2. get_latest bypasses database when cache hit
+        mock_session = AsyncMock()
+        service = TechnicalIndicatorService(session=mock_session)
+        res = await service.get_latest("EURUSD", "H1", "RSI_14")
+        assert res is not None
+        assert res["value"] == 58.7
+        mock_session.execute.assert_not_called()
+
+        # 3. Cache trimming
+        trimmed = TechnicalIndicatorService.trim_hot_cache(max_items=1)
+        assert trimmed >= 1
+        history = TechnicalIndicatorService.get_cached_history("EURUSD", "H1", "RSI_14", limit=10)
+        assert len(history) <= 1
