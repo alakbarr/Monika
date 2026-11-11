@@ -1025,6 +1025,7 @@
 #### `fast_json.py` - *High-throughput JSON serialization utilities powered by orjson with standard library fallback.*
 - **Path**: [`src/monika/core/serialization/fast_json.py`](src/monika/core/serialization/fast_json.py)
 - **Top-Level Functions**:
+  - `is_orjson_available() -> bool`: Return True if orjson backend is installed and active.
   - `default_serializer(obj: Any) -> Any`: Default serializer for types not natively handled by orjson.
   - `dumps_bytes(obj: Any) -> bytes`: Serialize an object to JSON bytes.
   - `dumps(obj: Any) -> str`: Serialize an object to JSON str.
@@ -7350,6 +7351,7 @@
   - `extract_entry_price_from_analysis(analysis: Optional[Any]) -> Optional[float]`: Extract entry price float safely from entry_zone or fallbacks.
   - `async evaluate_debate_candidate_and_levels(analysis: Any, session: Optional[AsyncSession], symbol: str, ...) -> tuple[bool, Optional[float], Optional[float], Optional[int], Any, Optional[float]]`: Evaluate candidate_for_debate flag and auto-recover structural SL/TP if missing.
   - `async finalize_single_asset_result(session: AsyncSession, symbol: str, analysis: Any, ...) -> dict`
+  - `async record_prescreen_outcome(session: AsyncSession, symbol: str, should_analyze: bool, ...) -> None`: Record prescreen decision to PrescreenLog and ActivityLog for accuracy tracking.
 
 ### Folder: `src/monika/application/analysis/strategies` <a id="folder-srcmonikaapplicationanalysisstrategies"></a>
 

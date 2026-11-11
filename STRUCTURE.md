@@ -2120,6 +2120,7 @@ Monika/
 │   │   │       ├── Card.tsx
 │   │   │       ├── CommandPalette.tsx
 │   │   │       ├── ConfirmModal.tsx
+│   │   │       ├── EditorialViews.tsx
 │   │   │       ├── EmptyState.tsx
 │   │   │       ├── ErrorBoundary.tsx
 │   │   │       ├── Icons.tsx
@@ -2145,6 +2146,7 @@ Monika/
 │   │   ├── lib/
 │   │   │   ├── api.ts
 │   │   │   ├── chartIndicatorsClientMath.ts
+│   │   │   ├── editorialFormatters.ts
 │   │   │   ├── formatters.ts
 │   │   │   └── soundEffects.ts
 │   │   ├── store/
@@ -3300,4 +3302,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 286 | **Total Tracked Files**: 2984
+**Total Tracked Directories**: 286 | **Total Tracked Files**: 2986
