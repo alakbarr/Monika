@@ -28,6 +28,7 @@ import { SystemPanel } from './components/panels/SystemPanel';
 import { RiskPanel } from './components/panels/RiskPanel';
 import { AgentChatPanel } from './components/panels/AgentChatPanel';
 import { getStoredToken } from './lib/api';
+import { cleanDisplayText } from './lib/editorialFormatters';
 
 // Code-split heavy institutional chart & panels (UX-037)
 const CandlestickChart = React.lazy(() =>
@@ -702,22 +703,24 @@ const App: React.FC = () => {
                   </div>
 
                   {(brief.structured?.macro_narrative || brief.content_markdown) && (
-                    <blockquote
+                    <div
                       style={{
-                        margin: 0,
-                        padding: '16px 20px',
-                        background: 'var(--color-well)',
-                        borderLeft: '2px solid var(--color-ink)',
-                        fontFamily: 'var(--font-editorial)',
-                        fontSize: '20px',
-                        lineHeight: 1.45,
+                        padding: '18px 22px',
+                        background: 'var(--color-paper-raised)',
+                        border: '1px solid var(--color-rule)',
+                        borderRadius: 'var(--radius-sm)',
+                        fontFamily: 'var(--font-sans)',
+                        fontSize: '14px',
+                        lineHeight: 1.65,
                         color: 'var(--color-ink)',
                       }}
                     >
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {brief.structured?.macro_narrative || brief.content_markdown || ''}
-                      </ReactMarkdown>
-                    </blockquote>
+                      <div className="editorial-markdown">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {cleanDisplayText(brief.structured?.macro_narrative || brief.content_markdown || '')}
+                        </ReactMarkdown>
+                      </div>
+                    </div>
                   )}
 
                   {brief.structured?.currency_bias && (
@@ -756,7 +759,7 @@ const App: React.FC = () => {
                                     textTransform: 'uppercase',
                                   }}
                                 >
-                                  {assessment}
+                                  {cleanDisplayText(assessment).toUpperCase()}
                                 </span>
                               </div>
                             </div>

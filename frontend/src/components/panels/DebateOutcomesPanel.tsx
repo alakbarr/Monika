@@ -3,6 +3,12 @@ import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { api } from '../../lib/api';
 import type { DebateOutcomeItem } from '../../types/api';
+import { cleanDisplayText } from '../../lib/editorialFormatters';
+import {
+  StructuredThesisView,
+  PhasedRationaleView,
+  SpecialistMatrixItemView,
+} from '../ui/EditorialViews';
 import {
   TrendingUp,
   TrendingDown,
@@ -14,63 +20,6 @@ import {
   ChevronUp,
   Award,
 } from 'lucide-react';
-
-const renderThesisContent = (content: unknown) => {
-  if (!content) {
-    return (
-      <span style={{ color: 'var(--color-ink-muted)', fontStyle: 'italic' }}>
-        No thesis recorded for this cycle.
-      </span>
-    );
-  }
-  if (typeof content === 'string') {
-    return <p style={{ margin: 0, lineHeight: 1.65, color: 'var(--color-ink-soft)' }}>{content}</p>;
-  }
-  if (typeof content === 'object') {
-    const obj = content as Record<string, unknown>;
-    const summary = obj.summary || obj.thesis || obj.claim || obj.argument || obj.core_thesis;
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        {summary && (
-          <div
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: '17px',
-              lineHeight: 1.35,
-              color: 'var(--color-ink)',
-            }}
-          >
-            “{String(summary)}”
-          </div>
-        )}
-        {Object.entries(obj).map(([k, v]) => {
-          if (['summary', 'thesis', 'claim', 'argument', 'core_thesis'].includes(k)) return null;
-          return (
-            <div
-              key={k}
-              style={{
-                fontSize: '12px',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '3px',
-                paddingTop: '6px',
-                borderTop: '1px solid var(--color-rule)',
-              }}
-            >
-              <span className="editorial-kicker">
-                {k.replace(/_/g, ' ')}
-              </span>
-              <span style={{ color: 'var(--color-ink-soft)', fontFamily: 'var(--font-sans)', lineHeight: 1.55 }}>
-                {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    );
-  }
-  return <span>{String(content)}</span>;
-};
 
 export const DebateOutcomesPanel: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
@@ -476,7 +425,7 @@ export const DebateOutcomesPanel: React.FC = () => {
                           <TrendingUp size={13} color="var(--color-profit)" />
                         </div>
                         <div style={{ fontSize: '13px', color: 'var(--color-ink)', lineHeight: 1.65 }}>
-                          {renderThesisContent(item.debate_bull_thesis)}
+                          <StructuredThesisView content={item.debate_bull_thesis} type="bull" symbol={item.symbol} />
                         </div>
                       </div>
 
@@ -496,7 +445,7 @@ export const DebateOutcomesPanel: React.FC = () => {
                           <TrendingDown size={13} color="var(--color-loss)" />
                         </div>
                         <div style={{ fontSize: '13px', color: 'var(--color-ink)', lineHeight: 1.65 }}>
-                          {renderThesisContent(item.debate_bear_dissent)}
+                          <StructuredThesisView content={item.debate_bear_dissent} type="bear" symbol={item.symbol} />
                         </div>
                       </div>
                     </div>
@@ -515,7 +464,7 @@ export const DebateOutcomesPanel: React.FC = () => {
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                           <Scale size={14} color="var(--color-accent)" />
                           <span className="editorial-kicker" style={{ color: 'var(--color-accent)' }}>
-                            III. CHIEF RISK JUDGE VERDICT — {item.debate_verdict || item.decision?.toUpperCase() || 'ADJUDICATED'}
+                            III. CHIEF RISK JUDGE VERDICT — {cleanDisplayText(item.debate_verdict || item.decision?.toUpperCase() || 'ADJUDICATED')}
                           </span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -533,27 +482,26 @@ export const DebateOutcomesPanel: React.FC = () => {
                             paddingLeft: '14px',
                             borderLeft: '2px solid var(--color-accent)',
                             fontFamily: 'var(--font-display)',
-                            fontSize: '18px',
-                            lineHeight: 1.45,
+                            fontSize: '16px',
+                            lineHeight: 1.5,
                             color: 'var(--color-ink)',
                           }}
                         >
-                          “{item.debate_reason || item.rationale}”
+                          “{cleanDisplayText(item.debate_reason || item.rationale)}”
                         </blockquote>
                       )}
 
                       {item.rationale && item.debate_reason && item.rationale !== item.debate_reason && (
                         <div
                           style={{
-                            fontSize: '12px',
-                            color: 'var(--color-ink-soft)',
-                            lineHeight: 1.6,
-                            fontFamily: 'var(--font-sans)',
-                            paddingTop: '8px',
+                            paddingTop: '10px',
                             borderTop: '1px solid var(--color-rule)',
                           }}
                         >
-                          {item.rationale}
+                          <div className="editorial-kicker" style={{ marginBottom: '8px' }}>
+                            DETAILED SYNTHESIS & REGIME AUDIT
+                          </div>
+                          <PhasedRationaleView text={item.rationale} variant="broadsheet" />
                         </div>
                       )}
 
@@ -567,67 +515,17 @@ export const DebateOutcomesPanel: React.FC = () => {
                             <div
                               style={{
                                 display: 'grid',
-                                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                                gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))',
                                 gap: '10px',
                               }}
                             >
-                              {Object.entries(adj as Record<string, unknown>).map(([k, v]) => {
-                                const label = k.replace(/_/g, ' ').toUpperCase();
-                                const strVal =
-                                  v !== null && typeof v === 'object'
-                                    ? Object.entries(v as Record<string, unknown>)
-                                        .map(([sk, sv]) => `${sk.replace(/_/g, ' ')}: ${String(sv)}`)
-                                        .join(' · ')
-                                    : String(v ?? '—');
-                                const valUpper = strVal.toUpperCase();
-                                const isBull =
-                                  valUpper.includes('BULL') ||
-                                  valUpper.includes('PASS') ||
-                                  valUpper.includes('BUY') ||
-                                  valUpper.includes('APPROV') ||
-                                  valUpper.includes('FAVOR');
-                                const isBear =
-                                  valUpper.includes('BEAR') ||
-                                  valUpper.includes('REJECT') ||
-                                  valUpper.includes('SELL') ||
-                                  valUpper.includes('FAIL');
-
-                                return (
-                                  <div
-                                    key={k}
-                                    className="liquid-glass-panel"
-                                    style={{
-                                      padding: '10px 12px',
-                                      display: 'flex',
-                                      flexDirection: 'column',
-                                      gap: '4px',
-                                    }}
-                                  >
-                                    <span className="editorial-kicker" style={{ fontSize: '11px' }}>
-                                      {label}
-                                    </span>
-                                    <span
-                                      style={{
-                                        fontFamily: 'var(--font-precision)',
-                                        fontSize: '12px',
-                                        fontWeight: 600,
-                                        color: isBull
-                                          ? 'var(--color-profit)'
-                                          : isBear
-                                          ? 'var(--color-loss)'
-                                          : 'var(--color-ink)',
-                                        wordBreak: 'break-word',
-                                      }}
-                                    >
-                                      {strVal}
-                                    </span>
-                                  </div>
-                                );
-                              })}
+                              {Object.entries(adj as Record<string, unknown>).map(([k, v]) => (
+                                <SpecialistMatrixItemView key={k} labelKey={k} value={v} />
+                              ))}
                             </div>
                           ) : (
                             <div style={{ fontSize: '12px', color: 'var(--color-ink-soft)', lineHeight: 1.6 }}>
-                              {String(adj)}
+                              {cleanDisplayText(adj)}
                             </div>
                           )}
                         </div>

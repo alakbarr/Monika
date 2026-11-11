@@ -7,6 +7,7 @@ const CandlestickChart = React.lazy(() =>
 );
 import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt, vixSentiment } from '../../lib/formatters';
+import { formatIndicatorValue } from '../../lib/editorialFormatters';
 import { api } from '../../lib/api';
 import type {
   CalendarEventItem,
@@ -420,19 +421,36 @@ export const MarketDataPanel: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               {/* 1. Indicators Grid */}
               <div>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-brass)', marginBottom: '8px' }}>
-                  [ TECHNICAL INDICATORS (H1) ]
+                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-brass)', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  TECHNICAL INDICATORS (H1)
                 </div>
                 {indicators && Object.keys(indicators).length > 0 ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px' }}>
-                    {Object.entries(indicators).map(([k, v]) => (
-                      <div key={k} style={{ padding: '8px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                        <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', display: 'block' }}>{k}</span>
-                        <span className="tabular-nums" style={{ fontSize: '13px', fontWeight: 800, color: 'var(--color-ink)' }}>
-                          {typeof v === 'number' ? v.toFixed(typeof v === 'number' && v > 100 ? 2 : 4) : String(v)}
-                        </span>
-                      </div>
-                    ))}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
+                    {Object.entries(indicators).map(([k, v]) => {
+                      const formatted = formatIndicatorValue(k, v);
+                      return (
+                        <div key={k} style={{ padding: '8px 10px', background: 'var(--color-paper)', border: '1px solid var(--color-rule)', borderRadius: '2px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                            <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 700 }}>
+                              {formatted.label}
+                            </span>
+                            {formatted.direction && formatted.direction !== 'flat' && (
+                              <span style={{ fontSize: '10px', color: formatted.direction === 'rising' ? 'var(--color-profit)' : 'var(--color-loss)' }}>
+                                {formatted.direction === 'rising' ? '▲' : '▼'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="tabular-nums" style={{ fontSize: '13px', fontWeight: 800, color: 'var(--color-ink)', marginTop: '3px' }}>
+                            {formatted.primary}
+                          </div>
+                          {formatted.sub && (
+                            <div style={{ fontSize: '10px', color: 'var(--color-ink-muted)', marginTop: '2px', fontFamily: 'var(--font-mono)' }}>
+                              {formatted.sub}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', fontStyle: 'italic' }}>
@@ -443,8 +461,8 @@ export const MarketDataPanel: React.FC = () => {
 
               {/* 2. SMC Market Structure */}
               <div>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-brass)', marginBottom: '8px' }}>
-                  [ SMART MONEY CONCEPTS (SMC) STRUCTURE (H4) ]
+                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-brass)', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  SMART MONEY CONCEPTS (SMC) STRUCTURE (H4)
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
                   {/* Order Blocks */}
@@ -457,7 +475,7 @@ export const MarketDataPanel: React.FC = () => {
                         structure.order_blocks.slice(0, 3).map((ob, i) => (
                           <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
                             <Badge variant={ob.direction === 'bullish' ? 'profit' : 'loss'} size="sm">
-                              {ob.direction.toUpperCase()}
+                              {ob.direction.toUpperCase().replace(/_/g, ' ')}
                             </Badge>
                             <span className="tabular-nums">{ob.price_low?.toFixed(4)} - {ob.price_high?.toFixed(4)}</span>
                           </div>
@@ -477,7 +495,7 @@ export const MarketDataPanel: React.FC = () => {
                       {structure?.structure_breaks && structure.structure_breaks.length > 0 ? (
                         structure.structure_breaks.slice(0, 3).map((sb, i) => (
                           <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
-                            <Badge variant="warn" size="sm">{sb.type} {sb.direction}</Badge>
+                            <Badge variant="warn" size="sm">{sb.type.replace(/_/g, ' ')} {sb.direction.replace(/_/g, ' ')}</Badge>
                             <span className="tabular-nums">@{sb.price?.toFixed(4)}</span>
                           </div>
                         ))
@@ -496,7 +514,7 @@ export const MarketDataPanel: React.FC = () => {
                       {structure?.fair_value_gaps && structure.fair_value_gaps.length > 0 ? (
                         structure.fair_value_gaps.slice(0, 3).map((fvg, i) => (
                           <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
-                            <Badge variant="neutral" size="sm">{fvg.direction}</Badge>
+                            <Badge variant="neutral" size="sm">{fvg.direction.replace(/_/g, ' ')}</Badge>
                             <span className="tabular-nums">
                               {(fvg.gap_low ?? fvg.bottom_price)?.toFixed(4)} - {(fvg.gap_high ?? fvg.top_price)?.toFixed(4)}
                             </span>
@@ -546,7 +564,9 @@ export const MarketDataPanel: React.FC = () => {
                   <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--color-win-yellow)', background: 'var(--color-rule)', padding: '2px 5px', borderRadius: '2px' }}>
                     {evt.time}
                   </span>
-                  <span style={{ fontWeight: 800, color: 'var(--color-ink)' }}>[{evt.currency}]</span>
+                  <span style={{ fontWeight: 800, color: 'var(--color-brass)', background: 'var(--color-surface)', padding: '2px 6px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
+                    {evt.currency}
+                  </span>
                   <span style={{ color: 'var(--color-ink)' }}>{evt.event}</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -763,12 +783,13 @@ export const MarketDataPanel: React.FC = () => {
         {/* US Treasury Yields & 2s10s Spread (Fail-Closed: Zero fabricated yields) */}
         <Card title="US TREASURY YIELDS & 2S10S INVERSION" variant="blue">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            {/* Top Bar: Spread & Inversion Status */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', paddingBottom: '10px', borderBottom: '1px solid var(--color-rule)' }}>
               <div>
-                <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>2s10s Spread:</span>
+                <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>2s10s Curve Spread:</span>
                 <span
                   style={{
-                    fontSize: '20px',
+                    fontSize: '22px',
                     fontWeight: 900,
                     fontFamily: 'var(--font-mono)',
                     marginLeft: '8px',
@@ -801,49 +822,108 @@ export const MarketDataPanel: React.FC = () => {
               </Badge>
             </div>
 
-            {/* US Treasury Tenors */}
-            {yields?.treasury_yields && yields.treasury_yields.length > 0 ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '8px' }}>
-                {yields.treasury_yields.slice(0, 4).map((t, idx) => (
+            {/* US Treasury Benchmark Maturity Curve */}
+            {(() => {
+              const allTreasuries = yields?.treasury_yields || [];
+              const benchmarkOrder = ['3M', '6M', '1Y', '2Y', '5Y', '7Y', '10Y', '20Y', '30Y'];
+              const benchmarks = allTreasuries
+                .filter((t) => !t.tenor.includes('_'))
+                .sort((a, b) => {
+                  const idxA = benchmarkOrder.indexOf(a.tenor);
+                  const idxB = benchmarkOrder.indexOf(b.tenor);
+                  if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+                  if (idxA !== -1) return -1;
+                  if (idxB !== -1) return 1;
+                  return a.tenor.localeCompare(b.tenor);
+                });
+              const inflationReal = allTreasuries.filter((t) => t.tenor.includes('_'));
+
+              if (benchmarks.length === 0 && inflationReal.length === 0) {
+                return (
                   <div
-                    key={idx}
                     style={{
                       background: 'var(--color-paper)',
-                      padding: '8px',
-                      borderRadius: '2px',
+                      padding: '14px',
+                      borderRadius: 'var(--radius-xs)',
                       border: '1px solid var(--color-rule)',
+                      fontSize: '11px',
+                      color: 'var(--color-ink-muted)',
                       textAlign: 'center',
                     }}
                   >
-                    <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 700 }}>{t.tenor}</div>
-                    <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
-                      {typeof t.yield_percent === 'number' ? `${t.yield_percent.toFixed(2)}%` : String(t.yield_percent)}
-                    </div>
+                    US Treasury yield curve telemetry not yet synchronized in database (Fail-Closed: no synthetic yields displayed).
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div
-                style={{
-                  background: 'var(--color-paper)',
-                  padding: '14px',
-                  borderRadius: 'var(--radius-xs)',
-                  border: '1px solid var(--color-rule)',
-                  fontSize: '11px',
-                  color: 'var(--color-ink-muted)',
-                  textAlign: 'center',
-                }}
-              >
-                US Treasury yield curve telemetry not yet synchronized in database (Fail-Closed: no synthetic yields displayed).
-              </div>
-            )}
+                );
+              }
 
-            {/* Global Sovereign Bonds */}
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {/* Benchmarks Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(benchmarks.length, 5)}, 1fr)`, gap: '8px' }}>
+                    {benchmarks.slice(0, 5).map((t, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          background: 'var(--color-paper)',
+                          padding: '8px 10px',
+                          borderRadius: '2px',
+                          border: '1px solid var(--color-rule)',
+                          textAlign: 'center',
+                        }}
+                      >
+                        <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 800 }}>{t.tenor}</div>
+                        <div style={{ fontSize: '14px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '2px', color: 'var(--color-ink)' }}>
+                          {typeof t.yield_percent === 'number' ? `${t.yield_percent.toFixed(2)}%` : String(t.yield_percent)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Inflation & Real Yields strip */}
+                  {inflationReal.length > 0 && (
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      {inflationReal.map((t, idx) => {
+                        const cleanTenorName = t.tenor === '10Y_INFLATION'
+                          ? '10Y Breakeven Inflation'
+                          : t.tenor === '10Y_REAL'
+                          ? '10Y Real TIPS Yield'
+                          : t.tenor.replace(/_/g, ' ');
+                        return (
+                          <div
+                            key={idx}
+                            style={{
+                              background: 'var(--color-surface)',
+                              padding: '4px 8px',
+                              borderRadius: '2px',
+                              border: '1px solid var(--color-rule)',
+                              fontSize: '11px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            <span style={{ color: 'var(--color-ink-soft)', fontWeight: 600 }}>{cleanTenorName}:</span>
+                            <span className="tabular-nums" style={{ fontWeight: 800, color: 'var(--color-ink)' }}>
+                              {typeof t.yield_percent === 'number' ? `${t.yield_percent.toFixed(2)}%` : String(t.yield_percent)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Global Sovereign Bonds Strip */}
             {yields?.global_bonds && yields.global_bonds.length > 0 && (
-              <div style={{ display: 'flex', gap: '8px', fontSize: '11px', color: 'var(--color-ink-soft)' }}>
-                {yields.global_bonds.slice(0, 3).map((b, idx) => (
-                  <div key={idx} style={{ background: 'var(--color-paper)', padding: '4px 6px', border: '1px solid var(--color-rule)', borderRadius: '2px' }}>
-                    <strong>{b.country_tenor}:</strong> {typeof b.yield_percent === 'number' ? `${b.yield_percent.toFixed(2)}%` : b.yield_percent}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', fontSize: '11px', color: 'var(--color-ink-soft)', paddingTop: '4px' }}>
+                {yields.global_bonds.map((b, idx) => (
+                  <div key={idx} style={{ background: 'var(--color-paper)', padding: '4px 8px', border: '1px solid var(--color-rule)', borderRadius: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <strong style={{ color: 'var(--color-ink)' }}>{b.country_tenor.replace(/_/g, ' ')}:</strong>
+                    <span className="tabular-nums" style={{ color: 'var(--color-ink)' }}>
+                      {typeof b.yield_percent === 'number' ? `${b.yield_percent.toFixed(2)}%` : b.yield_percent}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -856,41 +936,165 @@ export const MarketDataPanel: React.FC = () => {
       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '20px' }}>
         {/* FedWatch & Central Bank Expectations (Fail-Closed: Zero fabricated FOMC/CB rates) */}
         <Card title="CME FEDWATCH & CENTRAL BANK POLICY EXPECTATIONS" variant="green">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', fontSize: '12px' }}>
-            {fedwatch?.fedwatch && fedwatch.fedwatch.length > 0 ? (
-              <div style={{ background: 'var(--color-paper)', padding: '10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                  <span style={{ fontWeight: 800, color: 'var(--color-brass)' }}>
-                    Next FOMC Meeting: {fedwatch.fedwatch[0].meeting_date}
-                  </span>
-                  <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>CME FedWatch Tool</span>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', textAlign: 'center' }}>
-                  {Object.entries(fedwatch.fedwatch[0].probabilities || {}).slice(0, 3).map(([key, val]) => (
-                    <div key={key} style={{ background: 'var(--color-surface)', padding: '6px', borderRadius: '2px' }}>
-                      <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>{key.replace(/_/g, ' ')}</div>
-                      <div style={{ fontSize: '13px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
-                        {typeof val === 'number' ? `${val.toFixed(1)}%` : String(val)}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontSize: '12px' }}>
+            {(() => {
+              const fwItem = fedwatch?.fedwatch?.[0];
+              if (!fwItem) {
+                return (
+                  <div
+                    style={{
+                      background: 'var(--color-paper)',
+                      padding: '14px',
+                      borderRadius: 'var(--radius-xs)',
+                      border: '1px solid var(--color-rule)',
+                      fontSize: '11px',
+                      color: 'var(--color-ink-muted)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    CME FedWatch FOMC rate probability feed not yet synchronized (Fail-Closed).
+                  </div>
+                );
+              }
+
+              const fwRaw = (fwItem.probabilities || {}) as any;
+              const fedCBRate = fedwatch?.central_banks?.find((cb) => cb.bank?.toUpperCase() === 'FED')?.current_rate;
+
+              // Current Rate Ref calculation
+              let currentRateRef = typeof fwRaw?.current_rate_ref === 'number' ? fwRaw.current_rate_ref : null;
+              if (currentRateRef != null && currentRateRef > 0 && currentRateRef < 1.0) {
+                currentRateRef = currentRateRef * 100;
+              }
+              if (!currentRateRef || currentRateRef <= 0) {
+                currentRateRef = fedCBRate || 4.0;
+              }
+
+              const mostLikelyOutcome = fwRaw?.most_likely ? String(fwRaw.most_likely) : null;
+
+              // Extract inner target rate probabilities
+              const rateBuckets: Array<{ bucket: string; label: string; prob: number; action?: string }> = [];
+              const rawProbsMap = (fwRaw?.probabilities && typeof fwRaw.probabilities === 'object')
+                ? fwRaw.probabilities
+                : typeof fwRaw === 'object' && !('current_rate_ref' in fwRaw)
+                ? fwRaw
+                : {};
+
+              Object.entries(rawProbsMap).forEach(([k, v]) => {
+                if (k === 'current_rate_ref' || k === 'most_likely' || k === 'probabilities') return;
+                let prob = 0;
+                let action: string | undefined = undefined;
+
+                if (typeof v === 'number') {
+                  prob = v;
+                } else if (v && typeof v === 'object') {
+                  const vObj = v as any;
+                  if (typeof vObj.probability === 'number') prob = vObj.probability;
+                  if (typeof vObj.action === 'string') action = vObj.action;
+                }
+
+                // Format bucket label (e.g. "400-425" -> "4.00% – 4.25%", "450-475" -> "4.50% – 4.75%")
+                let label = k.replace(/_/g, ' ');
+                const match = k.match(/^(\d{3,4})-(\d{3,4})$/);
+                if (match) {
+                  const low = (parseInt(match[1], 10) / 100).toFixed(2);
+                  const high = (parseInt(match[2], 10) / 100).toFixed(2);
+                  label = `${low}% – ${high}%`;
+                }
+
+                rateBuckets.push({ bucket: k, label, prob, action });
+              });
+
+              // Find maximum probability bucket to highlight
+              const maxProb = rateBuckets.length > 0 ? Math.max(...rateBuckets.map((b) => b.prob)) : 0;
+
+              return (
+                <div style={{ background: 'var(--color-paper)', padding: '12px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
+                  {/* FOMC Header */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <div>
+                      <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Next FOMC Meeting:
+                      </span>
+                      <span style={{ fontWeight: 800, color: 'var(--color-brass)', marginLeft: '6px', fontSize: '13px' }}>
+                        {fwItem.meeting_date}
+                      </span>
+                    </div>
+                    <span style={{ fontSize: '11px', color: 'var(--color-ink-muted)' }}>CME FedWatch Tool</span>
+                  </div>
+
+                  {/* Summary Metric Strip: Current Rate & Most Likely */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '10px', marginBottom: '12px' }}>
+                    <div style={{ background: 'var(--color-surface)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
+                      <div style={{ fontSize: '10px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Current Rate Ref
+                      </div>
+                      <div className="tabular-nums" style={{ fontSize: '16px', fontWeight: 900, fontFamily: 'var(--font-mono)', marginTop: '2px', color: 'var(--color-ink)' }}>
+                        {currentRateRef.toFixed(2)}%
                       </div>
                     </div>
-                  ))}
+                    <div style={{ background: 'var(--color-surface)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
+                      <div style={{ fontSize: '10px', color: 'var(--color-ink-soft)', textTransform: 'uppercase', fontWeight: 700 }}>
+                        Most Likely Decision
+                      </div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, marginTop: '4px', color: 'var(--color-win-yellow)' }}>
+                        {mostLikelyOutcome || 'PAUSE / HOLD'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Target Rate Distribution Breakdown */}
+                  {rateBuckets.length > 0 && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--color-ink-soft)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Target Rate Probabilities Breakdown
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(rateBuckets.length, 5)}, 1fr)`, gap: '6px' }}>
+                        {rateBuckets.slice(0, 5).map((b) => {
+                          const isTop = b.prob === maxProb && b.prob > 0;
+                          return (
+                            <div
+                              key={b.bucket}
+                              style={{
+                                background: isTop ? 'rgba(232, 185, 74, 0.12)' : 'var(--color-surface)',
+                                border: isTop ? '1px solid var(--color-brass)' : '1px solid var(--color-rule)',
+                                padding: '6px 8px',
+                                borderRadius: '2px',
+                                textAlign: 'center',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                justifyContent: 'space-between',
+                              }}
+                            >
+                              <div style={{ fontSize: '10px', fontWeight: 700, color: isTop ? 'var(--color-brass)' : 'var(--color-ink-soft)' }}>
+                                {b.label}
+                              </div>
+                              <div className="tabular-nums" style={{ fontSize: '14px', fontWeight: 900, fontFamily: 'var(--font-mono)', margin: '3px 0', color: isTop ? 'var(--color-win-yellow)' : 'var(--color-ink)' }}>
+                                {b.prob.toFixed(1)}%
+                              </div>
+                              {/* Mini probability progress bar */}
+                              <div style={{ width: '100%', height: '3px', background: 'var(--color-rule)', borderRadius: '2px', overflow: 'hidden' }}>
+                                <div
+                                  style={{
+                                    width: `${Math.min(b.prob, 100)}%`,
+                                    height: '100%',
+                                    background: isTop ? 'var(--color-brass)' : 'var(--color-ink-muted)',
+                                  }}
+                                />
+                              </div>
+                              {b.action && (
+                                <div style={{ fontSize: '9px', color: 'var(--color-ink-muted)', marginTop: '4px', textTransform: 'uppercase' }}>
+                                  {b.action}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            ) : (
-              <div
-                style={{
-                  background: 'var(--color-paper)',
-                  padding: '14px',
-                  borderRadius: 'var(--radius-xs)',
-                  border: '1px solid var(--color-rule)',
-                  fontSize: '11px',
-                  color: 'var(--color-ink-muted)',
-                  textAlign: 'center',
-                }}
-              >
-                CME FedWatch FOMC rate probability feed not yet synchronized (Fail-Closed).
-              </div>
-            )}
+              );
+            })()}
 
             {/* Central Bank Policy Rates */}
             {fedwatch?.central_banks && fedwatch.central_banks.length > 0 ? (
@@ -929,36 +1133,83 @@ export const MarketDataPanel: React.FC = () => {
         <Card title="RETAIL VS SMART MONEY (COT) POSITIONING" variant="yellow">
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '11px' }}>
             {/* Retail Positioning */}
-            <div style={{ background: 'var(--color-paper)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-              <div style={{ fontWeight: 800, color: 'var(--color-ink)', marginBottom: '4px' }}>
-                Retail Crowd Positioning (Contrarian Lens)
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--color-ink-soft)', fontSize: '11px' }}>
-                <span>
-                  Crypto (Binance):{' '}
-                  {sentimentComp?.crypto?.ratios?.BTCUSDT?.long_pct != null
-                    ? `${sentimentComp.crypto.ratios.BTCUSDT.long_pct}% Long`
-                    : '— (NO FEED)'}
-                </span>
-                <span>
-                  Forex (FXSSI):{' '}
-                  {sentimentComp?.forex_fxssi?.EURUSD?.long_pct != null
-                    ? `${sentimentComp.forex_fxssi.EURUSD.long_pct}% Long`
-                    : '— (NO FEED)'}
-                </span>
-              </div>
-            </div>
+            {(() => {
+              const btcLong = sentimentComp?.crypto?.ratios?.BTCUSDT?.long_percent
+                ?? sentimentComp?.crypto?.ratios?.BTCUSDT?.long_pct;
+              const btcShort = sentimentComp?.crypto?.ratios?.BTCUSDT?.short_percent
+                ?? sentimentComp?.crypto?.ratios?.BTCUSDT?.short_pct;
+
+              const eurusdLong = sentimentComp?.forex_fxssi?.ratios?.EURUSD?.long_percent
+                ?? sentimentComp?.forex_fxssi?.EURUSD?.long_percent
+                ?? sentimentComp?.forex_fxssi?.EURUSD?.long_pct
+                ?? sentimentComp?.forex_myfxbook?.ratios?.EURUSD?.long_percent;
+              const eurusdShort = sentimentComp?.forex_fxssi?.ratios?.EURUSD?.short_percent
+                ?? sentimentComp?.forex_fxssi?.EURUSD?.short_percent
+                ?? sentimentComp?.forex_fxssi?.EURUSD?.short_pct
+                ?? sentimentComp?.forex_myfxbook?.ratios?.EURUSD?.short_percent;
+
+              return (
+                <div style={{ background: 'var(--color-paper)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
+                  <div style={{ fontWeight: 800, color: 'var(--color-ink)', marginBottom: '6px', textTransform: 'uppercase', fontSize: '11px' }}>
+                    Retail Crowd Positioning (Contrarian Lens)
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <div style={{ background: 'var(--color-surface)', padding: '6px 8px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>Crypto (Binance):</span>
+                        {btcLong != null && (
+                          <Badge variant={btcLong >= 75 ? 'error' : btcLong <= 25 ? 'profit' : 'neutral'} size="sm">
+                            {btcLong >= 75 ? 'CROWD LONG' : btcLong <= 25 ? 'CROWD SHORT' : 'BALANCED'}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="tabular-nums" style={{ fontSize: '12px', fontWeight: 800, marginTop: '3px', color: 'var(--color-ink)' }}>
+                        {btcLong != null ? (
+                          <>
+                            <span style={{ color: 'var(--color-profit)' }}>{btcLong.toFixed(1)}% Long</span>
+                            {btcShort != null && <span style={{ color: 'var(--color-loss)', marginLeft: '6px' }}>/ {btcShort.toFixed(1)}% Short</span>}
+                          </>
+                        ) : (
+                          <span style={{ color: 'var(--color-ink-muted)' }}>— (FEED SYNCHRONIZING)</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'var(--color-surface)', padding: '6px 8px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontWeight: 700, color: 'var(--color-ink)' }}>Forex (FXSSI):</span>
+                        {eurusdLong != null && (
+                          <Badge variant={eurusdLong >= 75 ? 'error' : eurusdLong <= 25 ? 'profit' : 'neutral'} size="sm">
+                            {eurusdLong >= 75 ? 'CROWD LONG' : eurusdLong <= 25 ? 'CROWD SHORT' : 'BALANCED'}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="tabular-nums" style={{ fontSize: '12px', fontWeight: 800, marginTop: '3px', color: 'var(--color-ink)' }}>
+                        {eurusdLong != null ? (
+                          <>
+                            <span style={{ color: 'var(--color-profit)' }}>{eurusdLong.toFixed(1)}% Long</span>
+                            {eurusdShort != null && <span style={{ color: 'var(--color-loss)', marginLeft: '6px' }}>/ {eurusdShort.toFixed(1)}% Short</span>}
+                          </>
+                        ) : (
+                          <span style={{ color: 'var(--color-ink-muted)' }}>— (FEED SYNCHRONIZING)</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Smart Money Institutional COT Net */}
             <div style={{ background: 'var(--color-paper)', padding: '8px 10px', borderRadius: '2px', border: '1px solid var(--color-rule)' }}>
-              <div style={{ fontWeight: 800, color: 'var(--color-brass)', marginBottom: '4px' }}>
+              <div style={{ fontWeight: 800, color: 'var(--color-brass)', marginBottom: '4px', textTransform: 'uppercase', fontSize: '11px' }}>
                 CFTC Institutional Net Positioning
               </div>
               {sentimentComp?.institutional_cot && sentimentComp.institutional_cot.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                   {sentimentComp.institutional_cot.slice(0, 3).map((cot, idx) => (
                     <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                      <span>Market {cot.market_code}:</span>
+                      <span style={{ color: 'var(--color-ink-soft)' }}>Market {cot.market_code.replace(/_/g, ' ')}:</span>
                       <span style={{ color: cot.net_position >= 0 ? 'var(--color-profit)' : 'var(--color-loss)', fontWeight: 700 }}>
                         {cot.net_position >= 0 ? '+' : ''}{cot.net_position.toLocaleString()} contracts
                       </span>

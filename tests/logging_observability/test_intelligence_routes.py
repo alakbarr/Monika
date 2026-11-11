@@ -4,6 +4,7 @@ from tests.conftest import create_mock_async_session
 # Description: Unit tests for Intelligence & Discovery API Endpoints
 # ==============================================================================
 
+import json
 import pytest
 from unittest.mock import patch, MagicMock, AsyncMock
 from fastapi.testclient import TestClient
@@ -182,6 +183,94 @@ def test_get_market_yields_mocked(client):
         assert "is_inverted" in data
         assert "global_bonds" in data
         assert isinstance(data["treasury_yields"], list)
+
+
+def test_get_market_yields_tenor_ordering(client):
+    """Verify that US Treasury yields are sorted in maturity order (1M -> 30Y) instead of alphabetically."""
+    mock_session = create_mock_async_session()
+
+    mock_yields = [
+        MagicMock(tenor="10Y", yield_percent=4.25, date=None),
+        MagicMock(tenor="1M", yield_percent=5.20, date=None),
+        MagicMock(tenor="30Y", yield_percent=4.50, date=None),
+        MagicMock(tenor="2Y", yield_percent=4.15, date=None),
+        MagicMock(tenor="10Y_REAL", yield_percent=1.85, date=None),
+    ]
+
+    mock_res_yields = MagicMock()
+    mock_res_yields.scalars.return_value.all.return_value = mock_yields
+
+    mock_res_bonds = MagicMock()
+    mock_res_bonds.scalars.return_value.all.return_value = []
+
+    mock_session.execute.side_effect = [mock_res_yields, mock_res_bonds]
+
+    with patch("monika.interfaces.dashboard.routes.intelligence.AsyncSessionLocal") as mock_asl:
+        mock_asl.return_value.__aenter__.return_value = mock_session
+        response = client.get("/api/v1/market/yields")
+        assert response.status_code == 200
+        data = response.json()
+        tenors = [y["tenor"] for y in data["treasury_yields"]]
+        assert tenors == ["1M", "2Y", "10Y", "30Y", "10Y_REAL"]
+
+
+def test_get_market_fedwatch_reference_rate_fallback(client):
+    """Verify FedWatch current_rate_ref fallback to CentralBankRateExpectation."""
+    mock_session = create_mock_async_session()
+
+    mock_fw = MagicMock(
+        id=1,
+        meeting_date="2026-12-16",
+        probabilities_json=json.dumps({"cut": 0.25, "hold": 0.75, "current_rate_ref": 0.0}),
+        fetched_at=None,
+    )
+    mock_cb = MagicMock(bank="FED", current_rate=4.25)
+
+    mock_res_fw = MagicMock()
+    mock_res_fw.scalars.return_value.all.return_value = [mock_fw]
+
+    mock_res_cb = MagicMock()
+    mock_res_cb.scalars.return_value.all.return_value = [mock_cb]
+
+    mock_session.execute.side_effect = [mock_res_fw, mock_res_cb]
+
+    with patch("monika.interfaces.dashboard.routes.intelligence.AsyncSessionLocal") as mock_asl:
+        mock_asl.return_value.__aenter__.return_value = mock_session
+        response = client.get("/api/v1/market/fedwatch")
+        assert response.status_code == 200
+        data = response.json()
+        assert len(data["fedwatch"]) == 1
+        probs = data["fedwatch"][0]["probabilities"]
+        assert probs["current_rate_ref"] == 4.25
+
+
+def test_get_market_sentiment_composite_normalized(client):
+    """Verify market sentiment composite normalizes long_percent/long_pct and short_percent/short_pct."""
+    mock_session = create_mock_async_session()
+
+    mock_cfg = MagicMock(
+        key="binance_sentiment_latest",
+        value=json.dumps({"ratios": {"BTCUSDT": {"long_percent": 68.5, "short_percent": 31.5}}}),
+    )
+
+    mock_res_cfg = MagicMock()
+    mock_res_cfg.scalars.return_value.all.return_value = [mock_cfg]
+
+    mock_res_cot = MagicMock()
+    mock_res_cot.scalars.return_value.all.return_value = []
+
+    mock_session.execute.side_effect = [mock_res_cfg, mock_res_cot]
+
+    with patch("monika.interfaces.dashboard.routes.intelligence.AsyncSessionLocal") as mock_asl:
+        mock_asl.return_value.__aenter__.return_value = mock_session
+        response = client.get("/api/v1/market/sentiment-composite")
+        assert response.status_code == 200
+        data = response.json()
+        ratio = data["crypto"]["ratios"]["BTCUSDT"]
+        assert ratio["long_pct"] == 68.5
+        assert ratio["long_percent"] == 68.5
+        assert ratio["short_pct"] == 31.5
+        assert ratio["short_percent"] == 31.5
 
 
 def test_get_market_fear_greed_mocked(client):

@@ -73,7 +73,7 @@ async def get_analysis(
                     "generated_at": a.generated_at.isoformat() if a.generated_at else None,
                     "stop_loss": a.stop_loss,
                     "take_profit": a.take_profit,
-                    "rationale": (a.rationale or "")[:300],
+                    "rationale": a.rationale or "",
                     "reevaluation_trigger": reeval,
                     "invalidation": (a.invalidation or "")[:200],
                 }
@@ -273,7 +273,7 @@ async def get_decision_dossier(
                 "brief_age_hours": round(analysis.brief_age_at_analysis_hours, 1)
                 if analysis.brief_age_at_analysis_hours is not None
                 else None,
-                "summary": (brief.content_markdown or "")[:400] if brief else None,
+                "summary": brief.content_markdown if brief else None,
                 "generated_at": brief.generated_at.isoformat() if brief and brief.generated_at else None,
             },
             # Stage 2: Tactical Confluence & SMC Levels
@@ -292,10 +292,13 @@ async def get_decision_dossier(
             },
             # Stage 3: Adversarial Debate & Adjudication
             "stage3_debate": {
-                "bull_thesis": analysis.debate_bull_thesis or deb_dict.get("bull_thesis"),
-                "bear_dissent": analysis.debate_bear_dissent
+                "bull_thesis": _safe_json(analysis.debate_bull_thesis)
+                or deb_dict.get("bull_thesis")
+                or analysis.debate_bull_thesis,
+                "bear_dissent": _safe_json(analysis.debate_bear_dissent)
                 or deb_dict.get("bear_thesis")
-                or deb_dict.get("bear_dissent"),
+                or deb_dict.get("bear_dissent")
+                or analysis.debate_bear_dissent,
                 "judge_verdict": judge_v_str or analysis.decision,
                 "judge_reason": analysis.debate_reason or deb_dict.get("judge_reason"),
                 "was_modified": bool(analysis.was_debate_modified or deb_dict.get("modified")),

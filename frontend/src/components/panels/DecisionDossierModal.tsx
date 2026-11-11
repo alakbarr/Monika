@@ -11,6 +11,8 @@ import type { DecisionDossierData } from '../../types/api';
 import { fmt } from '../../lib/formatters';
 import { WindowFrame } from '../ui/WindowFrame';
 import { FileText, Download, Check, AlertTriangle, ShieldCheck, Scale, Terminal } from 'lucide-react';
+import { cleanDisplayText, humanizeSlug } from '../../lib/editorialFormatters';
+import { PhasedRationaleView, StructuredThesisView } from '../ui/EditorialViews';
 
 interface DecisionDossierModalProps {
   isOpen: boolean;
@@ -350,7 +352,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       MARKET REGIME
                     </span>
                     <strong style={{ color: 'var(--color-text-info)', textTransform: 'uppercase' }}>
-                      {dossier.market_regime}
+                      {cleanDisplayText(dossier.market_regime)}
                     </strong>
                   </div>
                   <div>
@@ -411,23 +413,38 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginBottom: '10px' }}>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Risk Sentiment</span>
-                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-ink)' }}>{dossier.stage1_macro.risk_sentiment}</strong>
+                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-ink)' }}>{cleanDisplayText(dossier.stage1_macro.risk_sentiment)}</strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>DXY Bias</span>
-                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-info)' }}>{dossier.stage1_macro.dxy_bias}</strong>
+                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-info)' }}>{cleanDisplayText(dossier.stage1_macro.dxy_bias)}</strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Volatility Regime</span>
-                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-warn)' }}>{dossier.stage1_macro.volatility_regime}</strong>
+                        <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-warn)' }}>{cleanDisplayText(dossier.stage1_macro.volatility_regime)}</strong>
                       </div>
                     </div>
                     {dossier.stage1_macro.summary && (
-                      <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.5 }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>MACRO BRIEF SUMMARY</span>
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {dossier.stage1_macro.summary}
-                        </ReactMarkdown>
+                      <div
+                        style={{
+                          padding: '12px 14px',
+                          background: 'var(--color-paper-sunken)',
+                          border: '1px solid var(--color-border)',
+                          borderRadius: 'var(--radius-xs)',
+                          fontSize: 'var(--text-body-sm)',
+                          lineHeight: 1.6,
+                          maxHeight: '380px',
+                          overflowY: 'auto',
+                        }}
+                      >
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '8px', fontWeight: 700, letterSpacing: '0.04em' }}>
+                          MACRO BRIEF SUMMARY & SYSTEMIC NARRATIVE
+                        </span>
+                        <div style={{ color: 'var(--color-ink)', fontFamily: 'var(--font-sans)', lineHeight: 1.65 }}>
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                            {cleanDisplayText(dossier.stage1_macro.summary)}
+                          </ReactMarkdown>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -494,11 +511,11 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       </div>
                     </div>
                     {dossier.rationale && (
-                      <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.5, marginBottom: '10px' }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>TECHNICAL RATIONALE</span>
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {dossier.rationale}
-                        </ReactMarkdown>
+                      <div style={{ marginBottom: '12px' }}>
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '6px', fontWeight: 700, letterSpacing: '0.04em' }}>
+                          STAGE 2 · TECHNICAL & SMC RATIONALE
+                        </span>
+                        <PhasedRationaleView text={dossier.rationale} variant="modal" />
                       </div>
                     )}
                     {dossier.stage2_tactical.factors.length > 0 && (
@@ -506,7 +523,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 700 }}>ALPHA FACTORS:</span>
                         {dossier.stage2_tactical.factors.map((factor, idx) => (
                           <span key={idx} style={badgeStyle('var(--color-paper-raised)', 'var(--color-ink)')}>
-                            {factor}
+                            {humanizeSlug(factor)}
                           </span>
                         ))}
                       </div>
@@ -534,7 +551,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         </strong>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: 'var(--text-caption)' }}>
-                        <span>Judicial Verdict: <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-accent)' }}>{dossier.stage3_debate.judge_verdict}</strong></span>
+                        <span>Judicial Verdict: <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-accent)' }}>{cleanDisplayText(dossier.stage3_debate.judge_verdict)}</strong></span>
                         {dossier.stage3_debate.was_modified && (
                           <span style={badgeStyle('var(--color-warn-dim)', 'var(--color-text-warn)')}>
                             DEBATE MODIFIED
@@ -542,42 +559,26 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         )}
                       </div>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px', marginBottom: '10px' }}>
-                      <div style={{ padding: '10px', background: 'var(--color-profit-bg)', border: '1px solid var(--color-ledger-green)', borderRadius: 'var(--radius-xs)' }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-profit)', marginBottom: '4px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px', marginBottom: '12px' }}>
+                      <div style={{ padding: '12px 14px', background: 'var(--color-profit-bg)', border: '1px solid var(--color-ledger-green)', borderRadius: 'var(--radius-xs)' }}>
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-profit)', marginBottom: '8px' }}>
                           I. BULL ADVOCATE THESIS
                         </span>
-                        <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: 1.45 }}>
-                          {dossier.stage3_debate.bull_thesis ? (
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                              {dossier.stage3_debate.bull_thesis}
-                            </ReactMarkdown>
-                          ) : (
-                            'No bull thesis recorded.'
-                          )}
-                        </div>
+                        <StructuredThesisView content={dossier.stage3_debate.bull_thesis} type="bull" symbol={dossier.symbol} />
                       </div>
-                      <div style={{ padding: '10px', background: 'var(--color-loss-bg)', border: '1px solid var(--color-ledger-red)', borderRadius: 'var(--radius-xs)' }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-loss)', marginBottom: '4px' }}>
+                      <div style={{ padding: '12px 14px', background: 'var(--color-loss-bg)', border: '1px solid var(--color-ledger-red)', borderRadius: 'var(--radius-xs)' }}>
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-loss)', marginBottom: '8px' }}>
                           II. BEAR DISSENT REBUTTAL
                         </span>
-                        <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: 1.45 }}>
-                          {dossier.stage3_debate.bear_dissent ? (
-                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                              {dossier.stage3_debate.bear_dissent}
-                            </ReactMarkdown>
-                          ) : (
-                            'No bear dissent recorded.'
-                          )}
-                        </div>
+                        <StructuredThesisView content={dossier.stage3_debate.bear_dissent} type="bear" symbol={dossier.symbol} />
                       </div>
                     </div>
                     {dossier.stage3_debate.judge_reason && (
-                      <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.5 }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>III. JUDICIAL CONSIDERATIONS</span>
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                          {dossier.stage3_debate.judge_reason}
-                        </ReactMarkdown>
+                      <div style={{ padding: '10px 12px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.55 }}>
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '6px', fontWeight: 700 }}>III. JUDICIAL CONSIDERATIONS</span>
+                        <p style={{ margin: 0, color: 'var(--color-ink)', fontFamily: 'var(--font-sans)', lineHeight: 1.6 }}>
+                          {cleanDisplayText(dossier.stage3_debate.judge_reason)}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -634,9 +635,9 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       </div>
                     </div>
                     {dossier.stage4_riskgate.execution_notes && (
-                      <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)', whiteSpace: 'pre-wrap' }}>
+                      <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
                         <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>RISKGATE AUDIT NOTES:</span>
-                        {dossier.stage4_riskgate.execution_notes}
+                        {cleanDisplayText(dossier.stage4_riskgate.execution_notes)}
                       </div>
                     )}
                   </div>

@@ -386,6 +386,112 @@ def test_decision_dossier_endpoint(client):
         assert dossier["stage5_execution"]["integrity_valid"] is True
 
 
+def test_get_decision_dossier_untruncated_summary_and_json_thesis(client):
+    """Verify decision-dossier preserves full summary (>400 chars) and deserializes JSON debate theses."""
+    import json
+
+    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+        mock_session = create_mock_async_session()
+        mock_session_ctx.return_value.__aenter__.return_value = mock_session
+
+        long_summary = "A" * 550
+        mock_analysis = MagicMock()
+        mock_analysis.id = 99
+        mock_analysis.symbol = "EURUSD"
+        mock_analysis.decision = "sell"
+        mock_analysis.confidence = 0.90
+        mock_analysis.entry_zone = "1.0850"
+        mock_analysis.stop_loss = 1.0900
+        mock_analysis.take_profit = 1.0750
+        mock_analysis.invalidation_level = 1.0910
+        mock_analysis.price_at_analysis = 1.0845
+        mock_analysis.rationale = "B" * 500
+        mock_analysis.confluence_score = 90
+        mock_analysis.priced_in_score = 15
+        mock_analysis.ssvp_cds_score_at_analysis = 80.0
+        mock_analysis.ssvp_suppressed = False
+        mock_analysis.market_regime = "ranging"
+        mock_analysis.execution_status = "approved"
+        mock_analysis.execution_notes = "Ok"
+        mock_analysis.factors = ["SMC"]
+        mock_analysis.macro_brief_summary = long_summary
+        mock_analysis.active_client_name = "gemini-2.5-pro"
+        mock_analysis.debate_verdict = None
+        mock_analysis.debate_bull_thesis = json.dumps({"thesis": "Bull counter", "strength_score": 7})
+        mock_analysis.debate_bear_dissent = json.dumps({"thesis": "Bear primary", "risk_severity": 8})
+        mock_analysis.debate_reason = "Bear thesis dominates"
+        mock_analysis.was_debate_modified = False
+        mock_analysis.brief_age_at_analysis_hours = 1.5
+        mock_analysis.created_at = None
+        mock_analysis.content_markdown = long_summary
+        mock_analysis.brief_id = 10
+
+        mock_brief = MagicMock()
+        mock_brief.id = 10
+        mock_brief.content_markdown = long_summary
+        mock_brief.generated_at = None
+        mock_brief.structured_json = None
+        mock_brief.risk_sentiment = "neutral"
+
+        mock_session.get = AsyncMock(return_value=mock_analysis)
+
+        mock_scalars = MagicMock()
+        mock_scalars.first.return_value = mock_brief
+        mock_scalars.all.return_value = []
+        mock_exec = MagicMock()
+        mock_exec.scalar_one_or_none.return_value = mock_analysis
+        mock_exec.scalars.return_value = mock_scalars
+        mock_session.execute = AsyncMock(return_value=mock_exec)
+
+        resp = client.get("/api/v1/analysis/decision-dossier/99")
+        assert resp.status_code == 200
+        dossier = resp.json()
+        assert dossier["stage1_macro"]["summary"] == long_summary
+        assert len(dossier["stage1_macro"]["summary"]) == 550
+        assert dossier["stage3_debate"]["bull_thesis"]["thesis"] == "Bull counter"
+        assert dossier["stage3_debate"]["bear_dissent"]["risk_severity"] == 8
+
+
+def test_get_analysis_untruncated_rationale(client):
+    """Verify /api/v1/analysis returns full rationale (>300 chars) without truncation."""
+    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+        mock_session = create_mock_async_session()
+        mock_session_ctx.return_value.__aenter__.return_value = mock_session
+
+        long_rationale = "R" * 450
+        mock_a = MagicMock()
+        mock_a.id = 101
+        mock_a.symbol = "GBPUSD"
+        mock_a.decision = "buy"
+        mock_a.confidence = 0.88
+        mock_a.confluence_score = 75
+        mock_a.entry_zone = "1.2900"
+        mock_a.stop_loss = 1.2850
+        mock_a.take_profit = 1.3000
+        mock_a.rationale = long_rationale
+        mock_a.invalidation = "None"
+        mock_a.factors = []
+        mock_a.market_regime = "trending"
+        mock_a.execution_status = "approved"
+        mock_a.generated_at = None
+        mock_a.active_client_name = "gemini-2.5-pro"
+        mock_a.priced_in_score = 10
+        mock_a.ssvp_cds_score_at_analysis = 70.0
+        mock_a.ssvp_suppressed = False
+        mock_a.reevaluation_trigger_json = None
+
+        mock_exec = MagicMock()
+        mock_exec.scalars.return_value.all.return_value = [mock_a]
+        mock_session.execute = AsyncMock(return_value=mock_exec)
+
+        resp = client.get("/api/v1/analysis?limit=5")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["rationale"] == long_rationale
+        assert len(data[0]["rationale"]) == 450
+
+
 def test_shutdown_action_endpoint(client):
     """Verify POST /api/actions/shutdown initiates graceful shutdown."""
     resp = client.post("/api/v1/actions/shutdown")

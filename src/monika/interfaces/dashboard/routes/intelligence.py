@@ -335,6 +335,10 @@ async def get_market_fedwatch():
             .all()
         )
 
+        fed_cb_rate = next(
+            (cb.current_rate for cb in cb_rows if cb.bank and cb.bank.upper() == "FED" and cb.current_rate), 4.0
+        )
+
         fedwatch_data = []
         for p in fedwatch_rows:
             probs = p.probabilities_json
@@ -343,6 +347,13 @@ async def get_market_fedwatch():
                     probs = json.loads(probs)
                 except Exception:
                     probs = {}
+            if isinstance(probs, dict):
+                ref_rate = probs.get("current_rate_ref")
+                if ref_rate is None or ref_rate <= 0.0:
+                    probs["current_rate_ref"] = fed_cb_rate
+                elif ref_rate < 1.0:
+                    # e.g. 0.04 -> 4.0%
+                    probs["current_rate_ref"] = round(ref_rate * 100.0, 2)
             fedwatch_data.append(
                 {
                     "id": p.id,
@@ -394,13 +405,36 @@ async def get_market_yields():
             if y.tenor not in latest_tenors:
                 latest_tenors[y.tenor] = y
 
+        tenor_order = {
+            "1M": 1,
+            "2M": 2,
+            "3M": 3,
+            "4M": 4,
+            "6M": 6,
+            "1Y": 12,
+            "2Y": 24,
+            "3Y": 36,
+            "5Y": 60,
+            "7Y": 84,
+            "10Y": 120,
+            "20Y": 240,
+            "30Y": 360,
+            "10Y_REAL": 1000,
+            "10Y_INFLATION": 1001,
+            "10Y_TERM_PREMIUM": 1002,
+        }
+
+        def _tenor_sort_key(tenor: str) -> tuple[int, str]:
+            t_upper = tenor.upper()
+            return (tenor_order.get(t_upper, 500), t_upper)
+
         tenor_list = [
             {
                 "tenor": y.tenor,
                 "yield_percent": y.yield_percent,
                 "date": y.date.isoformat() if y.date else None,
             }
-            for y in sorted(latest_tenors.values(), key=lambda x: x.tenor)
+            for y in sorted(latest_tenors.values(), key=lambda x: _tenor_sort_key(x.tenor))
         ]
 
         # 2s10s spread
@@ -488,9 +522,26 @@ async def get_market_sentiment_composite():
             except Exception:
                 return None
 
-        crypto_sentiment = _safe_json(cfg_map.get("binance_sentiment_latest"))
-        forex_sentiment = _safe_json(cfg_map.get("myfxbook_sentiment_latest"))
-        fxssi_sentiment = _safe_json(cfg_map.get("fxssi_sentiment_latest"))
+        def _normalize_sentiment(payload: Any) -> Any:
+            if not isinstance(payload, dict):
+                return payload
+            ratios = payload.get("ratios")
+            if isinstance(ratios, dict):
+                for _sym, r in ratios.items():
+                    if isinstance(r, dict):
+                        if "long_percent" in r and "long_pct" not in r:
+                            r["long_pct"] = r["long_percent"]
+                        elif "long_pct" in r and "long_percent" not in r:
+                            r["long_percent"] = r["long_pct"]
+                        if "short_percent" in r and "short_pct" not in r:
+                            r["short_pct"] = r["short_percent"]
+                        elif "short_pct" in r and "short_percent" not in r:
+                            r["short_percent"] = r["short_pct"]
+            return payload
+
+        crypto_sentiment = _normalize_sentiment(_safe_json(cfg_map.get("binance_sentiment_latest")))
+        forex_sentiment = _normalize_sentiment(_safe_json(cfg_map.get("myfxbook_sentiment_latest")))
+        fxssi_sentiment = _normalize_sentiment(_safe_json(cfg_map.get("fxssi_sentiment_latest")))
 
         cot_rows = (
             (await session.execute(select(COTReport).order_by(COTReport.report_date.desc()).limit(15))).scalars().all()

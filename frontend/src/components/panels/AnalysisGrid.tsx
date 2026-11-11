@@ -6,6 +6,8 @@ import { MagnifierDeskIcon } from '../ui/Icons';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { fmt } from '../../lib/formatters';
 import { DecisionDossierModal } from './DecisionDossierModal';
+import { cleanDisplayText } from '../../lib/editorialFormatters';
+import { PhasedRationaleView } from '../ui/EditorialViews';
 
 export const AnalysisGrid: React.FC = () => {
   const { analyses, loading, setSelectedSymbol } = useDashboardStore();
@@ -144,7 +146,8 @@ const AnalysisCard: React.FC<{
         display: 'flex',
         flexDirection: 'column',
         gap: '10px',
-        height: '100%',
+        minHeight: '100%',
+        height: 'auto',
         fontFamily: 'var(--font-precision)',
         opacity: isStale ? 0.82 : 1,
         background: isStale ? 'var(--color-paper-subtle)' : 'var(--color-paper-raised)',
@@ -184,23 +187,27 @@ const AnalysisCard: React.FC<{
       </div>
 
       <div>
-        <p
-          style={{
-            fontSize: 'var(--text-body-sm)',
-            color: 'var(--color-ink)',
-            lineHeight: 1.5,
-            margin: 0,
-            ...(isExpanded ? {} : {
+        {isExpanded ? (
+          <div style={{ marginTop: '4px', marginBottom: '8px' }}>
+            <PhasedRationaleView text={analysis.rationale} variant="card" />
+          </div>
+        ) : (
+          <p
+            style={{
+              fontSize: 'var(--text-body-sm)',
+              color: 'var(--color-ink)',
+              lineHeight: 1.5,
+              margin: 0,
               display: '-webkit-box',
               WebkitLineClamp: 3,
               WebkitBoxOrient: 'vertical',
               overflow: 'hidden',
-            }),
-          }}
-        >
-          {analysis.rationale || 'No analytical rationale recorded.'}
-        </p>
-        {analysis.rationale && analysis.rationale.length > 100 && (
+            }}
+          >
+            {cleanDisplayText(analysis.rationale) || 'No analytical rationale recorded.'}
+          </p>
+        )}
+        {analysis.rationale && analysis.rationale.length > 80 && (
           <button
             type="button"
             onClick={(e) => {
@@ -210,7 +217,7 @@ const AnalysisCard: React.FC<{
             style={{
               background: 'none',
               border: 'none',
-              padding: '4px 0 0 0',
+              padding: '6px 0 0 0',
               fontSize: '11px',
               fontFamily: 'var(--font-precision)',
               color: 'var(--color-win-blue)',
@@ -220,7 +227,7 @@ const AnalysisCard: React.FC<{
               fontWeight: 'bold',
             }}
           >
-            {isExpanded ? 'COLLAPSE' : 'EXPAND THESIS'}
+            {isExpanded ? '▲ COLLAPSE' : '▼ EXPAND THESIS'}
           </button>
         )}
       </div>
