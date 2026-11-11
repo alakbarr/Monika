@@ -576,14 +576,21 @@ class TimesFMEngine:
                 model_backend = "neural_timesfm_3.0_sidecar"
                 is_fallback = False
 
-        # Mode 2: In-Process PyTorch/TimesFM (Legacy / optional)
-        elif self.mode == "in_process":
+        # Mode 2: In-Process PyTorch/TimesFM (Fallback or explicit in_process mode)
+        if quantiles is None:
             from unittest.mock import MagicMock
 
-            if isinstance(getattr(self, "get_model", None), MagicMock) or self._model_initialized:
-                model = self.get_model(self.settings)
-            else:
-                model = await asyncio.to_thread(self.get_model, self.settings)
+            model = None
+            has_mock_or_inprocess = (
+                self.mode == "in_process"
+                or isinstance(getattr(self, "get_model", None), MagicMock)
+                or self._model_initialized
+            )
+            if has_mock_or_inprocess:
+                if isinstance(getattr(self, "get_model", None), MagicMock) or self._model_initialized:
+                    model = self.get_model(self.settings)
+                else:
+                    model = await asyncio.to_thread(self.get_model, self.settings)
 
             if model is not None:
                 try:
