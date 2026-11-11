@@ -5,11 +5,12 @@ returning bounded head/tail previews to context to preserve LLM token budgets.
 """
 
 import hashlib
-import json
 import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
+
+from monika.core.serialization import fast_json
 
 logger = logging.getLogger("TradingAgent.SpillStore")
 
@@ -59,7 +60,7 @@ class SpillStore:
     ) -> Dict[str, Any]:
         """Save large artifact payload to disk and return metadata with bounded preview."""
         if isinstance(content, (dict, list)):
-            serialized = json.dumps(content, indent=2, default=str)
+            serialized = fast_json.dumps(content, indent=2, default=str)
             is_json = True
         else:
             serialized = str(content)
@@ -133,7 +134,7 @@ class SpillStore:
         raw = target_path.read_text(encoding="utf-8")
         if target_path.suffix.lower() == ".json":
             try:
-                return json.loads(raw)
+                return fast_json.loads(raw)
             except Exception:
                 return raw
         return raw

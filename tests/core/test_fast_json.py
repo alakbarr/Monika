@@ -6,9 +6,13 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from monika.core.serialization.fast_json import (
+    JSONDecodeError,
     dumps,
     dumps_bytes,
+    is_orjson_available,
     loads,
 )
 
@@ -59,3 +63,12 @@ def test_fast_json_sort_keys_and_indent() -> None:
 
     s_indent = dumps(data, indent=2)
     assert "\n" in s_indent
+
+    s_indent4 = dumps(data, indent=4)
+    assert "\n" in s_indent4
+
+
+def test_fast_json_backend_and_decode_error() -> None:
+    assert isinstance(is_orjson_available(), bool)
+    with pytest.raises(JSONDecodeError):
+        loads("invalid non json string")

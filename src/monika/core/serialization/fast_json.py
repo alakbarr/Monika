@@ -14,6 +14,13 @@ try:
 except ImportError:
     orjson = None
 
+JSONDecodeError = json.JSONDecodeError
+
+
+def is_orjson_available() -> bool:
+    """Return True if orjson backend is installed and active."""
+    return orjson is not None
+
 
 def default_serializer(obj: Any) -> Any:
     """Default serializer for types not natively handled by orjson."""
@@ -50,7 +57,7 @@ def dumps_bytes(
             opt = orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY | orjson.OPT_UTC_Z
         if sort_keys:
             opt |= orjson.OPT_SORT_KEYS
-        if indent == 2:
+        if indent:
             opt |= orjson.OPT_INDENT_2
         try:
             return orjson.dumps(obj, default=default, option=opt)
@@ -88,3 +95,13 @@ def loads(s: Union[str, bytes, bytearray]) -> Any:
     if isinstance(s, (bytes, bytearray)):
         return json.loads(s.decode("utf-8"))
     return json.loads(s)
+
+
+__all__ = [
+    "JSONDecodeError",
+    "default_serializer",
+    "dumps",
+    "dumps_bytes",
+    "is_orjson_available",
+    "loads",
+]

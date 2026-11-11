@@ -3,7 +3,6 @@
 # Description: Market Intelligence, Calendar, COT, Skills, Plugins & Tearsheet API
 # ==============================================================================
 
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,6 +13,7 @@ from sqlalchemy import desc, select
 
 from monika.application.plugins.loader import load_manifest_file
 from monika.application.skills.loader import get_skill_metadata, list_skills
+from monika.core.serialization import fast_json
 from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator
 from monika.infrastructure.database.db import AsyncSessionLocal
 from monika.infrastructure.database.models import (
@@ -344,7 +344,7 @@ async def get_market_fedwatch():
             probs = p.probabilities_json
             if isinstance(probs, str):
                 try:
-                    probs = json.loads(probs)
+                    probs = fast_json.loads(probs)
                 except Exception:
                     probs = {}
             if isinstance(probs, dict):
@@ -474,7 +474,7 @@ async def get_market_fear_greed():
 
         if cfg and cfg.value:
             try:
-                return json.loads(cfg.value)
+                return fast_json.loads(cfg.value)
             except Exception as e:
                 logger.warning(f"Error parsing fear_greed_latest: {e}")
 
@@ -518,7 +518,7 @@ async def get_market_sentiment_composite():
             if not val:
                 return None
             try:
-                return json.loads(val)
+                return fast_json.loads(val)
             except Exception:
                 return None
 
@@ -605,7 +605,7 @@ async def get_crystallized_skills():
         for c in cfgs:
             if c.value:
                 try:
-                    data = json.loads(c.value)
+                    data = fast_json.loads(c.value)
                     attr_map[c.key.replace("skill_attribution_", "")] = data
                 except Exception:
                     pass
@@ -665,7 +665,7 @@ async def get_skill_stats(name: str):
 
         if cfg and cfg.value:
             try:
-                return json.loads(cfg.value)
+                return fast_json.loads(cfg.value)
             except Exception:
                 pass
 
@@ -716,10 +716,10 @@ async def deprecate_crystallized_skill(name: str, payload: DeprecateSkillRequest
         cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == reg_key))).scalar_one_or_none()
         if cfg and cfg.value:
             try:
-                data = json.loads(cfg.value)
+                data = fast_json.loads(cfg.value)
                 data["status"] = "deprecated"
                 data["deprecation_reason"] = payload.reason
-                cfg.value = json.dumps(data)
+                cfg.value = fast_json.dumps(data)
                 await session.commit()
             except Exception:
                 pass

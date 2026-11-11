@@ -45,6 +45,7 @@ uvicorn>=0.30.0
 python-telegram-bot>=21.1.1
 
 # Configuration & Utilities
+orjson>=3.11.0
 pyyaml>=6.0.1
 ruamel.yaml>=0.17.0
 python-dotenv>=1.0.1

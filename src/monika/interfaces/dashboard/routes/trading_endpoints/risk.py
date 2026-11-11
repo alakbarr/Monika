@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
+
+from monika.core.serialization import fast_json
 
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
@@ -280,11 +281,11 @@ async def action_override_risk(payload: OverrideRiskRequest, request: Request):
         current_cfg = {}
         if raw_val:
             try:
-                current_cfg = json.loads(raw_val)
+                current_cfg = fast_json.loads(raw_val)
             except Exception:
                 pass
         current_cfg.update(updated_fields)
-        await cfg_repo.set("risk_override", json.dumps(current_cfg), description="Dynamic risk override")
+        await cfg_repo.set("risk_override", fast_json.dumps(current_cfg), description="Dynamic risk override")
 
         settings = get_dashboard_dependency("settings")
         if settings and isinstance(settings, dict):

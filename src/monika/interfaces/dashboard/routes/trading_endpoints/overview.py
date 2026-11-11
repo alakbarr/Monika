@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
+
+from monika.core.serialization import fast_json
 
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
@@ -360,7 +361,7 @@ async def get_ssvp_health():
         calib_data = {}
         if cfg_calib and cfg_calib.value:
             try:
-                calib_data = json.loads(cfg_calib.value)
+                calib_data = fast_json.loads(cfg_calib.value)
             except Exception:
                 pass
 
@@ -379,7 +380,7 @@ async def get_ssvp_health():
         infl_data = {}
         if cfg_infl and cfg_infl.value:
             try:
-                infl_data = json.loads(cfg_infl.value)
+                infl_data = fast_json.loads(cfg_infl.value)
             except Exception:
                 pass
 

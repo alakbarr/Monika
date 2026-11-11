@@ -6,13 +6,14 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
+
+from monika.core.serialization import fast_json
 
 from monika.interfaces.dashboard.rbac import Role, require_role
 from monika.interfaces.dashboard.routes.common import (
@@ -72,7 +73,7 @@ async def get_positions(
             trailing_data = None
             if p.trailing_override_json:
                 try:
-                    trailing_data = json.loads(p.trailing_override_json)
+                    trailing_data = fast_json.loads(p.trailing_override_json)
                 except Exception:
                     trailing_data = p.trailing_override_json
 
