@@ -108,6 +108,7 @@ src/monika/application/data/
 scripts/*
 !scripts/compile_alphas_to_catalog.py
 !scripts/download_timesfm_weights.py
+!scripts/timesfm_sidecar.py
 !scripts/check_env_keys.py
 !scripts/reset_paper_trades.py
 !scripts/heal_kill_switch_state.py

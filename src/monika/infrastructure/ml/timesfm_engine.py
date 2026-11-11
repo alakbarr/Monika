@@ -53,6 +53,9 @@ class TimesFMEngine:
         self.settings = settings or {}
         tfm_cfg = self.settings.get("timesfm", {})
         self.enabled = tfm_cfg.get("enabled", True)
+        self.mode = str(tfm_cfg.get("mode", "sidecar")).lower()
+        self.sidecar_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8001"))
+        self.sidecar_timeout = float(tfm_cfg.get("sidecar_timeout", 3.0))
         self.context_length = int(tfm_cfg.get("context_length", 512))
         self.horizon_hours = int(tfm_cfg.get("horizon_hours", 24))
         self.cache_ttl_hours = float(tfm_cfg.get("cache_ttl_hours", 8.0))
@@ -265,6 +268,7 @@ class TimesFMEngine:
         covariates: Dict[str, pd.Series],
         horizon_steps: int,
         baseline_atr: float,
+        symbol: Optional[str] = None,
     ) -> Dict[str, List[float]]:
         """
         Multivariate statistical quantile generator (Empirical GARCH/Jump-Diffusion).
@@ -294,9 +298,25 @@ class TimesFMEngine:
                     cov_ret = np.diff(np.log(cov_vals[-20:]))
                     if len(cov_ret) > 5:
                         cov_trend: float = float(np.mean(cov_ret))
-                        # Hubungan invers DXY vs FX/Gold
                         if "DXY" in cov_name:
-                            macro_bias_drift -= cov_trend * 0.3
+                            # Tentukan orientasi DXY terhadap symbol (base vs quote currency)
+                            is_usd_base = False
+                            is_usd_quote = False
+                            if symbol:
+                                try:
+                                    from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+                                    ident = resolve_instrument_identity(symbol)
+                                    is_usd_base = ident.base_currency == "USD"
+                                    is_usd_quote = ident.quote_currency == "USD"
+                                except Exception:
+                                    pass
+                            if is_usd_base:
+                                macro_bias_drift += cov_trend * 0.3
+                            elif is_usd_quote:
+                                macro_bias_drift -= cov_trend * 0.3
+                            else:
+                                macro_bias_drift -= cov_trend * 0.3
                         else:
                             macro_bias_drift += cov_trend * 0.1
 
@@ -352,6 +372,52 @@ class TimesFMEngine:
                 pass
         return 0.0
 
+    async def _predict_via_sidecar(
+        self,
+        context: np.ndarray,
+        horizon_steps: int,
+        covariates: Optional[Dict[str, pd.Series]] = None,
+    ) -> Optional[Dict[str, List[float]]]:
+        """
+        Call isolated out-of-process TimesFM 3.0 HTTP microservice.
+        Returns 9-quantile dictionary or None if unreachable/error.
+        """
+        import aiohttp
+
+        url = self.sidecar_url.rstrip("/") + "/predict"
+        payload: Dict[str, Any] = {
+            "context": [float(v) for v in context],
+            "horizon": horizon_steps,
+            "return_quantiles": True,
+        }
+        if covariates:
+            covar_dict = {
+                col: [float(v) for v in s.dropna().astype(float)] for col, s in covariates.items() if col != "timestamp"
+            }
+            if covar_dict:
+                payload["past_only_covariates"] = covar_dict
+
+        try:
+            timeout = aiohttp.ClientTimeout(total=self.sidecar_timeout)
+            async with aiohttp.ClientSession(timeout=timeout) as client:
+                async with client.post(url, json=payload) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        raw_q = data.get("quantiles")
+                        if isinstance(raw_q, dict) and "q50" in raw_q:
+                            return raw_q
+                        elif isinstance(raw_q, list):
+                            q_arr = np.asarray(raw_q)
+                            shape = getattr(q_arr, "shape", ())
+                            if len(shape) == 2 and shape[1] >= 9:
+                                return {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
+                    else:
+                        text_err = await resp.text()
+                        logger.warning(f"[TimesFMEngine] Sidecar returned status {resp.status}: {text_err}")
+        except Exception as e:
+            logger.debug(f"[TimesFMEngine] Sidecar request failed: {e}. Falling back.")
+        return None
+
     async def compute_forecast(
         self,
         session: AsyncSession,
@@ -384,102 +450,86 @@ class TimesFMEngine:
                 float(np.mean(np.asarray(diff_s, dtype=float))) if not diff_s.empty else float(current_price * 0.005)
             )
 
-        from unittest.mock import MagicMock
-
-        if isinstance(getattr(self, "get_model", None), MagicMock) or self._model_initialized:
-            model = self.get_model(self.settings)
-        else:
-            model = await asyncio.to_thread(self.get_model, self.settings)
+        quantiles: Optional[Dict[str, List[float]]] = None
         model_backend = "statistical_garch_fallback"
         is_fallback = True
+        input_ts = target_df["close"].astype(float).to_numpy(dtype=float)
 
-        if model is not None:
-            try:
-                input_ts = target_df["close"].astype(float).to_numpy(dtype=float)
+        # Mode 1: Isolated Out-of-Process Sidecar (Default - ultra-lightweight daemon)
+        if self.mode == "sidecar":
+            sidecar_q = await self._predict_via_sidecar(input_ts, horizon_steps, covariates)
+            if sidecar_q is not None:
+                quantiles = sidecar_q
+                model_backend = "neural_timesfm_3.0_sidecar"
+                is_fallback = False
 
-                # Priority 1: Native TimesFM 3.0 Forecaster (Non-blocking worker thread)
-                if hasattr(model, "predict"):
-                    predict_kwargs: Dict[str, Any] = {
-                        "context": input_ts,
-                        "horizon": horizon_steps,
-                        "return_quantiles": True,
-                    }
-                    if isinstance(covariates, dict) and covariates:
-                        covar_dict = {
-                            col: s.astype(float).to_numpy(dtype=float)
-                            for col, s in covariates.items()
-                            if col != "timestamp"
+        # Mode 2: In-Process PyTorch/TimesFM (Legacy / optional)
+        elif self.mode == "in_process":
+            from unittest.mock import MagicMock
+
+            if isinstance(getattr(self, "get_model", None), MagicMock) or self._model_initialized:
+                model = self.get_model(self.settings)
+            else:
+                model = await asyncio.to_thread(self.get_model, self.settings)
+
+            if model is not None:
+                try:
+                    if hasattr(model, "predict"):
+                        predict_kwargs: Dict[str, Any] = {
+                            "context": input_ts,
+                            "horizon": horizon_steps,
+                            "return_quantiles": True,
                         }
-                        if covar_dict:
-                            predict_kwargs["past_only_covariates"] = covar_dict
-
-                    try:
-                        output = await asyncio.to_thread(
-                            model.predict,
-                            **predict_kwargs,
-                        )
-                    except TypeError:
-                        output = await asyncio.to_thread(
-                            model.predict,
-                            context=input_ts,
-                            horizon=horizon_steps,
-                            return_quantiles=True,
-                        )
-                    if output is not None and getattr(output, "quantiles", None) is not None:
-                        q_arr = np.asarray(output.quantiles)
-                        if q_arr.shape[1] >= 9 and float(np.mean(q_arr[:, -1] - q_arr[:, 0])) > 1e-4:
-                            quantiles = {
-                                f"q{(idx + 1) * 10}": [float(val) for val in q_arr[:, idx]]
-                                for idx in range(min(9, q_arr.shape[1]))
+                        if isinstance(covariates, dict) and covariates:
+                            covar_dict = {
+                                col: s.astype(float).to_numpy(dtype=float)
+                                for col, s in covariates.items()
+                                if col != "timestamp"
                             }
-                            model_backend = "neural_timesfm_3.0"
-                            is_fallback = False
-                        else:
-                            quantiles = self._generate_statistical_quantiles(
-                                target_df, covariates, horizon_steps, baseline_atr
+                            if covar_dict:
+                                predict_kwargs["past_only_covariates"] = covar_dict
+
+                        try:
+                            output = await asyncio.to_thread(model.predict, **predict_kwargs)
+                        except TypeError:
+                            output = await asyncio.to_thread(
+                                model.predict,
+                                context=input_ts,
+                                horizon=horizon_steps,
+                                return_quantiles=True,
                             )
-                    else:
-                        quantiles = self._generate_statistical_quantiles(
-                            target_df, covariates, horizon_steps, baseline_atr
-                        )
+                        if output is not None and getattr(output, "quantiles", None) is not None:
+                            q_arr = np.asarray(output.quantiles)
+                            if q_arr.shape[1] >= 9 and float(np.mean(q_arr[:, -1] - q_arr[:, 0])) > 1e-4:
+                                quantiles = {
+                                    f"q{(idx + 1) * 10}": [float(val) for val in q_arr[:, idx]]
+                                    for idx in range(min(9, q_arr.shape[1]))
+                                }
+                                model_backend = "neural_timesfm_3.0"
+                                is_fallback = False
+                    elif hasattr(model, "forecast"):
+                        try:
+                            preds = await asyncio.to_thread(model.forecast, [input_ts], freq=[0])
+                        except TypeError:
+                            preds = await asyncio.to_thread(model.forecast, [input_ts], horizon=horizon_steps)
 
-                # Priority 2: Legacy TimesFM forecast() (Non-blocking worker thread)
-                elif hasattr(model, "forecast"):
-                    try:
-                        preds = await asyncio.to_thread(model.forecast, [input_ts], freq=[0])
-                    except TypeError:
-                        preds = await asyncio.to_thread(model.forecast, [input_ts], horizon=horizon_steps)
+                        if isinstance(preds, (list, tuple)) and len(preds) >= 2:
+                            raw_quantiles = preds[1]
+                            quantiles = {
+                                f"q{d * 10}": [float(val) for val in raw_quantiles[0, :, d - 1]] for d in range(1, 10)
+                            }
+                            model_backend = "neural_timesfm_legacy"
+                            is_fallback = False
+                except Exception as infer_err:
+                    logger.error(f"[{symbol}] In-process TimesFM forward pass error: {infer_err}. Using fallback.")
 
-                    if isinstance(preds, (list, tuple)) and len(preds) >= 2:
-                        raw_quantiles = preds[1]
-                        quantiles = {
-                            f"q{d * 10}": [float(val) for val in raw_quantiles[0, :, d - 1]] for d in range(1, 10)
-                        }
-                        model_backend = "neural_timesfm_legacy"
-                        is_fallback = False
-                    else:
-                        quantiles = self._generate_statistical_quantiles(
-                            target_df, covariates, horizon_steps, baseline_atr
-                        )
-                else:
-                    quantiles = self._generate_statistical_quantiles(target_df, covariates, horizon_steps, baseline_atr)
-            except Exception as infer_err:
-                is_oom = "out of memory" in str(infer_err).lower() or "cuda" in str(infer_err).lower()
-                if is_oom:
-                    try:
-                        import torch
-
-                        torch.cuda.empty_cache()
-                    except Exception:
-                        pass
-                    logger.error(
-                        f"[{symbol}] TimesFM CUDA OOM / memory error: {infer_err}. Purged cache and falling back."
-                    )
-                else:
-                    logger.error(f"[{symbol}] TimesFM forward pass error: {infer_err}. Using statistical fallback.")
-                quantiles = self._generate_statistical_quantiles(target_df, covariates, horizon_steps, baseline_atr)
-        else:
-            quantiles = self._generate_statistical_quantiles(target_df, covariates, horizon_steps, baseline_atr)
+        # Fallback to Statistical Quantiles if sidecar/in-process failed or in statistical mode
+        if quantiles is None:
+            quantiles = self._generate_statistical_quantiles(
+                target_df, covariates, horizon_steps, baseline_atr, symbol=symbol
+            )
+            model_backend = "statistical_garch_fallback"
+            is_fallback = True
 
         metrics = self._compute_metrics_from_quantiles(quantiles, baseline_atr, current_price)
 

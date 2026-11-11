@@ -21,15 +21,13 @@ async def test_timesfm_engine_initialization():
     assert engine.cache_ttl_hours == 8.0
 
 
-@pytest.mark.asyncio
-async def test_timesfm_compute_and_save_forecast(db_session):
+async def _seed_test_bars(db_session, symbol="XAUUSD", count=40):
     now = clock.now()
-    # Insert 40 sample bars of H1 data
-    for i in range(40):
-        t = now - timedelta(hours=(40 - i))
+    for i in range(count):
+        t = now - timedelta(hours=(count - i))
         price = 2000.0 + (i * 0.5)
         bar = PriceOHLCV(
-            symbol="XAUUSD",
+            symbol=symbol,
             timeframe="H1",
             timestamp=t,
             open=price - 1.0,
@@ -40,9 +38,8 @@ async def test_timesfm_compute_and_save_forecast(db_session):
         )
         db_session.add(bar)
 
-    # Insert baseline ATR
     atr_ind = TechnicalIndicator(
-        symbol="XAUUSD",
+        symbol=symbol,
         indicator_name="ATR_14",
         timeframe="H1",
         timestamp=now,
@@ -50,6 +47,11 @@ async def test_timesfm_compute_and_save_forecast(db_session):
     )
     db_session.add(atr_ind)
     await db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_timesfm_compute_and_save_forecast(db_session):
+    await _seed_test_bars(db_session, "XAUUSD")
 
     from unittest.mock import patch
 
@@ -78,3 +80,39 @@ async def test_timesfm_compute_and_save_forecast(db_session):
     assert retrieved["symbol"] == "XAUUSD"
     assert retrieved["expected_range"] == forecast["expected_range"]
     assert retrieved["quantile_skew"] == forecast["quantile_skew"]
+
+
+@pytest.mark.asyncio
+async def test_timesfm_sidecar_prediction(db_session):
+    from unittest.mock import AsyncMock, patch
+
+    await _seed_test_bars(db_session, "XAUUSD")
+    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8001"}})
+    assert engine.mode == "sidecar"
+
+    mock_quantiles = {f"q{d * 10}": [2000.0 + d * 0.5] * 24 for d in range(1, 10)}
+    with patch.object(engine, "_predict_via_sidecar", new_callable=AsyncMock) as mock_sidecar:
+        mock_sidecar.return_value = mock_quantiles
+        fc = await engine.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24)
+
+    assert fc is not None
+    assert fc["model_backend"] == "neural_timesfm_3.0_sidecar"
+    assert fc["is_fallback"] is False
+    assert fc["quantiles"] == mock_quantiles
+
+
+@pytest.mark.asyncio
+async def test_timesfm_sidecar_fallback_when_offline(db_session):
+    from unittest.mock import AsyncMock, patch
+
+    await _seed_test_bars(db_session, "XAUUSD")
+    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8001"}})
+
+    with patch.object(engine, "_predict_via_sidecar", new_callable=AsyncMock) as mock_sidecar:
+        mock_sidecar.return_value = None  # simulate sidecar unreachable/timeout
+        fc = await engine.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24)
+
+    assert fc is not None
+    assert fc["model_backend"] == "statistical_garch_fallback"
+    assert fc["is_fallback"] is True
+    assert "q50" in fc["quantiles"]
