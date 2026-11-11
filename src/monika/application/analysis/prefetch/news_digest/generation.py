@@ -471,6 +471,7 @@ GROUNDING & ANTI-HALLUCINATION REQUIREMENT (MANDATORY):
 1. CITE SPECIFIC NUMBERS ONLY FROM PROVIDED DATA: Every quantitative claim (price levels, %, bps, volumes, $, ¥, date) MUST be grounded directly in the NEWS or MARKET DATA CONTEXT provided in the user prompt.
 2. STRICT PROHIBITION ON FABRICATED/PARAMETRIC NUMBERS: NEVER invent numbers, ETF flows, market caps, Treasury sizes, or central bank intervention figures from your pre-training memory. If a figure is not explicitly written in the provided text, DO NOT cite it.
 3. QUALITATIVE FALLBACK: If a news driver contains no specific numeric statistics in the raw text, summarize the qualitative event and policy narrative accurately without inventing fake numbers.
+4. NO SPECULATIVE PRICE TARGETS OR RETRACEMENT RANGES: Never project hypothetical future price targets, retracement ranges, or support/resistance zones (e.g., 'retest of $XX-$YY zone') that are not explicitly provided in the source text. When analyzing vulnerabilities, mean-reversion, or scenarios, express the thesis QUALITATIVELY (e.g., 'faces a mean-reversion retest toward pre-spike levels') rather than fabricating numerical targets.
 
 SOURCE WEIGHTING: Jika beberapa sumber melaporkan hal yang sama, perlakukan sebagai SATU data point (konsensus). Jika ada SATU sumber melaporkan sesuatu yang BERBEDA dari mayoritas sumber lain, tandai eksplisit sebagai 'outlier/unconfirmed' dan JANGAN masukkan ke KEY DRIVERS sampai ada konfirmasi kedua."""
 

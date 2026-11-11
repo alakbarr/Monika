@@ -293,6 +293,13 @@ def _sanitize_ungrounded_tokens(text: str, ungrounded_tokens: Sequence[str]) -> 
         pattern = rf"(?<!\w)(?:[+\-±~><$€£¥₣₩₹]\s*)?{_re.escape(core)}(?![\w%])"
         sanitized = _re.sub(pattern, "[UNVERIFIED_NUM]", sanitized)
 
+    # Collapse adjacent unverified tokens forming a range (e.g. [UNVERIFIED_NUM]-[UNVERIFIED_NUM])
+    sanitized = _re.sub(
+        r"\[UNVERIFIED_NUM\](?:\s*(?:[-–—/]|to)\s*\[UNVERIFIED_NUM\])+",
+        "[UNVERIFIED_RANGE]",
+        sanitized,
+    )
+
     return sanitized
 
 

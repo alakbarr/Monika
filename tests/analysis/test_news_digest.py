@@ -1053,6 +1053,56 @@ MARKET DATA CONTEXT:
         t5 = "1. First point. 2. Second point."
         assert _sanitize_ungrounded_tokens(t5, ["1", "2"]) == t5
 
+        # Case 6: Adjacent unverified tokens forming a range collapse into [UNVERIFIED_RANGE]
+        t6_hyphen = "Crude faces a retest of the $83.50-$84.00 zone."
+        assert (
+            _sanitize_ungrounded_tokens(t6_hyphen, ["$83.50", "$84.00"])
+            == "Crude faces a retest of the [UNVERIFIED_RANGE] zone."
+        )
+
+        t6_to = "Crude faces a retest of $83.50 to $84.00."
+        assert _sanitize_ungrounded_tokens(t6_to, ["$83.50", "$84.00"]) == "Crude faces a retest of [UNVERIFIED_RANGE]."
+
+        t6_endash = "Crude range: $83.50–$84.00."
+        assert _sanitize_ungrounded_tokens(t6_endash, ["$83.50", "$84.00"]) == "Crude range: [UNVERIFIED_RANGE]."
+
+    def test_wti_macro_overview_speculative_price_target_grounding_reconstruction(self):
+        from monika.application.analysis.prefetch.news_digest import (
+            _flag_ungrounded_numbers,
+            _sanitize_ungrounded_tokens,
+        )
+
+        # Exact forensic reconstruction of the 2026-11-11 WTI tanker scenario
+        source_news = "Oil Tanker Ablaze in Strait of Hormuz After Hitting Naval Mine, Iran's Army Says - State Media."
+        extra_context = "Spot prices: XTIUSD=85.75, XAUUSD=4053.57, DXY=102.22"
+
+        # Hallucinated scenario: LLM projects speculative $83.50-$84.00 range
+        llm_hallucinated = (
+            "WTI Crude Oil ($85.75): Strong rally on tanker headlines; if tanker traffic resumes "
+            "without secondary attacks, crude faces a fast mean-reversion retest of the $83.50-$84.00 zone."
+        )
+
+        ungrounded = _flag_ungrounded_numbers(llm_hallucinated, source_news, extra_context_text=extra_context)
+        # $85.75 is grounded via extra_context, $83.50 and $84.00 are ungrounded
+        assert "$83.50" in ungrounded
+        assert "$84.00" in ungrounded
+        assert "$85.75" not in ungrounded
+
+        sanitized = _sanitize_ungrounded_tokens(llm_hallucinated, ungrounded)
+        assert "$83.50" not in sanitized
+        assert "$84.00" not in sanitized
+        assert "$85.75" in sanitized
+        assert "[UNVERIFIED_RANGE]" in sanitized
+        assert "[UNVERIFIED_NUM]-[UNVERIFIED_NUM]" not in sanitized
+
+        # Compliant scenario: LLM adheres to qualitative fallback directive
+        llm_compliant = (
+            "WTI Crude Oil ($85.75): Strong rally on tanker headlines; if tanker traffic resumes "
+            "without secondary attacks, crude faces a fast mean-reversion retest toward pre-spike levels."
+        )
+        clean_ungrounded = _flag_ungrounded_numbers(llm_compliant, source_news, extra_context_text=extra_context)
+        assert clean_ungrounded == []
+
     def test_btc_binance_hack_news_digest_grounding_forensic_reconstruction(self):
         from monika.application.analysis.prefetch.news_digest import (
             _flag_ungrounded_numbers,
