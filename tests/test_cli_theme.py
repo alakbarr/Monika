@@ -26,26 +26,26 @@ from rich import box
 
 
 def test_theme_color_constants():
-    """Verify default theme color tokens."""
-    assert PHOSPHOR_AMBER == "#E8B94A"
-    assert BRASS == "#F5BD38"
-    assert BULL_PROFIT == "#4CAF50"
-    assert BEAR_LOSS == "#E25B45"
-    assert CHARCOAL == "#14120E"
-    assert LEDGER_BOX == box.DOUBLE
+    """Verify default theme color tokens (Monika Swiss Precision Obsidian Dark default)."""
+    assert PHOSPHOR_AMBER == "#F3F4F6"
+    assert BRASS == "#38BDF8"
+    assert BULL_PROFIT == "#10B981"
+    assert BEAR_LOSS == "#F43F5E"
+    assert CHARCOAL == "#121316"
+    assert LEDGER_BOX in (box.ROUNDED, box.ASCII)
 
 
 def test_stamp_formatters():
-    """Verify stamp formatters return bracketed badges."""
-    assert "[ OK ]" in stamp_ok()
-    assert "[ FAILED ]" in stamp_err()
-    assert "[ WARNING ]" in stamp_warn()
-    assert "[ INFO ]" in stamp_info()
-    assert "[ EXECUTE ]" in stamp_exec()
+    """Verify stamp formatters return bracketed badges with escaped brackets for Rich markup."""
+    assert "\\[OK]" in stamp_ok()
+    assert "\\[FAILED]" in stamp_err()
+    assert "\\[WARNING]" in stamp_warn()
+    assert "\\[INFO]" in stamp_info()
+    assert "\\[EXECUTE]" in stamp_exec()
 
     # Custom text
-    assert "[ SUCCESS ]" in stamp_ok("SUCCESS")
-    assert "[ REJECTED ]" in stamp_err("REJECTED")
+    assert "\\[SUCCESS]" in stamp_ok("SUCCESS")
+    assert "\\[REJECTED]" in stamp_err("REJECTED")
 
 
 def test_get_console():

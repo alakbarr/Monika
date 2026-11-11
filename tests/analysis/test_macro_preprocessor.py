@@ -194,6 +194,7 @@ class TestMacroPreprocessor:
             },
         }
 
+        caplog.clear()
         with caplog.at_level(logging.INFO):
             validated = await preprocessor._validate_cot_signals_against_price(session, cot_signals)
 

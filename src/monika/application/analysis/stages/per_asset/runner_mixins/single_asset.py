@@ -22,6 +22,7 @@ from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_hel
     compute_prompt_invariants,
     finalize_single_asset_result,
     handle_billing_fallback,
+    record_prescreen_outcome,
 )
 from monika.application.analysis.stages.preflight_gate import PreFlightTurnGate
 from monika.application.analysis.tools.tools_definitions import (
@@ -296,47 +297,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         else:
             should_analyze, screen_reason = await self._run_prescreen(session, symbol)
 
-        try:
-            from sqlalchemy import select as _psel
-
-            from monika.infrastructure.database.models import PrescreenLog, PriceOHLCV
-
-            last_price = (
-                await session.execute(
-                    _psel(PriceOHLCV.close)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == "M15")
-                    .where(PriceOHLCV.timestamp <= _get_clock().now())
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            session.add(
-                PrescreenLog(
-                    symbol=symbol,
-                    decision=("analyze" if should_analyze else "skip"),
-                    reason=screen_reason[:500],
-                    price_at_check=last_price,
-                )
-            )
-            await session.commit()
-        except Exception as e:
-            logger.debug(f"Failed to log prescreen outcome: {e}")
-
-        # Melacak keputusan prescreen untuk evaluasi akurasi
-        try:
-            session.add(
-                ActivityLog(
-                    category="analysis",
-                    description=(
-                        f"Haiku prescreen {symbol}: {'ANALYZE' if should_analyze else 'SKIP'} — {screen_reason[:100]}"
-                    ),
-                    actor="haiku_prescreen",
-                )
-            )
-            await session.commit()
-        except Exception:
-            pass
+        await record_prescreen_outcome(session, symbol, should_analyze, screen_reason)
 
         if not should_analyze:
             logger.info(f"[{symbol}] Pre-screen SKIP: {screen_reason}")

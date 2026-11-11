@@ -51,7 +51,7 @@ MANDATORY_DISCLAIMER_PHRASE = "Monika adalah full-stack algorithmic trading harn
 
 def test_packages_directory_and_package_count():
     assert PACKAGES_DIR.exists(), f"Packages directory not found: {PACKAGES_DIR}"
-    package_dirs = [p for p in PACKAGES_DIR.iterdir() if p.is_dir()]
+    package_dirs = [p for p in PACKAGES_DIR.iterdir() if p.is_dir() and p.name not in {"dist", "__pycache__"}]
     dir_names = sorted([p.name for p in package_dirs])
     assert dir_names == sorted(EXPECTED_PACKAGES)
 
