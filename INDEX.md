@@ -4359,7 +4359,7 @@
   - `class MacroRegime(str, Enum)`: Systemic macro regimes affecting asset cross-correlations.
   - `class MacroEnvironment`: Immutable representation of classified macro environment.
   - `class RegimeClassifier`: Deterministic Macro Regime Classifier.
-    - `classify(dxy: float, us10y_yield: Optional[float]) -> MacroEnvironment` - *Classify macro environment from point-in-time DXY and US 10Y yield.*
+    - `classify(dxy: float, us10y_yield: Optional[float]) -> MacroEnvironment` - *Classify macro environment from point-in-time DXY and US 10Y real / nominal yield.*
     - `is_trade_allowed(symbol: str, direction: str, dxy: float, ...) -> Tuple[bool, str]` - *Validates whether a proposed trade direction is permitted under current macro regime.*
 
 ### Folder: `src/monika/domain/market` <a id="folder-srcmonikadomainmarket"></a>
@@ -11116,7 +11116,7 @@
 - **Path**: [`src/monika/application/services/order_flow_service.py`](src/monika/application/services/order_flow_service.py)
 - **Classes**:
   - `class OrderFlowService`: Application Service for Order Flow querying and execution.
-    - `async fetch_latest_order_flow(session: Any, symbol: str) -> OrderFlowSnapshot` - *Ambil snapshot order flow terbaru dari database atau hitung on-the-fly.*
+    - `async fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any]) -> OrderFlowSnapshot` - *Ambil snapshot order flow terbaru dari database atau hitung on-the-fly.*
 
 #### `portfolio_service.py` - *Portfolio & Position Application Service.*
 - **Path**: [`src/monika/application/services/portfolio_service.py`](src/monika/application/services/portfolio_service.py)
@@ -11140,12 +11140,16 @@
 - **Path**: [`src/monika/application/services/technical_indicator_service.py`](src/monika/application/services/technical_indicator_service.py)
 - **Classes**:
   - `class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator)`: Application Service that computes and persists technical indicators from OHLCV data.
+    - `get_cached_indicator(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, Any]]` - *Retrieve most recent computed indicator from in-memory hot cache.*
+    - `get_cached_history(symbol: str, timeframe: str, indicator_name: str, ...) -> list[dict[str, Any]]` - *Retrieve recent historical computed indicators from in-memory hot cache.*
+    - `update_hot_cache(symbol: str, timeframe: str, clean_indicators: dict[datetime, list[dict[str, Any]]]) -> None` - *Update in-memory hot cache with newly computed indicators.*
+    - `trim_hot_cache(max_items: int) -> int` - *Trims in-memory indicator hot cache for CompactionRegistry.*
     - `__init__(session: Any, settings: Optional[dict])`
     - `async compute_and_save(symbol: str, timeframe: str) -> int` - *Menjalankan alur lengkap: load OHLCV -> hitung -> simpan.*
     - `async compute_all_symbols(symbols: list[str], timeframes: list[str], force: bool) -> dict[str, int]` - *Menjalankan komputasi untuk semua aset dan timeframe.*
     - `async compute_chart_workspace_payload(symbol: str, timeframe: str, count: int, ...) -> dict[str, Any]` - *Compute indicator workspace series, pivot points, and alignment summary.*
     - `async compute_multi_tf_workspace_summary(symbol: str, workspace_config: Optional[dict[str, Any]], timeframes: tuple[str, ...]) -> dict[str, Any]` - *Compute multi-timeframe workspace alignment, merged declared figures, and confluence summary.*
-    - `async get_latest(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict]` - *Mengambil metrik indikator terbaru untuk suatu symbol/timeframe.*
+    - `async get_latest(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict]` - *Mengambil metrik indikator terbaru untuk suatu symbol/timeframe (Hot cache first).*
     - `async get_snapshot(symbol: str, timeframe: str, series_depth: int, ...) -> dict` - *Mengambil semua nilai indikator pada timestamp terkini dengan konteks delta, arah,*
 
 #### `trading_service.py` - *Trading Application Service.*
@@ -12331,6 +12335,7 @@
   - `async get_write_session() -> AsyncGenerator[AsyncSession, None]`: Yield an async session serialized for write operations.
   - `async transactional_advisory_lock(session: AsyncSession, lock_key: Union[int, str]) -> AsyncGenerator[bool, None]`: Acquires a PostgreSQL transaction-level advisory lock (pg_try_advisory_xact_lock).
   - `async close_db() -> None`: Tutup koneksi database dengan aman.
+  - `async shrink_sqlite_memory(target_engine) -> None`: Execute PRAGMA shrink_memory on the active SQLite engine to return
 
 #### `event_store.py` - *Targeted Event Store — Append-only immutable event log for trading decisions.*
 - **Path**: [`src/monika/infrastructure/database/event_store.py`](src/monika/infrastructure/database/event_store.py)

@@ -2753,6 +2753,7 @@ Monika/
 │   │   ├── test_daily_rollover_ny_close.py
 │   │   ├── test_domain_risk_full_coverage.py
 │   │   ├── test_evidence_gate_fail_closed.py
+│   │   ├── test_execution_fortress_hardening.py
 │   │   ├── test_execution_simulator.py
 │   │   ├── test_flash_crash_risk_gate.py
 │   │   ├── test_fortress_invariants.py
@@ -3169,6 +3170,7 @@ Monika/
 │   ├── simulate_websocket_handshake.py
 │   ├── test_m15_playbooks.py
 │   ├── test_strict_edge.py
+│   ├── timesfm_sidecar.py
 │   ├── update_economic_calendar.py
 │   ├── update_index_toc.py
 │   ├── ux_audit_baseline_scan.py
@@ -3196,6 +3198,7 @@ Monika/
 │   │   ├── monika_ultra_lightweight_stability_spec.md
 │   │   ├── polars_adoption_architecture.md
 │   │   ├── README.md
+│   │   ├── risk_gate_and_execution_fortress_hardening.md
 │   │   ├── runtime_performance_and_stability_architecture.md
 │   │   ├── runtime_storage_separation.md
 │   │   ├── SITEMAP.md
@@ -3292,4 +3295,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 285 | **Total Tracked Files**: 2977
+**Total Tracked Directories**: 285 | **Total Tracked Files**: 2980

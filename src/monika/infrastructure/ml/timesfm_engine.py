@@ -290,7 +290,7 @@ class TimesFMEngine:
         )
         # Efek multivariat: jika kovariat makro (mis. DXY) memiliki korelasi kuat
         macro_bias_drift: float = 0.0
-        if covariates:
+        if covariates is not None and len(covariates) > 0:
             for cov_name, s in covariates.items():
                 cov_s = s.dropna().astype(float)
                 if len(cov_s) >= 20:
