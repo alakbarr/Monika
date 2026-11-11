@@ -18,6 +18,7 @@ import pandas as pd
 import polars as pl
 
 from monika.core.native.rust_bridge import (
+    adx_f64,
     atr_f64,
     bollinger_bands_f64,
     ema_f64,
@@ -287,11 +288,20 @@ def compute_adx(
     close: pd.Series,
     period: int = 14,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
-    """Computes ADX, +DI, and -DI using vectorized Polars engine."""
+    """Computes ADX, +DI, and -DI using compiled Rust kernel or vectorized Polars engine."""
     h_arr = high.to_numpy(dtype=float) if isinstance(high, pd.Series) else np.asarray(high, dtype=float)
     l_arr = low.to_numpy(dtype=float) if isinstance(low, pd.Series) else np.asarray(low, dtype=float)
     c_arr = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
+
+    rust_res = adx_f64(h_arr, l_arr, c_arr, period=period)
+    if rust_res is not None:
+        r_adx, r_pdi, r_ndi = rust_res
+        return (
+            pd.Series(r_adx, index=idx),
+            pd.Series(r_pdi, index=idx),
+            pd.Series(r_ndi, index=idx),
+        )
 
     pl_df = pl.DataFrame(
         {

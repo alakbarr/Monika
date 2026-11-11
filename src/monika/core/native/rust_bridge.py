@@ -417,6 +417,102 @@ def _load_library() -> Optional[ctypes.CDLL]:
         ]
         lib.monika_detect_structure_breaks_f64.restype = ctypes.c_ssize_t
 
+        # 28. monika_find_wick_fvg_f64
+        lib.monika_find_wick_fvg_f64.argtypes = [
+            f64_p,
+            f64_p,
+            ctypes.c_size_t,
+            ctypes.c_double,
+            usize_p,
+            u8_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            ctypes.c_size_t,
+        ]
+        lib.monika_find_wick_fvg_f64.restype = ctypes.c_ssize_t
+
+        # 29. monika_dtw_distance_f64
+        lib.monika_dtw_distance_f64.argtypes = [
+            f64_p,
+            ctypes.c_size_t,
+            f64_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            f64_p,
+        ]
+        lib.monika_dtw_distance_f64.restype = ctypes.c_int32
+
+        # 30. monika_adx_f64
+        lib.monika_adx_f64.argtypes = [
+            f64_p,
+            f64_p,
+            f64_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            f64_p,
+            f64_p,
+            f64_p,
+        ]
+        lib.monika_adx_f64.restype = ctypes.c_int32
+
+        # 31. monika_solve_risk_parity_f64
+        lib.monika_solve_risk_parity_f64.argtypes = [
+            f64_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            f64_p,
+        ]
+        lib.monika_solve_risk_parity_f64.restype = ctypes.c_int32
+
+        # 32. monika_solve_turnover_aware_f64
+        lib.monika_solve_turnover_aware_f64.argtypes = [
+            f64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            usize_p,
+            f64_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            ctypes.c_double,
+            ctypes.c_double,
+            ctypes.c_size_t,
+            f64_p,
+        ]
+        lib.monika_solve_turnover_aware_f64.restype = ctypes.c_int32
+
+        # 33. monika_correlation_edge_density_f64
+        lib.monika_correlation_edge_density_f64.argtypes = [
+            f64_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            ctypes.c_double,
+            f64_p,
+        ]
+        lib.monika_correlation_edge_density_f64.restype = ctypes.c_int32
+
+        # 34. monika_resample_candles_f64
+        i64_p = ctypes.POINTER(ctypes.c_int64)
+        lib.monika_resample_candles_f64.argtypes = [
+            i64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            ctypes.c_size_t,
+            ctypes.c_size_t,
+            i64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            ctypes.c_size_t,
+        ]
+        lib.monika_resample_candles_f64.restype = ctypes.c_ssize_t
+
         _LIB_INSTANCE = lib
         logger.info(f"[RustBridge] Successfully loaded native Rust accelerator from {load_path}")
         return _LIB_INSTANCE
@@ -1644,3 +1740,363 @@ def keltner_channels_f64(
     upper = mid + (mult * atr)
     lower = mid - (mult * atr)
     return upper, mid, lower
+
+
+def find_wick_fvg_f64(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    min_atr: float = 0.0,
+) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """
+    Finds Wick-to-Wick / Implied Fair Value Gaps using compiled Rust SIMD kernel.
+    Returns tuple of (indices, types [1=bullish, 2=bearish], gap_lows, gap_highs, midpoints) or None.
+    """
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_find_wick_fvg_f64"):
+        return None
+
+    if highs.ndim != 1 or lows.ndim != 1 or len(highs) != len(lows) or len(highs) < 3:
+        return None
+
+    n = len(highs)
+    h_arr = np.ascontiguousarray(highs, dtype=np.float64)
+    l_arr = np.ascontiguousarray(lows, dtype=np.float64)
+
+    out_indices = np.zeros(n, dtype=np.uintp)
+    out_types = np.zeros(n, dtype=np.uint8)
+    out_gap_lows = np.zeros(n, dtype=np.float64)
+    out_gap_highs = np.zeros(n, dtype=np.float64)
+    out_midpoints = np.zeros(n, dtype=np.float64)
+
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    usize_p = ctypes.POINTER(ctypes.c_size_t)
+    u8_p = ctypes.POINTER(ctypes.c_uint8)
+
+    cnt = lib.monika_find_wick_fvg_f64(
+        h_arr.ctypes.data_as(f64_p),
+        l_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_double(float(min_atr)),
+        out_indices.ctypes.data_as(usize_p),
+        out_types.ctypes.data_as(u8_p),
+        out_gap_lows.ctypes.data_as(f64_p),
+        out_gap_highs.ctypes.data_as(f64_p),
+        out_midpoints.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+    )
+
+    if cnt < 0:
+        return None
+
+    count = int(cnt)
+    return (
+        out_indices[:count].copy(),
+        out_types[:count].copy(),
+        out_gap_lows[:count].copy(),
+        out_gap_highs[:count].copy(),
+        out_midpoints[:count].copy(),
+    )
+
+
+def dtw_distance_f64(
+    series_a: np.ndarray,
+    series_b: np.ndarray,
+    radius: int = 5,
+) -> Optional[float]:
+    """
+    Computes Dynamic Time Warping (DTW) distance with Sakoe-Chiba constraint band via Rust.
+    Returns normalized DTW distance or None if unavailable/error.
+    """
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_dtw_distance_f64"):
+        return None
+
+    if series_a.ndim != 1 or series_b.ndim != 1 or len(series_a) == 0 or len(series_b) == 0:
+        return None
+
+    a_arr = np.ascontiguousarray(series_a, dtype=np.float64)
+    b_arr = np.ascontiguousarray(series_b, dtype=np.float64)
+
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    out_dist = ctypes.c_double(0.0)
+
+    res = lib.monika_dtw_distance_f64(
+        a_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(len(a_arr)),
+        b_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(len(b_arr)),
+        ctypes.c_size_t(int(radius)),
+        ctypes.byref(out_dist),
+    )
+
+    if res != 0:
+        return None
+
+    return float(out_dist.value)
+
+
+def adx_f64(
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    period: int = 14,
+) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """
+    Computes Wilder's ADX, +DI, and -DI using compiled Rust kernel.
+    Returns (adx, plus_di, minus_di) or None if unavailable.
+    """
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_adx_f64"):
+        return None
+
+    if (
+        highs.ndim != 1
+        or lows.ndim != 1
+        or closes.ndim != 1
+        or len(highs) != len(lows)
+        or len(highs) != len(closes)
+        or len(closes) < period * 2
+        or period < 2
+    ):
+        return None
+
+    n = len(closes)
+    h_arr = np.ascontiguousarray(highs, dtype=np.float64)
+    l_arr = np.ascontiguousarray(lows, dtype=np.float64)
+    c_arr = np.ascontiguousarray(closes, dtype=np.float64)
+
+    out_adx = np.full(n, np.nan, dtype=np.float64)
+    out_plus_di = np.full(n, np.nan, dtype=np.float64)
+    out_minus_di = np.full(n, np.nan, dtype=np.float64)
+
+    f64_p = ctypes.POINTER(ctypes.c_double)
+
+    res = lib.monika_adx_f64(
+        h_arr.ctypes.data_as(f64_p),
+        l_arr.ctypes.data_as(f64_p),
+        c_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(period)),
+        out_adx.ctypes.data_as(f64_p),
+        out_plus_di.ctypes.data_as(f64_p),
+        out_minus_di.ctypes.data_as(f64_p),
+    )
+
+    if res != 0:
+        return None
+
+    return out_adx, out_plus_di, out_minus_di
+
+
+def solve_risk_parity_f64(
+    cov_matrix: np.ndarray,
+    max_iter: int = 100,
+) -> Optional[np.ndarray]:
+    """
+    Solves Equal Risk Contribution (ERC) Risk Parity via Cyclical Coordinate Descent in Rust.
+    Returns weights array summing to 1.0 or None.
+    """
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_solve_risk_parity_f64"):
+        return None
+
+    if cov_matrix.ndim != 2 or cov_matrix.shape[0] != cov_matrix.shape[1] or cov_matrix.shape[0] == 0:
+        return None
+
+    n = cov_matrix.shape[0]
+    cov_arr = np.ascontiguousarray(cov_matrix, dtype=np.float64)
+    out_weights = np.zeros(n, dtype=np.float64)
+
+    f64_p = ctypes.POINTER(ctypes.c_double)
+
+    res = lib.monika_solve_risk_parity_f64(
+        cov_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(max_iter)),
+        out_weights.ctypes.data_as(f64_p),
+    )
+
+    if res != 0:
+        return None
+
+    return out_weights
+
+
+def solve_turnover_aware_f64(
+    expected_returns: np.ndarray,
+    cov_matrix: np.ndarray,
+    prev_weights: np.ndarray,
+    asset_bounds: np.ndarray,
+    group_indices: np.ndarray,
+    group_caps: np.ndarray,
+    churn_penalty: float = 0.5,
+    lambda_risk: float = 1.0,
+    max_iter: int = 400,
+) -> Optional[np.ndarray]:
+    """
+    Solves turnover-aware quadratic portfolio utility in Rust.
+    Returns optimal weight vector or None on failure.
+    """
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_solve_turnover_aware_f64"):
+        return None
+
+    n = len(expected_returns)
+    if (
+        n == 0
+        or cov_matrix.shape != (n, n)
+        or len(prev_weights) != n
+        or len(asset_bounds) != n
+        or len(group_indices) != n
+        or len(group_caps) == 0
+    ):
+        return None
+
+    r_arr = np.ascontiguousarray(expected_returns, dtype=np.float64)
+    cov_arr = np.ascontiguousarray(cov_matrix, dtype=np.float64)
+    w_prev_arr = np.ascontiguousarray(prev_weights, dtype=np.float64)
+    bounds_arr = np.ascontiguousarray(asset_bounds, dtype=np.float64)
+    grp_idx_arr = np.ascontiguousarray(group_indices, dtype=np.uintp)
+    grp_caps_arr = np.ascontiguousarray(group_caps, dtype=np.float64)
+    out_weights = np.zeros(n, dtype=np.float64)
+
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    usize_p = ctypes.POINTER(ctypes.c_size_t)
+
+    res = lib.monika_solve_turnover_aware_f64(
+        r_arr.ctypes.data_as(f64_p),
+        cov_arr.ctypes.data_as(f64_p),
+        w_prev_arr.ctypes.data_as(f64_p),
+        bounds_arr.ctypes.data_as(f64_p),
+        grp_idx_arr.ctypes.data_as(usize_p),
+        grp_caps_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(len(grp_caps_arr)),
+        ctypes.c_size_t(n),
+        ctypes.c_double(float(churn_penalty)),
+        ctypes.c_double(float(lambda_risk)),
+        ctypes.c_size_t(int(max_iter)),
+        out_weights.ctypes.data_as(f64_p),
+    )
+
+    if res != 0:
+        return None
+
+    return out_weights
+
+
+def correlation_edge_density_f64(
+    returns_matrix: np.ndarray,
+    threshold: float = 0.65,
+) -> Optional[float]:
+    """
+    Computes pairwise Pearson correlation upper-triangle and returns edge density >= threshold.
+    Returns density float in [0.0, 1.0] or None on failure.
+    """
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_correlation_edge_density_f64"):
+        return None
+
+    if returns_matrix.ndim != 2:
+        return None
+    t_rows, m_cols = returns_matrix.shape
+    if t_rows < 2 or m_cols < 2:
+        return None
+
+    mat_arr = np.ascontiguousarray(returns_matrix, dtype=np.float64)
+    out_density = ctypes.c_double(0.0)
+    f64_p = ctypes.POINTER(ctypes.c_double)
+
+    res = lib.monika_correlation_edge_density_f64(
+        mat_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(t_rows),
+        ctypes.c_size_t(m_cols),
+        ctypes.c_double(float(threshold)),
+        ctypes.byref(out_density),
+    )
+
+    if res != 0:
+        return None
+
+    return float(out_density.value)
+
+
+def resample_candles_f64(
+    timestamps: np.ndarray,
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    volumes: np.ndarray,
+    factor: int = 4,
+) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    """
+    Resamples contiguous OHLCV arrays by integer aggregation factor.
+    Returns tuple of (timestamps, opens, highs, lows, closes, volumes) or None on failure.
+    """
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_resample_candles_f64"):
+        return None
+
+    n = len(closes)
+    if (
+        n == 0
+        or factor <= 0
+        or len(timestamps) != n
+        or len(opens) != n
+        or len(highs) != n
+        or len(lows) != n
+        or len(volumes) != n
+    ):
+        return None
+
+    max_out = n // factor
+    if max_out == 0:
+        return None
+
+    ts_arr = np.ascontiguousarray(timestamps, dtype=np.int64)
+    o_arr = np.ascontiguousarray(opens, dtype=np.float64)
+    h_arr = np.ascontiguousarray(highs, dtype=np.float64)
+    l_arr = np.ascontiguousarray(lows, dtype=np.float64)
+    c_arr = np.ascontiguousarray(closes, dtype=np.float64)
+    v_arr = np.ascontiguousarray(volumes, dtype=np.float64)
+
+    out_ts = np.zeros(max_out, dtype=np.int64)
+    out_o = np.zeros(max_out, dtype=np.float64)
+    out_h = np.zeros(max_out, dtype=np.float64)
+    out_l = np.zeros(max_out, dtype=np.float64)
+    out_c = np.zeros(max_out, dtype=np.float64)
+    out_v = np.zeros(max_out, dtype=np.float64)
+
+    i64_p = ctypes.POINTER(ctypes.c_int64)
+    f64_p = ctypes.POINTER(ctypes.c_double)
+
+    count = lib.monika_resample_candles_f64(
+        ts_arr.ctypes.data_as(i64_p),
+        o_arr.ctypes.data_as(f64_p),
+        h_arr.ctypes.data_as(f64_p),
+        l_arr.ctypes.data_as(f64_p),
+        c_arr.ctypes.data_as(f64_p),
+        v_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(factor)),
+        out_ts.ctypes.data_as(i64_p),
+        out_o.ctypes.data_as(f64_p),
+        out_h.ctypes.data_as(f64_p),
+        out_l.ctypes.data_as(f64_p),
+        out_c.ctypes.data_as(f64_p),
+        out_v.ctypes.data_as(f64_p),
+        ctypes.c_size_t(max_out),
+    )
+
+    if count <= 0:
+        return None
+
+    actual_cnt = int(count)
+    return (
+        out_ts[:actual_cnt].copy(),
+        out_o[:actual_cnt].copy(),
+        out_h[:actual_cnt].copy(),
+        out_l[:actual_cnt].copy(),
+        out_c[:actual_cnt].copy(),
+        out_v[:actual_cnt].copy(),
+    )

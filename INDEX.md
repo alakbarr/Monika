@@ -703,6 +703,9 @@
   - `dtw_distance_f64(series_a: np.ndarray, series_b: np.ndarray, radius: int) -> Optional[float]`: Computes Dynamic Time Warping (DTW) distance with Sakoe-Chiba constraint band via Rust.
   - `adx_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray]]`: Computes Wilder's ADX, +DI, and -DI using compiled Rust kernel.
   - `solve_risk_parity_f64(cov_matrix: np.ndarray, max_iter: int) -> Optional[np.ndarray]`: Solves Equal Risk Contribution (ERC) Risk Parity via Cyclical Coordinate Descent in Rust.
+  - `solve_turnover_aware_f64(expected_returns: np.ndarray, cov_matrix: np.ndarray, prev_weights: np.ndarray, ...) -> Optional[np.ndarray]`: Solves turnover-aware quadratic portfolio utility in Rust.
+  - `correlation_edge_density_f64(returns_matrix: np.ndarray, threshold: float) -> Optional[float]`: Computes pairwise Pearson correlation upper-triangle and returns edge density >= threshold.
+  - `resample_candles_f64(timestamps: np.ndarray, opens: np.ndarray, highs: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Resamples contiguous OHLCV arrays by integer aggregation factor.
 
 ### Folder: `src/monika/core/primitives` <a id="folder-srcmonikacoreprimitives"></a>
 

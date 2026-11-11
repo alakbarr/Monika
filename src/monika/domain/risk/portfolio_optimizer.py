@@ -206,21 +206,35 @@ class PortfolioOptimizer:
             )
 
         Sigma = self.cov_matrix
-        w = np.full(n, 1.0 / n, dtype=np.float64)
-        b = 1.0 / n
+        w: np.ndarray
+        rust_w: Optional[np.ndarray] = None
 
-        # Cyclical coordinate descent
-        for _ in range(100):
-            for i in range(n):
-                cov_w_i = float(Sigma[i] @ w)
-                B = cov_w_i - Sigma[i, i] * w[i]
-                A = Sigma[i, i]
-                disc = B * B + 4.0 * A * b
-                if disc >= 0 and A > 1e-12:
-                    w[i] = (-B + np.sqrt(disc)) / (2.0 * A)
+        # Try fast Rust coordinate descent solver first
+        try:
+            from monika.core.native.rust_bridge import solve_risk_parity_f64
 
-        w = np.maximum(1e-6, w)
-        w = w / np.sum(w)
+            rust_w = solve_risk_parity_f64(Sigma, max_iter=100)
+        except Exception:
+            rust_w = None
+
+        if rust_w is not None and len(rust_w) == n:
+            w = rust_w
+        else:
+            w = np.full(n, 1.0 / n, dtype=np.float64)
+            b = 1.0 / n
+
+            # Cyclical coordinate descent
+            for _ in range(100):
+                for i in range(n):
+                    cov_w_i = float(Sigma[i] @ w)
+                    B = cov_w_i - Sigma[i, i] * w[i]
+                    A = Sigma[i, i]
+                    disc = B * B + 4.0 * A * b
+                    if disc >= 0 and A > 1e-12:
+                        w[i] = (-B + np.sqrt(disc)) / (2.0 * A)
+
+            w = np.maximum(1e-6, w)
+            w = w / np.sum(w)
 
         port_ret = float(np.dot(w, self.expected_returns))
         port_vol = float(np.sqrt(w @ Sigma @ w))
@@ -394,21 +408,51 @@ class PortfolioOptimizer:
 
             return project_vector_bounded_simplex(w, asset_bounds)
 
-        # Pure-NumPy subgradient descent
-        w = _project(w_prev.copy())
-        lr = 0.02
-        for t in range(400):
-            grad = (
-                -self.expected_returns
-                + (2.0 * lambda_risk * (self.cov_matrix @ w))
-                + (churn_penalty * np.sign(w - w_prev))
-            )
-            step_size = lr / np.sqrt(1.0 + t * 0.1)
-            w_next = w - step_size * grad
-            w = _project(w_next)
+        # Try high-speed Rust subgradient optimizer first
+        w_rust: Optional[np.ndarray] = None
+        try:
+            from monika.core.native.rust_bridge import solve_turnover_aware_f64
 
-        # Final projection guaranteeing group caps and upper bounds
-        w = _project(w)
+            group_list = sorted(list(active_groups))
+            grp_to_id = {g: i for i, g in enumerate(group_list)}
+            group_indices = np.array([grp_to_id[g_map.get(s, "OTHER")] for s in self.symbols], dtype=np.uintp)
+            group_caps_arr = np.array([adjusted_caps.get(g, 1.0) for g in group_list], dtype=np.float64)
+
+            w_res = solve_turnover_aware_f64(
+                expected_returns=self.expected_returns,
+                cov_matrix=self.cov_matrix,
+                prev_weights=w_prev,
+                asset_bounds=asset_bounds,
+                group_indices=group_indices,
+                group_caps=group_caps_arr,
+                churn_penalty=churn_penalty,
+                lambda_risk=lambda_risk,
+                max_iter=400,
+            )
+            if w_res is not None and len(w_res) == n:
+                w_rust = w_res
+        except Exception:
+            w_rust = None
+
+        w: np.ndarray
+        if w_rust is not None:
+            w = w_rust
+        else:
+            # Pure-NumPy subgradient descent
+            w = _project(w_prev.copy())
+            lr = 0.02
+            for t in range(400):
+                grad = (
+                    -self.expected_returns
+                    + (2.0 * lambda_risk * (self.cov_matrix @ w))
+                    + (churn_penalty * np.sign(w - w_prev))
+                )
+                step_size = lr / np.sqrt(1.0 + t * 0.1)
+                w_next = w - step_size * grad
+                w = _project(w_next)
+
+            # Final projection guaranteeing group caps and upper bounds
+            w = _project(w)
 
         turnover = float(0.5 * np.sum(np.abs(w - w_prev)))
         port_ret = float(np.dot(w, self.expected_returns))

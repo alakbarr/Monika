@@ -137,8 +137,17 @@ class SimilarityScanner:
     ) -> float:
         """
         Computes Dynamic Time Warping (DTW) distance with Sakoe-Chiba constraint band.
-        Pure NumPy implementation with O(N * 2R) time complexity.
+        Accelerated via Rust native kernel with transparent fallback to pure NumPy.
         """
+        try:
+            from monika.core.native.rust_bridge import dtw_distance_f64
+
+            rust_res = dtw_distance_f64(series_a, series_b, radius=sakoe_chiba_radius)
+            if rust_res is not None:
+                return rust_res
+        except Exception:
+            pass
+
         n = len(series_a)
         m = len(series_b)
         r = sakoe_chiba_radius

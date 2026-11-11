@@ -16,23 +16,35 @@ import monika.core.native.rust_bridge as rb
 from monika.application.backtest.monte_carlo_engine import MonteCarloStressTester
 from monika.application.backtest.statistical_tests import probability_of_backtest_overfitting
 from monika.core.native.rust_bridge import (
+    adx_f64,
     atr_f64,
     bollinger_bands_f64,
     cscv_pbo_from_chunks_f64,
     donchian_f64,
+    dtw_distance_f64,
     ema_f64,
     eval_equity_paths_f64,
     find_fvg_f64,
     find_swing_pivots_f64,
     find_swings_f64,
+    find_wick_fvg_f64,
     is_rust_accelerator_available,
     kyle_lambda_ols_f64,
+    resample_candles_f64,
     rsi_f64,
     sma_f64,
+    solve_risk_parity_f64,
+    solve_turnover_aware_f64,
     supertrend_f64,
     tick_rule_cvd_f64,
     vpin_fractional_f64,
 )
+from monika.application.backtest.isolated_strategy_harness import CandleDict, resample_candles
+from monika.domain.indicators.classic import compute_adx
+from monika.domain.indicators.pattern_similarity.scanner import SimilarityScanner
+from monika.domain.indicators.regime_detector import SchmittRegimeDetector
+from monika.domain.indicators.smc_advanced import find_wick_to_wick_fvg
+from monika.domain.risk.portfolio_optimizer import PortfolioOptimizer
 from monika.domain.indicators.chart_patterns import find_swing_pivots
 from monika.domain.indicators.microstructure import compute_kyle_lambda, compute_vpin
 from monika.domain.indicators.order_flow import OrderFlowEngine
@@ -511,6 +523,178 @@ class TestRustNumericalParity:
             assert r["touches"] == f["touches"]
             assert r["strength"] == f["strength"]
 
+    def test_find_wick_fvg_parity(self, monkeypatch):
+        """Verify Wick-to-Wick Implied FVG exact parity between Rust kernel and Python fallback."""
+        rng = np.random.default_rng(42)
+        n = 300
+        closes = 100.0 * np.cumprod(1.0 + rng.normal(0.0001, 0.002, size=n))
+        highs = closes * (1.0 + np.abs(rng.normal(0, 0.0015, size=n)))
+        lows = closes * (1.0 - np.abs(rng.normal(0, 0.0015, size=n)))
+        opens = np.roll(closes, 1)
+        opens[0] = 100.0
+        df = pd.DataFrame({"open": opens, "high": highs, "low": lows, "close": closes})
+        df.index = [pd.Timestamp("2026-01-01") + pd.Timedelta(hours=i) for i in range(n)]
+
+        # 1. Rust mode
+        res_rust = find_wick_to_wick_fvg(df, min_atr=0.1)
+
+        # 2. Fallback mode
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        res_fb = find_wick_to_wick_fvg(df, min_atr=0.1)
+
+        assert len(res_rust) == len(res_fb)
+        assert len(res_rust) > 0
+        for r, f in zip(res_rust, res_fb):
+            assert r["type"] == f["type"]
+            assert math.isclose(r["gap_low"], f["gap_low"], abs_tol=1e-5)
+            assert math.isclose(r["gap_high"], f["gap_high"], abs_tol=1e-5)
+            assert math.isclose(r["midpoint"], f["midpoint"], abs_tol=1e-5)
+            assert r["time"] == f["time"]
+            assert math.isclose(r["gap_size_pips"], f["gap_size_pips"], abs_tol=1e-2)
+
+    def test_dtw_distance_parity(self, monkeypatch):
+        """Verify DTW Sakoe-Chiba distance parity between Rust kernel and Python fallback."""
+        rng = np.random.default_rng(88)
+        a = rng.normal(0, 1.0, size=40)
+        b = rng.normal(0, 1.0, size=40)
+
+        scanner = SimilarityScanner()
+        # 1. Rust mode
+        d_rust = scanner.compute_dtw_distance(a, b, sakoe_chiba_radius=6)
+
+        # 2. Fallback mode
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        d_fb = scanner.compute_dtw_distance(a, b, sakoe_chiba_radius=6)
+
+        assert math.isclose(d_rust, d_fb, rel_tol=1e-9, abs_tol=1e-9)
+
+    def test_adx_parity(self, monkeypatch):
+        """Verify Wilder's ADX, +DI, and -DI parity between Rust kernel and vectorized Polars engine."""
+        rng = np.random.default_rng(123)
+        n = 200
+        closes = 100.0 * np.cumprod(1.0 + rng.normal(0.0001, 0.002, size=n))
+        highs = closes * (1.0 + np.abs(rng.normal(0, 0.0015, size=n)))
+        lows = closes * (1.0 - np.abs(rng.normal(0, 0.0015, size=n)))
+
+        # 1. Rust mode
+        adx_r, pdi_r, ndi_r = compute_adx(pd.Series(highs), pd.Series(lows), pd.Series(closes), period=14)
+
+        # 2. Fallback mode
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        adx_fb, pdi_fb, ndi_fb = compute_adx(pd.Series(highs), pd.Series(lows), pd.Series(closes), period=14)
+
+        np.testing.assert_allclose(adx_r.to_numpy(), adx_fb.to_numpy(), rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(pdi_r.to_numpy(), pdi_fb.to_numpy(), rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(ndi_r.to_numpy(), ndi_fb.to_numpy(), rtol=1e-5, atol=1e-5)
+
+    def test_solve_risk_parity_parity(self, monkeypatch):
+        """Verify Equal Risk Contribution (ERC) Risk Parity parity between Rust and Python descent."""
+        rng = np.random.default_rng(999)
+        n_assets = 5
+        rets = rng.normal(0.0005, 0.015, size=(120, n_assets))
+        cov_mat = np.cov(rets, rowvar=False)
+
+        # 1. Rust mode
+        opt_rust = PortfolioOptimizer([f"S{i}" for i in range(n_assets)], cov_mat)
+        res_rust = opt_rust.solve_risk_parity_erc()
+
+        # 2. Fallback mode
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        opt_fb = PortfolioOptimizer([f"S{i}" for i in range(n_assets)], cov_mat)
+        res_fb = opt_fb.solve_risk_parity_erc()
+
+        for s in [f"S{i}" for i in range(n_assets)]:
+            assert math.isclose(res_rust.weights[s], res_fb.weights[s], abs_tol=1e-3)
+        assert math.isclose(res_rust.expected_return, res_fb.expected_return, abs_tol=1e-4)
+        assert math.isclose(res_rust.volatility, res_fb.volatility, abs_tol=1e-4)
+
+    def test_solve_turnover_aware_parity(self, monkeypatch):
+        """Verify turnover-aware optimizer parity between Rust and NumPy subgradient descent."""
+        rng = np.random.default_rng(777)
+        symbols = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
+        n = len(symbols)
+        rets = rng.normal(0.0005, 0.015, size=(100, n))
+        cov_mat = np.cov(rets, rowvar=False)
+        mu = np.mean(rets, axis=0)
+        prev_w = {"EURUSD": 0.25, "GBPUSD": 0.25, "USDJPY": 0.25, "XAUUSD": 0.25}
+
+        # 1. Rust mode
+        opt_rust = PortfolioOptimizer(symbols, cov_mat, expected_returns=mu)
+        res_rust = opt_rust.solve_turnover_aware(prev_weights=prev_w, churn_penalty=0.4, lambda_risk=1.5)
+
+        # 2. Fallback mode
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        opt_fb = PortfolioOptimizer(symbols, cov_mat, expected_returns=mu)
+        res_fb = opt_fb.solve_turnover_aware(prev_weights=prev_w, churn_penalty=0.4, lambda_risk=1.5)
+
+        for s in symbols:
+            assert math.isclose(res_rust.weights[s], res_fb.weights[s], abs_tol=1e-2)
+        assert math.isclose(res_rust.turnover, res_fb.turnover, abs_tol=1e-2)
+        assert math.isclose(res_rust.expected_return, res_fb.expected_return, abs_tol=1e-4)
+
+    def test_correlation_edge_density_parity(self, monkeypatch):
+        """Verify correlation edge density parity between Rust kernel and pandas correlation."""
+        rng = np.random.default_rng(555)
+        n_rows, n_cols = 60, 6
+        rets_mat = pd.DataFrame(rng.normal(0, 0.01, size=(n_rows, n_cols)), columns=[f"A{i}" for i in range(n_cols)])
+
+        detector = SchmittRegimeDetector(correlation_window=60, pair_threshold=0.25)
+        # 1. Rust mode
+        dens_rust = detector.compute_edge_density(rets_mat)
+
+        # 2. Fallback mode
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        dens_fb = detector.compute_edge_density(rets_mat)
+
+        assert math.isclose(dens_rust, dens_fb, abs_tol=1e-6)
+
+    def test_resample_candles_parity(self, monkeypatch):
+        """Verify candle resampling parity between Rust kernel and Python chunking."""
+        candles = [
+            CandleDict(
+                {
+                    "timestamp": 1700000000 + i * 3600,
+                    "time": None,
+                    "open": 100.0 + i,
+                    "high": 105.0 + i,
+                    "low": 95.0 + i,
+                    "close": 102.0 + i,
+                    "volume": 10.0 * (i + 1),
+                }
+            )
+            for i in range(20)
+        ]
+
+        # 1. Rust mode
+        res_rust = resample_candles(candles, factor=4)
+
+        # 2. Fallback mode
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        rb._LIB_INITIALIZED = False
+        rb._LIB_INSTANCE = None
+        res_fb = resample_candles(candles, factor=4)
+
+        assert len(res_rust) == len(res_fb) == 5
+        for r, f in zip(res_rust, res_fb):
+            assert r.timestamp == f.timestamp
+            assert math.isclose(r.open, f.open, abs_tol=1e-6)
+            assert math.isclose(r.high, f.high, abs_tol=1e-6)
+            assert math.isclose(r.low, f.low, abs_tol=1e-6)
+            assert math.isclose(r.close, f.close, abs_tol=1e-6)
+            assert math.isclose(r.volume, f.volume, abs_tol=1e-6)
+
 
 class TestRustEdgeCasesAndFailClosed:
     def test_empty_and_short_inputs(self):
@@ -528,6 +712,21 @@ class TestRustEdgeCasesAndFailClosed:
 
         assert eval_equity_paths_f64(np.empty((0, 0)), 10000.0, 0.5) is None
         assert cscv_pbo_from_chunks_f64(np.empty((0, 0)), np.empty((0, 0)), np.array([]), np.empty((0, 0))) is None
+
+        # Phase 1, 2, 3 kernels
+        assert find_wick_fvg_f64(np.array([]), np.array([]), 0.1) is None
+        assert find_wick_fvg_f64(np.array([1.0, 2.0]), np.array([1.0, 2.0]), 0.1) is None
+        assert dtw_distance_f64(np.array([]), np.array([]), 5) is None
+        assert adx_f64(np.array([1.0, 2.0]), np.array([1.0, 2.0]), np.array([1.0, 2.0]), 14) is None
+        assert solve_risk_parity_f64(np.empty((0, 0))) is None
+        assert (
+            solve_turnover_aware_f64(np.empty(0), np.empty((0, 0)), np.empty(0), np.empty(0), np.empty(0), np.empty(0))
+            is None
+        )
+        assert (
+            resample_candles_f64(np.empty(0), np.empty(0), np.empty(0), np.empty(0), np.empty(0), np.empty(0), 4)
+            is None
+        )
 
     def test_nan_inf_inputs_fail_closed(self):
         """Test that NaN and Inf values fail closed and return None."""

@@ -25,6 +25,7 @@ import numpy as np
 import polars as pl
 
 from monika.core.native.rust_bridge import (
+    adx_f64,
     atr_f64,
     bollinger_bands_f64,
     ema_f64,
@@ -439,6 +440,17 @@ def compute_adx_polars(
     h = _to_f64_numpy(h_s)
     l = _to_f64_numpy(l_s)
     c = _to_f64_numpy(c_s)
+
+    rust_res = adx_f64(h, l, c, period=period)
+    if rust_res is not None:
+        r_adx, r_pdi, r_ndi = rust_res
+        return pl.DataFrame(
+            {
+                "adx": pl.Series(r_adx, dtype=pl.Float64),
+                "adx_pos": pl.Series(r_pdi, dtype=pl.Float64),
+                "adx_neg": pl.Series(r_ndi, dtype=pl.Float64),
+            }
+        )
 
     close_shift = np.roll(c, 1)
     close_shift[0] = np.nan

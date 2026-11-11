@@ -683,6 +683,37 @@ def find_wick_to_wick_fvg(df: pd.DataFrame, min_atr: float = 0.0, symbol: Option
         elif any(k in clean for k in ("BTC", "ETH", "US30", "NAS100", "SPX500")):
             pip_size = 1.0
 
+    # Try high-speed Rust native accelerator first
+    try:
+        from monika.core.native.rust_bridge import find_wick_fvg_f64
+
+        if "high" in df.columns and "low" in df.columns:
+            h_arr = df["high"].to_numpy(dtype=float)
+            l_arr = df["low"].to_numpy(dtype=float)
+            rust_res = find_wick_fvg_f64(h_arr, l_arr, min_atr=min_atr)
+            if rust_res is not None:
+                indices, types, gap_lows, gap_highs, midpoints = rust_res
+                df_idx = df.index
+                for k in range(len(indices)):
+                    idx_i = indices[k]
+                    t_val = types[k]
+                    g_low = gap_lows[k]
+                    g_high = gap_highs[k]
+                    gap_size = g_high - g_low
+                    implied_fvgs.append(
+                        {
+                            "type": "bullish_implied_fvg" if t_val == 1 else "bearish_implied_fvg",
+                            "gap_low": round(float(g_low), 5),
+                            "gap_high": round(float(g_high), 5),
+                            "midpoint": round(float(midpoints[k]), 5),
+                            "time": str(df_idx[idx_i]),
+                            "gap_size_pips": round(gap_size / pip_size, 2),
+                        }
+                    )
+                return implied_fvgs
+    except Exception:
+        pass
+
     for i in range(2, len(df)):
         c1 = df.iloc[i - 2]
         c3 = df.iloc[i]

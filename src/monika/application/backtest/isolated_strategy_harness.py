@@ -175,6 +175,43 @@ def resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDi
         if current_chunk:
             chunks.append(current_chunk)
     else:
+        # Try native Rust contiguous array resampling if factor chunks align
+        try:
+            from monika.core.native.rust_bridge import resample_candles_f64
+
+            n_c = len(h1_candles)
+            if n_c >= factor:
+                ts_arr = np.array([getattr(c, "timestamp", 0) for c in h1_candles], dtype=np.int64)
+                o_arr = np.array([float(getattr(c, "open", 0.0)) for c in h1_candles], dtype=np.float64)
+                h_arr = np.array([float(getattr(c, "high", 0.0)) for c in h1_candles], dtype=np.float64)
+                l_arr = np.array([float(getattr(c, "low", 0.0)) for c in h1_candles], dtype=np.float64)
+                c_arr = np.array([float(getattr(c, "close", 0.0)) for c in h1_candles], dtype=np.float64)
+                v_arr = np.array([float(getattr(c, "volume", 0.0) or 0.0) for c in h1_candles], dtype=np.float64)
+
+                res_r = resample_candles_f64(ts_arr, o_arr, h_arr, l_arr, c_arr, v_arr, factor=factor)
+                if res_r is not None:
+                    out_ts, out_o, out_h, out_l, out_c, out_v = res_r
+                    res = []
+                    for k in range(len(out_ts)):
+                        chunk_last_idx = (k + 1) * factor - 1
+                        time_val = h1_candles[chunk_last_idx].get("time")
+                        res.append(
+                            CandleDict(
+                                {
+                                    "timestamp": int(out_ts[k]),
+                                    "time": time_val,
+                                    "open": float(out_o[k]),
+                                    "high": float(out_h[k]),
+                                    "low": float(out_l[k]),
+                                    "close": float(out_c[k]),
+                                    "volume": float(out_v[k]),
+                                }
+                            )
+                        )
+                    return res
+        except Exception:
+            pass
+
         chunks = [h1_candles[i : i + factor] for i in range(0, len(h1_candles), factor)]
 
     res = []

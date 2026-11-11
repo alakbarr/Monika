@@ -60,6 +60,20 @@ class SchmittRegimeDetector:
             return 0.0
 
         recent = returns_matrix.iloc[-self.corr_window :]
+
+        # Try fast Rust correlation edge density kernel first
+        try:
+            from monika.core.native.rust_bridge import correlation_edge_density_f64
+
+            mat_arr = recent.to_numpy(dtype=float)
+            if np.all(np.isfinite(mat_arr)):
+                rust_dens = correlation_edge_density_f64(mat_arr, threshold=self.pair_threshold)
+                if rust_dens is not None:
+                    self._last_density = rust_dens
+                    return rust_dens
+        except Exception:
+            pass
+
         corr_matrix = recent.corr().fillna(0.0).values
 
         # Extract upper triangle excluding diagonal

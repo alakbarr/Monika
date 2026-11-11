@@ -1946,3 +1946,700 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
 
     break_count as isize
 }
+
+// ============================================================================
+// PHASE 1, 2 & 3 ACCELERATOR EXTENSIONS
+// ============================================================================
+
+/// Fast Wick-to-Wick Implied FVG Detection (smc_advanced.py)
+/// High-speed scan over contiguous High/Low arrays with zero DataFrame allocations.
+#[no_mangle]
+pub extern "C" fn monika_find_wick_fvg_f64(
+    highs_ptr: *const f64,
+    lows_ptr: *const f64,
+    len: usize,
+    min_atr: f64,
+    out_indices_ptr: *mut usize,
+    out_types_ptr: *mut u8,       // 1 = bullish, 2 = bearish
+    out_gap_lows_ptr: *mut f64,
+    out_gap_highs_ptr: *mut f64,
+    out_midpoints_ptr: *mut f64,
+    max_out: usize,
+) -> isize {
+    if highs_ptr.is_null()
+        || lows_ptr.is_null()
+        || out_indices_ptr.is_null()
+        || out_types_ptr.is_null()
+        || out_gap_lows_ptr.is_null()
+        || out_gap_highs_ptr.is_null()
+        || out_midpoints_ptr.is_null()
+        || len < 3
+        || max_out == 0
+    {
+        return -1;
+    }
+
+    let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
+    let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
+    let out_indices = unsafe { slice::from_raw_parts_mut(out_indices_ptr, max_out) };
+    let out_types = unsafe { slice::from_raw_parts_mut(out_types_ptr, max_out) };
+    let out_gap_lows = unsafe { slice::from_raw_parts_mut(out_gap_lows_ptr, max_out) };
+    let out_gap_highs = unsafe { slice::from_raw_parts_mut(out_gap_highs_ptr, max_out) };
+    let out_midpoints = unsafe { slice::from_raw_parts_mut(out_midpoints_ptr, max_out) };
+
+    let atr_thresh = if min_atr > 0.0 { min_atr * 0.2 } else { 0.0 };
+    let mut count = 0usize;
+
+    for i in 2..len {
+        if count >= max_out {
+            break;
+        }
+        let c1_h = highs[i - 2];
+        let c1_l = lows[i - 2];
+        let c3_h = highs[i];
+        let c3_l = lows[i];
+
+        if !c1_h.is_finite() || !c1_l.is_finite() || !c3_h.is_finite() || !c3_l.is_finite() {
+            continue;
+        }
+
+        // Bullish Implied FVG: c3.low > c1.high
+        if c3_l > c1_h {
+            let gap_size = c3_l - c1_h;
+            if gap_size >= atr_thresh {
+                out_indices[count] = i;
+                out_types[count] = 1;
+                out_gap_lows[count] = c1_h;
+                out_gap_highs[count] = c3_l;
+                out_midpoints[count] = (c1_h + c3_l) * 0.5;
+                count += 1;
+            }
+        }
+        // Bearish Implied FVG: c3.high < c1.low
+        else if c3_h < c1_l {
+            let gap_size = c1_l - c3_h;
+            if gap_size >= atr_thresh {
+                out_indices[count] = i;
+                out_types[count] = 2;
+                out_gap_lows[count] = c3_h;
+                out_gap_highs[count] = c1_l;
+                out_midpoints[count] = (c1_l + c3_h) * 0.5;
+                count += 1;
+            }
+        }
+    }
+
+    count as isize
+}
+
+/// Dynamic Time Warping (DTW) Distance with Sakoe-Chiba constraint band.
+/// O(N * 2R) time complexity with bounded linear matrix allocation.
+#[no_mangle]
+pub extern "C" fn monika_dtw_distance_f64(
+    a_ptr: *const f64,
+    a_len: usize,
+    b_ptr: *const f64,
+    b_len: usize,
+    radius: usize,
+    out_dist: *mut f64,
+) -> i32 {
+    if a_ptr.is_null() || b_ptr.is_null() || out_dist.is_null() || a_len == 0 || b_len == 0 {
+        return -1;
+    }
+
+    let a = unsafe { slice::from_raw_parts(a_ptr, a_len) };
+    let b = unsafe { slice::from_raw_parts(b_ptr, b_len) };
+
+    let n = a_len;
+    let m = b_len;
+    let r = radius;
+
+    let stride = m + 1;
+    let mut dtw = vec![f64::INFINITY; (n + 1) * stride];
+    dtw[0] = 0.0;
+
+    for i in 1..=n {
+        let j_lo = if i > r { i - r } else { 1 };
+        let j_hi = (i + r).min(m);
+        let a_val = a[i - 1];
+
+        let row_curr = i * stride;
+        let row_prev = (i - 1) * stride;
+
+        for j in j_lo..=j_hi {
+            let cost = (a_val - b[j - 1]).powi(2);
+            let ins = dtw[row_prev + j];
+            let del = dtw[row_curr + (j - 1)];
+            let mch = dtw[row_prev + (j - 1)];
+
+            let min_prev = ins.min(del).min(mch);
+            dtw[row_curr + j] = cost + min_prev;
+        }
+    }
+
+    let raw_dtw = dtw[n * stride + m];
+    let norm = (raw_dtw.sqrt()) / (n.max(1) as f64).sqrt();
+    unsafe {
+        *out_dist = norm;
+    }
+    0
+}
+
+/// Wilder's Average Directional Index (ADX) & Directional Movement (+DI, -DI)
+/// 100% numerical parity with compute_adx_polars
+#[no_mangle]
+pub extern "C" fn monika_adx_f64(
+    highs_ptr: *const f64,
+    lows_ptr: *const f64,
+    closes_ptr: *const f64,
+    len: usize,
+    period: usize,
+    out_adx_ptr: *mut f64,
+    out_plus_di_ptr: *mut f64,
+    out_minus_di_ptr: *mut f64,
+) -> i32 {
+    if highs_ptr.is_null()
+        || lows_ptr.is_null()
+        || closes_ptr.is_null()
+        || out_adx_ptr.is_null()
+        || out_plus_di_ptr.is_null()
+        || out_minus_di_ptr.is_null()
+        || len == 0
+        || period < 1
+        || len < period * 2
+    {
+        return -1;
+    }
+
+    let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
+    let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
+    let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
+    let out_adx = unsafe { slice::from_raw_parts_mut(out_adx_ptr, len) };
+    let out_plus_di = unsafe { slice::from_raw_parts_mut(out_plus_di_ptr, len) };
+    let out_minus_di = unsafe { slice::from_raw_parts_mut(out_minus_di_ptr, len) };
+
+    out_adx.fill(0.0);
+    out_plus_di.fill(0.0);
+    out_minus_di.fill(0.0);
+
+    let n = len;
+    let p_float = period as f64;
+    let trs_len = n - (period - 1);
+
+    let mut valid_dm = vec![0.0; n - 1];
+    let mut pos = vec![0.0; n - 1];
+    let mut neg = vec![0.0; n - 1];
+
+    for k in 0..(n - 1) {
+        let h = highs[k + 1];
+        let l = lows[k + 1];
+        let c_prev = closes[k];
+
+        let pdm = h.max(c_prev);
+        let pdn = l.min(c_prev);
+        valid_dm[k] = pdm - pdn;
+
+        let diff_up = highs[k + 1] - highs[k];
+        let diff_down = lows[k] - lows[k + 1];
+
+        pos[k] = if diff_up > diff_down && diff_up > 0.0 { diff_up } else { 0.0 };
+        neg[k] = if diff_down > diff_up && diff_down > 0.0 { diff_down } else { 0.0 };
+    }
+
+    let mut trs = vec![0.0; trs_len];
+    let mut dip = vec![0.0; trs_len];
+    let mut din = vec![0.0; trs_len];
+
+    let mut sum_dm = 0.0;
+    let mut sum_pos = 0.0;
+    let mut sum_neg = 0.0;
+    for k in 0..period {
+        sum_dm += valid_dm[k];
+        sum_pos += pos[k];
+        sum_neg += neg[k];
+    }
+    trs[0] = sum_dm;
+    dip[0] = sum_pos;
+    din[0] = sum_neg;
+
+    if trs_len > 1 {
+        for i in 1..(trs_len - 1) {
+            let dm_val = valid_dm[period - 1 + i];
+            trs[i] = trs[i - 1] - (trs[i - 1] / p_float) + dm_val;
+
+            let pos_val = pos[period - 1 + i];
+            dip[i] = dip[i - 1] - (dip[i - 1] / p_float) + pos_val;
+
+            let neg_val = neg[period - 1 + i];
+            din[i] = din[i - 1] - (din[i - 1] / p_float) + neg_val;
+        }
+    }
+
+    let mut dx = vec![0.0; trs_len];
+    for i in 0..trs_len {
+        let (dip_pct, din_pct) = if trs[i] != 0.0 {
+            (100.0 * (dip[i] / trs[i]), 100.0 * (din[i] / trs[i]))
+        } else {
+            (0.0, 0.0)
+        };
+        let sum_di = dip_pct + din_pct;
+        dx[i] = if sum_di != 0.0 {
+            100.0 * (dip_pct - din_pct).abs() / sum_di
+        } else {
+            0.0
+        };
+    }
+
+    let mut adx_series = vec![0.0; trs_len];
+    let mut sum_dx = 0.0;
+    for k in 0..period {
+        sum_dx += dx[k];
+    }
+    adx_series[period] = sum_dx / p_float;
+
+    for i in (period + 1)..trs_len {
+        adx_series[i] = ((adx_series[i - 1] * (p_float - 1.0)) + dx[i - 1]) / p_float;
+    }
+
+    for k in (period - 1)..n {
+        out_adx[k] = adx_series[k - (period - 1)];
+    }
+
+    if trs_len > 1 {
+        for i in 1..(trs_len - 1) {
+            if trs[i] != 0.0 && (i + period) < n {
+                out_plus_di[i + period] = 100.0 * (dip[i] / trs[i]);
+                out_minus_di[i + period] = 100.0 * (din[i] / trs[i]);
+            }
+        }
+    }
+
+    0
+}
+
+/// Equal Risk Contribution (ERC) Risk Parity via Cyclical Coordinate Descent
+#[no_mangle]
+pub extern "C" fn monika_solve_risk_parity_f64(
+    cov_ptr: *const f64,
+    n: usize,
+    max_iter: usize,
+    out_weights_ptr: *mut f64,
+) -> i32 {
+    if cov_ptr.is_null() || out_weights_ptr.is_null() || n == 0 {
+        return -1;
+    }
+
+    if n == 1 {
+        unsafe { *out_weights_ptr = 1.0; }
+        return 0;
+    }
+
+    let cov = unsafe { slice::from_raw_parts(cov_ptr, n * n) };
+    let out_weights = unsafe { slice::from_raw_parts_mut(out_weights_ptr, n) };
+
+    let mut w = vec![1.0 / (n as f64); n];
+    let b = 1.0 / (n as f64);
+
+    let iters = if max_iter == 0 { 100 } else { max_iter };
+
+    for _ in 0..iters {
+        for i in 0..n {
+            let mut cov_w_i = 0.0;
+            let row_offset = i * n;
+            for j in 0..n {
+                cov_w_i += cov[row_offset + j] * w[j];
+            }
+
+            let a = cov[row_offset + i];
+            let big_b = cov_w_i - a * w[i];
+            let disc = big_b * big_b + 4.0 * a * b;
+
+            if disc >= 0.0 && a > 1e-12 {
+                w[i] = (-big_b + disc.sqrt()) / (2.0 * a);
+            }
+        }
+    }
+
+    let mut sum_w = 0.0;
+    for i in 0..n {
+        if w[i] < 1e-6 {
+            w[i] = 1e-6;
+        }
+        sum_w += w[i];
+    }
+
+    if sum_w > 1e-12 {
+        for i in 0..n {
+            out_weights[i] = w[i] / sum_w;
+        }
+    } else {
+        for i in 0..n {
+            out_weights[i] = 1.0 / (n as f64);
+        }
+    }
+
+    0
+}
+
+fn project_vector_bounded_simplex_rs(v: &[f64], upper_bounds: &[f64], out_w: &mut [f64]) {
+    let n = v.len();
+    if n == 0 {
+        return;
+    }
+    let u_sum: f64 = upper_bounds.iter().sum();
+    if u_sum < 1.0 - 1e-9 {
+        if u_sum > 0.0 {
+            for i in 0..n {
+                out_w[i] = upper_bounds[i] / u_sum;
+            }
+        } else {
+            out_w.fill(1.0 / (n as f64));
+        }
+        return;
+    }
+
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    for &val in v {
+        if val < min_v { min_v = val; }
+        if val > max_v { max_v = val; }
+    }
+    let mut low = min_v - 2.0;
+    let mut high = max_v + 2.0;
+    let mut mid = 0.0;
+
+    for _ in 0..60 {
+        mid = (low + high) * 0.5;
+        let mut s = 0.0;
+        for i in 0..n {
+            let clipped = (v[i] - mid).clamp(0.0, upper_bounds[i]);
+            s += clipped;
+        }
+        if (s - 1.0).abs() < 1e-12 {
+            break;
+        }
+        if s > 1.0 {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+
+    let mut sum_w = 0.0;
+    for i in 0..n {
+        let clipped = (v[i] - mid).clamp(0.0, upper_bounds[i]);
+        out_w[i] = clipped;
+        sum_w += clipped;
+    }
+    if sum_w > 0.0 {
+        for i in 0..n {
+            out_w[i] /= sum_w;
+        }
+    } else {
+        out_w.fill(1.0 / (n as f64));
+    }
+}
+
+fn project_with_groups_rs(
+    w_in: &[f64],
+    asset_bounds: &[f64],
+    group_indices: &[usize],
+    group_caps: &[f64],
+    num_groups: usize,
+    n: usize,
+    out_w: &mut [f64],
+) {
+    let mut temp = vec![0.0; n];
+    project_vector_bounded_simplex_rs(w_in, asset_bounds, &mut temp);
+
+    let mut headroom = vec![0.0; n];
+    for _ in 0..20 {
+        let mut violated = false;
+        for grp in 0..num_groups {
+            let cap = group_caps[grp];
+            let mut grp_sum = 0.0;
+            for i in 0..n {
+                if group_indices[i] == grp {
+                    grp_sum += temp[i];
+                }
+            }
+            if grp_sum > cap + 1e-6 {
+                violated = true;
+                let excess = grp_sum - cap;
+                let scale = cap / grp_sum;
+                for i in 0..n {
+                    if group_indices[i] == grp {
+                        temp[i] *= scale;
+                    }
+                }
+
+                let mut hr_sum = 0.0;
+                let mut other_count = 0usize;
+                for i in 0..n {
+                    if group_indices[i] != grp {
+                        let hr = (asset_bounds[i] - temp[i]).max(0.0);
+                        headroom[i] = hr;
+                        hr_sum += hr;
+                        other_count += 1;
+                    } else {
+                        headroom[i] = 0.0;
+                    }
+                }
+
+                if other_count > 0 {
+                    if hr_sum > 1e-9 {
+                        for i in 0..n {
+                            if group_indices[i] != grp {
+                                temp[i] += excess * (headroom[i] / hr_sum);
+                            }
+                        }
+                    } else {
+                        let share = excess / (other_count as f64);
+                        for i in 0..n {
+                            if group_indices[i] != grp {
+                                temp[i] += share;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !violated {
+            break;
+        }
+    }
+
+    project_vector_bounded_simplex_rs(&temp, asset_bounds, out_w);
+}
+
+/// Turnover-Aware Quadratic Utility Optimizer
+/// min_w  - w'mu + lambda * w'Sigma w + gamma * ||w - w_prev||_1
+/// subject to sum(w) = 1, 0 <= w_i <= asset_bounds[i], and group caps.
+#[no_mangle]
+pub extern "C" fn monika_solve_turnover_aware_f64(
+    returns_ptr: *const f64,
+    cov_ptr: *const f64,
+    w_prev_ptr: *const f64,
+    asset_bounds_ptr: *const f64,
+    group_indices_ptr: *const usize,
+    group_caps_ptr: *const f64,
+    num_groups: usize,
+    n: usize,
+    churn_penalty: f64,
+    lambda_risk: f64,
+    max_iter: usize,
+    out_weights_ptr: *mut f64,
+) -> i32 {
+    if returns_ptr.is_null()
+        || cov_ptr.is_null()
+        || w_prev_ptr.is_null()
+        || asset_bounds_ptr.is_null()
+        || group_indices_ptr.is_null()
+        || group_caps_ptr.is_null()
+        || out_weights_ptr.is_null()
+        || n == 0
+        || max_iter == 0
+    {
+        return -1;
+    }
+
+    let returns = unsafe { slice::from_raw_parts(returns_ptr, n) };
+    let cov = unsafe { slice::from_raw_parts(cov_ptr, n * n) };
+    let w_prev = unsafe { slice::from_raw_parts(w_prev_ptr, n) };
+    let asset_bounds = unsafe { slice::from_raw_parts(asset_bounds_ptr, n) };
+    let group_indices = unsafe { slice::from_raw_parts(group_indices_ptr, n) };
+    let group_caps = unsafe { slice::from_raw_parts(group_caps_ptr, num_groups) };
+    let out_weights = unsafe { slice::from_raw_parts_mut(out_weights_ptr, n) };
+
+    let mut w = vec![0.0; n];
+    project_with_groups_rs(w_prev, asset_bounds, group_indices, group_caps, num_groups, n, &mut w);
+
+    let mut grad = vec![0.0; n];
+    let mut w_next = vec![0.0; n];
+    let lr = 0.02;
+
+    for t in 0..max_iter {
+        let step_size = lr / (1.0 + (t as f64) * 0.1).sqrt();
+
+        for i in 0..n {
+            let row = i * n;
+            let mut sigma_w_i = 0.0;
+            for j in 0..n {
+                sigma_w_i += cov[row + j] * w[j];
+            }
+            let diff = w[i] - w_prev[i];
+            let sign = if diff > 1e-12 {
+                1.0
+            } else if diff < -1e-12 {
+                -1.0
+            } else {
+                0.0
+            };
+
+            grad[i] = -returns[i] + (2.0 * lambda_risk * sigma_w_i) + (churn_penalty * sign);
+            w_next[i] = w[i] - step_size * grad[i];
+        }
+
+        project_with_groups_rs(&w_next, asset_bounds, group_indices, group_caps, num_groups, n, &mut w);
+    }
+
+    project_with_groups_rs(&w, asset_bounds, group_indices, group_caps, num_groups, n, out_weights);
+
+    0
+}
+
+/// Correlation Edge Density Kernel
+/// Computes pairwise Pearson correlation upper-triangle and returns density of pairs >= threshold
+#[no_mangle]
+pub extern "C" fn monika_correlation_edge_density_f64(
+    matrix_ptr: *const f64,
+    t_rows: usize,
+    m_cols: usize,
+    threshold: f64,
+    out_density_ptr: *mut f64,
+) -> i32 {
+    if matrix_ptr.is_null() || out_density_ptr.is_null() || t_rows < 2 || m_cols < 2 {
+        return -1;
+    }
+
+    let matrix = unsafe { slice::from_raw_parts(matrix_ptr, t_rows * m_cols) };
+    let t_f64 = t_rows as f64;
+
+    let mut means = vec![0.0; m_cols];
+    let mut stds = vec![0.0; m_cols];
+
+    for j in 0..m_cols {
+        let mut sum = 0.0;
+        for t in 0..t_rows {
+            sum += matrix[t * m_cols + j];
+        }
+        let mean = sum / t_f64;
+        means[j] = mean;
+
+        let mut sum_sq = 0.0;
+        for t in 0..t_rows {
+            let diff = matrix[t * m_cols + j] - mean;
+            sum_sq += diff * diff;
+        }
+        stds[j] = (sum_sq / (t_f64 - 1.0).max(1.0)).sqrt();
+    }
+
+    let mut high_corr_count = 0usize;
+    let mut total_pairs = 0usize;
+
+    for i in 0..m_cols {
+        let std_i = stds[i];
+        let mean_i = means[i];
+        for j in (i + 1)..m_cols {
+            total_pairs += 1;
+            let std_j = stds[j];
+            let mean_j = means[j];
+
+            if std_i > 1e-12 && std_j > 1e-12 {
+                let mut cov = 0.0;
+                for t in 0..t_rows {
+                    cov += (matrix[t * m_cols + i] - mean_i) * (matrix[t * m_cols + j] - mean_j);
+                }
+                let denom = (t_f64 - 1.0).max(1.0) * std_i * std_j;
+                let r = (cov / denom).abs();
+                if r >= threshold {
+                    high_corr_count += 1;
+                }
+            }
+        }
+    }
+
+    if total_pairs == 0 {
+        unsafe { *out_density_ptr = 0.0; }
+    } else {
+        unsafe { *out_density_ptr = (high_corr_count as f64) / (total_pairs as f64); }
+    }
+
+    0
+}
+
+/// Candle Resampling Kernel
+/// Resamples continuous OHLCV arrays by integer aggregation factor (e.g. 4 for H1 -> H4)
+#[no_mangle]
+pub extern "C" fn monika_resample_candles_f64(
+    timestamps_ptr: *const i64,
+    opens_ptr: *const f64,
+    highs_ptr: *const f64,
+    lows_ptr: *const f64,
+    closes_ptr: *const f64,
+    volumes_ptr: *const f64,
+    len: usize,
+    factor: usize,
+    out_timestamps_ptr: *mut i64,
+    out_opens_ptr: *mut f64,
+    out_highs_ptr: *mut f64,
+    out_lows_ptr: *mut f64,
+    out_closes_ptr: *mut f64,
+    out_volumes_ptr: *mut f64,
+    max_out: usize,
+) -> isize {
+    if timestamps_ptr.is_null()
+        || opens_ptr.is_null()
+        || highs_ptr.is_null()
+        || lows_ptr.is_null()
+        || closes_ptr.is_null()
+        || volumes_ptr.is_null()
+        || out_timestamps_ptr.is_null()
+        || out_opens_ptr.is_null()
+        || out_highs_ptr.is_null()
+        || out_lows_ptr.is_null()
+        || out_closes_ptr.is_null()
+        || out_volumes_ptr.is_null()
+        || len == 0
+        || factor == 0
+        || max_out == 0
+    {
+        return -1;
+    }
+
+    let timestamps = unsafe { slice::from_raw_parts(timestamps_ptr, len) };
+    let opens = unsafe { slice::from_raw_parts(opens_ptr, len) };
+    let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
+    let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
+    let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
+    let volumes = unsafe { slice::from_raw_parts(volumes_ptr, len) };
+
+    let out_ts = unsafe { slice::from_raw_parts_mut(out_timestamps_ptr, max_out) };
+    let out_o = unsafe { slice::from_raw_parts_mut(out_opens_ptr, max_out) };
+    let out_h = unsafe { slice::from_raw_parts_mut(out_highs_ptr, max_out) };
+    let out_l = unsafe { slice::from_raw_parts_mut(out_lows_ptr, max_out) };
+    let out_c = unsafe { slice::from_raw_parts_mut(out_closes_ptr, max_out) };
+    let out_v = unsafe { slice::from_raw_parts_mut(out_volumes_ptr, max_out) };
+
+    let mut out_count = 0usize;
+    let mut i = 0usize;
+
+    while i + factor <= len && out_count < max_out {
+        let chunk_end = i + factor;
+        let c_open = opens[i];
+        let mut c_high = highs[i];
+        let mut c_low = lows[i];
+        let mut c_vol = 0.0;
+
+        for k in i..chunk_end {
+            if highs[k] > c_high { c_high = highs[k]; }
+            if lows[k] < c_low { c_low = lows[k]; }
+            c_vol += volumes[k];
+        }
+
+        let c_close = closes[chunk_end - 1];
+        let c_ts = timestamps[chunk_end - 1];
+
+        out_ts[out_count] = c_ts;
+        out_o[out_count] = c_open;
+        out_h[out_count] = c_high;
+        out_l[out_count] = c_low;
+        out_c[out_count] = c_close;
+        out_v[out_count] = c_vol;
+
+        out_count += 1;
+        i += factor;
+    }
+
+    out_count as isize
+}
