@@ -175,7 +175,7 @@ export const AnalogDial: React.FC<AnalogDialProps> = ({
             color: 'var(--color-ink-soft)',
             textTransform: 'uppercase',
             letterSpacing: '0.06em',
-            marginTop: '2px',
+            marginTop: '4px',
           }}
         >
           {label}

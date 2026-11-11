@@ -11,6 +11,7 @@ interface FactorHeatmapProps {
     p_value?: number;
     significant?: boolean;
   }>;
+  isLive?: boolean;
 }
 
 const FACTOR_LABELS: Record<string, string> = {
@@ -28,7 +29,7 @@ const FACTOR_LABELS: Record<string, string> = {
   session_prime: 'London / NY Prime Session',
 };
 
-export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
+export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data, isLive }) => {
   const [viewMode, setViewMode] = useState<'matrix' | 'list'>('matrix');
   const [filterSignificantOnly, setFilterSignificantOnly] = useState<boolean>(false);
 
@@ -54,55 +55,80 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
     return Math.max(-1, Math.min(1, 2 * (p - 0.5)));
   };
 
+  const isStaticFallback = isLive === false || (isLive === undefined && rawEntries.length > 0 && rawEntries.every(([, s]) => s.total === 0));
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', fontFamily: 'var(--font-precision)' }}>
-      {/* View Switcher & Filter Controls */}
+      {/* View Switcher, Fallback Badge & Filter Controls */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--color-ink-soft)', textTransform: 'uppercase' }}>
-            FACTOR VIEW:
-          </span>
-          <div style={{ display: 'inline-flex', border: '1px solid var(--color-rule)', borderRadius: '2px', overflow: 'hidden' }}>
-            <button
-              type="button"
-              onClick={() => { sounds.playClick('toggle'); setViewMode('matrix'); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontFamily: 'var(--font-precision)',
-                fontWeight: viewMode === 'matrix' ? 800 : 500,
-                background: viewMode === 'matrix' ? 'var(--color-win-yellow)' : 'var(--color-paper-raised)',
-                color: viewMode === 'matrix' ? 'var(--color-on-win-yellow)' : 'var(--color-ink-soft)',
-                border: 'none',
-                borderRight: '1px solid var(--color-rule)',
-                cursor: 'pointer',
-              }}
-            >
-              <LayoutGrid size={12} /> 2D MATRIX
-            </button>
-            <button
-              type="button"
-              onClick={() => { sounds.playClick('toggle'); setViewMode('list'); }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '3px 8px',
-                fontSize: '11px',
-                fontFamily: 'var(--font-precision)',
-                fontWeight: viewMode === 'list' ? 800 : 500,
-                background: viewMode === 'list' ? 'var(--color-win-yellow)' : 'var(--color-paper-raised)',
-                color: viewMode === 'list' ? 'var(--color-on-win-yellow)' : 'var(--color-ink-soft)',
-                border: 'none',
-                cursor: 'pointer',
-              }}
-            >
-              <ListFilter size={12} /> RANKED LIST
-            </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-secondary, var(--color-ink-soft))', textTransform: 'uppercase' }}>
+              FACTOR VIEW:
+            </span>
+            <div style={{ display: 'inline-flex', border: '1px solid var(--border-default, var(--color-rule))', borderRadius: '2px', overflow: 'hidden' }}>
+              <button
+                type="button"
+                onClick={() => { sounds.playClick('toggle'); setViewMode('matrix'); }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '3px 8px',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-precision)',
+                  fontWeight: viewMode === 'matrix' ? 800 : 500,
+                  background: viewMode === 'matrix' ? 'var(--color-win-yellow)' : 'var(--bg-elevated, var(--color-paper-raised))',
+                  color: viewMode === 'matrix' ? 'var(--color-on-win-yellow)' : 'var(--text-secondary, var(--color-ink-soft))',
+                  border: 'none',
+                  borderRight: '1px solid var(--border-default, var(--color-rule))',
+                  cursor: 'pointer',
+                }}
+              >
+                <LayoutGrid size={12} /> 2D MATRIX
+              </button>
+              <button
+                type="button"
+                onClick={() => { sounds.playClick('toggle'); setViewMode('list'); }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '3px 8px',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-precision)',
+                  fontWeight: viewMode === 'list' ? 800 : 500,
+                  background: viewMode === 'list' ? 'var(--color-win-yellow)' : 'var(--bg-elevated, var(--color-paper-raised))',
+                  color: viewMode === 'list' ? 'var(--color-on-win-yellow)' : 'var(--text-secondary, var(--color-ink-soft))',
+                  border: 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                <ListFilter size={12} /> RANKED LIST
+              </button>
+            </div>
           </div>
+
+          {/* Static Baseline Fallback Badge */}
+          {isStaticFallback && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: '3px 8px',
+                fontSize: '11px',
+                fontWeight: 700,
+                fontFamily: 'var(--font-precision)',
+                letterSpacing: '0.04em',
+                background: 'color-mix(in srgb, var(--color-warn) 12%, var(--bg-surface, var(--color-paper)))',
+                border: '1px solid var(--color-brass)',
+                color: 'var(--color-brass)',
+                borderRadius: '2px',
+              }}
+            >
+              [ STATIC BASELINE ESTIMATE — NOT LIVE ROLLING CORRELATION ]
+            </span>
+          )}
         </div>
 
         {/* Significance filter toggle */}
@@ -120,14 +146,16 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
             fontSize: '11px',
             fontFamily: 'var(--font-precision)',
             fontWeight: filterSignificantOnly ? 800 : 600,
-            background: filterSignificantOnly ? 'rgba(232, 185, 74, 0.2)' : 'var(--color-paper)',
-            color: filterSignificantOnly ? 'var(--color-ink)' : 'var(--color-ink-soft)',
-            border: `1px solid ${filterSignificantOnly ? 'var(--color-brass)' : 'var(--color-rule)'}`,
+            background: filterSignificantOnly
+              ? 'color-mix(in srgb, var(--color-brass) 18%, var(--bg-surface, var(--color-paper)))'
+              : 'var(--bg-elevated, var(--color-paper))',
+            color: filterSignificantOnly ? 'var(--text-primary, var(--color-ink))' : 'var(--text-secondary, var(--color-ink-soft))',
+            border: `1px solid ${filterSignificantOnly ? 'var(--color-brass)' : 'var(--border-default, var(--color-rule))'}`,
             borderRadius: '2px',
             cursor: 'pointer',
           }}
         >
-          <Sparkles size={12} color={filterSignificantOnly ? 'var(--color-brass)' : 'var(--color-ink-soft)'} />
+          <Sparkles size={12} color={filterSignificantOnly ? 'var(--color-brass)' : 'var(--text-secondary, var(--color-ink-soft))'} />
           {filterSignificantOnly ? 'SHOWING SIGNIFICANT ONLY (FDR)' : 'ALL FACTORS'}
         </button>
       </div>
@@ -151,24 +179,24 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
             const isHigh = winRatePct >= 55;
             const isLow = winRatePct < 45;
 
-            // Background heat styling
+            // Background heat styling with theme-aware CSS variables for Light & Dark mode contrast
             const bgHeat = isHigh
-              ? 'rgba(34, 197, 94, 0.12)'
+              ? 'color-mix(in srgb, var(--color-profit) 12%, var(--bg-surface, var(--color-paper)))'
               : isLow
-              ? 'rgba(239, 68, 68, 0.12)'
-              : 'rgba(232, 185, 74, 0.08)';
+              ? 'color-mix(in srgb, var(--color-loss) 12%, var(--bg-surface, var(--color-paper)))'
+              : 'color-mix(in srgb, var(--color-warn) 8%, var(--bg-surface, var(--color-paper)))';
 
             const borderColor = isHigh
-              ? 'var(--color-ledger-green)'
+              ? 'var(--color-profit)'
               : isLow
-              ? 'var(--color-ledger-red)'
-              : 'var(--color-rule)';
+              ? 'var(--color-loss)'
+              : 'var(--border-default, var(--color-rule))';
 
             const textBadgeColor = isHigh
-              ? 'var(--color-ledger-green)'
+              ? 'var(--color-profit)'
               : isLow
-              ? 'var(--color-ledger-red)'
-              : 'var(--color-brass)';
+              ? 'var(--color-loss)'
+              : 'var(--color-warn)';
 
             return (
               <div
@@ -233,21 +261,21 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
                         borderRadius: '2px',
                         fontWeight: 700,
                         background: stats.assessment === 'STRONG_PREDICTOR'
-                          ? 'rgba(34, 197, 94, 0.2)'
+                          ? 'color-mix(in srgb, var(--color-profit) 16%, var(--bg-surface, var(--color-paper)))'
                           : stats.assessment === 'NEGATIVE_PREDICTOR'
-                          ? 'rgba(239, 68, 68, 0.2)'
-                          : 'rgba(217, 119, 6, 0.15)',
+                          ? 'color-mix(in srgb, var(--color-loss) 16%, var(--bg-surface, var(--color-paper)))'
+                          : 'color-mix(in srgb, var(--color-warn) 14%, var(--bg-surface, var(--color-paper)))',
                         color: stats.assessment === 'STRONG_PREDICTOR'
-                          ? 'var(--color-ledger-green)'
+                          ? 'var(--color-profit)'
                           : stats.assessment === 'NEGATIVE_PREDICTOR'
-                          ? 'var(--color-ledger-red)'
-                          : 'var(--color-brass)',
+                          ? 'var(--color-loss)'
+                          : 'var(--color-warn)',
                         border: `1px solid ${
                           stats.assessment === 'STRONG_PREDICTOR'
-                            ? 'var(--color-ledger-green)'
+                            ? 'var(--color-profit)'
                             : stats.assessment === 'NEGATIVE_PREDICTOR'
-                            ? 'var(--color-ledger-red)'
-                            : 'var(--color-brass)'
+                            ? 'var(--color-loss)'
+                            : 'var(--color-warn)'
                         }`,
                         display: 'inline-block',
                       }}
@@ -269,10 +297,10 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
             const isHigh = winRatePct >= 55;
             const isMed = winRatePct >= 45;
             const color = isHigh
-              ? 'var(--color-ledger-green)'
+              ? 'var(--color-profit)'
               : isMed
-              ? 'var(--color-brass)'
-              : 'var(--color-ledger-red)';
+              ? 'var(--color-warn)'
+              : 'var(--color-loss)';
             const barWidth = `${Math.min(100, Math.max(0, winRatePct))}%`;
 
             return (
@@ -288,7 +316,7 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
                   <span
                     style={{
                       fontSize: 'var(--text-xs)',
-                      color: 'var(--color-ink)',
+                      color: 'var(--text-primary, var(--color-ink))',
                       fontWeight: 'var(--weight-bold)',
                       display: 'flex',
                       alignItems: 'center',
@@ -304,21 +332,21 @@ export const FactorHeatmap: React.FC<FactorHeatmapProps> = ({ data }) => {
                           borderRadius: '2px',
                           fontWeight: 700,
                           background: stats.assessment === 'STRONG_PREDICTOR'
-                            ? 'rgba(34, 197, 94, 0.15)'
+                            ? 'color-mix(in srgb, var(--color-profit) 16%, var(--bg-surface, var(--color-paper)))'
                             : stats.assessment === 'NEGATIVE_PREDICTOR'
-                            ? 'rgba(239, 68, 68, 0.15)'
-                            : 'rgba(217, 119, 6, 0.15)',
+                            ? 'color-mix(in srgb, var(--color-loss) 16%, var(--bg-surface, var(--color-paper)))'
+                            : 'color-mix(in srgb, var(--color-warn) 14%, var(--bg-surface, var(--color-paper)))',
                           color: stats.assessment === 'STRONG_PREDICTOR'
                             ? 'var(--color-profit)'
                             : stats.assessment === 'NEGATIVE_PREDICTOR'
                             ? 'var(--color-loss)'
-                            : 'var(--color-warning)',
+                            : 'var(--color-warn)',
                           border: `1px solid ${
                             stats.assessment === 'STRONG_PREDICTOR'
                               ? 'var(--color-profit)'
                               : stats.assessment === 'NEGATIVE_PREDICTOR'
                               ? 'var(--color-loss)'
-                              : 'var(--color-warning)'
+                              : 'var(--color-warn)'
                           }`,
                         }}
                       >

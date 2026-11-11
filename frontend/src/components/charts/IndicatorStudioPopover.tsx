@@ -207,7 +207,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({
                 {isSymbolOverride && (
                   <span
                     style={{
-                      fontSize: '10px',
+                      fontSize: '11px',
                       padding: '1px 6px',
                       background: 'var(--color-warn-bg, rgba(217, 119, 6, 0.15))',
                       color: 'var(--color-warn)',
@@ -456,7 +456,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({
             <span>Overlays</span>
             <span
               style={{
-                fontSize: '10px',
+                fontSize: '11px',
                 padding: '0 5px',
                 borderRadius: '999px',
                 background: 'var(--color-well-sunken, rgba(0,0,0,0.06))',
@@ -496,7 +496,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({
             <span>Oscillators</span>
             <span
               style={{
-                fontSize: '10px',
+                fontSize: '11px',
                 padding: '0 5px',
                 borderRadius: '999px',
                 background: 'var(--color-well-sunken, rgba(0,0,0,0.06))',
@@ -535,7 +535,7 @@ export const IndicatorStudioPopover: React.FC<IndicatorStudioPopoverProps> = ({
             <span>SMC & Structure</span>
             <span
               style={{
-                fontSize: '10px',
+                fontSize: '11px',
                 padding: '0 5px',
                 borderRadius: '999px',
                 background: 'var(--color-well-sunken, rgba(0,0,0,0.06))',

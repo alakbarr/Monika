@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ConfirmModal } from '../../ui/ConfirmModal';
 
 export type ConfigSectionType = 'risk' | 'symbols' | 'llm' | 'scheduler' | 'paper' | 'raw';
 
@@ -174,6 +175,8 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
   setRawYaml,
   schema,
 }) => {
+  const [showLiveConfirm, setShowLiveConfirm] = useState(false);
+
   return (
     <>
       {/* 1. Risk Management */}
@@ -566,7 +569,14 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
                 id="paper_enabled"
                 disabled={!isAdmin}
                 checked={Boolean(getFieldValue(['trading', 'paper_trading', 'enabled'], true))}
-                onChange={(e) => updateField(['trading', 'paper_trading', 'enabled'], e.target.checked)}
+                onChange={(e) => {
+                  const currentVal = Boolean(getFieldValue(['trading', 'paper_trading', 'enabled'], true));
+                  if (!e.target.checked && currentVal) {
+                    setShowLiveConfirm(true);
+                  } else {
+                    updateField(['trading', 'paper_trading', 'enabled'], e.target.checked);
+                  }
+                }}
                 style={{ width: 18, height: 18, accentColor: 'var(--color-primary)' }}
               />
               <label htmlFor="paper_enabled" style={{ fontSize: '14px', fontWeight: 600, color: 'var(--color-text-white)', cursor: 'pointer' }}>
@@ -677,6 +687,22 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={showLiveConfirm}
+        title="S0 CAPITAL SHIELD — LIVE EXECUTION CONFIRMATION"
+        actionSummary="WARNING: Disabling paper_trading.enabled will route orders to LIVE broker execution. Confirm switch to LIVE mode?"
+        danger={true}
+        confirmLabel="DISARM SHIELD & SWITCH TO LIVE"
+        cancelLabel="KEEP PAPER TRADING SAFE"
+        onConfirm={() => {
+          updateField(['trading', 'paper_trading', 'enabled'], false);
+          setShowLiveConfirm(false);
+        }}
+        onCancel={() => {
+          setShowLiveConfirm(false);
+        }}
+      />
     </>
   );
 };

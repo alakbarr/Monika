@@ -111,7 +111,7 @@
   --color-win-dim: rgba(17, 18, 21, 0.05);
 
   /* Legacy Accent Aliases (Neutralized to Swiss Precision) */
-  --color-win-blue: var(--color-well);
+  --color-win-blue: var(--color-info);
   --color-win-yellow: var(--color-well);
   --color-win-salmon: var(--color-well);
   --color-win-coral: var(--color-loss);
@@ -121,7 +121,7 @@
   --color-win-titlebar: var(--token-surface-2);
   --color-titlebar-text: var(--color-ink);
   --color-on-titlebar: var(--color-ink);
-  --color-on-win-blue: var(--color-ink);
+  --color-on-win-blue: #FFFFFF;
   --color-on-win-yellow: var(--color-ink);
   --color-on-win-salmon: var(--color-ink);
   --color-on-win-coral: #FFFFFF;
@@ -270,7 +270,7 @@
   --color-win-dim: rgba(243, 244, 246, 0.06);
 
   /* Legacy Accent Aliases (Neutralized to Swiss Precision) */
-  --color-win-blue: var(--color-well);
+  --color-win-blue: var(--color-info);
   --color-win-yellow: var(--color-well);
   --color-win-salmon: var(--color-well);
   --color-win-coral: var(--color-loss);
@@ -280,7 +280,7 @@
   --color-win-titlebar: var(--token-surface-2);
   --color-titlebar-text: var(--color-ink);
   --color-on-titlebar: var(--color-ink);
-  --color-on-win-blue: var(--color-ink);
+  --color-on-win-blue: #121316;
   --color-on-win-yellow: var(--color-ink);
   --color-on-win-salmon: var(--color-ink);
   --color-on-win-coral: #121316;
@@ -679,6 +679,7 @@ body {
   background: var(--token-surface-2) !important;
 }
 
+tr.swiss-row-selected,
 tr.retro-row-selected,
 tr[aria-selected="true"] {
   background: var(--token-surface-3) !important;
@@ -764,6 +765,7 @@ tr[aria-selected="true"] {
    MODAL SCRIM & XTERM OVERRIDES
    ============================================================================== */
 
+.swiss-modal-scrim,
 .retro-modal-scrim,
 .editorial-modal-scrim {
   position: fixed;
@@ -839,13 +841,72 @@ input::placeholder {
   }
 }
 
-@media (max-width: 1024px) {
+/* Header Telemetry Strip & Status Rules (UX-047, UX-048) */
+.header-telemetry-strip,
+.header-metrics-center {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-ink-muted);
+}
+
+.header-status-cluster,
+.header-clock,
+.header-kbd-hint {
+  font-size: 11px !important;
+  font-family: var(--font-mono);
+}
+
+/* Minimum 24px interactive buttons for header, breadcrumb & status bar */
+.header-btn,
+.floating-dock-bar button,
+.chapter-subtab-bar button {
+  min-height: 24px;
+}
+
+/* Chapter Subtab Horizontal Scroll & Compact Padding (WEB-RSK-03, WEB-LAB-03) */
+.chapter-subtab-bar {
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  -webkit-overflow-scrolling: touch;
+}
+
+.chapter-subtab-bar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 1280px) {
+  .chapter-subtab-bar {
+    gap: 14px !important;
+    padding-bottom: 4px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .header-telemetry-strip,
   .header-metrics-center {
-    display: none !important;
+    gap: 8px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .header-telemetry-strip,
+  .header-metrics-center {
+    display: flex !important;
+    gap: 6px;
+    font-size: 11px;
   }
 }
 
 @media (max-width: 768px) {
+  .header-telemetry-strip,
+  .header-metrics-center {
+    display: none !important;
+  }
   .cockpit-bar {
     grid-template-columns: repeat(2, 1fr);
   }

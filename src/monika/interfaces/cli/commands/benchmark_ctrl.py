@@ -7,29 +7,57 @@ Benchmark Suite and Model Evaluation Commands for Monika.
 Handles benchmark run, leaderboard, history, tasks, and models.
 """
 
+from __future__ import annotations
+
 import argparse
 import json as _json
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from rich.panel import Panel
 from rich.table import Table
-from sqlalchemy import desc, select
 
-from monika.interfaces.cli.context import cli_main
 from monika.interfaces.cli.theme import (
     BRASS,
-    LEDGER_BOX,
     MUTED,
     PAPER,
     PHOSPHOR_AMBER,
+    get_ledger_box,
     stamp_err,
     stamp_info,
     stamp_ok,
     stamp_warn,
 )
 
+if TYPE_CHECKING:
+    from sqlalchemy import desc, select
+
+    from monika.interfaces.cli.context import cli_main
+
+
+def _ensure_benchmark_imported() -> None:
+    if "cli_main" not in globals():
+        from monika.interfaces.cli.context import cli_main, silence_cli_console_logs
+
+        silence_cli_console_logs()
+        globals()["cli_main"] = cli_main
+
+
+def __getattr__(name: str) -> Any:
+    _ensure_benchmark_imported()
+    if name in ("desc", "select"):
+        import sqlalchemy
+
+        val = getattr(sqlalchemy, name)
+        globals()[name] = val
+        return val
+    if name == "cli_main":
+        return globals()["cli_main"]
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 async def _cmd_benchmark_run(args: Any) -> None:
     """Execute benchmark evaluation across models and tasks."""
+    _ensure_benchmark_imported()
     console = cli_main.get_console()
     from monika.application.benchmark.model_registry import get_candidate_models, get_router_matrix, get_tier_models
     from monika.application.benchmark.report import build_report
@@ -57,7 +85,6 @@ async def _cmd_benchmark_run(args: Any) -> None:
             models = get_tier_models(tier, settings)
         if not tasks and isinstance(tier_cfg, dict) and tier_cfg.get("target_tasks"):
             tasks = tier_cfg["target_tasks"]
-
     if not models:
         models = get_candidate_models(settings)
     if not tasks:
@@ -82,7 +109,7 @@ async def _cmd_benchmark_run(args: Any) -> None:
         lb = arena.get_leaderboard()
         tbl = Table(
             title=f"[{PHOSPHOR_AMBER}]Alpha Arena Elo Leaderboard[/]",
-            box=LEDGER_BOX,
+            box=get_ledger_box(),
             header_style=f"bold {PHOSPHOR_AMBER}",
         )
         tbl.add_column("Rank", style=f"bold {BRASS}")
@@ -152,8 +179,13 @@ async def _cmd_benchmark_run(args: Any) -> None:
 
 async def _cmd_benchmark_leaderboard(args: Any) -> None:
     """Show aggregated model leaderboard."""
-    console = cli_main.get_console()
+    _ensure_benchmark_imported()
+    from sqlalchemy import desc, select
+
     from monika.application.benchmark.db_models import BenchmarkResult, BenchmarkRun
+
+    cli_main.silence_cli_console_logs()
+    console = cli_main.get_console()
 
     await cli_main.init_db()
     run_id = getattr(args, "run_id", None)
@@ -163,14 +195,34 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
                 await session.execute(select(BenchmarkRun).order_by(desc(BenchmarkRun.started_at)).limit(1))
             ).scalar_one_or_none()
             if not latest:
-                console.print(f"{stamp_warn('EMPTY')} No benchmark runs found in database.")
+                console.print()
+                console.print(
+                    Panel(
+                        f"[{MUTED}]No benchmark runs recorded in database ledger.[/]\n\n"
+                        f"[bold {PAPER}]Next Step:[/] Run '[bold {PHOSPHOR_AMBER}]monika benchmark run[/]' to evaluate model families.",
+                        title=f"[{PHOSPHOR_AMBER}]LLM BENCHMARK LEADERBOARD[/]",
+                        border_style=PHOSPHOR_AMBER,
+                        box=get_ledger_box(),
+                    )
+                )
+                console.print()
                 return
             run_id = latest.id
 
         rows = (await session.execute(select(BenchmarkResult).where(BenchmarkResult.run_id == run_id))).scalars().all()
 
         if not rows:
-            console.print(f"{stamp_warn('EMPTY')} No benchmark results found for run #{run_id}.")
+            console.print()
+            console.print(
+                Panel(
+                    f"[{MUTED}]No benchmark results found for run #{run_id}.[/]\n\n"
+                    f"[bold {PAPER}]Next Step:[/] Run '[bold {PHOSPHOR_AMBER}]monika benchmark run[/]' to evaluate model families.",
+                    title=f"[{PHOSPHOR_AMBER}]LLM BENCHMARK LEADERBOARD[/]",
+                    border_style=PHOSPHOR_AMBER,
+                    box=get_ledger_box(),
+                )
+            )
+            console.print()
             return
 
         model_stats: Dict[str, Dict[str, Any]] = {}
@@ -192,7 +244,7 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
 
         tbl = Table(
             title=f"[{PHOSPHOR_AMBER}]LLM Benchmark Leaderboard (Run #{run_id})[/]",
-            box=LEDGER_BOX,
+            box=get_ledger_box(),
             header_style=f"bold {PHOSPHOR_AMBER}",
         )
         tbl.add_column("Rank", justify="center", style=MUTED)
@@ -218,8 +270,9 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
                 if avg_sc >= 0.5
                 else stamp_err(f"{(avg_sc * 100):.1f}%")
             )
+
             tbl.add_row(
-                f"#{idx}",
+                str(idx),
                 m,
                 score_badge,
                 f"{pass_rt:.1f}%",
@@ -234,9 +287,14 @@ async def _cmd_benchmark_leaderboard(args: Any) -> None:
 
 
 async def _cmd_benchmark_history(args: Any) -> None:
-    """Show historical benchmark runs."""
-    console = cli_main.get_console()
+    """Show previous benchmark runs."""
+    _ensure_benchmark_imported()
+    from sqlalchemy import desc, select
+
     from monika.application.benchmark.db_models import BenchmarkRun
+
+    cli_main.silence_cli_console_logs()
+    console = cli_main.get_console()
 
     await cli_main.init_db()
     limit = getattr(args, "limit", 15)
@@ -248,11 +306,23 @@ async def _cmd_benchmark_history(args: Any) -> None:
         )
 
         if not runs:
-            console.print(f"{stamp_warn('EMPTY')} No benchmark runs found.")
+            console.print()
+            console.print(
+                Panel(
+                    f"[{MUTED}]No benchmark runs recorded in database ledger.[/]\n\n"
+                    f"[bold {PAPER}]Next Step:[/] Run '[bold {PHOSPHOR_AMBER}]monika benchmark run[/]' to evaluate model families.",
+                    title=f"[{PHOSPHOR_AMBER}]BENCHMARK RUN HISTORY[/]",
+                    border_style=PHOSPHOR_AMBER,
+                    box=get_ledger_box(),
+                )
+            )
+            console.print()
             return
 
         tbl = Table(
-            title=f"[{PHOSPHOR_AMBER}]Benchmark Run History[/]", box=LEDGER_BOX, header_style=f"bold {PHOSPHOR_AMBER}"
+            title=f"[{PHOSPHOR_AMBER}]Benchmark Run History[/]",
+            box=get_ledger_box(),
+            header_style=f"bold {PHOSPHOR_AMBER}",
         )
         tbl.add_column("ID", justify="center", style=MUTED)
         tbl.add_column("Started At", style=PAPER)
@@ -286,12 +356,27 @@ async def _cmd_benchmark_history(args: Any) -> None:
 
 async def _cmd_benchmark_tasks(args: Any) -> None:
     """List all evaluation tasks and categories."""
+    _ensure_benchmark_imported()
+    cli_main.silence_cli_console_logs()
     console = cli_main.get_console()
     from monika.application.benchmark.task_specs import TASKS
 
+    if not TASKS:
+        console.print()
+        console.print(
+            Panel(
+                f"[{MUTED}]No benchmark evaluation tasks configured.[/]",
+                title=f"[{PHOSPHOR_AMBER}]BENCHMARK TASK CATALOG[/]",
+                border_style=PHOSPHOR_AMBER,
+                box=get_ledger_box(),
+            )
+        )
+        console.print()
+        return
+
     tbl = Table(
         title=f"[{PHOSPHOR_AMBER}]Benchmark Task Catalog ({len(TASKS)} Tasks)[/]",
-        box=LEDGER_BOX,
+        box=get_ledger_box(),
         header_style=f"bold {PHOSPHOR_AMBER}",
     )
     tbl.add_column("Task ID", style=f"bold {PAPER}")
@@ -309,14 +394,30 @@ async def _cmd_benchmark_tasks(args: Any) -> None:
 
 async def _cmd_benchmark_models(args: Any) -> None:
     """List candidate models, tiers, and router matrix."""
+    _ensure_benchmark_imported()
+    cli_main.silence_cli_console_logs()
     console = cli_main.get_console()
     settings = cli_main.load_all_config()
     bench_cfg = settings.get("benchmark", {})
     tiers = bench_cfg.get("tiers", {})
 
+    if not tiers:
+        console.print()
+        console.print(
+            Panel(
+                f"[{MUTED}]No benchmark model tiers configured in settings.[/]\n\n"
+                f"[bold {PAPER}]Configuration:[/] Check '[bold {PHOSPHOR_AMBER}]config/settings.yaml[/]' benchmark section.",
+                title=f"[{PHOSPHOR_AMBER}]BENCHMARK MODEL REGISTRY[/]",
+                border_style=PHOSPHOR_AMBER,
+                box=get_ledger_box(),
+            )
+        )
+        console.print()
+        return
+
     tbl = Table(
         title=f"[{PHOSPHOR_AMBER}]Benchmark Model Registry & Tiers[/]",
-        box=LEDGER_BOX,
+        box=get_ledger_box(),
         header_style=f"bold {PHOSPHOR_AMBER}",
     )
     tbl.add_column("Tier / Group", style=f"bold {BRASS}")

@@ -44,13 +44,27 @@ export const EquityChart: React.FC<EquityChartProps> = ({
   const isUp = safeData.length > 0 && safeData[safeData.length - 1].equity >= startEquity;
   const lineColor = isUp ? 'var(--color-brass-bright)' : 'var(--color-ledger-red)';
 
+  const yDomain = ([dataMin, dataMax]: [number, number]): [number, number] => {
+    if (!Number.isFinite(dataMin) || !Number.isFinite(dataMax)) {
+      const pad = Math.max(100, Math.abs(startEquity) * 0.01);
+      return [startEquity - pad, startEquity + pad];
+    }
+    if (dataMin === dataMax) {
+      return [
+        dataMin - Math.max(100, Math.abs(dataMin) * 0.01),
+        dataMax + Math.max(100, Math.abs(dataMax) * 0.01),
+      ];
+    }
+    return [dataMin, dataMax];
+  };
+
   return (
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={safeData} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
         {/* Paper graph grid */}
         <CartesianGrid stroke="var(--color-rule)" strokeDasharray="2 4" opacity={0.4} />
         <XAxis hide dataKey="index" />
-        <YAxis hide domain={['auto', 'auto']} />
+        <YAxis hide domain={yDomain} />
         <Tooltip
           content={({ active, payload }) => {
             if (!active || !payload?.length) return null;

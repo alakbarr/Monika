@@ -105,6 +105,7 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                   className="touch-target-expand"
                   style={{
                     padding: '4px 8px',
+                    minHeight: '24px',
                     borderRadius: '2px',
                     fontSize: '11px',
                     fontWeight: 700,
@@ -113,6 +114,8 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                     background: isSelected ? 'var(--color-ink)' : 'transparent',
                     color: isSelected ? 'var(--color-surface)' : 'var(--color-ink-muted)',
                     cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
                   }}
                 >
                   {s}
@@ -165,6 +168,7 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                   className="touch-target-expand"
                   style={{
                     padding: '4px 8px',
+                    minHeight: '24px',
                     fontSize: '11px',
                     fontWeight: 700,
                     fontFamily: 'var(--font-mono)',
@@ -174,6 +178,8 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                     color: isTfSelected ? 'var(--color-ink)' : 'var(--color-ink-muted)',
                     cursor: 'pointer',
                     borderBottom: isTfSelected ? '2px solid var(--color-ink)' : 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
                   }}
                 >
                   {tf}
@@ -188,12 +194,17 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
             disabled={loading}
             className="touch-target-expand"
             style={{
-              padding: '6px',
+              padding: '4px 6px',
+              minHeight: '24px',
+              minWidth: '24px',
               borderRadius: '2px',
               border: '1px solid var(--color-border)',
               background: 'transparent',
               color: 'var(--color-ink-muted)',
               cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
             title="Refresh Market Candles & Telemetry"
           >
@@ -218,7 +229,7 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
       >
         {/* Preset Pills */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '10px', color: 'var(--color-ink-soft)', fontWeight: 700, marginRight: '4px' }}>
+          <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)', fontWeight: 700, marginRight: '4px' }}>
             PRESET:
           </span>
           {PRESET_BUTTONS.map((p) => {
@@ -231,6 +242,7 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                 className="touch-target-expand"
                 style={{
                   padding: '3px 8px',
+                  minHeight: '24px',
                   fontSize: '11px',
                   fontWeight: isSelected ? 700 : 500,
                   fontFamily: 'var(--font-mono)',
@@ -239,6 +251,8 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
                   background: isSelected ? 'var(--color-ink)' : 'transparent',
                   color: isSelected ? 'var(--color-surface)' : 'var(--color-ink-muted)',
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
                 }}
                 title={`Apply ${p.label} Preset`}
               >
@@ -257,7 +271,8 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
               alignItems: 'center',
               gap: '4px',
               padding: '3px 6px',
-              fontSize: '10px',
+              minHeight: '24px',
+              fontSize: '11px',
               fontWeight: 600,
               fontFamily: 'var(--font-mono)',
               borderRadius: '2px',
@@ -277,10 +292,11 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
             onClick={onOpenStudio}
             className="touch-target-expand"
             style={{
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
               padding: '3px 8px',
+              minHeight: '24px',
               fontSize: '11px',
               fontWeight: 700,
               fontFamily: 'var(--font-mono)',
@@ -298,7 +314,7 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
               style={{
                 padding: '0 4px',
                 borderRadius: '2px',
-                fontSize: '10px',
+                fontSize: '11px',
                 fontWeight: 800,
                 background: isStudioOpen ? 'var(--color-surface)' : 'var(--color-ink)',
                 color: isStudioOpen ? 'var(--color-ink)' : 'var(--color-surface)',
@@ -314,10 +330,11 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
             onClick={onToggleVisionSync}
             className="touch-target-expand"
             style={{
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
               padding: '3px 8px',
+              minHeight: '24px',
               fontSize: '11px',
               fontWeight: 600,
               fontFamily: 'var(--font-mono)',
@@ -340,12 +357,13 @@ export const ChartControlsToolbar: React.FC<ChartControlsToolbarProps> = ({
             className="touch-target-expand"
             style={{
               padding: '4px 8px',
+              minHeight: '24px',
               borderRadius: '2px',
               border: '1px solid var(--color-border)',
               background: isFullscreen ? 'var(--color-ink)' : 'transparent',
               color: isFullscreen ? 'var(--color-surface)' : 'var(--color-ink-muted)',
               cursor: 'pointer',
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
               gap: '4px',
               fontSize: '11px',

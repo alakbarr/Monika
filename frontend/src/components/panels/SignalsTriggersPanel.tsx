@@ -47,18 +47,6 @@ const formatLatency = (created?: string | null, executed?: string | null): strin
   return `${(diff / 1000).toFixed(2)}s`;
 };
 
-const formatTimeAgo = (isoString?: string | null): string => {
-  if (!isoString) return '—';
-  const diffSec = Math.floor((Date.now() - new Date(isoString).getTime()) / 1000);
-  if (diffSec < 0) return 'just now';
-  if (diffSec < 60) return `${diffSec}s ago`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  return `${Math.floor(diffHours / 24)}d ago`;
-};
-
 interface ParsedConditionSummary {
   symbol?: string;
   badgeLabel: string;
@@ -262,6 +250,7 @@ const parseTriggerCondition = (
   }
 
   // Fallback
+  const smcHeadline = fmt.smcCondition(condition ?? condObj, triggerType);
   const fallbackDetail = condObj.detail || condObj.reason || rawJson;
   return {
     symbol,
@@ -269,8 +258,10 @@ const parseTriggerCondition = (
     badgeColor: 'var(--color-ink-soft)',
     badgeBg: 'var(--color-paper-raised)',
     badgeBorder: 'var(--color-rule)',
-    headline: String(fallbackDetail).slice(0, 50),
-    subDetail: String(fallbackDetail).length > 50 ? `↳ ${String(fallbackDetail).slice(50, 120)}...` : undefined,
+    headline: smcHeadline || String(fallbackDetail).slice(0, 50),
+    subDetail: smcHeadline
+      ? (condObj.detail ? `↳ ${condObj.detail}` : undefined)
+      : (String(fallbackDetail).length > 50 ? `↳ ${String(fallbackDetail).slice(50, 120)}...` : undefined),
     fireAtFormatted,
     rawJson,
   };
@@ -572,13 +563,25 @@ export const SignalsTriggersPanel: React.FC = () => {
             <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
               <thead>
                 <tr style={{ position: 'sticky', top: 0, zIndex: 1 }}>
-                  <th>ID</th>
-                  <th>ACTION</th>
-                  <th>SYMBOL</th>
-                  <th>REQUESTED / APPROVED</th>
-                  <th>PARAMS</th>
-                  <th>RESULT</th>
-                  <th style={{ textAlign: 'right' }}>TIMESTAMP</th>
+                  <th scope="col">ID</th>
+                  <th scope="col">ACTION</th>
+                  <th scope="col">SYMBOL</th>
+                  <th scope="col">REQUESTED / APPROVED</th>
+                  <th scope="col">PARAMS</th>
+                  <th scope="col">RESULT</th>
+                  <th
+                    scope="col"
+                    style={{
+                      textAlign: 'right',
+                      position: 'sticky',
+                      right: 0,
+                      background: 'var(--bg-surface, var(--color-surface))',
+                      zIndex: 2,
+                      boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+                    }}
+                  >
+                    TIMESTAMP
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -793,12 +796,24 @@ export const SignalsTriggersPanel: React.FC = () => {
           <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
             <thead>
               <tr>
-                <th>ID / Type</th>
-                <th>Analysis ID</th>
-                <th>Condition Summary</th>
-                <th>Created / Age</th>
-                <th>Fired At</th>
-                <th style={{ textAlign: 'right' }}>Status</th>
+                <th scope="col">ID / Type</th>
+                <th scope="col">Analysis ID</th>
+                <th scope="col">Condition Summary</th>
+                <th scope="col">Created / Age</th>
+                <th scope="col">Fired At</th>
+                <th
+                  scope="col"
+                  style={{
+                    textAlign: 'right',
+                    position: 'sticky',
+                    right: 0,
+                    background: 'var(--bg-surface, var(--color-surface))',
+                    zIndex: 2,
+                    boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+                  }}
+                >
+                  Status
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -834,7 +849,8 @@ export const SignalsTriggersPanel: React.FC = () => {
                               type="button"
                               onClick={() => setDossierTarget({ id: t.asset_analysis_id ?? undefined })}
                               style={{
-                                padding: '2px 6px',
+                                padding: '2px 8px',
+                                minHeight: '24px',
                                 fontSize: '11px',
                                 fontFamily: 'var(--font-precision)',
                                 fontWeight: 'bold',
@@ -843,6 +859,8 @@ export const SignalsTriggersPanel: React.FC = () => {
                                 border: '1px solid var(--color-win-blue)',
                                 borderRadius: '2px',
                                 cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
                               }}
                               title="Inspect Decision Dossier"
                             >
@@ -938,14 +956,26 @@ export const SignalsTriggersPanel: React.FC = () => {
                       </td>
                       <td style={{ color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
                         <div title={fmt.localTooltip(t.created_at)}>{fmt.utc(t.created_at)}</div>
-                        <div style={{ fontSize: '11px', color: isPending ? 'var(--color-warning)' : 'var(--color-ink-muted)', marginTop: '2px' }}>
-                          {formatTimeAgo(t.created_at)}
+                        <div
+                          style={{ fontSize: '11px', color: isPending ? 'var(--color-warning)' : 'var(--color-ink-muted)', marginTop: '2px' }}
+                          title={fmt.localTooltip(t.created_at)}
+                        >
+                          {fmt.relativeTime(t.created_at)}
                         </div>
                       </td>
                       <td style={{ color: 'var(--color-ink-muted)', fontSize: '11px', whiteSpace: 'nowrap' }}>
                         <span title={fmt.localTooltip(t.fired_at)}>{fmt.utc(t.fired_at)}</span>
                       </td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td
+                        style={{
+                          textAlign: 'right',
+                          position: 'sticky',
+                          right: 0,
+                          background: 'var(--bg-surface, var(--color-surface))',
+                          zIndex: 2,
+                          boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+                        }}
+                      >
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' }}>
                           <Badge
                             variant={
@@ -965,6 +995,7 @@ export const SignalsTriggersPanel: React.FC = () => {
                               onClick={() => handleApproveTrigger(t.id)}
                               style={{
                                 padding: '2px 8px',
+                                minHeight: '24px',
                                 fontSize: '11px',
                                 fontFamily: 'var(--font-precision)',
                                 fontWeight: 'bold',
@@ -973,6 +1004,8 @@ export const SignalsTriggersPanel: React.FC = () => {
                                 border: '1px solid var(--color-ledger-green)',
                                 borderRadius: '2px',
                                 cursor: approvingId === t.id ? 'wait' : 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
                               }}
                               title="Approve this pending trigger for execution in MT5"
                             >
@@ -1046,14 +1079,26 @@ export const SignalsTriggersPanel: React.FC = () => {
           <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
             <thead>
               <tr style={{ position: 'sticky', top: 0, zIndex: 1 }}>
-                <th>Signal ID</th>
-                <th>Symbol / Action</th>
-                <th>MT5 Ticket</th>
-                <th>Created</th>
-                <th>Executed</th>
-                <th>Fill Latency</th>
-                <th>Notes / Error</th>
-                <th style={{ textAlign: 'right' }}>Status</th>
+                <th scope="col">Signal ID</th>
+                <th scope="col">Symbol / Action</th>
+                <th scope="col">MT5 Ticket</th>
+                <th scope="col">Created</th>
+                <th scope="col">Executed</th>
+                <th scope="col">Fill Latency</th>
+                <th scope="col">Notes / Error</th>
+                <th
+                  scope="col"
+                  style={{
+                    textAlign: 'right',
+                    position: 'sticky',
+                    right: 0,
+                    background: 'var(--bg-surface, var(--color-surface))',
+                    zIndex: 2,
+                    boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+                  }}
+                >
+                  Status
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -1105,7 +1150,8 @@ export const SignalsTriggersPanel: React.FC = () => {
                             type="button"
                             onClick={() => setDossierTarget({ id: (s as any).asset_analysis_id || undefined, symbol: s.symbol, ticket: s.mt5_ticket || undefined })}
                             style={{
-                              padding: '2px 6px',
+                              padding: '2px 8px',
+                              minHeight: '24px',
                               fontSize: '11px',
                               fontFamily: 'var(--font-precision)',
                               fontWeight: 'bold',
@@ -1115,6 +1161,8 @@ export const SignalsTriggersPanel: React.FC = () => {
                               borderRadius: '2px',
                               cursor: 'pointer',
                               marginLeft: '2px',
+                              display: 'inline-flex',
+                              alignItems: 'center',
                             }}
                             title="Inspect Decision Dossier for this signal"
                           >
@@ -1159,7 +1207,16 @@ export const SignalsTriggersPanel: React.FC = () => {
                           <span style={{ color: 'var(--color-ink-muted)', fontSize: '11px' }}>—</span>
                         )}
                       </td>
-                      <td style={{ textAlign: 'right' }}>
+                      <td
+                        style={{
+                          textAlign: 'right',
+                          position: 'sticky',
+                          right: 0,
+                          background: 'var(--bg-surface, var(--color-surface))',
+                          zIndex: 2,
+                          boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+                        }}
+                      >
                         <Badge
                           variant={
                             statusLower === 'executed'
@@ -1213,11 +1270,11 @@ export const SignalsTriggersPanel: React.FC = () => {
                 <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', opacity: 0.85 }}>
                   <thead>
                     <tr>
-                      <th>Signal ID</th>
-                      <th>Symbol / Action</th>
-                      <th>Created</th>
-                      <th>Error / Reason</th>
-                      <th style={{ textAlign: 'right' }}>Status</th>
+                      <th scope="col">Signal ID</th>
+                      <th scope="col">Symbol / Action</th>
+                      <th scope="col">Created</th>
+                      <th scope="col">Error / Reason</th>
+                      <th scope="col" style={{ textAlign: 'right' }}>Status</th>
                     </tr>
                   </thead>
                   <tbody>

@@ -1,4 +1,6 @@
 import React, { useState, useEffect, Suspense } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { Header } from './components/layout/Header';
 import { BreadcrumbBar } from './components/layout/BreadcrumbBar';
 import { GlobalStatusBar } from './components/layout/GlobalStatusBar';
@@ -10,6 +12,7 @@ import { KeyboardShortcutsPanel } from './components/ui/KeyboardShortcutsPanel';
 import { WeekendGapBanner } from './components/ui/WeekendGapBanner';
 import { ManualOrderDrawer } from './components/ui/ManualOrderDrawer';
 import { AuthModal } from './components/ui/AuthModal';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Skeleton } from './components/ui/Skeleton';
 import { Card } from './components/ui/Card';
 import { Badge } from './components/ui/Badge';
@@ -24,8 +27,12 @@ import { ActivityFeed } from './components/panels/ActivityFeed';
 import { SystemPanel } from './components/panels/SystemPanel';
 import { RiskPanel } from './components/panels/RiskPanel';
 import { AgentChatPanel } from './components/panels/AgentChatPanel';
-import { CandlestickChart } from './components/charts/CandlestickChart';
 import { getStoredToken } from './lib/api';
+
+// Code-split heavy institutional chart & panels (UX-037)
+const CandlestickChart = React.lazy(() =>
+  import('./components/charts/CandlestickChart').then((m) => ({ default: m.CandlestickChart }))
+);
 
 // Code-split heavy institutional panels
 const GraphVisualizerPanel = React.lazy(() =>
@@ -82,10 +89,11 @@ const App: React.FC = () => {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [pendingOpenManualOrder, setPendingOpenManualOrder] = useState(false);
   const [dossierAnalysis, setDossierAnalysis] = useState<any | null>(null);
   const [showSmcChart, setShowSmcChart] = useState(false);
 
-  // Global keyboard shortcuts (1-5 chapters, Cmd/Ctrl+K palette, T theme, ? shortcuts)
+  // Global keyboard shortcuts (1-5 chapters, Cmd/Ctrl+K palette, T theme, C console, R refresh, ? shortcuts)
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -108,11 +116,24 @@ const App: React.FC = () => {
         return;
       }
 
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 't') {
-        e.preventDefault();
-        const currTheme = useDashboardStore.getState().theme;
-        setTheme(currTheme === 'dark' ? 'light' : 'dark');
-        return;
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        const keyLower = e.key.toLowerCase();
+        if (keyLower === 't') {
+          e.preventDefault();
+          const currTheme = useDashboardStore.getState().theme;
+          setTheme(currTheme === 'dark' ? 'light' : 'dark');
+          return;
+        }
+        if (keyLower === 'c') {
+          e.preventDefault();
+          setActiveTab('terminal');
+          return;
+        }
+        if (keyLower === 'r') {
+          e.preventDefault();
+          fetchAll();
+          return;
+        }
       }
 
       if ((!e.metaKey && !e.ctrlKey) && ['1', '2', '3', '4', '5'].includes(e.key)) {
@@ -127,7 +148,7 @@ const App: React.FC = () => {
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [setActiveTab, setTheme]);
+  }, [setActiveTab, setTheme, fetchAll]);
 
   // Listen for 401/403 authentication errors from api.ts
   useEffect(() => {
@@ -144,6 +165,15 @@ const App: React.FC = () => {
     };
   }, []);
 
+  const handleOpenManualOrder = () => {
+    if (!getStoredToken()) {
+      setPendingOpenManualOrder(true);
+      setAuthModalOpen(true);
+    } else {
+      setManualOrderOpen(true);
+    }
+  };
+
   useWebSocket();
   usePolling();
 
@@ -158,10 +188,17 @@ const App: React.FC = () => {
       <ManualOrderDrawer isOpen={manualOrderOpen} onClose={() => setManualOrderOpen(false)} />
       <AuthModal
         isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
+        onClose={() => {
+          setAuthModalOpen(false);
+          setPendingOpenManualOrder(false);
+        }}
         onSuccess={() => {
           setAuthModalOpen(false);
           fetchAll();
+          if (pendingOpenManualOrder) {
+            setPendingOpenManualOrder(false);
+            setManualOrderOpen(true);
+          }
         }}
       />
 
@@ -176,7 +213,7 @@ const App: React.FC = () => {
       <Header
         onOpenMobileNav={() => setMobileNavOpen(true)}
         onOpenAuthModal={() => setAuthModalOpen(true)}
-        onOpenManualOrder={() => setManualOrderOpen(true)}
+        onOpenManualOrder={handleOpenManualOrder}
       />
 
       <MobileNavDrawer
@@ -194,14 +231,15 @@ const App: React.FC = () => {
       <main role="main" className="main-content" style={{ flex: 1 }}>
         <WeekendGapBanner />
 
-        <Suspense
-          fallback={
-            <div style={{ padding: '24px 0', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <Skeleton height="120px" />
-              <Skeleton height="360px" />
-            </div>
-          }
-        >
+        <ErrorBoundary resetKey={activeTab}>
+          <Suspense
+            fallback={
+              <div style={{ padding: '24px 0', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                <Skeleton height="120px" />
+                <Skeleton height="360px" />
+              </div>
+            }
+          >
           {/* CHAPTER I. CAPITAL — OVERVIEW DESK */}
           {activeTab === 'overview' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '36px' }}>
@@ -229,12 +267,14 @@ const App: React.FC = () => {
                       MULTI-ASSET SMC STRUCTURE &amp; TIMESFM FORECAST CONE · {selectedSymbol || 'EURUSD'}
                     </span>
                   </div>
-                  <CandlestickChart
-                    key={selectedSymbol || 'EURUSD'}
-                    initialSymbol={selectedSymbol || 'EURUSD'}
-                    initialTimeframe="H4"
-                    height={440}
-                  />
+                  <Suspense fallback={<Skeleton height="440px" />}>
+                    <CandlestickChart
+                      key={selectedSymbol || 'EURUSD'}
+                      initialSymbol={selectedSymbol || 'EURUSD'}
+                      initialTimeframe="H4"
+                      height={440}
+                    />
+                  </Suspense>
                 </section>
               )}
 
@@ -436,7 +476,9 @@ const App: React.FC = () => {
                         color: 'var(--color-ink)',
                       }}
                     >
-                      {brief.structured?.macro_narrative || brief.content_markdown}
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {brief.structured?.macro_narrative || brief.content_markdown || ''}
+                      </ReactMarkdown>
                     </blockquote>
                   )}
 
@@ -532,6 +574,7 @@ const App: React.FC = () => {
             </div>
           )}
         </Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* Unified Bottom Floating Command Dock + Persistent Expandable Agent Sheet */}

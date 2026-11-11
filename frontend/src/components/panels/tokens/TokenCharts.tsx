@@ -2,6 +2,7 @@ import React from 'react';
 import { Card } from '../../ui/Card';
 import { Cpu } from 'lucide-react';
 import type { TokenSubsystemItem, TokenSymbolItem } from '../../../types/api';
+import { fmt } from '../../../lib/formatters';
 
 interface TokenChartsProps {
   subsystems: TokenSubsystemItem[];
@@ -50,7 +51,7 @@ export const TokenCharts: React.FC<TokenChartsProps> = ({
                       color: 'var(--color-ink-muted)',
                     }}
                   >
-                    ${(sub.sum_cost_usd ?? 0).toFixed(4)} ({sub.pct_cost ?? 0}%) • {(sub.sum_total ?? 0).toLocaleString()} tok ({sub.pct_tokens ?? 0}%)
+                    ${(sub.sum_cost_usd ?? 0).toFixed(4)} ({sub.pct_cost ?? 0}%) • {fmt.num(sub.sum_total ?? 0, 0)} tok ({sub.pct_tokens ?? 0}%)
                   </span>
                 </div>
                 <div
@@ -81,7 +82,7 @@ export const TokenCharts: React.FC<TokenChartsProps> = ({
                   }}
                 >
                   <span>{sub.calls} calls</span>
-                  <span>Cached: {sub.sum_cached.toLocaleString()} tokens</span>
+                  <span>Cached: {fmt.num(sub.sum_cached, 0)} tokens</span>
                 </div>
               </div>
             ))
@@ -169,7 +170,7 @@ export const TokenCharts: React.FC<TokenChartsProps> = ({
                       <td style={{ color: 'var(--color-ink-muted)' }}>{sym.calls}</td>
                       <td>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                          <span>{sym.sum_total.toLocaleString()}</span>
+                          <span>{fmt.num(sym.sum_total, 0)}</span>
                           <div
                             style={{
                               height: '2px',
@@ -191,7 +192,7 @@ export const TokenCharts: React.FC<TokenChartsProps> = ({
                         </div>
                       </td>
                       <td style={{ color: 'var(--color-ink-muted)' }}>
-                        {sym.sum_thinking.toLocaleString()}
+                        {fmt.num(sym.sum_thinking, 0)}
                       </td>
                       <td style={{ textAlign: 'right', color: 'var(--color-brass)', fontWeight: 600 }}>
                         ${(sym.sum_cost_usd ?? 0).toFixed(4)}

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import type { PluginItem, PluginCatalogItem } from '../../types/api';
 import { sounds } from '../../lib/soundEffects';
+import { ConfirmModal } from '../ui/ConfirmModal';
 
 export const PluginManagerPanel: React.FC = () => {
   const [activeSubView, setActiveSubView] = useState<'installed' | 'marketplace' | 'custom'>('installed');
@@ -11,6 +12,10 @@ export const PluginManagerPanel: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [actionPendingId, setActionPendingId] = useState<string | null>(null);
+
+  // In-app alert banner & uninstall modal states
+  const [statusBanner, setStatusBanner] = useState<{ type: 'ok' | 'err'; message: string } | null>(null);
+  const [uninstallTarget, setUninstallTarget] = useState<string | null>(null);
 
   // Custom package install state
   const [customPackage, setCustomPackage] = useState<string>('');
@@ -64,7 +69,7 @@ export const PluginManagerPanel: React.FC = () => {
       }
     } catch (err) {
       console.error('Failed to toggle plugin:', err);
-      alert(`Failed to toggle plugin status: ${err}`);
+      setStatusBanner({ type: 'err', message: `Failed to toggle plugin status: ${err}` });
     } finally {
       setActionPendingId(null);
     }
@@ -95,23 +100,34 @@ export const PluginManagerPanel: React.FC = () => {
     }
   };
 
-  const handleUninstall = async (packageName: string) => {
-    if (!window.confirm(`Are you sure you want to uninstall package ${packageName}?`)) return;
+  const handleUninstall = (packageName: string) => {
+    setUninstallTarget(packageName);
+  };
+
+  const executeUninstall = async (packageName: string) => {
     sounds.playClick('toggle');
     setActionPendingId(packageName);
+    setStatusBanner(null);
 
     try {
       const res = await api.pluginUninstall(packageName);
-      alert(res.output || `Package ${packageName} uninstalled successfully.`);
+      setStatusBanner({
+        type: 'ok',
+        message: res.output || `Package ${packageName} uninstalled successfully.`,
+      });
       if (res?.plugins) {
         setPlugins(res.plugins);
       } else {
         await loadData();
       }
     } catch (err: any) {
-      alert(`Gagal uninstall: ${err?.message || err}`);
+      setStatusBanner({
+        type: 'err',
+        message: `Failed to uninstall package: ${err?.message || err}`,
+      });
     } finally {
       setActionPendingId(null);
+      setUninstallTarget(null);
     }
   };
 
@@ -195,6 +211,33 @@ export const PluginManagerPanel: React.FC = () => {
         </div>
       </div>
 
+      {/* In-App Status Banner */}
+      {statusBanner && (
+        <div
+          style={{
+            padding: '10px 14px',
+            borderRadius: '4px',
+            background: statusBanner.type === 'ok' ? 'var(--color-profit-bg, #065f4622)' : 'var(--color-loss-bg, #991b1b22)',
+            color: statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)',
+            border: `1px solid ${statusBanner.type === 'ok' ? 'var(--color-profit)' : 'var(--color-loss)'}`,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '12px',
+            fontFamily: 'var(--font-precision)',
+          }}
+        >
+          <span>{statusBanner.message}</span>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700 }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* View Switcher Tabs */}
       <div
         style={{
@@ -205,6 +248,7 @@ export const PluginManagerPanel: React.FC = () => {
         }}
       >
         <button
+          type="button"
           onClick={() => {
             sounds.playClick('typewriter');
             setActiveSubView('installed');
@@ -213,12 +257,14 @@ export const PluginManagerPanel: React.FC = () => {
           style={{
             fontFamily: 'var(--font-heading)',
             fontSize: '0.9rem',
-            padding: '8px 18px',
-            background: activeSubView === 'installed' ? 'var(--color-paper-raised)' : 'transparent',
-            border: activeSubView === 'installed' ? '1px solid var(--color-rule)' : '1px solid transparent',
-            borderBottom: 'none',
-            borderTopLeftRadius: '6px',
-            borderTopRightRadius: '6px',
+            padding: '6px 18px',
+            minHeight: '28px',
+            color: activeSubView === 'installed' ? 'var(--text-primary)' : 'var(--text-secondary)',
+            background: activeSubView === 'installed' ? 'var(--bg-surface)' : 'var(--bg-elevated)',
+            border: '1px solid var(--border-default)',
+            borderBottom: activeSubView === 'installed' ? '1px solid var(--bg-surface)' : '1px solid var(--border-default)',
+            borderTopLeftRadius: '4px',
+            borderTopRightRadius: '4px',
             cursor: 'pointer',
             fontWeight: activeSubView === 'installed' ? 700 : 500,
           }}
@@ -227,6 +273,7 @@ export const PluginManagerPanel: React.FC = () => {
         </button>
 
         <button
+          type="button"
           onClick={() => {
             sounds.playClick('typewriter');
             setActiveSubView('marketplace');
@@ -235,20 +282,23 @@ export const PluginManagerPanel: React.FC = () => {
           style={{
             fontFamily: 'var(--font-heading)',
             fontSize: '0.9rem',
-            padding: '8px 18px',
-            background: activeSubView === 'marketplace' ? 'var(--color-paper-raised)' : 'transparent',
-            border: activeSubView === 'marketplace' ? '1px solid var(--color-rule)' : '1px solid transparent',
-            borderBottom: 'none',
-            borderTopLeftRadius: '6px',
-            borderTopRightRadius: '6px',
+            padding: '6px 18px',
+            minHeight: '28px',
+            color: activeSubView === 'marketplace' ? 'var(--text-primary)' : 'var(--text-secondary)',
+            background: activeSubView === 'marketplace' ? 'var(--bg-surface)' : 'var(--bg-elevated)',
+            border: '1px solid var(--border-default)',
+            borderBottom: activeSubView === 'marketplace' ? '1px solid var(--bg-surface)' : '1px solid var(--border-default)',
+            borderTopLeftRadius: '4px',
+            borderTopRightRadius: '4px',
             cursor: 'pointer',
             fontWeight: activeSubView === 'marketplace' ? 700 : 500,
           }}
         >
-          Marketplace &amp; 1-Click Catalog ({catalog.length})
+          Marketplace Catalog ({catalog.length})
         </button>
 
         <button
+          type="button"
           onClick={() => {
             sounds.playClick('typewriter');
             setActiveSubView('custom');
@@ -257,17 +307,19 @@ export const PluginManagerPanel: React.FC = () => {
           style={{
             fontFamily: 'var(--font-heading)',
             fontSize: '0.9rem',
-            padding: '8px 18px',
-            background: activeSubView === 'custom' ? 'var(--color-paper-raised)' : 'transparent',
-            border: activeSubView === 'custom' ? '1px solid var(--color-rule)' : '1px solid transparent',
-            borderBottom: 'none',
-            borderTopLeftRadius: '6px',
-            borderTopRightRadius: '6px',
+            padding: '6px 18px',
+            minHeight: '28px',
+            color: activeSubView === 'custom' ? 'var(--text-primary)' : 'var(--text-secondary)',
+            background: activeSubView === 'custom' ? 'var(--bg-surface)' : 'var(--bg-elevated)',
+            border: '1px solid var(--border-default)',
+            borderBottom: activeSubView === 'custom' ? '1px solid var(--bg-surface)' : '1px solid var(--border-default)',
+            borderTopLeftRadius: '4px',
+            borderTopRightRadius: '4px',
             cursor: 'pointer',
             fontWeight: activeSubView === 'custom' ? 700 : 500,
           }}
         >
-          Install Custom Package (pip)
+          Custom Local (pip)
         </button>
       </div>
 
@@ -392,7 +444,7 @@ export const PluginManagerPanel: React.FC = () => {
                         <span
                           style={{
                             fontFamily: 'var(--font-mono, monospace)',
-                            fontSize: '0.72rem',
+                            fontSize: '11px',
                             fontWeight: 700,
                             padding: '2px 8px',
                             borderRadius: '3px',
@@ -417,7 +469,7 @@ export const PluginManagerPanel: React.FC = () => {
                         <span
                           style={{
                             fontFamily: 'var(--font-precision)',
-                            fontSize: '0.68rem',
+                            fontSize: '11px',
                             color: 'var(--color-ink-soft)',
                             textTransform: 'uppercase',
                           }}
@@ -450,7 +502,7 @@ export const PluginManagerPanel: React.FC = () => {
                           background: 'var(--color-warn-dim)',
                           border: '1px solid var(--color-warn)',
                           fontFamily: 'var(--font-mono, monospace)',
-                          fontSize: '0.74rem',
+                          fontSize: '11px',
                           color: 'var(--color-text-warn)',
                         }}
                       >
@@ -478,7 +530,7 @@ export const PluginManagerPanel: React.FC = () => {
                           disabled={isPending}
                           style={{
                             fontFamily: 'var(--font-precision)',
-                            fontSize: '0.74rem',
+                            fontSize: '11px',
                             padding: '3px 8px',
                             background: 'var(--color-loss-dim)',
                             color: 'var(--color-text-loss)',
@@ -597,7 +649,7 @@ export const PluginManagerPanel: React.FC = () => {
                       <span
                         style={{
                           fontFamily: 'var(--font-mono, monospace)',
-                          fontSize: '0.72rem',
+                          fontSize: '11px',
                           padding: '2px 8px',
                           borderRadius: '3px',
                           background: 'var(--color-paper)',
@@ -625,7 +677,7 @@ export const PluginManagerPanel: React.FC = () => {
                     <div
                       style={{
                         fontFamily: 'var(--font-precision)',
-                        fontSize: '0.76rem',
+                        fontSize: '11px',
                         color: 'var(--color-ink-soft)',
                         marginTop: '8px',
                       }}
@@ -740,7 +792,7 @@ export const PluginManagerPanel: React.FC = () => {
           <div
             style={{
               fontFamily: 'var(--font-mono, monospace)',
-              fontSize: '0.76rem',
+              fontSize: '11px',
               color: 'var(--color-ink-soft)',
               background: 'var(--color-paper)',
               padding: '10px 12px',
@@ -866,6 +918,21 @@ export const PluginManagerPanel: React.FC = () => {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        isOpen={uninstallTarget !== null}
+        title="UNINSTALL PLUGIN PACKAGE"
+        actionSummary={`Are you sure you want to uninstall package ${uninstallTarget || ''}?`}
+        danger={true}
+        confirmLabel="UNINSTALL"
+        cancelLabel="CANCEL"
+        onConfirm={() => {
+          if (uninstallTarget) {
+            executeUninstall(uninstallTarget);
+          }
+        }}
+        onCancel={() => setUninstallTarget(null)}
+      />
     </div>
   );
 };

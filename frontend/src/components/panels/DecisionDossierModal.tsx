@@ -4,6 +4,8 @@
 // ==============================================================================
 
 import React, { useEffect, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { api } from '../../lib/api';
 import type { DecisionDossierData } from '../../types/api';
 import { fmt } from '../../lib/formatters';
@@ -212,7 +214,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     alignItems: 'center',
                     gap: '4px',
                   }}
-                  title="Salin ringkasan ke clipboard"
+                  title="Copy receipt summary to clipboard"
                 >
                   {copied ? <Check size={12} /> : <FileText size={12} />}
                   <span>{copied ? 'COPIED' : 'RECEIPT'}</span>
@@ -228,7 +230,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     alignItems: 'center',
                     gap: '4px',
                   }}
-                  title="Ekspor berkas JSON mentah"
+                  title="Export raw JSON dossier"
                 >
                   <Download size={12} />
                   <span>JSON</span>
@@ -298,7 +300,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
             {loading && (
               <div style={{ padding: '48px 0', textAlign: 'center', color: 'var(--color-ink-soft)' }}>
                 <p style={{ fontFamily: 'var(--font-precision)', fontSize: 'var(--text-body-sm)' }}>
-                  Menyintesis silsilah keputusan dan merekonstruksi rantai audit...
+                  Synthesizing decision lineage and reconstructing audit trail...
                 </p>
               </div>
             )}
@@ -314,7 +316,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
               >
                 <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
                   <AlertTriangle size={16} />
-                  <span>Kesalahan Mengambil Dossier</span>
+                  <span>Dossier Retrieval Error</span>
                 </div>
                 <div style={{ fontSize: 'var(--text-body-sm)' }}>{error}</div>
               </div>
@@ -402,7 +404,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       </div>
                       {dossier.stage1_macro.brief_age_hours !== null && (
                         <span style={{ fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)' }}>
-                          Usia Brief: {dossier.stage1_macro.brief_age_hours}h
+                          Brief Age: {dossier.stage1_macro.brief_age_hours}h
                         </span>
                       )}
                     </div>
@@ -422,8 +424,10 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     </div>
                     {dossier.stage1_macro.summary && (
                       <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.5 }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>RINGKASAN MACRO BRIEF</span>
-                        {dossier.stage1_macro.summary}
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>MACRO BRIEF SUMMARY</span>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {dossier.stage1_macro.summary}
+                        </ReactMarkdown>
                       </div>
                     )}
                   </div>
@@ -449,8 +453,26 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         </strong>
                       </div>
                       <div style={{ display: 'flex', gap: '12px', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)' }}>
-                        <span>Confluence: <strong style={{ color: 'var(--color-text-profit)' }}>{dossier.stage2_tactical.confluence_score ?? 'N/A'}/100</strong></span>
-                        <span>Priced-in: <strong style={{ color: 'var(--color-text-warn)' }}>{dossier.stage2_tactical.priced_in_score ?? 'N/A'}/100</strong></span>
+                        <span>
+                          Confluence:{' '}
+                          <strong style={{ color: 'var(--color-text-profit)' }}>
+                            {dossier.stage2_tactical.confluence_score !== null && dossier.stage2_tactical.confluence_score !== undefined
+                              ? dossier.stage2_tactical.confluence_score <= 10
+                                ? `${dossier.stage2_tactical.confluence_score}/10`
+                                : `${dossier.stage2_tactical.confluence_score}/100`
+                              : 'N/A'}
+                          </strong>
+                        </span>
+                        <span>
+                          Priced-in:{' '}
+                          <strong style={{ color: 'var(--color-text-warn)' }}>
+                            {dossier.stage2_tactical.priced_in_score !== null && dossier.stage2_tactical.priced_in_score !== undefined
+                              ? dossier.stage2_tactical.priced_in_score <= 10
+                                ? `${dossier.stage2_tactical.priced_in_score}/10`
+                                : `${dossier.stage2_tactical.priced_in_score}/100`
+                              : 'N/A'}
+                          </strong>
+                        </span>
                       </div>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginBottom: '10px' }}>
@@ -473,13 +495,15 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     </div>
                     {dossier.rationale && (
                       <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.5, marginBottom: '10px' }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>RASIONAL TEKNIKAL</span>
-                        {dossier.rationale}
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>TECHNICAL RATIONALE</span>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {dossier.rationale}
+                        </ReactMarkdown>
                       </div>
                     )}
                     {dossier.stage2_tactical.factors.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 700 }}>FAKTOR ALPHA:</span>
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', fontWeight: 700 }}>ALPHA FACTORS:</span>
                         {dossier.stage2_tactical.factors.map((factor, idx) => (
                           <span key={idx} style={badgeStyle('var(--color-paper-raised)', 'var(--color-ink)')}>
                             {factor}
@@ -510,10 +534,10 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         </strong>
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: 'var(--text-caption)' }}>
-                        <span>Putusan Hakim: <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-accent)' }}>{dossier.stage3_debate.judge_verdict}</strong></span>
+                        <span>Judicial Verdict: <strong style={{ textTransform: 'uppercase', color: 'var(--color-text-accent)' }}>{dossier.stage3_debate.judge_verdict}</strong></span>
                         {dossier.stage3_debate.was_modified && (
                           <span style={badgeStyle('var(--color-warn-dim)', 'var(--color-text-warn)')}>
-                            MODIFIKASI DEBAT
+                            DEBATE MODIFIED
                           </span>
                         )}
                       </div>
@@ -521,25 +545,39 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px', marginBottom: '10px' }}>
                       <div style={{ padding: '10px', background: 'var(--color-profit-bg)', border: '1px solid var(--color-ledger-green)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-profit)', marginBottom: '4px' }}>
-                          I. TESIS BULL ADVOCATE
+                          I. BULL ADVOCATE THESIS
                         </span>
-                        <p style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: 1.45 }}>
-                          {dossier.stage3_debate.bull_thesis || 'Tidak ada catatan tesis bull.'}
-                        </p>
+                        <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: 1.45 }}>
+                          {dossier.stage3_debate.bull_thesis ? (
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {dossier.stage3_debate.bull_thesis}
+                            </ReactMarkdown>
+                          ) : (
+                            'No bull thesis recorded.'
+                          )}
+                        </div>
                       </div>
                       <div style={{ padding: '10px', background: 'var(--color-loss-bg)', border: '1px solid var(--color-ledger-red)', borderRadius: 'var(--radius-xs)' }}>
                         <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-text-loss)', marginBottom: '4px' }}>
-                          II. SANGGAHAN BEAR DISSENT
+                          II. BEAR DISSENT REBUTTAL
                         </span>
-                        <p style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: 1.45 }}>
-                          {dossier.stage3_debate.bear_dissent || 'Tidak ada catatan sanggahan bear.'}
-                        </p>
+                        <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)', lineHeight: 1.45 }}>
+                          {dossier.stage3_debate.bear_dissent ? (
+                            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                              {dossier.stage3_debate.bear_dissent}
+                            </ReactMarkdown>
+                          ) : (
+                            'No bear dissent recorded.'
+                          )}
+                        </div>
                       </div>
                     </div>
                     {dossier.stage3_debate.judge_reason && (
                       <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-body-sm)', lineHeight: 1.5 }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>III. PERTIMBANGAN HAKIM</span>
-                        {dossier.stage3_debate.judge_reason}
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>III. JUDICIAL CONSIDERATIONS</span>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {dossier.stage3_debate.judge_reason}
+                        </ReactMarkdown>
                       </div>
                     )}
                   </div>
@@ -570,7 +608,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', marginBottom: '10px' }}>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
-                        <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Status Gerbang Risiko</span>
+                        <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>RiskGate Status</span>
                         <strong
                           style={{
                             textTransform: 'uppercase',
@@ -585,19 +623,19 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                         </strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
-                        <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Sumber Keputusan</span>
+                        <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Decision Source</span>
                         <strong style={{ color: 'var(--color-ink)' }}>{dossier.stage4_riskgate.decision_source}</strong>
                       </div>
                       <div style={{ padding: '8px', background: 'var(--color-paper-raised)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)' }}>
-                        <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>Supresi SSVP</span>
+                        <span style={{ color: 'var(--color-ink-soft)', fontSize: 'var(--text-caption)', display: 'block' }}>SSVP Suppression</span>
                         <strong style={{ color: dossier.stage4_riskgate.was_ssvp_suppressed ? 'var(--color-text-warn)' : 'var(--color-ink)' }}>
-                          {dossier.stage4_riskgate.was_ssvp_suppressed ? 'TERSUPRESI' : 'BERSIH'}
+                          {dossier.stage4_riskgate.was_ssvp_suppressed ? 'SUPPRESSED' : 'CLEAN'}
                         </strong>
                       </div>
                     </div>
                     {dossier.stage4_riskgate.execution_notes && (
                       <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-caption)', fontFamily: 'var(--font-precision)', whiteSpace: 'pre-wrap' }}>
-                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>CATATAN AUDIT RISKGATE:</span>
+                        <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginBottom: '4px', fontWeight: 700 }}>RISKGATE AUDIT NOTES:</span>
                         {dossier.stage4_riskgate.execution_notes}
                       </div>
                     )}
@@ -669,7 +707,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                       </div>
                     ) : (
                       <div style={{ padding: '8px 10px', background: 'var(--color-paper-sunken)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-xs)', fontSize: 'var(--text-caption)', color: 'var(--color-ink-soft)', marginBottom: '10px' }}>
-                        ℹ️ Tidak ada posisi broker live yang dieksekusi untuk keputusan {dossier.decision.toUpperCase()}.
+                        ℹ️ No live broker position executed for decision {dossier.decision.toUpperCase()}.
                       </div>
                     )}
 
@@ -704,7 +742,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
               color: 'var(--color-ink-soft)',
             }}
           >
-            <span>STANDAR AUDIT DETERMINISTIK §7.2 | MONIKA FORTRESS</span>
+            <span>DETERMINISTIC AUDIT STANDARD §7.2 | MONIKA FORTRESS</span>
             <button
               type="button"
               onClick={onClose}
@@ -714,7 +752,7 @@ Latest Hash: ${dossier.stage5_execution.sha256_chain_hash || 'N/A'}
                 fontSize: 'var(--text-body-sm)',
               }}
             >
-              Tutup
+              Close
             </button>
           </div>
         </WindowFrame>

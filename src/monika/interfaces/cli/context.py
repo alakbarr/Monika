@@ -20,7 +20,6 @@ _repo_root = os.path.dirname(
 )
 _parent_dir = _repo_root
 
-from monika.application import main as _root_main
 from monika.core.config.settings import load_all_config, load_settings
 from monika.infrastructure.database.db import close_db, get_session, init_db
 from monika.interfaces.cli.theme import (
@@ -32,9 +31,71 @@ from monika.interfaces.cli.theme import (
     stamp_warn,
 )
 
-TradingAgent: Any = getattr(_root_main, "TradingAgent", None)
-acquire_single_instance_lock: Any = getattr(_root_main, "acquire_single_instance_lock", None)
-run_startup_checks: Any = getattr(_root_main, "run_startup_checks", None)
+
+def silence_cli_console_logs() -> None:
+    """Silence console stream handlers attached by monika.application.main or root loggers.
+
+    Non-daemon CLI commands must display Rich terminal formatting without raw Python INFO/DEBUG
+    logging lines polluting stdout.
+    """
+    for logger_name in (
+        None,
+        "TradingAgent",
+        "TradingAgent.Main",
+        "TradingAgent.Config",
+        "TradingAgent.CLI",
+        "TradingAgent.CLI.Context",
+        "monika",
+        "monika.infrastructure.database.db",
+        "alembic",
+        "sqlalchemy.engine",
+    ):
+        log = logging.getLogger(logger_name)
+        log.setLevel(logging.WARNING)
+        for h in list(log.handlers):
+            if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler):
+                h.setLevel(logging.WARNING)
+
+    try:
+        from monika.core.telemetry.activity_logger import LoggingRuntime
+
+        if LoggingRuntime.queue_listener is not None:
+            for h in LoggingRuntime.queue_listener.handlers:
+                if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler):
+                    h.setLevel(logging.WARNING)
+    except Exception:
+        pass
+
+    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
+
+
+silence_cli_console_logs()
+
+
+def _get_root_main() -> Any:
+    if "_root_main" not in globals():
+        from monika.application import main as _rm
+
+        silence_cli_console_logs()
+        globals()["_root_main"] = _rm
+    return globals()["_root_main"]
+
+
+def __getattr__(name: str) -> Any:
+    if name in (
+        "TradingAgent",
+        "acquire_single_instance_lock",
+        "run_startup_checks",
+        "release_single_instance_lock",
+        "PID_FILE",
+        "_root_main",
+    ):
+        rm = _get_root_main()
+        val = getattr(rm, name, None) if name != "_root_main" else rm
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 logger = logging.getLogger("TradingAgent.CLI.Context")
 
@@ -48,7 +109,8 @@ DEFAULT_API_URL = (
 
 def get_pid_file_path() -> str:
     """Resolve active or expected PID file path for the trading daemon."""
-    pid_file = getattr(_root_main, "PID_FILE", None)
+    rm = sys.modules.get("monika.application.main")
+    pid_file = getattr(rm, "PID_FILE", None) if rm else None
     if pid_file and os.path.exists(pid_file):
         return pid_file
     for cand in [

@@ -8,8 +8,10 @@ import logging
 from typing import Any
 
 import aiohttp
+from rich.text import Text
 from textual.widgets import DataTable, TabbedContent
 
+from monika.interfaces.cli.formatters import rich_escape_brackets
 from monika.interfaces.cli.tui_app.base import _TuiMixinBase
 
 logger = logging.getLogger("TradingAgent.TUI")
@@ -19,7 +21,7 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
     """Mixin handling plugins registry management and benchmark leaderboard rendering."""
 
     async def refresh_benchmark_table(self) -> None:
-        """Fetch and populate benchmark leaderboard DataTable."""
+        """Fetch and populate benchmark leaderboard DataTable with snapshot diffing & right-aligned metrics."""
         try:
             bench_table = self.query_one("#benchmark_table", DataTable)
             if self.standalone:
@@ -54,10 +56,25 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
                             if r.overall_score >= 0.70:
                                 st["passed"] += 1
 
-                    bench_table.clear()
                     sorted_stats = sorted(
                         stats.items(), key=lambda x: x[1]["score"] / max(x[1]["tasks"], 1), reverse=True
                     )
+                    bench_snap = tuple(
+                        (
+                            m,
+                            st["score"] / max(st["tasks"], 1),
+                            st["passed"] / max(st["tasks"], 1),
+                            st["lat"] / max(st["tasks"], 1),
+                            st["cost"] / max(st["tasks"], 1),
+                            st["tasks"],
+                        )
+                        for m, st in sorted_stats
+                    )
+                    if getattr(self, "_last_benchmark_snapshot", None) == bench_snap and bench_table.row_count > 0:
+                        return
+                    self._last_benchmark_snapshot = bench_snap
+
+                    bench_table.clear()
                     for idx, (m, st) in enumerate(sorted_stats, 1):
                         cnt = max(st["tasks"], 1)
                         avg_sc = st["score"] / cnt
@@ -67,11 +84,11 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
                         bench_table.add_row(
                             f"#{idx}",
                             m,
-                            f"{avg_sc * 100:.1f}%",
-                            f"{pass_rt:.1f}%",
-                            f"{avg_lat:.2f}s",
-                            f"${avg_cst:.4f}",
-                            str(st["tasks"]),
+                            Text(f"{avg_sc * 100:.1f}%", justify="right"),
+                            Text(f"{pass_rt:.1f}%", justify="right"),
+                            Text(f"{avg_lat:.2f}s", justify="right"),
+                            Text(f"${avg_cst:.4f}", justify="right"),
+                            Text(str(st["tasks"]), justify="right"),
                         )
             else:
                 async with aiohttp.ClientSession() as session:
@@ -79,27 +96,61 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
                         if resp.status == 200:
                             data = await resp.json()
                             leaders = data.get("leaderboard", [])
+                            bench_snap = tuple(
+                                (
+                                    l.get("model_name"),
+                                    l.get("avg_score"),
+                                    l.get("pass_rate_pct"),
+                                    l.get("avg_latency_s"),
+                                    l.get("avg_cost_usd"),
+                                    l.get("total_tasks"),
+                                )
+                                for l in leaders
+                            )
+                            if (
+                                getattr(self, "_last_benchmark_snapshot", None) == bench_snap
+                                and bench_table.row_count > 0
+                            ):
+                                return
+                            self._last_benchmark_snapshot = bench_snap
+
                             bench_table.clear()
                             for idx, l in enumerate(leaders, 1):
+                                avg_score = (l.get("avg_score", 0) or 0) * 100
+                                pass_rate = l.get("pass_rate_pct", 0) or 0
+                                avg_lat = l.get("avg_latency_s", 0) or 0
+                                avg_cost = l.get("avg_cost_usd", 0) or 0
+                                total_t = l.get("total_tasks", 0) or 0
                                 bench_table.add_row(
                                     f"#{idx}",
-                                    l.get("model_name", "N/A"),
-                                    f"{(l.get('avg_score', 0) * 100):.1f}%",
-                                    f"{l.get('pass_rate_pct', 0):.1f}%",
-                                    f"{l.get('avg_latency_s', 0):.2f}s",
-                                    f"${l.get('avg_cost_usd', 0):.4f}",
-                                    str(l.get("total_tasks", 0)),
+                                    str(l.get("model_name", "N/A")),
+                                    Text(f"{avg_score:.1f}%", justify="right"),
+                                    Text(f"{pass_rate:.1f}%", justify="right"),
+                                    Text(f"{avg_lat:.2f}s", justify="right"),
+                                    Text(f"${avg_cost:.4f}", justify="right"),
+                                    Text(str(total_t), justify="right"),
                                 )
         except Exception as ex:
             logger.debug(f"Error refreshing benchmark table in TUI: {ex}")
 
-    async def refresh_plugins_table(self) -> None:
-        """Fetch unified plugin statuses and refresh DataTable."""
+    async def refresh_plugins_table(self, force: bool = False) -> None:
+        """Fetch unified plugin statuses and refresh DataTable with caching (UX-038)."""
         try:
-            from monika.application.plugins.engine.installer import list_all_plugins_status
+            cached = getattr(self, "_cached_plugins_status", None)
+            if not force and cached is not None:
+                plugins = cached
+            else:
+                from monika.application.plugins.engine.installer import list_all_plugins_status
 
-            plugins = list_all_plugins_status()
+                plugins = await asyncio.to_thread(list_all_plugins_status)
+                self._cached_plugins_status = plugins
+
+            plug_snap = tuple((p["id"], p["name"], p["enabled"], p["status"], p["version"]) for p in plugins)
             table = self.query_one("#plugins_table", DataTable)
+            if getattr(self, "_last_plugins_snapshot", None) == plug_snap and table.row_count > 0:
+                return
+            self._last_plugins_snapshot = plug_snap
+
             table.clear()
             for p in plugins:
                 if p["enabled"]:
@@ -109,10 +160,12 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
                 else:
                     status_styled = "[dim]DISABLED[/]"
 
-                desc_short = p["description"][:45] + ("..." if len(p["description"]) > 45 else "")
+                desc_raw = p.get("description", "")
+                desc_short = rich_escape_brackets(desc_raw[:45] + ("..." if len(desc_raw) > 45 else ""))
+                name_escaped = rich_escape_brackets(str(p.get("name", "")))
                 table.add_row(
                     p["id"],
-                    p["name"],
+                    name_escaped,
                     p["category"],
                     p["version"],
                     p["origin"],
@@ -145,7 +198,8 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
             plugin_id = str(row_key.value)
             from monika.application.plugins.engine.installer import list_all_plugins_status, toggle_plugin_state
 
-            plugins = {p["id"]: p for p in list_all_plugins_status()}
+            plugins_list = await asyncio.to_thread(list_all_plugins_status)
+            plugins = {p["id"]: p for p in plugins_list}
             if plugin_id in plugins:
                 p = plugins[plugin_id]
                 if not p["can_toggle"]:
@@ -153,9 +207,10 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
                     return
                 next_state = not p["enabled"]
                 ok, msg = toggle_plugin_state(plugin_id, p["category"], next_state)
+                self._cached_plugins_status = None
                 if ok:
                     self.notify(msg, severity="information")
-                    await self.refresh_plugins_table()
+                    await self.refresh_plugins_table(force=True)
                 else:
                     self.notify(msg, severity="error")
         except Exception as ex:
@@ -170,4 +225,5 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
         self.push_screen(PluginInstallModalScreen(), self._on_plugin_install_modal_closed)
 
     async def _on_plugin_install_modal_closed(self, result: Any) -> None:
-        await self.refresh_plugins_table()
+        self._cached_plugins_status = None
+        await self.refresh_plugins_table(force=True)

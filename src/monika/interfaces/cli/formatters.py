@@ -39,7 +39,7 @@ TWO_DECIMAL_INSTRUMENT_TOKENS: tuple[str, ...] = (
 
 def is_ascii_only() -> bool:
     """Return True when ASCII-only fallback is requested via env or locale."""
-    return bool(os.environ.get("MONIKA_ASCII_ONLY", "").strip())
+    return os.environ.get("MONIKA_ASCII_ONLY", "").strip().lower() in ("1", "true", "yes")
 
 
 def glyph(key: str, *, ascii_only: bool | None = None) -> str:
@@ -143,6 +143,58 @@ def fmt_lots(raw: Any, *, ascii_only: bool | None = None) -> str:
         return "-" if (ascii_only if ascii_only is not None else is_ascii_only()) else "—"
     rounded = _round_half_up(val, 2)
     return f"{rounded:.2f}"
+
+
+def fmt_num(
+    raw: Any,
+    decimals: int = 2,
+    *,
+    ascii_only: bool | None = None,
+) -> str:
+    """Format numeric value with thousands separators and configurable decimals."""
+    val = _safe_float(raw)
+    if val is None:
+        return "-" if (ascii_only if ascii_only is not None else is_ascii_only()) else "—"
+    rounded = _round_half_up(val, decimals)
+    return f"{rounded:,.{decimals}f}"
+
+
+def fmt_compact(raw: Any, *, ascii_only: bool | None = None) -> str:
+    """Format large numbers into compact K/M/B representation."""
+    val = _safe_float(raw)
+    if val is None:
+        return "-" if (ascii_only if ascii_only is not None else is_ascii_only()) else "—"
+    abs_val = abs(val)
+    minus = "-" if (ascii_only if ascii_only is not None else is_ascii_only()) else "−"
+    sign = minus if val < 0 else ""
+    if abs_val >= 1_000_000_000:
+        return f"{sign}{abs_val / 1_000_000_000:.1f}B"
+    if abs_val >= 1_000_000:
+        return f"{sign}{abs_val / 1_000_000:.1f}M"
+    if abs_val >= 1_000:
+        return f"{sign}{abs_val / 1_000:.1f}K"
+    return f"{sign}{abs_val:.0f}"
+
+
+def fmt_side(side: str | None, *, ascii_only: bool | None = None) -> str:
+    """Format trade side with directional glyphs ('▲ BUY' / '▼ SELL').
+
+    Preserves directional hierarchy even when NO_COLOR=1 (UX-076).
+    Falls back to '^ BUY' / 'v SELL' when MONIKA_ASCII_ONLY=1.
+    """
+    if not side:
+        return "-" if (ascii_only if ascii_only is not None else is_ascii_only()) else "—"
+    norm = str(side).strip().upper()
+    use_ascii = (
+        ascii_only
+        if ascii_only is not None
+        else (os.environ.get("MONIKA_ASCII_ONLY", "").strip().lower() in ("1", "true", "yes"))
+    )
+    if norm in ("BUY", "LONG", "B", "1"):
+        return "^ BUY" if use_ascii else "▲ BUY"
+    if norm in ("SELL", "SHORT", "S", "-1"):
+        return "v SELL" if use_ascii else "▼ SELL"
+    return norm
 
 
 def fmt_utc(raw: str | datetime | None, *, include_date: bool = False) -> str:

@@ -4,6 +4,7 @@ import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { api } from '../../lib/api';
+import { fmt } from '../../lib/formatters';
 import type { BacktestRunItem, BacktestTradeItem, BacktestRunDetails } from '../../types/api';
 import { EquityChart } from '../charts/EquityChart';
 import {
@@ -184,9 +185,14 @@ export const BacktestPanel: React.FC = () => {
         }}
       >
         <div>
-          <span className="editorial-kicker">
-            I. QUANTITATIVE SIMULATION LAB · ZERO LOOK-AHEAD REPLAY
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span className="editorial-kicker">
+              I. QUANTITATIVE SIMULATION LAB · ZERO LOOK-AHEAD REPLAY
+            </span>
+            <Badge variant="warn" size="sm">
+              [ HISTORICAL SANDBOX SIMULATION ]
+            </Badge>
+          </div>
           <h2
             style={{
               fontFamily: 'var(--font-display)',
@@ -220,59 +226,62 @@ export const BacktestPanel: React.FC = () => {
           }
         >
           <form onSubmit={handleLaunchBacktest} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div>
-              <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
-                LOOKBACK WINDOW (DAYS)
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                value={formDays}
-                onChange={(e) => setFormDays(Number(e.target.value))}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  background: 'var(--color-surface)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '2px',
-                  color: 'var(--color-ink)',
-                  fontSize: 'var(--text-body-sm)',
-                  marginTop: '4px',
-                }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
-                SIMULATION MODE
-              </label>
-              <select
-                value={formMode}
-                onChange={(e) => setFormMode(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 10px',
-                  background: 'var(--color-surface)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '2px',
-                  color: 'var(--color-ink)',
-                  fontSize: 'var(--text-body-sm)',
-                  marginTop: '4px',
-                }}
-              >
-                <option value="full">Full Simulation (Point-in-Time)</option>
-                <option value="replay">Tick Replay Mode</option>
-                <option value="walk_forward">Walk-Forward Purged</option>
-              </select>
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
               <div>
-                <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
+                <label htmlFor="backtest-lookback" style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
+                  LOOKBACK WINDOW (DAYS)
+                </label>
+                <input
+                  id="backtest-lookback"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={formDays}
+                  onChange={(e) => setFormDays(Number(e.target.value))}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    background: 'var(--color-surface)',
+                    border: '1px solid var(--color-rule)',
+                    borderRadius: '2px',
+                    color: 'var(--color-ink)',
+                    fontSize: 'var(--text-body-sm)',
+                    marginTop: '4px',
+                  }}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="backtest-mode" style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
+                  SIMULATION MODE
+                </label>
+                <select
+                  id="backtest-mode"
+                  value={formMode}
+                  onChange={(e) => setFormMode(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    background: 'var(--color-surface)',
+                    border: '1px solid var(--color-rule)',
+                    borderRadius: '2px',
+                    color: 'var(--color-ink)',
+                    fontSize: 'var(--text-body-sm)',
+                    marginTop: '4px',
+                  }}
+                >
+                  <option value="full">Full Simulation (Point-in-Time)</option>
+                  <option value="replay">Tick Replay Mode</option>
+                  <option value="walk_forward">Walk-Forward Purged</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="backtest-equity" style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
                   INITIAL EQUITY ($)
                 </label>
                 <input
+                  id="backtest-equity"
                   type="number"
                   min={100}
                   step={500}
@@ -292,10 +301,11 @@ export const BacktestPanel: React.FC = () => {
               </div>
 
               <div>
-                <label style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
+                <label htmlFor="backtest-step" style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--color-ink-muted)' }}>
                   STEP (HOURS)
                 </label>
                 <input
+                  id="backtest-step"
                   type="number"
                   min={1}
                   max={24}
@@ -647,13 +657,13 @@ export const BacktestPanel: React.FC = () => {
                           </Badge>
                         </td>
                         <td style={{ padding: '8px' }}>
-                          <div>${t.entry_price.toFixed(5)}</div>
+                          <div>{fmt.price(t.entry_price, t.symbol)}</div>
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
                             {t.entry_time ? t.entry_time.slice(0, 16).replace('T', ' ') : '—'}
                           </div>
                         </td>
                         <td style={{ padding: '8px' }}>
-                          <div>${t.exit_price.toFixed(5)}</div>
+                          <div>{fmt.price(t.exit_price, t.symbol)}</div>
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
                             {t.exit_time ? t.exit_time.slice(0, 16).replace('T', ' ') : '—'}
                           </div>

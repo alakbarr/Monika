@@ -23,54 +23,110 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
-from typing import Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from rich.console import Console
 from rich.table import Table
 
-from monika.core.security.credential_vault import vault
-from monika.infrastructure.auth import (
-    CALLBACK_PATH,
-    DEFAULT_ANTIGRAVITY_PROXY_URL,
-    DEFAULT_CALLBACK_PORT,
-    OAuthCallbackHandler,
-    check_antigravity_bridge_health,
-    clear_oauth_accounts,
-    delete_oauth_account,
-    delete_oauth_tokens,
-    exchange_antigravity_code,
-    exchange_code_for_token,
-    exchange_codex_code,
-    generate_antigravity_pkce,
-    generate_pkce_pair,
-    get_antigravity_authorization_url,
-    get_antigravity_home,
-    get_antigravity_pool_summary,
-    get_claude_authorization_url,
-    get_claude_credentials_path,
-    get_codex_cli_auth_path,
-    get_oauth_accounts,
-    get_oauth_tokens,
-    get_token_expiry_timestamp,
-    is_antigravity_installed,
-    is_token_expiring,
-    poll_codex_authorization,
-    read_claude_code_credentials,
-    read_codex_cli_credentials,
-    request_codex_device_code,
-    save_oauth_tokens,
-)
 from monika.interfaces.cli.theme import (
     BEAR_LOSS,
     BRASS,
     BULL_PROFIT,
     MUTED,
     get_console,
+    get_ledger_box,
     stamp_err,
     stamp_info,
     stamp_ok,
     stamp_warn,
 )
+
+if TYPE_CHECKING:
+    from monika.core.security.credential_vault import vault
+    from monika.infrastructure.auth import (
+        CALLBACK_PATH,
+        DEFAULT_ANTIGRAVITY_PROXY_URL,
+        DEFAULT_CALLBACK_PORT,
+        OAuthCallbackHandler,
+        check_antigravity_bridge_health,
+        clear_oauth_accounts,
+        delete_oauth_account,
+        delete_oauth_tokens,
+        exchange_antigravity_code,
+        exchange_code_for_token,
+        exchange_codex_code,
+        generate_antigravity_pkce,
+        generate_pkce_pair,
+        get_antigravity_authorization_url,
+        get_antigravity_home,
+        get_antigravity_pool_summary,
+        get_claude_authorization_url,
+        get_claude_credentials_path,
+        get_codex_cli_auth_path,
+        get_oauth_accounts,
+        get_oauth_tokens,
+        get_token_expiry_timestamp,
+        is_antigravity_installed,
+        is_token_expiring,
+        poll_codex_authorization,
+        read_claude_code_credentials,
+        read_codex_cli_credentials,
+        request_codex_device_code,
+        save_oauth_tokens,
+    )
+
+
+def _ensure_auth_imported() -> None:
+    from monika.interfaces.cli.context import silence_cli_console_logs
+
+    silence_cli_console_logs()
+    if "vault" not in globals():
+        from monika.core.security.credential_vault import vault
+
+        globals()["vault"] = vault
+    import monika.infrastructure.auth as _auth
+
+    for attr in [
+        "CALLBACK_PATH",
+        "DEFAULT_ANTIGRAVITY_PROXY_URL",
+        "DEFAULT_CALLBACK_PORT",
+        "OAuthCallbackHandler",
+        "check_antigravity_bridge_health",
+        "clear_oauth_accounts",
+        "delete_oauth_account",
+        "delete_oauth_tokens",
+        "exchange_antigravity_code",
+        "exchange_code_for_token",
+        "exchange_codex_code",
+        "generate_antigravity_pkce",
+        "generate_pkce_pair",
+        "get_antigravity_authorization_url",
+        "get_antigravity_home",
+        "get_antigravity_pool_summary",
+        "get_claude_authorization_url",
+        "get_claude_credentials_path",
+        "get_codex_cli_auth_path",
+        "get_oauth_accounts",
+        "get_oauth_tokens",
+        "get_token_expiry_timestamp",
+        "is_antigravity_installed",
+        "is_token_expiring",
+        "poll_codex_authorization",
+        "read_claude_code_credentials",
+        "read_codex_cli_credentials",
+        "request_codex_device_code",
+        "save_oauth_tokens",
+    ]:
+        if hasattr(_auth, attr) and attr not in globals():
+            globals()[attr] = getattr(_auth, attr)
+
+
+def __getattr__(name: str) -> Any:
+    _ensure_auth_imported()
+    if name in globals():
+        return globals()[name]
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 logger = logging.getLogger("TradingAgent.CLI.Auth")
 console = get_console()
@@ -102,14 +158,19 @@ def handle_auth_command(args) -> int:
 
 def show_auth_status() -> int:
     """Display comprehensive status table for all supported subscription & OAuth providers."""
+    _ensure_auth_imported()
+    from monika.interfaces.cli.context import silence_cli_console_logs
+
+    silence_cli_console_logs()
+    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
     console.print(f"\n[bold {BRASS}]=== MONIKA SUBSCRIPTION & OAUTH PROVIDERS STATUS ===[/]\n")
 
-    table = Table(show_header=True, header_style=f"bold {CYAN}", border_style="dim")
-    table.add_column("Provider", width=14)
-    table.add_column("Type / Protocol", width=22)
-    table.add_column("Auth Status", width=22)
-    table.add_column("Session / Expiry", width=26)
-    table.add_column("Details", width=34)
+    table = Table(show_header=True, header_style=f"bold {CYAN}", box=get_ledger_box())
+    table.add_column("Provider", min_width=12, no_wrap=True)
+    table.add_column("Type / Protocol", min_width=18, ratio=2)
+    table.add_column("Auth Status", min_width=16, no_wrap=True)
+    table.add_column("Session / Expiry", min_width=16, ratio=1)
+    table.add_column("Details", min_width=20, ratio=2)
 
     # 1. Z.AI / GLM
     zai_key = vault.get_secret("ZAI_API_KEY") or vault.get_secret("GLM_API_KEY")
@@ -222,12 +283,12 @@ def show_auth_status() -> int:
 
     if accounts:
         console.print(f"\n[bold {CYAN}]--- Antigravity Multi-Account Pool ({len(accounts)} accounts) ---[/]")
-        pool_table = Table(show_header=True, header_style=f"bold {CYAN}", border_style="dim")
-        pool_table.add_column("Email / Account", width=28)
-        pool_table.add_column("Tier", width=12)
-        pool_table.add_column("Status", width=18)
-        pool_table.add_column("Expiry", width=24)
-        pool_table.add_column("Model Scope", width=28)
+        pool_table = Table(show_header=True, header_style=f"bold {CYAN}", box=get_ledger_box())
+        pool_table.add_column("Email / Account", min_width=20, ratio=2)
+        pool_table.add_column("Tier", min_width=12, no_wrap=True)
+        pool_table.add_column("Status", min_width=14, no_wrap=True)
+        pool_table.add_column("Expiry", min_width=16, ratio=1)
+        pool_table.add_column("Model Scope", min_width=18, ratio=2)
 
         now = time.time()
         for acc in accounts:
@@ -271,6 +332,7 @@ def _format_expiry(expiry_ts: Optional[float]) -> str:
 
 def login_provider(provider: Optional[str], tier: Optional[str] = None) -> int:
     """Authenticate with a specific subscription provider."""
+    _ensure_auth_imported()
     if not provider:
         console.print(f"{stamp_err('ERROR')} Please specify a provider: zai, opencode, antigravity, claude, codex")
         return 1
@@ -620,6 +682,7 @@ def _login_antigravity(tier: Optional[str] = None) -> int:
 
 def logout_provider(provider: Optional[str], email: Optional[str] = None, all_accounts: bool = False) -> int:
     """Remove OAuth tokens or accounts for a specific provider."""
+    _ensure_auth_imported()
     if not provider:
         console.print(
             f"{stamp_err('ERROR')} Please specify a provider to logout: zai, opencode, antigravity, claude, codex"

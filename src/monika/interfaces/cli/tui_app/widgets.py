@@ -65,6 +65,7 @@ class LiveTickerBanner(Static):
         quotes: Optional[Dict[str, float]] = None,
         pnl_history: Optional[List[float]] = None,
         vix_history: Optional[List[float]] = None,
+        equity: Optional[float] = None,
     ) -> None:
         t = _resolve_widget_theme(self)
         quotes = quotes or {}
@@ -89,15 +90,9 @@ class LiveTickerBanner(Static):
         sep = " │ " if compact else "  │  "
 
         if not quote_strs:
-            ticker_line = f"[dim {t.muted}]MARKET FEED: AWAITING ACTIVE TICK DATA...[/]"
+            quotes_part = f"[dim {t.muted}]MARKET FEED: AWAITING ACTIVE TICK DATA...[/]"
         else:
-            ticker_line = sep.join(quote_strs)
-
-        if vix is not None:
-            vix_spark = (
-                f" [{t.accent}]{braille_sparkline(vix_history, width=8)}[/]" if (vix_history and not compact) else ""
-            )
-            ticker_line += f"{sep}[bold {t.text}]VIX[/] [{t.warn}]{vix:.2f}[/]{vix_spark}"
+            quotes_part = sep.join(quote_strs)
 
         pnl_color = t.profit if daily_pnl >= 0 else t.loss
         pnl_formatted = fmt_usd(daily_pnl, signed=True)
@@ -127,23 +122,24 @@ class LiveTickerBanner(Static):
             )
         )
 
-        if compact:
-            status_line = (
-                f"Pos: [bold {t.text}]{real_count}R/{paper_count}P[/]{sep}"
-                f"PnL: {pnl_str}{sep}"
-                f"Gate: {ks_str}{sep}"
-                f"Mode: {exec_str}"
-            )
-        else:
-            status_line = (
-                f"Positions: [bold {t.text}]{real_count}R/{paper_count}P[/]  │  "
-                f"Daily PnL: {pnl_str}  │  "
-                f"Kill Gate: {ks_str}  │  "
-                f"System: {state_str}  │  "
-                f"Mode: {exec_str}"
-            )
+        eq_str = fmt_usd(equity) if equity is not None else ""
+        eq_part = f"Equity: [{t.text}]{eq_str}[/]{sep}" if eq_str else ""
 
-        self.update(f"{ticker_line}\n{status_line}")
+        # UX-031: Primary line 1 renders L0 safety telemetry first so it is never clipped on 80x24/100x30/120x40
+        if compact:
+            line1 = f"Mode: {exec_str}{sep}{eq_part}PnL: {pnl_str}{sep}Gate: {ks_str}{sep}{quotes_part}"
+            line2 = f"Pos: [bold {t.text}]{real_count}R/{paper_count}P[/]{sep}Sys: {state_str}"
+        else:
+            line1 = (
+                f"Mode: {exec_str}  │  {eq_part}Daily PnL: {pnl_str}  │  Kill Gate: {ks_str}  │  Quotes: {quotes_part}"
+            )
+            vix_part = ""
+            if vix is not None:
+                vix_spark = f" [{t.accent}]{braille_sparkline(vix_history, width=8)}[/]" if vix_history else ""
+                vix_part = f"  │  [bold {t.text}]VIX[/] [{t.warn}]{vix:.2f}[/]{vix_spark}"
+            line2 = f"Positions: [bold {t.text}]{real_count}R/{paper_count}P[/]  │  System: {state_str}{vix_part}"
+
+        self.update(f"{line1}\n{line2}")
 
 
 class StatusBar(Static):

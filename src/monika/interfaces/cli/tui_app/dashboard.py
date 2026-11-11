@@ -71,15 +71,20 @@ class TradingDashboard(
     TITLE = "MONIKA — Autonomous Trading Harness"
 
     BINDINGS = [
+        Binding("q", "quit", "Quit", show=True),
         Binding("f1", "help", "Help", show=True),
-        Binding("1", "tab_overview", "I.Capital", show=True),
-        Binding("2", "tab_signals", "II.Journal", show=True),
-        Binding("3", "tab_risk", "III.Risk", show=True),
-        Binding("4", "tab_analysis", "IV.Lab", show=True),
-        Binding("5", "tab_chat", "V.Atelier", show=True),
-        Binding("f8", "pause", "Pause", show=True),
-        Binding("f9", "kill", "Halt/Kill", show=True),
-        Binding("f10", "quit", "Quit", show=True),
+        Binding("f9", "emergency_kill", "Halt/Kill", show=True),
+        Binding("f8", "toggle_pause", "Pause", show=True),
+        Binding("1", "tab_overview", "1:Overview", show=True),
+        Binding("2", "tab_analysis", "2:Analysis", show=True),
+        Binding("3", "tab_risk", "3:Risk", show=True),
+        Binding("4", "tab_performance", "4:Perf", show=True),
+        Binding("5", "tab_plugins", "5:Plugins", show=True),
+        Binding("6", "tab_signals", "Signals", show=False),
+        Binding("7", "tab_chat", "Chat", show=False),
+        Binding("8", "tab_market", "Market", show=False),
+        Binding("9", "tab_benchmark", "Benchmark", show=False),
+        Binding("f10", "quit", "Quit", show=False),
         Binding("f2", "tab_overview", "Desk", show=False),
         Binding("f3", "tab_analysis", "Intel", show=False),
         Binding("f4", "tab_performance", "Perf", show=False),
@@ -88,13 +93,8 @@ class TradingDashboard(
         Binding("f7", "tab_market", "Market", show=False),
         Binding("tab", "switch_tab", "Next Tab", show=False),
         Binding("shift+tab", "prev_tab", "Prev Tab", show=False),
-        Binding("6", "tab_performance", "Performance", show=False),
-        Binding("7", "tab_market", "Market", show=False),
-        Binding("8", "tab_plugins", "Plugins", show=False),
-        Binding("9", "tab_benchmark", "Benchmark", show=False),
-        Binding("q", "quit", "Quit", show=False),
-        Binding("p", "pause", "Pause Trading", show=False),
-        Binding("k", "kill", "Emergency Kill Switch", show=False),
+        Binding("p", "toggle_pause", "Pause Trading", show=False),
+        Binding("k", "emergency_kill", "Emergency Kill Switch", show=False),
         Binding("c", "chat", "Chat Mode", show=False),
         Binding("r", "refresh", "Refresh", show=False),
         Binding("t", "toggle_plugin", "Toggle ON/OFF", show=False),
@@ -103,6 +103,7 @@ class TradingDashboard(
         Binding("escape", "blur_input", "Unfocus Bar", show=False),
         Binding("ctrl+c", "quit", "Quit", show=False),
         Binding("alt+up", "dequeue", "Dequeue Buffer", show=False),
+        Binding("question_mark", "help", "Help", show=False),
     ]
 
     CSS: ClassVar[str] = ""
@@ -169,6 +170,8 @@ class TradingDashboard(
         self._inline_chat_agent: Optional[Any] = None
         self.terminal_width: int = 100
         self._positions_narrow_mode: bool = False
+        self._risk_narrow_mode: bool = False
+        self.equity: Optional[float] = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -217,14 +220,14 @@ class TradingDashboard(
             with TabPane("Plugins", id="tab_plugins"):
                 with Vertical(id="plugins_container"):
                     yield Static(
-                        "PLUG-IN HARNESS & MARKETPLACE LEDGER (Press [t] to toggle ON/OFF, [i] to install via pip)",
+                        "PLUG-IN HARNESS & MARKETPLACE LEDGER (Press \\[t] to toggle ON/OFF, \\[i] to install via pip)",
                         classes="panel_title",
                     )
                     yield DataTable(id="plugins_table", zebra_stripes=True)
             with TabPane("Benchmark", id="tab_benchmark"):
                 with Vertical(id="benchmark_container"):
                     yield Static(
-                        "LLM MODEL LAB & BENCHMARK LEADERBOARD (Press [b] to switch, [r] to refresh)",
+                        "LLM MODEL LAB & BENCHMARK LEADERBOARD (Press \\[b] to switch, \\[r] to refresh)",
                         classes="panel_title",
                     )
                     yield DataTable(id="benchmark_table", zebra_stripes=True)
@@ -247,7 +250,7 @@ class TradingDashboard(
         # Setup DataTable with progressive width budgeting
         table = self.query_one("#positions_table", DataTable)
         table.clear(columns=True)
-        self._positions_narrow_mode = getattr(self, "terminal_width", 100) < 90
+        self._positions_narrow_mode = getattr(self, "terminal_width", 100) < 130
         if self._positions_narrow_mode:
             table.add_columns("Symbol", "Side", "Lots", "Entry", "PnL")
         else:
@@ -343,3 +346,29 @@ class TradingDashboard(
         """Cleanup WebSocket task on exit."""
         if self._ws_task and not self._ws_task.done():
             self._ws_task.cancel()
+
+    def action_emergency_kill(self) -> None:
+        """Trigger emergency kill switch with operator confirmation (UX-032)."""
+        self.action_kill()
+
+    async def action_toggle_pause(self) -> None:
+        """Toggle pause system trading proposals (UX-032)."""
+        await self.action_pause()
+
+    def action_help(self) -> None:
+        """Open keyboard shortcuts and command palette help modal (TUI-10)."""
+        from monika.interfaces.cli.overlays.help_modal import HelpModalScreen
+
+        self.push_screen(HelpModalScreen())
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Handle interactive command bar input, routing help commands to HelpModalScreen."""
+        cmd_text = event.value.strip()
+        if cmd_text:
+            parts = cmd_text.split()
+            cmd = parts[0].lower().lstrip(":")
+            if cmd in ("help", "h", "?"):
+                event.input.value = ""
+                self.action_help()
+                return
+        await super().on_input_submitted(event)

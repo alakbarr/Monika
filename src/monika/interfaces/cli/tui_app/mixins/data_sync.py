@@ -10,12 +10,15 @@ from datetime import datetime, timezone
 from typing import Any, Dict
 
 import aiohttp
+from rich.text import Text
+from textual.coordinate import Coordinate
 from textual.widgets import DataTable, RichLog, Static
 
 from monika.core.config.settings import load_settings
 from monika.interfaces.cli.formatters import (
     fmt_lots,
     fmt_price,
+    fmt_side,
     fmt_usd,
     glyph,
     rich_escape_brackets,
@@ -146,35 +149,33 @@ class DataSyncMixin(_TuiMixinBase):
                     .all()
                 )
 
-                all_positions = []
-                for p in real_pos:
-                    all_positions.append(
-                        {
-                            "id": p.id,
-                            "type": "REAL",
-                            "symbol": p.symbol,
-                            "direction": p.direction,
-                            "volume": p.volume,
-                            "entry_price": p.entry_price,
-                            "sl": p.sl,
-                            "tp": p.tp,
-                            "pnl": round(p.pnl, 2) if p.pnl is not None else 0.0,
-                        }
-                    )
-                for p in paper_pos:
-                    all_positions.append(
-                        {
-                            "id": p.id,
-                            "type": "PAPER",
-                            "symbol": p.symbol,
-                            "direction": p.direction,
-                            "volume": getattr(p, "lots", 0.01),
-                            "entry_price": p.entry_price,
-                            "sl": p.stop_loss,
-                            "tp": p.take_profit,
-                            "pnl": round(getattr(p, "pnl", 0.0), 2),
-                        }
-                    )
+                all_positions = [
+                    {
+                        "id": p.id,
+                        "type": "REAL",
+                        "symbol": p.symbol,
+                        "direction": p.direction,
+                        "volume": p.volume,
+                        "entry_price": p.entry_price,
+                        "sl": p.sl,
+                        "tp": p.tp,
+                        "pnl": round(p.pnl, 2) if p.pnl is not None else 0.0,
+                    }
+                    for p in real_pos
+                ] + [
+                    {
+                        "id": p.id,
+                        "type": "PAPER",
+                        "symbol": p.symbol,
+                        "direction": p.direction,
+                        "volume": getattr(p, "lots", 0.01),
+                        "entry_price": p.entry_price,
+                        "sl": p.stop_loss,
+                        "tp": p.take_profit,
+                        "pnl": round(getattr(p, "pnl", 0.0), 2),
+                    }
+                    for p in paper_pos
+                ]
                 res_data["positions"] = all_positions
 
                 # 3. Risk & PnL
@@ -347,6 +348,10 @@ class DataSyncMixin(_TuiMixinBase):
         activities = data.get("activity", [])
         tokens = data.get("tokens", {})
 
+        # Snapshot cache initialization (UX-074)
+        if not hasattr(self, "_last_table_snapshots"):
+            self._last_table_snapshots: dict[str, Any] = {}
+
         # 1. State properties
         self.kill_switch = bool(ov.get("kill_switch", False))
         self.system_paused = bool(ov.get("system_paused", False))
@@ -354,23 +359,20 @@ class DataSyncMixin(_TuiMixinBase):
         self.daily_pnl = float(ov.get("daily_pnl", 0.0))
         self.daily_pnl_pct = ov.get("daily_pnl_pct")
         self.vix = ov.get("vix")
+        eq_raw = ov.get("equity") if ov.get("equity") is not None else ov.get("balance")
+        self.equity = float(eq_raw) if eq_raw is not None else None
 
         # Track history for sparklines
-        if len(self._pnl_history) >= 40:
-            self._pnl_history.pop(0)
-        self._pnl_history.append(self.daily_pnl)
-
+        self._pnl_history = (self._pnl_history + [self.daily_pnl])[-40:]
         if self.vix is not None:
-            if len(self._vix_history) >= 40:
-                self._vix_history.pop(0)
-            self._vix_history.append(float(self.vix))
+            self._vix_history = (self._vix_history + [float(self.vix)])[-40:]
 
         real_count = sum(1 for p in positions if p.get("type") == "REAL" or "mt5_ticket" in p)
         paper_count = sum(1 for p in positions if p.get("type") == "PAPER")
         self.real_count = real_count
         self.paper_count = paper_count
 
-        # 2. Update Ticker Banner
+        # 2. Update Ticker Banner (UX-031)
         ticker = self.query_one("#ticker", LiveTickerBanner)
         ticker.update_status(
             real_count=real_count,
@@ -384,10 +386,21 @@ class DataSyncMixin(_TuiMixinBase):
             quotes=self._quotes,
             pnl_history=self._pnl_history,
             vix_history=self._vix_history,
+            equity=self.equity,
         )
 
-        # 3. Update Positions DataTable (differential to preserve scroll & cursor)
+        # 3. Update Positions DataTable (TUI-04: threshold < 130, UX-076: fmt_side, UX-083: fmt_usd)
         table = self.query_one("#positions_table", DataTable)
+        term_w = getattr(self, "terminal_width", 100)
+        positions_narrow = term_w < 130
+        if getattr(self, "_positions_narrow_mode", None) != positions_narrow:
+            self._positions_narrow_mode = positions_narrow
+            table.clear(columns=True)
+            if positions_narrow:
+                table.add_columns("Symbol", "Side", "Lots", "Entry", "PnL")
+            else:
+                table.add_columns("ID", "Type", "Symbol", "Side", "Lots", "Entry", "SL", "TP", "PnL")
+
         current_row_map = {(k.value if hasattr(k, "value") else str(k)): k for k in table.rows.keys()}
         new_keys = set(str(p.get("id", "N/A")) for p in positions)
 
@@ -405,26 +418,28 @@ class DataSyncMixin(_TuiMixinBase):
             pos_id = str(p.get("id", "N/A"))
             pos_type = p.get("type", "REAL" if "mt5_ticket" in p else "PAPER")
             sym = str(p.get("symbol", "N/A"))
-            direction = str(p.get("direction", "BUY")).upper()
-            dir_styled = f"[bold {t.profit}]{direction}[/]" if direction == "BUY" else f"[bold {t.loss}]{direction}[/]"
-            vol = fmt_lots(p.get("volume") or p.get("lots") or 0.01)
-            entry = fmt_price(p.get("entry_price") or 0.0, sym)
-            sl = (
-                fmt_price(p.get("sl") or p.get("stop_loss") or 0.0, sym) if (p.get("sl") or p.get("stop_loss")) else "-"
-            )
-            tp = (
-                fmt_price(p.get("tp") or p.get("take_profit") or 0.0, sym)
-                if (p.get("tp") or p.get("take_profit"))
-                else "-"
-            )
-            pnl_val = float(p.get("pnl") or 0.0)
-            pnl_color = t.profit if pnl_val >= 0 else t.loss
-            pnl_styled = f"[{pnl_color}]{fmt_usd(pnl_val, signed=True)}[/]"
+            dir_raw = str(p.get("direction") or p.get("side") or "BUY")
+            dir_text = fmt_side(dir_raw)
+            dir_color = t.profit if ("BUY" in dir_text or "LONG" in dir_text) else t.loss
+            dir_styled = Text(dir_text, style=f"bold {dir_color}")
 
-            if getattr(self, "_positions_narrow_mode", False):
-                row_vals = [sym, dir_styled, vol, entry, pnl_styled]
+            vol_cell = Text(fmt_lots(p.get("volume") or p.get("lots") or 0.01), justify="right")
+            entry_cell = Text(fmt_price(p.get("entry_price") or 0.0, sym), justify="right")
+            sl_val = p.get("sl") or p.get("stop_loss")
+            sl_cell = Text(fmt_price(sl_val, sym) if sl_val else "-", justify="right")
+            tp_val = p.get("tp") or p.get("take_profit")
+            tp_cell = Text(fmt_price(tp_val, sym) if tp_val else "-", justify="right")
+            pnl_val = float(p.get("pnl") or 0.0)
+            pnl_styled = Text(
+                fmt_usd(pnl_val, signed=True),
+                style=f"bold {t.profit if pnl_val >= 0 else t.loss}",
+                justify="right",
+            )
+
+            if positions_narrow:
+                row_vals = [sym, dir_styled, vol_cell, entry_cell, pnl_styled]
             else:
-                row_vals = [pos_id, pos_type, sym, dir_styled, vol, entry, sl, tp, pnl_styled]
+                row_vals = [pos_id, pos_type, sym, dir_styled, vol_cell, entry_cell, sl_cell, tp_cell, pnl_styled]
             if pos_id in current_row_map:
                 r_key = current_row_map[pos_id]
                 for c_idx, val in enumerate(row_vals):
@@ -445,26 +460,17 @@ class DataSyncMixin(_TuiMixinBase):
                     self._seen_activity_ids = set(list(self._seen_activity_ids)[-1000:])
                 self._seen_activity_ids.add(act_id)
                 ts_str = act.get("timestamp", "")
-                if ts_str and "T" in ts_str:
-                    ts_fmt = ts_str.split("T")[1][:8]
-                else:
-                    ts_fmt = datetime.now().strftime("%H:%M:%S")
-
+                ts_fmt = ts_str.split("T")[1][:8] if (ts_str and "T" in ts_str) else datetime.now().strftime("%H:%M:%S")
                 cat = str(act.get("category", "system")).lower()
                 desc = rich_escape_brackets(str(act.get("description") or act.get("message") or ""))
                 actor = rich_escape_brackets(str(act.get("actor", "agent")))
-
-                if cat in ("error", "critical"):
-                    prefix = f"[bold {t.loss}]\\[ FAILED ][/]"
-                elif cat in ("warn", "warning", "risk"):
-                    prefix = f"[bold {t.warning}]\\[ RISK ][/]"
-                elif cat in ("trade", "trading", "order"):
-                    prefix = f"[bold {t.profit}]\\[ EXECUTE ][/]"
-                elif cat in ("analysis", "debate"):
-                    prefix = f"[bold {t.accent}]\\[ ANALYSIS ][/]"
-                else:
-                    prefix = f"[dim {t.muted}]\\[ SYSTEM ][/]"
-
+                prefix_map = {
+                    ("error", "critical"): f"[bold {t.loss}]\\[ FAILED ][/]",
+                    ("warn", "warning", "risk"): f"[bold {t.warning}]\\[ RISK ][/]",
+                    ("trade", "trading", "order"): f"[bold {t.profit}]\\[ EXECUTE ][/]",
+                    ("analysis", "debate"): f"[bold {t.accent}]\\[ ANALYSIS ][/]",
+                }
+                prefix = next((p for cats, p in prefix_map.items() if cat in cats), f"[dim {t.muted}]\\[ SYSTEM ][/]")
                 activity_log.write(f"[dim {t.muted}]{ts_fmt}[/] {prefix} [bold {t.text}]{actor}:[/] {desc}")
 
         # 5. Update Status Bar
@@ -493,25 +499,29 @@ class DataSyncMixin(_TuiMixinBase):
         except Exception:
             pass
 
-        # 6. Update Performance Tab
+        # 6. Update Performance Tab (UX-074: Snapshot diffing, UX-083: right-alignment)
         try:
             perf_data = data.get("performance", {})
             total_trades = perf_data.get("total_trades", ov.get("total_trades", 0))
             win_rate = float(perf_data.get("win_rate", ov.get("win_rate", 0.0)) or 0.0)
             pf = float(perf_data.get("profit_factor", ov.get("profit_factor", 0.0)) or 0.0)
             consec_losses = int(perf_data.get("consecutive_losses", 0) or 0)
+            dd_pct = abs(float(self.daily_pnl_pct or 0.0))
 
+            perf_snap = (total_trades, win_rate, pf, consec_losses, dd_pct)
             perf_table = self.query_one("#perf_table", DataTable)
-            perf_table.clear()
-            perf_table.add_rows(
-                [
-                    ("Total Trades", str(total_trades), "≥ 50 (Protocol Minimum)"),
-                    ("Win Rate", f"{win_rate:.1f}%", "≥ 55.0%"),
-                    ("Profit Factor", f"{pf:.2f}", "≥ 1.50"),
-                    ("Max Daily Drawdown", f"{abs(self.daily_pnl_pct or 0.0):.1f}%", "≤ 3.0%"),
-                    ("Max Consecutive Losses", f"{consec_losses} / 3", "≤ 3 (Circuit Breaker)"),
+            if self._last_table_snapshots.get("perf_table") != perf_snap or perf_table.row_count == 0:
+                self._last_table_snapshots["perf_table"] = perf_snap
+                rows_data = [
+                    ("Total Trades", Text(str(total_trades), justify="right"), "≥ 50 (Protocol Minimum)"),
+                    ("Win Rate", Text(f"{win_rate:.1f}%", justify="right"), "≥ 55.0%"),
+                    ("Profit Factor", Text(f"{pf:.2f}", justify="right"), "≥ 1.50"),
+                    ("Max Daily Drawdown", Text(f"{dd_pct:.1f}%", justify="right"), "≤ 3.0%"),
+                    ("Max Consecutive Losses", Text(f"{consec_losses} / 3", justify="right"), "≤ 3 (Circuit Breaker)"),
                 ]
-            )
+                perf_table.clear()
+                for r_vals in rows_data:
+                    perf_table.add_row(*r_vals)
 
             pnl_chart = (
                 braille_sparkline(self._pnl_history, width=30) if self._pnl_history else "No PnL history recorded yet"
@@ -523,72 +533,93 @@ class DataSyncMixin(_TuiMixinBase):
         except Exception as perf_err:
             logger.debug(f"[TUI] Performance update error: {perf_err}")
 
-        # 7. Update Signals DataTable
+        # 7. Update Signals DataTable (UX-074: Snapshot diffing, UX-076: fmt_side)
         try:
             sig_table = self.query_one("#signals_table", DataTable)
-            sig_table.clear()
-            for s in data.get("signals", []):
-                sym_sig = str(s.get("symbol", ""))
-                side = str(s.get("direction", "HOLD")).upper()
-                side_styled = (
-                    f"[bold {t.profit}]{side}[/]"
-                    if side == "BUY"
-                    else f"[bold {t.loss}]{side}[/]"
-                    if side == "SELL"
-                    else f"[dim]{side}[/]"
+            signals = data.get("signals", [])
+            sig_snap = tuple(
+                (
+                    s.get("id"),
+                    s.get("symbol"),
+                    s.get("direction"),
+                    s.get("confidence"),
+                    s.get("price") or s.get("entry"),
+                    s.get("sl"),
+                    s.get("tp"),
+                    s.get("status"),
                 )
-                conf_val = float(s.get("confidence") or 0.0)
-                conf = f"{(conf_val * 100):.0f}%" if conf_val <= 1.0 else f"{conf_val:.0f}%"
-                entry = fmt_price(s.get("entry"), sym_sig) if s.get("entry") else "—"
-                sl = fmt_price(s.get("sl"), sym_sig) if s.get("sl") else "—"
-                tp = fmt_price(s.get("tp"), sym_sig) if s.get("tp") else "—"
-                sig_table.add_row(
-                    str(s.get("id", "")),
-                    sym_sig,
-                    side_styled,
-                    conf,
-                    entry,
-                    sl,
-                    tp,
-                    str(s.get("status", "")).upper(),
-                    str(s.get("timestamp", "")),
-                )
+                for s in signals
+            )
+            if self._last_table_snapshots.get("signals_table") != sig_snap or sig_table.row_count == 0:
+                self._last_table_snapshots["signals_table"] = sig_snap
+                sig_table.clear()
+                for s in signals:
+                    sym_sig = str(s.get("symbol", ""))
+                    side_raw = str(s.get("direction") or s.get("side") or "HOLD")
+                    side_formatted = fmt_side(side_raw)
+                    side_color = (
+                        t.profit
+                        if ("BUY" in side_formatted or "LONG" in side_formatted)
+                        else (t.loss if ("SELL" in side_formatted or "SHORT" in side_formatted) else None)
+                    )
+                    side_styled = (
+                        f"[bold {side_color}]{side_formatted}[/]" if side_color else f"[dim]{side_formatted}[/]"
+                    )
+                    conf_val = float(s.get("confidence") or 0.0)
+                    conf_str = f"{(conf_val * 100):.0f}%" if conf_val <= 1.0 else f"{conf_val:.0f}%"
+                    entry_val = s.get("entry") or s.get("price")
+                    sig_table.add_row(
+                        str(s.get("id", "")),
+                        sym_sig,
+                        side_styled,
+                        Text(conf_str, justify="right"),
+                        Text(fmt_price(entry_val, sym_sig) if entry_val else "—", justify="right"),
+                        Text(fmt_price(s.get("sl"), sym_sig) if s.get("sl") else "—", justify="right"),
+                        Text(fmt_price(s.get("tp"), sym_sig) if s.get("tp") else "—", justify="right"),
+                        str(s.get("status", "")).upper(),
+                        str(s.get("timestamp", "")),
+                    )
         except Exception as sig_err:
             logger.debug(f"[TUI] Signals update error: {sig_err}")
 
-        # 8. Update Risk DataTable
+        # 8. Update Risk DataTable (UX-033: Compact columns < 100 cols, UX-074: Snapshot diffing)
         try:
             r_table = self.query_one("#risk_table", DataTable)
-            r_table.clear()
+            term_w = getattr(self, "terminal_width", 100)
+            risk_narrow = term_w < 100
+            col_layout_changed = False
+            if getattr(self, "_risk_narrow_mode", None) != risk_narrow or len(r_table.columns) != 4:
+                self._risk_narrow_mode = risk_narrow
+                r_table.clear(columns=True)
+                if risk_narrow:
+                    r_table.add_columns("Metric", "Value", "Limit", "Stat")
+                else:
+                    r_table.add_columns("Risk Metric", "Current Value", "Safety Threshold", "Status")
+                col_layout_changed = True
+
             scorecard_raw = data.get("scorecard", [])
             items = []
             if isinstance(scorecard_raw, dict):
-                checks_dict = scorecard_raw.get("checks", {})
-                for c_name, c_val in checks_dict.items():
-                    if isinstance(c_val, dict):
-                        items.append(
-                            {
-                                "name": c_name,
-                                "passed": c_val.get("passed", False),
-                                "current_value": c_val.get("current_value", "OK" if c_val.get("passed") else "BREACH"),
-                                "limit_value": c_val.get("limit_value", c_val.get("reason", "-")),
-                            }
-                        )
-                    else:
-                        items.append(
-                            {
-                                "name": c_name,
-                                "passed": bool(c_val),
-                                "current_value": "OK" if c_val else "FAIL",
-                                "limit_value": "-",
-                            }
-                        )
+                items = [
+                    {
+                        "name": k,
+                        "passed": v.get("passed", False) if isinstance(v, dict) else bool(v),
+                        "current_value": (
+                            v.get("current_value", "OK" if v.get("passed") else "BREACH")
+                            if isinstance(v, dict)
+                            else ("OK" if v else "FAIL")
+                        ),
+                        "limit_value": v.get("limit_value", v.get("reason", "-")) if isinstance(v, dict) else "-",
+                    }
+                    for k, v in scorecard_raw.get("checks", {}).items()
+                ]
             elif isinstance(scorecard_raw, (list, tuple)):
                 items = list(scorecard_raw)
 
-            max_limit_len = max(22, min(52, getattr(self, "terminal_width", 100) - 46))
-            g_pass = glyph("pass")
-            g_fail = glyph("fail")
+            max_limit_len = max(14, min(28, term_w - 48)) if risk_narrow else max(22, min(52, term_w - 46))
+            g_pass, g_fail = glyph("pass"), glyph("fail")
+            formatted_rows: list[tuple[Any, Any, Any, Any]] = []
+            raw_snapshot_items: list[Any] = []
 
             if items:
                 for item in items:
@@ -597,42 +628,54 @@ class DataSyncMixin(_TuiMixinBase):
                         f"[bold {t.profit}]{g_pass} PASS[/]" if pass_val else f"[bold {t.loss}]{g_fail} FAIL[/]"
                     )
                     name = str(item.get("name", "Check")).replace("_", " ").title()
+                    if risk_narrow and len(name) > 20:
+                        name = name[:19] + "…"
                     curr_raw = str(item.get("current_value", "-"))
                     if curr_raw.upper() in ("OK", "PASS", "ACTIVE", "DISARMED"):
-                        curr_styled = f"[{t.profit}]{g_pass} {curr_raw}[/]"
+                        curr_cell = f"[{t.profit}]{g_pass} {curr_raw}[/]"
                     elif curr_raw.upper() in ("BREACH", "FAIL", "HALTED", "PAUSED"):
-                        curr_styled = f"[{t.loss}]{g_fail} {curr_raw}[/]"
+                        curr_cell = f"[{t.loss}]{g_fail} {curr_raw}[/]"
                     else:
-                        curr_styled = rich_escape_brackets(curr_raw)
-                    limit_raw = str(item.get("limit_value", "-"))
-                    if len(limit_raw) > max_limit_len:
-                        limit_raw = limit_raw[: max_limit_len - 1] + "…"
-                    limit_styled = rich_escape_brackets(limit_raw)
-                    r_table.add_row(name, curr_styled, limit_styled, status_styled)
+                        esc = rich_escape_brackets(curr_raw)
+                        curr_cell = Text(esc, justify="right") if any(ch.isdigit() for ch in curr_raw) else esc
+                    lim_raw = str(item.get("limit_value", "-"))
+                    if len(lim_raw) > max_limit_len:
+                        lim_raw = lim_raw[: max_limit_len - 1] + "…"
+                    lim_esc = rich_escape_brackets(lim_raw)
+                    lim_cell = Text(lim_esc, justify="right") if any(ch.isdigit() for ch in lim_raw) else lim_esc
+                    formatted_rows.append((name, curr_cell, lim_cell, status_styled))
+                    raw_snapshot_items.append((name, curr_raw, lim_raw, pass_val))
             else:
                 pnl_pct = abs(float(self.daily_pnl_pct or 0.0))
-                dd_pass = pnl_pct < 3.0
-                cb_pass = not self.system_paused
-                ks_pass = not self.kill_switch
+                dd_pass, cb_pass, ks_pass = pnl_pct < 3.0, not self.system_paused, not self.kill_switch
                 for name, curr, limit, _ in DETERMINISTIC_RISK_CHECKS:
+                    metric_name = (name[:19] + "…") if (risk_narrow and len(name) > 20) else name
                     if "Daily Drawdown" in name:
-                        curr = f"{pnl_pct:.2f}%"
-                        st_styled = (
-                            f"[bold {t.profit}]{g_pass} PASS[/]" if dd_pass else f"[bold {t.loss}]{g_fail} FAIL[/]"
-                        )
+                        curr_str, pass_b = f"{pnl_pct:.2f}%", dd_pass
                     elif "Trading Not Paused" in name:
-                        curr = "Active" if cb_pass else "Paused"
-                        st_styled = (
-                            f"[bold {t.profit}]{g_pass} PASS[/]" if cb_pass else f"[bold {t.loss}]{g_fail} FAIL[/]"
-                        )
+                        curr_str, pass_b = ("Active" if cb_pass else "Paused"), cb_pass
                     elif "Kill Switch" in name:
-                        curr = "Disarmed" if ks_pass else "HALTED"
-                        st_styled = (
-                            f"[bold {t.profit}]{g_pass} PASS[/]" if ks_pass else f"[bold {t.loss}]{g_fail} FAIL[/]"
-                        )
+                        curr_str, pass_b = ("Disarmed" if ks_pass else "HALTED"), ks_pass
                     else:
-                        st_styled = f"[bold {t.profit}]{g_pass} PASS[/]"
-                    r_table.add_row(name, curr, limit, st_styled)
+                        curr_str, pass_b = curr, True
+                    st_styled = f"[bold {t.profit}]{g_pass} PASS[/]" if pass_b else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                    curr_cell = Text(curr_str, justify="right") if any(ch.isdigit() for ch in curr_str) else curr_str
+                    limit_cell = Text(limit, justify="right") if any(ch.isdigit() for ch in limit) else limit
+                    formatted_rows.append((metric_name, curr_cell, limit_cell, st_styled))
+                    raw_snapshot_items.append((metric_name, curr_str, limit, pass_b))
+
+            risk_snapshot = (risk_narrow, tuple(raw_snapshot_items))
+            if (
+                not col_layout_changed
+                and self._last_table_snapshots.get("risk_table") == risk_snapshot
+                and r_table.row_count > 0
+            ):
+                pass
+            else:
+                self._last_table_snapshots["risk_table"] = risk_snapshot
+                r_table.clear()
+                for row_vals in formatted_rows:
+                    r_table.add_row(*row_vals)
         except Exception as r_err:
             logger.debug(f"[TUI] Risk update error: {r_err}")
 
@@ -641,7 +684,16 @@ class DataSyncMixin(_TuiMixinBase):
             m_rates = self.query_one("#market_rates_table", DataTable)
             yields_info = data.get("yields", {})
             fg_info = data.get("fear_greed", {})
-            if yields_info or fg_info:
+            rates_snap = (
+                yields_info.get("spread_2s10s"),
+                yields_info.get("is_inverted"),
+                fg_info.get("current_value"),
+                tuple((y.get("tenor"), y.get("yield_percent")) for y in yields_info.get("treasury_yields", [])[:3]),
+            )
+            if self._last_table_snapshots.get("market_rates_table") == rates_snap and m_rates.row_count > 0:
+                pass
+            elif yields_info or fg_info:
+                self._last_table_snapshots["market_rates_table"] = rates_snap
                 m_rates.clear()
                 spread = yields_info.get("spread_2s10s")
                 is_inv = yields_info.get("is_inverted", False)
@@ -651,13 +703,11 @@ class DataSyncMixin(_TuiMixinBase):
                 )
 
                 fg_val = fg_info.get("current_value", 50)
-                fg_cls = fg_info.get("classification", "Neutral")
+                fg_cls = fg_info.get("classification", "Neutral").upper()
                 fg_style = (
-                    f"[bold {t.loss}]{fg_cls.upper()}[/]"
+                    f"[bold {t.loss}]{fg_cls}[/]"
                     if fg_val <= 30
-                    else f"[bold {t.profit}]{fg_cls.upper()}[/]"
-                    if fg_val >= 70
-                    else f"[dim]{fg_cls.upper()}[/]"
+                    else (f"[bold {t.profit}]{fg_cls}[/]" if fg_val >= 70 else f"[dim]{fg_cls}[/]")
                 )
 
                 m_rates.add_rows(
@@ -670,7 +720,7 @@ class DataSyncMixin(_TuiMixinBase):
                 for y in yields_info.get("treasury_yields", [])[:3]:
                     m_rates.add_row(
                         f"US Treasury {y.get('tenor')}",
-                        f"{float(y.get('yield_percent', 0.0)):.2f}%",
+                        Text(f"{float(y.get('yield_percent', 0.0)):.2f}%", justify="right"),
                         "Yield Benchmark",
                         "[dim]BENCHMARK[/]",
                     )
@@ -681,36 +731,43 @@ class DataSyncMixin(_TuiMixinBase):
         try:
             m_cal = self.query_one("#market_table", DataTable)
             cal_events = data.get("calendar", [])
-            if cal_events:
+            cal_snap = tuple((ev.get("event_time"), ev.get("currency"), ev.get("actual")) for ev in cal_events)
+            if self._last_table_snapshots.get("market_table") == cal_snap and m_cal.row_count > 0:
+                pass
+            elif cal_events:
+                self._last_table_snapshots["market_table"] = cal_snap
                 m_cal.clear()
                 for ev in cal_events:
                     raw_time = str(ev.get("event_time", ""))
-                    if "T" in raw_time:
-                        time_display = raw_time.split("T")[1][:5] + " UTC"
-                    else:
-                        time_display = raw_time[:10] if raw_time else "—"
+                    time_display = (
+                        (raw_time.split("T")[1][:5] + " UTC")
+                        if "T" in raw_time
+                        else (raw_time[:10] if raw_time else "—")
+                    )
                     curr = str(ev.get("currency", "USD")).upper()
                     event_name = str(ev.get("event_name", "Macro Event"))
                     imp = str(ev.get("impact", "LOW")).upper()
-                    if imp in ("HIGH", "RED"):
-                        imp_styled = f"[bold {t.loss}]HIGH[/]"
-                    elif imp in ("MED", "MEDIUM", "ORANGE"):
-                        imp_styled = f"[bold {t.warning}]MED[/]"
-                    else:
-                        imp_styled = "[dim]LOW[/]"
-                    fcast = str(ev.get("forecast") or "—")
-                    act = str(ev.get("actual") or "—")
-                    m_cal.add_row(time_display, curr, event_name, imp_styled, fcast, act)
+                    imp_styled = (
+                        f"[bold {t.loss}]HIGH[/]"
+                        if imp in ("HIGH", "RED")
+                        else (f"[bold {t.warning}]MED[/]" if imp in ("MED", "MEDIUM", "ORANGE") else "[dim]LOW[/]")
+                    )
+                    m_cal.add_row(
+                        time_display,
+                        curr,
+                        event_name,
+                        imp_styled,
+                        str(ev.get("forecast") or "—"),
+                        str(ev.get("actual") or "—"),
+                    )
         except Exception as cal_err:
             logger.debug(f"[TUI] Calendar table update error: {cal_err}")
 
         # Determine token budget degradation tier
-        if self._cost_usd > 5.0:
-            self._budget_tier = "T3 (CRIT 20%)"
-        elif self._cost_usd > 3.0:
-            self._budget_tier = "T2 (WARN 50%)"
-        else:
-            self._budget_tier = "T1 (FULL 100%)"
+        tier = (
+            "T3 (CRIT 20%)" if self._cost_usd > 5.0 else ("T2 (WARN 50%)" if self._cost_usd > 3.0 else "T1 (FULL 100%)")
+        )
+        self._budget_tier = tier
 
         self._refresh_status_bar()
 

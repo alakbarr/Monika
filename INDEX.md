@@ -14038,6 +14038,7 @@
 - **Classes**:
   - `class CliMainProxy`: Transparent proxy for CLI command modules to access runtime context.
 - **Top-Level Functions**:
+  - `silence_cli_console_logs() -> None`: Silence console stream handlers attached by monika.application.main or root loggers.
   - `get_pid_file_path() -> str`: Resolve active or expected PID file path for the trading daemon.
   - `get_daemon_pid() -> Optional[int]`: Retrieve daemon PID if process is actively running.
   - `is_daemon_running(api_url: Optional[str]) -> bool`: Check if Monika trading daemon is actively running.
@@ -14050,6 +14051,24 @@
   - `class SystemDoctor(CoreSystemDoctor)`: CLI specialization of SystemDoctor that renders rich terminal reports.
     - `render_report() -> int` - *Render rich console report. Returns exit code (0 if OK/WARN, 1 if any FAIL).*
 
+#### `formatters.py` - *Canonical formatting utilities for Monika TUI & CLI.*
+- **Path**: [`src/monika/interfaces/cli/formatters.py`](src/monika/interfaces/cli/formatters.py)
+- **Top-Level Functions**:
+  - `is_ascii_only() -> bool`: Return True when ASCII-only fallback is requested via env or locale.
+  - `glyph(key: str) -> str`: Return the canonical semantic glyph (Unicode or ASCII fallback).
+  - `fmt_usd(raw: Any, signed: bool, decimals: int) -> str`: Format USD currency with sign before '$' (+$1,234.56 / −$25.50 / $0.00).
+  - `fmt_pct(raw: Any, signed: bool, decimals: int) -> str`: Format percentage (+1.25% / −0.45% / 0.00%).
+  - `fmt_price(raw: Any, symbol: str | None) -> str`: Format instrument price using symbol-aware decimal precision (2 vs 5 decimals).
+  - `fmt_lots(raw: Any) -> str`: Format trade volume in lots to 2 decimal places.
+  - `fmt_num(raw: Any, decimals: int) -> str`: Format numeric value with thousands separators and configurable decimals.
+  - `fmt_compact(raw: Any) -> str`: Format large numbers into compact K/M/B representation.
+  - `fmt_side(side: str | None) -> str`: Format trade side with directional glyphs ('▲ BUY' / '▼ SELL').
+  - `fmt_utc(raw: str | datetime | None) -> str`: Format ISO timestamp or datetime into canonical UTC string.
+  - `rich_escape_brackets(text: str) -> str`: Escape opening square brackets so Rich markup never strips '[NOMINAL]' tags.
+
+#### `generated_tokens.py` - *Auto-generated Monika Swiss Precision design tokens for Textual TUI & Rich CLI.*
+- **Path**: [`src/monika/interfaces/cli/generated_tokens.py`](src/monika/interfaces/cli/generated_tokens.py)
+
 #### `harness_audit.py` - *Standalone CLI entry point for the hermetic agent-harness audit suite.*
 - **Path**: [`src/monika/interfaces/cli/harness_audit.py`](src/monika/interfaces/cli/harness_audit.py)
 - **Top-Level Functions**:
@@ -14057,8 +14076,12 @@
 
 #### `main.py` - *Monika Algorithmic Trading Platform - Unified CLI Interface & Dispatcher.*
 - **Path**: [`src/monika/interfaces/cli/main.py`](src/monika/interfaces/cli/main.py)
+- **Classes**:
+  - `class RichMonikaArgumentParser(argparse.ArgumentParser)`: Custom argument parser providing fuzzy suggestions and styled Rich error panels.
+    - `error(message: str) -> NoReturn`
 - **Top-Level Functions**:
   - `arm_exit_watchdog(timeout_s: float) -> None`: Escort thread ensuring clean process termination if async loops hang during shutdown.
+  - `parse_args(args_list: Optional[List[str]]) -> argparse.Namespace`
   - `run() -> None`
 
 #### `onboarding_trader.py` - *File: cli/onboarding_trader.py*
@@ -14135,6 +14158,7 @@
   - `class ThemePack`: Semantic color token palette for CLI and Textual UI.
     - `warning() -> str` - *Alias for `warn` semantic token.*
 - **Top-Level Functions**:
+  - `get_ledger_box() -> box.Box`: Return box border style dynamically honoring MONIKA_ASCII_ONLY (UX-078).
   - `resolve_terminal_color_system(explicit: Optional[str]) -> str`: Detect active terminal color capability ('truecolor', '256', '16', or 'no_color').
   - `get_theme(name: Optional[str]) -> ThemePack`: Retrieve ThemePack by name; defaults to retro_vintage (Obsidian); honors NO_COLOR and color_system.
   - `get_console() -> Console`: Return a Rich Console preconfigured with Monika's unified Swiss Precision theme.
@@ -14144,6 +14168,7 @@
   - `stamp_info(text: str) -> str`
   - `stamp_exec(text: str) -> str`
   - `build_tui_css(theme: Optional[ThemePack]) -> str`: Generate theme-aware CSS for Textual TUI dashboard (Monika Swiss Precision).
+  - `get_textual_css(theme_name: Optional[str]) -> str`: Return theme-aware Textual CSS for given theme name or active theme (UX-040, UX-075).
   - `build_chat_css(theme: Optional[ThemePack]) -> str`: Generate theme-aware CSS for Textual chat screen.
   - `persist_theme_to_settings(theme_name: str, config_path: Optional[str]) -> bool`: Persist the selected theme name into settings.yaml under ui.theme (Q3).
 
@@ -14393,6 +14418,10 @@
     - `compose() -> ComposeResult`
     - `async on_mount() -> None` - *Initialize UI widgets, start WebSocket listener and polling timer.*
     - `async on_unmount() -> None` - *Cleanup WebSocket task on exit.*
+    - `action_emergency_kill() -> None` - *Trigger emergency kill switch with operator confirmation (UX-032).*
+    - `async action_toggle_pause() -> None` - *Toggle pause system trading proposals (UX-032).*
+    - `action_help() -> None` - *Open keyboard shortcuts and command palette help modal (TUI-10).*
+    - `async on_input_submitted(event: Input.Submitted) -> None` - *Handle interactive command bar input, routing help commands to HelpModalScreen.*
 
 #### `entrypoints.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/entrypoints.py`](src/monika/interfaces/cli/tui_app/entrypoints.py)
@@ -14455,15 +14484,15 @@
     - `action_tab_chat() -> None`
     - `action_tab_plugins() -> None`
     - `action_tab_benchmark() -> None`
-    - `on_tabbed_content_tab_activated(event: TabbedContent.TabActivated) -> None` - *Provide visual notification and audit log when user switches tabs.*
+    - `on_tabbed_content_tab_activated(event: TabbedContent.TabActivated) -> None` - *Handle tab activation, trigger plugin table reload, and update status bar.*
     - `set_theme(theme_name: str, persist: bool) -> bool` - *Switch current UI theme pack, dynamically reload styles, and optionally persist.*
 
 #### `plugins_benchmark.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/mixins/plugins_benchmark.py`](src/monika/interfaces/cli/tui_app/mixins/plugins_benchmark.py)
 - **Classes**:
   - `class PluginsBenchmarkMixin(_TuiMixinBase)`: Mixin handling plugins registry management and benchmark leaderboard rendering.
-    - `async refresh_benchmark_table() -> None` - *Fetch and populate benchmark leaderboard DataTable.*
-    - `async refresh_plugins_table() -> None` - *Fetch unified plugin statuses and refresh DataTable.*
+    - `async refresh_benchmark_table() -> None` - *Fetch and populate benchmark leaderboard DataTable with snapshot diffing & right-aligned metrics.*
+    - `async refresh_plugins_table(force: bool) -> None` - *Fetch unified plugin statuses and refresh DataTable with caching (UX-038).*
     - `async action_toggle_plugin() -> None` - *Toggle active state of highlighted plugin in plugins table.*
     - `action_install_plugin() -> None` - *Open plugin installation modal dialog.*
 

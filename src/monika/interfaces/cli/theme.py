@@ -70,8 +70,18 @@ MONIKA_THEME = Theme(
     }
 )
 
+
+def get_ledger_box() -> box.Box:
+    """Return box border style dynamically honoring MONIKA_ASCII_ONLY (UX-078)."""
+    if os.environ.get("MONIKA_ASCII_ONLY", "").strip().lower() in ("1", "true", "yes"):
+        return box.ASCII
+    return box.ROUNDED
+
+
 # Clean single-line architectural border replacing legacy double brass box
-LEDGER_BOX = box.ROUNDED
+LEDGER_BOX: box.Box = (
+    box.ASCII if os.environ.get("MONIKA_ASCII_ONLY", "").strip().lower() in ("1", "true", "yes") else box.ROUNDED
+)
 
 
 @dataclass
@@ -169,6 +179,7 @@ def _pack_from_mapping(
 THEMES: Dict[str, ThemePack] = {
     "retro_vintage": _pack_from_mapping("retro_vintage", _OBSIDIAN),
     "obsidian": _pack_from_mapping("obsidian", _OBSIDIAN),
+    "swiss_precision_v5": _pack_from_mapping("swiss_precision_v5", _OBSIDIAN),
     "modern_dark": _pack_from_mapping(
         "modern_dark",
         _OBSIDIAN,
@@ -178,6 +189,7 @@ THEMES: Dict[str, ThemePack] = {
     "high_contrast": _pack_from_mapping("high_contrast", _HIGH_CONTRAST),
     "daylight": _pack_from_mapping("daylight", _ALABASTER),
     "alabaster": _pack_from_mapping("alabaster", _ALABASTER),
+    "light": _pack_from_mapping("light", _ALABASTER),
     "no_color": ThemePack(
         name="no_color",
         primary="#FFFFFF",
@@ -244,17 +256,18 @@ def get_theme(name: Optional[str] = None, *, color_system: Optional[str] = None)
     """Retrieve ThemePack by name; defaults to retro_vintage (Obsidian); honors NO_COLOR and color_system."""
     if os.environ.get("NO_COLOR") or color_system == "no_color":
         return THEMES["no_color"]
-    if not name:
+    theme_key = name or os.environ.get("MONIKA_THEME")
+    if not theme_key:
         base_pack = THEMES["retro_vintage"]
     else:
-        normalized = name.strip().lower().replace("-", "_")
+        normalized = theme_key.strip().lower().replace("-", "_")
         base_pack = THEMES.get(normalized, THEMES["retro_vintage"])
 
     active_system = color_system or os.environ.get("MONIKA_COLOR_SYSTEM", "").strip().lower()
     if active_system in ("256", "256color", "16", "16color", "ansi"):
         palette_key = (
             "alabaster"
-            if base_pack.name in ("daylight", "alabaster")
+            if base_pack.name in ("daylight", "alabaster", "light")
             else ("high_contrast" if base_pack.name == "high_contrast" else "obsidian")
         )
         fallback_table = (
@@ -293,7 +306,7 @@ def stamp_exec(text: str = "EXECUTE") -> str:
 
 def build_tui_css(theme: Optional[ThemePack] = None) -> str:
     """Generate theme-aware CSS for Textual TUI dashboard (Monika Swiss Precision)."""
-    t = theme or THEMES["retro_vintage"]
+    t = theme or get_theme()
     return f"""
 Screen {{
     background: {t.background};
@@ -564,10 +577,10 @@ Toast.-error {{
 #status_bar {{
     dock: bottom;
     height: 1;
-    background: {t.surface_raised};
-    color: {t.muted};
+    border: none;
+    background: {t.surface};
+    color: {t.text};
     padding: 0 1;
-    border-top: solid {t.border};
 }}
 
 Footer {{
@@ -632,9 +645,18 @@ KillConfirmModalScreen, ApprovalModalScreen, PluginInstallModalScreen {{
 """
 
 
+def get_textual_css(theme_name: Optional[str] = None) -> str:
+    """Return theme-aware Textual CSS for given theme name or active theme (UX-040, UX-075)."""
+    t = get_theme(theme_name)
+    return build_tui_css(t)
+
+
+TUI_CSS: str = build_tui_css()
+
+
 def build_chat_css(theme: Optional[ThemePack] = None) -> str:
     """Generate theme-aware CSS for Textual chat screen."""
-    t = theme or THEMES["retro_vintage"]
+    t = theme or get_theme()
     return f"""
 ChatScreen {{
     background: {t.background};

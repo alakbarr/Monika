@@ -5,6 +5,7 @@
 import asyncio
 import logging
 import os
+import sys
 import threading
 from contextlib import asynccontextmanager
 import weakref
@@ -333,6 +334,10 @@ def get_sessionmaker():
 
 async def init_db() -> None:
     """Initialize database schema via Alembic migrations, falling back to create_all if offline/testing."""
+    if "monika.interfaces.cli" in sys.modules and not os.environ.get("MONIKA_VERBOSE_LOGS"):
+        logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
+        logging.getLogger("alembic").setLevel(logging.WARNING)
+        logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     logger.info("Initializing database schema...")
     if not is_running_under_test_suite():
         try:
@@ -647,6 +652,8 @@ async def close_db() -> None:
         _engine_loop = None
         _async_session_factory = None
     if eng is not None:
+        if "monika.interfaces.cli" in sys.modules and not os.environ.get("MONIKA_VERBOSE_LOGS"):
+            logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
         logger.info("Disposing database engine...")
         try:
             await eng.dispose()

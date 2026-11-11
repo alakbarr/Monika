@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { SegmentedProgressBar } from '../ui/SegmentedProgressBar';
 import { fmt, vixSentiment } from '../../lib/formatters';
@@ -20,11 +20,39 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
   showSmcChart = false,
   onToggleSmcChart,
 }) => {
-  const { overview, paperStats, riskState, loading, wsConnected, fetchAll } = useDashboardStore();
+  const { overview, paperStats, riskState, positions, loading, wsConnected, fetchAll } = useDashboardStore();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const [triggeringCycle, setTriggeringCycle] = useState(false);
+  const [isGracePeriod, setIsGracePeriod] = useState(true);
 
-  const dailyPnl = overview?.daily_pnl ?? 0;
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setIsGracePeriod(false);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const isLiveTrading = overview?.is_live === true;
+  const isPaperTrading = !isLiveTrading;
+
+  const paperUnrealizedPnl = useMemo(() => {
+    return (positions || []).reduce((acc, p) => acc + (p.floating_pnl ?? p.pnl ?? 0), 0);
+  }, [positions]);
+
+  const effectiveDailyPnl = useMemo(() => {
+    if (overview?.daily_pnl != null && overview.daily_pnl !== 0) {
+      return overview.daily_pnl;
+    }
+    if (riskState?.daily_pnl != null && riskState.daily_pnl !== 0) {
+      return riskState.daily_pnl;
+    }
+    if (isPaperTrading && paperUnrealizedPnl !== 0) {
+      return paperUnrealizedPnl;
+    }
+    return overview?.daily_pnl ?? (riskState?.daily_pnl ?? 0);
+  }, [overview?.daily_pnl, riskState?.daily_pnl, isPaperTrading, paperUnrealizedPnl]);
+
+  const dailyPnl = effectiveDailyPnl;
   const totalPnlPct = paperStats?.total_pnl_pct ?? overview?.daily_pnl_pct ?? 0;
 
   // Fail-closed verified equity resolution (never invent a hardcoded $10,000 fallback)
@@ -52,6 +80,7 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
   }, [overview, riskState, dailyPnl]);
 
   const hasVerifiedEquity = verifiedCurrentEquity !== null;
+  const hasVerifiedSnapshot = overview != null || riskState != null || hasVerifiedEquity;
   const sessionBaseEquity =
     verifiedCurrentEquity !== null
       ? Math.max(1, Number((verifiedCurrentEquity - dailyPnl).toFixed(2)))
@@ -220,8 +249,9 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
         padding: '20px 24px',
       }}
     >
-      {!wsConnected && (
+      {!wsConnected && !isGracePeriod && (
         <div
+          role="alert"
           style={{
             padding: '6px 12px',
             background: 'var(--color-loss-soft)',
@@ -238,7 +268,27 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
           }}
         >
           <span>STALE TELEMETRY — REALTIME STREAM DISCONNECTED · DISPLAYING LAST RECORDED SNAPSHOT</span>
-          <span>RECONNECTING…</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span>RECONNECTING…</span>
+            <button
+              type="button"
+              onClick={() => fetchAll()}
+              style={{
+                padding: '2px 8px',
+                minHeight: '24px',
+                fontSize: '11px',
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                color: 'var(--color-loss)',
+                background: 'transparent',
+                border: '1px solid var(--color-loss)',
+                borderRadius: '2px',
+                cursor: 'pointer',
+              }}
+            >
+              [ Retry Now ]
+            </button>
+          </div>
         </div>
       )}
 
@@ -274,7 +324,7 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
                 borderRadius: '2px',
               }}
             >
-              {overview?.is_live ? 'LIVE BROKER LEDGER' : 'PAPER VALIDATION LEDGER'}
+              {isLiveTrading ? 'LIVE BROKER LEDGER' : 'PAPER SIMULATION LEDGER'}
             </span>
           </div>
 
@@ -531,7 +581,14 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
       {/* 6-Cell Continuous Telemetry Ribbon */}
       <div className="cockpit-bar" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))' }}>
         {/* 1. Net Daily P&L */}
-        <div className="cockpit-item swiss-crosshair">
+        <div
+          className="cockpit-item swiss-crosshair"
+          style={{
+            background: 'var(--bg-well)',
+            border: '1px solid var(--border-subtle)',
+            padding: '6px 12px',
+          }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span className="editorial-kicker">NET DAILY P&L</span>
             <span
@@ -540,34 +597,39 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
                 fontSize: '11px',
                 fontWeight: 600,
                 color:
-                  Math.abs(dailyPnl) < 0.005
+                  !hasVerifiedSnapshot
+                    ? 'var(--text-muted)'
+                    : Math.abs(dailyPnl) < 0.005
                     ? 'var(--color-ink-soft)'
                     : dailyPnl > 0
                     ? 'var(--color-profit)'
                     : 'var(--color-loss)',
               }}
             >
-              {Math.abs(dailyPnl) < 0.005 ? 'FLAT' : dailyPnl > 0 ? 'PROFIT' : 'LOSS'}
+              {!hasVerifiedSnapshot ? 'UNVERIFIED' : Math.abs(dailyPnl) < 0.005 ? 'FLAT' : dailyPnl > 0 ? 'PROFIT' : 'LOSS'}
             </span>
           </div>
           <div
             className="tabular-nums"
             style={{
               fontFamily: 'var(--font-mono)',
-              fontSize: '18px',
-              fontWeight: 600,
+              fontSize: '28px',
+              fontWeight: 800,
+              fontVariantNumeric: 'tabular-nums',
               color:
-                Math.abs(dailyPnl) < 0.005
+                !hasVerifiedSnapshot
+                  ? 'var(--text-muted)'
+                  : Math.abs(dailyPnl) < 0.005
                   ? 'var(--color-ink)'
                   : dailyPnl > 0
                   ? 'var(--color-profit)'
                   : 'var(--color-loss)',
             }}
           >
-            {loading ? '…' : fmt.usd(dailyPnl, true)}
+            {loading ? '…' : !hasVerifiedSnapshot ? '—' : fmt.usd(dailyPnl, true)}
           </div>
           <div className="tabular-nums" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-soft)' }}>
-            Session Return: {overview?.daily_pnl_pct != null ? `${overview.daily_pnl_pct.toFixed(2)}%` : '0.00%'}
+            Session Return: {!hasVerifiedSnapshot ? '—' : overview?.daily_pnl_pct != null ? `${overview.daily_pnl_pct.toFixed(2)}%` : '0.00%'}
           </div>
         </div>
 
@@ -580,27 +642,27 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
               fontFamily: 'var(--font-mono)',
               fontSize: '18px',
               fontWeight: 600,
-              color: 'var(--color-ink)',
+              color: riskState?.margin_free != null ? 'var(--color-ink)' : 'var(--text-muted)',
             }}
           >
-            {riskState?.margin_free != null ? fmt.usd(riskState.margin_free, false) : '$10,000.00'}
+            {riskState?.margin_free != null ? fmt.usd(riskState.margin_free, false) : (hasVerifiedSnapshot ? '—' : 'UNVERIFIED')}
           </div>
           <div className="tabular-nums" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-soft)' }}>
-            Level: {riskState?.margin_level_pct != null ? `${riskState.margin_level_pct.toFixed(0)}%` : '100%'} · Used:{' '}
-            {riskState?.margin_usage_pct != null ? `${riskState.margin_usage_pct.toFixed(1)}%` : '0.0%'}
+            Level: {riskState?.margin_level_pct != null ? `${riskState.margin_level_pct.toFixed(0)}%` : '—'} · Used:{' '}
+            {riskState?.margin_usage_pct != null ? `${riskState.margin_usage_pct.toFixed(1)}%` : '—'}
           </div>
         </div>
 
         {/* 3. Daily Drawdown vs Mechanical RiskGate Cap */}
         <div className="cockpit-item swiss-crosshair">
           <SegmentedProgressBar
-            value={ddPct}
+            value={hasVerifiedSnapshot ? ddPct : 0}
             max={maxDdCap}
             label="DRAWDOWN VS CAP"
-            valueDisplay={`${ddPct.toFixed(2)}% / ${maxDdCap.toFixed(1)}%`}
+            valueDisplay={hasVerifiedSnapshot ? `${ddPct.toFixed(2)}% / ${maxDdCap.toFixed(1)}%` : '—'}
           />
           <div className="tabular-nums" style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-soft)' }}>
-            Max DD: {fmt.usd(overview?.current_drawdown ?? 0)} (Hard Gate {maxDdCap.toFixed(1)}%)
+            Max DD: {hasVerifiedSnapshot ? fmt.usd(overview?.current_drawdown ?? 0) : '—'} (Hard Gate {maxDdCap.toFixed(1)}%)
           </div>
         </div>
 
@@ -697,10 +759,18 @@ export const CockpitBar: React.FC<CockpitBarProps> = ({
               fontSize: '11px',
               fontFamily: 'var(--font-mono)',
               fontWeight: 600,
-              color: overview?.trading_paused ? 'var(--color-loss)' : 'var(--color-profit)',
+              color: !hasVerifiedSnapshot
+                ? 'var(--text-muted)'
+                : overview?.trading_paused
+                ? 'var(--color-loss)'
+                : 'var(--color-profit)',
             }}
           >
-            {overview?.trading_paused ? '■ HALTED' : '■ ACTIVE ENGINE'}
+            {!hasVerifiedSnapshot
+              ? '■ OFFLINE · UNVERIFIED'
+              : overview?.trading_paused
+              ? '■ HALTED'
+              : '■ ACTIVE ENGINE'}
           </div>
         </div>
       </div>

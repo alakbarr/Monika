@@ -3,6 +3,7 @@ import { Card } from '../../ui/Card';
 import { Badge } from '../../ui/Badge';
 import { Coins, Search } from 'lucide-react';
 import type { TokenRoleItem } from '../../../types/api';
+import { fmt } from '../../../lib/formatters';
 
 interface TokenRoleTableProps {
   filteredAndSortedRoles: TokenRoleItem[];
@@ -192,7 +193,7 @@ export const TokenRoleTable: React.FC<TokenRoleTableProps> = ({
                     </td>
                     <td>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                        <span>{r.sum_total.toLocaleString()}</span>
+                        <span>{fmt.num(r.sum_total, 0)}</span>
                         <div style={{ height: '2px', background: 'var(--color-rule)', borderRadius: '1px', overflow: 'hidden', width: '100px' }}>
                           <div style={{ width: `${roleBarPct}%`, height: '100%', background: 'var(--color-brass)', borderRadius: '1px' }} />
                         </div>

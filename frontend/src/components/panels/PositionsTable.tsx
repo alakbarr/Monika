@@ -265,6 +265,7 @@ export const PositionsTable: React.FC = () => {
                 onClick={() => setShowClosed(false)}
                 style={{
                   padding: '3px 10px',
+                  minHeight: '24px',
                   fontSize: '11px',
                   fontFamily: 'var(--font-mono)',
                   fontWeight: !showClosed ? 600 : 500,
@@ -273,6 +274,8 @@ export const PositionsTable: React.FC = () => {
                   border: 'none',
                   borderRight: '1px solid var(--color-border)',
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
                 }}
               >
                 ACTIVE
@@ -282,6 +285,7 @@ export const PositionsTable: React.FC = () => {
                 onClick={() => setShowClosed(true)}
                 style={{
                   padding: '3px 10px',
+                  minHeight: '24px',
                   fontSize: '11px',
                   fontFamily: 'var(--font-mono)',
                   fontWeight: showClosed ? 600 : 500,
@@ -289,6 +293,8 @@ export const PositionsTable: React.FC = () => {
                   color: showClosed ? 'var(--color-surface)' : 'var(--color-ink-muted)',
                   border: 'none',
                   cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
                 }}
               >
                 HISTORICAL
@@ -314,6 +320,7 @@ export const PositionsTable: React.FC = () => {
                   }}
                   style={{
                     padding: '3px 8px',
+                    minHeight: '24px',
                     fontSize: '11px',
                     fontFamily: 'var(--font-mono)',
                     fontWeight: pnlUnit === u ? 600 : 500,
@@ -323,6 +330,8 @@ export const PositionsTable: React.FC = () => {
                     borderRight: u !== 'r' ? '1px solid var(--color-border)' : 'none',
                     cursor: 'pointer',
                     textTransform: 'uppercase',
+                    display: 'inline-flex',
+                    alignItems: 'center',
                   }}
                 >
                   {u === 'usd' ? '$ USD' : u.toUpperCase()}
@@ -462,6 +471,7 @@ export const PositionsTable: React.FC = () => {
                   return (
                     <th
                       key={col.key}
+                      scope="col"
                       onClick={() => handleSort(col.key)}
                       aria-sort={isSorted ? (sortAsc ? 'ascending' : 'descending') : 'none'}
                       style={{
@@ -470,6 +480,7 @@ export const PositionsTable: React.FC = () => {
                         whiteSpace: 'nowrap',
                         cursor: 'pointer',
                         userSelect: 'none',
+                        ...(col.key === 'pnl' ? { paddingRight: '12px' } : {}),
                       }}
                       title={`Sort by ${col.label}`}
                     >
@@ -482,9 +493,16 @@ export const PositionsTable: React.FC = () => {
                 })}
                 {!showClosed && (
                   <th
+                    scope="col"
                     style={{
                       textAlign: 'right',
                       whiteSpace: 'nowrap',
+                      position: 'sticky',
+                      right: 0,
+                      background: 'var(--bg-surface, var(--color-surface))',
+                      zIndex: 2,
+                      boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+                      paddingLeft: '12px',
                     }}
                   >
                     Execution
@@ -538,7 +556,20 @@ export const PositionsTable: React.FC = () => {
                 </td>
                 <td style={{ padding: '10px 12px', color: 'var(--color-ink-soft)', fontSize: '11px' }}>—</td>
                 {!showClosed && (
-                  <td style={{ padding: '10px 12px', textAlign: 'right', color: 'var(--color-ink-soft)' }}>—</td>
+                  <td
+                    style={{
+                      padding: '10px 12px',
+                      textAlign: 'right',
+                      color: 'var(--color-ink-soft)',
+                      position: 'sticky',
+                      right: 0,
+                      background: 'var(--bg-surface, var(--color-surface-well))',
+                      zIndex: 2,
+                      boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+                    }}
+                  >
+                    —
+                  </td>
                 )}
               </tr>
             </tfoot>
@@ -901,6 +932,7 @@ const PositionRow: React.FC<{
               }}
               style={{
                 padding: '1px 6px',
+                minHeight: '24px',
                 fontSize: '11px',
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 600,
@@ -909,6 +941,8 @@ const PositionRow: React.FC<{
                 border: '1px solid var(--color-border)',
                 borderRadius: '2px',
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
               }}
               title="Inspect Decision Dossier"
             >
@@ -977,7 +1011,7 @@ const PositionRow: React.FC<{
       >
         {pos.swap !== undefined && pos.swap !== null ? fmt.usd(pos.swap) : '—'}
       </td>
-      <td style={{ textAlign: 'right' }}>
+      <td style={{ textAlign: 'right', paddingRight: '12px' }}>
         <div className="tabular-nums" style={{ fontWeight: 600 }}>
           {renderPnl(pos, pnlUnit)}
         </div>
@@ -987,11 +1021,25 @@ const PositionRow: React.FC<{
           </div>
         )}
       </td>
-      <td style={{ whiteSpace: 'nowrap', color: 'var(--color-ink-soft)', fontSize: '11px' }}>
-        {fmt.datetime(pos.opened_at)}
+      <td
+        style={{ whiteSpace: 'nowrap', color: 'var(--color-ink-soft)', fontSize: '11px' }}
+        title={fmt.localTooltip(pos.opened_at)}
+      >
+        {fmt.utc(pos.opened_at)} ({fmt.relativeTime(pos.opened_at)})
       </td>
       {!showClosed && (
-        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+        <td
+          style={{
+            textAlign: 'right',
+            whiteSpace: 'nowrap',
+            position: 'sticky',
+            right: 0,
+            background: 'var(--bg-surface, var(--color-surface))',
+            zIndex: 2,
+            boxShadow: '-1px 0 0 var(--border-subtle, var(--color-rule))',
+            paddingLeft: '12px',
+          }}
+        >
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <button
               type="button"
@@ -1003,6 +1051,7 @@ const PositionRow: React.FC<{
               aria-label={`Set break even for ${pos.symbol}`}
               style={{
                 padding: '3px 8px',
+                minHeight: '24px',
                 fontSize: '11px',
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 600,
@@ -1011,6 +1060,8 @@ const PositionRow: React.FC<{
                 border: '1px solid var(--color-border)',
                 borderRadius: '2px',
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
               }}
               title="Set Stop Loss to Break-Even"
             >
@@ -1026,6 +1077,7 @@ const PositionRow: React.FC<{
               aria-label={`Modify SL/TP for ${pos.symbol}`}
               style={{
                 padding: '3px 8px',
+                minHeight: '24px',
                 fontSize: '11px',
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 600,
@@ -1034,6 +1086,8 @@ const PositionRow: React.FC<{
                 border: '1px solid var(--color-border)',
                 borderRadius: '2px',
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
               }}
               title="Modify Stop Loss and Take Profit"
             >
@@ -1049,6 +1103,7 @@ const PositionRow: React.FC<{
               aria-label={`Liquidate position ${pos.symbol}`}
               style={{
                 padding: '3px 8px',
+                minHeight: '24px',
                 fontSize: '11px',
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 600,
@@ -1057,6 +1112,8 @@ const PositionRow: React.FC<{
                 border: '1px solid var(--color-loss)',
                 borderRadius: '2px',
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
               }}
               title="Liquidate or partially close this position"
             >

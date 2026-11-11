@@ -100,13 +100,14 @@ export const BreadcrumbBar: React.FC = () => {
                   onClick={() => handleSelectSubTab(w.defaultTab)}
                   style={{
                     height: '28px',
+                    minHeight: '24px',
                     padding: '0 10px',
                     background: isCurrentChapter ? 'var(--color-ink)' : 'var(--color-well)',
                     color: isCurrentChapter ? 'var(--color-on-inverted)' : 'var(--color-ink-secondary)',
                     border: '1px solid var(--color-glass-border)',
                     borderRadius: 'var(--radius-md)',
                     fontFamily: 'var(--font-mono)',
-                    fontSize: 'var(--text-xs)',
+                    fontSize: '11px',
                     fontWeight: isCurrentChapter ? 600 : 500,
                     letterSpacing: '0.04em',
                     cursor: 'pointer',
@@ -120,8 +121,9 @@ export const BreadcrumbBar: React.FC = () => {
           </div>
         </div>
 
-        {/* Unboxed Editorial Sub-Tab Strip */}
+        {/* Unboxed Editorial Sub-Tab Strip (WEB-RSK-03, WEB-LAB-03) */}
         <div
+          className="chapter-subtab-bar"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -137,6 +139,7 @@ export const BreadcrumbBar: React.FC = () => {
                 type="button"
                 onClick={() => handleSelectSubTab(sub.id)}
                 style={{
+                  minHeight: '24px',
                   padding: '8px 0 11px 0',
                   background: 'transparent',
                   border: 'none',
@@ -145,7 +148,7 @@ export const BreadcrumbBar: React.FC = () => {
                     : '2px solid transparent',
                   color: isActive ? 'var(--color-ink)' : 'var(--color-ink-muted)',
                   fontFamily: 'var(--font-mono)',
-                  fontSize: 'var(--text-xs)',
+                  fontSize: '11px',
                   fontWeight: isActive ? 600 : 500,
                   textTransform: 'uppercase',
                   letterSpacing: '0.07em',

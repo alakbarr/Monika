@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { TypewriterButton } from './TypewriterButton';
 import { getStoredToken, setStoredToken, type TokenStorageType } from '../../lib/api';
 
@@ -17,6 +17,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [remember, setRemember] = useState(true);
   const [showKey, setShowKey] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const modalRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -24,6 +25,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMsg('');
     }
   }, [isOpen]);
+
+  // UX-049 / UX-052: Escape key listener and focus trap
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose?.();
+        return;
+      }
+      if (e.key === 'Tab' && modalRef.current) {
+        const focusable = modalRef.current.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+
+        if (e.shiftKey) {
+          if (document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -45,14 +82,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
-      className="retro-modal-scrim"
+      className="swiss-modal-scrim retro-modal-scrim"
       style={{
         zIndex: 10000,
         padding: '16px',
         fontFamily: 'var(--font-sans)',
       }}
+      onClick={onClose}
     >
       <div
+        ref={modalRef}
+        onClick={(e) => e.stopPropagation()}
         style={{
           width: '100%',
           maxWidth: '480px',
@@ -96,6 +136,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 padding: '2px 6px',
                 fontFamily: 'var(--font-mono)',
                 fontSize: '11px',
+                minHeight: '24px',
               }}
             >
               ESC

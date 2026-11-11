@@ -84,7 +84,7 @@ export const ChartHud: React.FC<ChartHudProps> = ({
         )}
       </div>
       {activeHud.indicators.length > 0 && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '11px' }}>
           {activeHud.indicators.slice(0, 7).map((ind, i) => (
             <span key={i} className="tabular-nums" style={{ color: ind.color || 'var(--color-ink-muted)' }}>
               <strong>{ind.name}:</strong> {typeof ind.value === 'number' ? formatPrice(ind.value, symbol) : String(ind.value)}

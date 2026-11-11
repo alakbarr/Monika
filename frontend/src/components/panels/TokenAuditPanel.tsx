@@ -3,6 +3,7 @@ import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 import { api } from '../../lib/api';
+import { fmt } from '../../lib/formatters';
 import type {
   TokenSummary,
   TokenRoleItem,
@@ -305,7 +306,7 @@ export const TokenAuditPanel: React.FC = () => {
             </div>
           </div>
           <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-            {summary?.total_calls?.toLocaleString() || 0} total LLM calls
+            {fmt.num(summary?.total_calls || 0, 0)} total LLM calls
           </div>
         </Card>
 
@@ -333,7 +334,7 @@ export const TokenAuditPanel: React.FC = () => {
             </div>
           </div>
           <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-            {(summary?.cached_tokens || 0).toLocaleString()} cached tokens
+            {fmt.num(summary?.cached_tokens || 0, 0)} cached tokens
           </div>
         </Card>
 
@@ -344,7 +345,7 @@ export const TokenAuditPanel: React.FC = () => {
                 Total Tokens ({hours}h)
               </div>
               <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--color-ink)', marginTop: '4px', fontFamily: 'var(--font-precision)', fontVariantNumeric: 'tabular-nums' }}>
-                {(summary?.total_tokens || 0).toLocaleString()}
+                {fmt.num(summary?.total_tokens || 0, 0)}
               </div>
             </div>
             <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-ink-muted)' }}>
@@ -352,7 +353,7 @@ export const TokenAuditPanel: React.FC = () => {
             </div>
           </div>
           <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-            Thinking: {(summary?.thinking_tokens || 0).toLocaleString()} ({(summary?.thinking_pct_of_output || 0).toFixed(1)}% output)
+            Thinking: {fmt.num(summary?.thinking_tokens || 0, 0)} ({(summary?.thinking_pct_of_output || 0).toFixed(1)}% output)
           </div>
         </Card>
 
@@ -390,13 +391,15 @@ export const TokenAuditPanel: React.FC = () => {
                 style={{
                   fontSize: '24px',
                   fontWeight: 700,
-                  color: (contextTracker?.utilization_pct || 0) > 80 ? 'var(--color-loss)' : 'var(--color-profit)',
+                  color: contextTracker?.utilization_pct !== undefined && (100 - Number(contextTracker.utilization_pct)) < 20 ? 'var(--color-loss)' : 'var(--color-profit)',
                   marginTop: '4px',
                   fontFamily: 'var(--font-precision)',
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                {contextTracker?.utilization_pct !== undefined ? `${contextTracker.utilization_pct}%` : '—'}
+                {contextTracker?.utilization_pct !== undefined
+                  ? `${Math.max(0, 100 - Number(contextTracker.utilization_pct)).toFixed(1)}%`
+                  : '100.0%'}
               </div>
             </div>
             <div style={{ padding: '6px', borderRadius: '2px', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', color: 'var(--color-profit)' }}>
@@ -407,14 +410,14 @@ export const TokenAuditPanel: React.FC = () => {
             <div style={{ height: '6px', width: '100%', background: 'var(--color-surface)', border: '1px solid var(--color-rule)', borderRadius: '2px', overflow: 'hidden' }}>
               <div
                 style={{
-                  width: `${Math.min(100, contextTracker?.utilization_pct || 0)}%`,
+                  width: `${Math.min(100, Math.max(0, 100 - (Number(contextTracker?.utilization_pct) || 0)))}%`,
                   height: '100%',
-                  background: (contextTracker?.utilization_pct || 0) > 80 ? 'var(--color-loss)' : 'var(--color-profit)',
+                  background: contextTracker?.utilization_pct !== undefined && (100 - Number(contextTracker.utilization_pct)) < 20 ? 'var(--color-loss)' : 'var(--color-profit)',
                 }}
               />
             </div>
             <div style={{ fontSize: '11px', color: 'var(--color-ink-muted)', marginTop: '4px', fontFamily: 'var(--font-precision)' }}>
-              {contextTracker?.used_tokens?.toLocaleString() || 0} / {contextTracker?.max_context_window?.toLocaleString() || 200000} tok ({contextTracker?.model || 'active'})
+              {fmt.num(contextTracker?.used_tokens || 0, 0)} / {fmt.num(contextTracker?.max_context_window || 200000, 0)} tok ({contextTracker?.model || 'active'})
             </div>
           </div>
         </Card>
@@ -435,7 +438,7 @@ export const TokenAuditPanel: React.FC = () => {
             </div>
           </div>
           <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '8px', fontFamily: 'var(--font-precision)' }}>
-            {turnCost?.total_turns?.toLocaleString() || 0} turns across {turnCost?.cycle_count || 0} cycles
+            {fmt.num(turnCost?.total_turns || 0, 0)} turns across {fmt.num(turnCost?.cycle_count || 0, 0)} cycles
           </div>
         </Card>
       </div>
@@ -590,11 +593,11 @@ export const TokenAuditPanel: React.FC = () => {
                       {log.symbol || '—'}
                     </td>
                     <td>
-                      <span>{log.input_tokens.toLocaleString()}</span> /{' '}
-                      <span style={{ color: 'var(--color-ink)' }}>{log.output_tokens.toLocaleString()}</span>
+                      <span>{fmt.num(log.input_tokens, 0)}</span> /{' '}
+                      <span style={{ color: 'var(--color-ink)' }}>{fmt.num(log.output_tokens, 0)}</span>
                       {log.cached_tokens > 0 && (
                         <span style={{ color: 'var(--color-profit)', marginLeft: '4px' }}>
-                          (⚡{log.cached_tokens.toLocaleString()})
+                          (⚡{fmt.num(log.cached_tokens, 0)})
                         </span>
                       )}
                     </td>

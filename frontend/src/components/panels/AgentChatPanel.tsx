@@ -201,7 +201,7 @@ export const AgentChatPanel: React.FC = () => {
             {selectedModel !== 'auto' && tierModels[selectedModel] && (
               <span
                 style={{
-                  fontSize: '10px',
+                  fontSize: '11px',
                   padding: '2px 6px',
                   background: 'var(--color-paper)',
                   border: '1px solid var(--color-rule)',
@@ -265,6 +265,97 @@ export const AgentChatPanel: React.FC = () => {
           padding: '18px',
         }}
       >
+        {messages.length === 0 && (
+          <div
+            style={{
+              margin: 'auto',
+              maxWidth: '560px',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '16px',
+              padding: '24px 16px',
+            }}
+          >
+            <div
+              style={{
+                width: '42px',
+                height: '42px',
+                borderRadius: '50%',
+                background: 'var(--color-surface)',
+                border: '1px solid var(--color-rule)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: 'var(--color-brass)',
+              }}
+            >
+              <Bot size={22} />
+            </div>
+            <div>
+              <div
+                style={{
+                  fontFamily: 'var(--font-display)',
+                  fontSize: 'var(--text-title-sm)',
+                  fontWeight: 600,
+                  color: 'var(--color-ink)',
+                }}
+              >
+                Monika Quantitative Desk Dispatch
+              </div>
+              <p
+                style={{
+                  fontSize: '12px',
+                  color: 'var(--color-ink-muted)',
+                  marginTop: '4px',
+                  fontFamily: 'var(--font-precision)',
+                }}
+              >
+                Submit autonomous market analysis, trade validation, or portfolio diagnostics queries below.
+              </p>
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '8px',
+                justifyContent: 'center',
+                marginTop: '8px',
+              }}
+            >
+              {[
+                'Analyze EURUSD market structure and order flow',
+                'Assess current portfolio risk and drawdowns',
+                'Review high-impact macroeconomic calendar events',
+                'Inspect open trade tickets and trailing stops',
+              ].map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  onClick={() => {
+                    setInputText(starter);
+                    textareaRef.current?.focus();
+                  }}
+                  style={{
+                    background: 'var(--color-surface)',
+                    border: '1px solid var(--color-rule)',
+                    borderRadius: '3px',
+                    padding: '6px 12px',
+                    fontSize: '11px',
+                    fontFamily: 'var(--font-precision)',
+                    color: 'var(--color-ink)',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  {starter} →
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {messages.map((msg) => (
           <div
             key={msg.id}
@@ -487,7 +578,7 @@ export const AgentChatPanel: React.FC = () => {
           ref={textareaRef}
           value={inputText}
           disabled={!wsConnected}
-          aria-label="Ketik instruksi trading atau analisis agen"
+          aria-label="Enter trading instruction or agent research query"
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {

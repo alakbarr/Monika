@@ -21,6 +21,7 @@ export const RiskPanel: React.FC = () => {
   const [toggling, setToggling] = useState(false);
   const [toggleMsg, setToggleMsg] = useState<string | null>(null);
   const [showKillConfirm, setShowKillConfirm] = useState(false);
+  const [showResumeConfirm, setShowResumeConfirm] = useState(false);
 
   // Scorecard & Correlation state
   const [scorecard, setScorecard] = useState<RiskScorecardItem | null>(null);
@@ -53,7 +54,8 @@ export const RiskPanel: React.FC = () => {
     };
   }, [scorecardSymbol]);
 
-  // Derived risk metrics from live backend risk state with graceful fallbacks
+  // Derived risk metrics from live backend risk state with fail-closed integrity
+  const isTelemetryOffline = !riskState || !overview;
   const openPositions = positions.filter((p) => p.status === 'open');
   const maxRiskPerTrade = riskState?.max_risk_pct ?? 1.0;
   const totalOpenRiskPct = riskState?.total_open_risk_pct ?? (openPositions.length * maxRiskPerTrade);
@@ -71,19 +73,24 @@ export const RiskPanel: React.FC = () => {
   const handleToggleKillSwitch = async () => {
     sounds.playClick('toggle');
     if (isPaused) {
-      setToggling(true);
-      setToggleMsg(null);
-      try {
-        await api.resumeTrading();
-        setToggleMsg('System successfully restored. Trade execution resumed.');
-        await fetchAll();
-      } catch (err: any) {
-        setToggleMsg(`Failed to resume system: ${err.message}`);
-      } finally {
-        setToggling(false);
-      }
+      setShowResumeConfirm(true);
     } else {
       setShowKillConfirm(true);
+    }
+  };
+
+  const executeResumeTrading = async () => {
+    setShowResumeConfirm(false);
+    setToggling(true);
+    setToggleMsg(null);
+    try {
+      await api.resumeTrading();
+      setToggleMsg('System successfully restored. Trade execution resumed.');
+      await fetchAll();
+    } catch (err: any) {
+      setToggleMsg(`Failed to resume system: ${err.message}`);
+    } finally {
+      setToggling(false);
     }
   };
 
@@ -123,8 +130,8 @@ export const RiskPanel: React.FC = () => {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
             <span className="editorial-kicker">I. MECHANICAL FORTRESS &amp; CIRCUIT BREAKERS</span>
-            <Badge variant={isPaused ? 'error' : 'profit'}>
-              {isPaused ? 'CIRCUIT TRIPPED · HALTED' : 'GUARDIAN ARMED · NOMINAL'}
+            <Badge variant={isPaused ? 'error' : isTelemetryOffline ? 'warn' : 'profit'}>
+              {isPaused ? 'CIRCUIT TRIPPED · HALTED' : isTelemetryOffline ? 'TELEMETRY OFFLINE · RISK UNVERIFIED' : 'GUARDIAN ARMED · NOMINAL'}
             </Badge>
           </div>
           <h2
@@ -163,6 +170,28 @@ export const RiskPanel: React.FC = () => {
         </TypewriterButton>
       </div>
 
+      {/* Fail-Closed Telemetry Offline Alert Banner */}
+      {isTelemetryOffline && (
+        <div
+          role="alert"
+          style={{
+            padding: '12px 16px',
+            background: 'rgba(239, 68, 68, 0.12)',
+            border: '1px solid var(--color-ledger-red)',
+            borderRadius: 'var(--radius-card)',
+            color: 'var(--color-ledger-red)',
+            fontWeight: 700,
+            fontSize: '12px',
+            letterSpacing: '0.04em',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+          }}
+        >
+          <span>■ TELEMETRY OFFLINE — RISK UNVERIFIED</span>
+        </div>
+      )}
+
       {toggleMsg && (
         <div
           style={{
@@ -183,60 +212,117 @@ export const RiskPanel: React.FC = () => {
         title="ANALOG BAROMETERS & PORTFOLIO EXPOSURE METRICS"
         variant="coral"
       >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-around',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '20px',
-            padding: '10px 0',
-          }}
-        >
-          <VuMeter
-            label="PORTFOLIO HEAT"
-            value={totalOpenRiskPct}
-            min={0}
-            max={10}
-            unit="%"
-            warnThreshold={5.0}
-            critThreshold={7.5}
-            width={180}
-          />
+        {isTelemetryOffline ? (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+              gap: '16px',
+              padding: '10px 0',
+              width: '100%',
+            }}
+          >
+            {[
+              { label: 'PORTFOLIO HEAT', val: '—', sub: 'UNVERIFIED' },
+              { label: 'DAILY DRAWDOWN', val: '—', sub: 'UNVERIFIED' },
+              { label: 'MARGIN LEVEL', val: '—', sub: 'UNVERIFIED' },
+              { label: 'KELLY FRACTION', val: '—', sub: 'UNVERIFIED' },
+            ].map((m) => (
+              <div
+                key={m.label}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  padding: '14px 16px',
+                  border: '1px solid var(--color-rule)',
+                  background: 'var(--color-canvas)',
+                  fontFamily: 'var(--font-mono)',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: 'var(--text-xs)',
+                    fontWeight: 600,
+                    color: 'var(--color-ink-muted)',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.08em',
+                  }}
+                >
+                  {m.label}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px' }}>
+                  <span
+                    className="tabular-nums"
+                    style={{
+                      fontSize: 'var(--text-title-md)',
+                      fontWeight: 700,
+                      color: 'var(--color-warn)',
+                    }}
+                  >
+                    {m.val}
+                  </span>
+                  <Badge variant="warn" size="sm">{m.sub}</Badge>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-around',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '20px',
+              padding: '10px 0',
+            }}
+          >
+            <VuMeter
+              label="PORTFOLIO HEAT"
+              value={totalOpenRiskPct}
+              min={0}
+              max={10}
+              unit="%"
+              warnThreshold={5.0}
+              critThreshold={7.5}
+              width={180}
+            />
 
-          <VuMeter
-            label="DAILY DRAWDOWN"
-            value={dailyDrawdownPct}
-            min={0}
-            max={5}
-            unit="%"
-            warnThreshold={2.0}
-            critThreshold={3.0}
-            width={180}
-          />
+            <VuMeter
+              label="DAILY DRAWDOWN"
+              value={dailyDrawdownPct}
+              min={0}
+              max={5}
+              unit="%"
+              warnThreshold={2.0}
+              critThreshold={3.0}
+              width={180}
+            />
 
-          <VuMeter
-            label="MARGIN USAGE"
-            value={marginUsagePct ?? 0}
-            min={0}
-            max={100}
-            unit="%"
-            warnThreshold={60}
-            critThreshold={80}
-            width={180}
-          />
+            <VuMeter
+              label="MARGIN USAGE"
+              value={marginUsagePct ?? 0}
+              min={0}
+              max={100}
+              unit="%"
+              warnThreshold={60}
+              critThreshold={80}
+              width={180}
+            />
 
-          <VuMeter
-            label="VOLATILITY (VIX)"
-            value={overview?.vix ?? 0}
-            min={10}
-            max={40}
-            unit=" pts"
-            warnThreshold={20}
-            critThreshold={30}
-            width={180}
-          />
-        </div>
+            <VuMeter
+              label="VOLATILITY (VIX)"
+              value={overview?.vix ?? 0}
+              min={10}
+              max={40}
+              unit=" pts"
+              warnThreshold={20}
+              critThreshold={30}
+              width={180}
+            />
+          </div>
+        )}
       </Card>
 
       {/* Grid: Quantitative Limits & Risk State */}
@@ -248,21 +334,41 @@ export const RiskPanel: React.FC = () => {
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: 'var(--text-body-sm)' }}>
             {[
-              { rule: 'Max Risk Limit per Trade', limit: `${maxRiskPerTrade.toFixed(1)}% Equity`, current: `${maxRiskPerTrade.toFixed(1)}%`, status: 'OK' },
-              { rule: 'Max Daily Drawdown', limit: `${maxDailyDrawdown.toFixed(1)}% Balance`, current: `${dailyDrawdownPct.toFixed(1)}%`, status: dailyDrawdownPct > (maxDailyDrawdown * 0.8) ? 'WARN' : 'OK' },
-              { rule: 'Max Concurrent Positions', limit: `${maxPositions} Positions`, current: `${openPositions.length} Positions`, status: openPositions.length >= maxPositions ? 'MAX' : 'OK' },
-              { rule: 'Consecutive Loss Circuit Breaker', limit: `${maxConsecutiveLosses} Consecutive Losses`, current: `${consecutiveLosses} / ${maxConsecutiveLosses}`, status: consecutiveLosses >= maxConsecutiveLosses ? 'MAX' : consecutiveLosses >= 2 ? 'WARN' : 'OK' },
+              {
+                rule: 'Max Risk Limit per Trade',
+                limit: `${maxRiskPerTrade.toFixed(1)}% Equity`,
+                current: isTelemetryOffline ? '—' : `${maxRiskPerTrade.toFixed(1)}%`,
+                status: isTelemetryOffline ? 'UNVERIFIED' : 'OK',
+              },
+              {
+                rule: 'Max Daily Drawdown',
+                limit: `${maxDailyDrawdown.toFixed(1)}% Balance`,
+                current: isTelemetryOffline ? '—' : `${dailyDrawdownPct.toFixed(1)}%`,
+                status: isTelemetryOffline ? 'UNVERIFIED' : dailyDrawdownPct > (maxDailyDrawdown * 0.8) ? 'WARN' : 'OK',
+              },
+              {
+                rule: 'Max Concurrent Positions',
+                limit: `${maxPositions} Positions`,
+                current: isTelemetryOffline ? '—' : `${openPositions.length} Positions`,
+                status: isTelemetryOffline ? 'UNVERIFIED' : openPositions.length >= maxPositions ? 'MAX' : 'OK',
+              },
+              {
+                rule: 'Consecutive Loss Circuit Breaker',
+                limit: `${maxConsecutiveLosses} Consecutive Losses`,
+                current: isTelemetryOffline ? '—' : `${consecutiveLosses} / ${maxConsecutiveLosses}`,
+                status: isTelemetryOffline ? 'UNVERIFIED' : consecutiveLosses >= maxConsecutiveLosses ? 'MAX' : consecutiveLosses >= 2 ? 'WARN' : 'OK',
+              },
               {
                 rule: 'Max Allowable Spread',
                 limit: '3.0 Pips',
-                current: avgSpread !== null ? `${avgSpread.toFixed(1)} Pips` : '—',
-                status: avgSpread !== null ? (avgSpread > 2.5 ? 'WARN' : 'OK') : 'OK',
+                current: isTelemetryOffline ? '—' : avgSpread !== null ? `${avgSpread.toFixed(1)} Pips` : '—',
+                status: isTelemetryOffline ? 'UNVERIFIED' : avgSpread !== null ? (avgSpread > 2.5 ? 'WARN' : 'OK') : 'OK',
               },
               {
                 rule: 'Min Reward-to-Risk (R:R)',
                 limit: '1 : 1.3 R',
-                current: avgRR !== null ? `1 : ${avgRR.toFixed(1)} R` : '—',
-                status: avgRR !== null ? (avgRR < 1.3 ? 'WARN' : 'OK') : 'OK',
+                current: isTelemetryOffline ? '—' : avgRR !== null ? `1 : ${avgRR.toFixed(1)} R` : '—',
+                status: isTelemetryOffline ? 'UNVERIFIED' : avgRR !== null ? (avgRR < 1.3 ? 'WARN' : 'OK') : 'OK',
               },
             ].map((item, idx) => (
               <div
@@ -289,7 +395,7 @@ export const RiskPanel: React.FC = () => {
                   <div className="tabular-nums" style={{ fontWeight: 800, fontSize: '12px', color: 'var(--color-ink)' }}>
                     {item.current}
                   </div>
-                  <Badge variant={item.status === 'OK' ? 'profit' : item.status === 'WARN' ? 'warn' : 'error'} size="sm">
+                  <Badge variant={item.status === 'OK' ? 'profit' : item.status === 'WARN' || item.status === 'UNVERIFIED' ? 'warn' : 'error'} size="sm">
                     {item.status}
                   </Badge>
                 </div>
@@ -606,6 +712,29 @@ export const RiskPanel: React.FC = () => {
         danger={true}
         onConfirm={executeEmergencyKill}
         onCancel={() => setShowKillConfirm(false)}
+      />
+
+      {/* Resume Trading Confirmation Dialog */}
+      <ConfirmModal
+        isOpen={showResumeConfirm}
+        title="RESUME TRADING EXECUTION"
+        actionSummary="RESTORE AUTOMATED TRADING & RE-ARM RISK GATES"
+        details={
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: 'var(--text-body-sm)' }}>
+            <p style={{ margin: 0, fontWeight: 'bold', color: 'var(--color-gain)' }}>
+              Are you sure you want to resume trade execution?
+            </p>
+            <ul style={{ margin: 0, paddingLeft: '20px' }}>
+              <li>Autonomous risk gate monitors will be re-armed to active surveillance.</li>
+              <li>Strategy analysis cycles will resume order dispatch to MT5 broker.</li>
+            </ul>
+          </div>
+        }
+        confirmLabel="YES, RESUME EXECUTION"
+        cancelLabel="ABORT / STAY HALTED"
+        danger={false}
+        onConfirm={executeResumeTrading}
+        onCancel={() => setShowResumeConfirm(false)}
       />
     </div>
   );

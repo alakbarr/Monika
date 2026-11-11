@@ -7,24 +7,24 @@ Inspection, Diagnostics, and Session Commands for Monika.
 Handles sessions, logs, doctor, setup, and profile management.
 """
 
+from __future__ import annotations
+
 import argparse
 import asyncio
+import logging
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import aiohttp
 from rich.table import Table
-from sqlalchemy import desc, func, select
 
-from monika.interfaces.cli.context import cli_main
-from monika.infrastructure.database.models import ActivityLog, TelegramConversation
 from monika.interfaces.cli.theme import (
     BRASS,
-    LEDGER_BOX,
     MUTED,
     PAPER,
     PHOSPHOR_AMBER,
+    get_ledger_box,
     stamp_err,
     stamp_exec,
     stamp_info,
@@ -32,9 +32,44 @@ from monika.interfaces.cli.theme import (
     stamp_warn,
 )
 
+if TYPE_CHECKING:
+    from sqlalchemy import desc, func, select
+
+    from monika.infrastructure.database.models import ActivityLog, TelegramConversation
+    from monika.interfaces.cli.context import cli_main
+
+
+def _ensure_inspect_imported() -> None:
+    if "cli_main" not in globals():
+        from monika.interfaces.cli.context import cli_main
+
+        globals()["cli_main"] = cli_main
+    from monika.interfaces.cli.context import silence_cli_console_logs
+
+    silence_cli_console_logs()
+    if "select" not in globals():
+        import sqlalchemy
+
+        globals()["select"] = sqlalchemy.select
+        globals()["desc"] = sqlalchemy.desc
+        globals()["func"] = sqlalchemy.func
+    if "ActivityLog" not in globals():
+        from monika.infrastructure.database.models import ActivityLog, TelegramConversation
+
+        globals()["ActivityLog"] = ActivityLog
+        globals()["TelegramConversation"] = TelegramConversation
+
+
+def __getattr__(name: str) -> Any:
+    _ensure_inspect_imported()
+    if name in globals():
+        return globals()[name]
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 async def _cmd_sessions(args: Any) -> None:
     """List conversation sessions with metadata."""
+    _ensure_inspect_imported()
     console = cli_main.get_console()
 
     url = getattr(args, "url", cli_main.DEFAULT_API_URL)
@@ -105,7 +140,9 @@ async def _cmd_sessions(args: Any) -> None:
                 )
 
     table = Table(
-        title=f"[{PHOSPHOR_AMBER}]Conversation Sessions[/]", box=LEDGER_BOX, header_style=f"bold {PHOSPHOR_AMBER}"
+        title=f"[{PHOSPHOR_AMBER}]Conversation Sessions[/]",
+        box=get_ledger_box(),
+        header_style=f"bold {PHOSPHOR_AMBER}",
     )
     table.add_column("Session ID", style=PAPER)
     table.add_column("Source", justify="center")
@@ -141,6 +178,7 @@ async def _cmd_sessions(args: Any) -> None:
 
 async def _cmd_logs(args: Any) -> None:
     """Stream or tail live activity logs."""
+    _ensure_inspect_imported()
     console = cli_main.get_console()
 
     lines = getattr(args, "lines", 20)
@@ -220,16 +258,17 @@ async def _cmd_logs(args: Any) -> None:
                             "description": item.description,
                         }
                     )
-    except KeyboardInterrupt:
-        console.print(f"\n[{MUTED}]Log stream terminated by operator.[/]")
-    except asyncio.CancelledError:
-        console.print(f"\n[{MUTED}]Log stream terminated by operator.[/]")
-        raise
-        console.print(f"\n[{MUTED}]Log stream terminated by operator.[/]")
+    except asyncio.CancelledError, KeyboardInterrupt:
+        pass
 
 
 async def _cmd_doctor(args: Any) -> None:
+    from monika.interfaces.cli.context import silence_cli_console_logs
     from monika.interfaces.cli.doctor import SystemDoctor
+    from monika.interfaces.cli.theme import get_console
+
+    silence_cli_console_logs()
+    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
 
     doc = SystemDoctor(
         fix=getattr(args, "fix", False),
@@ -237,9 +276,55 @@ async def _cmd_doctor(args: Any) -> None:
         verbose=getattr(args, "verbose", False),
     )
     await doc.run_diagnostics()
-    code = doc.render_report()
-    if code != 0:
-        sys.exit(code)
+
+    console = get_console()
+    is_compact = console.width < 85
+
+    table = Table(
+        title=f"[{PHOSPHOR_AMBER}]MONIKA SYSTEM DOCTOR (UNIFIED DIAGNOSTIC REPORT)[/]",
+        box=get_ledger_box(),
+        header_style=f"bold {PHOSPHOR_AMBER}",
+    )
+    if is_compact:
+        table.add_column("Cat", style=f"bold {BRASS}", width=8, no_wrap=True)
+        table.add_column("Check", style=PAPER, width=14, no_wrap=True)
+        table.add_column("Stat", justify="center", width=8, no_wrap=True)
+        table.add_column("Details", style=PAPER, no_wrap=False, ratio=3)
+    else:
+        table.add_column("Category", style=f"bold {BRASS}", width=14)
+        table.add_column("Component", style=PAPER, width=24)
+        table.add_column("Status", justify="center", width=12)
+        table.add_column("Message", style=PAPER, no_wrap=False, ratio=3)
+
+    has_fail = False
+    for item in doc.diagnostics:
+        if item.status == "OK":
+            st = stamp_ok("PASS")
+        elif item.status == "FIXED":
+            st = stamp_ok("FIXED")
+        elif item.status == "WARN":
+            st = stamp_warn("WARN")
+        elif item.status == "INFO":
+            st = stamp_info("INFO")
+        else:
+            st = stamp_err("FAIL")
+            has_fail = True
+
+        table.add_row(item.category, item.name, st, item.message)
+        if doc.verbose and item.details:
+            table.add_row("", "", "", f"[dim]{item.details}[/]")
+
+    console.print()
+    console.print(table)
+    console.print()
+
+    if has_fail:
+        console.print(
+            f"[{PHOSPHOR_AMBER}]One or more critical checks failed. Resolve FAIL items before starting live trading.[/]\n"
+        )
+        sys.exit(1)
+    else:
+        console.print(f"{stamp_ok('SYSTEM HEALTHY')} All core diagnostic checks passed. System ready.\n")
 
 
 async def _cmd_setup(args: Any) -> None:
@@ -261,7 +346,9 @@ async def _cmd_profile(args: Any) -> None:
     if action == "list":
         profiles = pm.list_profiles()
         tbl = Table(
-            title=f"[{PHOSPHOR_AMBER}]MONIKA PROFILES[/]", box=LEDGER_BOX, header_style=f"bold {PHOSPHOR_AMBER}"
+            title=f"[{PHOSPHOR_AMBER}]MONIKA PROFILES[/]",
+            box=get_ledger_box(),
+            header_style=f"bold {PHOSPHOR_AMBER}",
         )
         tbl.add_column("Profile", style=f"bold {BRASS}")
         tbl.add_column("Status", justify="center")

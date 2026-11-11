@@ -19,6 +19,7 @@ import {
   WIDE_POSITIONS,
   STAGE_ZONES_COMPACT,
 } from './graph/graphUtils';
+import { ConfirmModal } from '../ui/ConfirmModal';
 
 // Visual canvas dimensions & node geometry
 const NODE_WIDTH = 204;
@@ -40,6 +41,7 @@ export const GraphVisualizerPanel: React.FC = () => {
   const [copied, setCopied] = useState<boolean>(false);
   const [triggering, setTriggering] = useState<boolean>(false);
   const [triggerMsg, setTriggerMsg] = useState<string | null>(null);
+  const [showConfirmCycleModal, setShowConfirmCycleModal] = useState<boolean>(false);
 
   // Steer Directive Modal State
   const [showSteerModal, setShowSteerModal] = useState<boolean>(false);
@@ -273,8 +275,10 @@ export const GraphVisualizerPanel: React.FC = () => {
       setShowSteerModal(false);
       setSteerMessage('');
       setSteerSymbols('');
+      setTimeout(() => setTriggerMsg(null), 6000);
     } catch (err: any) {
-      alert(`Steer failed: ${err.message || String(err)}`);
+      setTriggerMsg(`Steer failed: ${err.message || String(err)}`);
+      setTimeout(() => setTriggerMsg(null), 6000);
     } finally {
       setSteerLoading(false);
     }
@@ -435,7 +439,7 @@ export const GraphVisualizerPanel: React.FC = () => {
           <GraphControls
             onZoom={handleZoom}
             onReset={handleReset}
-            onTriggerCycle={handleTriggerCycle}
+            onTriggerCycle={() => setShowConfirmCycleModal(true)}
             triggering={triggering}
             layoutMode={layoutMode}
             onChangeLayoutMode={handleLayoutModeChange}
@@ -587,7 +591,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                         x={zone.x + 12}
                         y={zone.y + 16}
                         fill={zone.isFortress ? 'var(--color-brass)' : 'var(--color-ink)'}
-                        fontSize="9.5"
+                        fontSize="11"
                         fontWeight="600"
                         letterSpacing="0.1em"
                         fontFamily="var(--font-precision)"
@@ -598,7 +602,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                         x={zone.x + 12}
                         y={zone.y + 28}
                         fill="var(--color-ink-muted)"
-                        fontSize="8"
+                        fontSize="11"
                         letterSpacing="0.08em"
                         fontFamily="var(--font-precision)"
                       >
@@ -634,7 +638,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                       y={265}
                       textAnchor="middle"
                       fill="var(--color-brass)"
-                      fontSize="8.5"
+                      fontSize="11"
                       fontWeight="600"
                       letterSpacing="0.08em"
                       fontFamily="var(--font-precision)"
@@ -659,7 +663,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                       x="12"
                       y="22"
                       fill="var(--color-ink-muted)"
-                      fontSize="9"
+                      fontSize="11"
                       fontWeight="600"
                       letterSpacing="0.1em"
                       fontFamily="var(--font-precision)"
@@ -679,7 +683,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                       x="12"
                       y="64"
                       fill="var(--color-ink-soft)"
-                      fontSize="9.5"
+                      fontSize="11"
                       fontFamily="var(--font-precision)"
                     >
                       Zero direct LLM socket access.
@@ -696,7 +700,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                       x="12"
                       y="92"
                       fill="var(--color-ledger-green)"
-                      fontSize="9"
+                      fontSize="11"
                       fontWeight="600"
                       letterSpacing="0.06em"
                       fontFamily="var(--font-precision)"
@@ -725,7 +729,7 @@ export const GraphVisualizerPanel: React.FC = () => {
                     x="900"
                     y="82"
                     fill="var(--color-ink-muted)"
-                    fontSize="10"
+                    fontSize="11"
                     fontWeight="600"
                     letterSpacing="0.12em"
                     fontFamily="var(--font-precision)"
@@ -984,6 +988,21 @@ export const GraphVisualizerPanel: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Confirmation Modal before triggering execution cycle */}
+      <ConfirmModal
+        isOpen={showConfirmCycleModal}
+        title="Execute LangGraph Architecture Cycle"
+        actionSummary="Are you sure you want to manually trigger an execution cycle across the 5-stage pipeline?"
+        details="This will evaluate Macro Reality, Tactical Confluence & SMC, Adversarial Debate, RiskGate Fortress, and Order Execution."
+        confirmLabel="Run Cycle"
+        cancelLabel="Cancel"
+        onConfirm={() => {
+          setShowConfirmCycleModal(false);
+          handleTriggerCycle();
+        }}
+        onCancel={() => setShowConfirmCycleModal(false)}
+      />
     </div>
   );
 };

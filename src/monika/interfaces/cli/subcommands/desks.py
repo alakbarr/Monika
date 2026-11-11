@@ -7,14 +7,18 @@
 CLI Subcommand for inspecting and managing specialized multi-agent trading desk swarms.
 """
 
+from __future__ import annotations
+
 import argparse
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich.table import Table
 
-from monika.application.graph.team_compiler import TeamCompiler
 from monika.interfaces.cli.subcommands.base import Subcommand
-from monika.interfaces.cli.theme import get_console
+from monika.interfaces.cli.theme import get_console, get_ledger_box
+
+if TYPE_CHECKING:
+    from monika.application.graph.team_compiler import TeamCompiler
 
 
 class DesksSubcommand(Subcommand):
@@ -37,16 +41,31 @@ class DesksSubcommand(Subcommand):
         return parser
 
     async def execute(self, args: argparse.Namespace) -> int:
+        from monika.application.graph.team_compiler import TeamCompiler
+        from monika.interfaces.cli.context import silence_cli_console_logs
+
+        silence_cli_console_logs()
         console = get_console()
         action = getattr(args, "desk_action", "list") or "list"
 
         if action == "list":
-            table = Table(title="Institutional Specialized Swarm Trading Desks", show_header=True)
-            table.add_column("Desk ID", style="cyan", no_wrap=True)
-            table.add_column("Desk Name", style="bold")
-            table.add_column("Target Universe", style="green")
-            table.add_column("Consensus Protocol", style="yellow")
-            table.add_column("Roles Count", justify="right")
+            is_compact = console.width < 95
+            table = Table(
+                title="Institutional Specialized Swarm Trading Desks",
+                show_header=True,
+                box=get_ledger_box(),
+            )
+
+            if is_compact:
+                table.add_column("Desk", style="cyan", no_wrap=True)
+                table.add_column("Lead Role", style="bold", no_wrap=True)
+                table.add_column("Protocol", style="yellow", no_wrap=True)
+            else:
+                table.add_column("Desk ID", style="cyan", no_wrap=True)
+                table.add_column("Desk Name", style="bold")
+                table.add_column("Target Universe", style="green")
+                table.add_column("Consensus Protocol", style="yellow", no_wrap=True)
+                table.add_column("Roles Count", justify="right", no_wrap=True)
 
             desks = TeamCompiler.list_available_desks()
             if not desks:
@@ -56,14 +75,22 @@ class DesksSubcommand(Subcommand):
             for d_id in sorted(desks):
                 cfg = TeamCompiler.load_desk_config(d_id)
                 if cfg:
-                    univ = ", ".join(cfg.target_universe) if cfg.target_universe else "ALL (Fallback)"
-                    table.add_row(
-                        cfg.desk_id,
-                        cfg.desk_name,
-                        univ,
-                        cfg.consensus_protocol,
-                        str(len(cfg.roles)),
-                    )
+                    if is_compact:
+                        lead_role = cfg.roles[0].name if cfg.roles else "None"
+                        table.add_row(
+                            cfg.desk_id,
+                            lead_role,
+                            cfg.consensus_protocol,
+                        )
+                    else:
+                        univ = ", ".join(cfg.target_universe) if cfg.target_universe else "ALL (Fallback)"
+                        table.add_row(
+                            cfg.desk_id,
+                            cfg.desk_name,
+                            univ,
+                            cfg.consensus_protocol,
+                            str(len(cfg.roles)),
+                        )
 
             console.print(table)
             return 0
@@ -81,8 +108,12 @@ class DesksSubcommand(Subcommand):
             console.print(f"[bold]Consensus Protocol:[/bold] {cfg.consensus_protocol}")
             console.print(f"[bold]Min Conviction Threshold:[/bold] {cfg.min_confidence_threshold:.2f}\n")
 
-            role_table = Table(title=f"Analyst Roles for {cfg.desk_name}", show_header=True)
-            role_table.add_column("Role ID", style="cyan")
+            role_table = Table(
+                title=f"Analyst Roles for {cfg.desk_name}",
+                show_header=True,
+                box=get_ledger_box(),
+            )
+            role_table.add_column("Role ID", style="cyan", no_wrap=True)
             role_table.add_column("Role Name", style="bold")
             role_table.add_column("Required Tools", style="magenta")
 

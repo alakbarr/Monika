@@ -19,11 +19,12 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAuthModal,
   onOpenManualOrder,
 }) => {
-  const { overview, health, wsConnected, riskState, paperStats, userRole, fetchAll } =
+  const { overview, health, wsConnected, riskState, paperStats, userRole, positions, fetchAll } =
     useDashboardStore();
   const [utcNow, setUtcNow] = useState<Date>(() => new Date());
   const [soundMuted, setSoundMuted] = useState<boolean>(() => sounds.getMuted());
   const [killModalOpen, setKillModalOpen] = useState(false);
+  const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
   useEffect(() => {
@@ -37,25 +38,38 @@ export const Header: React.FC<HeaderProps> = ({
     if (!nextMuted) sounds.playClick('toggle');
   };
 
-  const isPaused = overview?.trading_paused ?? riskState?.trading_paused ?? false;
-  const isPaper = overview?.is_live ? false : overview?.is_paper !== false;
+  // UX-041 / D-05: Strict derivation of live execution mode. Fails closed to PAPER.
+  const isLiveMode = Boolean(
+    (overview as any)?.paper_trading === false ||
+    (overview as any)?.mode === 'live' ||
+    (overview as any)?.trading_mode === 'LIVE' ||
+    (overview?.is_live === true && overview?.is_paper === false)
+  );
+  const isPaper = !isLiveMode;
   const totalPaperTrades = paperStats?.total_trades ?? 0;
 
-  const handleEmergencyHaltOrResume = async () => {
-    if (isPaused) {
-      setActionBusy(true);
-      try {
-        await api.resumeTrading();
-        sounds.playClick('bell');
-        await fetchAll();
-      } catch {
-        // Handled by global error state
-      } finally {
-        setActionBusy(false);
-      }
-    } else {
-      setKillModalOpen(true);
-    }
+  // L0 Pause vs. Halt Separation (UX-041, egm-design)
+  const isPaused = Boolean(overview?.trading_paused ?? riskState?.trading_paused ?? false);
+  const pauseReason = overview?.pause_reason || riskState?.reason || '';
+  const isKilled = isPaused && (
+    pauseReason.toLowerCase().includes('kill') ||
+    pauseReason.toLowerCase().includes('halt') ||
+    pauseReason.toLowerCase().includes('emergency') ||
+    overview?.agent_status === 'error'
+  );
+
+  const openPositionsCount =
+    positions?.filter((p) => p.status === 'open').length ??
+    positions?.length ??
+    overview?.open_positions_count ??
+    0;
+
+  const handleEmergencyHalt = () => {
+    setKillModalOpen(true);
+  };
+
+  const handleResume = () => {
+    setResumeModalOpen(true);
   };
 
   const confirmEmergencyKill = async () => {
@@ -64,6 +78,20 @@ export const Header: React.FC<HeaderProps> = ({
     try {
       await api.emergencyKill();
       sounds.playAlert();
+      await fetchAll();
+    } catch {
+      // Handled by global error state
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const confirmResumeTrading = async () => {
+    setResumeModalOpen(false);
+    setActionBusy(true);
+    try {
+      await api.resumeTrading();
+      sounds.playClick('bell');
       await fetchAll();
     } catch {
       // Handled by global error state
@@ -138,7 +166,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           <span style={{ color: 'var(--color-rule)', userSelect: 'none' }}>/</span>
 
-          {/* Unmistakable Paper vs Live Mode Badge + Graduation Gate Progress */}
+          {/* Unmistakable Paper vs Live Mode Badge + Graduation Gate Progress (UX-041, D-05) */}
           <div
             className={`monika-mode-pill ${isPaper ? 'monika-mode-pill--paper' : 'monika-mode-pill--live'}`}
             title={
@@ -155,7 +183,7 @@ export const Header: React.FC<HeaderProps> = ({
                 display: 'inline-block',
               }}
             />
-            <span>{isPaper ? 'PAPER' : 'LIVE'}</span>
+            <span>{isPaper ? '◆ PAPER' : '■ LIVE'}</span>
             {isPaper && (
               <span
                 className="tabular-nums"
@@ -170,14 +198,34 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </div>
 
-          {isPaused && (
+          {isPaused && !isKilled && (
             <span
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
                 padding: '3px 8px',
-                fontSize: 'var(--text-xs)',
+                fontSize: '11px',
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 600,
+                color: 'var(--color-warn)',
+                background: 'var(--color-warn-bg)',
+                border: '1px solid var(--color-warn-border)',
+                letterSpacing: '0.06em',
+              }}
+            >
+              ⏸ PAUSED
+            </span>
+          )}
+
+          {isKilled && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '3px 8px',
+                fontSize: '11px',
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 600,
                 color: 'var(--color-loss)',
@@ -186,28 +234,28 @@ export const Header: React.FC<HeaderProps> = ({
                 letterSpacing: '0.06em',
               }}
             >
-              HALTED
+              ■ HALTED
             </span>
           )}
         </div>
 
-        {/* Center: Whisper Telemetry Strip */}
+        {/* Center: Whisper Telemetry Strip (UX-047, UX-048) */}
         <div
-          className="header-metrics-center"
+          className="header-metrics-center header-telemetry-strip"
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: '18px',
+            gap: '16px',
             fontFamily: 'var(--font-mono)',
-            fontSize: 'var(--text-xs)',
+            fontSize: '11px',
             color: 'var(--color-ink-muted)',
           }}
         >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <span
               style={{
                 color: health?.mt5_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-                fontSize: '10px',
+                fontSize: '11px',
                 lineHeight: 1,
               }}
               aria-hidden="true"
@@ -217,11 +265,11 @@ export const Header: React.FC<HeaderProps> = ({
             <span>MT5 {health?.mt5_connected ? 'SYNC' : 'OFFLINE'}</span>
           </span>
 
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <span
               style={{
                 color: health?.db_connected ? 'var(--color-gain)' : 'var(--color-loss)',
-                fontSize: '10px',
+                fontSize: '11px',
                 lineHeight: 1,
               }}
               aria-hidden="true"
@@ -231,11 +279,11 @@ export const Header: React.FC<HeaderProps> = ({
             <span>PGSQL</span>
           </span>
 
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          <span className="header-status-cluster" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <span
               style={{
                 color: wsConnected ? 'var(--color-gain)' : 'var(--color-warn)',
-                fontSize: '10px',
+                fontSize: '11px',
                 lineHeight: 1,
               }}
               aria-hidden="true"
@@ -245,7 +293,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span>{wsConnected ? 'STREAM' : 'POLL'}</span>
           </span>
 
-          <span className="tabular-nums" style={{ color: 'var(--color-ink-secondary)' }}>
+          <span className="tabular-nums header-clock" style={{ color: 'var(--color-ink-secondary)', fontSize: '11px' }}>
             {utcTimeStr}
           </span>
         </div>
@@ -280,6 +328,7 @@ export const Header: React.FC<HeaderProps> = ({
               title={`Authenticated Role: ${(userRole || 'viewer').toUpperCase()} — Click to configure API key`}
               style={{
                 height: '28px',
+                minHeight: '24px',
                 padding: '0 9px',
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -288,7 +337,7 @@ export const Header: React.FC<HeaderProps> = ({
                 border: '1px solid var(--color-rule)',
                 borderRadius: 'var(--radius-xs)',
                 fontFamily: 'var(--font-mono)',
-                fontSize: 'var(--text-xs)',
+                fontSize: '11px',
                 fontWeight: 600,
                 color: 'var(--color-ink-secondary)',
                 textTransform: 'uppercase',
@@ -310,12 +359,13 @@ export const Header: React.FC<HeaderProps> = ({
               className="editorial-btn"
               style={{
                 height: '28px',
+                minHeight: '24px',
                 padding: '0 11px',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
                 fontFamily: 'var(--font-mono)',
-                fontSize: 'var(--text-xs)',
+                fontSize: '11px',
                 fontWeight: 600,
               }}
             >
@@ -324,27 +374,80 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
-          {/* Non-Negotiable L0 Safety Control: Emergency Halt / Resume */}
+          {/* L0 Pause vs. Halt Separation (UX-041, egm-design) */}
+          {isPaused && !isKilled && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={handleResume}
+              className="editorial-btn editorial-btn-primary"
+              style={{
+                height: '28px',
+                minHeight: '24px',
+                padding: '0 10px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                cursor: 'pointer',
+              }}
+            >
+              <Play size={12} />
+              <span>RESUME</span>
+            </button>
+          )}
+
+          {isKilled && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={handleResume}
+              className="editorial-btn editorial-btn-primary"
+              style={{
+                height: '28px',
+                minHeight: '24px',
+                padding: '0 10px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                cursor: 'pointer',
+              }}
+            >
+              <Play size={12} />
+              <span>RESUME TRADING</span>
+            </button>
+          )}
+
+          {/* Non-Negotiable L0 Safety Control: Emergency Halt Permanently Mounted (D-04) */}
           <button
             id="emergency-halt-btn"
             type="button"
             disabled={actionBusy}
-            onClick={handleEmergencyHaltOrResume}
-            className={isPaused ? 'editorial-btn editorial-btn-primary' : 'editorial-btn editorial-btn-danger'}
+            onClick={handleEmergencyHalt}
+            className="editorial-btn editorial-btn-danger"
             style={{
               height: '28px',
+              minHeight: '24px',
               padding: '0 12px',
               display: 'inline-flex',
               alignItems: 'center',
               gap: '6px',
               fontFamily: 'var(--font-mono)',
-              fontSize: 'var(--text-xs)',
+              fontSize: '11px',
               fontWeight: 600,
               letterSpacing: '0.06em',
+              cursor: 'pointer',
             }}
           >
-            {isPaused ? <Play size={12} /> : <OctagonAlert size={13} />}
-            <span>{isPaused ? 'RESUME TRADING' : 'EMERGENCY HALT'}</span>
+            <OctagonAlert size={13} />
+            <span>EMERGENCY HALT</span>
           </button>
         </div>
       </header>
@@ -352,13 +455,24 @@ export const Header: React.FC<HeaderProps> = ({
       <ConfirmModal
         isOpen={killModalOpen}
         title="Emergency Circuit Breaker"
-        actionSummary="Execute immediate portfolio liquidation & halt autonomous trading?"
-        details="This dispatches an emergency kill command to the Mechanical Fortress (POST /api/v1/actions/emergency-kill), liquidating open positions and locking the RiskGate until manually resumed."
+        actionSummary={`Execute immediate liquidation of ${openPositionsCount} open position(s) & halt autonomous trading?`}
+        details={`This dispatches an emergency kill command to the Mechanical Fortress (POST /api/v1/actions/emergency-kill), liquidating ${openPositionsCount} open position(s) and locking the RiskGate until manually resumed.`}
         confirmLabel="Liquidate & Halt Now"
         cancelLabel="Cancel"
         danger
         onConfirm={confirmEmergencyKill}
         onCancel={() => setKillModalOpen(false)}
+      />
+
+      <ConfirmModal
+        isOpen={resumeModalOpen}
+        title="Resume Autonomous Trading"
+        actionSummary="Unlock RiskGate and resume automated trading?"
+        details="This dispatches a resume command (POST /api/v1/actions/resume-trading) to clear the pause flag and re-enable automated execution cycles."
+        confirmLabel="Resume Trading"
+        cancelLabel="Cancel"
+        onConfirm={confirmResumeTrading}
+        onCancel={() => setResumeModalOpen(false)}
       />
     </>
   );

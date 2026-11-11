@@ -6,6 +6,12 @@ import { api, getStoredToken } from '../../lib/api';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { DARK_TERMINAL_THEME, LIGHT_TERMINAL_THEME } from '../../theme/tokens';
 
+const LIGHT_TERMINAL_THEME_ADJUSTED = {
+  ...LIGHT_TERMINAL_THEME,
+  yellow: '#92400E',
+  brightYellow: '#B45309',
+};
+
 interface TerminalPanelProps {
   className?: string;
   style?: React.CSSProperties;
@@ -29,7 +35,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
       fontFamily: 'var(--font-precision), Consolas, "Fira Code", monospace',
       fontSize: 13,
       lineHeight: 1.2,
-      theme: initialIsLight ? LIGHT_TERMINAL_THEME : DARK_TERMINAL_THEME,
+      theme: initialIsLight ? LIGHT_TERMINAL_THEME_ADJUSTED : DARK_TERMINAL_THEME,
     });
 
     const fitAddon = new FitAddon();
@@ -136,7 +142,7 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
 
   useEffect(() => {
     if (termRef.current) {
-      termRef.current.options.theme = isLight ? LIGHT_TERMINAL_THEME : DARK_TERMINAL_THEME;
+      termRef.current.options.theme = isLight ? LIGHT_TERMINAL_THEME_ADJUSTED : DARK_TERMINAL_THEME;
       try {
         termRef.current.refresh(0, termRef.current.rows - 1);
       } catch {}
@@ -174,7 +180,23 @@ export const TerminalPanel: React.FC<TerminalPanelProps> = ({ className, style }
           color: 'var(--color-ink)',
         }}
       >
-        <span>SYSTEM TERMINAL PTY</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span>SYSTEM TERMINAL PTY</span>
+          <span
+            style={{
+              padding: '2px 8px',
+              borderRadius: '2px',
+              background: 'var(--color-loss-bg, rgba(220, 38, 38, 0.15))',
+              color: 'var(--color-loss, #DC2626)',
+              border: '1px solid var(--color-loss, #DC2626)',
+              fontSize: '11px',
+              fontWeight: 700,
+              letterSpacing: '0.04em',
+            }}
+          >
+            [ HOST PTY SHELL — COMMANDS EXECUTE ON LOCAL MACHINE ]
+          </span>
+        </div>
         <span style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>
           DIRECT OS SHELL SUBPROCESS
         </span>

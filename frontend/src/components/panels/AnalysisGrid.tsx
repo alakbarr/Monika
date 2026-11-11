@@ -252,15 +252,18 @@ const AnalysisCard: React.FC<{
               }}
               style={{
                 padding: '2px 8px',
+                minHeight: '24px',
                 fontSize: '11px',
                 fontFamily: 'var(--font-precision)',
-                fontWeight: 'bold',
-                background: 'var(--color-paper)',
-                color: 'var(--color-win-blue)',
-                border: '1px solid var(--color-rule)',
+                fontWeight: 600,
+                background: 'var(--bg-elevated)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-default)',
                 borderRadius: 'var(--radius-sm)',
-                boxShadow: '1px 1px 0 var(--color-rule)',
+                boxShadow: '1px 1px 0 var(--border-default)',
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
               }}
               title="Inspect Decision Dossier (Why was this trade proposed?)"
             >
@@ -281,15 +284,18 @@ const AnalysisCard: React.FC<{
             }}
             style={{
               padding: '2px 8px',
+              minHeight: '24px',
               fontSize: '11px',
               fontFamily: 'var(--font-precision)',
-              fontWeight: 'bold',
-              background: 'var(--color-paper)',
-              color: 'var(--color-win-blue)',
-              border: '1px solid var(--color-rule)',
+              fontWeight: 600,
+              background: 'var(--bg-elevated)',
+              color: 'var(--text-primary)',
+              border: '1px solid var(--border-default)',
               borderRadius: 'var(--radius-sm)',
-              boxShadow: '1px 1px 0 var(--color-rule)',
+              boxShadow: '1px 1px 0 var(--border-default)',
               cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
             }}
             title="Inspect Decision Dossier (Why was this trade proposed?)"
           >

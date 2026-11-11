@@ -1934,6 +1934,8 @@ Monika/
 │       │   │   ├── busy_input.py
 │       │   │   ├── context.py
 │       │   │   ├── doctor.py
+│       │   │   ├── formatters.py
+│       │   │   ├── generated_tokens.py
 │       │   │   ├── harness_audit.py
 │       │   │   ├── main.py
 │       │   │   ├── onboarding_trader.py
@@ -2144,6 +2146,8 @@ Monika/
 │   │   ├── store/
 │   │   │   └── dashboardStore.ts
 │   │   ├── theme/
+│   │   │   ├── generated-tokens.css
+│   │   │   ├── generated-tokens.ts
 │   │   │   └── tokens.ts
 │   │   ├── types/
 │   │   │   ├── api.ts
@@ -2620,6 +2624,8 @@ Monika/
 │   │   ├── test_staged_order_execution.py
 │   │   ├── test_tranche_execution.py
 │   │   └── test_verification_engine.py
+│   ├── fixtures/
+│   │   └── format_cases.json
 │   ├── gateway/
 │   │   ├── test_gateway_and_api_server.py
 │   │   ├── test_gateways_and_approvals.py
@@ -2668,6 +2674,8 @@ Monika/
 │   │   ├── test_structure.py
 │   │   ├── test_technical.py
 │   │   └── test_timesfm_engine.py
+│   ├── interfaces/
+│   │   └── test_design_token_drift.py
 │   ├── llm/
 │   │   ├── test_cache_warmer_integration.py
 │   │   ├── test_chat_cache_invariance.py
@@ -3143,6 +3151,7 @@ Monika/
 │   ├── evaluate_gate_filter_pnl.py
 │   ├── generate_ast_docs.py
 │   ├── generate_benchmark_leaderboard.py
+│   ├── generate_design_tokens.py
 │   ├── generate_model_quadrant.py
 │   ├── generate_openapi_types.py
 │   ├── heal_kill_switch_state.py
@@ -3277,4 +3286,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 282 | **Total Tracked Files**: 2965
+**Total Tracked Directories**: 284 | **Total Tracked Files**: 2972

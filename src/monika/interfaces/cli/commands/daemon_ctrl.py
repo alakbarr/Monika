@@ -12,22 +12,18 @@ import asyncio
 import logging
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import aiohttp
 
-from monika.interfaces.cli.context import cli_main
-from monika.application.services.portfolio_service import PortfolioService
-from monika.application.services.trading_service import TradingService
-from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
 from monika.interfaces.cli.theme import (
     BEAR_LOSS,
     BRASS,
     BULL_PROFIT,
-    LEDGER_BOX,
     MUTED,
     PAPER,
     PHOSPHOR_AMBER,
+    get_ledger_box,
     stamp_err,
     stamp_exec,
     stamp_info,
@@ -35,10 +31,51 @@ from monika.interfaces.cli.theme import (
     stamp_warn,
 )
 
+if TYPE_CHECKING:
+    from monika.application.services.portfolio_service import PortfolioService
+    from monika.application.services.trading_service import TradingService
+    from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
+    from monika.interfaces.cli.context import cli_main
+
+
+def _ensure_daemon_imported() -> None:
+    if "cli_main" not in globals():
+        from monika.interfaces.cli.context import cli_main
+
+        globals()["cli_main"] = cli_main
+    from monika.interfaces.cli.context import silence_cli_console_logs
+
+    silence_cli_console_logs()
+    if "PortfolioService" not in globals():
+        from monika.application.services.portfolio_service import PortfolioService
+
+        globals()["PortfolioService"] = PortfolioService
+    if "TradingService" not in globals():
+        from monika.application.services.trading_service import TradingService
+
+        globals()["TradingService"] = TradingService
+    if "SystemConfigRepository" not in globals():
+        from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
+
+        globals()["SystemConfigRepository"] = SystemConfigRepository
+
+
+def __getattr__(name: str) -> Any:
+    _ensure_daemon_imported()
+    if name in globals():
+        return globals()[name]
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
+
 logger = logging.getLogger("TradingAgent.CLI")
 
 
 async def _cmd_status(args: Any) -> None:
+    _ensure_daemon_imported()
+    cli_main.silence_cli_console_logs()
+    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
+    logging.getLogger("alembic").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     console = cli_main.get_console()
     await cli_main.init_db()
     async with cli_main.get_session() as session:
@@ -61,10 +98,49 @@ async def _cmd_status(args: Any) -> None:
         except Exception:
             susp_str = "NONE"
 
+        from rich.panel import Panel
         from rich.table import Table
 
+        # L0 Safety Hero Telemetry
+        is_live = str(cfg_map.get("trading_mode") or "").lower() == "live"
+        mode_badge = f"[bold #C59B27]■ LIVE EXECUTION[/]" if is_live else f"[bold {PAPER}]◆ PAPER SIMULATION[/]"
+        is_killed = str(cfg_map.get("kill_switch") or "").lower() == "true"
+        kill_badge = f"[bold {BEAR_LOSS}]■ HALTED[/]" if is_killed else f"[bold {BULL_PROFIT}]ARMED (NOMINAL)[/]"
+
+        try:
+            from sqlalchemy import select
+
+            from monika.infrastructure.database.models import RiskState
+
+            res = await session.execute(select(RiskState).order_by(RiskState.id.desc()).limit(1))
+            risk_state = res.scalar_one_or_none()
+            if risk_state and risk_state.current_equity is not None:
+                equity_str = f"${float(risk_state.current_equity):,.2f}"
+                daily_pnl = float(getattr(risk_state, "daily_pnl", 0.0) or 0.0)
+                pnl_color = BULL_PROFIT if daily_pnl >= 0 else BEAR_LOSS
+                pnl_prefix = "+" if daily_pnl >= 0 else ""
+                pnl_str = f"[{pnl_color}]{pnl_prefix}${daily_pnl:,.2f}[/]"
+                snapshot_info = f"Equity: [bold {PAPER}]{equity_str}[/] · Daily P&L: {pnl_str}"
+            else:
+                snapshot_info = f"[{MUTED}]UNVERIFIED · NO SNAPSHOT[/]"
+        except Exception:
+            snapshot_info = f"[{MUTED}]UNVERIFIED · NO SNAPSHOT[/]"
+
+        hero_text = f"Mode: {mode_badge}   Kill Switch: {kill_badge}   {snapshot_info}"
+        console.print()
+        console.print(
+            Panel(
+                hero_text,
+                title=f"[{PHOSPHOR_AMBER}]AI TRADING AGENT STATUS[/]",
+                border_style=PHOSPHOR_AMBER,
+                box=get_ledger_box(),
+            )
+        )
+
         tbl = Table(
-            title=f"[{PHOSPHOR_AMBER}]AI TRADING AGENT STATUS[/]", box=LEDGER_BOX, header_style=f"bold {PHOSPHOR_AMBER}"
+            title=f"[{PHOSPHOR_AMBER}]AI TRADING AGENT STATUS[/]",
+            box=get_ledger_box(),
+            header_style=f"bold {PHOSPHOR_AMBER}",
         )
         tbl.add_column("Parameter", style=f"bold {BRASS}")
         tbl.add_column("State", style=PAPER)
@@ -96,12 +172,12 @@ async def _cmd_status(args: Any) -> None:
             stamp_info(f"{len(open_paper)} POS") if open_paper else f"[{MUTED}][ 0 ][/]",
         )
 
-        console.print()
         console.print(tbl)
         console.print()
 
 
 async def _cmd_pause(args: Any) -> None:
+    _ensure_daemon_imported()
     console = cli_main.get_console()
     await cli_main.init_db()
     async with cli_main.get_session() as session:
@@ -124,6 +200,7 @@ async def _cmd_pause(args: Any) -> None:
 
 
 async def _cmd_resume(args: Any) -> None:
+    _ensure_daemon_imported()
     console = cli_main.get_console()
     if not getattr(args, "yes", False):
         if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
@@ -162,6 +239,7 @@ async def _cmd_resume(args: Any) -> None:
 
 
 async def _cmd_unsuspend(args: Any) -> None:
+    _ensure_daemon_imported()
     console = cli_main.get_console()
     await cli_main.init_db()
     is_all = getattr(args, "all", False) or not getattr(args, "symbol", None)
@@ -209,6 +287,7 @@ async def _cmd_unsuspend(args: Any) -> None:
 
 
 async def _cmd_kill(args: Any) -> None:
+    _ensure_daemon_imported()
     console = cli_main.get_console()
     if not getattr(args, "yes", False):
         if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
@@ -257,6 +336,7 @@ async def _cmd_kill(args: Any) -> None:
 
 async def _cmd_stop(args: Any) -> None:
     """Stop running Monika daemon gracefully."""
+    _ensure_daemon_imported()
     console = cli_main.get_console()
     force = getattr(args, "force", False)
 
@@ -322,6 +402,11 @@ async def _cmd_stop(args: Any) -> None:
 
 
 async def _cmd_positions(args: Any) -> None:
+    _ensure_daemon_imported()
+    cli_main.silence_cli_console_logs()
+    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
+    logging.getLogger("alembic").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
     console = cli_main.get_console()
     await cli_main.init_db()
     async with cli_main.get_session() as session:
@@ -333,7 +418,9 @@ async def _cmd_positions(args: Any) -> None:
         console.print()
         if open_real:
             tbl_real = Table(
-                title=f"[{PHOSPHOR_AMBER}]OPEN REAL POSITIONS[/]", box=LEDGER_BOX, header_style=f"bold {PHOSPHOR_AMBER}"
+                title=f"[{PHOSPHOR_AMBER}]OPEN REAL POSITIONS[/]",
+                box=get_ledger_box(),
+                header_style=f"bold {PHOSPHOR_AMBER}",
             )
             tbl_real.add_column("ID", style=MUTED)
             tbl_real.add_column("Ticket", style=f"bold {PAPER}")
@@ -358,11 +445,15 @@ async def _cmd_positions(args: Any) -> None:
                 )
             console.print(tbl_real)
         else:
-            console.print(f"[{MUTED}]--- OPEN REAL POSITIONS: No open real positions. ---[/]")
+            console.print(
+                f"[{MUTED}]--- OPEN REAL POSITIONS: No active positions — Ledger clear (0 open exposure). ---[/]"
+            )
 
         console.print()
         if open_paper:
-            tbl_paper = Table(title=f"[{BRASS}]OPEN PAPER POSITIONS[/]", box=LEDGER_BOX, header_style=f"bold {BRASS}")
+            tbl_paper = Table(
+                title=f"[{BRASS}]OPEN PAPER POSITIONS[/]", box=get_ledger_box(), header_style=f"bold {BRASS}"
+            )
             tbl_paper.add_column("ID", style=MUTED)
             tbl_paper.add_column("Symbol", style=f"bold {PHOSPHOR_AMBER}")
             tbl_paper.add_column("Side", justify="center")
@@ -385,12 +476,15 @@ async def _cmd_positions(args: Any) -> None:
                 )
             console.print(tbl_paper)
         else:
-            console.print(f"[{MUTED}]--- OPEN PAPER POSITIONS: No open paper positions. ---[/]")
+            console.print(
+                f"[{MUTED}]--- OPEN PAPER POSITIONS: No active positions — Ledger clear (0 open exposure). ---[/]"
+            )
         console.print()
 
 
 async def _acli_run(args: Any) -> None:
     """Asynchronous CLI execution pipeline."""
+    _ensure_daemon_imported()
     if not cli_main.acquire_single_instance_lock():
         logger.error("Another TradingAgent instance is currently active. Aborting.")
         sys.exit(1)

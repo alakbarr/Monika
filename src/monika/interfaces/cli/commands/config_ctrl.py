@@ -11,11 +11,10 @@ import argparse
 import asyncio
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import aiohttp
 
-from monika.interfaces.cli.context import cli_main
 from monika.interfaces.cli.theme import (
     BRASS,
     PHOSPHOR_AMBER,
@@ -25,6 +24,27 @@ from monika.interfaces.cli.theme import (
     stamp_warn,
 )
 
+if TYPE_CHECKING:
+    from monika.interfaces.cli.context import cli_main
+
+
+def _ensure_config_imported() -> None:
+    if "cli_main" not in globals():
+        from monika.interfaces.cli.context import cli_main
+
+        globals()["cli_main"] = cli_main
+    from monika.interfaces.cli.context import silence_cli_console_logs
+
+    silence_cli_console_logs()
+
+
+def __getattr__(name: str) -> Any:
+    _ensure_config_imported()
+    if name in globals():
+        return globals()[name]
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
+
 _parent_dir = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 )
@@ -32,6 +52,7 @@ _parent_dir = os.path.dirname(
 
 async def _cmd_config_show(args: Any) -> None:
     """Show system configuration or section."""
+    _ensure_config_imported()
     import yaml
     from rich.syntax import Syntax
 
@@ -82,6 +103,7 @@ async def _cmd_config_show(args: Any) -> None:
 
 async def _cmd_config_set(args: Any) -> None:
     """Update configuration parameter via API or local settings.yaml with validation."""
+    _ensure_config_imported()
     console = cli_main.get_console()
     assignments = getattr(args, "assignments", [])
     reason = getattr(args, "reason", "Updated via CLI")
@@ -226,6 +248,7 @@ async def _cmd_config_set(args: Any) -> None:
 
 async def _cmd_config_get(args: Any) -> None:
     """Retrieve and display a specific configuration value."""
+    _ensure_config_imported()
     console = cli_main.get_console()
     key_path = getattr(args, "key", "")
     is_raw = getattr(args, "raw", False)
@@ -252,6 +275,7 @@ async def _cmd_config_get(args: Any) -> None:
 
 async def _cmd_config_unset(args: Any) -> None:
     """Remove a configuration key."""
+    _ensure_config_imported()
     console = cli_main.get_console()
     key_path = getattr(args, "key", "")
     if not key_path:
@@ -286,6 +310,7 @@ async def _cmd_config_unset(args: Any) -> None:
 
 async def _cmd_config_edit(args: Any) -> None:
     """Open settings.yaml or plugin config in default editor and validate upon close."""
+    _ensure_config_imported()
     import subprocess
     import yaml
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { api } from '../../lib/api';
 import { sounds } from '../../lib/soundEffects';
+import { Card } from '../ui/Card';
 import { StatusIndicator } from '../ui/StatusIndicator';
 import { TypewriterButton } from '../ui/TypewriterButton';
 import { EmptyState } from '../ui/EmptyState';
@@ -68,6 +69,7 @@ export const BenchmarkPanel: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('macro');
   const [selectedModels, setSelectedModels] = useState<string[]>(['gemini-3.8-flash']);
   const [customModelInput, setCustomModelInput] = useState<string>('');
+  const [expandedFamilies, setExpandedFamilies] = useState<Record<string, boolean>>({});
   const [selectedProvider, setSelectedProvider] = useState<string>('direct');
   const [useFixtures, setUseFixtures] = useState<boolean>(true);
   const [concurrency, setConcurrency] = useState<number>(4);
@@ -186,7 +188,7 @@ export const BenchmarkPanel: React.FC = () => {
   // Start benchmark run for the selected task and models
   const handleStartBenchmark = async () => {
     if (selectedModels.length === 0) {
-      setStatusMsg('Pilih minimal 1 model untuk diuji.');
+      setStatusMsg('Select at least 1 candidate model to evaluate.');
       return;
     }
 
@@ -347,253 +349,277 @@ export const BenchmarkPanel: React.FC = () => {
       {activeTab === 'task_compare' && (
         <>
           {/* 3-Step Interactive Wizard */}
-          <div
-            className="win-window ledger-card"
-            style={{
-              background: 'var(--color-paper-raised)',
-              border: '1px solid var(--color-rule)',
-              borderRadius: 'var(--radius-card)',
-              boxShadow: 'var(--shadow-card)',
-              padding: '16px 20px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '16px',
-            }}
-          >
-            {/* STEP 1: Pilih Task Role */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <span style={{ background: 'var(--color-moss)', color: 'var(--color-paper-raised)', padding: '2px 8px', borderRadius: '50%', fontWeight: 'bold', fontSize: '12px' }}>
-                  1
-                </span>
-                <strong style={{ fontSize: 'var(--text-body-md)', color: 'var(--color-ink)' }}>
-                  PILIH TASK ROLE YANG INGIN DIUJI
-                </strong>
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
-                  (Satu task per benchmarking run)
-                </span>
-              </div>
-
-              {/* Category Filter Pills */}
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
-                {['all', ...categories].map((cat) => (
-                  <button
-                    key={cat}
-                    onClick={() => setSelectedCategory(cat)}
-                    style={{
-                      padding: '3px 10px',
-                      borderRadius: '12px',
-                      fontSize: 'var(--text-xs)',
-                      fontWeight: selectedCategory === cat ? 'bold' : 'normal',
-                      border: '1px solid var(--color-rule)',
-                      background: selectedCategory === cat ? 'var(--color-paper-highlight)' : 'var(--color-paper)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {cat.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-
-              {/* Task Role Dropdown */}
-              <select
-                value={selectedTask}
-                onChange={(e) => setSelectedTask(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '8px 12px',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '4px',
-                  background: 'var(--color-paper)',
-                  fontFamily: 'var(--font-precision)',
-                  fontSize: 'var(--text-body-sm)',
-                  fontWeight: 'bold',
-                }}
-              >
-                {filteredTasksByCategory.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.category.toUpperCase()} — {t.id} ({t.mode.toUpperCase()})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* STEP 2: Pilih Model-Model Kandidat */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <Card>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {/* STEP 1: Select Task Role */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                   <span style={{ background: 'var(--color-moss)', color: 'var(--color-paper-raised)', padding: '2px 8px', borderRadius: '50%', fontWeight: 'bold', fontSize: '12px' }}>
-                    2
+                    1
                   </span>
                   <strong style={{ fontSize: 'var(--text-body-md)', color: 'var(--color-ink)' }}>
-                    PILIH MODEL-MODEL YANG INGIN DIUJI
+                    SELECT TASK ROLE TO EVALUATE
                   </strong>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
-                    ({selectedModels.length} model terpilih)
+                    (One task per benchmarking run)
                   </span>
                 </div>
 
-                <button
-                  onClick={() => setSelectedModels([])}
-                  style={{ background: 'none', border: 'none', color: 'var(--color-coral)', fontSize: 'var(--text-xs)', cursor: 'pointer' }}
-                >
-                  Reset Pilihan
-                </button>
-              </div>
-
-              {/* Model Family Chip Groups */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {Object.entries(MODEL_FAMILIES).map(([family, models]) => (
-                  <div key={family} style={{ background: 'var(--color-paper)', padding: '8px 12px', borderRadius: '4px', border: '1px solid var(--color-rule-soft)' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)', marginBottom: '6px' }}>
-                      {family.toUpperCase()}
-                    </div>
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                      {models.map((m) => {
-                        const isSelected = selectedModels.includes(m);
-                        return (
-                          <button
-                            key={m}
-                            onClick={() => toggleModel(m)}
-                            style={{
-                              padding: '4px 10px',
-                              borderRadius: '4px',
-                              fontSize: 'var(--text-xs)',
-                              fontFamily: 'var(--font-precision)',
-                              fontWeight: isSelected ? 'bold' : 'normal',
-                              border: isSelected ? '1px solid var(--color-moss)' : '1px solid var(--color-rule)',
-                              background: isSelected ? 'var(--color-moss-subtle)' : 'var(--color-paper-raised)',
-                              color: isSelected ? 'var(--color-ink)' : 'var(--color-ink-soft)',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '4px',
-                            }}
-                          >
-                            <span>{isSelected ? '☑' : '☐'}</span>
-                            <span>{m}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-
-                {/* Custom Model Input */}
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <input
-                    type="text"
-                    list="candidate-models-datalist"
-                    placeholder="Atau ketik/pilih nama model lain (mis. gpt-sol-6.1, qwen3.8-27b, dll)..."
-                    value={customModelInput}
-                    onChange={(e) => setCustomModelInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && addCustomModel()}
-                    style={{
-                      flex: 1,
-                      padding: '6px 12px',
-                      border: '1px solid var(--color-rule)',
-                      borderRadius: '4px',
-                      fontFamily: 'var(--font-precision)',
-                      fontSize: 'var(--text-body-sm)',
-                    }}
-                  />
-                  <datalist id="candidate-models-datalist">
-                    {candidateList.map((cand) => (
-                      <option key={cand} value={cand} />
-                    ))}
-                  </datalist>
-                  <TypewriterButton variant="secondary" onClick={addCustomModel}>
-                    + Tambah Model
-                  </TypewriterButton>
-                </div>
-              </div>
-            </div>
-
-            {/* STEP 3: Pilih Provider / Router */}
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <span style={{ background: 'var(--color-moss)', color: 'var(--color-paper-raised)', padding: '2px 8px', borderRadius: '50%', fontWeight: 'bold', fontSize: '12px' }}>
-                  3
-                </span>
-                <strong style={{ fontSize: 'var(--text-body-md)', color: 'var(--color-ink)' }}>
-                  PILIH PROVIDER / ROUTER
-                </strong>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
-                {PROVIDER_ROUTERS.map((p) => {
-                  const isSelected = selectedProvider === p.id;
-                  return (
-                    <div
-                      key={p.id}
-                      onClick={() => {
-                        sounds.playClick('typewriter');
-                        setSelectedProvider(p.id);
-                      }}
+                {/* Category Filter Pills */}
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                  {['all', ...categories].map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
                       style={{
-                        padding: '10px 14px',
-                        borderRadius: '4px',
-                        border: isSelected ? '1px solid var(--color-moss)' : '1px solid var(--color-rule)',
-                        background: isSelected ? 'var(--color-moss-subtle)' : 'var(--color-paper)',
+                        padding: '3px 10px',
+                        borderRadius: '12px',
+                        fontSize: 'var(--text-xs)',
+                        fontWeight: selectedCategory === cat ? 'bold' : 'normal',
+                        border: '1px solid var(--color-rule)',
+                        background: selectedCategory === cat ? 'var(--color-paper-highlight)' : 'var(--color-paper)',
                         cursor: 'pointer',
                       }}
                     >
-                      <div style={{ fontWeight: 'bold', fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)' }}>
-                        {isSelected ? '● ' : '○ '} {p.label}
-                      </div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
-                        {p.desc}
-                      </div>
-                    </div>
-                  );
-                })}
+                      {cat.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Task Role Dropdown */}
+                <select
+                  value={selectedTask}
+                  onChange={(e) => setSelectedTask(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    border: '1px solid var(--color-rule)',
+                    borderRadius: '4px',
+                    background: 'var(--color-paper)',
+                    fontFamily: 'var(--font-precision)',
+                    fontSize: 'var(--text-body-sm)',
+                    fontWeight: 'bold',
+                  }}
+                >
+                  {filteredTasksByCategory.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.category.toUpperCase()} — {t.id} ({t.mode.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
               </div>
-            </div>
 
-            {/* Execution Options & Trigger Action */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                paddingTop: '12px',
-                borderTop: '1px solid var(--color-rule-soft)',
-                flexWrap: 'wrap',
-                gap: '12px',
-              }}
-            >
-              <div style={{ display: 'flex', gap: '18px', alignItems: 'center' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: 'var(--text-body-sm)' }}>
-                  <input
-                    type="checkbox"
-                    checked={useFixtures}
-                    onChange={(e) => setUseFixtures(e.target.checked)}
-                  />
-                  <span>Gunakan Mock Payload Realistis (250 Berita + Full Multi-Asset Context)</span>
-                </label>
+              {/* STEP 2: Select Candidate Models */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ background: 'var(--color-moss)', color: 'var(--color-paper-raised)', padding: '2px 8px', borderRadius: '50%', fontWeight: 'bold', fontSize: '12px' }}>
+                      2
+                    </span>
+                    <strong style={{ fontSize: 'var(--text-body-md)', color: 'var(--color-ink)' }}>
+                      SELECT CANDIDATE MODELS
+                    </strong>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
+                      ({selectedModels.length} models selected)
+                    </span>
+                  </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <span style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink-soft)' }}>Concurrency:</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={8}
-                    value={concurrency}
-                    onChange={(e) => setConcurrency(parseInt(e.target.value) || 4)}
-                    style={{ width: '50px', padding: '4px 6px', border: '1px solid var(--color-rule)', borderRadius: '4px' }}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedModels([])}
+                    style={{ background: 'none', border: 'none', color: 'var(--color-coral)', fontSize: 'var(--text-xs)', cursor: 'pointer' }}
+                  >
+                    Reset Selection
+                  </button>
+                </div>
+
+                {/* Model Family Chip Groups with Accessible Collapsible Headers */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {Object.entries(MODEL_FAMILIES).map(([family, models]) => {
+                    const isExpanded = expandedFamilies[family] ?? true;
+                    const selectedCount = models.filter((m) => selectedModels.includes(m)).length;
+                    return (
+                      <div key={family} style={{ background: 'var(--color-paper)', padding: '6px 10px', borderRadius: '4px', border: '1px solid var(--color-rule-soft)' }}>
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() => {
+                            sounds.playClick('toggle');
+                            setExpandedFamilies((prev) => ({
+                              ...prev,
+                              [family]: !isExpanded,
+                            }));
+                          }}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            width: '100%',
+                            background: 'none',
+                            border: 'none',
+                            padding: '2px 0',
+                            cursor: 'pointer',
+                            fontSize: '11px',
+                            fontWeight: 'bold',
+                            color: 'var(--color-ink-soft)',
+                            textTransform: 'uppercase',
+                          }}
+                        >
+                          <span>{family.toUpperCase()} ({selectedCount}/{models.length})</span>
+                          <span style={{ fontSize: '10px' }}>{isExpanded ? '▲' : '▼'}</span>
+                        </button>
+                        {isExpanded && (
+                          <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginTop: '4px' }}>
+                            {models.map((m) => {
+                              const isSelected = selectedModels.includes(m);
+                              return (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() => toggleModel(m)}
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    fontSize: 'var(--text-xs)',
+                                    fontFamily: 'var(--font-precision)',
+                                    fontWeight: isSelected ? 'bold' : 'normal',
+                                    border: isSelected ? '1px solid var(--color-moss)' : '1px solid var(--color-rule)',
+                                    background: isSelected ? 'var(--color-moss-subtle)' : 'var(--color-paper-raised)',
+                                    color: isSelected ? 'var(--color-ink)' : 'var(--color-ink-soft)',
+                                    cursor: 'pointer',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                  }}
+                                >
+                                  <span>{isSelected ? '☑' : '☐'}</span>
+                                  <span>{m}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Custom Model Input */}
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '4px' }}>
+                    <input
+                      type="text"
+                      list="candidate-models-datalist"
+                      placeholder="Or enter/select custom model name (e.g. gpt-sol-6.1, qwen3.8-27b, etc.)..."
+                      value={customModelInput}
+                      onChange={(e) => setCustomModelInput(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && addCustomModel()}
+                      style={{
+                        flex: 1,
+                        padding: '6px 12px',
+                        border: '1px solid var(--color-rule)',
+                        borderRadius: '4px',
+                        fontFamily: 'var(--font-precision)',
+                        fontSize: 'var(--text-body-sm)',
+                      }}
+                    />
+                    <datalist id="candidate-models-datalist">
+                      {candidateList.map((cand) => (
+                        <option key={cand} value={cand} />
+                      ))}
+                    </datalist>
+                    <TypewriterButton variant="secondary" onClick={addCustomModel}>
+                      + Add Model
+                    </TypewriterButton>
+                  </div>
                 </div>
               </div>
 
-              <TypewriterButton
-                variant="primary"
-                onClick={handleStartBenchmark}
-                disabled={isExecuting || selectedModels.length === 0}
+              {/* STEP 3: Select Provider / Router */}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                  <span style={{ background: 'var(--color-moss)', color: 'var(--color-paper-raised)', padding: '2px 8px', borderRadius: '50%', fontWeight: 'bold', fontSize: '12px' }}>
+                    3
+                  </span>
+                  <strong style={{ fontSize: 'var(--text-body-md)', color: 'var(--color-ink)' }}>
+                    SELECT PROVIDER / ROUTER
+                  </strong>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+                  {PROVIDER_ROUTERS.map((p) => {
+                    const isSelected = selectedProvider === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => {
+                          sounds.playClick('typewriter');
+                          setSelectedProvider(p.id);
+                        }}
+                        style={{
+                          padding: '10px 14px',
+                          borderRadius: '4px',
+                          border: isSelected ? '1px solid var(--color-moss)' : '1px solid var(--color-rule)',
+                          background: isSelected ? 'var(--color-moss-subtle)' : 'var(--color-paper)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ fontWeight: 'bold', fontSize: 'var(--text-body-sm)', color: 'var(--color-ink)' }}>
+                          {isSelected ? '● ' : '○ '} {p.label}
+                        </div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
+                          {p.desc}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Execution Options & Trigger Action */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  paddingTop: '12px',
+                  borderTop: '1px solid var(--color-rule-soft)',
+                  flexWrap: 'wrap',
+                  gap: '12px',
+                }}
               >
-                {isExecuting ? 'Sedang Mengeksekusi...' : `▶ Mulai Benchmark (${selectedModels.length} Model)`}
-              </TypewriterButton>
+                <div style={{ display: 'flex', gap: '18px', alignItems: 'center' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: 'var(--text-body-sm)' }}>
+                    <input
+                      type="checkbox"
+                      checked={useFixtures}
+                      onChange={(e) => setUseFixtures(e.target.checked)}
+                    />
+                    <span>Use Realistic Benchmark Fixture (250 News Items + Full Multi-Asset Context)</span>
+                  </label>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink-soft)' }}>Concurrency:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      value={concurrency}
+                      onChange={(e) => setConcurrency(parseInt(e.target.value) || 4)}
+                      style={{ width: '50px', padding: '4px 6px', border: '1px solid var(--color-rule)', borderRadius: '4px' }}
+                    />
+                  </div>
+                </div>
+
+                <TypewriterButton
+                  variant="primary"
+                  onClick={handleStartBenchmark}
+                  disabled={isExecuting || selectedModels.length === 0}
+                >
+                  {isExecuting ? 'Executing Benchmark...' : `▶ Run Benchmark (${selectedModels.length} Models)`}
+                </TypewriterButton>
+              </div>
             </div>
-          </div>
+          </Card>
 
           {/* Active Live Progress Banner */}
           {isExecuting && (
@@ -610,8 +636,8 @@ export const BenchmarkPanel: React.FC = () => {
             >
               <div>
                 <strong style={{ fontSize: 'var(--text-body-md)' }}>
-                  Eksekusi Benchmark Sedang Berjalan...
-                  {liveProgress?.activeModel ? ` — Menguji: ${liveProgress.activeModel}` : ''}
+                  Benchmark Execution in Progress...
+                  {liveProgress?.activeModel ? ` — Evaluating: ${liveProgress.activeModel}` : ''}
                 </strong>
                 <div style={{ fontSize: 'var(--text-body-sm)', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
                   Task: <strong>{selectedTask}</strong> · Router: <strong>{selectedProvider.toUpperCase()}</strong> · Models: {selectedModels.join(', ')}
@@ -625,59 +651,35 @@ export const BenchmarkPanel: React.FC = () => {
           {validComparisons.length > 0 && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
               {/* Best Quality */}
-              <div
-                className="win-window ledger-card"
-                style={{
-                  background: 'var(--color-paper-raised)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '4px',
-                  padding: '12px 16px',
-                }}
-              >
+              <Card>
                 <div style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)' }}>
-                  TERTINGGI AKURASI / KUALITAS
+                  HIGHEST ACCURACY / QUALITY
                 </div>
                 <div style={{ fontSize: 'var(--text-title-sm)', fontWeight: 'bold', margin: '4px 0', color: 'var(--color-moss)' }}>
                   {bestScoreModel ? bestScoreModel.model_name : '-'}
                 </div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
-                  Skor: <strong>{bestScoreModel?.score ? (bestScoreModel.score * 10).toFixed(1) : '-'} / 10</strong> ({bestScoreModel?.provider_route})
+                  Score: <strong>{bestScoreModel?.score ? (bestScoreModel.score * 10).toFixed(1) : '-'} / 10</strong> ({bestScoreModel?.provider_route})
                 </div>
-              </div>
+              </Card>
 
               {/* Fastest Speed */}
-              <div
-                className="win-window ledger-card"
-                style={{
-                  background: 'var(--color-paper-raised)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '4px',
-                  padding: '12px 16px',
-                }}
-              >
+              <Card>
                 <div style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)' }}>
-                  TERCEPAT / LATENSI TERENDAH
+                  FASTEST / LOWEST LATENCY
                 </div>
                 <div style={{ fontSize: 'var(--text-title-sm)', fontWeight: 'bold', margin: '4px 0', color: 'var(--color-ochre)' }}>
                   {fastestModel ? fastestModel.model_name : '-'}
                 </div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
-                  Latensi: <strong>{fastestModel?.latency_s?.toFixed(2) || '-'}s</strong> ({fastestModel?.provider_route})
+                  Latency: <strong>{fastestModel?.latency_s?.toFixed(2) || '-'}s</strong> ({fastestModel?.provider_route})
                 </div>
-              </div>
+              </Card>
 
               {/* Lowest Cost */}
-              <div
-                className="win-window ledger-card"
-                style={{
-                  background: 'var(--color-paper-raised)',
-                  border: '1px solid var(--color-rule)',
-                  borderRadius: '4px',
-                  padding: '12px 16px',
-                }}
-              >
+              <Card>
                 <div style={{ fontSize: '11px', fontWeight: 'bold', color: 'var(--color-ink-soft)' }}>
-                  BIAYA TERHEMAT (CACHE HIT)
+                  LOWEST COST (CACHE HIT)
                 </div>
                 <div style={{ fontSize: 'var(--text-title-sm)', fontWeight: 'bold', margin: '4px 0', color: 'var(--color-ink)' }}>
                   {cheapestModel ? cheapestModel.model_name : '-'}
@@ -685,23 +687,13 @@ export const BenchmarkPanel: React.FC = () => {
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)' }}>
                   Cached: <strong>${cheapestModel?.cost_usd_with_cache?.toFixed(5) || '0.00000'}</strong> (Cold: ${cheapestModel?.cost_usd_no_cache?.toFixed(5)})
                 </div>
-              </div>
+              </Card>
             </div>
           )}
 
           {/* Task Comparison Table */}
-          <div
-            className="win-window ledger-card"
-            style={{
-              background: 'var(--color-paper-raised)',
-              border: '1px solid var(--color-rule)',
-              borderRadius: 'var(--radius-card)',
-              boxShadow: 'var(--shadow-card)',
-              overflow: 'hidden',
-            }}
-          >
+          <Card>
             <div
-              className="win-titlebar win-titlebar--moss"
               style={{
                 padding: '8px 14px',
                 borderBottom: '1px solid var(--color-rule)',
@@ -710,20 +702,20 @@ export const BenchmarkPanel: React.FC = () => {
                 fontWeight: 'bold',
               }}
             >
-              <span>Hasil Komparasi Model untuk Role: <code>{selectedTask}</code></span>
-              <span style={{ fontSize: 'var(--text-xs)' }}>
-                {taskComparisons.length} Evaluasi Tersimpan di DB
+              <span>Model Evaluation Results for Role: <code>{selectedTask}</code></span>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)' }}>
+                {taskComparisons.length} Evaluations Stored in DB
               </span>
             </div>
 
             {loadingComparisons ? (
               <div style={{ padding: '30px', textAlign: 'center', color: 'var(--color-ink-soft)' }}>
-                Memuat data komparasi model...
+                Loading model evaluation comparisons...
               </div>
             ) : taskComparisons.length === 0 ? (
               <EmptyState
-                title="Belum Ada Hasil Uji untuk Role Ini"
-                message={`Pilih model dan provider di atas, lalu klik "Mulai Benchmark (${selectedTask})" untuk menguji secara nyata.`}
+                title="No Evaluation Results for This Role"
+                message={`Select candidate models and router above, then click "Run Benchmark (${selectedTask})" to execute live evaluation.`}
               />
             ) : (
               <div style={{ overflowX: 'auto' }}>
@@ -733,12 +725,12 @@ export const BenchmarkPanel: React.FC = () => {
                       <th style={{ padding: '10px 14px' }}>Rank</th>
                       <th style={{ padding: '10px 14px' }}>Model</th>
                       <th style={{ padding: '10px 14px' }}>Router / Provider</th>
-                      <th style={{ padding: '10px 14px' }}>Kualitas / Skor</th>
+                      <th style={{ padding: '10px 14px' }}>Quality / Score</th>
                       <th style={{ padding: '10px 14px' }}>Speed (Latency)</th>
                       <th style={{ padding: '10px 14px' }}>Cost (No Cache)</th>
                       <th style={{ padding: '10px 14px' }}>Cost (With Cache)</th>
                       <th style={{ padding: '10px 14px' }}>Input / Output Tok</th>
-                      <th style={{ padding: '10px 14px' }}>Aksi</th>
+                      <th style={{ padding: '10px 14px' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -762,12 +754,12 @@ export const BenchmarkPanel: React.FC = () => {
                             {row.model_name}
                             {isBestScore && (
                               <span style={{ marginLeft: '6px', fontSize: '11px', background: 'var(--color-moss-subtle)', color: 'var(--color-moss)', padding: '2px 4px', borderRadius: '3px' }}>
-                                ★ TOP KUALITAS
+                                ★ TOP QUALITY
                               </span>
                             )}
                             {isFastest && (
                               <span style={{ marginLeft: '6px', fontSize: '11px', background: 'var(--color-ochre-subtle)', color: 'var(--color-ochre)', padding: '2px 4px', borderRadius: '3px' }}>
-                                TERCEPAT
+                                FASTEST
                               </span>
                             )}
                           </td>
@@ -846,24 +838,14 @@ export const BenchmarkPanel: React.FC = () => {
                 </table>
               </div>
             )}
-          </div>
+          </Card>
         </>
       )}
 
       {/* Global Leaderboard Tab */}
       {activeTab === 'global_leaderboard' && (
-        <div
-          className="win-window ledger-card"
-          style={{
-            background: 'var(--color-paper-raised)',
-            border: '1px solid var(--color-rule)',
-            borderRadius: 'var(--radius-card)',
-            boxShadow: 'var(--shadow-card)',
-            overflow: 'hidden',
-          }}
-        >
+        <Card>
           <div
-            className="win-titlebar win-titlebar--moss"
             style={{
               padding: '8px 14px',
               borderBottom: '1px solid var(--color-rule)',
@@ -872,8 +854,8 @@ export const BenchmarkPanel: React.FC = () => {
               fontWeight: 'bold',
             }}
           >
-            <span>Model Leaderboard Agregat (Semua Task)</span>
-            <span style={{ fontSize: 'var(--text-xs)' }}>{leaderboard.length} Kandidat Terdaftar</span>
+            <span>Aggregate Model Leaderboard (All Tasks)</span>
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-muted)' }}>{leaderboard.length} Candidates Registered</span>
           </div>
 
           <div style={{ overflowX: 'auto' }}>
@@ -882,9 +864,9 @@ export const BenchmarkPanel: React.FC = () => {
                 <tr style={{ background: 'var(--color-table-header)', borderBottom: '1px solid var(--color-rule)' }}>
                   <th style={{ padding: '10px 14px' }}>Rank</th>
                   <th style={{ padding: '10px 14px' }}>Model</th>
-                  <th style={{ padding: '10px 14px' }}>Rata-rata Skor</th>
+                  <th style={{ padding: '10px 14px' }}>Average Score</th>
                   <th style={{ padding: '10px 14px' }}>Pass Rate</th>
-                  <th style={{ padding: '10px 14px' }}>Avg Latensi</th>
+                  <th style={{ padding: '10px 14px' }}>Avg Latency</th>
                   <th style={{ padding: '10px 14px' }}>Avg Cost</th>
                   <th style={{ padding: '10px 14px' }}>Total Tasks</th>
                 </tr>
@@ -917,34 +899,24 @@ export const BenchmarkPanel: React.FC = () => {
               </tbody>
             </table>
           </div>
-        </div>
+        </Card>
       )}
 
       {/* Run History Tab */}
       {activeTab === 'run_history' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: '16px' }}>
-          <div
-            className="win-window ledger-card"
-            style={{
-              background: 'var(--color-paper-raised)',
-              border: '1px solid var(--color-rule)',
-              borderRadius: 'var(--radius-card)',
-              boxShadow: 'var(--shadow-card)',
-              overflow: 'hidden',
-            }}
-          >
+          <Card>
             <div
-              className="win-titlebar"
               style={{
                 padding: '8px 14px',
                 borderBottom: '1px solid var(--color-rule)',
                 fontWeight: 'bold',
               }}
             >
-              <span>Laporan Markdown Run #{selectedRunId || 'Latest'}</span>
+              <span>Markdown Run Report #{selectedRunId || 'Latest'}</span>
             </div>
             {loadingRun ? (
-              <div style={{ padding: '20px', textAlign: 'center' }}>Memuat laporan run...</div>
+              <div style={{ padding: '20px', textAlign: 'center' }}>Loading run report...</div>
             ) : runDetail && runDetail.report_markdown ? (
               <pre
                 style={{
@@ -960,30 +932,20 @@ export const BenchmarkPanel: React.FC = () => {
                 {runDetail.report_markdown}
               </pre>
             ) : (
-              <EmptyState title="Pilih Run" message="Pilih salah satu run dari daftar di samping untuk melihat laporannya." />
+              <EmptyState title="Select Run" message="Select a benchmark run from the list to view its report." />
             )}
-          </div>
+          </Card>
 
           {/* Past Runs List */}
-          <div
-            className="win-window ledger-card"
-            style={{
-              background: 'var(--color-paper-raised)',
-              border: '1px solid var(--color-rule)',
-              borderRadius: 'var(--radius-card)',
-              boxShadow: 'var(--shadow-card)',
-              overflow: 'hidden',
-            }}
-          >
+          <Card>
             <div
-              className="win-titlebar"
               style={{
                 padding: '8px 14px',
                 borderBottom: '1px solid var(--color-rule)',
                 fontWeight: 'bold',
               }}
             >
-              <span>Riwayat Run Benchmark</span>
+              <span>Benchmark Execution History</span>
             </div>
             <div style={{ maxHeight: '450px', overflowY: 'auto' }}>
               {runs.map((r) => (
@@ -1002,7 +964,7 @@ export const BenchmarkPanel: React.FC = () => {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 'var(--text-body-sm)' }}>
                     <span>Run #{r.id}</span>
-                    <StatusIndicator status={r.is_running ? 'connecting' : 'connected'} label={r.is_running ? 'RUNNING' : 'SELESAI'} />
+                    <StatusIndicator status={r.is_running ? 'connecting' : 'connected'} label={r.is_running ? 'RUNNING' : 'COMPLETED'} />
                   </div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-ink-soft)', marginTop: '2px' }}>
                     {r.tasks_count} tasks · {r.models_count} models
@@ -1013,7 +975,7 @@ export const BenchmarkPanel: React.FC = () => {
                 </div>
               ))}
             </div>
-          </div>
+          </Card>
         </div>
       )}
 
@@ -1057,7 +1019,7 @@ export const BenchmarkPanel: React.FC = () => {
                 fontWeight: 'bold',
               }}
             >
-              <span>Detail Hasil: {viewDetailModal.model_name} on {viewDetailModal.task_id}</span>
+              <span>Result Detail: {viewDetailModal.model_name} on {viewDetailModal.task_id}</span>
               <button
                 onClick={() => setViewDetailModal(null)}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}

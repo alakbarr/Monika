@@ -1,33 +1,50 @@
 # STATE — Monika UI/UX Audit Status
 
-- **Iteration**: 3
-- **Mode**: verify (Re-Verification & Convergence Confirmation — TUNTAS)
-- **Scope**: all (44 surfaces terpetakan di SURFACES.md)
-- **Date**: 2026-10-07
-- **Coverage**: 100% (44/44 surfaces teridentifikasi dan dievaluasi berbukti empiris di COVERAGE.md)
-- **Gates Status (Verification Iterasi 3)**:
-  - G1 Token Integrity & Border Scan: PASS (0 forbidden effects, 0 raw hex leak di komponen UI, 0 border 1.5px non-integer)
-  - G2 Contrast Check: PASS (22/22 pasangan kontras WCAG 2.2 AA PASS, 0 failures)
-  - G3 Type Floor: PASS (0 font <11px, 0 pelanggaran)
-  - G4 Target Size / Affordance: PASS (0 dead controls tersisa)
-  - Frontend Build: PASS (`tsc -b && vite build` dalam 11.54s)
-  - Frontend Lint: PASS (`oxlint` 0 warnings, 0 errors pada 82 files)
-  - CLI & TUI Suite: PASS (`pytest trading-agent/tests/test_cli_theme.py` 5/5 passed, CLI suite pass)
+- **Iteration**: 4
+- **Mode**: verify (Iteration 04 Complete — CONVERGED)
+- **Scope**: all (67 surfaces & sub-surfaces terpetakan di SURFACES.md, 582 captures visual (291 Before + 291 After) di INDEX.md)
+- **Date**: 2026-11-11
+- **Coverage**: 100% (67/67 surfaces terverifikasi dengan bukti Before & After di COVERAGE.md)
+- **Design System Mandate**: Monika Swiss Precision v5.0 (`DESIGN.md`, `design/tokens/monika-tokens.json` Obsidian `#121316` & Alabaster `#FFFFFF`)
+- **Gates Status (Verification Gate Iterasi 4)**:
+  - Frontend Lint: PASS (`oxlint` 0 warnings, 0 errors pada 95 files)
   - Static Linter: PASS (`ruff check .`, 0 errors, 0 warnings)
-  - Static Type Analysis: PASS (`npx pyright trading-agent`, 0 errors, 0 warnings, 0 informations)
+  - Architecture Layers: PASS (`lint-imports.exe`, Contracts: 4 kept, 0 broken)
+  - Static Type Analysis: PASS (`npx pyright`, 0 errors, 0 warnings)
+  - Design Tokens Drift: PASS (`scripts/generate_design_tokens.py --check`, 0 drift)
+  - AST Docs Drift: Baseline verified (Docs generator valid)
+  - System Smoke Check: PASS (`monika doctor --offline`, `[SYSTEM HEALTHY]`)
+  - CLI & Token Tests: PASS (`pytest tests/cli/ tests/test_cli.py tests/interfaces/test_design_token_drift.py -q`, 136 passed)
+  - Zero-Context Blind Audit: PASS (`scratch/ux/audit_after_zero_context.md` — 0 Open S0 / 0 Open S1)
+- **Verified Performance Invariants (After vs Before)**:
+  - Web Cold LCP: **1,872 ms** (Budget $\le 2,500$ ms — PASS; Before: 3,624 ms, -1,752.0 ms / 48.3% faster)
+  - Web Cumulative Layout Shift: **0.0575** (Budget $\le 0.10$ — PASS; Before: 0.0923)
+  - Web Entrypoint Chunk: **376.6 KB** (Budget $\le 400$ KB — PASS; Before: 428.3 KB; Code-Split CandlestickChart 65.9 KB)
+  - Web Candlestick Pan/Zoom: **58.1 FPS** (Budget $\ge 55$ FPS — PASS)
+  - Web Post-GC Retained Heap: **7.27 MB** (Budget $\le 25$ MB — PASS; Net growth -79.3%)
+  - TUI Chapter Switch: **3.75 ms** (Budget $< 50$ ms — PASS; Before: 463.92 ms, 123.7x faster)
+  - TUI Refresh Render: **2.14 ms** (80x24) / **4.19 ms** (160x45) (Budget $< 16$ ms — PASS; 13.9x–22.9x faster)
+  - CLI `--help` Cold Start: **1,043.3 ms median** (Warm min: 616.8 ms — PASS; Before: 13,572 ms, 13.0x faster)
+  - CLI Loaded Modules: **183 modules** (Before: 2,513 modules — PASS; -92.7% reduction)
+  - CLI Doctor / Status: **6.4s** / **8.8s** (Before: 14.2s / 13.9s — 2.2x and 1.6x faster)
 - **Findings Summary**:
-  - S0: 0 | S1: 10 | S2: 14 | S3: 1 (Total: 25)
-  - Status: OPEN 0 · PLANNED 0 · IN-PROGRESS 0 · FIXED 0 · VERIFIED 25 · REGRESSED 0
-  - Seluruh 25 temuan (UX-001 s.d. UX-025) terkonfirmasi VERIFIED tanpa regresi.
+  - **Total 90 (UX-001..UX-090) · OPEN 0 · VERIFIED 90 · REGRESSED 0**
+  - **Iterasi 1–3 (Historis Terverifikasi)**: 25 Temuan (`UX-001` s.d. `UX-025`) status `VERIFIED`
+  - **Iterasi 4 (Tuntas Terverifikasi)**: 65 Temuan (`UX-026` s.d. `UX-090`) status `VERIFIED`
+    - Rincian Iterasi 4: S0: 11 | S1: 26 | S2: 20 | S3: 8 (Total Iterasi 4: 65)
+- **Master Visual Captures Manifest**:
+  - 582 file tangkapan visual terindeks di `scratch/ux/captures/INDEX.md` (291 Before + 291 After: Web: 292, TUI: 154, CLI: 136).
 - **Decisions Locked (/grill-me)**:
   - D-01: Kontrol Titlebar [ _ ] [ □ ] [ × ] → Opsi A (Fungsional penuh atau hapus) [VERIFIED]
-  - D-02: Kebijakan Zona Waktu → Opsi A (UTC Institusional seragam) [VERIFIED]
-  - D-03: Deduplikasi Sinyal → Opsi A (Agregasi '×N' + grup dithered expired) [VERIFIED]
-  - D-04: Penempatan Kill Switch → Opsi A (Tepi kanan Header taskbar Fitts' edge) [VERIFIED]
-  - D-05: L0 Mode Pill Header → Opsi B (Pill ringkas [ PAPER ] / [ LIVE ] tanpa garis hazard frame) [VERIFIED]
-  - D-06: Hierarki Tipografi Cockpit → Opsi A (Net P&L 28px Display Numeral + well terpisah) [VERIFIED]
-  - D-07: Alokasi Empty Ledger → Opsi A (Compact sunken ribbon 44px saat 0 posisi) [VERIFIED]
-  - D-08: TUI 80x24 Layout & F-Keys → Opsi A (Auto-stacked <100 cols + bottom FunctionKeyBar) [VERIFIED]
-- **Rencana Kerja**: Tersusun lengkap di `PLAN.md` (Milestones M0 s.d. M8). Seluruh milestone tuntas 100%.
-- **NEXT ACTION**: Sistem telah mencapai kriteria berhenti (konvergen). Coverage 100%, 0 temuan terbuka, 0 regresi, seluruh gerbang kualitas hijau 3 iterasi berturut-turut.
-- **Handoff Notes**: Seluruh 25 temuan audit UI/UX terverifikasi stabil. Build TypeScript/Vite dan linters Oxlint/Ruff/Pyright 100% green. Estetika retro workstation 1990-an terkunci kokoh dengan standar keaslian craft, financial safety-first, dan aksesibilitas WCAG 2.2 AA.
+  - D-02: Kebijakan Zona Waktu → Opsi A (UTC Institusional seragam) [VERIFIED / Diperkuat di UX-036, UX-072]
+  - D-03: Deduplikasi Sinyal → Opsi A (Agregasi '×N' + grup dithered expired) [VERIFIED / UX-018]
+  - D-04: Penempatan Kill Switch → Opsi A (Tepi kanan Header taskbar Fitts' edge) [VERIFIED / UX-005, UX-041, UX-044]
+  - D-05: L0 Mode Pill Header → Opsi B (Pill ringkas [ PAPER ] / [ LIVE ]) [VERIFIED / UX-019, UX-041]
+  - D-06: Hierarki Tipografi Cockpit → Opsi A (Net P&L 28px Display Numeral + well terpisah) [VERIFIED / UX-020, UX-067]
+  - D-07: Alokasi Empty Ledger → Opsi A (Compact sunken ribbon 44px saat 0 posisi) [VERIFIED / UX-022]
+  - D-08: TUI 80x24 Layout & F-Keys → Opsi A (Auto-stacked <100 cols + bottom FunctionKeyBar) [VERIFIED / UX-024, UX-031, UX-032]
+  - D-09: Unifikasi Estetika Monika Swiss Precision v5.0 & Pembersihan Sisa Retro → Opsi A (Unifikasi penuh ke Monika Swiss Precision v5.0, perbaiki kontras 1.0:1) [VERIFIED / UX-027, UX-045, UX-075]
+  - D-10: Keselarasan Pintasan Keyboard Chapter 1–5 antara TUI dan Web Dashboard → Opsi A (1=Overview/Capital, 2=Analysis/Journal, 3=Risk, 4=Performance/Lab, 5=Plugins/Atelier) [VERIFIED / UX-077, UX-082]
+  - D-11: Perilaku Baca-Saja (Read-Only) Default pada Perintah Inspeksi CLI (`status` & `positions`) → Opsi A (Default `--no-daemon` / `--offline` tanpa auto-spawning) [VERIFIED / UX-034, UX-035, UX-078]
+- **NEXT ACTION**: Konvergen penuh. Corpus audit UI/UX siap diarsipkan sebagai dokumentasi resmi v6.0.
+- **Handoff Notes**: Seluruh 90 temuan empiris (UX-001 s.d. UX-090) telah tuntas diselesaikan dan diverifikasi berbukti tangkapan visual serta profil performa. Zero-context independent audit mengonfirmasi 0 open S0 dan 0 open S1. Desain telah sepenuhnya konvergen ke Monika Swiss Precision v5.0 dengan kepatuhan non-negotiable terhadap Mechanical Fortress, fail-closed telemetry, dan performa tinggi.

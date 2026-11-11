@@ -13,6 +13,8 @@ const SHORTCUTS: Shortcut[] = [
   { key: '3', description: 'Chapter III. Risk — Mechanical Fortress & Edge', category: 'Navigation' },
   { key: '4', description: 'Chapter IV. Lab — Backtest & Model Benchmark', category: 'Navigation' },
   { key: '5', description: 'Chapter V. Atelier — Config, Lineage & Terminal', category: 'Navigation' },
+  { key: 'C', description: 'Switch to System Terminal / Console', category: 'Navigation' },
+  { key: 'R', description: 'Instant Telemetry Refresh', category: 'Action' },
   { key: '⌘K / Ctrl+K', description: 'Open Command Palette', category: 'Command' },
   { key: 'T', description: 'Toggle Alabaster Light / Graphite Dark Mode', category: 'Display' },
   { key: '?', description: 'Toggle Keyboard Shortcuts Reference', category: 'System' },
@@ -40,7 +42,10 @@ export const KeyboardShortcutsPanel: React.FC<KeyboardShortcutsPanelProps> = ({ 
 
   return (
     <div
-      className="editorial-modal-scrim"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard Shortcuts"
+      className="swiss-modal-scrim editorial-modal-scrim"
       style={{
         zIndex: 10000,
         padding: '16px',

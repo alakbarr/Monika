@@ -64,7 +64,14 @@ bootstrap_runtime()
 # ---------------------------------------------------------------------------
 from monika.core.telemetry.activity_logger import setup_logging
 
-setup_logging(log_dir="logs", level=logging.INFO)
+_is_cli_inspection = "monika.interfaces.cli" in sys.modules and ("run" not in sys.argv and "--help" not in sys.argv)
+_default_log_level = logging.WARNING if _is_cli_inspection else logging.INFO
+setup_logging(log_dir="logs", level=_default_log_level)
+if _is_cli_inspection:
+    logging.getLogger().setLevel(logging.WARNING)
+    logging.getLogger("TradingAgent").setLevel(logging.WARNING)
+    logging.getLogger("monika").setLevel(logging.WARNING)
+    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
 logger = logging.getLogger("TradingAgent.Main")
 
 # ---------------------------------------------------------------------------

@@ -12,6 +12,16 @@ export const SystemPanel: React.FC = () => {
   const { health, geminiQuota, analysisQuality } = useDashboardStore();
   const [ssvpHealth, setSsvpHealth] = useState<SSVPHealthMetrics | null>(null);
 
+  const rawDbEngine = (health as unknown as Record<string, unknown>)?.db_engine ??
+    (health as unknown as Record<string, unknown>)?.database_engine ??
+    (health as unknown as Record<string, unknown>)?.db_type ?? '';
+  const dbEngineStr = typeof rawDbEngine === 'string' ? rawDbEngine.toLowerCase() : '';
+  const dbLabel = dbEngineStr.includes('sqlite')
+    ? 'SQLite Database'
+    : dbEngineStr.includes('postgres')
+    ? 'PostgreSQL Database'
+    : (dbEngineStr.length > 0 ? `${rawDbEngine} Database` : 'SQLite / PostgreSQL Database');
+
   useEffect(() => {
     api.ssvpHealth().then(setSsvpHealth).catch(() => {});
   }, []);
@@ -42,17 +52,32 @@ export const SystemPanel: React.FC = () => {
             borderRadius: '2px',
             border: '1px solid var(--color-rule)'
           }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <Database size={16} color="var(--color-ink-muted)" />
-              <StatusIndicator status={health?.db_connected ? 'connected' : 'disconnected'} label="PostgreSQL Database" size="md" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <Database size={16} color="var(--color-ink-muted)" />
+                <StatusIndicator status={health?.db_connected ? 'connected' : 'disconnected'} label={dbLabel} size="md" />
+              </div>
+              <Badge variant={health?.db_connected ? 'profit' : 'loss'} size="sm">
+                {health?.db_connected ? 'ONLINE' : 'OFFLINE'}
+              </Badge>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <Terminal size={16} color="var(--color-ink-muted)" />
-              <StatusIndicator status={health?.mt5_connected ? 'connected' : 'disconnected'} label="MetaTrader 5 Terminal" size="md" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <Terminal size={16} color="var(--color-ink-muted)" />
+                <StatusIndicator status={health?.mt5_connected ? 'connected' : 'disconnected'} label="MetaTrader 5 Terminal" size="md" />
+              </div>
+              <Badge variant={health?.mt5_connected ? 'profit' : 'loss'} size="sm">
+                {health?.mt5_connected ? 'ONLINE' : 'OFFLINE'}
+              </Badge>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <Cpu size={16} color="var(--color-ink-muted)" />
-              <StatusIndicator status={health?.gemini_api_available ? 'connected' : 'disconnected'} label="Gemini API" size="md" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <Cpu size={16} color="var(--color-ink-muted)" />
+                <StatusIndicator status={health?.gemini_api_available ? 'connected' : 'disconnected'} label="Gemini API" size="md" />
+              </div>
+              <Badge variant={health?.gemini_api_available ? 'profit' : 'loss'} size="sm">
+                {health?.gemini_api_available ? 'ONLINE' : 'OFFLINE'}
+              </Badge>
             </div>
           </div>
 

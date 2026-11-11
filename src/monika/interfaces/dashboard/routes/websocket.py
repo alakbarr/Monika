@@ -1027,7 +1027,10 @@ async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str]
                     await asyncio.sleep(0.05)
                     buffered = pty_session.drain_output()
                     if buffered:
-                        await websocket.send_text(buffered)
+                        try:
+                            await websocket.send_text(buffered)
+                        except WebSocketDisconnect, ConnectionResetError, RuntimeError:
+                            break
 
         await asyncio.gather(_receiver(), _flusher(), return_exceptions=True)
     except Exception as e:

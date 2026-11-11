@@ -105,12 +105,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
     return [...actionCommands, ...navCommands];
   }, [setActiveTab, theme, setTheme, onClose]);
 
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+
   const filteredCommands = useMemo(() => {
-    if (!query.trim()) return commands;
-    const q = query.toLowerCase();
-    return commands.filter(
-      (c) => c.title.toLowerCase().includes(q) || c.category.toLowerCase().includes(q)
-    );
+    const trimmed = query.trim().toLowerCase();
+    if (!trimmed) return commands;
+    const tokens = trimmed.split(/\s+/);
+    return commands.filter((c) => {
+      const searchableText = `${c.title} ${c.category} ${c.shortcut || ''}`.toLowerCase();
+      return tokens.every((token) => searchableText.includes(token));
+    });
   }, [commands, query]);
 
   useEffect(() => {
@@ -124,6 +128,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
   useEffect(() => {
     setSelectedIndex(0);
   }, [query]);
+
+  useEffect(() => {
+    if (itemRefs.current[selectedIndex]) {
+      itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [selectedIndex]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'ArrowDown') {
@@ -150,7 +160,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
       role="dialog"
       aria-modal="true"
       aria-label="Command Palette"
-      className="retro-modal-scrim"
+      className="swiss-modal-scrim retro-modal-scrim"
       style={{
         zIndex: 10000,
         alignItems: 'flex-start',
@@ -252,6 +262,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ isOpen, onClose 
               return (
                 <div
                   key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
                   id={`cmd-${item.id}`}
                   role="option"
                   aria-selected={isSelected}

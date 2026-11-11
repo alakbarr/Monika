@@ -264,11 +264,14 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
                     style={{
                       fontSize: '11px',
                       fontFamily: 'var(--font-precision)',
-                      padding: '2px 6px',
+                      padding: '2px 8px',
+                      minHeight: '24px',
                       background: symbol === s ? 'var(--color-ink)' : 'var(--color-paper)',
                       color: symbol === s ? 'var(--color-paper)' : 'var(--color-ink-soft)',
                       border: '1px solid var(--color-rule)',
                       cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
                     }}
                   >
                     {s}
@@ -345,12 +348,15 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
                     style={{
                       fontSize: '11px',
                       fontFamily: 'var(--font-precision)',
-                      padding: '2px 6px',
+                      padding: '2px 8px',
+                      minHeight: '24px',
                       background: volume === v ? 'var(--color-ink)' : 'var(--color-paper)',
                       color: volume === v ? 'var(--color-paper)' : 'var(--color-ink)',
                       border: '1px solid var(--color-rule)',
                       cursor: 'pointer',
                       fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
                     }}
                   >
                     {v}
@@ -415,11 +421,14 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
                       style={{
                         fontSize: '11px',
                         fontFamily: 'var(--font-precision)',
-                        padding: '1px 5px',
+                        padding: '1px 6px',
+                        minHeight: '24px',
                         border: '1px solid var(--color-rule)',
                         background: 'var(--color-paper)',
                         color: 'var(--color-ink-soft)',
                         cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
                       }}
                     >
                       {p}p
@@ -458,11 +467,14 @@ export const ManualOrderDrawer: React.FC<ManualOrderDrawerProps> = ({
                       style={{
                         fontSize: '11px',
                         fontFamily: 'var(--font-precision)',
-                        padding: '1px 5px',
+                        padding: '1px 6px',
+                        minHeight: '24px',
                         border: '1px solid var(--color-rule)',
                         background: 'var(--color-paper)',
                         color: 'var(--color-ink-soft)',
                         cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
                       }}
                     >
                       {p}p

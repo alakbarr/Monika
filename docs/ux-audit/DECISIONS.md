@@ -119,3 +119,32 @@ File ini mencatat seluruh keputusan pemilik (`D-xx`) yang dihasilkan dari wawanc
   1. Di `trading-agent/cli/tui.py`, deteksi lebar terminal dan susun panel overview secara vertikal jika kolom < 100.
   2. Tambahkan persistent bottom strip widget `FunctionKeyBar` berisi panduan shortcut F1 s.d. F10 bergaya Norton Commander / DOS.
 
+---
+
+## D-09: Unifikasi Estetika Monika Swiss Precision v5.0 & Pembersihan Sisa Kelas Retro
+- **Tanggal**: 2026-11-11
+- **Dasar Temuan**: UX-027 (`--color-win-blue` membuat tombol `DOSSIER` kontras 1.0:1 tidak terlihat), UX-045, UX-075.
+- **Opsi Dipertimbangkan**:
+  - A (Dipilih): Unifikasi penuh ke Monika Swiss Precision v5.0 (`DESIGN.md`) — bersihkan sisa kelas retro yang memicu bug kontras, pertahankan keputusan ergonomi D-01 s.d. D-08.
+  - B: Pertahankan campuran gaya retro workstation 1990-an pada modal/tabel dan hanya perbaiki warna tombol yang hilang.
+- **Keputusan**: **Opsi A** (Owner).
+
+---
+
+## D-10: Keselarasan Pintasan Keyboard Chapter 1–5 antara TUI dan Web Dashboard
+- **Tanggal**: 2026-11-11
+- **Dasar Temuan**: UX-077 (`1`–`5` di TUI membuka tab berbeda dari Web Dashboard dan `DESIGN.md` §4).
+- **Opsi Dipertimbangkan**:
+  - A (Dipilih): Selaraskan tombol angka `1`–`5` di TUI agar identik dengan Web Dashboard & `DESIGN.md` (`1`=Overview, `2`=Analysis, `3`=Risk, `4`=Performance, `5`=Plugins).
+  - B: Biarkan urutan tombol angka TUI seperti saat ini.
+- **Keputusan**: **Opsi A** (Owner).
+
+---
+
+## D-11: Perilaku Baca-Saja (Read-Only) Default pada Perintah Inspeksi CLI (`status` & `positions`)
+- **Tanggal**: 2026-11-11
+- **Dasar Temuan**: UX-034 (Mengetik `monika status` atau `monika positions` otomatis menyalakan daemon trading di latar belakang), UX-035.
+- **Opsi Dipertimbangkan**:
+  - A (Dipilih): Jadikan `monika status` & `monika positions` murni baca-saja (read-only) secara default tanpa menyalakan mesin trading otomatis, lengkap dengan kartu ringkasan Mode PAPER/LIVE & Ekuitas.
+  - B: Tetap nyalakan daemon trading secara otomatis saat menjalankan `monika status` atau `monika positions`.
+- **Keputusan**: **Opsi A** (Owner).

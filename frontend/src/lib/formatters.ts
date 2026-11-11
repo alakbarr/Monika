@@ -91,6 +91,21 @@ export const fmt = {
     return val.toFixed(2);
   },
 
+  // General numeric formatting with configurable decimals and grouping
+  num: (raw: unknown, decimals = 2) => {
+    const val = safeNum(raw);
+    if (val === null) return '—';
+    return new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }).format(val);
+  },
+
+  // Smart Money Concepts (SMC) condition formatter
+  smcCondition: (raw: unknown, triggerType?: string): string => {
+    return formatSmcCondition(raw, triggerType);
+  },
+
   // Date/time with dynamic UTC / LOCAL selection
   time: (iso: string | null | undefined) => {
     if (!iso) return '—';
@@ -202,6 +217,146 @@ export const fmt = {
     return `${(h / 24).toFixed(1)}d`;
   },
 };
+
+const TRIGGER_TYPE_MAP: Record<string, string> = {
+  fvg_retest: 'FVG Retest',
+  liquidity_sweep: 'Liquidity Sweep',
+  breakout_confirmation: 'Breakout Confirm',
+  breakout_confirm: 'Breakout Confirm',
+  mean_reversion: 'Mean Reversion',
+  order_block: 'Order Block',
+  ob_retest: 'OB Retest',
+  bos: 'BOS',
+  choch: 'CHoCH',
+  fair_value_gap: 'Fair Value Gap',
+  price_level: 'Price Level',
+  time_stop: 'Time Stop',
+  force_close: 'Time Stop',
+  cancel_pending: 'TTL Expiry',
+  indicator: 'Indicator',
+  news: 'Macro Catalyst',
+  time: 'Time Reval',
+};
+
+/**
+ * Format SMC trigger payloads into clean institutional labels.
+ *
+ * Converts trigger type slugs (`fvg_retest` -> `"FVG Retest"`, `liquidity_sweep` -> `"Liquidity Sweep"`)
+ * and JSON string/object conditions into human summaries:
+ * e.g. `"FVG Retest · 2,648.00–2,652.00 (M15)"` or `"Liquidity Sweep @ 2,650.00"`.
+ */
+export function formatSmcCondition(raw: unknown, triggerType?: string): string {
+  const resolveSlug = (slug?: string): string => {
+    if (!slug) return '';
+    const norm = slug.trim().toLowerCase();
+    if (TRIGGER_TYPE_MAP[norm]) return TRIGGER_TYPE_MAP[norm];
+    return norm
+      .split(/[-_]/)
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  };
+
+  let obj: Record<string, unknown> | null = null;
+  let rawStr = '';
+
+  if (raw !== null && raw !== undefined) {
+    if (typeof raw === 'object' && !Array.isArray(raw)) {
+      obj = raw as Record<string, unknown>;
+    } else {
+      rawStr = String(raw).trim();
+      if (rawStr.startsWith('{') || rawStr.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(rawStr);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            obj = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // not valid JSON, treat as raw string
+        }
+      }
+    }
+  }
+
+  // If no parsed JSON object
+  if (!obj) {
+    if (rawStr) {
+      const lower = rawStr.toLowerCase();
+      if (TRIGGER_TYPE_MAP[lower]) {
+        return TRIGGER_TYPE_MAP[lower];
+      }
+      return rawStr;
+    }
+    if (triggerType) {
+      return resolveSlug(triggerType);
+    }
+    return '—';
+  }
+
+  // Flatten nested condition if passed as { condition: { ... } }
+  if (obj.condition && typeof obj.condition === 'object' && !Array.isArray(obj.condition)) {
+    obj = { ...(obj.condition as Record<string, unknown>), ...obj };
+  }
+
+  const effTrigger =
+    (typeof obj.trigger_type === 'string' && obj.trigger_type) ||
+    (typeof obj.type === 'string' && obj.type) ||
+    (typeof obj.triggerType === 'string' && obj.triggerType) ||
+    triggerType;
+
+  const typeLabel = resolveSlug(effTrigger);
+  const symbol = typeof obj.symbol === 'string' ? obj.symbol.toUpperCase() : undefined;
+  const tf = obj.timeframe || obj.tf;
+  const tfStr = tf ? ` (${String(tf).toUpperCase()})` : '';
+
+  // Extract zone
+  let zoneStr = '';
+  if (Array.isArray(obj.zone) && obj.zone.length >= 2) {
+    const z0 = fmt.price(obj.zone[0], symbol);
+    const z1 = fmt.price(obj.zone[1], symbol);
+    zoneStr = `${z0}–${z1}`;
+  } else if (typeof obj.zone === 'string' && obj.zone.trim()) {
+    zoneStr = obj.zone.trim();
+  }
+
+  // Extract single level / price / target / threshold
+  const singlePriceVal = obj.level ?? obj.price ?? obj.target ?? obj.threshold;
+  let priceStr = '';
+  if (singlePriceVal !== undefined && singlePriceVal !== null && singlePriceVal !== '') {
+    priceStr = fmt.price(singlePriceVal, symbol);
+  }
+
+  // Case 1: Zone summary
+  if (zoneStr) {
+    const base = typeLabel ? `${typeLabel} · ${zoneStr}` : zoneStr;
+    return `${base}${tfStr}`;
+  }
+
+  // Case 2: Level / Price summary
+  if (priceStr) {
+    const dir = typeof obj.direction === 'string' ? obj.direction.toLowerCase() : '';
+    let connector = '@';
+    if (dir.includes('above')) connector = 'crosses above';
+    else if (dir.includes('below')) connector = 'crosses below';
+
+    const base = typeLabel ? `${typeLabel} ${connector} ${priceStr}` : `${connector} ${priceStr}`;
+    return `${base}${tfStr}`;
+  }
+
+  // Case 3: Textual description or detail
+  const desc = obj.description || obj.condition || obj.detail || obj.reason;
+  if (typeof desc === 'string' && desc.trim()) {
+    const base = typeLabel ? `${typeLabel} · ${desc.trim()}` : desc.trim();
+    return `${base}${tfStr}`;
+  }
+
+  // Case 4: Label only
+  if (typeLabel) {
+    return `${typeLabel}${tfStr}`;
+  }
+
+  return '—';
+}
 
 export function profitColor(val: number | null | undefined): string {
   if (!val) return '';

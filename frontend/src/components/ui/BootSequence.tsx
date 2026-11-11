@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { MonikaInfiniteIcon } from './MonikaInfiniteIcon';
 
 interface BootSequenceProps {
@@ -16,28 +16,53 @@ export const BootSequence: React.FC<BootSequenceProps> = ({ onComplete }) => {
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       return false;
     }
-    const booted = sessionStorage.getItem('monika_retro_booted');
+    const booted =
+      sessionStorage.getItem('monika_boot_seen') ||
+      sessionStorage.getItem('monika_retro_booted') ||
+      sessionStorage.getItem('monika_booted');
     return !booted;
   });
+
+  const dismiss = useCallback(() => {
+    try {
+      sessionStorage.setItem('monika_boot_seen', 'true');
+      sessionStorage.setItem('monika_retro_booted', 'true');
+    } catch {
+      // storage unavailable
+    }
+    setBooting(false);
+    onComplete?.();
+  }, [onComplete]);
 
   useEffect(() => {
     if (!booting) {
       onComplete?.();
       return;
     }
-    const timer = setTimeout(() => {
-      sessionStorage.setItem('monika_retro_booted', 'true');
-      setBooting(false);
-      onComplete?.();
-    }, 450);
+    // UX-084: Shortened default duration to 150ms for instant perceived performance
+    const timer = setTimeout(dismiss, 150);
 
-    return () => clearTimeout(timer);
-  }, [booting, onComplete]);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (['Escape', ' ', 'Enter'].includes(e.key)) {
+        e.preventDefault();
+        dismiss();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [booting, dismiss, onComplete]);
 
   if (!booting) return null;
 
   return (
     <div
+      role="status"
+      aria-label="Booting Monika Autonomous Desk"
+      onClick={dismiss}
       style={{
         position: 'fixed',
         inset: 0,
@@ -47,7 +72,7 @@ export const BootSequence: React.FC<BootSequenceProps> = ({ onComplete }) => {
         alignItems: 'center',
         justifyContent: 'center',
         fontFamily: 'var(--font-mono)',
-        pointerEvents: 'none',
+        cursor: 'pointer',
       }}
     >
       <div
@@ -72,13 +97,22 @@ export const BootSequence: React.FC<BootSequenceProps> = ({ onComplete }) => {
         </div>
         <div
           style={{
-            fontSize: 'var(--text-xs)',
+            fontSize: '11px',
             color: 'var(--color-ink-muted)',
             textTransform: 'uppercase',
             letterSpacing: '0.12em',
           }}
         >
           Synchronizing Quantitative Telemetry…
+        </div>
+        <div
+          style={{
+            fontSize: '11px',
+            color: 'var(--color-ink-muted)',
+            opacity: 0.6,
+          }}
+        >
+          Press ESC or click to skip
         </div>
       </div>
     </div>

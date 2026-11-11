@@ -223,14 +223,34 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
       set({ loading: true });
     }
     try {
-      const [
-        overview, positions, activity, analyses,
-        paperStats, factorAnalysis, edgeMetrics,
-        vixHistory, briefRes, riskState,
-        geminiQuota, decisionDist, analysisQuality, health,
-      ] = await Promise.allSettled([
+      // Wave 1 (Critical L0): Immediately fetch and settle hero & core execution state
+      const [overview, positions, riskState, health] = await Promise.allSettled([
         api.overview(),
         api.positions('all'),
+        api.risk(),
+        api.health(),
+      ]);
+
+      const criticalFailures = [overview, positions, health].filter((r) => r.status === 'rejected');
+      const errorMessage =
+        criticalFailures.length >= 2
+          ? 'Failed to connect to backend API. Please verify the service is running.'
+          : null;
+
+      set((state) => ({
+        overview: overview.status === 'fulfilled' ? overview.value : state.overview,
+        positions: positions.status === 'fulfilled' ? positions.value : state.positions,
+        riskState: riskState.status === 'fulfilled' ? riskState.value : state.riskState,
+        health: health.status === 'fulfilled' ? health.value : state.health,
+        loading: false,
+        lastRefresh: new Date(),
+        error: errorMessage || state.error,
+      }));
+
+      get().loadChartConfigsFromServer().catch(() => {});
+
+      // Wave 2 (Secondary Analytics): Long-tail analytics settle asynchronously without holding loading: true
+      Promise.allSettled([
         api.activity(50),
         api.analysis(20),
         api.paperTrading(),
@@ -238,47 +258,41 @@ export const useDashboardStore = create<DashboardState>((set, get) => ({
         api.edgeMetrics(),
         api.vix(30),
         api.brief(),
-        api.risk(),
         api.geminiQuota(),
         api.decisionDistribution(),
         api.analysisQuality(),
-        api.health(),
-      ]);
-
-      const criticalFailures = [overview, positions, health].filter(r => r.status === 'rejected');
-      const allFailures = [
-        overview, positions, activity, analyses,
-        paperStats, factorAnalysis, edgeMetrics,
-        vixHistory, briefRes, riskState,
-        geminiQuota, decisionDist, analysisQuality, health,
-      ].filter(r => r.status === 'rejected');
-
-      const errorMessage = criticalFailures.length >= 2
-        ? 'Failed to connect to backend API. Please verify the service is running.'
-        : allFailures.length > 5
-        ? `Warning: ${allFailures.length} dashboard feed(s) failed to load.`
-        : null;
-
-      set((state) => ({
-        overview: overview.status === 'fulfilled' ? overview.value : state.overview,
-        positions: positions.status === 'fulfilled' ? positions.value : state.positions,
-        activity: activity.status === 'fulfilled' ? activity.value : state.activity,
-        analyses: analyses.status === 'fulfilled' ? analyses.value : state.analyses,
-        paperStats: paperStats.status === 'fulfilled' ? paperStats.value : state.paperStats,
-        factorAnalysis: factorAnalysis.status === 'fulfilled' ? factorAnalysis.value : state.factorAnalysis,
-        edgeMetrics: edgeMetrics.status === 'fulfilled' ? edgeMetrics.value : state.edgeMetrics,
-        vixHistory: vixHistory.status === 'fulfilled' ? vixHistory.value : state.vixHistory,
-        brief: briefRes.status === 'fulfilled' ? briefRes.value.brief : state.brief,
-        riskState: riskState.status === 'fulfilled' ? riskState.value : state.riskState,
-        geminiQuota: geminiQuota.status === 'fulfilled' ? geminiQuota.value : state.geminiQuota,
-        decisionDist: decisionDist.status === 'fulfilled' ? decisionDist.value : state.decisionDist,
-        analysisQuality: analysisQuality.status === 'fulfilled' ? analysisQuality.value : state.analysisQuality,
-        health: health.status === 'fulfilled' ? health.value : state.health,
-        loading: false,
-        lastRefresh: new Date(),
-        error: errorMessage,
-      }));
-      get().loadChartConfigsFromServer().catch(() => {});
+      ])
+        .then(
+          ([
+            activity,
+            analyses,
+            paperStats,
+            factorAnalysis,
+            edgeMetrics,
+            vixHistory,
+            briefRes,
+            geminiQuota,
+            decisionDist,
+            analysisQuality,
+          ]) => {
+            set((state) => ({
+              activity: activity.status === 'fulfilled' ? activity.value : state.activity,
+              analyses: analyses.status === 'fulfilled' ? analyses.value : state.analyses,
+              paperStats: paperStats.status === 'fulfilled' ? paperStats.value : state.paperStats,
+              factorAnalysis:
+                factorAnalysis.status === 'fulfilled' ? factorAnalysis.value : state.factorAnalysis,
+              edgeMetrics: edgeMetrics.status === 'fulfilled' ? edgeMetrics.value : state.edgeMetrics,
+              vixHistory: vixHistory.status === 'fulfilled' ? vixHistory.value : state.vixHistory,
+              brief: briefRes.status === 'fulfilled' ? briefRes.value.brief : state.brief,
+              geminiQuota: geminiQuota.status === 'fulfilled' ? geminiQuota.value : state.geminiQuota,
+              decisionDist:
+                decisionDist.status === 'fulfilled' ? decisionDist.value : state.decisionDist,
+              analysisQuality:
+                analysisQuality.status === 'fulfilled' ? analysisQuality.value : state.analysisQuality,
+            }));
+          }
+        )
+        .catch(() => {});
     } catch {
       set({ loading: false, error: 'Failed to load dashboard data.' });
     }

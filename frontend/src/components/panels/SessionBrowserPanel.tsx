@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { api } from '../../lib/api';
+import { fmt } from '../../lib/formatters';
 import type { ConversationSession, ConversationMessage } from '../../types/api';
 import {
   MessageSquare,
@@ -85,15 +86,7 @@ export const SessionBrowserPanel: React.FC = () => {
   const selectedSession = sessions.find(s => s.session_id === selectedSessionId);
 
   const formatTimestamp = (ts: string | null) => {
-    if (!ts) return '—';
-    const d = new Date(ts);
-    return d.toLocaleString('en-US', {
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
+    return fmt.utc(ts);
   };
 
   return (

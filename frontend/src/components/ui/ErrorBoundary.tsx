@@ -1,89 +1,158 @@
+// ==============================================================================
+// File: src/components/ui/ErrorBoundary.tsx
+// Description: Fail-Closed Institutional Error Boundary for Dashboard Panels (UX-026)
+// ==============================================================================
+
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
-interface Props {
+interface ErrorBoundaryProps {
   children: ReactNode;
-  fallback?: ReactNode;
+  resetKey?: unknown;
+  fallbackTitle?: string;
 }
 
-interface State {
+interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
+  prevResetKey?: unknown;
 }
 
-export class ErrorBoundary extends Component<Props, State> {
-  public state: State = {
-    hasError: false,
-    error: null,
-  };
+export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, error: null, prevResetKey: props.resetKey };
+  }
 
-  public static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
     return { hasError: true, error };
   }
 
-  public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error('Uncaught error in dashboard component:', error, errorInfo);
+  static getDerivedStateFromProps(
+    props: ErrorBoundaryProps,
+    state: ErrorBoundaryState
+  ): Partial<ErrorBoundaryState> | null {
+    if (state.hasError && props.resetKey !== state.prevResetKey) {
+      return { hasError: false, error: null, prevResetKey: props.resetKey };
+    }
+    if (props.resetKey !== state.prevResetKey) {
+      return { prevResetKey: props.resetKey };
+    }
+    return null;
   }
 
-  public handleReset = () => {
+  override componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+    console.error('[ErrorBoundary caught panel error]:', error, errorInfo);
+  }
+
+  handleReload = (): void => {
     this.setState({ hasError: false, error: null });
   };
 
-  public render() {
+  override render(): ReactNode {
     if (this.state.hasError) {
-      if (this.props.fallback) {
-        return this.props.fallback;
-      }
       return (
         <div
+          role="alert"
           style={{
-            padding: '20px',
-            margin: '16px 0',
-            borderRadius: '2px',
-            background: 'var(--color-loss-soft)',
-            border: '1px solid var(--color-loss)',
+            margin: '24px auto',
+            maxWidth: '1200px',
+            border: '1px solid var(--color-loss, #F43F5E)',
+            borderRadius: 'var(--radius-card, 4px)',
+            background: 'var(--token-surface-1, var(--color-well, #181A20))',
+            padding: '24px',
             color: 'var(--color-ink)',
             fontFamily: 'var(--font-sans)',
+            boxShadow: 'var(--shadow-card)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
-            <span
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '11px',
-                fontWeight: 600,
-                letterSpacing: '0.06em',
-                padding: '2px 7px',
-                color: 'var(--color-loss)',
-                border: '1px solid var(--color-loss)',
-                borderRadius: '2px',
-              }}
-            >
-              SYSTEM FAULT
-            </span>
-            <span style={{ fontWeight: 600, fontSize: '13px', fontFamily: 'var(--font-mono)' }}>
-              PANEL RENDERING EXCEPTION
-            </span>
-          </div>
-          <p
+          <div
             style={{
-              fontSize: '12px',
-              color: 'var(--color-ink-muted)',
-              marginBottom: '12px',
-              wordBreak: 'break-word',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingBottom: '14px',
+              borderBottom: '1px solid var(--color-loss-border, rgba(244, 63, 94, 0.32))',
+              marginBottom: '16px',
             }}
           >
-            {this.state.error?.message || 'A system exception occurred while rendering this telemetry panel.'}
-          </p>
-          <button
-            onClick={this.handleReset}
-            className="editorial-btn"
-            style={{ fontSize: '11px' }}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <span
+                style={{
+                  display: 'inline-block',
+                  width: '8px',
+                  height: '8px',
+                  borderRadius: '50%',
+                  background: 'var(--color-loss, #F43F5E)',
+                }}
+              />
+              <span
+                style={{
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--color-loss, #F43F5E)',
+                  letterSpacing: '0.08em',
+                  textTransform: 'uppercase',
+                }}
+              >
+                {this.props.fallbackTitle || 'PANEL RENDER FAULT — FAIL-CLOSED ISOLATION'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={this.handleReload}
+              style={{
+                fontFamily: 'var(--font-mono)',
+                fontSize: '12px',
+                fontWeight: 600,
+                padding: '6px 14px',
+                background: 'var(--color-loss-bg, rgba(244, 63, 94, 0.12))',
+                color: 'var(--color-loss, #F43F5E)',
+                border: '1px solid var(--color-loss, #F43F5E)',
+                borderRadius: 'var(--radius-xs, 2px)',
+                cursor: 'pointer',
+                letterSpacing: '0.04em',
+                transition: 'background 120ms ease',
+              }}
+            >
+              [ Reload Panel ]
+            </button>
+          </div>
+
+          <p
+            style={{
+              fontSize: '13px',
+              color: 'var(--color-ink-secondary)',
+              lineHeight: 1.5,
+              margin: '0 0 12px 0',
+            }}
           >
-            RETRY COMPONENT
-          </button>
+            An unhandled runtime exception occurred within this panel. The Mechanical Fortress and global trading navigation remain fully active and fail-closed.
+          </p>
+
+          {this.state.error && (
+            <pre
+              style={{
+                padding: '12px',
+                background: 'var(--color-canvas, #121316)',
+                border: '1px solid var(--token-border-default, #2E323D)',
+                borderRadius: '2px',
+                fontFamily: 'var(--font-mono)',
+                fontSize: '11px',
+                color: 'var(--color-loss, #F43F5E)',
+                overflowX: 'auto',
+                margin: 0,
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-all',
+              }}
+            >
+              {this.state.error.message || String(this.state.error)}
+            </pre>
+          )}
         </div>
       );
     }
+
     return this.props.children;
   }
 }

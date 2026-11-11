@@ -2,9 +2,11 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { VixSparkline } from '../charts/VixSparkline';
-import { CandlestickChart } from '../charts/CandlestickChart';
+const CandlestickChart = React.lazy(() =>
+  import('../charts/CandlestickChart').then((m) => ({ default: m.CandlestickChart }))
+);
 import { useDashboardStore } from '../../store/dashboardStore';
-import { vixSentiment } from '../../lib/formatters';
+import { fmt, vixSentiment } from '../../lib/formatters';
 import { api } from '../../lib/api';
 import type {
   CalendarEventItem,
@@ -155,12 +157,8 @@ export const MarketDataPanel: React.FC = () => {
     ? liveCalendar.map((evt) => {
         let timeStr = 'Upcoming';
         if (evt.event_time) {
-          try {
-            const d = new Date(evt.event_time);
-            timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) + ' UTC';
-          } catch {
-            timeStr = 'Upcoming';
-          }
+          const formatted = fmt.utc(evt.event_time);
+          timeStr = formatted !== '—' ? formatted : 'Upcoming';
         }
         return {
           time: timeStr,
@@ -231,12 +229,12 @@ export const MarketDataPanel: React.FC = () => {
             <table className="ledger-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
               <thead>
                 <tr>
-                  <th style={{ textAlign: 'left', padding: '8px 10px' }}>SYMBOL</th>
-                  <th style={{ textAlign: 'right', padding: '8px 10px' }}>BID</th>
-                  <th style={{ textAlign: 'right', padding: '8px 10px' }}>ASK</th>
-                  <th style={{ textAlign: 'right', padding: '8px 10px' }}>SPREAD</th>
-                  <th style={{ textAlign: 'right', padding: '8px 10px' }}>24H CHG</th>
-                  <th style={{ textAlign: 'center', padding: '8px 10px' }}>STATUS</th>
+                  <th scope="col" style={{ textAlign: 'left', padding: '8px 10px' }}>SYMBOL</th>
+                  <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>BID</th>
+                  <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>ASK</th>
+                  <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>SPREAD</th>
+                  <th scope="col" style={{ textAlign: 'right', padding: '8px 10px' }}>24H CHG</th>
+                  <th scope="col" style={{ textAlign: 'center', padding: '8px 10px' }}>STATUS</th>
                 </tr>
               </thead>
               <tbody>
@@ -270,21 +268,39 @@ export const MarketDataPanel: React.FC = () => {
                         <div style={{ fontSize: '11px', color: 'var(--color-ink-soft)' }}>{row.name}</div>
                       </td>
                       <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', fontWeight: 700, color: 'var(--color-ink)' }}>
-                        {row.bid.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })}
+                        {row.bid != null && Number.isFinite(row.bid) ? (
+                          row.bid.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })
+                        ) : (
+                          <span style={{ color: 'var(--text-muted, var(--color-ink-muted))' }}>UNVERIFIED</span>
+                        )}
                       </td>
                       <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', fontWeight: 700, color: 'var(--color-ink)' }}>
-                        {row.ask.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })}
+                        {row.ask != null && Number.isFinite(row.ask) ? (
+                          row.ask.toLocaleString(undefined, { minimumFractionDigits: row.symbol === 'XAUUSD' ? 2 : row.symbol === 'BTCUSD' ? 1 : 5 })
+                        ) : (
+                          <span style={{ color: 'var(--text-muted, var(--color-ink-muted))' }}>UNVERIFIED</span>
+                        )}
                       </td>
                       <td className="tabular-nums" style={{ textAlign: 'right', padding: '8px 10px', color: 'var(--color-ink-soft)' }}>
-                        {row.spread} p
+                        {row.spread != null && Number.isFinite(row.spread) ? (
+                          `${row.spread} p`
+                        ) : (
+                          <span style={{ color: 'var(--text-muted, var(--color-ink-muted))' }}>—</span>
+                        )}
                       </td>
                       <td className="tabular-nums" style={{
                         textAlign: 'right',
                         padding: '8px 10px',
                         fontWeight: 800,
-                        color: row.chgPct >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)',
+                        color: row.chgPct != null && Number.isFinite(row.chgPct)
+                          ? (row.chgPct >= 0 ? 'var(--color-ledger-green)' : 'var(--color-ledger-red)')
+                          : 'var(--text-muted, var(--color-ink-muted))',
                       }}>
-                        {row.chgPct >= 0 ? '+' : ''}{row.chgPct.toFixed(2)}%
+                        {row.chgPct != null && Number.isFinite(row.chgPct) ? (
+                          `${row.chgPct >= 0 ? '+' : ''}${row.chgPct.toFixed(2)}%`
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td style={{ textAlign: 'center', padding: '8px 10px' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -299,15 +315,19 @@ export const MarketDataPanel: React.FC = () => {
                             }}
                             className="touch-target-expand"
                             style={{
-                              padding: '2px 6px',
+                              padding: '2px 8px',
+                              minHeight: '24px',
                               borderRadius: '2px',
-                              fontSize: '10px',
+                              fontSize: '11px',
                               fontWeight: 700,
                               fontFamily: 'var(--font-mono)',
                               border: `1px solid ${isSelected ? 'var(--color-ink)' : 'var(--color-rule)'}`,
                               background: isSelected ? 'var(--color-ink)' : 'var(--color-surface)',
                               color: isSelected ? 'var(--color-surface)' : 'var(--color-ink)',
                               cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
                             }}
                             title={`Focus chart on ${row.symbol}`}
                           >
@@ -372,11 +392,19 @@ export const MarketDataPanel: React.FC = () => {
       </div>
 
       {/* Institutional Financial Candlestick Station */}
-      <CandlestickChart
-        initialSymbol={selectedSymbol || 'EURUSD'}
-        initialTimeframe="H4"
-        height={520}
-      />
+      <React.Suspense
+        fallback={
+          <div style={{ padding: '40px', textAlign: 'center', color: 'var(--color-ink-muted)' }}>
+            Loading Candlestick Chart Station...
+          </div>
+        }
+      >
+        <CandlestickChart
+          initialSymbol={selectedSymbol || 'EURUSD'}
+          initialTimeframe="H4"
+          height={520}
+        />
+      </React.Suspense>
 
       {/* Technical Indicators & SMC Market Structure Drawer (FASE 3B) */}
       {selectedSymbol && (
