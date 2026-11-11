@@ -19,10 +19,10 @@ from monika.core.primitives.event_bus import get_event_bus
 
 logger = logging.getLogger("TradingAgent.MemorySupervisor")
 
-# Thresholds in Megabytes (adapted for PyTorch + TimesFM Foundation Model footprint)
-DEFAULT_WARN_MB: float = 800.0
-DEFAULT_COMPACT_MB: float = 1000.0
-DEFAULT_HARD_LIMIT_MB: float = 1400.0
+# Thresholds in Megabytes (adapted for PyTorch + TimesFM 3.0 Foundation Model footprint ~2.0-2.1 GB baseline)
+DEFAULT_WARN_MB: float = 2400.0
+DEFAULT_COMPACT_MB: float = 2800.0
+DEFAULT_HARD_LIMIT_MB: float = 3400.0
 DEFAULT_COOLDOWN_SECONDS: float = 300.0
 
 

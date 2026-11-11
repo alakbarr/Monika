@@ -235,3 +235,100 @@ async def test_execute_macro_sentiment_returns_spot_quotes():
     assert res["spot_quotes"]["XTIUSD"] == 68.50
     assert res["spot_quotes"]["BTCUSD"] == 91250.0
     assert res["spot_quotes"]["EURUSD"] == 1.1215
+
+
+@pytest.mark.asyncio
+async def test_invalidation_conditions_multi_metric_macro_indicators_accepted():
+    """Verify that multi-metric invalidation conditions (VIX levels, oil barrels, cut odds)
+
+    do not trigger false INVALIDATION_PRICE_HALLUCINATION errors.
+    """
+    mock_session = create_mock_async_session()
+    executor = ToolExecutor(mock_session)
+    executor.called_tools.add("get_dxy")
+    executor.called_tools.add("get_vix")
+
+    def mock_exec(stmt):
+        mock_r = MagicMock()
+        stmt_str = str(stmt)
+        if "price_ohlcv" in stmt_str or "PriceOHLCV" in stmt_str:
+            sym = None
+            try:
+                compiled = stmt.compile()
+                sym = next(iter(compiled.params.values())) if compiled.params else None
+            except Exception:
+                pass
+
+            prices = {
+                "XAUUSD": 4029.50,
+                "XTIUSD": 85.27,
+                "BTCUSD": 73772.00,
+                "EURUSD": 1.1200,
+                "GBPUSD": 1.3300,
+                "USDJPY": 158.91,
+                "AUDUSD": 0.6500,
+            }
+            mock_r.scalar_one_or_none.return_value = prices.get(sym, 100.0)
+        else:
+            mock_r.scalar_one_or_none.return_value = None
+            mock_r.scalar.return_value = 0
+            mock_r.scalars.return_value.all.return_value = []
+        return mock_r
+
+    mock_session.execute = AsyncMock(side_effect=mock_exec)
+
+    payload = {
+        "macro_narrative": "Detailed macro narrative testing non-price metric robustness citing DXY at 104.2 and VIX at 15.5.",
+        "currency_bias": {
+            "USD": "bullish",
+            "EUR": "bearish",
+            "GBP": "bearish",
+            "JPY": "bearish",
+            "AUD": "neutral",
+            "XAU": "bullish",
+            "OIL": "bearish",
+            "BTC": "bullish",
+        },
+        "key_upcoming_risks": [],
+        "risk_sentiment": "risk-on",
+        "macro_regime": "mixed",
+        "confidence": 0.8,
+        "invalidation_conditions": {
+            "USD": "dxy drops below 103 level and stays there for more than 2 days",
+            "EUR": "ecb cuts rates by 50bps and indicates more cuts are coming",
+            "XAU": "Bullish XAU thesis invalidated if price closes below $3,980/oz on H4 bar",
+            "OIL": "Bearish OIL thesis invalidated if inventory build exceeds 3.00M barrels or price drops below 82.00",
+            "JPY": "VIX close above 25.0 triggering global carry unwind or BoJ hiking above 1.50% unexpected rate shock",
+            "GBP": "Invalidated if BoE rate cut probability exceeds 85.0% or price breaks 1.3100 level",
+            "BTC": "Invalidated if daily RSI drops below 50.00 or CME cut odds fall below 40.0%",
+        },
+        "currency_confidence": {
+            "USD": 0.8,
+            "EUR": 0.7,
+            "GBP": 0.75,
+            "JPY": 0.7,
+            "XAU": 0.9,
+            "OIL": 0.6,
+            "BTC": 0.75,
+        },
+        "strongest_counter_thesis": "Counter thesis with 50+ chars: yields could spike by 25bps invalidating gold thesis.",
+        "checklist": {"bias_vs_narrative_match": True, "contradiction_existed": False},
+        "key_data_points_used": {
+            "dxy_trend_5d": "strengthening +0.8%",
+            "vix_close": 15.5,
+            "fedwatch_dominant_pct": 85.0,
+        },
+        "priced_in_assessment": {
+            "dominant_driver": "Fed rate cut expectations",
+            "priced_in_score": 5,
+            "sell_the_news_risk": "low",
+            "cot_positioning_percentile": 50,
+            "retail_sentiment_percentile": 50,
+        },
+    }
+
+    res = await executor._tool_submit_fundamental_brief(payload)
+    errors = res.get("errors", [])
+    # Must NOT have any INVALIDATION_PRICE_HALLUCINATION errors
+    assert not any("INVALIDATION_PRICE_HALLUCINATION" in err for err in errors), f"Unexpected price errors: {errors}"
+    assert res.get("status") == "saved"

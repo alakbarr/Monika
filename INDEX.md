@@ -14323,6 +14323,24 @@
     - `action_allow_session() -> None`
     - `action_deny() -> None`
 
+#### `command_palette.py` - *Quick Command Palette Modal Screen for Monika Textual TUI.*
+- **Path**: [`src/monika/interfaces/cli/overlays/command_palette.py`](src/monika/interfaces/cli/overlays/command_palette.py)
+- **Classes**:
+  - `class CommandPaletteModalScreen(ModalScreen[Optional[str]])`: Modal screen for searching and executing TUI commands.
+    - `compose() -> ComposeResult`
+    - `on_input_changed(event: Input.Changed) -> None`
+    - `on_option_list_option_selected(event: OptionList.OptionSelected) -> None`
+    - `on_input_submitted(event: Input.Submitted) -> None`
+    - `action_dismiss_modal() -> None`
+
+#### `help_modal.py` - *Interactive Help & Keyboard Reference Modal Screen (TUI-10).*
+- **Path**: [`src/monika/interfaces/cli/overlays/help_modal.py`](src/monika/interfaces/cli/overlays/help_modal.py)
+- **Classes**:
+  - `class HelpModalScreen(ModalScreen[None])`: Modal screen displaying keyboard shortcuts and command reference.
+    - `action_dismiss_modal() -> None` - *Dismiss the help modal screen.*
+    - `compose() -> ComposeResult`
+    - `on_button_pressed(event: Button.Pressed) -> None`
+
 #### `plugin_install_modal.py` - *Interactive Modal Dialog for Installing Third-Party & Community Plugins into Monika.*
 - **Path**: [`src/monika/interfaces/cli/overlays/plugin_install_modal.py`](src/monika/interfaces/cli/overlays/plugin_install_modal.py)
 - **Classes**:

@@ -9,6 +9,7 @@ Second-pass verification, breaking news cross-checks, calendar corroboration, an
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Optional
 
 from sqlalchemy import select
@@ -415,12 +416,23 @@ Respond JSON array of objects:
                         "critical geopolitics",
                     ]
 
-                    if target == "HIGH" and any(kw in reason_lower for kw in downgrade_indicators):
+                    def _has_positive_indicator(text_lower: str, indicators: list[str]) -> bool:
+                        clauses = re.split(r"([.;]|\b(?:but|however|although|yet)\b)", text_lower)
+                        for clause in clauses:
+                            neg_match = re.search(
+                                r"\b(?:without|no|not|neither|nor|lack\s+of|absence\s+of|free\s+of)\b", clause
+                            )
+                            pos_part = clause[: neg_match.start()] if neg_match else clause
+                            if any(kw in pos_part for kw in indicators):
+                                return True
+                        return False
+
+                    if target == "HIGH" and _has_positive_indicator(reason_lower, downgrade_indicators):
                         logger.warning(
                             f"[HIGH/MEDIUM Boundary] Contradiction caught & reconciled: Target HIGH overridden to MEDIUM for '{item.title[:50]}' because reason states: '{reason}'"
                         )
                         target = "MEDIUM"
-                    elif target == "MEDIUM" and any(kw in reason_lower for kw in upgrade_indicators):
+                    elif target == "MEDIUM" and _has_positive_indicator(reason_lower, upgrade_indicators):
                         logger.warning(
                             f"[HIGH/MEDIUM Boundary] Contradiction caught & reconciled: Target MEDIUM upgraded to HIGH for '{item.title[:50]}' because reason states: '{reason}'"
                         )

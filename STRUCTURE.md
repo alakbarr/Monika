@@ -1904,6 +1904,8 @@ Monika/
 │       │   │   ├── overlays/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── approval_modal.py
+│       │   │   │   ├── command_palette.py
+│       │   │   │   ├── help_modal.py
 │       │   │   │   └── plugin_install_modal.py
 │       │   │   ├── subcommands/
 │       │   │   │   ├── __init__.py
@@ -3195,7 +3197,8 @@ Monika/
 │   │   ├── README.md
 │   │   ├── runtime_performance_and_stability_architecture.md
 │   │   ├── runtime_storage_separation.md
-│   │   └── SITEMAP.md
+│   │   ├── SITEMAP.md
+│   │   └── ui_ux_overhaul_v6.md
 │   ├── images/
 │   │   ├── dashboard/
 │   │   │   ├── 01_tui_overview_dark.svg
@@ -3234,7 +3237,9 @@ Monika/
 │   │   │   │   └── summary.md
 │   │   │   ├── 02/
 │   │   │   │   └── summary.md
-│   │   │   └── 03/
+│   │   │   ├── 03/
+│   │   │   │   └── summary.md
+│   │   │   └── 04/
 │   │   │       └── summary.md
 │   │   ├── surfaces/
 │   │   │   ├── TUI-DASH-OVERVIEW.md
@@ -3286,4 +3291,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 284 | **Total Tracked Files**: 2972
+**Total Tracked Directories**: 285 | **Total Tracked Files**: 2976

@@ -445,6 +445,51 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                 "JPY": "USDJPY",
             }
 
+            NON_PRICE_UNITS = re.compile(
+                r"^(?:%|pct\b|percent\b|bps\b|bp\b|basis\s+points?\b|"
+                r"vix\b|mn\b|m\b|b\b|billion\b|million\b|barrels?\b|bpd\b|mbpd\b|"
+                r"contracts?\b|lots?\b|odds\b|prob\b|probability\b|shares?\b|"
+                r"outflows?\b|inflows?\b|days?\b|hours?\b|h\b|d\b|mo\b|yr\b|years?\b|"
+                r"rsi\b|points?\b|pts\b)",
+                re.IGNORECASE,
+            )
+
+            EXTERNAL_METRIC_KEYWORDS = {
+                "vix",
+                "dxy",
+                "us10y",
+                "10y",
+                "yield",
+                "rate",
+                "rates",
+                "spread",
+                "rsi",
+                "ma",
+                "ema",
+                "odds",
+                "prob",
+                "probability",
+                "inventory",
+                "barrel",
+                "barrels",
+                "bpd",
+                "mbpd",
+                "draw",
+                "build",
+                "flows",
+                "cme",
+                "fedwatch",
+                "outflows",
+                "inflows",
+            }
+
+            PRICE_REGEX = re.compile(
+                r"(?:(?:price|spot|level|closes?|breaks?|trades?|crosses?|drops?|falls?|rises?|d1\s+close|h4\s+close|h1\s+close)"
+                r"\s*(?:at|of|above|below|>\s*|<\s*)?\s*|\$)"
+                r"([0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]+)?)",
+                re.IGNORECASE,
+            )
+
             for source_label, key, text in items_to_check:
                 lookup_sym = ccy_to_pair.get(key.upper(), key.upper())
                 # If key was USD, skip FX comparison if it refers to DXY / yield / generic
@@ -455,8 +500,58 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                 if any(kw in text_lower for kw in ("dxy", "dollar index", "yield", "bps", "fed funds", "cut rates")):
                     continue
 
-                price_matches = re.findall(r"\$?\b([0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]+)?)\b", text)
-                if not price_matches:
+                candidate_prices: List[float] = []
+
+                # Case 1: Pure numeric or dollar string (e.g. from structured per_asset_macro_matrix invalidation_level)
+                clean_text = text.strip()
+                if re.match(r"^\$?[0-9]{1,6}(?:,[0-9]{3})*(?:\.[0-9]+)?$", clean_text):
+                    try:
+                        cand = float(clean_text.replace("$", "").replace(",", ""))
+                        if cand > 0:
+                            candidate_prices.append(cand)
+                    except ValueError:
+                        pass
+
+                # Case 2: Extract prices anchored by explicit price triggers or dollar signs
+                if not candidate_prices:
+                    for m in PRICE_REGEX.finditer(text):
+                        raw_val = m.group(1).replace(",", "")
+                        try:
+                            val = float(raw_val)
+                        except ValueError:
+                            continue
+
+                        # Check suffix for non-price units (e.g. %, bps, barrels)
+                        suffix = text[m.end() : m.end() + 25].strip()
+                        if NON_PRICE_UNITS.match(suffix):
+                            continue
+
+                        # Check prefix window for external metric indicators (e.g. VIX close above 25.0)
+                        prefix_start = max(0, m.start() - 35)
+                        prefix_words = set(re.findall(r"\b[a-z0-9]+\b", text_lower[prefix_start : m.start()]))
+                        if prefix_words & EXTERNAL_METRIC_KEYWORDS:
+                            if any(
+                                w in prefix_words
+                                for w in (
+                                    "vix",
+                                    "us10y",
+                                    "yield",
+                                    "rsi",
+                                    "odds",
+                                    "prob",
+                                    "inventory",
+                                    "barrel",
+                                    "draw",
+                                    "build",
+                                    "outflows",
+                                )
+                            ):
+                                continue
+
+                        if val > 0:
+                            candidate_prices.append(val)
+
+                if not candidate_prices:
                     continue
 
                 last_px_row = (
@@ -468,22 +563,26 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                     )
                 ).scalar_one_or_none()
                 if last_px_row and last_px_row > 0:
-                    for raw_px_str in price_matches:
-                        try:
-                            clean_px = float(raw_px_str.replace(",", ""))
-                            # Filter out small integers like dates (2026), percentages (2%), hours (24h)
-                            if clean_px <= 0 or (clean_px < 50 and last_px_row > 500):
+                    last_px = float(last_px_row)
+                    # Grounding check: if at least one cited price is within 25%, condition is grounded
+                    has_grounded = any(
+                        (abs(clean_px - last_px) / last_px) <= 0.25
+                        for clean_px in candidate_prices
+                        if not (clean_px < 50 and last_px > 500)
+                    )
+                    if not has_grounded:
+                        # Report hallucination on the primary deviating price
+                        for clean_px in candidate_prices:
+                            if clean_px <= 0 or (clean_px < 50 and last_px > 500):
                                 continue
-                            deviation = abs(clean_px - float(last_px_row)) / float(last_px_row)
+                            deviation = abs(clean_px - last_px) / last_px
                             if deviation > 0.25:
                                 errors.append(
                                     f"INVALIDATION_PRICE_HALLUCINATION: {source_label} for {key} ({lookup_sym}) cites "
                                     f"price {clean_px:.2f}, which deviates {deviation:.1%} (>25%) from current "
-                                    f"spot price {float(last_px_row):.2f}. Ground your invalidation on actual market quotes."
+                                    f"spot price {last_px:.2f}. Ground your invalidation on actual market quotes."
                                 )
                                 break
-                        except ValueError, TypeError:
-                            continue
 
         confidence_map = inp.get("currency_confidence", {})
         missing_conf = [c for c in non_neutral_currencies if c not in confidence_map]

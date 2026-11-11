@@ -241,9 +241,9 @@ class GuardianConfig(SubscriptableConfig):
 class MemorySupervisorConfig(SubscriptableConfig):
     enabled: bool | None = True
     interval_seconds: float | None = Field(default=30.0, ge=1.0)
-    warn_mb: float | None = Field(default=800.0, ge=50.0)
-    compact_mb: float | None = Field(default=1000.0, ge=100.0)
-    hard_limit_mb: float | None = Field(default=1400.0, ge=200.0)
+    warn_mb: float | None = Field(default=2400.0, ge=50.0)
+    compact_mb: float | None = Field(default=2800.0, ge=100.0)
+    hard_limit_mb: float | None = Field(default=3400.0, ge=200.0)
     cooldown_seconds: float | None = Field(default=300.0, ge=10.0)
 
 

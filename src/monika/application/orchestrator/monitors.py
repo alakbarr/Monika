@@ -441,13 +441,13 @@ class AgentMonitorsMixin:
             return
 
         # Adaptive threshold detection: when TimesFM / PyTorch foundation models are active,
-        # baseline RAM requires the ML-aware profile (~650-800 MB). If disabled, use standard profile.
+        # baseline RAM requires the ML-aware profile (~2.0-2.1 GB). If disabled, use standard profile (~300-500 MB).
         tfm_cfg = getattr(self, "settings", {}).get("timesfm", {})
         ml_active = bool(tfm_cfg.get("enabled", True)) if isinstance(tfm_cfg, dict) else True
 
-        default_warn = DEFAULT_WARN_MB if ml_active else 400.0
-        default_compact = DEFAULT_COMPACT_MB if ml_active else 600.0
-        default_hard = DEFAULT_HARD_LIMIT_MB if ml_active else 800.0
+        default_warn = DEFAULT_WARN_MB if ml_active else 500.0
+        default_compact = DEFAULT_COMPACT_MB if ml_active else 750.0
+        default_hard = DEFAULT_HARD_LIMIT_MB if ml_active else 1000.0
 
         warn_mb = float(mem_cfg.get("warn_mb") or default_warn)
         compact_mb = float(mem_cfg.get("compact_mb") or default_compact)
