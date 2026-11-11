@@ -40,6 +40,103 @@ from monika.infrastructure.database.models import (
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
 
 
+def check_timesfm_sidecar_health(sidecar_url: str = "http://127.0.0.1:8001", timeout: float = 1.0) -> bool:
+    """Quick synchronous health check for TimesFM sidecar microservice."""
+    try:
+        import urllib.request
+
+        url = sidecar_url.rstrip("/") + "/health"
+        req = urllib.request.Request(url, headers={"User-Agent": "Monika-TimesFM-Probe/1.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def ensure_timesfm_sidecar_running(
+    sidecar_url: str = "http://127.0.0.1:8001",
+    wait_seconds: float = 5.0,
+    device: str = "cpu",
+    model_id: str = "google/timesfm-3.0-pytorch",
+    force_in_test: bool = False,
+) -> bool:
+    """
+    Ensure the local TimesFM 3.0 Sidecar microservice is running.
+    If offline, automatically spawns `scripts/timesfm_sidecar.py` in the background
+    with --parent-pid to guarantee clean automatic lifecycle management.
+    """
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+
+    if not force_in_test and (("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)):
+        return False
+
+    if check_timesfm_sidecar_health(sidecar_url, timeout=0.8):
+        return True
+
+    from monika.core.paths import get_repo_root
+
+    repo_root = get_repo_root()
+    script_path = repo_root / "scripts" / "timesfm_sidecar.py"
+    if not script_path.exists():
+        logger.warning(f"[TimesFMEngine] Sidecar script not found at {script_path}")
+        return False
+
+    python_exe = sys.executable or "python"
+    current_pid = os.getpid()
+    cmd = [
+        python_exe,
+        str(script_path),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8001",
+        "--device",
+        device,
+        "--model-id",
+        model_id,
+        "--parent-pid",
+        str(current_pid),
+    ]
+
+    logger.info(f"[TimesFMEngine] Auto-spawning TimesFM 3.0 Sidecar in background (parent_pid={current_pid})...")
+
+    try:
+        if os.name == "nt":
+            CREATE_NEW_PROCESS_GROUP = 0x00000200
+            DETACHED_PROCESS = 0x00000008
+            subprocess.Popen(
+                cmd,
+                creationflags=CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                cwd=str(repo_root),
+            )
+        else:
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                cwd=str(repo_root),
+            )
+
+        start_wait = time.perf_counter()
+        while time.perf_counter() - start_wait < wait_seconds:
+            time.sleep(0.5)
+            if check_timesfm_sidecar_health(sidecar_url, timeout=0.5):
+                logger.info("[TimesFMEngine] TimesFM 3.0 Sidecar is alive and healthy.")
+                return True
+    except Exception as e:
+        logger.warning(f"[TimesFMEngine] Failed to auto-spawn TimesFM sidecar: {e}")
+
+    return False
+
+
 class TimesFMEngine:
     """
     Time series forecasting engine using pretrained foundation models.
@@ -56,10 +153,26 @@ class TimesFMEngine:
         self.mode = str(tfm_cfg.get("mode", "sidecar")).lower()
         self.sidecar_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8001"))
         self.sidecar_timeout = float(tfm_cfg.get("sidecar_timeout", 3.0))
+        self.autospawn = bool(tfm_cfg.get("autospawn", True))
         self.context_length = int(tfm_cfg.get("context_length", 512))
         self.horizon_hours = int(tfm_cfg.get("horizon_hours", 24))
         self.cache_ttl_hours = float(tfm_cfg.get("cache_ttl_hours", 8.0))
         self.multivariate_covariates = tfm_cfg.get("multivariate_covariates", ["DXY", "US10Y", "XTIUSD"])
+
+        if self.enabled and self.mode == "sidecar" and self.autospawn:
+            try:
+                threading.Thread(
+                    target=ensure_timesfm_sidecar_running,
+                    kwargs={
+                        "sidecar_url": self.sidecar_url,
+                        "device": str(tfm_cfg.get("device", "cpu")),
+                        "model_id": str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),
+                    },
+                    daemon=True,
+                    name="TimesFM-Sidecar-AutoSpawner",
+                ).start()
+            except Exception as sp_err:
+                logger.debug(f"[TimesFMEngine] Auto-spawn thread dispatch notice: {sp_err}")
 
     @classmethod
     def get_model(cls, settings: Optional[dict] = None):

@@ -557,6 +557,21 @@ async def _acli_run(args: Any) -> None:
     except Exception as exc:
         logger.warning("[Antigravity] Notice while checking Antigravity Bridge: %s", exc)
 
+    # Auto-detect and spawn TimesFM 3.0 Sidecar if configured in settings
+    try:
+        from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
+
+        tfm_cfg = settings.get("timesfm", {})
+        if tfm_cfg.get("enabled", True) and tfm_cfg.get("mode", "sidecar") == "sidecar":
+            logger.info("[TimesFM] Ensuring TimesFM 3.0 Sidecar is running...")
+            ensure_timesfm_sidecar_running(
+                sidecar_url=str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8001")),
+                device=str(tfm_cfg.get("device", "cpu")),
+                model_id=str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),
+            )
+    except Exception as exc:
+        logger.warning("[TimesFM] Notice while checking TimesFM Sidecar: %s", exc)
+
     # 3. Init DB & Health Checks
     from monika.application.bootstrap import bootstrap_application
 

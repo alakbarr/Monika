@@ -13486,6 +13486,9 @@
     - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi TimesFM terbaru dari database yang masih valid (belum basi).*
     - `async get_or_generate_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi terbaru atau langsung komputasi & simpan jika belum ada.*
     - `async generate_and_store_universe_forecasts(session: AsyncSession, symbols: List[str], timeframe: str, ...) -> Dict[str, Any]` - *Batch generation untuk seluruh simbol di asset universe pada siklus analisis (CycleScheduler).*
+- **Top-Level Functions**:
+  - `check_timesfm_sidecar_health(sidecar_url: str, timeout: float) -> bool`: Quick synchronous health check for TimesFM sidecar microservice.
+  - `ensure_timesfm_sidecar_running(sidecar_url: str, wait_seconds: float, device: str, ...) -> bool`: Ensure the local TimesFM 3.0 Sidecar microservice is running.
 
 ### Folder: `src/monika/infrastructure/network` <a id="folder-srcmonikainfrastructurenetwork"></a>
 

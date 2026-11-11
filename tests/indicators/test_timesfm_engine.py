@@ -116,3 +116,44 @@ async def test_timesfm_sidecar_fallback_when_offline(db_session):
     assert fc["model_backend"] == "statistical_garch_fallback"
     assert fc["is_fallback"] is True
     assert "q50" in fc["quantiles"]
+
+
+def test_check_timesfm_sidecar_health():
+    from unittest.mock import MagicMock, patch
+    from monika.infrastructure.ml.timesfm_engine import check_timesfm_sidecar_health
+
+    mock_resp = MagicMock()
+    mock_resp.status = 200
+    mock_resp.__enter__.return_value = mock_resp
+
+    with patch("urllib.request.urlopen", return_value=mock_resp):
+        assert check_timesfm_sidecar_health("http://127.0.0.1:8001") is True
+
+    with patch("urllib.request.urlopen", side_effect=Exception("Connection refused")):
+        assert check_timesfm_sidecar_health("http://127.0.0.1:8001") is False
+
+
+def test_ensure_timesfm_sidecar_running_already_healthy():
+    from unittest.mock import patch
+    from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
+
+    with patch("monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health", return_value=True):
+        assert ensure_timesfm_sidecar_running(force_in_test=True) is True
+
+
+def test_ensure_timesfm_sidecar_running_spawns_process():
+    from unittest.mock import MagicMock, patch
+    from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
+
+    mock_proc = MagicMock()
+    with patch(
+        "monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health",
+        side_effect=[False, True],
+    ):
+        with patch("subprocess.Popen", return_value=mock_proc) as mock_popen:
+            success = ensure_timesfm_sidecar_running(wait_seconds=1.0, force_in_test=True)
+            assert success is True
+            assert mock_popen.called
+            call_args = mock_popen.call_args[0][0]
+            assert any("--parent-pid" in arg for arg in call_args)
+            assert any("timesfm_sidecar.py" in arg for arg in call_args)

@@ -266,6 +266,10 @@ trading:
     check_interval_minutes: 5
   timesfm:
     enabled: true
+    mode: sidecar
+    autospawn: true
+    sidecar_url: "http://127.0.0.1:8001"
+    sidecar_timeout: 3.0
     device: cuda
     model_id: google/timesfm-3.0-pytorch
     context_length: 512
