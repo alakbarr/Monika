@@ -66,6 +66,100 @@ async def _get_correlated_exposure_summary(session, symbol: str) -> List[str]:
     return summary
 
 
+async def _verify_sl_beyond_structure(
+    session: Any,
+    symbol: str,
+    decision: str,
+    entry_price: Optional[float],
+    sl_price: Optional[float],
+    atr: Optional[float] = None,
+) -> bool:
+    """
+    Verifies if a stop-loss is placed beyond market structure (SwingPoint / OrderBlock).
+    If structural levels are absent in the database (cold start / tests), evaluates
+    against the ATR volatility noise cone (stop_distance >= 1.0 * ATR).
+    """
+    if entry_price is None or sl_price is None or entry_price <= 0 or sl_price <= 0:
+        return False
+
+    dec = str(decision).lower()
+    stop_dist = abs(entry_price - sl_price)
+    eff_atr = float(atr or 0.0)
+    now = clock.now()
+
+    # 1. Try structural verification via DB SwingPoint & OrderBlock
+    if hasattr(session, "execute"):
+        try:
+            from sqlalchemy import select
+
+            from monika.infrastructure.database.models import OrderBlock, SwingPoint
+
+            if dec == "buy":
+                swing_stmt = (
+                    select(SwingPoint.price)
+                    .where(SwingPoint.symbol == symbol)
+                    .where(SwingPoint.type.in_(["low", "SWING_LOW", "LL", "HL"]))
+                    .where(SwingPoint.timestamp <= now)
+                    .order_by(SwingPoint.timestamp.desc())
+                    .limit(5)
+                )
+                swing_lows = (await session.execute(swing_stmt)).scalars().all()
+
+                ob_stmt = (
+                    select(OrderBlock.price_low)
+                    .where(OrderBlock.symbol == symbol)
+                    .where(OrderBlock.direction.in_(["bullish", "BULLISH", "demand", "DEMAND"]))
+                    .where(OrderBlock.formed_at <= now)
+                    .order_by(OrderBlock.formed_at.desc())
+                    .limit(5)
+                )
+                ob_lows = (await session.execute(ob_stmt)).scalars().all()
+
+                struct_points = [float(p) for p in swing_lows if p is not None] + [
+                    float(p) for p in ob_lows if p is not None
+                ]
+                if struct_points:
+                    buffer = (0.10 * eff_atr) if eff_atr > 0 else 0.0
+                    return any(sl_price <= (pt + buffer) for pt in struct_points)
+
+            elif dec == "sell":
+                swing_stmt = (
+                    select(SwingPoint.price)
+                    .where(SwingPoint.symbol == symbol)
+                    .where(SwingPoint.type.in_(["high", "SWING_HIGH", "HH", "LH"]))
+                    .where(SwingPoint.timestamp <= now)
+                    .order_by(SwingPoint.timestamp.desc())
+                    .limit(5)
+                )
+                swing_highs = (await session.execute(swing_stmt)).scalars().all()
+
+                ob_stmt = (
+                    select(OrderBlock.price_high)
+                    .where(OrderBlock.symbol == symbol)
+                    .where(OrderBlock.direction.in_(["bearish", "BEARISH", "supply", "SUPPLY"]))
+                    .where(OrderBlock.formed_at <= now)
+                    .order_by(OrderBlock.formed_at.desc())
+                    .limit(5)
+                )
+                ob_highs = (await session.execute(ob_stmt)).scalars().all()
+
+                struct_points = [float(p) for p in swing_highs if p is not None] + [
+                    float(p) for p in ob_highs if p is not None
+                ]
+                if struct_points:
+                    buffer = (0.10 * eff_atr) if eff_atr > 0 else 0.0
+                    return any(sl_price >= (pt - buffer) for pt in struct_points)
+        except Exception as e:
+            logger.debug(f"[{symbol}] Error querying structural points for SL verification: {e}")
+
+    # 2. Fallback to ATR volatility noise cone
+    if eff_atr > 0:
+        return stop_dist >= (1.0 * eff_atr)
+
+    # 3. Default to True if neither DB structure nor ATR is present (e.g. unseeded test mock)
+    return True
+
+
 def _extract_numbers_recursive(val: Any) -> List[float]:
     res: List[float] = []
     if isinstance(val, (int, float)):

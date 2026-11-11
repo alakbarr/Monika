@@ -20,6 +20,7 @@ import pandas as pd
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import monika.core.primitives.clock as clock
 from monika.domain.market.instrument_identity import resolve_instrument_identity
 from monika.core.container import ServiceContainer, get_container
 
@@ -141,6 +142,7 @@ class MarketDataService:
         count: int = 100,
         session: Optional[AsyncSession] = None,
         container: Optional[ServiceContainer] = None,
+        as_of: Optional[datetime] = None,
     ) -> List[Dict[str, Any]]:
         """
         Unified bar fetcher with cascade:
@@ -166,11 +168,13 @@ class MarketDataService:
             try:
                 from monika.infrastructure.database.models import PriceOHLCV
 
+                eff_now = as_of or clock.now()
                 rows = (
                     (
                         await session.execute(
                             select(PriceOHLCV)
                             .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == timeframe)
+                            .where(PriceOHLCV.timestamp <= eff_now)
                             .order_by(PriceOHLCV.timestamp.desc())
                             .limit(count)
                         )
@@ -212,6 +216,16 @@ class MarketDataService:
             df = await loop.run_in_executor(None, _fetch_yf)
 
             if df is not None and not df.empty:
+                if as_of is not None:
+                    try:
+                        eff_cutoff = pd.Timestamp(as_of)
+                        if getattr(df.index, "tz", None) is not None and eff_cutoff.tz is None:
+                            eff_cutoff = eff_cutoff.tz_localize("UTC")
+                        elif getattr(df.index, "tz", None) is None and eff_cutoff.tz is not None:
+                            eff_cutoff = eff_cutoff.tz_localize(None)
+                        df = df[df.index <= eff_cutoff]
+                    except Exception:
+                        pass
                 df = df.tail(count)
                 bars = []
                 for row in df.itertuples():

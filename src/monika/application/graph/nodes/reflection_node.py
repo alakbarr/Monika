@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from langchain_core.runnables.config import RunnableConfig
 
@@ -156,46 +156,67 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
     except Exception as e:
         logger.debug(f"[Reflection] Cross-pair contradiction check failed: {e}")
 
-    CORRELATION_GROUPS = {
-        "usd_long": ["EURUSD_sell", "GBPUSD_sell", "AUDUSD_sell", "USDJPY_buy", "XAUUSD_sell"],
-        "usd_short": ["EURUSD_buy", "GBPUSD_buy", "AUDUSD_buy", "USDJPY_sell", "XAUUSD_buy"],
-    }
+    # Dynamic net currency exposure decomposition across all major currencies
+    # Base currency gets +1 for BUY, -1 for SELL
+    # Quote currency gets -1 for BUY, +1 for SELL
+    # Limits net directional concentration per currency to <= 2
+    filtered_actionable = []
+    running_exposure: Dict[str, int] = {}
+    throttled_trades: List[str] = []
 
-    usd_exposure = {}
-    for sym, r in actionable:
-        direction = r.get("decision", "wait")
-        key = f"{sym}_{direction}"
-        for group_name, members in CORRELATION_GROUPS.items():
-            if key in members:
-                usd_exposure[group_name] = usd_exposure.get(group_name, 0) + 1
+    # Sort actionable trades by confidence descending, so highest-conviction trades claim exposure first
+    sorted_trades = sorted(
+        actionable,
+        key=lambda x: (
+            float(x[1].get("confidence", 0.0) or 0.0),
+            float(x[1].get("confluence_score", 0.0) or 0.0),
+        ),
+        reverse=True,
+    )
 
-    max_same_direction = max(usd_exposure.values()) if usd_exposure else 0
-    if max_same_direction >= 3:
-        direction_str = (
-            "LONG USD" if usd_exposure.get("usd_long", 0) > usd_exposure.get("usd_short", 0) else "SHORT USD"
+    for sym, r in sorted_trades:
+        direction = str(r.get("decision", "wait")).lower()
+        if direction not in ("buy", "sell"):
+            filtered_actionable.append((sym, r))
+            continue
+
+        import re
+
+        clean_sym = re.sub(r"[^A-Z]", "", sym.upper())[:6]
+        base, quote = SYMBOL_CURRENCY_MAP.get(sym, SYMBOL_CURRENCY_MAP.get(clean_sym, (None, None)))
+        if base is None and len(clean_sym) == 6:
+            base, quote = clean_sym[:3], clean_sym[3:]
+
+        if not base or not quote:
+            filtered_actionable.append((sym, r))
+            continue
+
+        base_delta = 1 if direction == "buy" else -1
+        quote_delta = -1 if direction == "buy" else 1
+
+        new_base_exp = running_exposure.get(base, 0) + base_delta
+        new_quote_exp = running_exposure.get(quote, 0) + quote_delta
+
+        if abs(new_base_exp) > 2 or abs(new_quote_exp) > 2:
+            offending_ccy = base if abs(new_base_exp) > 2 else quote
+            curr_exp = running_exposure.get(offending_ccy, 0)
+            logger.warning(
+                f"[Reflection] Throttling {sym} {direction.upper()}: net currency exposure on {offending_ccy} "
+                f"would exceed maximum limit of 2 (current={curr_exp}, new={curr_exp + (base_delta if offending_ccy == base else quote_delta)}). "
+                f"Filtering to prevent correlated currency concentration."
+            )
+            throttled_trades.append(f"{sym}_{direction}")
+            continue
+
+        running_exposure[base] = new_base_exp
+        running_exposure[quote] = new_quote_exp
+        filtered_actionable.append((sym, r))
+
+    if throttled_trades:
+        summary["reflection_filtered"] = (
+            f"Throttled {len(throttled_trades)} trades exceeding net currency limit: {', '.join(throttled_trades)}"
         )
-        logger.warning(
-            f"[Reflection] Extreme {direction_str} bias: {max_same_direction} correlated pairs. "
-            f"Filtering to max 2 trades in same direction."
-        )
-        # Keep only highest confidence 2 in dominant correlated direction
-        dominant_group = (
-            "usd_long" if usd_exposure.get("usd_long", 0) >= usd_exposure.get("usd_short", 0) else "usd_short"
-        )
-        dominant_members = CORRELATION_GROUPS[dominant_group]
-        filtered = []
-        same_dir_count = 0
-        for sym, r in sorted(actionable, key=lambda x: x[1].get("confidence", 0), reverse=True):
-            direction = r.get("decision", "wait")
-            key = f"{sym}_{direction}"
-            if key in dominant_members:
-                if same_dir_count < 2:
-                    filtered.append((sym, r))
-                    same_dir_count += 1
-            else:
-                filtered.append((sym, r))
-        actionable = filtered
-        summary["reflection_filtered"] = f"Reduced from {max_same_direction} to 2 correlated trades"
+        actionable = filtered_actionable
 
     # === CHECK 2: Score inflation pattern detection ===
     confluence_scores = [r.get("confluence_score") for _, r in actionable if r.get("confluence_score") is not None]
@@ -272,6 +293,7 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
     return {
         "summary": summary,
         "actionable_trades": actionable,
+        "approved_trades": actionable,
         "asset_analyses": asset_analyses,
         "reflection_applied": True,
     }

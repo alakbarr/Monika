@@ -10,6 +10,7 @@ and enforce deterministic cross-asset trade admissibility.
 from dataclasses import dataclass
 from enum import Enum
 import logging
+import math
 from typing import Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.RegimeClassifier")
@@ -52,28 +53,48 @@ class RegimeClassifier:
         cls,
         dxy: float,
         us10y_yield: Optional[float] = None,
+        *,
+        real_yield: Optional[float] = None,
+        nominal_yield: Optional[float] = None,
     ) -> MacroEnvironment:
-        """Classify macro environment from point-in-time DXY and US 10Y yield."""
+        """Classify macro environment from point-in-time DXY and US 10Y real / nominal yield."""
         dxy_val = float(dxy) if dxy > 0 else 100.0
-        y_val = float(us10y_yield) if (us10y_yield is not None and us10y_yield > 0) else None
+
+        r_val = float(real_yield) if (real_yield is not None and not math.isnan(float(real_yield))) else None
+        n_val = float(nominal_yield) if (nominal_yield is not None and float(nominal_yield) > 0.0) else None
+
+        # Fallback if caller passed us10y_yield positionally
+        if r_val is None and n_val is None and us10y_yield is not None and float(us10y_yield) > 0.0:
+            if float(us10y_yield) >= 3.0:
+                n_val = float(us10y_yield)
+            else:
+                r_val = float(us10y_yield)
+
+        y_display = r_val if r_val is not None else n_val
 
         if dxy_val >= 101.0:
-            is_extreme_yield = y_val is not None and y_val >= 1.50
+            is_extreme_yield = False
+            if r_val is not None:
+                is_extreme_yield = r_val >= 1.50
+            elif n_val is not None:
+                is_extreme_yield = n_val >= 4.50
+
             if is_extreme_yield:
+                yield_desc = f"10Y Real Yield={r_val:.2f}%" if r_val is not None else f"10Y Nominal Yield={n_val:.2f}%"
                 return MacroEnvironment(
                     dxy_value=dxy_val,
-                    us10y_yield=y_val,
+                    us10y_yield=y_display,
                     regime=MacroRegime.LIQUIDITY_CONTRACTION,
                     allowed_commodity_longs=False,
                     allowed_crypto_longs=False,
                     reasoning=(
-                        f"Liquidity contraction regime: DXY={dxy_val:.2f} >= 101.0 and US 10Y Yield={y_val:.2f}% (extreme contraction). "
+                        f"Liquidity contraction regime: DXY={dxy_val:.2f} >= 101.0 and {yield_desc} (extreme contraction). "
                         "Long positions in commodities and crypto are strictly prohibited without structural deep discount exception."
                     ),
                 )
             return MacroEnvironment(
                 dxy_value=dxy_val,
-                us10y_yield=y_val,
+                us10y_yield=y_display,
                 regime=MacroRegime.STRONG_DOLLAR_EXPANSION,
                 allowed_commodity_longs=False,
                 allowed_crypto_longs=False,
@@ -86,7 +107,7 @@ class RegimeClassifier:
         if dxy_val < 99.5:
             return MacroEnvironment(
                 dxy_value=dxy_val,
-                us10y_yield=y_val,
+                us10y_yield=y_display,
                 regime=MacroRegime.RISK_ON_EXPANSION,
                 allowed_commodity_longs=True,
                 allowed_crypto_longs=True,
@@ -98,7 +119,7 @@ class RegimeClassifier:
 
         return MacroEnvironment(
             dxy_value=dxy_val,
-            us10y_yield=y_val,
+            us10y_yield=y_display,
             regime=MacroRegime.NEUTRAL,
             allowed_commodity_longs=True,
             allowed_crypto_longs=True,
@@ -116,6 +137,9 @@ class RegimeClassifier:
         technical_bias: Optional[str] = None,
         confluence_score: Optional[int] = None,
         macro_catalyst_override: bool = False,
+        *,
+        real_yield: Optional[float] = None,
+        nominal_yield: Optional[float] = None,
     ) -> Tuple[bool, str]:
         """
         Validates whether a proposed trade direction is permitted under current macro regime.
@@ -126,7 +150,7 @@ class RegimeClassifier:
             # Shorting or waiting is always permissible under strong dollar regimes
             return True, "Direction aligns with or is unaffected by macro regime"
 
-        env = cls.classify(dxy=dxy, us10y_yield=us10y_yield)
+        env = cls.classify(dxy=dxy, us10y_yield=us10y_yield, real_yield=real_yield, nominal_yield=nominal_yield)
         sym_upper = symbol.upper()
 
         is_commodity = any(k in sym_upper for k in ("XAU", "XTI", "XBR", "GOLD", "OIL"))

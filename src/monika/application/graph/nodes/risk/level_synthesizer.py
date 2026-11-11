@@ -178,16 +178,46 @@ async def resolve_and_repair_levels(
                 else:
                     atr_val = entry_p * 0.005
 
+            digits = 5
+            try:
+                from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+                ident = resolve_instrument_identity(symbol)
+                if ident.point_size > 0:
+                    digits = max(0, int(round(-math.log10(ident.point_size))))
+            except Exception:
+                sym_u = symbol.upper()
+                if "JPY" in sym_u:
+                    digits = 3
+                elif any(k in sym_u for k in ("BTC", "ETH", "XAU", "GOLD", "OIL", "US30", "US500", "USTEC")):
+                    digits = 2
+
             if dec_u == "BUY":
-                sl_p = round(max(0.0001, entry_p - (1.5 * atr_val)), 5)
-                tp_p = round(entry_p + (3.0 * atr_val), 5)
+                sl_p = round(max(0.0001, entry_p - (1.5 * atr_val)), digits)
+                tp_p = round(entry_p + (3.0 * atr_val), digits)
             else:
-                sl_p = round(entry_p + (1.5 * atr_val), 5)
-                tp_p = round(max(0.0001, entry_p - (3.0 * atr_val)), 5)
+                sl_p = round(entry_p + (1.5 * atr_val), digits)
+                tp_p = round(max(0.0001, entry_p - (3.0 * atr_val)), digits)
 
             r["stop_loss"] = sl_p
             r["take_profit"] = tp_p
             logger.info(f"[LevelSynthesizer] Applied ATR fallback levels for {symbol} ({dec_u}): SL={sl_p}, TP={tp_p}")
+
+        # Fail-closed check: if geometry remains inverted or nonsensical, demote to wait
+        still_invalid = (
+            sl_p <= 0.0
+            or tp_p <= 0.0
+            or (dec_u == "BUY" and (sl_p >= entry_p or tp_p <= entry_p))
+            or (dec_u == "SELL" and (sl_p <= entry_p or tp_p >= entry_p))
+        )
+        if still_invalid:
+            logger.warning(
+                f"[LevelSynthesizer] GEOMETRIC_INVERSION: {symbol} ({dec_u}) remains invalid after synthesis "
+                f"(entry={entry_p}, sl={sl_p}, tp={tp_p}). Demoting to WAIT."
+            )
+            r["decision"] = "wait"
+            if ana:
+                ana.decision = "wait"
 
     # Synchronize to ana if available
     if ana:
@@ -198,17 +228,33 @@ async def resolve_and_repair_levels(
         if r.get("take_profit") is not None:
             ana.take_profit = r["take_profit"]
 
+    # Determine display digits for invalidation
+    digits = 5
+    try:
+        from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+        ident = resolve_instrument_identity(symbol)
+        if ident.point_size > 0:
+            digits = max(0, int(round(-math.log10(ident.point_size))))
+    except Exception:
+        sym_u = symbol.upper()
+        if "JPY" in sym_u:
+            digits = 3
+        elif any(k in sym_u for k in ("BTC", "ETH", "XAU", "GOLD", "OIL", "US30", "US500", "USTEC")):
+            digits = 2
+
     # Ensure invalidation narrative satisfies assertion minimum length (>= 10 chars)
     raw_inv = r.get("invalidation") or (getattr(ana, "invalidation", None) if ana else None)
     if not raw_inv or len(str(raw_inv).strip()) < 10:
         inv_d = r.get("invalidation_direction") or (getattr(ana, "invalidation_direction", None) if ana else None)
         if not inv_d:
             inv_d = "below" if dec_u == "BUY" else "above"
-        inv_p = (
+        inv_p = round(
             _safe_num(r.get("invalidation_price") or (getattr(ana, "invalidation_price", None) if ana else None))
-            or sl_p
+            or sl_p,
+            digits,
         )
-        norm_inv = f"Close {inv_d} {inv_p:.5f} invalidates market structure."
+        norm_inv = f"Close {inv_d} {inv_p:.{digits}f} invalidates market structure."
         r["invalidation"] = norm_inv
         r["invalidation_direction"] = inv_d
         r["invalidation_price"] = inv_p

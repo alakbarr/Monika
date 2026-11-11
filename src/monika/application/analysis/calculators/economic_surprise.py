@@ -114,10 +114,14 @@ async def compute_surprise_scores(session: AsyncSession) -> int:
             surprise = round((diff / 0.30) * 20.0, 4)
         else:
             # Normalisasi persentase deviasi dari forecast untuk metrik umum
-            if abs(forecast) > 0.001:
-                surprise = ((actual - forecast) / abs(forecast)) * 100.0
-            else:
+            # Hindari ledakan skor pembagian dekat-nol jika forecast sangat kecil
+            if abs(forecast) <= 0.001:
                 surprise = actual - forecast
+            elif abs(forecast) < 0.20:
+                scale = max(0.20, abs(forecast) * 0.50)
+                surprise = ((actual - forecast) / scale) * 20.0
+            else:
+                surprise = ((actual - forecast) / abs(forecast)) * 100.0
 
             # Inversi arah untuk metrik pengangguran/klaim lainnya
             if any(kw in name_lower for kw in _INVERTED_METRIC_KEYWORDS):
@@ -190,7 +194,7 @@ async def compute_cesi_index(
         impact_multiplier = 2.0 if impact == "HIGH" else (1.0 if impact == "MEDIUM" else 0.5)
         effective_weight = weight * impact_multiplier
 
-        score = float(ev.surprise_score or 0.0)
+        score = max(-40.0, min(40.0, float(ev.surprise_score or 0.0)))
         weighted_sum += score * effective_weight
         total_weights += effective_weight
 

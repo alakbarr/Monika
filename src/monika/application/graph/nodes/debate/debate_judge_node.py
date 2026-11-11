@@ -178,7 +178,7 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                         adj_rm = verdict.get("risk_multiplier")
                         if adj_rm is not None:
                             new_rm = float(adj_rm)
-                            if abs(new_rm - (ana.risk_multiplier or 1.0)) > 1e-4:
+                            if abs(new_rm - (getattr(ana, "risk_multiplier", 1.0) or 1.0)) > 1e-4:
                                 ana.was_debate_modified = True
                             ana.risk_multiplier = new_rm
                             if isinstance(r, dict):
@@ -287,25 +287,48 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                         break
                                 if hydrated_conf is not None:
                                     break
+                            if (hydrated_conf is None or hydrated_conf < 5) and hasattr(session, "execute"):
+                                try:
+                                    from monika.application.analysis.calculators.confluence_calculator import (
+                                        calculate_confluence,
+                                    )
+
+                                    conf_res = await calculate_confluence(
+                                        session=session,
+                                        symbol=sym,
+                                        direction=final_dec,
+                                        entry_price=getattr(ana, "entry_price", None),
+                                        sl=getattr(ana, "stop_loss", None),
+                                        tp=getattr(ana, "take_profit", None),
+                                        settings=settings,
+                                    )
+                                    calc_s = conf_res.get("computed_score")
+                                    if isinstance(calc_s, (int, float)) and calc_s >= 5:
+                                        hydrated_conf = int(calc_s)
+                                except Exception as calc_err:
+                                    logger.debug(
+                                        f"[{sym}] calculate_confluence inline fallback failed in debate_judge_node: {calc_err}"
+                                    )
+
                             if hydrated_conf is None or hydrated_conf < 5:
-                                bull_s = int(
-                                    state.get("bull_strength")
-                                    or deb.get("bull_strength")
-                                    or (verified_bull_claim or {}).get("strength_score")
-                                    or 0
+                                logger.warning(
+                                    f"[{sym}] Rejecting trade: confluence score ({hydrated_conf}) < 5 without synthetic elevation. Demoting to 'wait'."
                                 )
-                                bear_s = int(
-                                    state.get("bear_strength")
-                                    or deb.get("bear_strength")
-                                    or (bear_dissent or {}).get("risk_severity")
-                                    or (bear_dissent or {}).get("strength_score")
-                                    or 0
-                                )
-                                hydrated_conf = max(bull_s, bear_s, 6)
-                            ana.confluence_score = hydrated_conf
-                            if isinstance(r, dict):
-                                r["confluence_score"] = hydrated_conf
-                            verdict["confluence_score"] = hydrated_conf
+                                final_dec = "wait"
+                                verdict["final_decision"] = "wait"
+                                verdict["risk_multiplier"] = 0.0
+                                verdict["reason"] = f"Insufficient confluence score ({hydrated_conf or 0} < 5)"
+                                ana.decision = "wait"
+                                ana.confluence_score = hydrated_conf or 0
+                                if isinstance(r, dict):
+                                    r["confluence_score"] = hydrated_conf or 0
+                                    r["decision"] = "wait"
+                                verdict["confluence_score"] = hydrated_conf or 0
+                            else:
+                                ana.confluence_score = hydrated_conf
+                                if isinstance(r, dict):
+                                    r["confluence_score"] = hydrated_conf
+                                verdict["confluence_score"] = hydrated_conf
 
                         try:
                             from monika.infrastructure.database.models import DebateTranscript
@@ -340,16 +363,19 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 (original_context.get("rationale") or "")
                                 + f"\n[Debate Judge Verdict: {judge_reason_full}]"
                             ).strip()
-                            await DecisionLogger.log_paper_whatif(
-                                session=session,
-                                analysis_id=int(analysis_id or ana.id),
-                                symbol=sym,
-                                decision=original_context.get("decision", "wait"),
-                                confidence=ana.confidence or 0.0,
-                                confluence_score=ana.confluence_score,
-                                rationale=combined_rationale,
-                                reason=f"DEBATE_{final_dec.upper()}"[:50],
-                            )
+                            try:
+                                await DecisionLogger.log_paper_whatif(
+                                    session=session,
+                                    analysis_id=int(analysis_id or ana.id),
+                                    symbol=sym,
+                                    decision=original_context.get("decision", "wait"),
+                                    confidence=ana.confidence or 0.0,
+                                    confluence_score=ana.confluence_score,
+                                    rationale=combined_rationale,
+                                    reason=f"DEBATE_{final_dec.upper()}"[:50],
+                                )
+                            except Exception as dl_err:
+                                logger.debug(f"[{sym}] Non-fatal error logging paper what-if: {dl_err}")
                             ana.decision = "wait"
                             if isinstance(r, dict):
                                 r["decision"] = "wait"
@@ -469,43 +495,56 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                                 r["entry_price"] = b_ent
                                         has_valid_geom = True
 
-                            if not has_valid_geom and entry_px is not None:
-                                if curr_sl is not None and curr_tp is not None:
-                                    d1 = abs(entry_px - curr_sl)
-                                    d2 = abs(curr_tp - entry_px)
-                                    sl_dist = min(d1, d2) if (d1 > 0 and d2 > 0) else max(d1, d2, entry_px * 0.005)
-                                    tp_dist = max(d1, d2) if (d1 > 0 and d2 > 0) else sl_dist * 1.55
-                                    if tp_dist < sl_dist * 1.5:
-                                        tp_dist = sl_dist * 1.55
-                                else:
-                                    atr_est = _num(
-                                        (fact_sheet.get("atr") or fact_sheet.get("atr_14_h4"))
-                                        if isinstance(fact_sheet, dict)
-                                        else None
-                                    ) or (entry_px * 0.005)
-                                    sl_dist = atr_est * 1.05
-                                    tp_dist = sl_dist * 1.55
-                                if final_dec == "buy":
-                                    curr_sl = round(entry_px - sl_dist, 5)
-                                    curr_tp = round(entry_px + tp_dist, 5)
-                                else:
-                                    curr_sl = round(entry_px + sl_dist, 5)
-                                    curr_tp = round(entry_px - tp_dist, 5)
-                                has_valid_geom = True
+                            if not has_valid_geom:
+                                logger.warning(
+                                    f"[{sym}] Rejecting trade: inverted or unresolvable trade geometry for {final_dec} (entry={entry_px}, sl={curr_sl}, tp={curr_tp}). Demoting to 'wait'."
+                                )
+                                final_dec = "wait"
+                                verdict["final_decision"] = "wait"
+                                verdict["risk_multiplier"] = 0.0
+                                verdict["reason"] = (
+                                    f"GEOMETRIC_INVERSION: invalid {final_dec} geometry (entry={entry_px}, sl={curr_sl}, tp={curr_tp})"
+                                )
+                                ana.decision = "wait"
+                                if isinstance(r, dict):
+                                    r["decision"] = "wait"
+                            else:
+                                digits = 5
+                                try:
+                                    import math
 
-                            if curr_sl is not None:
-                                ana.stop_loss = float(curr_sl)
-                                if isinstance(r, dict):
-                                    r["stop_loss"] = float(curr_sl)
-                            if curr_tp is not None:
-                                ana.take_profit = float(curr_tp)
-                                if isinstance(r, dict):
-                                    r["take_profit"] = float(curr_tp)
-                            if entry_px is not None and not entry_zone_data.get("price"):
-                                entry_zone_data["price"] = float(entry_px)
-                                ana.entry_zone = json.dumps(entry_zone_data)
-                                if isinstance(r, dict) and not r.get("entry_price"):
-                                    r["entry_price"] = float(entry_px)
+                                    from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+                                    ident = resolve_instrument_identity(sym)
+                                    if ident.point_size > 0:
+                                        digits = max(0, int(round(-math.log10(ident.point_size))))
+                                except Exception:
+                                    sym_u = sym.upper()
+                                    if "JPY" in sym_u:
+                                        digits = 3
+                                    elif any(
+                                        k in sym_u
+                                        for k in ("BTC", "ETH", "XAU", "GOLD", "OIL", "US30", "US500", "USTEC")
+                                    ):
+                                        digits = 2
+
+                                if curr_sl is not None:
+                                    curr_sl = round(float(curr_sl), digits)
+                                    ana.stop_loss = float(curr_sl)
+                                    if isinstance(r, dict):
+                                        r["stop_loss"] = float(curr_sl)
+                                if curr_tp is not None:
+                                    curr_tp = round(float(curr_tp), digits)
+                                    ana.take_profit = float(curr_tp)
+                                    if isinstance(r, dict):
+                                        r["take_profit"] = float(curr_tp)
+                                if entry_px is not None:
+                                    entry_px = round(float(entry_px), digits)
+                                    if not entry_zone_data.get("price"):
+                                        entry_zone_data["price"] = float(entry_px)
+                                        ana.entry_zone = json.dumps(entry_zone_data)
+                                    if isinstance(r, dict) and not r.get("entry_price"):
+                                        r["entry_price"] = float(entry_px)
 
                             await session.commit()
 

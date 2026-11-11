@@ -556,11 +556,14 @@ class MarketStructureService(DomainMarketStructureAnalyzer):
             .where(FVGZone.filled_at < cutoff_fvg)
         )
 
+        from monika.core.primitives import clock
+
         last_bar = (
             await self.session.execute(
                 select(PriceOHLCV)
                 .where(PriceOHLCV.symbol == sym)
                 .where(PriceOHLCV.timeframe == tf)
+                .where(PriceOHLCV.timestamp <= clock.now())
                 .order_by(PriceOHLCV.timestamp.desc())
                 .limit(1)
             )
@@ -575,7 +578,7 @@ class MarketStructureService(DomainMarketStructureAnalyzer):
             "H1": 200,
         }
 
-        now_utc = datetime.now(timezone.utc)
+        now_utc = clock.now()
         tf_hours = {"H1": 1, "H4": 4, "D1": 24}.get(tf, 4)
         max_age_hours = MAX_FVG_AGE_BARS.get(tf, 100) * tf_hours
 

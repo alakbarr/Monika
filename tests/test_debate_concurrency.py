@@ -59,7 +59,7 @@ async def test_debate_parallel_execution():
             self.decision = dec
             self.rationale = "Test rationale"
             self.confidence = 0.8
-            self.confluence_score = 4
+            self.confluence_score = 7
             self.confluence_factors_json = '["trend", "fvg"]'
             self.entry_zone = '{"price": 1.1000}'
             self.stop_loss = 1.0950

@@ -31,7 +31,7 @@ class OrderFlowService:
     """Application Service for Order Flow querying and execution."""
 
     @staticmethod
-    async def fetch_latest_order_flow(session: Any, symbol: str) -> OrderFlowSnapshot:
+    async def fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any] = None) -> OrderFlowSnapshot:
         """Ambil snapshot order flow terbaru dari database atau hitung on-the-fly."""
         row = None
         if session is not None:
@@ -62,8 +62,33 @@ class OrderFlowService:
             except Exception:
                 pass
 
+        df = None
+        if session is not None:
+            try:
+                import monika.core.primitives.clock as clock
+
+                eff_as_of = as_of or clock.now()
+                bars = (
+                    await session.execute(
+                        select(PriceOHLCV.close, PriceOHLCV.volume)
+                        .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H1")
+                        .where(PriceOHLCV.timestamp <= eff_as_of)
+                        .order_by(PriceOHLCV.timestamp.desc())
+                        .limit(200)
+                    )
+                ).all()
+                if bars and len(bars) >= 2:
+                    df = pd.DataFrame(
+                        {
+                            "close": [float(b[0]) for b in reversed(bars)],
+                            "volume": [float(b[1] or 1.0) for b in reversed(bars)],
+                        }
+                    )
+            except Exception as b_err:
+                logger.debug(f"Failed querying fallback PriceOHLCV for order flow {symbol}: {b_err}")
+
         engine = OrderFlowEngine()
-        return await engine.analyze_order_flow(session, symbol)
+        return await engine.analyze_order_flow(session, symbol, df=df)
 
 
 # Module-level convenience function

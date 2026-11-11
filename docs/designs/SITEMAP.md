@@ -53,6 +53,8 @@ flowchart TD
 | [Ultra-Lightweight 24/7 Stability & High-Throughput](monika_ultra_lightweight_stability_spec.md) | Antigravity Core / 2026-11-04 | `Implemented` | `data_ingestion`, `indicators`, `network`, `database` | `src/monika/infrastructure/`, `src/monika/domain/indicators/`, `src/monika/application/services/` |
 | [UI/UX Overhaul v6.0 — Institutional Swiss Precision](ui_ux_overhaul_v6.md) | Antigravity Design / 2026-11-11 | `Implemented` | `frontend`, `interfaces/cli`, `interfaces/cli/tui_app`, `interfaces/dashboard` | `frontend/src/`, `src/monika/interfaces/cli/`, `design/tokens/monika-tokens.json` |
 | [Mechanical Fortress & Execution Hardening](risk_gate_and_execution_fortress_hardening.md) | Antigravity AI Engine / 2026-11-11 | `In Review` | `domain/risk`, `application/execution`, `application/graph/nodes` | `src/monika/domain/risk/`, `src/monika/application/execution/`, `src/monika/application/graph/nodes/` |
+| [Market Intelligence & Cognitive Graph Hardening](intelligence_and_cognitive_graph_hardening.md) | Antigravity AI Engine / 2026-11-11 | `Draft` | `application/graph`, `infrastructure/ml`, `domain/indicators`, `domain/macro` | `src/monika/application/graph/nodes/`, `src/monika/infrastructure/ml/`, `src/monika/domain/macro/` |
+| [24/7 Runtime Hardening & Performance](monika_performance_and_architecture_hardening.md) | Antigravity Core / 2026-11-11 | `Draft` | `database`, `ml`, `indicators`, `orchestrator`, `core/native` | `src/monika/infrastructure/database/`, `src/monika/infrastructure/ml/`, `src/monika/core/native/` |
 | *(Example / Template)* | Monika Team | Template | `domain/risk` | `src/monika/domain/risk/` |
 
 > *Status values: `Draft` | `In Review` | `Approved` | `Implemented` | `Deprecated`*

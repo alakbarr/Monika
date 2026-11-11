@@ -462,7 +462,8 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 if dxy_row and getattr(dxy_row, "close", None) is not None:
                     dxy_val = float(dxy_row.close)
 
-            yield_val: Optional[float] = None
+            real_yield_val: Optional[float] = None
+            nominal_yield_val: Optional[float] = None
             if yield_cls is not None:
                 for tenor in ("10Y_REAL", "10Y"):
                     yield_stmt = (
@@ -474,8 +475,13 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                     )
                     yield_row = (await session.execute(yield_stmt)).scalar_one_or_none()
                     if yield_row and getattr(yield_row, "yield_percent", None) is not None:
-                        yield_val = float(yield_row.yield_percent)
-                        break
+                        val = float(yield_row.yield_percent)
+                        if tenor == "10Y_REAL":
+                            real_yield_val = val
+                            break
+                        else:
+                            nominal_yield_val = val
+                            break
 
             dr_pos = getattr(proposal, "dealing_range_pos", None) or (
                 proposal.get("dealing_range_pos") if isinstance(proposal, dict) else None
@@ -495,11 +501,13 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 symbol=symbol,
                 direction=direction,
                 dxy=dxy_val,
-                us10y_yield=yield_val,
+                us10y_yield=(real_yield_val if real_yield_val is not None else nominal_yield_val),
                 dealing_range_pos=dr_pos,
                 technical_bias=tech_bias,
                 confluence_score=conf_score,
                 macro_catalyst_override=macro_override,
+                real_yield=real_yield_val,
+                nominal_yield=nominal_yield_val,
             )
         except Exception as e:
             logger.warning(f"Macro regime check error: {e}")

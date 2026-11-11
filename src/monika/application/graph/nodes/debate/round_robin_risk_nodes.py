@@ -34,6 +34,7 @@ from monika.application.graph.nodes.debate.helpers import (
     _apply_deterministic_risk_clamp,
     _get_correlated_exposure_summary,
     _get_recent_sl_streak,
+    _verify_sl_beyond_structure,
     compute_actual_risk_state,
     resolve_debate_timeout,
     sync_facade_patches,
@@ -85,6 +86,16 @@ async def _build_strict_context(
             if sl_dist > 0:
                 rr_ratio = tp_dist / sl_dist
 
+    atr_h4_val = fact_sheet.get("atr_14_h4") if fact_sheet else None
+    is_beyond_struct = await _verify_sl_beyond_structure(
+        s_inner,
+        sym,
+        ana.decision,
+        entry_price,
+        getattr(ana, "stop_loss", None),
+        atr=float(atr_h4_val) if atr_h4_val else None,
+    )
+
     strict_context = {
         "symbol": sym,
         "decision": ana.decision.upper(),
@@ -97,7 +108,7 @@ async def _build_strict_context(
         "recent_sl_streak_this_symbol": await _get_recent_sl_streak(s_inner, sym),
         "correlated_open_positions": await _get_correlated_exposure_summary(s_inner, sym),
         "rr_ratio": rr_ratio,
-        "sl_beyond_structure": True,
+        "sl_beyond_structure": is_beyond_struct,
         "user_market_intel": rel_intel,
     }
 
