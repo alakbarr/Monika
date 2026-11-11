@@ -362,22 +362,8 @@ export const PositionsTable: React.FC = () => {
           </div>
 
           {/* Right: Operational Action Triggers */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              onClick={() => {
-                sounds.playClick('typewriter');
-                setOrderDrawerSymbol(open[0]?.symbol || 'EURUSD');
-                setIsOrderDrawerOpen(true);
-              }}
-              className="editorial-btn"
-              style={{ padding: '4px 10px' }}
-              title="Open quick discretionary ticket for selected instrument"
-            >
-              QUICK TICKET
-            </button>
-
-            {open.length > 0 && (
+          {open.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <button
                 type="button"
                 disabled={isBulkBeRunning}
@@ -388,9 +374,7 @@ export const PositionsTable: React.FC = () => {
               >
                 {isBulkBeRunning ? 'SETTING…' : 'BULK BE'}
               </button>
-            )}
 
-            {open.length > 0 && (
               <button
                 type="button"
                 disabled={isBatchClosing}
@@ -404,8 +388,8 @@ export const PositionsTable: React.FC = () => {
               >
                 {isBatchClosing ? 'CLOSING…' : 'CLOSE ALL'}
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       }
       padding="0"
@@ -446,7 +430,7 @@ export const PositionsTable: React.FC = () => {
             setOrderDrawerSymbol('EURUSD');
             setIsOrderDrawerOpen(true);
           }}
-          style={{ minHeight: '44px', padding: '14px' }}
+          style={{ minHeight: '44px', padding: '14px 18px' }}
         />
       ) : (
         <div

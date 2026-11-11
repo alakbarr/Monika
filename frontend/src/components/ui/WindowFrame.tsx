@@ -162,7 +162,7 @@ export const WindowFrame: React.FC<WindowFrameProps> = ({
       {toolbar && !isCollapsed && (
         <div
           style={{
-            padding: '10px 0',
+            padding: '10px 18px',
             borderBottom: '1px solid var(--color-rule)',
             display: 'flex',
             alignItems: 'center',

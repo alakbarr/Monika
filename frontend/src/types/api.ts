@@ -171,6 +171,16 @@ export interface Brief {
     }>;
     risk_sentiment: 'risk-on' | 'risk-off' | 'mixed';
     confidence: number;
+    yield_curve_regime?: string | null;
+    systemic_liquidity_trend?: string | null;
+    key_data_points_used?: {
+      dxy_trend_5d?: string | null;
+      vix_close?: number | null;
+      cot_leveraged_long_pct?: number | null;
+      fedwatch_dominant_pct?: number | null;
+      fedwatch_repricing_delta_pct?: number | null;
+      treasury_10y_yield_pct?: number | null;
+    } | null;
     priced_in_assessment?: {
       dominant_driver?: string;
       priced_in_score?: number;

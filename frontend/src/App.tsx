@@ -81,6 +81,19 @@ import { usePolling } from './hooks/usePolling';
 import { fmt, assessmentColor } from './lib/formatters';
 import './App.css';
 
+const formatMacroNarrative = (raw?: string | null): string => {
+  if (!raw) return '';
+  // Ensure any ### section headers have double newlines before and a newline after
+  let text = raw.replace(/([^\n])\s*(###+\s+)/g, '$1\n\n$2');
+  // If headers lack a newline after the title before body text:
+  // e.g. "### 1. Macro Regime & Sentiment Global markets operate..."
+  text = text.replace(
+    /(###+\s+[^\n#]+?)(?=\s+(?:Global|Monetary|Yield|Commodities|Tactical|The|In|Across|[A-Z][a-z]+ markets))/g,
+    '$1\n\n'
+  );
+  return text;
+};
+
 const App: React.FC = () => {
   const { activeTab, setActiveTab, setTheme, brief, analyses, selectedSymbol, fetchAll, setAgentSheetOpen } =
     useDashboardStore();
@@ -285,6 +298,7 @@ const App: React.FC = () => {
                 </div>
 
                 <aside
+                  className="overview-aside"
                   style={{
                     borderLeft: '1px solid var(--color-rule)',
                     paddingLeft: '28px',
@@ -294,13 +308,16 @@ const App: React.FC = () => {
                   }}
                 >
                   {/* Editorial Investment Dispatch Pull-Quote */}
-                  <section className="editorial-section swiss-crosshair" style={{ paddingTop: '16px' }}>
+                  <section
+                    className="editorial-section swiss-crosshair"
+                    style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}
+                  >
                     <div
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
-                        marginBottom: '12px',
+                        marginBottom: '2px',
                       }}
                     >
                       <span className="section-kicker">LATEST INVESTMENT DISPATCH</span>
@@ -317,10 +334,10 @@ const App: React.FC = () => {
                           style={{
                             margin: 0,
                             fontFamily: 'var(--font-editorial)',
-                            fontSize: '26px',
-                            fontWeight: 400,
+                            fontSize: '24px',
+                            fontWeight: 500,
                             color: 'var(--color-ink)',
-                            lineHeight: 1.22,
+                            lineHeight: 1.25,
                           }}
                         >
                           {latestDispatch.symbol} —{' '}
@@ -334,13 +351,15 @@ const App: React.FC = () => {
                         <blockquote
                           style={{
                             margin: 0,
-                            paddingLeft: '16px',
-                            borderLeft: '2px solid var(--color-ink)',
+                            padding: '14px 18px',
+                            background: 'var(--color-surface-well)',
+                            borderLeft: '3px solid var(--color-ink)',
+                            borderRadius: '0 var(--radius-xs) var(--radius-xs) 0',
                             fontFamily: 'var(--font-editorial)',
                             fontStyle: 'italic',
-                            fontSize: '18px',
+                            fontSize: '17px',
                             color: 'var(--color-ink-secondary)',
-                            lineHeight: 1.45,
+                            lineHeight: 1.5,
                           }}
                         >
                           “{latestDispatch.rationale || 'Awaiting next multi-agent dialectic synthesis.'}”
@@ -351,7 +370,7 @@ const App: React.FC = () => {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            paddingTop: '10px',
+                            paddingTop: '12px',
                             borderTop: '1px solid var(--color-rule)',
                             fontFamily: 'var(--font-mono)',
                             fontSize: 'var(--text-xs)',
@@ -394,44 +413,263 @@ const App: React.FC = () => {
                   </section>
 
                   {/* Macro Regime Summary */}
-                  <section className="editorial-section swiss-crosshair" style={{ paddingTop: '16px' }}>
+                  <section
+                    className="editorial-section swiss-crosshair"
+                    style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: '14px' }}
+                  >
                     <div
                       style={{
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
-                        marginBottom: '10px',
                       }}
                     >
                       <span className="section-kicker">MACRO REGIME &amp; DAILY BRIEF</span>
                       <button
                         type="button"
                         onClick={() => setActiveTab('brief')}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: 'var(--text-xs)',
-                          color: 'var(--color-ink-secondary)',
-                          cursor: 'pointer',
-                          textDecoration: 'underline',
-                        }}
+                        className="editorial-btn"
+                        style={{ padding: '4px 10px' }}
                       >
                         FULL BRIEF →
                       </button>
                     </div>
-                    <p
+
+                    {(brief?.structured?.risk_sentiment ||
+                      brief?.structured?.yield_curve_regime ||
+                      brief?.structured?.systemic_liquidity_trend ||
+                      brief?.structured?.key_data_points_used?.vix_close) && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        {brief.structured.risk_sentiment && (
+                          <span
+                            style={{
+                              padding: '2px 7px',
+                              fontSize: '10px',
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 600,
+                              background:
+                                brief.structured.risk_sentiment === 'risk-off'
+                                  ? 'var(--color-loss-soft)'
+                                  : brief.structured.risk_sentiment === 'risk-on'
+                                  ? 'var(--color-gain-soft)'
+                                  : 'var(--color-surface-well)',
+                              border: `1px solid ${
+                                brief.structured.risk_sentiment === 'risk-off'
+                                  ? 'var(--color-loss)'
+                                  : brief.structured.risk_sentiment === 'risk-on'
+                                  ? 'var(--color-gain)'
+                                  : 'var(--color-rule)'
+                              }`,
+                              borderRadius: '2px',
+                              color:
+                                brief.structured.risk_sentiment === 'risk-off'
+                                  ? 'var(--color-loss)'
+                                  : brief.structured.risk_sentiment === 'risk-on'
+                                  ? 'var(--color-gain)'
+                                  : 'var(--color-ink)',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            SENTIMENT: {brief.structured.risk_sentiment.toUpperCase()}
+                          </span>
+                        )}
+                        {brief.structured.yield_curve_regime && (
+                          <span
+                            style={{
+                              padding: '2px 7px',
+                              fontSize: '10px',
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 600,
+                              background: 'var(--color-surface-well)',
+                              border: '1px solid var(--color-rule)',
+                              borderRadius: '2px',
+                              color: 'var(--color-ink)',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            CURVE: {brief.structured.yield_curve_regime.toUpperCase().replace(/_/g, ' ')}
+                          </span>
+                        )}
+                        {brief.structured.systemic_liquidity_trend && (
+                          <span
+                            style={{
+                              padding: '2px 7px',
+                              fontSize: '10px',
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 600,
+                              background: 'var(--color-surface-well)',
+                              border: '1px solid var(--color-rule)',
+                              borderRadius: '2px',
+                              color: 'var(--color-ink)',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            LIQUIDITY: {brief.structured.systemic_liquidity_trend.toUpperCase()}
+                          </span>
+                        )}
+                        {brief.structured.key_data_points_used?.vix_close != null && (
+                          <span
+                            style={{
+                              padding: '2px 7px',
+                              fontSize: '10px',
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 600,
+                              background: 'var(--color-surface-well)',
+                              border: '1px solid var(--color-rule)',
+                              borderRadius: '2px',
+                              color: 'var(--color-ink-muted)',
+                              letterSpacing: '0.04em',
+                            }}
+                          >
+                            VIX REF: {brief.structured.key_data_points_used.vix_close}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div
                       style={{
-                        margin: 0,
-                        fontSize: 'var(--text-body-sm)',
-                        color: 'var(--color-ink-secondary)',
-                        lineHeight: 1.6,
+                        maxHeight: '320px',
+                        overflowY: 'auto',
+                        paddingRight: '6px',
                       }}
                     >
-                      {brief?.structured?.macro_narrative ||
-                        brief?.content_markdown?.slice(0, 260) ||
-                        'Macroeconomic regime monitor active. Click Full Brief to inspect cross-asset yields, FedWatch probabilities, and central bank calendar.'}
-                    </p>
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          h1: ({ children }) => (
+                            <h4
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.06em',
+                                color: 'var(--color-ink)',
+                                borderBottom: '1px solid var(--color-rule)',
+                                paddingBottom: '3px',
+                                margin: '14px 0 6px 0',
+                              }}
+                            >
+                              {children}
+                            </h4>
+                          ),
+                          h2: ({ children }) => (
+                            <h4
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.06em',
+                                color: 'var(--color-ink)',
+                                borderBottom: '1px solid var(--color-rule)',
+                                paddingBottom: '3px',
+                                margin: '14px 0 6px 0',
+                              }}
+                            >
+                              {children}
+                            </h4>
+                          ),
+                          h3: ({ children }) => (
+                            <h4
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.06em',
+                                color: 'var(--color-ink)',
+                                borderBottom: '1px solid var(--color-rule)',
+                                paddingBottom: '3px',
+                                margin: '14px 0 6px 0',
+                              }}
+                            >
+                              {children}
+                            </h4>
+                          ),
+                          h4: ({ children }) => (
+                            <h5
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.05em',
+                                color: 'var(--color-ink-secondary)',
+                                margin: '10px 0 4px 0',
+                              }}
+                            >
+                              {children}
+                            </h5>
+                          ),
+                          p: ({ children }) => (
+                            <p
+                              style={{
+                                margin: '0 0 10px 0',
+                                fontSize: 'var(--text-body-sm)',
+                                lineHeight: 1.65,
+                                color: 'var(--color-ink-secondary)',
+                              }}
+                            >
+                              {children}
+                            </p>
+                          ),
+                          strong: ({ children }) => (
+                            <strong style={{ color: 'var(--color-ink)', fontWeight: 600 }}>
+                              {children}
+                            </strong>
+                          ),
+                          em: ({ children }) => (
+                            <em style={{ color: 'var(--color-ink)', fontStyle: 'italic' }}>
+                              {children}
+                            </em>
+                          ),
+                          ul: ({ children }) => (
+                            <ul style={{ margin: '6px 0 10px 0', paddingLeft: '20px', color: 'var(--color-ink-secondary)' }}>
+                              {children}
+                            </ul>
+                          ),
+                          ol: ({ children }) => (
+                            <ol style={{ margin: '6px 0 10px 0', paddingLeft: '20px', color: 'var(--color-ink-secondary)' }}>
+                              {children}
+                            </ol>
+                          ),
+                          li: ({ children }) => (
+                            <li style={{ margin: '3px 0', lineHeight: 1.55, fontSize: 'var(--text-body-sm)' }}>
+                              {children}
+                            </li>
+                          ),
+                          blockquote: ({ children }) => (
+                            <blockquote
+                              style={{
+                                margin: '8px 0',
+                                padding: '8px 12px',
+                                borderLeft: '2px solid var(--color-ink)',
+                                background: 'var(--color-surface-well)',
+                                fontStyle: 'italic',
+                                color: 'var(--color-ink-secondary)',
+                              }}
+                            >
+                              {children}
+                            </blockquote>
+                          ),
+                        }}
+                      >
+                        {formatMacroNarrative(
+                          brief?.structured?.macro_narrative ||
+                            brief?.content_markdown ||
+                            'Macroeconomic regime monitor active. Click Full Brief to inspect cross-asset yields, FedWatch probabilities, and central bank calendar.'
+                        )}
+                      </ReactMarkdown>
+                    </div>
                   </section>
                 </aside>
               </div>

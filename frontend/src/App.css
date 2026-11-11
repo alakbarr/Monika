@@ -54,6 +54,12 @@
   .overview-grid {
     grid-template-columns: 1fr;
   }
+  .overview-aside {
+    border-left: none !important;
+    padding-left: 0 !important;
+    border-top: 1px solid var(--color-rule);
+    padding-top: 28px;
+  }
   .analysis-grid {
     grid-template-columns: 1fr;
   }
