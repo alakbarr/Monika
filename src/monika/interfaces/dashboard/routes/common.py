@@ -180,6 +180,10 @@ def _safe_json(raw: Optional[str], default: Any = None) -> Any:
 
 async def broadcast_live_event(event_type: str, payload: dict) -> None:
     """Broadcast an event to all connected dashboard live-feed WebSockets non-blockingly via per-client queues."""
+    # Fast-path: if no dashboard clients are connected, skip ephemeral tick broadcasting completely
+    if not _active_websockets and not _client_queues and event_type == "tick":
+        return
+
     message = {
         "type": event_type,
         "timestamp": datetime.now(timezone.utc).isoformat(),

@@ -62,6 +62,16 @@ class AgentMonitorsMixin:
 
         while not self.shutdown_event.is_set():
             try:
+                # If MT5Client already has an active sub-second poller task, avoid duplicate polling
+                poller = getattr(self.mt5_client, "_poller_task", None) if self.mt5_client is not None else None
+                poller_active = poller is not None and hasattr(poller, "done") and not poller.done()
+                if poller_active:
+                    try:
+                        await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
+
                 if self.mt5_client and await self.mt5_client.is_connected():
 
                     async def _sample_and_publish(sym: str) -> None:
