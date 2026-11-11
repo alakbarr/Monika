@@ -519,7 +519,9 @@ class RiskGate(
                 ),
                 (
                     "portfolio_heat",
-                    self._check_total_portfolio_heat(session, sizing, equity, simulated_positions=simulated_positions),
+                    self._check_total_portfolio_heat(
+                        session, sizing, equity, simulated_positions=simulated_positions, is_paper=effective_is_paper
+                    ),
                 ),
                 ("weekend_proximity", self.assess_weekend_gap_risk(session, symbol, as_of=as_of)),
                 ("rollover_window", self._check_rollover_window(symbol, as_of=as_of)),
@@ -546,7 +548,12 @@ class RiskGate(
                         else None,
                     ),
                 ),
-                ("consecutive_losses", self._check_consecutive_losses(session, symbol, is_backtest=is_backtest)),
+                (
+                    "consecutive_losses",
+                    self._check_consecutive_losses(
+                        session, symbol, is_backtest=is_backtest, proposed_sizing=sizing, is_paper=effective_is_paper
+                    ),
+                ),
                 ("data_freshness", self._check_data_freshness(session, symbol, as_of=as_of, is_backtest=is_backtest)),
                 (
                     "timesfm_expectancy",

@@ -315,13 +315,35 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             ).scalar_one_or_none()
             realized_pnl = float(state.daily_pnl) if state is not None else 0.0
 
+            if realized_pnl < 0:
+                realized_dd = abs(realized_pnl) / eff_equity * 100
+                if realized_dd >= self.max_daily_drawdown_pct:
+                    return False, (
+                        f"Daily PnL loss {realized_dd:.2f}% >= limit {self.max_daily_drawdown_pct}%. "
+                        f"Total Daily PnL: ${realized_pnl:.2f}"
+                    )
+
             unrealized_pnl = 0.0
-            if self._mt5:
+            if self._mt5 is not None:
                 try:
                     positions = await self._mt5.get_open_positions()
+                    if positions is None:
+                        return (
+                            False,
+                            "Daily drawdown unverifiable: MT5 returned None for open positions (fail-closed)",
+                        )
                     unrealized_pnl = sum(float(p.get("profit", 0.0)) for p in positions)
                 except Exception as e:
-                    logger.debug(f"Failed to fetch MT5 positions for unrealized PnL: {e}")
+                    logger.error(f"Failed to fetch MT5 positions for unrealized PnL: {e}")
+                    return (
+                        False,
+                        f"Daily drawdown unverifiable: MT5 open positions query failed: {e} (fail-closed)",
+                    )
+            elif is_paper is False:
+                return (
+                    False,
+                    "Daily drawdown unverifiable: MT5 client unavailable for live trading (fail-closed)",
+                )
 
         # We track Daily Drawdown as the net daily PnL (realized + unrealized).
         # A true daily loss limit is based on the starting equity of the day.
@@ -506,6 +528,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         proposed_sizing: SizingResult,
         equity: float | None = None,
         simulated_positions: list | None = None,
+        is_paper: bool | None = None,
     ) -> tuple[bool, str]:
         from sqlalchemy import select
 
@@ -520,7 +543,36 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         if simulated_positions is not None:
             open_positions = simulated_positions
         else:
-            open_positions = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+            is_paper_mode = (
+                is_paper if is_paper is not None else self.settings.get("paper_trading", {}).get("enabled", True)
+            )
+            if is_paper_mode:
+                if PaperTradeRecord is not None:
+                    open_positions = (
+                        (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
+                        .scalars()
+                        .all()
+                    )
+                else:
+                    open_positions = (
+                        (
+                            await session.execute(
+                                select(Position).where(Position.status == "open", Position.is_paper == True)
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+            else:
+                open_positions = (
+                    (
+                        await session.execute(
+                            select(Position).where(Position.status == "open", Position.is_paper == False)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
 
         current_heat_usd = 0.0
         position_details = []
@@ -546,7 +598,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             pos_sym_str = str(pos_sym)
 
             # Hitung risiko aktual posisi terbuka
-            if pos_sl and pos_sl > 0:
+            if pos_sl and float(pos_sl) > 0:
                 d_entry = Decimal(str(pos_entry))
                 d_sl = Decimal(str(pos_sl))
                 d_sl_distance = abs(d_entry - d_sl)
@@ -576,26 +628,18 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                         # Actual risk = SL_pips * pip_value * lots using Decimal
                         d_heat = d_sl_distance_pips * d_pip_val * d_pos_vol
                         heat_this_position = float(d_heat)
-                        # Cap at 3x default risk (sanity check)
-                        max_reasonable = eff_equity * (float(heat_cfg.get("risk_percent_per_trade", 1.5)) / 100.0) * 3
-                        heat_this_position = min(heat_this_position, max_reasonable)
+                        # No artificial risk capping: true portfolio heat must reflect exact SL risk
                         position_details.append(f"{pos_sym}: ~${heat_this_position:.2f} (actual SL risk)")
                     else:
                         # Fallback to default estimate
                         heat_this_position = eff_equity * (float(heat_cfg.get("risk_percent_per_trade", 1.5)) / 100.0)
                         position_details.append(f"{pos_sym}: ~${heat_this_position:.2f} (estimated)")
             else:
-                if simulated_positions is None:
-                    fallback_pct = float(heat_cfg.get("risk_percent_per_trade", 2.0))
-                    heat_this_position = eff_equity * (fallback_pct / 100.0)
-                    position_details.append(
-                        f"{pos_sym}: ~${heat_this_position:.2f} (WARN: no SL, estimated at {fallback_pct}%)"
-                    )
-                    logger.warning(
-                        f"Position {pos_sym} has no explicit SL; heat estimated at {fallback_pct}% of equity."
-                    )
-                else:
-                    heat_this_position = eff_equity * (float(heat_cfg.get("risk_percent_per_trade", 1.5)) / 100.0)
+                # Fail-Closed on Naked SL: an open position without SL represents unbounded ruin risk
+                return False, (
+                    f"Portfolio heat rejected: open position {pos_sym_str} has no stop loss "
+                    f"(unbounded ruin risk, fail-closed)"
+                )
 
             current_heat_usd += heat_this_position
 

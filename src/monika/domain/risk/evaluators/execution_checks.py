@@ -59,7 +59,14 @@ DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {
 class RiskExecutionChecksMixin(_RiskGateMixinBase):
     """Execution, order size, spread, duplicate, and loss streak validation mixin."""
 
-    async def _check_consecutive_losses(self, session: Any, symbol: str, is_backtest: bool = False) -> tuple[bool, str]:
+    async def _check_consecutive_losses(
+        self,
+        session: Any,
+        symbol: str,
+        is_backtest: bool = False,
+        proposed_sizing: Any = None,
+        is_paper: bool | None = None,
+    ) -> tuple[bool, str]:
         """Check apakah symbol ini sedang dalam losing streak yang berbahaya."""
         if is_backtest:
             return (True, "consecutive_losses_backtest_ok")
@@ -107,18 +114,32 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             else:
                 break
 
-        # Jika mode paper trading (auto_execute=False atau dry-run)
-        if not auto_execute:
+        # Jika mode paper trading (auto_execute=False atau is_paper)
+        if not auto_execute or is_paper:
             if streak_policy == "disabled":
                 return (True, f"consecutive_losses_paper_disabled(streak={consecutive_losses})")
             elif streak_policy == "warn_and_scale":
                 scale_factor = paper_cfg.get("streak_risk_scale_factor", 0.5) if isinstance(paper_cfg, dict) else 0.5
                 if consecutive_losses >= max_consecutive:
+                    if proposed_sizing is not None:
+                        is_scaled = getattr(proposed_sizing, "metadata", {}).get("streak_scaled", False)
+                        if not is_scaled:
+                            return (
+                                False,
+                                f"Consecutive loss limit reached ({consecutive_losses}/{max_consecutive}): "
+                                f"trade proposal was not scaled by PositionSizer under warn_and_scale policy",
+                            )
                     return (
                         True,
                         f"consecutive_losses_paper_warn_and_scale(streak={consecutive_losses}, scale={scale_factor})",
                     )
                 return (True, f"consecutive_losses_paper_ok({consecutive_losses}/{max_consecutive})")
+            elif streak_policy == "block" and consecutive_losses >= max_consecutive:
+                return (
+                    False,
+                    f"Consecutive loss limit reached ({consecutive_losses}/{max_consecutive}): "
+                    f"trading halted on {symbol}",
+                )
 
         # Mode strict / Live Trading:
         from monika.domain.risk.ports import get_default_suspended_symbols_provider
@@ -460,9 +481,15 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
 
         from sqlalchemy import func, select
 
-        stmt = select(func.count(Position.id)).where(Position.status == "open")
-        if is_paper is not None:
-            stmt = stmt.where(Position.is_paper == is_paper)
+        if is_paper is True:
+            if PaperTradeRecord is not None:
+                stmt = select(func.count(PaperTradeRecord.id)).where(PaperTradeRecord.status == "open")
+            else:
+                stmt = select(func.count(Position.id)).where(Position.status == "open", Position.is_paper == True)
+        elif is_paper is False:
+            stmt = select(func.count(Position.id)).where(Position.status == "open", Position.is_paper == False)
+        else:
+            stmt = select(func.count(Position.id)).where(Position.status == "open")
         count = (await session.execute(stmt)).scalar_one_or_none() or 0
 
         # Also account for pending/in-flight orders to prevent concurrent over-allocation

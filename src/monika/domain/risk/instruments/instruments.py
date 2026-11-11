@@ -166,4 +166,93 @@ DEFAULT_INSTRUMENTS: dict[str, InstrumentSpec] = {
         contract_size=100_000,
         digits=2,
     ),
+    # Major G10 Cross-Currency Pairs (Pip values calibrated to baseline parity)
+    "EURGBP": InstrumentSpec(
+        symbol="EURGBP",
+        pip_size=0.0001,
+        pip_value_usd=13.0,  # 10 GBP * 1.30 GBP/USD = $13.00/pip
+        contract_size=100_000,
+        digits=5,
+    ),
+    "GBPJPY": InstrumentSpec(
+        symbol="GBPJPY",
+        pip_size=0.01,
+        pip_value_usd=6.67,  # 1000 JPY / 150.0 USD/JPY = $6.67/pip
+        contract_size=100_000,
+        digits=3,
+    ),
+    "EURJPY": InstrumentSpec(
+        symbol="EURJPY",
+        pip_size=0.01,
+        pip_value_usd=6.67,  # 1000 JPY / 150.0 USD/JPY = $6.67/pip
+        contract_size=100_000,
+        digits=3,
+    ),
+    "AUDNZD": InstrumentSpec(
+        symbol="AUDNZD",
+        pip_size=0.0001,
+        pip_value_usd=5.80,  # 10 NZD * 0.58 NZD/USD = $5.80/pip
+        contract_size=100_000,
+        digits=5,
+    ),
+    "EURAUD": InstrumentSpec(
+        symbol="EURAUD",
+        pip_size=0.0001,
+        pip_value_usd=6.50,  # 10 AUD * 0.65 AUD/USD = $6.50/pip
+        contract_size=100_000,
+        digits=5,
+    ),
+    "GBPCHF": InstrumentSpec(
+        symbol="GBPCHF",
+        pip_size=0.0001,
+        pip_value_usd=11.36,  # 10 CHF / 0.88 USD/CHF = $11.36/pip
+        contract_size=100_000,
+        digits=5,
+    ),
+    "EURCHF": InstrumentSpec(
+        symbol="EURCHF",
+        pip_size=0.0001,
+        pip_value_usd=11.36,  # 10 CHF / 0.88 USD/CHF = $11.36/pip
+        contract_size=100_000,
+        digits=5,
+    ),
+    "AUDCAD": InstrumentSpec(
+        symbol="AUDCAD",
+        pip_size=0.0001,
+        pip_value_usd=7.41,  # 10 CAD / 1.35 USD/CAD = $7.41/pip
+        contract_size=100_000,
+        digits=5,
+    ),
+    "CADJPY": InstrumentSpec(
+        symbol="CADJPY",
+        pip_size=0.01,
+        pip_value_usd=6.67,  # 1000 JPY / 150.0 USD/JPY = $6.67/pip
+        contract_size=100_000,
+        digits=3,
+    ),
+    "CHFJPY": InstrumentSpec(
+        symbol="CHFJPY",
+        pip_size=0.01,
+        pip_value_usd=6.67,  # 1000 JPY / 150.0 USD/JPY = $6.67/pip
+        contract_size=100_000,
+        digits=3,
+    ),
+    "NZDJPY": InstrumentSpec(
+        symbol="NZDJPY",
+        pip_size=0.01,
+        pip_value_usd=6.67,  # 1000 JPY / 150.0 USD/JPY = $6.67/pip
+        contract_size=100_000,
+        digits=3,
+    ),
+}
+
+# Static G10 Reference Parity to USD for offline/fallback pip calculations
+G10_USD_RATES: dict[str, float] = {
+    "EUR": 1.08,
+    "GBP": 1.30,
+    "AUD": 0.65,
+    "NZD": 0.58,
+    "CAD": 1.35,  # USD/CAD
+    "CHF": 0.88,  # USD/CHF
+    "JPY": 150.0,  # USD/JPY
 }

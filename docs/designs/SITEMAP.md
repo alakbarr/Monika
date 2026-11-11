@@ -52,6 +52,7 @@ flowchart TD
 | [Polars Adoption & High-Throughput Quantitative Pipeline](polars_adoption_architecture.md) | Antigravity Core / 2026-11-04 | `Implemented` | `core/dataframe`, `domain/indicators`, `application/backtest` | `src/monika/core/dataframe/`, `src/monika/domain/indicators/`, `src/monika/application/backtest/` |
 | [Ultra-Lightweight 24/7 Stability & High-Throughput](monika_ultra_lightweight_stability_spec.md) | Antigravity Core / 2026-11-04 | `Implemented` | `data_ingestion`, `indicators`, `network`, `database` | `src/monika/infrastructure/`, `src/monika/domain/indicators/`, `src/monika/application/services/` |
 | [UI/UX Overhaul v6.0 — Institutional Swiss Precision](ui_ux_overhaul_v6.md) | Antigravity Design / 2026-11-11 | `Implemented` | `frontend`, `interfaces/cli`, `interfaces/cli/tui_app`, `interfaces/dashboard` | `frontend/src/`, `src/monika/interfaces/cli/`, `design/tokens/monika-tokens.json` |
+| [Mechanical Fortress & Execution Hardening](risk_gate_and_execution_fortress_hardening.md) | Antigravity AI Engine / 2026-11-11 | `In Review` | `domain/risk`, `application/execution`, `application/graph/nodes` | `src/monika/domain/risk/`, `src/monika/application/execution/`, `src/monika/application/graph/nodes/` |
 | *(Example / Template)* | Monika Team | Template | `domain/risk` | `src/monika/domain/risk/` |
 
 > *Status values: `Draft` | `In Review` | `Approved` | `Implemented` | `Deprecated`*

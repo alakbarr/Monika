@@ -183,13 +183,24 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                 from monika.infrastructure.database.models import Order as _Order
                 from monika.infrastructure.database.models import OrderStatus as _OrderStatus
 
-                re_check_open_count = (
-                    await session.execute(
-                        _select(_func.count())
-                        .select_from(_Position)
-                        .where(_Position.status == "open", _Position.is_paper == is_paper_mode)
-                    )
-                ).scalar_one_or_none() or 0
+                if is_paper_mode:
+                    from monika.infrastructure.database.models import PaperTradeRecord as _PaperTradeRecord
+
+                    re_check_open_count = (
+                        await session.execute(
+                            _select(_func.count())
+                            .select_from(_PaperTradeRecord)
+                            .where(_PaperTradeRecord.status == "open")
+                        )
+                    ).scalar_one_or_none() or 0
+                else:
+                    re_check_open_count = (
+                        await session.execute(
+                            _select(_func.count())
+                            .select_from(_Position)
+                            .where(_Position.status == "open", _Position.is_paper == False)
+                        )
+                    ).scalar_one_or_none() or 0
 
                 re_check_pending_orders = (
                     await session.execute(

@@ -124,27 +124,40 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                     f"Risk multiplier scaled from {risk_mult} -> {new_mult} to satisfy portfolio heat."
                 )
 
-            # 2. Adjust for SL too tight, geometry, or noise cone
+            # 2. Programmatic SMC Structure Re-Anchoring for SL too tight, geometry, or noise cone
             if any(tok in " ".join(reasons).lower() for tok in ["sl", "stop loss", "geometry", "cone"]):
-                risk_dist = abs(entry - sl) if entry > 0 and sl > 0 else 0.0
-                if risk_dist <= 0:
-                    risk_dist = entry * 0.0050  # 50 pips fallback
+                try:
+                    from monika.application.graph.nodes.risk.level_synthesizer import resolve_and_repair_levels
 
-                # Widen SL by 30% to clear noise cone
-                new_risk_dist = risk_dist * 1.30
-                if decision == "buy":
-                    new_sl = round(entry - new_risk_dist, 5)
-                    new_tp = round(entry + (new_risk_dist * 2.0), 5)
-                else:
-                    new_sl = round(entry + new_risk_dist, 5)
-                    new_tp = round(entry - (new_risk_dist * 2.0), 5)
-
-                trade["stop_loss"] = new_sl
-                trade["take_profit"] = new_tp
-                adjusted = True
-                adjustment_notes.append(
-                    f"SL widened to {new_sl} and TP adjusted to {new_tp} (R:R 2.0:1) to clear noise cone."
-                )
+                    state_asset_analyses = state.get("asset_analyses") if isinstance(state, dict) else None
+                    # Mark existing SL/TP as invalid so level synthesizer re-derives noise-clearing structural/ATR levels
+                    repair_trade = dict(trade)
+                    repair_trade["stop_loss"] = 0.0
+                    repair_trade["take_profit"] = 0.0
+                    repaired_entry, repaired_sl, repaired_tp = await resolve_and_repair_levels(
+                        session=session,
+                        scheduler=scheduler,
+                        symbol=sym,
+                        r=repair_trade,
+                        ana=None,
+                        state_asset_analyses=state_asset_analyses,
+                    )
+                    if repaired_entry > 0 and repaired_sl > 0 and repaired_tp > 0:
+                        trade["entry_price"] = repaired_entry
+                        trade["stop_loss"] = repaired_sl
+                        trade["take_profit"] = repaired_tp
+                        adjusted = True
+                        adjustment_notes.append(
+                            f"Levels structurally re-anchored via SMC synthesis: Entry={repaired_entry}, SL={repaired_sl}, TP={repaired_tp}"
+                        )
+                    else:
+                        logger.warning(
+                            f"[PlanRefinementNode] Structural SMC re-anchoring failed for {sym}. Dropping trade."
+                        )
+                        continue
+                except Exception as repair_err:
+                    logger.warning(f"[PlanRefinementNode] Level repair error for {sym}: {repair_err}. Dropping trade.")
+                    continue
 
             # 3. Adjust for entry price drift / staleness (use updated SL/TP if adjusted by step 2)
             if any(tok in " ".join(reasons).lower() for tok in ["drift", "staleness"]):
@@ -153,14 +166,24 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                     current_entry = float(trade.get("entry_price") or entry)
                     current_sl = float(trade.get("stop_loss") or sl)
                     current_tp = float(trade.get("take_profit") or tp)
-                    drift_offset = float(live_price) - current_entry
-                    new_entry = float(live_price)
-                    trade["entry_price"] = new_entry
+                    live_flt = float(live_price)
+
+                    invalidated = (decision == "buy" and live_flt <= current_sl) or (
+                        decision == "sell" and live_flt >= current_sl
+                    )
+                    if invalidated:
+                        logger.warning(
+                            f"[PlanRefinementNode] Price drifted past invalidation level ({live_flt} vs SL {current_sl}) for {sym}. Dropping trade."
+                        )
+                        continue
+
+                    drift_offset = live_flt - current_entry
+                    trade["entry_price"] = live_flt
                     trade["stop_loss"] = round(current_sl + drift_offset, 5)
                     trade["take_profit"] = round(current_tp + drift_offset, 5)
                     adjusted = True
                     adjustment_notes.append(
-                        f"Entry recalibrated to live price {new_entry} (offset {drift_offset:+.5f})."
+                        f"Entry recalibrated to live price {live_flt} (offset {drift_offset:+.5f})."
                     )
 
             if adjusted:

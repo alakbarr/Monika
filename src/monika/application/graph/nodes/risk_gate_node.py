@@ -222,13 +222,40 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                     )
 
                     try:
+                        # Pre-sizing: calculate genuine lot size and dollar risk before TradeProposal
+                        calc_lots = float(r.get("lot_size", 0.0) or 0.0)
+                        sizing_res = None
+                        if calc_lots <= 0.0:
+                            try:
+                                from monika.domain.risk.position_sizing import PositionSizer
+
+                                sizer = PositionSizer(scheduler.settings if scheduler else {})
+                                sizing_res = await sizer.calculate_with_session(
+                                    session=rg_session,
+                                    symbol=sym,
+                                    direction=dec,
+                                    entry_price=entry_price,
+                                    stop_loss=sl,
+                                    take_profit=tp,
+                                    account_equity=equity,
+                                )
+                                if sizing_res and sizing_res.recommended_lots > 0:
+                                    calc_lots = sizing_res.recommended_lots
+                                    r["lot_size"] = calc_lots
+                                    r["sizing"] = sizing_res
+                            except Exception as sizer_err:
+                                logger.debug(f"[RiskGate] Pre-sizing calculation non-fatal: {sizer_err}")
+                                calc_lots = float(r.get("lot_size", 0.01) or 0.01)
+                        if calc_lots <= 0.0:
+                            calc_lots = 0.01
+
                         proposal = TradeProposal.from_analysis(
                             symbol=sym,
                             decision=dec,
                             entry_price=entry_price,
                             stop_loss=sl,
                             take_profit=tp,
-                            lot_size=float(r.get("lot_size", 0.01) or 0.01),
+                            lot_size=calc_lots,
                             confluence_score=confluence_val,
                             confidence_override=conf_override if conf_override is not None else conf,
                             reasoning_text=reasoning_text,
@@ -240,6 +267,7 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                             rg_session, proposal, account_equity=equity, analysis=ana
                         )
                         if verdict.approved:
+                            r["lot_size"] = verdict.proposed_lots or calc_lots
                             gate_approved.append((sym, r))
                         else:
                             reasons = verdict.rejection_reasons or verdict.checks_failed or ["risk_gate_rejected"]

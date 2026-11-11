@@ -304,12 +304,18 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
 
         stale_limit = 60.0 if is_crypto_weekend else 8.0
 
+        if not is_paper and calendar_age_hours > stale_limit:
+            return (
+                False,
+                f"Economic calendar data is {calendar_age_hours:.1f}h stale (>{stale_limit:.1f}h limit). Live trade blocked (fail-closed).",
+            )
+        if is_paper and calendar_age_hours > 12.0:
+            return (
+                False,
+                f"Economic calendar data is {calendar_age_hours:.1f}h stale in paper mode (>12.0h limit). Paper trade blocked to maintain parity.",
+            )
+
         if calendar_age_hours > stale_limit:
-            if not is_paper and future_coverage is None:
-                return (
-                    False,
-                    f"Economic calendar data is {calendar_age_hours:.1f}h stale (>{stale_limit:.1f}h limit). Live trade blocked.",
-                )
             logger.warning(
                 f"Economic calendar data is {calendar_age_hours:.1f}h old (threshold={stale_limit:.1f}h). "
                 f"Degraded mode: proceeding with warning instead of hard-block."

@@ -524,12 +524,22 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                         ).scalar_one_or_none()
 
                         exit_price = last_bar.close if last_bar else paper.entry_price
-                        if paper.entry_price and exit_price:
+                        if paper.entry_price and exit_price and paper.entry_price > 0:
                             move = exit_price - paper.entry_price
                             if paper.direction == "sell":
                                 move = -move
-                            sl_dist = abs(paper.entry_price - paper.stop_loss) if paper.stop_loss else 1
-                            pnl_pct = (move / sl_dist) * (paper.risk_pct or 0.75) if sl_dist > 0 else 0
+                            if paper.stop_loss and paper.stop_loss > 0 and paper.stop_loss != paper.entry_price:
+                                sl_dist = abs(paper.entry_price - paper.stop_loss)
+                                pnl_pct = (move / sl_dist) * (paper.risk_pct or 0.75) if sl_dist > 0 else 0.0
+                            else:
+                                vol = float(paper.lot_size or paper.volume or 0.01)
+                                from monika.domain.risk.position_sizing import get_instrument_spec
+
+                                spec = get_instrument_spec(paper.symbol)
+                                c_size = spec.contract_size if spec else 100_000
+                                pnl_usd = move * vol * c_size
+                                eff_eq = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
+                                pnl_pct = (pnl_usd / eff_eq) * 100.0 if eff_eq > 0 else 0.0
                         else:
                             pnl_pct = 0.0
                             exit_price = paper.entry_price

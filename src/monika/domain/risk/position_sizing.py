@@ -32,7 +32,7 @@ logger = logging.getLogger("TradingAgent.PositionSizing")
 # Dipindahkan ke risk.domain.instruments untuk memutus siklus import
 # ---------------------------------------------------------------------------
 
-from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS, InstrumentSpec  # noqa: F401 (re-exported)
+from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS, G10_USD_RATES, InstrumentSpec  # noqa: F401 (re-exported)
 
 # ---------------------------------------------------------------------------
 # Result dataclass
@@ -71,6 +71,7 @@ class SizingResult:
     # Metadata
     calculated_at: datetime = field(default_factory=clock.now)
     instrument_spec_source: str = "default"  # "mt5_live", "cache", or "default"
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def sl_pips(self) -> float:
@@ -346,24 +347,32 @@ class PositionSizer:
             logger.debug(f"[{symbol}] EVT tail risk adjustment non-fatal: {evt_err}")
 
         # Paper Trading Streak Loss Mitigation: scale down risk if losing streak >= 3 and policy == 'warn_and_scale'
+        streak_applied = False
+        streak_scale_mult = 1.0
         try:
-            paper_cfg = (
-                getattr(self, "settings", {}).get("trading", {}).get("paper_trading", {})
-                if isinstance(getattr(self, "settings", None), dict)
-                else {}
-            )
+            settings_dict = getattr(self, "settings", {}) if isinstance(getattr(self, "settings", None), dict) else {}
+            paper_cfg = settings_dict.get("trading", {}).get("paper_trading", {})
+            if not paper_cfg or not isinstance(paper_cfg, dict):
+                paper_cfg = (
+                    settings_dict.get("paper_trading", {})
+                    if isinstance(settings_dict.get("paper_trading"), dict)
+                    else {}
+                )
             streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
             if streak_policy == "warn_and_scale":
                 from monika.domain.risk.ports import get_default_risk_data_provider
 
                 repo = get_default_risk_data_provider(session=session)
-                streak_count = await repo.get_loss_streak(is_paper=True, session=session)
-                if streak_count >= 3:
-                    scale_mult = float(paper_cfg.get("streak_risk_scale_factor", 0.5))
-                    risk_pct *= scale_mult
-                    logger.info(
-                        f"[{symbol}] Streak loss risk scaling applied: {scale_mult:.2f}x ({streak_count} consecutive losses)"
-                    )
+                if repo is not None:
+                    streak_count = await repo.get_loss_streak(is_paper=True, session=session)
+                    if streak_count >= 3:
+                        scale_mult = float(paper_cfg.get("streak_risk_scale_factor", 0.5))
+                        risk_pct *= scale_mult
+                        streak_applied = True
+                        streak_scale_mult = scale_mult
+                        logger.info(
+                            f"[{symbol}] Streak loss risk scaling applied: {scale_mult:.2f}x ({streak_count} consecutive losses)"
+                        )
         except Exception as streak_err:
             logger.debug(f"[{symbol}] Streak loss sizing adjustment non-fatal: {streak_err}")
 
@@ -517,7 +526,13 @@ class PositionSizer:
             recommended_lots = 0.0
             rejections.append("Calculated lot size is zero or non-positive")
 
-        if len(rejections) == 0 and recommended_lots > 0.0:
+        if streak_applied and raw_lots < spec.min_lot:
+            rejections.append(
+                f"Loss streak scaling reduced lot size ({raw_lots:.4f}) below broker minimum lot ({spec.min_lot}); "
+                f"trade rejected to preserve capital"
+            )
+            recommended_lots = 0.0
+        elif len(rejections) == 0 and recommended_lots > 0.0:
             recommended_lots = max(spec.min_lot, recommended_lots)
         else:
             recommended_lots = 0.0
@@ -566,7 +581,11 @@ class PositionSizer:
             if is_forex and symbol.startswith("USD"):
                 notional = recommended_lots * spec.contract_size
             elif is_forex and not symbol.endswith("USD"):
-                notional = recommended_lots * spec.contract_size * 1.5  # safe upper bound for cross pairs
+                base_curr = symbol[:3]
+                base_to_usd = G10_USD_RATES.get(base_curr, 1.0)
+                if base_curr in ("CAD", "CHF", "JPY"):
+                    base_to_usd = 1.0 / base_to_usd if base_to_usd > 0 else 1.0
+                notional = recommended_lots * spec.contract_size * base_to_usd
             else:
                 notional = recommended_lots * spec.contract_size * entry_price
 
@@ -575,7 +594,11 @@ class PositionSizer:
                 if is_forex and symbol.startswith("USD"):
                     capped_lots = max_notional / spec.contract_size
                 elif is_forex and not symbol.endswith("USD"):
-                    capped_lots = max_notional / (spec.contract_size * 1.5)
+                    base_curr = symbol[:3]
+                    base_to_usd = G10_USD_RATES.get(base_curr, 1.0)
+                    if base_curr in ("CAD", "CHF", "JPY"):
+                        base_to_usd = 1.0 / base_to_usd if base_to_usd > 0 else 1.0
+                    capped_lots = max_notional / (spec.contract_size * base_to_usd) if base_to_usd > 0 else 0.0
                 else:
                     capped_lots = max_notional / (spec.contract_size * entry_price)
 
@@ -623,6 +646,9 @@ class PositionSizer:
             is_valid=is_valid,
             rejection_reasons=rejections,
             instrument_spec_source=getattr(spec, "_source", "default"),
+            metadata={"streak_scaled": streak_applied, "streak_scale_mult": streak_scale_mult}
+            if streak_applied
+            else {},
         )
 
         is_backtest_run = bool(kwargs.get("is_backtest", False)) or (as_of is not None)
@@ -680,6 +706,9 @@ class PositionSizer:
                 take_profit = float(take_profit)
             except TypeError, ValueError:
                 take_profit = None
+
+        streak_applied = False
+        streak_scale_mult = 1.0
 
         # Apply VIX dynamic risk adjustment using settings thresholds
         risk_cfg = getattr(self, "settings", {}).get("trading", {}).get("risk", {})
@@ -890,7 +919,11 @@ class PositionSizer:
             if is_forex and symbol.startswith("USD"):
                 notional = recommended_lots * spec.contract_size
             elif is_forex and not symbol.endswith("USD"):
-                notional = recommended_lots * spec.contract_size * 1.5  # safe upper bound for cross pairs
+                base_curr = symbol[:3]
+                base_to_usd = G10_USD_RATES.get(base_curr, 1.0)
+                if base_curr in ("CAD", "CHF", "JPY"):
+                    base_to_usd = 1.0 / base_to_usd if base_to_usd > 0 else 1.0
+                notional = recommended_lots * spec.contract_size * base_to_usd
             else:
                 notional = recommended_lots * spec.contract_size * entry_price
 
@@ -899,7 +932,11 @@ class PositionSizer:
                 if is_forex and symbol.startswith("USD"):
                     capped_lots = max_notional / spec.contract_size
                 elif is_forex and not symbol.endswith("USD"):
-                    capped_lots = max_notional / (spec.contract_size * 1.5)
+                    base_curr = symbol[:3]
+                    base_to_usd = G10_USD_RATES.get(base_curr, 1.0)
+                    if base_curr in ("CAD", "CHF", "JPY"):
+                        base_to_usd = 1.0 / base_to_usd if base_to_usd > 0 else 1.0
+                    capped_lots = max_notional / (spec.contract_size * base_to_usd) if base_to_usd > 0 else 0.0
                 else:
                     capped_lots = max_notional / (spec.contract_size * entry_price)
 
@@ -947,6 +984,9 @@ class PositionSizer:
             is_valid=is_valid,
             rejection_reasons=rejections,
             instrument_spec_source=getattr(spec, "_source", "default"),
+            metadata={"streak_scaled": streak_applied, "streak_scale_mult": streak_scale_mult}
+            if streak_applied
+            else {},
         )
 
         is_backtest_run = is_backtest or bool(kwargs.get("is_backtest", False))
@@ -1017,6 +1057,11 @@ class PositionSizer:
 
             spec._source = "default"
             return spec
+
+        # Fallback to get_instrument_spec (handles cross pairs and dynamic heuristics)
+        fallback_spec = get_instrument_spec(symbol, mt5_client=self._mt5)
+        if fallback_spec:
+            return fallback_spec
 
         # Unknown symbol
         logger.error(f"Unknown symbol {symbol} — no MT5 or default instrument specification available.")
@@ -1303,6 +1348,31 @@ def get_instrument_spec(symbol: str, mt5_client=None) -> InstrumentSpec:
     elif "US30" in clean_sym or "SPX" in clean_sym or "NAS" in clean_sym or "USTEC" in clean_sym:
         return InstrumentSpec(symbol=clean_sym, pip_size=1.0, pip_value_usd=1.0, contract_size=1, digits=2)
     elif len(clean_sym) == 6 and clean_sym.isalpha():
-        return InstrumentSpec(symbol=clean_sym, pip_size=0.0001, pip_value_usd=10.0, contract_size=100_000, digits=5)
+        from monika.domain.risk.instruments.instruments import G10_USD_RATES
+
+        quote_curr = clean_sym[3:]
+        pip_size = 0.01 if "JPY" in quote_curr else 0.0001
+        digits = 3 if "JPY" in quote_curr else 5
+        contract_size = 100_000
+        pip_val_quote = contract_size * pip_size
+
+        if quote_curr == "USD":
+            pip_value_usd = pip_val_quote
+        elif quote_curr in G10_USD_RATES:
+            rate = G10_USD_RATES[quote_curr]
+            if quote_curr in ("EUR", "GBP", "AUD", "NZD"):
+                pip_value_usd = pip_val_quote * rate
+            else:
+                pip_value_usd = pip_val_quote / rate if rate > 0 else 10.0
+        else:
+            pip_value_usd = 10.0
+
+        return InstrumentSpec(
+            symbol=clean_sym,
+            pip_size=pip_size,
+            pip_value_usd=round(pip_value_usd, 4),
+            contract_size=contract_size,
+            digits=digits,
+        )
 
     return InstrumentSpec(symbol=clean_sym, pip_size=0.0001, pip_value_usd=10.0, contract_size=100_000, digits=5)
