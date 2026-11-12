@@ -2837,6 +2837,7 @@ Monika/
 │   │   ├── test_fortress_invariants.py
 │   │   ├── test_invariant_registry.py
 │   │   ├── test_invariants_and_replay.py
+│   │   ├── test_p0a_fortress_defaults.py
 │   │   ├── test_pending_action.py
 │   │   ├── test_portfolio_correlation_gate.py
 │   │   ├── test_position_sizing.py
@@ -3301,6 +3302,7 @@ Monika/
 │   │   ├── monika_autonomous_agent_harness_evolution.md
 │   │   ├── monika_performance_and_architecture_hardening.md
 │   │   ├── monika_ultra_lightweight_stability_spec.md
+│   │   ├── monika_unified_general_and_trading_harness.md
 │   │   ├── nextgen_agent_harness_architecture.md
 │   │   ├── polars_adoption_architecture.md
 │   │   ├── README.md
@@ -3401,4 +3403,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3071
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3073

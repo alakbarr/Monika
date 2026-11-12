@@ -10236,7 +10236,7 @@
 - **Path**: [`src/monika/application/execution/service/self_healing_executor.py`](src/monika/application/execution/service/self_healing_executor.py)
 - **Classes**:
   - `class MT5SelfHealingExecutor`: Closed-loop autonomous executor that repairs recoverable broker errors.
-    - `__init__(broker_adapter: Any, mt5_client: Optional[Any])`
+    - `__init__(broker_adapter: Any, mt5_client: Optional[Any], risk_gate: Optional[Any], ...)`
     - `async heal_and_reexecute(order: Any, mt5_result: Dict[str, Any], sl: Optional[float], ...) -> Dict[str, Any]` - *Attempts up to MAX_HEALING_ATTEMPTS deterministic micro-repairs upon broker rejection.*
 
 #### `trade_confirm.py` - *File: execution/service/trade_confirm.py*
@@ -12839,6 +12839,7 @@
   - `class RepairLedger(Base)`: Audit trail for automatic schema, state, and database repair actions.
   - `class ScheduledJob(Base)`: Detached scheduler background job registration.
   - `class JobDelivery(Base)`: Detached scheduler execution delivery outcome.
+  - `class IdempotencyInFlight(Base)`: Durable transactional idempotency lock table for broker order deduplication.
 
 #### `trading.py` - *Trading, order, position, outcome, execution plan, and backtest models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/trading.py`](src/monika/infrastructure/database/domain_models/trading.py)
@@ -15145,7 +15146,7 @@
   - `async action_trigger_cycle(request: Request, body: Optional[TriggerCycleRequest])`: Trigger the LangGraph analysis cycle immediately with optional symbol and context guidance.
   - `async action_steer(body: SteerRequest, request: Request)`: Inject operator steering instruction / directive into active or next cycle.
   - `async action_kill_symbol(symbol: str, request: Request)`: Emergency close all open positions for a single currency/symbol.
-  - `async action_emergency_kill(request: Request)`: Trigger emergency kill switch and position liquidation safely via daemon with timeout.
+  - `async action_emergency_kill(request: Request)`: Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation.
   - `async action_resume_trading(request: Request)`: Resume system trading operations, clearing kill switch, pause flags, and resetting EffectGate.
   - `async action_pause_trading(request: Request)`: Pause system trading operations.
   - `async action_unsuspend_symbols(request: Request)`: Lift trading suspension on all instruments or specific symbol.
