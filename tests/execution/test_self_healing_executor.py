@@ -53,7 +53,7 @@ async def test_self_healing_volume_invalid_10014():
 
     mock_order = MagicMock()
     mock_order.symbol = "BTCUSD"
-    mock_order.requested_volume = 0.055  # Broker only allows step 0.01 or 0.1
+    mock_order.requested_volume = 0.155  # Broker step 0.1 -> rounds DOWN to 0.1 (AGENTS.md §5.5)
     mock_order.order_type = "buy"
 
     mock_info = MagicMock()
