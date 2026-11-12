@@ -496,6 +496,12 @@ def resolve_effective_max_tokens(
             and requested_max_tokens > 0
         ):
             needed = max(needed, requested_max_tokens + resolved_budget)
+        else:
+            # When caller did not constrain requested_max_tokens, provide substantial
+            # answer headroom for large-capacity models (>= 32k ceiling) so complex
+            # analyses and tables are not prematurely truncated at budget + 4096.
+            if model_ceiling >= 32768:
+                needed = max(needed, resolved_budget + 16384)
         effective = min(needed, model_ceiling)
         effective = max(effective, min(min_answer_headroom, model_ceiling))
     else:

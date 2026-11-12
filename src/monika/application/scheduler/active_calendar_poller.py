@@ -132,7 +132,6 @@ class ActiveCalendarPoller:
             target_names = [name for _, name in event_targets]
             captured_data = []
 
-            scraper: Optional[Any] = None
             try:
                 from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory import (
                     fetch_forexfactory_feed_direct,
@@ -192,17 +191,18 @@ class ActiveCalendarPoller:
                     # 2. Tier 2: Fallback to Chromium Investing scraper only if direct feed didn't resolve targets
                     if target_names and datetime.now(timezone.utc) < end_time and self.running:
                         try:
-                            if scraper is None:
 
-                                def _init_scraper():
-                                    return InvestingCalendarScraper(
-                                        headless=True,
-                                        profile_name="active_calendar_poller",
-                                    )
+                            def _fetch_investing_atomic():
+                                s = InvestingCalendarScraper(
+                                    headless=True,
+                                    profile_name="active_calendar_poller",
+                                )
+                                try:
+                                    return s.fetch_events(True)
+                                finally:
+                                    s.close()
 
-                                scraper = await asyncio.to_thread(_init_scraper)
-
-                            fresh_data = await asyncio.to_thread(scraper.fetch_events, True)
+                            fresh_data = await asyncio.to_thread(_fetch_investing_atomic)
                             if fresh_data:
                                 matched_inv = []
                                 for event_id, name in list(event_targets):
@@ -244,11 +244,7 @@ class ActiveCalendarPoller:
 
                     await asyncio.sleep(self.poll_interval)
             finally:
-                if scraper:
-                    try:
-                        await asyncio.to_thread(scraper.close)
-                    except Exception:
-                        pass
+                pass
 
             # After loop ends (either by finding all, or timing out)
             if captured_data:

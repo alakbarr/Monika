@@ -568,12 +568,12 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
                     has_grounded = any(
                         (abs(clean_px - last_px) / last_px) <= 0.25
                         for clean_px in candidate_prices
-                        if not (clean_px < 50 and last_px > 500)
+                        if not (clean_px <= 50.0 and last_px > 500)
                     )
                     if not has_grounded:
                         # Report hallucination on the primary deviating price
                         for clean_px in candidate_prices:
-                            if clean_px <= 0 or (clean_px < 50 and last_px > 500):
+                            if clean_px <= 0 or (clean_px <= 50.0 and last_px > 500):
                                 continue
                             deviation = abs(clean_px - last_px) / last_px
                             if deviation > 0.25:

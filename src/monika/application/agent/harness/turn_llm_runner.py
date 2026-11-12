@@ -294,6 +294,10 @@ class TurnLLMRunner:
                                     base_thinking=getattr(harness.llm_client, "thinking_level", None),
                                     is_agentic=True,
                                 )
+                                if turn_thinking_budget >= 4096:
+                                    watchdog.stall_timeout_seconds = max(
+                                        watchdog.stall_timeout_seconds, min(240.0, turn_timeout * 0.75)
+                                    )
                                 if hasattr(harness.llm_client, "thinking_budget"):
                                     harness.llm_client.thinking_budget = turn_thinking_budget
                                 if hasattr(harness.llm_client, "kwargs") and isinstance(

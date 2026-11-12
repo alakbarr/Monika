@@ -115,7 +115,8 @@ class MarketStressAuctionFetcher:
                                         f"Live TreasuryDirect fetched for {tenor_clean} ({target_term}): Yield={h_yield}%, BTC={b_cover}, Indirect={ind_pct}%"
                                     )
             except Exception as e:
-                logger.warning(f"TreasuryDirect live fetch failed: {e}")
+                err_msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+                logger.warning(f"TreasuryDirect live fetch failed: {err_msg}")
 
         if h_yield is None:
             logger.warning(f"Treasury auction data unavailable for {tenor_clean}. Failing closed.")
