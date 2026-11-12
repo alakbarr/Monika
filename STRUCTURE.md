@@ -38,6 +38,7 @@ Monika/
 │       │   │   │   ├── repeat_tool_guard.py
 │       │   │   │   ├── repetition_guard.py
 │       │   │   │   ├── session_surface.py
+│       │   │   │   ├── shared_task_board.py
 │       │   │   │   ├── spill_store.py
 │       │   │   │   ├── stall_guard.py
 │       │   │   │   ├── structured_output.py
@@ -47,6 +48,7 @@ Monika/
 │       │   │   │   ├── tool_scheduler.py
 │       │   │   │   ├── trade_stop_gates.py
 │       │   │   │   ├── turn_failure_diagnostics.py
+│       │   │   │   ├── turn_journal.py
 │       │   │   │   ├── turn_llm_runner.py
 │       │   │   │   ├── turn_response_evaluator.py
 │       │   │   │   ├── turn_stop_auditor.py
@@ -347,6 +349,7 @@ Monika/
 │       │   │   │   │   ├── sentiment_handlers.py
 │       │   │   │   │   ├── skill_tools.py
 │       │   │   │   │   ├── spill_reader_tool.py
+│       │   │   │   │   ├── task_board_tools.py
 │       │   │   │   │   ├── technical_handlers.py
 │       │   │   │   │   ├── terminal_tools.py
 │       │   │   │   │   ├── todo_tool.py
@@ -2964,14 +2967,21 @@ Monika/
 │   │   ├── application/
 │   │   │   ├── agent/
 │   │   │   │   ├── harness/
+│   │   │   │   │   ├── test_batch_planner_file_barriers.py
+│   │   │   │   │   ├── test_pre_execution_observed_gate.py
 │   │   │   │   │   ├── test_session_surface_and_cache_invariants.py
+│   │   │   │   │   ├── test_shared_task_board_cas.py
 │   │   │   │   │   ├── test_spill_and_warm_compaction.py
-│   │   │   │   │   └── test_tool_scheduler_and_guards.py
+│   │   │   │   │   ├── test_tool_scheduler_and_guards.py
+│   │   │   │   │   └── test_turn_journal_and_crash_recovery.py
 │   │   │   │   └── test_replay_envelope_and_recovery.py
 │   │   │   └── analysis/
 │   │   │       ├── test_agentic_architecture.py
+│   │   │       ├── test_computer_use_normalized.py
 │   │   │       ├── test_debate_prefix_cache_sharing.py
 │   │   │       ├── test_forked_subagent_cache.py
+│   │   │       ├── test_plan_mode_guard.py
+│   │   │       ├── test_ptc_dynamic_sdk_and_inspect.py
 │   │   │       ├── test_spill_and_ptc_parallel.py
 │   │   │       └── test_stage2_session_concurrency.py
 │   │   ├── infrastructure/
@@ -3248,6 +3258,7 @@ Monika/
 │   │   ├── database_architecture_modernization.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
 │   │   ├── modular_refactor_of_god_modules.md
+│   │   ├── monika_autonomous_agent_harness_evolution.md
 │   │   ├── monika_performance_and_architecture_hardening.md
 │   │   ├── monika_ultra_lightweight_stability_spec.md
 │   │   ├── polars_adoption_architecture.md
@@ -3349,4 +3360,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 294 | **Total Tracked Files**: 3025
+**Total Tracked Directories**: 294 | **Total Tracked Files**: 3036

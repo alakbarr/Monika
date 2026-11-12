@@ -1,0 +1,127 @@
+# ==============================================================================
+# Package: monika.application.analysis.prompt
+# File: prompt_section_registry.py
+# ==============================================================================
+
+"""
+Order-Indexed Prompt Section Registry & Dynamic Runtime Context Engine.
+Provides deterministic prompt section assembly and dynamic runtime context delta tracking:
+  - Surface Node 0 (Static System Prompt): Assembled in deterministic slot order (-1000 to 10200)
+    for 100% KV-cache hit across provider backends.
+  - Dynamic Runtime Context Delta: Evaluates volatile environment facts (cwd, sandbox, approval, goal)
+    and emits user-role context updates only when facts change (delta hash tracking).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional, Tuple
+
+logger = logging.getLogger("TradingAgent.Prompt.SectionRegistry")
+
+
+class PromptSectionOrder:
+    """Canonical slot orders for static system prompt sections."""
+
+    HARNESS_IDENTITY = -1000
+    CORE_PERSONA = 0
+    MECHANICAL_FORTRESS = 500
+    CODING_DISCIPLINE = 600
+    PLAN_MODE_POLICY = 700
+    PTC_RUNTIME = 800
+    TOOL_DEFINITIONS = 1000
+    STRUCTURED_OUTPUTS = 9000
+    PERSONA_EPILOGUE = 10200
+
+
+class DynamicContextOrder:
+    """Canonical slot orders for dynamic runtime context items."""
+
+    WORKING_DIRECTORY = 100
+    SANDBOX_POLICY = 110
+    APPROVAL_POLICY = 120
+    ACTIVE_GOAL = 130
+    PORTFOLIO_RISK_LIMITS = 140
+
+
+@dataclass(frozen=True)
+class RegisteredSection:
+    name: str
+    order: int
+    provider: Callable[[], str]
+
+
+class PromptSectionRegistry:
+    """
+    Coordinates static prompt section compilation and dynamic context delta emission.
+    """
+
+    def __init__(self):
+        self._static_sections: Dict[str, RegisteredSection] = {}
+        self._dynamic_contexts: Dict[str, RegisteredSection] = {}
+
+    def register_static_section(self, name: str, order: int, provider: Callable[[], str]) -> None:
+        """Registers a static prompt section associated with a deterministic slot order."""
+        self._static_sections[name] = RegisteredSection(name=name, order=order, provider=provider)
+
+    def unregister_static_section(self, name: str) -> bool:
+        """Removes a static prompt section by name."""
+        return self._static_sections.pop(name, None) is not None
+
+    def register_dynamic_context(self, name: str, order: int, provider: Callable[[], str]) -> None:
+        """Registers a dynamic runtime context provider."""
+        self._dynamic_contexts[name] = RegisteredSection(name=name, order=order, provider=provider)
+
+    def unregister_dynamic_context(self, name: str) -> bool:
+        """Removes a dynamic context provider by name."""
+        return self._dynamic_contexts.pop(name, None) is not None
+
+    def assemble_static_prompt(self) -> str:
+        """
+        Compiles Surface Node 0 (static system prompt) by sorting sections by order.
+        Output is deterministic and invariant across turns to maximize KV-cache reuse.
+        """
+        sorted_sections = sorted(self._static_sections.values(), key=lambda s: s.order)
+        rendered_blocks: List[str] = []
+        for s in sorted_sections:
+            try:
+                content = s.provider()
+                if content and content.strip():
+                    rendered_blocks.append(content.strip())
+            except Exception as e:
+                logger.warning(f"[PromptSectionRegistry] Failed to render section '{s.name}': {e}")
+        return "\n\n".join(rendered_blocks)
+
+    def assemble_dynamic_context_delta(self, last_emitted_hash: Optional[str] = None) -> Tuple[Optional[str], str]:
+        """
+        Compiles dynamic runtime context.
+        Returns (content, current_hash). If content matches last_emitted_hash, returns (None, current_hash).
+        """
+        sorted_contexts = sorted(self._dynamic_contexts.values(), key=lambda c: c.order)
+        rendered_lines: List[str] = []
+        for c in sorted_contexts:
+            try:
+                content = c.provider()
+                if content and content.strip():
+                    rendered_lines.append(content.strip())
+            except Exception as e:
+                logger.warning(f"[PromptSectionRegistry] Failed to render context '{c.name}': {e}")
+
+        combined_text = "\n".join(rendered_lines)
+        current_hash = hashlib.sha256(combined_text.encode("utf-8")).hexdigest()
+
+        if current_hash == last_emitted_hash:
+            return None, current_hash
+
+        wrapper = f'<runtime_context_delta hash="{current_hash[:8]}">\n{combined_text}\n</runtime_context_delta>'
+        return wrapper, current_hash
+
+
+_GLOBAL_PROMPT_REGISTRY = PromptSectionRegistry()
+
+
+def get_prompt_section_registry() -> PromptSectionRegistry:
+    """Return process singleton PromptSectionRegistry."""
+    return _GLOBAL_PROMPT_REGISTRY

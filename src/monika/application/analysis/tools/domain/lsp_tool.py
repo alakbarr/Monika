@@ -1,0 +1,68 @@
+# ==============================================================================
+# File: analysis/tools/domain/lsp_tool.py
+# ==============================================================================
+
+"""
+Language Server Protocol (LSP) Domain Tool.
+Provides semantic code intelligence and navigation for the autonomous agent:
+  - goToDefinition: Locate symbol declaration/definition across files.
+  - findReferences: Find all usages and callers of a function, class, or symbol.
+  - goToImplementation: Find concrete implementation of abstract classes or protocols.
+  - hover: Retrieve symbol docstring, type signature, and documentation.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from monika.application.analysis.tools.unified_registry import unified_tool_registry
+from monika.infrastructure.lsp.lsp_service import get_lsp_service
+
+logger = logging.getLogger("TradingAgent.Tools.LspTool")
+
+
+class LspQueryInput(BaseModel):
+    """Input parameters for Language Server Protocol code intelligence queries."""
+
+    operation: Literal["goToDefinition", "findReferences", "goToImplementation", "hover"] = Field(
+        ...,
+        description="Query operation to execute: 'goToDefinition', 'findReferences', 'goToImplementation', or 'hover'.",
+    )
+    file_path: str = Field(
+        ...,
+        description="Relative or absolute path to the target source code file.",
+    )
+    line: int = Field(
+        ...,
+        ge=1,
+        description="1-based line number where the target symbol is positioned.",
+    )
+    character: int = Field(
+        ...,
+        ge=1,
+        description="1-based character column offset where the target symbol is positioned.",
+    )
+
+
+@unified_tool_registry.register(
+    name="lsp_query",
+    category="DEVELOPMENT",
+    input_model=LspQueryInput,
+)
+async def handle_lsp_query(
+    params: LspQueryInput,
+    context: Optional[Any] = None,
+) -> str:
+    """Execute semantic code navigation and type query via Language Server Protocol."""
+    service = get_lsp_service()
+    res = await service.query(
+        operation=params.operation,
+        file_path=params.file_path,
+        line=params.line,
+        character=params.character,
+    )
+    return json.dumps(res.to_dict(), indent=2)

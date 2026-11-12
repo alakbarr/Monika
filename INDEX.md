@@ -5675,6 +5675,29 @@
 - **Top-Level Functions**:
   - `deep_freeze_message(msg: dict[str, Any]) -> dict[str, Any]`: Return a deep-copied message dict so caller mutations cannot corrupt stored surface messages.
 
+#### `shared_task_board.py` - *Multi-Agent Shared Task Board with CAS Concurrency & Dependency DAG.*
+- **Path**: [`src/monika/application/agent/harness/shared_task_board.py`](src/monika/application/agent/harness/shared_task_board.py)
+- **Classes**:
+  - `class BoardError(Exception)`: Base error for shared task board operations.
+  - `class CASConflictError(BoardError)`: Raised when an update fails due to an unexpected revision number.
+  - `class CycleDependencyError(BoardError)`: Raised when adding a dependency introduces a circular graph cycle.
+  - `class WriteScopeConflictError(BoardError)`: Raised when claiming a task whose write paths overlap with another active leased task.
+  - `class TaskNotFoundError(BoardError)`: Raised when the specified task_id does not exist.
+  - `class TaskDependencyUnsatisfiedError(BoardError)`: Raised when claiming a task whose prerequisite dependencies are not yet completed.
+  - `class TaskRecord`
+    - `to_dict() -> Dict[str, Any]`
+  - `class SharedTaskBoard`: Append-only SQLite WAL-backed task board with CAS locking and DAG dependency validation.
+    - `__init__(db_path: Optional[str | Path])`
+    - `create_task(task_id: str, title: str, description: str, ...) -> TaskRecord` - *Create a new task in the board, verifying DAG cycle-free invariants.*
+    - `update_dependencies(task_id: str, dependencies: List[str]) -> TaskRecord` - *Update dependencies of a task, verifying cycle-free invariants.*
+    - `claim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord` - *Claim a task atomically using Compare-And-Swap (CAS) revision matching.*
+    - `update_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord` - *Update task status (e.g. 'completed', 'failed', 'blocked') with CAS revision validation.*
+    - `get_task(task_id: str) -> Optional[TaskRecord]`
+    - `list_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]`
+    - `close() -> None`
+- **Top-Level Functions**:
+  - `get_shared_task_board(db_path: Optional[str | Path]) -> SharedTaskBoard`: Get or initialize singleton SharedTaskBoard.
+
 #### `spill_store.py` - *Creation-time output spill store and spill policy.*
 - **Path**: [`src/monika/application/agent/harness/spill_store.py`](src/monika/application/agent/harness/spill_store.py)
 - **Classes**:
@@ -5765,6 +5788,24 @@
     - `from_guardrail_verdict(turn_number: int, tool_name: str, guard_name: str, ...) -> TurnFailureDiagnostic` - *Create a diagnostic when a tool call is blocked or suppressed by ToolGuardrailController.*
     - `from_stop_gate_rejection(turn_number: int, gate_name: str, reason: str, ...) -> TurnFailureDiagnostic` - *Create a diagnostic when a turn attempts to finish but is blocked by a stop gate.*
     - `from_slop_rejection(turn_number: int, violations: List[str], stage_name: str) -> TurnFailureDiagnostic` - *Create a diagnostic when final text or submission violates the Anti-Slop Quality Gate.*
+
+#### `turn_journal.py` - *Event-Sourced Turn Journal & Anti-Orphan Crash Recovery.*
+- **Path**: [`src/monika/application/agent/harness/turn_journal.py`](src/monika/application/agent/harness/turn_journal.py)
+- **Classes**:
+  - `class TurnJournal`: Append-only SQLite WAL event journal for agent turns and tool dispatches.
+    - `__init__(db_path: Optional[str | Path])`
+    - `record_event(turn_id: str, session_id: str, event_type: str, ...) -> int` - *Append an event to the journal with monotonic sequence number.*
+    - `record_turn_started(turn_id: str, session_id: str, iteration: int, ...) -> int`
+    - `record_tool_dispatched(turn_id: str, session_id: str, call_id: str, ...) -> int`
+    - `record_tool_completed(turn_id: str, session_id: str, call_id: str, ...) -> int`
+    - `record_turn_completed(turn_id: str, session_id: str, iteration: int, ...) -> int`
+    - `record_turn_interrupted(turn_id: str, session_id: str, reason: str) -> int`
+    - `is_broker_reconciliation_required(session_id: str) -> bool` - *Check if an active reconciliation lock is present for the given session.*
+    - `clear_broker_reconciliation(session_id: str, reconciliation_evidence: str) -> None` - *Clear active reconciliation lock upon verified state reconciliation.*
+    - `recover_pending_journals(session_id: Optional[str]) -> Dict[str, Any]` - *Scan journal for uncompleted turns and orphaned tool calls.*
+    - `close() -> None` - *Close database connection.*
+- **Top-Level Functions**:
+  - `get_turn_journal(db_path: Optional[str | Path]) -> TurnJournal`: Get or initialize process singleton TurnJournal.
 
 #### `turn_llm_runner.py` - *File: src/monika/application/agent/harness/turn_llm_runner.py*
 - **Path**: [`src/monika/application/agent/harness/turn_llm_runner.py`](src/monika/application/agent/harness/turn_llm_runner.py)
@@ -8243,6 +8284,19 @@
 - **Top-Level Functions**:
   - `async handle_retrieve_spilled_context(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Dict[str, Any]`: Retrieves spilled content from PostgreSQL or disk spill caches.
   - `async unified_retrieve_spilled_context(args: RetrieveSpilledContextInput, context: Any, session: Any, ...) -> Dict[str, Any]`: Retrieve spilled tool observation or context from PostgreSQL context_spill_blobs or disk.
+
+#### `task_board_tools.py` - *Multi-Agent Shared Task Board Domain Tools.*
+- **Path**: [`src/monika/application/analysis/tools/domain/task_board_tools.py`](src/monika/application/analysis/tools/domain/task_board_tools.py)
+- **Classes**:
+  - `class CreateBoardTaskInput(BaseModel)`
+  - `class ClaimBoardTaskInput(BaseModel)`
+  - `class CompleteBoardTaskInput(BaseModel)`
+  - `class ListBoardTasksInput(BaseModel)`
+- **Top-Level Functions**:
+  - `async handle_create_board_task(params: CreateBoardTaskInput, context: Optional[Any]) -> str`: Create a new task on the shared multi-agent board, enforcing DAG cycle-free invariants.
+  - `async handle_claim_board_task(params: ClaimBoardTaskInput, context: Optional[Any]) -> str`: Claim a task using Compare-And-Swap (CAS) revision matching and write-scope validation.
+  - `async handle_complete_board_task(params: CompleteBoardTaskInput, context: Optional[Any]) -> str`: Mark a task completed or failed with CAS verification and failure cascading.
+  - `async handle_list_board_tasks(params: ListBoardTasksInput, context: Optional[Any]) -> str`: List tasks on the shared board filtered by status or owner.
 
 #### `technical_handlers.py` - *Technical domain tool handlers (OHLCV, Indicators, SMC, Fibonacci, ATR).*
 - **Path**: [`src/monika/application/analysis/tools/domain/technical_handlers.py`](src/monika/application/analysis/tools/domain/technical_handlers.py)
