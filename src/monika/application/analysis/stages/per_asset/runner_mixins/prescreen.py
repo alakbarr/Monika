@@ -496,6 +496,8 @@ Rule:
                 # --- END NEW ---
                 return False, resp.get("reason", "")[:80]
             else:
-                return True, "prescreen ambiguous - defaulting to allow"
+                logger.warning(f"[Prescreen][{symbol}] Ambiguous LLM response ({resp!r}); failing closed.")
+                return False, "prescreen ambiguous - fail closed"
         except Exception as e:
-            return True, f"prescreen error - defaulting to allow: {str(e)[:40]}"
+            logger.warning(f"[Prescreen][{symbol}] Prescreen error ({e}); failing closed.")
+            return False, f"prescreen error - fail closed: {str(e)[:40]}"

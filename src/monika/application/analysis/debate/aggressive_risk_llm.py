@@ -80,7 +80,10 @@ Return JSON with 'risk_profile_assessment' (cite the specific rule if triggered)
                 )
 
         if "veto_trade" not in data:
-            data["veto_trade"] = False
+            data["veto_trade"] = True
+            data["recommended_multiplier"] = 0.0
+            data["parse_error"] = True
+            logger.warning(f"[RiskDebate][Aggressive][{symbol}] Missing 'veto_trade' field — failing closed.")
         mult = data.get("recommended_multiplier")
         if mult is not None and not data.get("veto_trade") and (not 0.75 <= float(mult) <= 2.0):
             logger.warning(

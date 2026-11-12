@@ -190,17 +190,16 @@ class TeamCompiler:
             except Exception as e:
                 logger.warning(f"[TeamCompiler] Desk role '{role.name}' evaluation error: {e}")
 
-        # Deterministic fail-closed / neutral fallback if LLM client unavailable
-        is_risk_role = "risk" in role.role_id
+        # Deterministic fail-closed fallback if LLM client unavailable
         return {
             "role_id": role.role_id,
             "role_name": role.name,
             "stance": "neutral",
-            "conviction": 0.50,
-            "key_factors": ["Automated deterministic baseline assessment"],
-            "risk_veto": False,
-            "veto_reason": None,
-            "rationale": f"Deterministic evaluation completed for {role.name}.",
+            "conviction": 0.0,
+            "key_factors": ["LLM evaluation unavailable; fail-closed veto"],
+            "risk_veto": True,
+            "veto_reason": f"Fail-closed: {role.name} LLM client unavailable or errored",
+            "rationale": f"Fail-closed fallback triggered for {role.name}.",
         }
 
     @classmethod
@@ -216,7 +215,7 @@ class TeamCompiler:
         """
         cfg = cls.load_desk_config(desk_id)
         if not cfg or not cfg.roles:
-            logger.info(f"[TeamCompiler] No roles found for desk '{desk_id}', using fallback.")
+            logger.warning(f"[TeamCompiler] No roles found for desk '{desk_id}', failing closed.")
             return {
                 "desk_id": desk_id,
                 "desk_name": "Default Committee",
@@ -224,9 +223,9 @@ class TeamCompiler:
                 "roles": {},
                 "bull_count": 0,
                 "bear_count": 0,
-                "avg_conviction": 0.5,
-                "risk_veto": False,
-                "veto_reasons": [],
+                "avg_conviction": 0.0,
+                "risk_veto": True,
+                "veto_reasons": [f"Fail-closed: no roles configured for desk '{desk_id}'"],
             }
 
         logger.info(

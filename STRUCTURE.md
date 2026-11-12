@@ -1796,6 +1796,7 @@ Monika/
 │       │   │   │   │   ├── 0016_dedup_price_ohlcv_indexes.py
 │       │   │   │   │   ├── 0017_add_activity_log_composite_index.py
 │       │   │   │   │   ├── 0018_add_technical_indicators_unique_constraint.py
+│       │   │   │   │   ├── 0019_add_idempotency_in_flight.py
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   └── c83c5e451412_sync_schema_indexes_types_and_.py
 │       │   │   │   ├── __init__.py
@@ -2695,6 +2696,7 @@ Monika/
 │   │   ├── test_mt5_tick_poller.py
 │   │   ├── test_order_emulator.py
 │   │   ├── test_order_reconciliation.py
+│   │   ├── test_p0b_order_kill_ea.py
 │   │   ├── test_paired_execution.py
 │   │   ├── test_partial_fill_and_slippage.py
 │   │   ├── test_rate_throttler.py
@@ -3403,4 +3405,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3073
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3075

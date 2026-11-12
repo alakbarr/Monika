@@ -326,7 +326,8 @@ class TimesFMEngine:
             c_rows = list(reversed(c_res.all()))
             if c_rows and len(c_rows) >= 20:
                 s = pd.Series({r[0]: r[1] for r in c_rows})
-                covariates[cov_name] = s.reindex(target_df.index).ffill().bfill()
+                # Causal forward-fill only (no backward-fill future look-ahead)
+                covariates[cov_name] = s.reindex(target_df.index).ffill()
 
         return target_df, covariates
 

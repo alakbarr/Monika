@@ -284,8 +284,27 @@ async def fast_debate_node(state: ReactiveState, config: Optional[RunnableConfig
     enable_debate = settings.get("agent_architecture", {}).get("enable_debate", True)
 
     if not enable_debate:
-        logger.info("[ReactiveGraph:Debate] Debate disabled in settings. Skipping to RiskGate.")
-        return {"actionable_trades": actionable}
+        logger.info(
+            "[ReactiveGraph:Debate] Debate disabled in settings; running mandatory risk evaluation before RiskGate."
+        )
+        try:
+            from monika.application.graph.nodes.debate.risk_evaluator_node import risk_evaluator_node
+
+            risk_res = await risk_evaluator_node(state, config=config)
+            return {
+                "actionable_trades": risk_res.get("actionable_trades", []),
+                "risk_debate_states": risk_res.get("risk_debate_states", {}),
+                "portfolio_decisions": risk_res.get("portfolio_decisions", {}),
+            }
+        except Exception as risk_err:
+            logger.error(
+                f"[ReactiveGraph:Debate] Mandatory risk evaluation failed when debate disabled: {risk_err}. Failing closed.",
+                exc_info=True,
+            )
+            return {
+                "actionable_trades": [],
+                "error": f"Mandatory risk evaluation failure: {risk_err}",
+            }
 
     try:
         from monika.application.graph.nodes.debate.subgraph import build_debate_subgraph

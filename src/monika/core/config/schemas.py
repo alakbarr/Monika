@@ -2,7 +2,7 @@
 Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4).
 """
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
 
@@ -116,6 +116,9 @@ class SchedulerConfig(SubscriptableConfig):
     news_check_minutes: int | None = Field(default=5, ge=1, le=120)
     trigger_check_minutes: int | None = Field(default=2, ge=1, le=60)
     cron_expression: str | None = Field(default=None)
+    position_guardian_threat_policy: Literal["approval_then_tighten", "auto_tighten_sl", "advisory_only"] = (
+        "approval_then_tighten"
+    )
 
 
 class ExecutionConfig(SubscriptableConfig):

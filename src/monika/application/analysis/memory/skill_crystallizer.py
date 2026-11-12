@@ -82,12 +82,12 @@ class SkillCrystallizer:
         """
         crystallized = []
         try:
-            # 1. Fetch resolved reflections with positive outcome, joining AssetAnalysis for true market regime
+            # 1. Fetch resolved reflections (BOTH wins and losses to avoid survivorship bias), joining AssetAnalysis for regime
             stmt = (
                 select(DecisionReflection, AssetAnalysis.market_regime_at_analysis)
                 .outerjoin(AssetAnalysis, DecisionReflection.analysis_id == AssetAnalysis.id)
                 .where(DecisionReflection.status == "resolved")
-                .where(DecisionReflection.outcome_pnl_usd > 0)
+                .where(DecisionReflection.outcome_pnl_usd.is_not(None))
                 .order_by(desc(DecisionReflection.resolved_at))
                 .limit(50)
             )
@@ -142,7 +142,9 @@ class SkillCrystallizer:
             # 3. Crystallize clusters with >= min_wins successful instances
             min_wins = int(self.settings.get("learning", {}).get("min_crystallization_wins", 5))
             for cluster_key, reflections in clusters.items():
-                if len(reflections) >= min_wins:
+                wins = [r for r in reflections if float(r.outcome_pnl_usd or 0.0) > 0.0]
+                net_pnl = sum(float(r.outcome_pnl_usd or 0.0) for r in reflections)
+                if len(wins) >= min_wins and net_pnl > 0.0:
                     skill_meta = await self._crystallize_cluster(session, cluster_key, reflections)
                     if skill_meta:
                         crystallized.append(skill_meta)
@@ -205,6 +207,30 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 - Cancel setup if Tier-1 macroeconomic volatility event occurs within 30 minutes before or after entry window.
 - Invalidate if price fails to generate immediate displacement following the initial liquidity sweep.
 """
+
+        # Security audit via SkillsGuard BEFORE writing skill to disk
+        try:
+            import tempfile
+            from pathlib import Path
+            from monika.application.skills.skills_guard import SkillsGuard
+
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                staged_file = Path(tmp_dir) / skill_filename
+                staged_file.write_text(skill_content, encoding="utf-8")
+                audit_report = SkillsGuard.audit_skill_directory(
+                    tmp_dir, skill_name=f"crystallized_{cluster_key.lower()}"
+                )
+                if not getattr(audit_report, "is_safe", False):
+                    logger.warning(
+                        f"[SkillCrystallizer] SkillsGuard blocked crystallized skill '{skill_filename}': "
+                        f"{getattr(audit_report, 'findings', [])}"
+                    )
+                    return None
+        except Exception as guard_err:
+            logger.warning(
+                f"[SkillCrystallizer] SkillsGuard audit error for '{skill_filename}' (fail-closed): {guard_err}"
+            )
+            return None
 
         # Save to disk with read-before-write inspection
         try:

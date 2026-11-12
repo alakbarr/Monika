@@ -11635,18 +11635,26 @@
 
 #### `codex_device_flow.py` - *OpenAI Codex Device Code OAuth Integration for ChatGPT Subscription.*
 - **Path**: [`src/monika/infrastructure/auth/codex_device_flow.py`](src/monika/infrastructure/auth/codex_device_flow.py)
+- **Classes**:
+  - `class CodexCredentials`: Resolved ChatGPT Codex subscription credentials.
 - **Top-Level Functions**:
+  - `extract_codex_account_id(token_data: dict[str, Any]) -> str | None`: Extract ChatGPT account ID deterministically from metadata or JWT claims.
   - `get_codex_cli_auth_path() -> Path`: Return path to ~/.codex/auth.json.
   - `read_codex_cli_credentials() -> dict[str, Any] | None`: Read tokens from OpenAI Codex CLI if available.
   - `request_codex_device_code() -> dict[str, Any]`: Step 1: Request user code and device auth ID from OpenAI.
   - `poll_codex_authorization(device_auth_id: str, user_code: str, poll_interval: int, ...) -> dict[str, Any]`: Step 2: Poll OpenAI until user authorizes the device in the browser.
   - `exchange_codex_code(code_resp: dict[str, Any]) -> dict[str, Any]`: Step 3: Swap authorization code for OAuth tokens.
-  - `refresh_codex_token(refresh_token: str | dict[str, Any]) -> dict[str, Any] | None`: Exchange refresh token for fresh Codex access token.
-  - `resolve_codex_access_token() -> str | None`: Resolve active access token for OpenAI Codex.
+  - `refresh_codex_token(refresh_token: str | dict[str, Any]) -> dict[str, Any] | None`: Exchange refresh token for fresh Codex access token (thread + cross-process locked).
+  - `async async_refresh_codex_token(refresh_token: str | dict[str, Any]) -> dict[str, Any] | None`: Non-blocking async refresh for Codex OAuth tokens across processes and coroutines.
+  - `resolve_codex_credentials(force_refresh: bool) -> CodexCredentials | None`: Synchronously resolve Codex credentials (access_token + account_id), failing closed on expiry/missing ID.
+  - `async async_resolve_codex_credentials(force_refresh: bool) -> CodexCredentials | None`: Asynchronously resolve Codex credentials without blocking the event loop.
+  - `resolve_codex_access_token() -> str | None`: Resolve active access token string for OpenAI Codex (backward-compatible wrapper).
 
 #### `oauth_store.py` - *Secure OAuth Token Store for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/oauth_store.py`](src/monika/infrastructure/auth/oauth_store.py)
 - **Top-Level Functions**:
+  - `cross_process_auth_lock(name: str) -> Iterator[None]`: Serialize token refreshes across CLI, Daemon, and Dashboard OS processes.
+  - `async async_auth_refresh_lock(name: str) -> AsyncIterator[None]`: Event-loop-safe async lock + cross-process OS advisory lock for OAuth refresh.
   - `decode_jwt_claims(jwt_token: str) -> dict[str, Any]`: Safely decode unverified claims from a JWT payload without external dependencies.
   - `save_oauth_tokens(provider: str, token_data: dict[str, Any]) -> bool`: Encrypt and store OAuth tokens for a specific provider in CredentialVault.
   - `get_oauth_tokens(provider: str) -> dict[str, Any] | None`: Retrieve and decrypt OAuth tokens for a specific provider from CredentialVault.
@@ -13001,6 +13009,12 @@
   - `upgrade() -> None`: Upgrade schema: Create unique constraint on technical_indicators(symbol, timeframe, timestamp, indicator_name).
   - `downgrade() -> None`: Downgrade schema: Drop unique constraint on technical_indicators.
 
+#### `0019_add_idempotency_in_flight.py` - *add idempotency_in_flight table*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0019_add_idempotency_in_flight.py`](src/monika/infrastructure/database/migrations/versions/0019_add_idempotency_in_flight.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create idempotency_in_flight table and expiration index if absent.
+  - `downgrade() -> None`: Drop idempotency_in_flight table and index if present.
+
 #### `c83c5e451412_sync_schema_indexes_types_and_.py` - *sync_schema_indexes_types_and_constraints*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py`](src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py)
 - **Top-Level Functions**:
@@ -13513,7 +13527,7 @@
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py)
 - **Classes**:
   - `class ClaudeRateLimiter`: Simple sliding window rate limiter for Claude API calls.
-    - `async acquire_session_slot(model_name: str, estimated_tokens: int) -> None` - *Wait until it's safe to start a new Claude session without holding the lock during sleep.*
+    - `async acquire_session_slot(model_name: str, estimated_tokens: int, provider_name: str) -> None` - *Wait until it's safe to start a new Claude session without holding the lock during sleep.*
     - `get_current_rpm() -> int`
     - `get_current_tpm() -> int`
 

@@ -216,8 +216,16 @@ class PositionGuardian:
                     threat = await self.evaluate_position_threat_with_jev(pos, current_price=cur_px)
                     if threat and (threat.get("sl_threat_level", 0) >= 3 or threat.get("adverse_momentum") is True):
                         logger.warning(
-                            f"[PositionGuardian] Jev flagged elevated adverse threat on {pos.symbol} (ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
+                            f"[PositionGuardian] Jev flagged elevated adverse threat on {pos.symbol} "
+                            f"(ticket={pos.mt5_ticket}, threat_level={threat.get('sl_threat_level')})"
                         )
+                        threat_policy = (
+                            (getattr(self, "settings", None) or {})
+                            .get("scheduler", {})
+                            .get("position_guardian_threat_policy", "approval_then_tighten")
+                        )
+                        if threat_policy in ("approval_then_tighten", "auto_tighten_sl") and cur_px is not None:
+                            await self._handle_threat_policy(pos, float(cur_px), str(threat_policy), actions_taken)
                 except Exception as jev_threat_err:
                     logger.debug(f"[PositionGuardian] Jev position threat check skipped: {jev_threat_err}")
 
@@ -742,3 +750,51 @@ class PositionGuardian:
         except Exception as e:
             logger.debug(f"[PositionGuardian] Jev position threat assessment bypassed: {e}")
             return {}
+
+    async def _handle_threat_policy(
+        self,
+        position: Any,
+        current_price: float,
+        threat_policy: str,
+        actions_taken: list[Any],
+    ) -> None:
+        """Apply defensive SL tightening per scheduler.position_guardian_threat_policy."""
+        entry_px = float(getattr(position, "entry_price", 0.0) or 0.0)
+        cur_sl = float(getattr(position, "sl", 0.0) or 0.0)
+        is_buy = str(getattr(position, "direction", "")).lower() == "buy"
+        if entry_px <= 0.0 or current_price <= 0.0:
+            return
+        # Only tighten defensively when position is in profit or SL is wider than breakeven
+        can_tighten = (
+            (current_price > entry_px and cur_sl < entry_px)
+            if is_buy
+            else (current_price < entry_px and (cur_sl <= 0.0 or cur_sl > entry_px))
+        )
+        if not can_tighten:
+            return
+        if threat_policy == "approval_then_tighten":
+            hub = getattr(self, "approval_hub", None)
+            if hub is not None and hasattr(hub, "request_approval"):
+                try:
+                    approved = await asyncio.wait_for(
+                        hub.request_approval(
+                            action="tighten_sl_on_threat",
+                            symbol=position.symbol,
+                            ticket=position.mt5_ticket,
+                            target_sl=entry_px,
+                        ),
+                        timeout=5.0,
+                    )
+                    if approved is False:
+                        return
+                except asyncio.TimeoutError, Exception:
+                    logger.warning(
+                        f"[PositionGuardian] Headless approval timed out/unavailable for {position.symbol}; tightening SL defensively."
+                    )
+        mt5_cli = getattr(self, "mt5", None)
+        if mt5_cli is not None and hasattr(mt5_cli, "modify_position"):
+            try:
+                await mt5_cli.modify_position(position.mt5_ticket, sl=entry_px, tp=getattr(position, "tp", None))
+                actions_taken.append({"symbol": position.symbol, "action": "defensive_sl_tighten", "sl": entry_px})
+            except Exception as mod_err:
+                logger.warning(f"[PositionGuardian] Defensive SL tighten failed for {position.symbol}: {mod_err}")

@@ -140,26 +140,31 @@ class PositionExitReviewer:
                                 cur_price = float(lb.close)
                     except Exception:
                         cur_price = None
-                state = {
-                    "symbol": position.symbol,
-                    "direction": position.direction,
-                    "entry_price": position.entry_price,
-                    "current_price": cur_price or position.entry_price,
-                    "sl": position.sl,
-                    "tp": position.tp,
-                    "holding_hours": round(holding_hours_so_far, 1),
-                }
-                prescreen_res = await jev_exit_client.classify_json(prompt="", state=state, jev_questions=exit_q)
-                if (
-                    prescreen_res
-                    and prescreen_res.get("thesis_still_valid") is True
-                    and prescreen_res.get("exit_urgency", 0) <= 1
-                ):
-                    logger.info(
-                        f"[PositionExitReviewer] Jev pre-screen verified thesis intact for {position.symbol} "
-                        f"(urgency={prescreen_res.get('exit_urgency')}) — skipping full Stage 2 review."
+                if cur_price is None or float(cur_price) <= 0.0:
+                    logger.warning(
+                        f"[PositionExitReviewer] Live bid/ask missing for {position.symbol} — rejecting Jev exit skip (fail-closed)."
                     )
-                    return {"position_id": position.id, "action": "kept", "reason": "jev_prescreen_intact"}
+                else:
+                    state = {
+                        "symbol": position.symbol,
+                        "direction": position.direction,
+                        "entry_price": position.entry_price,
+                        "current_price": float(cur_price),
+                        "sl": position.sl,
+                        "tp": position.tp,
+                        "holding_hours": round(holding_hours_so_far, 1),
+                    }
+                    prescreen_res = await jev_exit_client.classify_json(prompt="", state=state, jev_questions=exit_q)
+                    if (
+                        prescreen_res
+                        and prescreen_res.get("thesis_still_valid") is True
+                        and prescreen_res.get("exit_urgency", 0) <= 1
+                    ):
+                        logger.info(
+                            f"[PositionExitReviewer] Jev pre-screen verified thesis intact for {position.symbol} "
+                            f"(urgency={prescreen_res.get('exit_urgency')}) — skipping full Stage 2 review."
+                        )
+                        return {"position_id": position.id, "action": "kept", "reason": "jev_prescreen_intact"}
         except Exception as jev_prescreen_err:
             logger.debug(f"[PositionExitReviewer] Jev exit pre-screen bypassed: {jev_prescreen_err}")
 
