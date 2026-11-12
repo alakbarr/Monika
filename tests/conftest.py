@@ -473,17 +473,25 @@ def isolate_disk_kill_switch_flag(monkeypatch, tmp_path_factory, request):
 
 @pytest.fixture(autouse=True)
 def allow_tradingagent_log_propagation():
-    """Memastikan log dari hierarki logger TradingAgent merambat ke root logger untuk caplog pytest."""
+    """Memastikan log dari hierarki logger TradingAgent dan monika merambat ke root logger untuk caplog pytest."""
     import logging
 
     ta_logger = logging.getLogger("TradingAgent")
+    monika_logger = logging.getLogger("monika")
     prev_propagate = ta_logger.propagate
     prev_level = ta_logger.level
+    prev_m_propagate = monika_logger.propagate
+    prev_m_level = monika_logger.level
+
     ta_logger.propagate = True
     ta_logger.setLevel(logging.DEBUG)
+    monika_logger.propagate = True
+    monika_logger.setLevel(logging.DEBUG)
     yield
     ta_logger.propagate = prev_propagate
     ta_logger.setLevel(prev_level)
+    monika_logger.propagate = prev_m_propagate
+    monika_logger.setLevel(prev_m_level)
 
 
 import pytest_asyncio
