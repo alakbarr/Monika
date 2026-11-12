@@ -5,7 +5,12 @@ Unit tests for Isolated Subagent Harness (H3).
 import pytest
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
-from monika.application.analysis.subagent.isolated_harness import IsolatedSubagentRunner
+from monika.application.analysis.subagent.isolated_harness import (
+    MAX_SUBAGENT_DEPTH,
+    TreeBudgetTracker,
+    IsolatedSubagentRunner,
+    _subagent_depth,
+)
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse, MockBlock
 
 
@@ -163,3 +168,32 @@ async def test_h3_subagent_output_schema_auto_correction():
     assert result.get("schema_valid") is True
     assert result["parsed_output"]["bias"] == "bullish"
     assert result["parsed_output"]["level"] == 1.0850
+
+
+@pytest.mark.asyncio
+async def test_h3_subagent_depth_limit_enforced():
+    """Verify recursion depth ceiling (MAX_SUBAGENT_DEPTH = 3) prevents infinite subagent spawning."""
+    assert MAX_SUBAGENT_DEPTH == 3
+    client = DummySubagentClient()
+    runner = IsolatedSubagentRunner()
+
+    token = _subagent_depth.set(3)
+    try:
+        res = await runner.run_isolated(
+            role_name="deep_specialist",
+            llm_client=client,
+            system_prompt="Deep prompt",
+            messages=[{"role": "user", "content": "Deep"}],
+            tools=[],
+        )
+        assert res["success"] is False
+        assert "Maximum subagent delegation depth (3) reached" in res["error"]
+    finally:
+        _subagent_depth.reset(token)
+
+
+def test_h3_tree_budget_tracker_singleton():
+    """Verify TreeBudgetTracker maintains bounded global concurrency pool."""
+    tracker = TreeBudgetTracker.get_instance()
+    assert tracker.max_concurrent == 8
+    assert tracker.semaphore._value <= 8

@@ -132,3 +132,52 @@ class GoalStateService:
             f"<rounds>{goal.consecutive_rounds}</rounds>\n"
             f"</goal_blocked>"
         )
+
+
+class GoalQuiescenceWatcher:
+    """
+    Monitors goal activity and evaluates reactive quiescence continuation.
+    When a goal enters quiescence (all subtasks finished or idle), determines whether
+    continuation wrap-up prompts or autonomous verification steps should run.
+    """
+
+    def __init__(self, quiescence_timeout_seconds: float = 30.0) -> None:
+        self.quiescence_timeout_seconds = quiescence_timeout_seconds
+
+    def evaluate_quiescence(
+        self,
+        goal: GoalSnapshot,
+        active_subtasks: int = 0,
+        pending_orders: int = 0,
+    ) -> dict[str, Any]:
+        """
+        Evaluate goal execution state to detect idle quiescence or continuation requirements.
+        """
+        if goal.status in ("completed", "abandoned"):
+            return {"quiescent": True, "action": "terminate", "reason": f"Goal is terminal ({goal.status})"}
+
+        if active_subtasks > 0 or pending_orders > 0:
+            return {
+                "quiescent": False,
+                "action": "wait",
+                "active_subtasks": active_subtasks,
+                "pending_orders": pending_orders,
+            }
+
+        if goal.status == "active":
+            return {
+                "quiescent": True,
+                "action": "evaluate_completion",
+                "reason": "All subtasks idle; ready for goal completion evaluation.",
+            }
+
+        return {"quiescent": True, "action": "idle", "status": goal.status}
+
+
+__all__ = [
+    "GoalStatus",
+    "GoalRef",
+    "GoalSnapshot",
+    "GoalStateService",
+    "GoalQuiescenceWatcher",
+]

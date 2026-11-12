@@ -35,8 +35,16 @@ class WorktreeManager:
         self.repo_path = Path(repo_path or Path.cwd()).resolve()
 
     def _run_git(self, args: list[str]) -> tuple[int, str, str]:
-        """Runs a git command within the target repository."""
-        cmd = ["git"] + args
+        """Runs a git command within the target repository with anti-exploit filter protections."""
+        cmd = [
+            "git",
+            "-c",
+            "filter.clean=",
+            "-c",
+            "filter.smudge=",
+            "-c",
+            "filter.process=",
+        ] + args
         try:
             res = subprocess.run(
                 cmd,

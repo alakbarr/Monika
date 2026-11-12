@@ -5576,6 +5576,9 @@
     - `update_goal(ref: GoalRef, action: str, new_status: GoalStatus | None, ...) -> GoalSnapshot`
     - `build_goal_complete_prompt(goal: GoalSnapshot, evidence_summary: str) -> str` - *Build grounded wrap-up prompt for completed goal.*
     - `build_goal_blocked_prompt(goal: GoalSnapshot, block_reason: str) -> str` - *Build grounded wrap-up prompt for blocked goal.*
+  - `class GoalQuiescenceWatcher`: Monitors goal activity and evaluates reactive quiescence continuation.
+    - `__init__(quiescence_timeout_seconds: float) -> None`
+    - `evaluate_quiescence(goal: GoalSnapshot, active_subtasks: int, pending_orders: int) -> dict[str, Any]` - *Evaluate goal execution state to detect idle quiescence or continuation requirements.*
 
 #### `harness_state.py` - *Typed state machine and phase models for autonomous agent harness loop.*
 - **Path**: [`src/monika/application/agent/harness/harness_state.py`](src/monika/application/agent/harness/harness_state.py)
@@ -5857,6 +5860,15 @@
   - `class ToolPipelineResult`: Outcome of executing a batch of tool use blocks.
   - `class TurnToolPipeline`: Executes tool calls while strictly adhering to safety invariants and guardrails.
     - `async execute_tools(harness: Any, session: Any, executor: Any, ...) -> ToolPipelineResult`
+
+#### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop.*
+- **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)
+- **Classes**:
+  - `class AgentExecutionResult(Mapping[str, Any])`: Structured outcome of an agent execution loop.
+    - `to_dict() -> Dict[str, Any]` - *Convert result to standard dictionary.*
+  - `class UnifiedAgentLoop`: Unified agent turn/step execution loop backed by SessionSurface.
+    - `__init__(llm_client: Any, tool_executor: Optional[Any], settings: Optional[Dict[str, Any]], ...) -> None`
+    - `async run_loop(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop.*
 
 #### `user_approval_service.py` - *Unified Fail-Closed User Approval Service.*
 - **Path**: [`src/monika/application/agent/harness/user_approval_service.py`](src/monika/application/agent/harness/user_approval_service.py)
@@ -7787,6 +7799,10 @@
 #### `isolated_harness.py` - *Lightweight Async Subagent Isolation.*
 - **Path**: [`src/monika/application/analysis/subagent/isolated_harness.py`](src/monika/application/analysis/subagent/isolated_harness.py)
 - **Classes**:
+  - `class TreeBudgetTracker`: Tracks tree-wide concurrent subagent allocations and prevents unbounded recursion.
+    - `__init__(max_concurrent: int) -> None`
+    - `get_instance() -> TreeBudgetTracker`
+    - `semaphore() -> asyncio.Semaphore`
   - `class IsolatedSubagentRunner`: Run analysis subagents with dedicated harness instances.
     - `__init__(settings: Optional[dict])`
     - `async run_isolated(role_name: str, llm_client: Any, system_prompt: str, ...) -> Dict[str, Any]` - *Spawn a subagent with dedicated AgentHarness instance.*

@@ -25,7 +25,30 @@ DEFAULT_TIMEOUT = 600  # 10 minutes per specialist
 HEARTBEAT_INTERVAL = 30  # Check liveness every 30s
 
 _subagent_depth: contextvars.ContextVar[int] = contextvars.ContextVar("_subagent_depth", default=0)
-MAX_SUBAGENT_DEPTH: int = 1
+MAX_SUBAGENT_DEPTH: int = 3
+MAX_TOTAL_CONCURRENT_AGENTS: int = 8
+
+
+class TreeBudgetTracker:
+    """Tracks tree-wide concurrent subagent allocations and prevents unbounded recursion."""
+
+    _instance: Optional[TreeBudgetTracker] = None
+
+    def __init__(self, max_concurrent: int = MAX_TOTAL_CONCURRENT_AGENTS) -> None:
+        self.max_concurrent = max_concurrent
+        self._semaphore: Optional[asyncio.Semaphore] = None
+
+    @classmethod
+    def get_instance(cls) -> TreeBudgetTracker:
+        if cls._instance is None:
+            cls._instance = TreeBudgetTracker()
+        return cls._instance
+
+    @property
+    def semaphore(self) -> asyncio.Semaphore:
+        if self._semaphore is None:
+            self._semaphore = asyncio.Semaphore(self.max_concurrent)
+        return self._semaphore
 
 
 def extract_completed_turn_prefix(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -199,17 +222,18 @@ class IsolatedSubagentRunner:
         hb_task = asyncio.create_task(_heartbeat())
 
         try:
-            result = await asyncio.wait_for(
-                isolated_harness.run_agent_from_messages(
-                    session=session,
-                    system_prompt=system_prompt,
-                    messages=active_messages,
-                    tools=isolated_tools,
-                    stage_name=f"{stage_name}_{role_name}",
-                    **kwargs,
-                ),
-                timeout=timeout,
-            )
+            async with TreeBudgetTracker.get_instance().semaphore:
+                result = await asyncio.wait_for(
+                    isolated_harness.run_agent_from_messages(
+                        session=session,
+                        system_prompt=system_prompt,
+                        messages=active_messages,
+                        tools=isolated_tools,
+                        stage_name=f"{stage_name}_{role_name}",
+                        **kwargs,
+                    ),
+                    timeout=timeout,
+                )
 
             # Output Schema Validation & 1-Turn Auto-Correction Contract
             if output_schema and result.get("success") and result.get("final_text"):
@@ -329,4 +353,6 @@ __all__ = [
     "extract_completed_turn_prefix",
     "_subagent_depth",
     "MAX_SUBAGENT_DEPTH",
+    "MAX_TOTAL_CONCURRENT_AGENTS",
+    "TreeBudgetTracker",
 ]

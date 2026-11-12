@@ -812,7 +812,43 @@ TODO_WRITE = _tool(
 )
 
 
+ASK_QUESTION = _tool(
+    name="ask_question",
+    description=(
+        "Ask the user one or more multiple-choice questions to clarify requirements, resolve ambiguity, "
+        "or obtain authorization before critical steps. Put the recommended answer first, prefixed with '(Recommended)'."
+    ),
+    properties={
+        "questions": {
+            "type": "array",
+            "description": "List of 1 to 4 questions to ask the user.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "question": {
+                        "type": "string",
+                        "description": "The specific question text to ask.",
+                    },
+                    "options": {
+                        "type": "array",
+                        "description": "List of 2 to 6 multiple choice options. Put recommended option first prefixed with '(Recommended)'.",
+                        "items": {"type": "string"},
+                    },
+                    "is_multi_select": {
+                        "type": "boolean",
+                        "description": "Whether the user can select multiple options. Default is false.",
+                    },
+                },
+                "required": ["question", "options"],
+            },
+        }
+    },
+    required=["questions"],
+)
+
+
 __all__ = [
+    "ASK_QUESTION",
     "TODO_WRITE",
     "GET_SYSTEM_HEALTH",
     "GET_TOKEN_USAGE_AND_COSTS",

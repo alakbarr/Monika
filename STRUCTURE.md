@@ -54,6 +54,7 @@ Monika/
 │       │   │   │   ├── turn_response_evaluator.py
 │       │   │   │   ├── turn_stop_auditor.py
 │       │   │   │   ├── turn_tool_pipeline.py
+│       │   │   │   ├── unified_agent_loop.py
 │       │   │   │   ├── user_approval_service.py
 │       │   │   │   └── verification_evidence_ledger.py
 │       │   │   ├── monitors/
@@ -2265,7 +2266,8 @@ Monika/
 │   │   ├── test_task_registry.py
 │   │   ├── test_turn_hardening_and_guards.py
 │   │   ├── test_turn_lease_manager.py
-│   │   └── test_turn_liveness_and_recovery.py
+│   │   ├── test_turn_liveness_and_recovery.py
+│   │   └── test_unified_agent_loop.py
 │   ├── analysis/
 │   │   ├── arbitration/
 │   │   │   ├── test_degridlock_and_portfolio_invariants.py
@@ -3395,4 +3397,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3065
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3067
