@@ -6,7 +6,12 @@ from tests.conftest import create_mock_async_session
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 
-from monika.application.analysis.tools.registry import default_tool_registry, ToolRegistry, register_tool
+from monika.application.analysis.tools.registry import (
+    default_tool_registry,
+    ToolRegistry,
+    register_tool,
+    ToolDefinition,
+)
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.executor import ToolExecutor
 
@@ -100,3 +105,94 @@ async def test_legacy_tool_executor_dispatches_via_registry():
     assert isinstance(res, dict)
     assert res.get("status") == "custom_ok"
     assert res.get("param") == 50
+
+
+def test_scoped_tool_registry_hierarchy_and_shadowing():
+    """Verify child ToolRegistry inherits parent tools and allows local shadowing."""
+    parent = ToolRegistry()
+    parent.register(
+        ToolDefinition(
+            name="global_echo",
+            description="Global echo tool",
+            parameters={"type": "object"},
+            handler=lambda args, **kw: {"echo": args.get("msg")},
+        )
+    )
+    parent.register(
+        ToolDefinition(
+            name="shared_calc",
+            description="Global calc",
+            parameters={"type": "object"},
+            handler=lambda args, **kw: {"val": 10},
+        )
+    )
+
+    child = parent.derive_child()
+
+    # Child inherits parent tools
+    assert child.has_tool("global_echo")
+    assert child.get("global_echo").name == "global_echo"
+
+    # Child shadows shared_calc with local implementation
+    child.register(
+        ToolDefinition(
+            name="shared_calc",
+            description="Child calc",
+            parameters={"type": "object"},
+            handler=lambda args, **kw: {"val": 99},
+        ),
+        allow_override=True,
+    )
+
+    # Parent retains original value
+    assert parent.get("shared_calc").handler({}) == {"val": 10}
+    # Child accesses shadowed value
+    assert child.get("shared_calc").handler({}) == {"val": 99}
+
+
+@pytest.mark.asyncio
+async def test_tool_pipeline_engine_3_stage_batch_execution():
+    """Verify ToolPipelineEngine executes pre/execute/post stages with barrier concurrency."""
+    from monika.application.analysis.tools.tool_pipeline_engine import (
+        ToolPipelineContext,
+        ToolPipelineEngine,
+    )
+
+    registry = ToolRegistry()
+    registry.register(
+        ToolDefinition(
+            name="read_quote",
+            description="Read market quote",
+            parameters={"type": "object"},
+            handler=lambda args, **kw: {"quote": 1.0850},
+            is_concurrency_safe=True,
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="mutate_position",
+            description="Mutate open position",
+            parameters={"type": "object"},
+            handler=lambda args, **kw: {"mutated": True},
+            is_concurrency_safe=False,
+        )
+    )
+
+    engine = ToolPipelineEngine(registry=registry)
+
+    calls = [
+        {"id": "call_1", "name": "read_quote", "arguments": {"symbol": "EURUSD"}},
+        {"id": "call_2", "name": "mutate_position", "arguments": {"order_id": "ord_123"}},
+    ]
+
+    ctx = ToolPipelineContext(session_id="test_sess", turn=1)
+    results = await engine.execute_batch(calls, context=ctx)
+
+    assert len(results) == 2
+    assert results[0]["tool_call_id"] == "call_1"
+    assert results[0]["is_error"] is False
+    assert "1.085" in results[0]["content"]
+
+    assert results[1]["tool_call_id"] == "call_2"
+    assert results[1]["is_error"] is False
+    assert "mutated" in results[1]["content"]

@@ -169,13 +169,18 @@ class ToolRegistry:
 
     _instance: Optional["ToolRegistry"] = None
 
-    def __init__(self):
+    def __init__(self, parent: Optional["ToolRegistry"] = None):
+        self.parent = parent
         self._tools: Dict[str, ToolDefinition] = {}
         self._toolsets: Dict[str, Set[str]] = {}
         self._handlers: Dict[str, ToolHandler] = {}
         self._handler_classes: Dict[str, Type[ToolHandler]] = {}
         self._aliases: Dict[str, str] = {}
         self._categories: Dict[str, List[str]] = {}
+
+    def derive_child(self) -> "ToolRegistry":
+        """Derive an isolated child registry that inherits and can shadow tools from this registry."""
+        return ToolRegistry(parent=self)
 
     @classmethod
     def get_instance(cls) -> "ToolRegistry":
@@ -324,6 +329,8 @@ class ToolRegistry:
         canonical = self.resolve_name(name)
         if canonical in self._tools or canonical in self._handlers or canonical in self._handler_classes:
             return True
+        if self.parent is not None and self.parent.has_tool(canonical):
+            return True
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
@@ -343,6 +350,10 @@ class ToolRegistry:
             instance = handler_cls(settings=settings)
             self._handlers[canonical] = instance
             return instance
+        if self.parent is not None:
+            parent_val = self.parent.get(canonical, settings=settings)
+            if parent_val is not None:
+                return parent_val
         # Bidirectional bridge: fallback to unified_tool_registry
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
@@ -358,7 +369,11 @@ class ToolRegistry:
         """Resolve alias to canonical tool name."""
         if not name:
             return ""
-        return self._aliases.get(name, name)
+        if name in self._aliases:
+            return self._aliases[name]
+        if self.parent is not None:
+            return self.parent.resolve_name(name)
+        return name
 
     def is_parallel_safe(self, name: str) -> bool:
         """Check if a tool can safely run concurrently in a batch segment."""
@@ -497,6 +512,8 @@ class ToolRegistry:
     def list_tools(self) -> List[str]:
         """Return all registered canonical tool names."""
         names = set(self._handlers.keys()) | set(self._handler_classes.keys()) | set(self._tools.keys())
+        if self.parent is not None:
+            names |= set(self.parent.list_tools())
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
@@ -511,10 +528,14 @@ class ToolRegistry:
 
     def get_available_tools(self, toolsets: Optional[Set[str]] = None) -> List[ToolDefinition]:
         """Get tools filtered by toolset and availability."""
-        tools = list(self._tools.values())
-        if toolsets:
-            tools = [t for t in tools if t.toolset in toolsets]
-        return [t for t in tools if t.is_available()]
+        tools_dict: Dict[str, ToolDefinition] = {}
+        if self.parent is not None:
+            for t in self.parent.get_available_tools(toolsets=toolsets):
+                tools_dict[t.name] = t
+        for t in self._tools.values():
+            if (not toolsets or t.toolset in toolsets) and t.is_available():
+                tools_dict[t.name] = t
+        return list(tools_dict.values())
 
     def get_schemas(self, toolsets: Optional[Set[str]] = None) -> List[dict]:
         """Get JSON schemas for available tools formatted for LLM function calling."""
