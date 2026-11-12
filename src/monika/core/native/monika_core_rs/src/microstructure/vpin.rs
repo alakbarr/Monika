@@ -1,0 +1,128 @@
+use crate::error::{MonikaError, Result};
+use std::slice;
+
+// ============================================================================
+// Volume-Synchronized Probability of Informed Trading (VPIN)
+// ============================================================================
+
+pub fn vpin_fractional(
+    prices: &[f64],
+    volumes: &[f64],
+    bucket_volume: f64,
+    n_buckets: usize,
+) -> Result<f64> {
+    if prices.len() != volumes.len() || prices.len() < 2 || bucket_volume <= 0.0 || !bucket_volume.is_finite() {
+        return Err(MonikaError::InvalidLength);
+    }
+    let res = monika_vpin_fractional_f64(
+        prices.as_ptr(),
+        volumes.as_ptr(),
+        prices.len(),
+        bucket_volume,
+        n_buckets,
+    );
+    if res.is_nan() {
+        return Err(MonikaError::MathError("VPIN computation returned NaN".into()));
+    }
+    Ok(res)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_vpin_fractional_f64(
+    prices_ptr: *const f64,
+    volumes_ptr: *const f64,
+    len: usize,
+    bucket_volume: f64,
+    n_buckets: usize,
+) -> f64 {
+    if prices_ptr.is_null() || volumes_ptr.is_null() || len < 2 || bucket_volume <= 0.0 || !bucket_volume.is_finite() {
+        return f64::NAN;
+    }
+    let prices = unsafe { slice::from_raw_parts(prices_ptr, len) };
+    let volumes = unsafe { slice::from_raw_parts(volumes_ptr, len) };
+
+    let mut bucket_buys: Vec<f64> = Vec::with_capacity(n_buckets.max(64));
+    let mut bucket_sells: Vec<f64> = Vec::with_capacity(n_buckets.max(64));
+
+    let mut curr_b = 0.0_f64;
+    let mut curr_s = 0.0_f64;
+    let mut rem_space = bucket_volume;
+
+    for i in 0..len {
+        let tot_v = volumes[i];
+        if !(tot_v > 0.0) || !tot_v.is_finite() || !prices[i].is_finite() {
+            continue;
+        }
+        let dp = if i == 0 { 0.0 } else { prices[i] - prices[i - 1] };
+        let buy_pct = if dp > 0.0 {
+            1.0
+        } else if dp < 0.0 {
+            0.0
+        } else {
+            0.5
+        };
+        let mut b_left = tot_v * buy_pct;
+        let mut s_left = tot_v * (1.0 - buy_pct);
+        let mut v_left = tot_v;
+
+        while v_left >= rem_space {
+            let frac = rem_space / v_left;
+            curr_b += b_left * frac;
+            curr_s += s_left * frac;
+            bucket_buys.push(curr_b);
+            bucket_sells.push(curr_s);
+
+            b_left -= b_left * frac;
+            s_left -= s_left * frac;
+            v_left -= rem_space;
+
+            curr_b = 0.0;
+            curr_s = 0.0;
+            rem_space = bucket_volume;
+        }
+
+        if v_left > 0.0 {
+            curr_b += b_left;
+            curr_s += s_left;
+            rem_space -= v_left;
+        }
+    }
+
+    let min_req = if n_buckets < 10 { n_buckets } else { 10 };
+    if bucket_buys.len() < min_req {
+        return 0.5;
+    }
+
+    let start = bucket_buys.len().saturating_sub(n_buckets);
+    let mut sum_imb = 0.0_f64;
+    let mut denom = 0.0_f64;
+    for idx in start..bucket_buys.len() {
+        let b = bucket_buys[idx];
+        let s = bucket_sells[idx];
+        sum_imb += (b - s).abs();
+        denom += b + s;
+    }
+
+    if denom <= 1e-12 {
+        return 0.5;
+    }
+    (sum_imb / denom).clamp(0.0, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_vpin_basic() {
+        let prices = [100.0, 101.0, 102.0, 101.5, 103.0, 104.0, 103.0, 105.0, 106.0, 107.0, 108.0, 109.0];
+        let volumes = [10.0, 20.0, 15.0, 25.0, 30.0, 20.0, 15.0, 25.0, 30.0, 20.0, 15.0, 25.0];
+        let res = vpin_fractional(&prices, &volumes, 20.0, 5).unwrap();
+        assert!(res >= 0.0 && res <= 1.0);
+    }
+
+    #[test]
+    fn test_vpin_invalid_inputs() {
+        assert!(monika_vpin_fractional_f64(std::ptr::null(), std::ptr::null(), 0, 0.0, 0).is_nan());
+    }
+}

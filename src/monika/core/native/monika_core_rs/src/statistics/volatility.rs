@@ -1,0 +1,138 @@
+use crate::error::{MonikaError, Result};
+use std::slice;
+
+// ============================================================================
+// Yang-Zhang Historical Volatility Estimator
+// ============================================================================
+
+pub fn yang_zhang(
+    opens: &[f64],
+    highs: &[f64],
+    lows: &[f64],
+    closes: &[f64],
+    window: usize,
+) -> Result<Vec<f64>> {
+    let len = opens.len();
+    if len != highs.len() || len != lows.len() || len != closes.len() || len < window + 1 || window < 2 {
+        return Err(MonikaError::InvalidWindow);
+    }
+    let mut out = vec![f64::NAN; len];
+    let code = monika_yang_zhang_f64(
+        opens.as_ptr(),
+        highs.as_ptr(),
+        lows.as_ptr(),
+        closes.as_ptr(),
+        len,
+        window,
+        out.as_mut_ptr(),
+    );
+    if code != 0 {
+        return Err(MonikaError::MathError("Yang-Zhang calculation failed".into()));
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_yang_zhang_f64(
+    opens_ptr: *const f64,
+    highs_ptr: *const f64,
+    lows_ptr: *const f64,
+    closes_ptr: *const f64,
+    len: usize,
+    window: usize,
+    out_ptr: *mut f64,
+) -> i32 {
+    if opens_ptr.is_null()
+        || highs_ptr.is_null()
+        || lows_ptr.is_null()
+        || closes_ptr.is_null()
+        || out_ptr.is_null()
+        || len < window + 1
+        || window < 2
+    {
+        return -1;
+    }
+    let opens = unsafe { slice::from_raw_parts(opens_ptr, len) };
+    let highs = unsafe { slice::from_raw_parts(highs_ptr, len) };
+    let lows = unsafe { slice::from_raw_parts(lows_ptr, len) };
+    let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
+
+    for i in 0..len {
+        out[i] = f64::NAN;
+    }
+
+    let n = window;
+    let n_f = n as f64;
+    let k = 0.34 / (1.34 + ((n_f + 1.0) / (n_f - 1.0)));
+
+    let mut log_oc = vec![0.0_f64; len];
+    let mut log_co = vec![0.0_f64; len];
+    let mut rs_term = vec![0.0_f64; len];
+
+    for i in 0..len {
+        let op = opens[i].max(1e-6);
+        let hp = highs[i].max(op);
+        let lp = lows[i].max(1e-6);
+        let cp = closes[i].max(1e-6);
+
+        log_oc[i] = (cp / (op + 1e-12)).ln();
+
+        if i > 0 {
+            let cp_prev = closes[i - 1].max(1e-6);
+            log_co[i] = (op / (cp_prev + 1e-12)).ln();
+        }
+
+        let lho = (hp / (op + 1e-12)).ln();
+        let llo = (lp / (op + 1e-12)).ln();
+        let lhc = (hp / (cp + 1e-12)).ln();
+        let llc = (lp / (cp + 1e-12)).ln();
+        rs_term[i] = lho * lhc + llo * llc;
+    }
+
+    for i in n..len {
+        let mut rs_sum = 0.0_f64;
+        let mut co_sum = 0.0_f64;
+        let mut oc_sum = 0.0_f64;
+        for j in (i - n + 1)..=i {
+            rs_sum += rs_term[j];
+            co_sum += log_co[j];
+            oc_sum += log_oc[j];
+        }
+        let rs_mean = rs_sum / n_f;
+        let co_mean = co_sum / n_f;
+        let oc_mean = oc_sum / n_f;
+
+        let mut co_var_sum = 0.0_f64;
+        let mut oc_var_sum = 0.0_f64;
+        for j in (i - n + 1)..=i {
+            let d_co = log_co[j] - co_mean;
+            co_var_sum += d_co * d_co;
+            let d_oc = log_oc[j] - oc_mean;
+            oc_var_sum += d_oc * d_oc;
+        }
+        let co_var = co_var_sum / (n_f - 1.0);
+        let oc_var = oc_var_sum / (n_f - 1.0);
+
+        let yz_var = co_var + (oc_var * k) + (rs_mean * (1.0 - k));
+        out[i] = if yz_var > 0.0 { yz_var.sqrt() } else { 0.0 };
+    }
+
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_yang_zhang_positive() {
+        let opens = [100.0, 101.0, 102.0, 101.5, 103.0];
+        let highs = [102.0, 103.0, 104.0, 103.5, 105.0];
+        let lows = [99.0, 100.0, 101.0, 100.0, 102.0];
+        let closes = [101.0, 102.0, 101.5, 103.0, 104.0];
+        let res = yang_zhang(&opens, &highs, &lows, &closes, 3).unwrap();
+        assert!(res[3].is_finite());
+        assert!(res[3] > 0.0);
+    }
+}

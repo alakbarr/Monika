@@ -178,3 +178,50 @@ jobs:
       - name: Build Frontend
         run: |
           npm run build
+
+  rust-native-kernels:
+    name: Native Rust Kernels & Parity (Gate 12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src/monika/core/native/monika_core_rs/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('src/monika/core/native/monika_core_rs/Cargo.lock', 'src/monika/core/native/monika_core_rs/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Rust Check & Tests
+        working-directory: src/monika/core/native/monika_core_rs
+        run: |
+          cargo check --all-targets
+          cargo test --verbose
+          cargo build --release
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: 'pip'
+
+      - name: Install Python Dependencies for Parity Verification
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e ".[dev]"
+
+      - name: Run Python Parity and Bridge Tests
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m pytest tests/core/test_rust_native_bridge.py tests/core/test_rust_kernels_parity.py -v

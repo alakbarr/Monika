@@ -1,0 +1,341 @@
+use crate::error::{MonikaError, Result};
+use std::slice;
+
+// ============================================================================
+// Support / Resistance Zones
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SrZoneRecord {
+    pub price_high: f64,
+    pub price_low: f64,
+    pub touches: usize,
+    pub last_touched: f64,
+}
+
+pub fn find_sr_zones(
+    prices: &[f64],
+    timestamps: &[f64],
+    tolerance: f64,
+    min_touches: usize,
+) -> Result<Vec<SrZoneRecord>> {
+    let len = prices.len();
+    if len != timestamps.len() || len == 0 {
+        return Err(MonikaError::InvalidLength);
+    }
+    let mut out_price_high = vec![0.0_f64; len];
+    let mut out_price_low = vec![0.0_f64; len];
+    let mut out_touches = vec![0usize; len];
+    let mut out_last_touched = vec![0.0_f64; len];
+
+    let count = monika_find_sr_zones_f64(
+        prices.as_ptr(),
+        timestamps.as_ptr(),
+        len,
+        tolerance,
+        min_touches,
+        out_price_high.as_mut_ptr(),
+        out_price_low.as_mut_ptr(),
+        out_touches.as_mut_ptr(),
+        out_last_touched.as_mut_ptr(),
+    );
+    if count < 0 {
+        return Err(MonikaError::MathError("Find SR zones failed".into()));
+    }
+    let n = count as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(SrZoneRecord {
+            price_high: out_price_high[i],
+            price_low: out_price_low[i],
+            touches: out_touches[i],
+            last_touched: out_last_touched[i],
+        });
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_find_sr_zones_f64(
+    prices_ptr: *const f64,
+    timestamps_ptr: *const f64,
+    len: usize,
+    tolerance: f64,
+    min_touches: usize,
+    out_price_high_ptr: *mut f64,
+    out_price_low_ptr: *mut f64,
+    out_touches_ptr: *mut usize,
+    out_last_touched_ptr: *mut f64,
+) -> isize {
+    if prices_ptr.is_null()
+        || timestamps_ptr.is_null()
+        || out_price_high_ptr.is_null()
+        || out_price_low_ptr.is_null()
+        || out_touches_ptr.is_null()
+        || out_last_touched_ptr.is_null()
+        || len == 0
+    {
+        return -1;
+    }
+
+    let prices = unsafe { slice::from_raw_parts(prices_ptr, len) };
+    let timestamps = unsafe { slice::from_raw_parts(timestamps_ptr, len) };
+
+    let out_price_high = unsafe { slice::from_raw_parts_mut(out_price_high_ptr, len) };
+    let out_price_low = unsafe { slice::from_raw_parts_mut(out_price_low_ptr, len) };
+    let out_touches = unsafe { slice::from_raw_parts_mut(out_touches_ptr, len) };
+    let out_last_touched = unsafe { slice::from_raw_parts_mut(out_last_touched_ptr, len) };
+
+    // Pair (price, timestamp) and sort by price ascending
+    let mut points: Vec<(f64, f64)> = Vec::with_capacity(len);
+    for i in 0..len {
+        points.push((prices[i], timestamps[i]));
+    }
+    points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut used = vec![false; len];
+    let mut zone_count = 0usize;
+
+    for i in 0..len {
+        if used[i] {
+            continue;
+        }
+
+        let price_i = points[i].0;
+        let ts_i = points[i].1;
+        used[i] = true;
+
+        let mut cluster_p_min = price_i;
+        let mut cluster_p_max = price_i;
+        let mut cluster_touches = 1usize;
+        let mut cluster_last_ts = ts_i;
+
+        for j in (i + 1)..len {
+            if used[j] {
+                continue;
+            }
+            let price_j = points[j].0;
+            let ts_j = points[j].1;
+
+            let denom = if price_i.abs() > 1e-8 { price_i.abs() } else { 1e-8 };
+            if (price_j - price_i).abs() / denom <= tolerance {
+                used[j] = true;
+                cluster_touches += 1;
+                if price_j < cluster_p_min { cluster_p_min = price_j; }
+                if price_j > cluster_p_max { cluster_p_max = price_j; }
+                if ts_j > cluster_last_ts { cluster_last_ts = ts_j; }
+            } else {
+                break;
+            }
+        }
+
+        if cluster_touches >= min_touches {
+            out_price_high[zone_count] = cluster_p_max;
+            out_price_low[zone_count] = cluster_p_min;
+            out_touches[zone_count] = cluster_touches;
+            out_last_touched[zone_count] = cluster_last_ts;
+            zone_count += 1;
+        }
+    }
+
+    zone_count as isize
+}
+
+// ============================================================================
+// Market Structure Breaks (BOS / CHoCH)
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructureBreakRecord {
+    pub break_index: usize,
+    pub break_type: u8, // 1 = BOS, 2 = CHoCH
+    pub direction: u8,  // 1 = bullish, 2 = bearish
+    pub price: f64,
+}
+
+pub fn detect_structure_breaks(
+    closes: &[f64],
+    swing_indices: &[usize],
+    swing_prices: &[f64],
+    swing_types: &[u8],
+) -> Result<Vec<StructureBreakRecord>> {
+    let len = closes.len();
+    let n_swings = swing_indices.len();
+    if n_swings != swing_prices.len() || n_swings != swing_types.len() || len == 0 || n_swings == 0 {
+        return Err(MonikaError::InvalidLength);
+    }
+    let mut out_break_indices = vec![0usize; n_swings];
+    let mut out_break_types = vec![0u8; n_swings];
+    let mut out_directions = vec![0u8; n_swings];
+    let mut out_prices = vec![0.0_f64; n_swings];
+
+    let count = monika_detect_structure_breaks_f64(
+        closes.as_ptr(),
+        len,
+        swing_indices.as_ptr(),
+        swing_prices.as_ptr(),
+        swing_types.as_ptr(),
+        n_swings,
+        out_break_indices.as_mut_ptr(),
+        out_break_types.as_mut_ptr(),
+        out_directions.as_mut_ptr(),
+        out_prices.as_mut_ptr(),
+    );
+    if count < 0 {
+        return Err(MonikaError::MathError("Detect structure breaks failed".into()));
+    }
+    let n = count as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        out.push(StructureBreakRecord {
+            break_index: out_break_indices[i],
+            break_type: out_break_types[i],
+            direction: out_directions[i],
+            price: out_prices[i],
+        });
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_detect_structure_breaks_f64(
+    closes_ptr: *const f64,
+    len: usize,
+    swing_indices_ptr: *const usize,
+    swing_prices_ptr: *const f64,
+    swing_types_ptr: *const u8,
+    n_swings: usize,
+    out_break_indices_ptr: *mut usize,
+    out_break_types_ptr: *mut u8,
+    out_directions_ptr: *mut u8,
+    out_prices_ptr: *mut f64,
+) -> isize {
+    if closes_ptr.is_null()
+        || swing_indices_ptr.is_null()
+        || swing_prices_ptr.is_null()
+        || swing_types_ptr.is_null()
+        || out_break_indices_ptr.is_null()
+        || out_break_types_ptr.is_null()
+        || out_directions_ptr.is_null()
+        || out_prices_ptr.is_null()
+        || len == 0
+        || n_swings == 0
+    {
+        return -1;
+    }
+
+    let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
+    let swing_indices = unsafe { slice::from_raw_parts(swing_indices_ptr, n_swings) };
+    let swing_prices = unsafe { slice::from_raw_parts(swing_prices_ptr, n_swings) };
+    let swing_types = unsafe { slice::from_raw_parts(swing_types_ptr, n_swings) };
+
+    let out_break_indices = unsafe { slice::from_raw_parts_mut(out_break_indices_ptr, n_swings) };
+    let out_break_types = unsafe { slice::from_raw_parts_mut(out_break_types_ptr, n_swings) };
+    let out_directions = unsafe { slice::from_raw_parts_mut(out_directions_ptr, n_swings) };
+    let out_prices = unsafe { slice::from_raw_parts_mut(out_prices_ptr, n_swings) };
+
+    let mut current_trend = 0u8;
+    let mut last_high: Option<f64> = None;
+    let mut last_high_idx: usize = 0;
+    let mut last_low: Option<f64> = None;
+    let mut last_low_idx: usize = 0;
+
+    let mut break_count = 0usize;
+
+    for s in 0..n_swings {
+        let s_idx = swing_indices[s];
+        let price = swing_prices[s];
+        let typ = swing_types[s]; // 1 = high, 2 = low
+
+        if typ == 1 {
+            if let Some(lh) = last_high {
+                if price > lh {
+                    let start_i = last_high_idx;
+                    let end_i = s_idx.min(len);
+                    let mut break_idx: Option<usize> = None;
+
+                    for c in start_i..end_i {
+                        if closes[c] > lh {
+                            break_idx = Some(c);
+                            break;
+                        }
+                    }
+                    if break_idx.is_none() {
+                        for c in start_i..len {
+                            if closes[c] > lh {
+                                break_idx = Some(c);
+                                break;
+                            }
+                        }
+                    }
+
+                    if let Some(b_idx) = break_idx {
+                        let b_type = if current_trend == 2 { 2u8 } else { 1u8 }; // 2 = CHoCH, 1 = BOS
+                        out_break_indices[break_count] = b_idx;
+                        out_break_types[break_count] = b_type;
+                        out_directions[break_count] = 1; // 1 = bullish
+                        out_prices[break_count] = lh;
+                        break_count += 1;
+                        current_trend = 1;
+                    }
+                } else if price < lh {
+                    current_trend = 2;
+                }
+            }
+            last_high = Some(price);
+            last_high_idx = s_idx;
+        } else {
+            if let Some(ll) = last_low {
+                if price < ll {
+                    let start_i = last_low_idx;
+                    let end_i = s_idx.min(len);
+                    let mut break_idx: Option<usize> = None;
+
+                    for c in start_i..end_i {
+                        if closes[c] < ll {
+                            break_idx = Some(c);
+                            break;
+                        }
+                    }
+                    if break_idx.is_none() {
+                        for c in start_i..len {
+                            if closes[c] < ll {
+                                break_idx = Some(c);
+                                break;
+                            }
+                        }
+                    }
+
+                    if let Some(b_idx) = break_idx {
+                        let b_type = if current_trend == 1 { 2u8 } else { 1u8 }; // 2 = CHoCH, 1 = BOS
+                        out_break_indices[break_count] = b_idx;
+                        out_break_types[break_count] = b_type;
+                        out_directions[break_count] = 2; // 2 = bearish
+                        out_prices[break_count] = ll;
+                        break_count += 1;
+                        current_trend = 2;
+                    }
+                } else if price > ll {
+                    current_trend = 1;
+                }
+            }
+            last_low = Some(price);
+            last_low_idx = s_idx;
+        }
+    }
+
+    break_count as isize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sr_zones_clustering() {
+        let prices = [100.0, 100.2, 100.1, 150.0, 150.1];
+        let timestamps = [1.0, 2.0, 3.0, 4.0, 5.0];
+        let res = find_sr_zones(&prices, &timestamps, 0.01, 2).unwrap();
+        assert_eq!(res.len(), 2);
+    }
+}
