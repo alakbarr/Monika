@@ -92,10 +92,11 @@ class TestExecutionService:
         mock_mt5.place_order.return_value = {"success": True, "ticket": 12345, "price": 2000.0, "error": None}
 
         settings = {
+            "paper_trading": {"enabled": False},
             "trading": {
                 "min_paper_trades_before_live": 0,
                 "risk": {"confluence_verifier_enabled": False, "min_verifiable_confluence": 0},
-            }
+            },
         }
         svc = ExecutionService(settings, mt5_client=mock_mt5)
 
@@ -153,10 +154,11 @@ class TestExecutionService:
         mock_mt5.place_order.return_value = {"success": True, "ticket": 67890, "price": 1980.0, "error": None}
 
         settings = {
+            "paper_trading": {"enabled": False},
             "trading": {
                 "min_paper_trades_before_live": 0,
                 "risk": {"confluence_verifier_enabled": False, "min_verifiable_confluence": 0},
-            }
+            },
         }
         svc = ExecutionService(settings, mt5_client=mock_mt5)
 
@@ -245,7 +247,7 @@ class TestExecutionService:
     async def test_close_position_by_ticket(self):
         mock_mt5 = AsyncMock()
         mock_mt5.close_position.return_value = {"success": True, "profit": 50.0}
-        svc = ExecutionService({}, mt5_client=mock_mt5)
+        svc = ExecutionService({"paper_trading": {"enabled": False}}, mt5_client=mock_mt5)
         svc.gate = AsyncMock()
 
         mock_session = create_mock_async_session()
@@ -272,7 +274,7 @@ class TestExecutionService:
         mock_mt5 = AsyncMock()
         mock_mt5.close_all_positions.return_value = {"closed": 5, "failed": 0, "total": 5}
         mock_mt5.sync_positions_from_mt5 = AsyncMock()
-        svc = ExecutionService({}, mt5_client=mock_mt5)
+        svc = ExecutionService({"paper_trading": {"enabled": False}}, mt5_client=mock_mt5)
         svc.gate = AsyncMock()
 
         with patch("monika.application.execution.execution_service.get_session") as mock_get_session:
@@ -300,7 +302,7 @@ class TestExecutionService:
 
     @pytest.mark.asyncio
     async def test_execution_service_live_trading_flag(self):
-        settings = {"trading": {"auto_execute": True}}
+        settings = {"paper_trading": {"enabled": False}, "trading": {"auto_execute": True}}
         mt5_client = AsyncMock()
         svc = ExecutionService(settings, mt5_client=mt5_client, dry_run=False)
         assert svc.dry_run is False

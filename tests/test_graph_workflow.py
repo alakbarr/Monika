@@ -368,6 +368,7 @@ async def test_plan_refinement_node_execution():
 
     state = {
         "refinement_count": 0,
+        "account_equity": 10000.0,
         "is_negotiable_rejection": True,
         "rejection_feedback": {
             "rejected_items": [

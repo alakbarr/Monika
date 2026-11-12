@@ -263,14 +263,14 @@ async def test_risk_gate_evaluate_proposal_forwards_analysis():
         take_profit=1.0950,
         lot_size=0.1,
     )
-    await gate.evaluate_proposal(mock_session, prop, analysis=ana)
+    await gate.evaluate_proposal(mock_session, prop, account_equity=10000.0, analysis=ana)
     gate.evaluate.assert_awaited_once()
     assert gate.evaluate.call_args.kwargs["analysis"] is ana
 
     # Also verify fallback to prop.analysis if not explicitly passed
     gate.evaluate.reset_mock()
     prop.analysis = ana
-    await gate.evaluate_proposal(mock_session, prop)
+    await gate.evaluate_proposal(mock_session, prop, account_equity=10000.0)
     gate.evaluate.assert_awaited_once()
     assert gate.evaluate.call_args.kwargs["analysis"] is ana
 
