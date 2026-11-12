@@ -654,6 +654,9 @@ class StartupChecker:
                     "ninerouter": "kr/claude-sonnet-4.5",
                     "9router": "kr/claude-sonnet-4.5",
                     "nine_router": "kr/claude-sonnet-4.5",
+                    "antigravity": "gemini-3.8-flash",
+                    "agy": "gemini-3.8-flash",
+                    "antigravity_bridge": "gemini-3.8-flash",
                 }
 
                 def _prov_match(p1: str, p2: str) -> bool:
@@ -686,6 +689,7 @@ class StartupChecker:
                 ping_candidates.append((provider_name, test_model))
 
             async def _ping_single_provider(prov_name: str, model_id: str) -> None:
+                ping_timeout = 45.0 if prov_name in ("antigravity", "agy", "antigravity_bridge", "ollama") else 10.0
                 try:
                     if prov_name in ("ninerouter", "9router", "nine_router"):
                         try:
@@ -695,10 +699,20 @@ class StartupChecker:
                         except Exception:
                             pass
 
+                    if prov_name in ("antigravity", "agy", "antigravity_bridge"):
+                        try:
+                            from monika.infrastructure.auth.antigravity_bridge import (
+                                ensure_antigravity_bridge_running,
+                            )
+
+                            ensure_antigravity_bridge_running()
+                        except Exception:
+                            pass
+
                     client = factory._create_client_instance(model_id, {"max_tokens": 64})
                     if client:
                         logger.info(f"  [TEST] Pinging {prov_name} (model: {model_id})...")
-                        async with asyncio.timeout(8.0):
+                        async with asyncio.timeout(ping_timeout):
                             if prov_name == "typesafe":
                                 res = await client.classify_json(
                                     "ping", schema={"type": "object", "properties": {"ok": {"type": "boolean"}}}
@@ -714,7 +728,7 @@ class StartupChecker:
                         logger.info(f"  [OK] {prov_name} API is functional{served_info}")
                 except TimeoutError:
                     logger.warning(
-                        f"  [WARN] {prov_name} ping timed out after 8.0s. System will rely on fallback providers."
+                        f"  [WARN] {prov_name} ping timed out after {ping_timeout:.1f}s. System will rely on fallback providers."
                     )
                 except Exception as e:
                     logger.warning(f"  [WARN] {prov_name} ping failed: {e}. System will rely on fallback providers.")

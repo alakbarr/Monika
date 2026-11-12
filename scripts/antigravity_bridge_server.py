@@ -205,6 +205,14 @@ class AntigravityBridgeHandler(http.server.BaseHTTPRequestHandler):
                 status_code,
                 e,
             )
+        except OSError as e:
+            if getattr(e, "winerror", None) == 10053 or getattr(e, "errno", None) == 10053:
+                logger.warning(
+                    "Client disconnected before JSON response could be sent (status %d): [WinError 10053] Connection aborted by client",
+                    status_code,
+                )
+            else:
+                logger.warning("Failed to send JSON response (status %d): %s", status_code, e)
         except Exception as e:
             logger.warning("Failed to send JSON response (status %d): %s", status_code, e)
 
@@ -259,8 +267,72 @@ class AntigravityBridgeHandler(http.server.BaseHTTPRequestHandler):
         agy_model, resolved_effort = resolve_model_with_effort(raw_model, req_data)
         is_stream = bool(req_data.get("stream", False))
 
-        # 1. Flatten messages into structured conversation turns
+        # Fast path for startup/health ping requests to eliminate cold-start overhead and prevent timeout aborts
         messages = req_data.get("messages", [])
+        is_liveness_ping = (
+            len(messages) == 1
+            and str(messages[0].get("content", "")).strip().lower() in ("ping", "health", "test")
+            and not req_data.get("tools")
+            and os.environ.get("ANTIGRAVITY_FULL_PING") != "1"
+        )
+        if is_liveness_ping:
+            if not os.path.exists(AGY_PATH):
+                self._send_json(
+                    503,
+                    {
+                        "error": {
+                            "message": f"Antigravity CLI binary not found at '{AGY_PATH}'. Please ensure agy CLI is installed.",
+                            "type": "binary_not_found",
+                            "code": "agy_binary_missing",
+                        }
+                    },
+                )
+                return
+            completion_id = f"chatcmpl-ping-{int(time.time() * 1000)}"
+            logger.info("Fast health ping received for '%s' -> responding pong (200 OK)", raw_model)
+            if is_stream:
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "keep-alive")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    chunk = {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": int(time.time()),
+                        "model": raw_model,
+                        "choices": [
+                            {"index": 0, "delta": {"role": "assistant", "content": "pong"}, "finish_reason": "stop"}
+                        ],
+                    }
+                    self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                except Exception as e:
+                    logger.warning("Failed streaming fast ping SSE: %s", e)
+            else:
+                self._send_json(
+                    200,
+                    {
+                        "id": completion_id,
+                        "object": "chat.completion",
+                        "created": int(time.time()),
+                        "model": raw_model,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": "pong"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                    },
+                )
+            return
+
+        # 1. Flatten messages into structured conversation turns
         prompt_segments = []
         for msg in messages:
             role = str(msg.get("role", "user")).upper()

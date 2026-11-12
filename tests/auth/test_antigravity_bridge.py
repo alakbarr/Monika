@@ -781,3 +781,151 @@ def test_antigravity_bridge_tool_call_extraction_and_sandbox_isolation():
         assert resp_data["choices"][0]["message"]["content"] is None
         assert len(resp_data["choices"][0]["message"]["tool_calls"]) == 1
         assert resp_data["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "submit_asset_analysis"
+
+
+def test_antigravity_bridge_handler_fast_liveness_ping():
+    """Verify that pure liveness 'ping' request returns pong immediately without invoking subprocess."""
+    import importlib.util
+    from monika.core.paths import get_repo_root
+
+    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
+    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    HandlerClass = mod.AntigravityBridgeHandler
+
+    body_dict = {
+        "model": "gemini-3.8-flash",
+        "messages": [{"role": "user", "content": "ping"}],
+    }
+    body_bytes = json.dumps(body_dict).encode("utf-8")
+
+    mock_wfile = io.BytesIO()
+    mock_rfile = io.BytesIO(body_bytes)
+
+    class TestBridgeHandler(HandlerClass):
+        def __init__(self):
+            self.path = "/v1/chat/completions"
+            self.headers = {"Content-Length": str(len(body_bytes))}
+            self.rfile = mock_rfile
+            self.wfile = mock_wfile
+            self._headers_buffer = []
+
+        def send_response(self, code, message=None):
+            self.status_code = code
+
+        def send_header(self, keyword, value):
+            pass
+
+        def end_headers(self):
+            pass
+
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("subprocess.run") as mock_run,
+        patch("subprocess.Popen") as mock_popen,
+    ):
+        handler = TestBridgeHandler()
+        handler.do_POST()
+        assert handler.status_code == 200
+        assert not mock_run.called
+        assert not mock_popen.called
+
+        mock_wfile.seek(0)
+        resp = json.loads(mock_wfile.read().decode("utf-8"))
+        assert resp["choices"][0]["message"]["content"] == "pong"
+        assert resp["choices"][0]["finish_reason"] == "stop"
+
+
+def test_antigravity_bridge_handler_fast_liveness_ping_missing_binary():
+    """Verify that pure liveness 'ping' fails with 503 if agy binary is missing."""
+    import importlib.util
+    from monika.core.paths import get_repo_root
+
+    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
+    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    HandlerClass = mod.AntigravityBridgeHandler
+
+    body_dict = {
+        "model": "gemini-3.8-flash",
+        "messages": [{"role": "user", "content": "ping"}],
+    }
+    body_bytes = json.dumps(body_dict).encode("utf-8")
+
+    mock_wfile = io.BytesIO()
+    mock_rfile = io.BytesIO(body_bytes)
+
+    class TestBridgeHandler(HandlerClass):
+        def __init__(self):
+            self.path = "/v1/chat/completions"
+            self.headers = {"Content-Length": str(len(body_bytes))}
+            self.rfile = mock_rfile
+            self.wfile = mock_wfile
+            self._headers_buffer = []
+
+        def send_response(self, code, message=None):
+            self.status_code = code
+
+        def send_header(self, keyword, value):
+            pass
+
+        def end_headers(self):
+            pass
+
+    with patch("os.path.exists", return_value=False):
+        handler = TestBridgeHandler()
+        handler.do_POST()
+        assert handler.status_code == 503
+
+        mock_wfile.seek(0)
+        resp = json.loads(mock_wfile.read().decode("utf-8"))
+        assert resp["error"]["code"] == "agy_binary_missing"
+
+
+@pytest.mark.asyncio
+async def test_startup_checker_antigravity_ping():
+    """Verify that StartupChecker._check_api_keys finds antigravity model, calls ensure_bridge_running, and pings."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from monika.application.agent.startup_checks import StartupChecker
+
+    settings = {
+        "llm": {
+            "providers": {
+                "antigravity": {"enabled": True},
+            },
+            "model_catalog": {
+                "gemini-3.8-flash": {"provider": "antigravity"},
+            },
+        }
+    }
+    checker = StartupChecker(settings)
+
+    mock_client = MagicMock()
+    mock_client.generate = AsyncMock(return_value="pong")
+    mock_client.last_served_model = "gemini-3.8-flash"
+
+    with (
+        patch(
+            "monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running",
+            return_value=True,
+        ) as mock_ensure,
+        patch(
+            "monika.infrastructure.providers.llm_factory.LLMFactory._create_client_instance",
+            return_value=mock_client,
+        ),
+        patch("monika.application.agent.startup_checks.logger.warning") as mock_warn,
+    ):
+        ok, warns = await checker._check_api_keys()
+        assert ok is True
+        assert mock_ensure.called
+        assert mock_client.generate.called
+        for call_args in mock_warn.call_args_list:
+            msg = call_args[0][0]
+            assert "No model found in catalog for provider 'antigravity'" not in msg
+            assert "antigravity ping timed out" not in msg
