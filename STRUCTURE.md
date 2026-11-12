@@ -47,6 +47,7 @@ Monika/
 │       │   │   │   ├── tool_repair.py
 │       │   │   │   ├── tool_scheduler.py
 │       │   │   │   ├── trade_stop_gates.py
+│       │   │   │   ├── turn_deliverables.py
 │       │   │   │   ├── turn_failure_diagnostics.py
 │       │   │   │   ├── turn_journal.py
 │       │   │   │   ├── turn_llm_runner.py
@@ -228,6 +229,7 @@ Monika/
 │       │   │   ├── prompt/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── prompt_assembler.py
+│       │   │   │   ├── prompt_section_registry.py
 │       │   │   │   └── risk_contract.py
 │       │   │   ├── recursive_harness/
 │       │   │   │   ├── __init__.py
@@ -340,9 +342,11 @@ Monika/
 │       │   │   │   │   ├── computer_use_tool.py
 │       │   │   │   │   ├── cron_tool.py
 │       │   │   │   │   ├── delegate_tool.py
+│       │   │   │   │   ├── deliverables_tool.py
 │       │   │   │   │   ├── execution_handlers.py
 │       │   │   │   │   ├── file_tools.py
 │       │   │   │   │   ├── kanban_tools.py
+│       │   │   │   │   ├── lsp_tool.py
 │       │   │   │   │   ├── macro_handlers.py
 │       │   │   │   │   ├── multimodal_tools.py
 │       │   │   │   │   ├── position_handlers.py
@@ -351,6 +355,7 @@ Monika/
 │       │   │   │   │   ├── spill_reader_tool.py
 │       │   │   │   │   ├── task_board_tools.py
 │       │   │   │   │   ├── technical_handlers.py
+│       │   │   │   │   ├── terminal_interactive_tool.py
 │       │   │   │   │   ├── terminal_tools.py
 │       │   │   │   │   ├── todo_tool.py
 │       │   │   │   │   ├── tool_search_tools.py
@@ -449,6 +454,7 @@ Monika/
 │       │   │   │   ├── tool_executor.py
 │       │   │   │   ├── tool_guardrails.py
 │       │   │   │   ├── tool_plugin.py
+│       │   │   │   ├── tool_presentation.py
 │       │   │   │   ├── tool_registry.py
 │       │   │   │   ├── tool_result_storage.py
 │       │   │   │   ├── tool_search_engine.py
@@ -1854,6 +1860,9 @@ Monika/
 │       │   │   ├── semantic_cache.py
 │       │   │   ├── spill_subsystem.py
 │       │   │   └── tool_condenser.py
+│       │   ├── lsp/
+│       │   │   ├── __init__.py
+│       │   │   └── lsp_service.py
 │       │   ├── mcp/
 │       │   │   ├── servers/
 │       │   │   │   ├── __init__.py
@@ -2973,6 +2982,7 @@ Monika/
 │   │   │   │   │   ├── test_shared_task_board_cas.py
 │   │   │   │   │   ├── test_spill_and_warm_compaction.py
 │   │   │   │   │   ├── test_tool_scheduler_and_guards.py
+│   │   │   │   │   ├── test_turn_deliverables.py
 │   │   │   │   │   └── test_turn_journal_and_crash_recovery.py
 │   │   │   │   └── test_replay_envelope_and_recovery.py
 │   │   │   └── analysis/
@@ -2980,15 +2990,21 @@ Monika/
 │   │   │       ├── test_computer_use_normalized.py
 │   │   │       ├── test_debate_prefix_cache_sharing.py
 │   │   │       ├── test_forked_subagent_cache.py
+│   │   │       ├── test_lsp_tool.py
 │   │   │       ├── test_plan_mode_guard.py
+│   │   │       ├── test_prompt_section_registry.py
 │   │   │       ├── test_ptc_dynamic_sdk_and_inspect.py
 │   │   │       ├── test_spill_and_ptc_parallel.py
-│   │   │       └── test_stage2_session_concurrency.py
+│   │   │       ├── test_stage2_session_concurrency.py
+│   │   │       ├── test_terminal_interactive_tool.py
+│   │   │       └── test_tool_presentation.py
 │   │   ├── infrastructure/
 │   │   │   ├── llm/
 │   │   │   │   ├── test_cache_threshold_and_capabilities.py
 │   │   │   │   ├── test_caveman_compressor.py
 │   │   │   │   └── test_kv_cache_invariance.py
+│   │   │   ├── lsp/
+│   │   │   │   └── test_lsp_service.py
 │   │   │   └── providers/
 │   │   │       ├── test_provider_telemetry_invariants.py
 │   │   │       └── test_provider_thinking_replay_and_immutability.py
@@ -3360,4 +3376,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 294 | **Total Tracked Files**: 3036
+**Total Tracked Directories**: 296 | **Total Tracked Files**: 3050

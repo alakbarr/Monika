@@ -1,6 +1,7 @@
 """Domain-specific tool handlers for modular tool execution."""
 
 from monika.application.analysis.tools.domain import (
+    browser_session_tools,
     browser_tool,
     clarify_tool,
     code_execution_tool,
@@ -16,6 +17,7 @@ from monika.application.analysis.tools.domain import (
     skill_tools,
     spill_reader_tool,
     task_board_tools,
+    team_messaging_tools,
     terminal_interactive_tool,
     terminal_tools,
     todo_tool,
@@ -24,6 +26,7 @@ from monika.application.analysis.tools.domain import (
 )
 
 __all__ = [
+    "browser_session_tools",
     "browser_tool",
     "clarify_tool",
     "code_execution_tool",
@@ -39,6 +42,7 @@ __all__ = [
     "skill_tools",
     "spill_reader_tool",
     "task_board_tools",
+    "team_messaging_tools",
     "terminal_interactive_tool",
     "terminal_tools",
     "todo_tool",

@@ -136,6 +136,7 @@
 - [`src/monika/infrastructure/graph/checkpointers`](#folder-srcmonikainfrastructuregraphcheckpointers)
 - [`src/monika/infrastructure/llm`](#folder-srcmonikainfrastructurellm)
 - [`src/monika/infrastructure/llm/rate_limiting`](#folder-srcmonikainfrastructurellmratelimiting)
+- [`src/monika/infrastructure/lsp`](#folder-srcmonikainfrastructurelsp)
 - [`src/monika/infrastructure/mcp`](#folder-srcmonikainfrastructuremcp)
 - [`src/monika/infrastructure/mcp/servers`](#folder-srcmonikainfrastructuremcpservers)
 - [`src/monika/infrastructure/ml`](#folder-srcmonikainfrastructureml)
@@ -5775,6 +5776,21 @@
   - `class TradeStopGate`: Evaluates whether an agent's conclusion meets verification evidence criteria.
     - `evaluate(text_content: str, ledger: VerificationEvidenceLedger, stage_name: str, ...) -> TradeStopVerdict`
 
+#### `turn_deliverables.py` - *Turn Deliverables & Git Working Tree Diff Tracker.*
+- **Path**: [`src/monika/application/agent/harness/turn_deliverables.py`](src/monika/application/agent/harness/turn_deliverables.py)
+- **Classes**:
+  - `class FileDiffHunk`: Represents modified file diff information.
+  - `class TurnDeliverablesSnapshot`: Encapsulates verified working tree changes and deliverables metadata.
+    - `to_dict() -> Dict[str, Any]`
+  - `class TurnDeliverablesTracker`: Manages git working tree snapshots and diff calculations across turns.
+    - `__init__(workspace_root: Optional[Path])`
+    - `capture_turn_start() -> None` - *Records initial git working tree status.*
+    - `compute_turn_diff(target_files: Optional[List[str]]) -> List[FileDiffHunk]` - *Calculates unified diffs and file statuses since turn start or for target files.*
+  - `class PresentDeliverablesInput(BaseModel)`: Input parameters for presenting verified deliverables at turn conclusion.
+- **Top-Level Functions**:
+  - `get_turn_deliverables_tracker() -> TurnDeliverablesTracker`: Return process singleton TurnDeliverablesTracker.
+  - `async handle_present_deliverables(params: PresentDeliverablesInput, context: Optional[Any]) -> str`: Compile and present verified deliverables with git diff hunks and execution evidence.
+
 #### `turn_failure_diagnostics.py` - *Structured Turn Failure Diagnostics & Error-as-Input Self-Correction Builder.*
 - **Path**: [`src/monika/application/agent/harness/turn_failure_diagnostics.py`](src/monika/application/agent/harness/turn_failure_diagnostics.py)
 - **Classes**:
@@ -7074,6 +7090,23 @@
   - `build_stage1_agentic_prompt(settings: Optional[Dict[str, Any]], core_memory: str, behavioral_alert: str) -> Tuple[str, str]`: Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 1.
   - `build_stage2_agentic_prompt(settings: Optional[Dict[str, Any]], symbol: str, cot_code: str, ...) -> Tuple[str, str]`: Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 2.
 
+#### `prompt_section_registry.py` - *Order-Indexed Prompt Section Registry & Dynamic Runtime Context Engine.*
+- **Path**: [`src/monika/application/analysis/prompt/prompt_section_registry.py`](src/monika/application/analysis/prompt/prompt_section_registry.py)
+- **Classes**:
+  - `class PromptSectionOrder`: Canonical slot orders for static system prompt sections.
+  - `class DynamicContextOrder`: Canonical slot orders for dynamic runtime context items.
+  - `class RegisteredSection`
+  - `class PromptSectionRegistry`: Coordinates static prompt section compilation and dynamic context delta emission.
+    - `__init__()`
+    - `register_static_section(name: str, order: int, provider: Callable[[], str]) -> None` - *Registers a static prompt section associated with a deterministic slot order.*
+    - `unregister_static_section(name: str) -> bool` - *Removes a static prompt section by name.*
+    - `register_dynamic_context(name: str, order: int, provider: Callable[[], str]) -> None` - *Registers a dynamic runtime context provider.*
+    - `unregister_dynamic_context(name: str) -> bool` - *Removes a dynamic context provider by name.*
+    - `assemble_static_prompt() -> str` - *Compiles Surface Node 0 (static system prompt) by sorting sections by order.*
+    - `assemble_dynamic_context_delta(last_emitted_hash: Optional[str]) -> Tuple[Optional[str], str]` - *Compiles dynamic runtime context.*
+- **Top-Level Functions**:
+  - `get_prompt_section_registry() -> PromptSectionRegistry`: Return process singleton PromptSectionRegistry.
+
 #### `risk_contract.py` - *Unified Risk Contract: Canonical single-source-of-truth for trade level boundaries.*
 - **Path**: [`src/monika/application/analysis/prompt/risk_contract.py`](src/monika/application/analysis/prompt/risk_contract.py)
 - **Classes**:
@@ -7922,6 +7955,18 @@
     - `get_handlers() -> Dict[str, Callable]` - *Return dictionary mapping tool_name -> executable callable (sync or async).*
     - `async on_register(container: Any, event_bus: Any) -> None` - *Auto-register tool definitions and handlers into the centralized ToolRegistry.*
 
+#### `tool_presentation.py` - *Canonical Tool Output Schemas & Multi-Surface Presentation Cards.*
+- **Path**: [`src/monika/application/analysis/tools/tool_presentation.py`](src/monika/application/analysis/tools/tool_presentation.py)
+- **Classes**:
+  - `class TerminalCard`
+  - `class DiffCard`
+  - `class SearchCard`
+  - `class ReadCard`
+  - `class WebCard`
+- **Top-Level Functions**:
+  - `wrap_presentation_card(card: PresentationCard) -> Dict[str, Any]`: Wraps a typed presentation card in a standard envelope with card_type.
+  - `serialize_card_json(card: PresentationCard) -> str`: Serializes presentation card to JSON string.
+
 #### `tool_registry.py` - *Progressive Tool Disclosure Registry.*
 - **Path**: [`src/monika/application/analysis/tools/tool_registry.py`](src/monika/application/analysis/tools/tool_registry.py)
 - **Classes**:
@@ -8181,6 +8226,9 @@
 - **Top-Level Functions**:
   - `async handle_delegate_task(params: DelegateTaskInput, context: Optional[Any]) -> str`: Execute subagent lifecycle actions: spawn, steer, status, cancel, or list.
 
+#### `deliverables_tool.py` - *Deliverables Domain Tool Wrapper.*
+- **Path**: [`src/monika/application/analysis/tools/domain/deliverables_tool.py`](src/monika/application/analysis/tools/domain/deliverables_tool.py)
+
 #### `execution_handlers.py` - *Execution and sizing domain tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/domain/execution_handlers.py`](src/monika/application/analysis/tools/domain/execution_handlers.py)
 - **Classes**:
@@ -8208,6 +8256,13 @@
   - `class KanbanBoardInput(BaseModel)`: Schema for managing autonomous kanban board tasks.
 - **Top-Level Functions**:
   - `async handle_manage_kanban_board(params: KanbanBoardInput, context: Optional[Any]) -> str`: Execute Kanban board state manipulation.
+
+#### `lsp_tool.py` - *Language Server Protocol (LSP) Domain Tool.*
+- **Path**: [`src/monika/application/analysis/tools/domain/lsp_tool.py`](src/monika/application/analysis/tools/domain/lsp_tool.py)
+- **Classes**:
+  - `class LspQueryInput(BaseModel)`: Input parameters for Language Server Protocol code intelligence queries.
+- **Top-Level Functions**:
+  - `async handle_lsp_query(params: LspQueryInput, context: Optional[Any]) -> str`: Execute semantic code navigation and type query via Language Server Protocol.
 
 #### `macro_handlers.py` - *Macro domain tool handlers (FRED, COT, Yields, Calendar, Session).*
 - **Path**: [`src/monika/application/analysis/tools/domain/macro_handlers.py`](src/monika/application/analysis/tools/domain/macro_handlers.py)
@@ -8317,6 +8372,22 @@
     - `async scan_chart_patterns(symbol: str, timeframe: str, order: int, ...) -> Dict[str, Any]`
     - `async get_seasonality(symbol: str, type: str, session: Optional[AsyncSession]) -> Dict[str, Any]`
     - `async get_divergences(symbol: str, timeframes: Optional[list], session: Optional[AsyncSession]) -> Dict[str, Any]`
+
+#### `terminal_interactive_tool.py` - *Persistent Interactive PTY Terminal Domain Tools.*
+- **Path**: [`src/monika/application/analysis/tools/domain/terminal_interactive_tool.py`](src/monika/application/analysis/tools/domain/terminal_interactive_tool.py)
+- **Classes**:
+  - `class TerminalInteractiveOpenInput(BaseModel)`
+  - `class TerminalInteractiveSendInput(BaseModel)`
+  - `class TerminalInteractiveReadInput(BaseModel)`
+  - `class TerminalInteractiveSignalInput(BaseModel)`
+  - `class TerminalInteractiveCloseInput(BaseModel)`
+- **Top-Level Functions**:
+  - `strip_ansi(text: str) -> str`: Strips terminal ANSI color and cursor escape codes.
+  - `async handle_terminal_interactive_open(params: TerminalInteractiveOpenInput, context: Optional[Any]) -> str`: Open or connect to a persistent interactive PTY terminal session.
+  - `async handle_terminal_interactive_send(params: TerminalInteractiveSendInput, context: Optional[Any]) -> str`: Send text, commands, or interactive replies to the terminal session stdin.
+  - `async handle_terminal_interactive_read(params: TerminalInteractiveReadInput, context: Optional[Any]) -> str`: Read terminal screen output from the interactive session buffer.
+  - `async handle_terminal_interactive_signal(params: TerminalInteractiveSignalInput, context: Optional[Any]) -> str`: Send control signal (Ctrl+C, Ctrl+D, SIGKILL) to the interactive terminal session.
+  - `async handle_terminal_interactive_close(params: TerminalInteractiveCloseInput, context: Optional[Any]) -> str`: Close and terminate an interactive terminal session cleanly.
 
 #### `terminal_tools.py` - *Universal Terminal & Process Execution Domain Tools.*
 - **Path**: [`src/monika/application/analysis/tools/domain/terminal_tools.py`](src/monika/application/analysis/tools/domain/terminal_tools.py)
@@ -13391,6 +13462,34 @@
 - **Top-Level Functions**:
   - `async consume_sse_stream(response: aiohttp.ClientResponse, config: StreamConfig, parser: Callable[[dict, StreamResult], bool], ...) -> StreamResult`: Consume SSE stream dari aiohttp response dengan idle timeout.
   - `async streaming_request(url: str, payload: dict, headers: dict, ...) -> StreamResult`: High-level: buat HTTP POST request dan consume SSE stream.
+
+### Folder: `src/monika/infrastructure/lsp` <a id="folder-srcmonikainfrastructurelsp"></a>
+
+#### `__init__.py` - *Language Server Protocol (LSP) Service Package.*
+- **Path**: [`src/monika/infrastructure/lsp/__init__.py`](src/monika/infrastructure/lsp/__init__.py)
+
+#### `lsp_service.py` - *Language Server Protocol (LSP) Engine & Client Coordinator.*
+- **Path**: [`src/monika/infrastructure/lsp/lsp_service.py`](src/monika/infrastructure/lsp/lsp_service.py)
+- **Classes**:
+  - `class LspPosition`: Zero-based line and character position within a document.
+  - `class LspRange`: Text range enclosed by start and end positions.
+  - `class LspLocation`: Identifies a location in a resource file.
+  - `class LspQueryResult`: Canonical result object returned by LSP queries.
+    - `to_dict() -> Dict[str, Any]`
+  - `class LspClientProcess`: Manages an individual language server subprocess and its JSON-RPC loop.
+    - `__init__(name: str, command: List[str], root_dir: Path)`
+    - `async start() -> bool` - *Launches the server subprocess and performs the initialize handshake.*
+    - `async sync_file(file_path: Path) -> str` - *Ensures the document is opened in the language server.*
+    - `async query(operation: str, file_path: Path, line: int, ...) -> Optional[Dict[str, Any]]` - *Executes an LSP query operation against the active document position.*
+    - `async stop() -> None` - *Terminates the language server cleanly.*
+  - `class LspService`: Central Language Server Protocol Coordinator.
+    - `__init__(workspace_root: Optional[Path])`
+    - `async query(operation: str, file_path: Union[str, Path], line: int, ...) -> LspQueryResult` - *Queries code intelligence for definition, references, implementation, or hover.*
+    - `async close() -> None` - *Shuts down all active language server processes.*
+- **Top-Level Functions**:
+  - `path_to_uri(file_path: Union[str, Path]) -> str`: Converts a local filesystem path to a standard file:// URI.
+  - `uri_to_path(uri: str) -> str`: Converts a file:// URI to a normalized local filesystem path.
+  - `get_lsp_service() -> LspService`: Return process singleton LspService.
 
 ### Folder: `src/monika/infrastructure/mcp` <a id="folder-srcmonikainfrastructuremcp"></a>
 
