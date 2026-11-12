@@ -669,6 +669,14 @@
 
 #### `rust_bridge.py`
 - **Path**: [`src/monika/core/native/rust_bridge.py`](src/monika/core/native/rust_bridge.py)
+- **Classes**:
+  - `class NativeRingBufferHandle`: Wrapper around raw pointer to NativeCandleRingBuffer with deterministic cleanup.
+    - `__init__(capacity: int)`
+    - `clear() -> None`
+    - `size() -> int`
+    - `latest_timestamp() -> Optional[int]`
+    - `append_or_update(timestamp: int, open_: float, high: float, ...) -> bool`
+    - `get_latest_candles(count: int, out_array: np.ndarray) -> int` - *Copies directly into a NumPy structured array with CANDLE_DTYPE.*
 - **Top-Level Functions**:
   - `is_rust_accelerator_available() -> bool`: Check if the native Rust accelerator is compiled, loadable, and enabled.
   - `vpin_fractional_f64(prices: np.ndarray, volumes: np.ndarray, bucket_volume: float, ...) -> Optional[float]`: Compute VPIN using Rust fractional volume bucket slicing kernel.
@@ -706,6 +714,12 @@
   - `solve_turnover_aware_f64(expected_returns: np.ndarray, cov_matrix: np.ndarray, prev_weights: np.ndarray, ...) -> Optional[np.ndarray]`: Solves turnover-aware quadratic portfolio utility in Rust.
   - `correlation_edge_density_f64(returns_matrix: np.ndarray, threshold: float) -> Optional[float]`: Computes pairwise Pearson correlation upper-triangle and returns edge density >= threshold.
   - `resample_candles_f64(timestamps: np.ndarray, opens: np.ndarray, highs: np.ndarray, ...) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]`: Resamples contiguous OHLCV arrays by integer aggregation factor.
+  - `create_native_ring_buffer(capacity: int) -> Optional[NativeRingBufferHandle]`: Factory creating an accelerated native ring buffer handle, or None if unavailable.
+  - `ts_mean_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling arithmetic mean with strict warmup -> NaN.
+  - `ts_sum_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling arithmetic sum with strict warmup -> NaN.
+  - `ts_std_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling sample standard deviation (ddof=1) with strict warmup -> NaN.
+  - `ts_max_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling maximum with strict warmup -> NaN.
+  - `ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling minimum with strict warmup -> NaN.
 
 ### Folder: `src/monika/core/primitives` <a id="folder-srcmonikacoreprimitives"></a>
 
@@ -4390,6 +4404,7 @@
 - **Classes**:
   - `class CandleRingBuffer`: Fixed-capacity, lock-free/low-contention circular buffer for OHLCV bars.
     - `__init__(capacity: int)`
+    - `is_native_accelerated() -> bool` - *Indicates if this buffer is backed by compiled Rust native ring buffer.*
     - `size() -> int`
     - `latest_timestamp() -> Optional[int]` - *Returns the UTC epoch second timestamp of the latest recorded bar, or None if empty.*
     - `clear() -> None`

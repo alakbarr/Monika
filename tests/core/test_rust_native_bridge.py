@@ -743,3 +743,42 @@ class TestRustEdgeCasesAndFailClosed:
         assert tick_rule_cvd_f64(nan_arr, valid_arr) is None
         assert find_swings_f64(nan_arr, valid_arr, 1) is None
         assert find_swing_pivots_f64(nan_arr, valid_arr, 1) is None
+
+
+class TestNativeCandleRingBufferBridge:
+    def test_native_ring_buffer_creation_and_append(self):
+        from monika.core.native.rust_bridge import create_native_ring_buffer
+        from monika.domain.market.candle_ring_buffer import CandleRingBuffer, CANDLE_DTYPE
+
+        handle = create_native_ring_buffer(5)
+        assert handle is not None
+        assert handle.size() == 0
+        assert handle.latest_timestamp() is None
+
+        # Append candles
+        handle.append_or_update(1000, 10.0, 12.0, 9.0, 11.0, 100.0)
+        handle.append_or_update(1060, 11.0, 13.0, 10.5, 12.5, 150.0)
+        assert handle.size() == 2
+        assert handle.latest_timestamp() == 1060
+
+        # Retrieve structured numpy array
+        out = np.zeros(2, dtype=CANDLE_DTYPE)
+        read = handle.get_latest_candles(2, out)
+        assert read == 2
+        assert out["timestamp"][0] == 1000
+        assert out["timestamp"][1] == 1060
+        assert out["close"][1] == 12.5
+
+        # Test through CandleRingBuffer high-level class
+        buf = CandleRingBuffer(capacity=5)
+        assert buf.is_native_accelerated
+        buf.append_or_update(1000, 10.0, 12.0, 9.0, 11.0, 100.0)
+        buf.append_or_update(1060, 11.0, 13.0, 10.5, 12.5, 150.0)
+        assert len(buf) == 2
+        assert buf.latest_timestamp == 1060
+
+        latest = buf.get_latest(2)
+        assert len(latest) == 2
+        assert latest["timestamp"][0] == 1000
+        assert latest["timestamp"][1] == 1060
+        assert latest["close"][1] == 12.5

@@ -11,9 +11,11 @@
 
 pub mod error;
 pub mod indicators;
+pub mod market;
 pub mod microstructure;
 pub mod portfolio;
 pub mod smc;
 pub mod statistics;
 
 pub use error::*;
+pub use market::*;

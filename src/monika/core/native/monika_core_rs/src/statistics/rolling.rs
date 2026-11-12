@@ -329,6 +329,269 @@ pub extern "C" fn monika_ts_argmin_f64(
     0
 }
 
+// ============================================================================
+// Time-Series Mean & Sum
+// ============================================================================
+
+pub fn ts_mean(arr: &[f64], window: usize) -> Result<Vec<f64>> {
+    let len = arr.len();
+    if len < window || window == 0 {
+        return Err(MonikaError::InvalidWindow);
+    }
+    let mut out = vec![f64::NAN; len];
+    let code = monika_ts_mean_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
+    if code != 0 {
+        return Err(MonikaError::MathError("TS mean failed".into()));
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_ts_mean_f64(
+    arr_ptr: *const f64,
+    len: usize,
+    window: usize,
+    out_ptr: *mut f64,
+) -> i32 {
+    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+        return -1;
+    }
+    let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
+
+    for i in 0..(window - 1) {
+        out[i] = f64::NAN;
+    }
+
+    let w_f = window as f64;
+    for i in (window - 1)..len {
+        let start = i - window + 1;
+        let mut sum = 0.0;
+        let mut has_nan = false;
+        for offset in 0..window {
+            let v = arr[start + offset];
+            if !v.is_finite() {
+                has_nan = true;
+                break;
+            }
+            sum += v;
+        }
+        out[i] = if has_nan { f64::NAN } else { sum / w_f };
+    }
+    0
+}
+
+pub fn ts_sum(arr: &[f64], window: usize) -> Result<Vec<f64>> {
+    let len = arr.len();
+    if len < window || window == 0 {
+        return Err(MonikaError::InvalidWindow);
+    }
+    let mut out = vec![f64::NAN; len];
+    let code = monika_ts_sum_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
+    if code != 0 {
+        return Err(MonikaError::MathError("TS sum failed".into()));
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_ts_sum_f64(
+    arr_ptr: *const f64,
+    len: usize,
+    window: usize,
+    out_ptr: *mut f64,
+) -> i32 {
+    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+        return -1;
+    }
+    let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
+
+    for i in 0..(window - 1) {
+        out[i] = f64::NAN;
+    }
+
+    for i in (window - 1)..len {
+        let start = i - window + 1;
+        let mut sum = 0.0;
+        let mut has_nan = false;
+        for offset in 0..window {
+            let v = arr[start + offset];
+            if !v.is_finite() {
+                has_nan = true;
+                break;
+            }
+            sum += v;
+        }
+        out[i] = if has_nan { f64::NAN } else { sum };
+    }
+    0
+}
+
+// ============================================================================
+// Time-Series Standard Deviation (ddof=1)
+// ============================================================================
+
+pub fn ts_std(arr: &[f64], window: usize) -> Result<Vec<f64>> {
+    let len = arr.len();
+    if len < window || window < 2 {
+        return Err(MonikaError::InvalidWindow);
+    }
+    let mut out = vec![f64::NAN; len];
+    let code = monika_ts_std_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
+    if code != 0 {
+        return Err(MonikaError::MathError("TS std failed".into()));
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_ts_std_f64(
+    arr_ptr: *const f64,
+    len: usize,
+    window: usize,
+    out_ptr: *mut f64,
+) -> i32 {
+    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 2 {
+        return -1;
+    }
+    let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
+
+    for i in 0..(window - 1) {
+        out[i] = f64::NAN;
+    }
+
+    let w_f = window as f64;
+    for i in (window - 1)..len {
+        let start = i - window + 1;
+        let mut sum = 0.0;
+        let mut has_nan = false;
+        for offset in 0..window {
+            let v = arr[start + offset];
+            if !v.is_finite() {
+                has_nan = true;
+                break;
+            }
+            sum += v;
+        }
+        if has_nan {
+            out[i] = f64::NAN;
+            continue;
+        }
+        let mean = sum / w_f;
+        let mut sq_diff = 0.0;
+        for offset in 0..window {
+            let diff = arr[start + offset] - mean;
+            sq_diff += diff * diff;
+        }
+        out[i] = (sq_diff / (w_f - 1.0)).sqrt();
+    }
+    0
+}
+
+// ============================================================================
+// Time-Series Max & Min
+// ============================================================================
+
+pub fn ts_max(arr: &[f64], window: usize) -> Result<Vec<f64>> {
+    let len = arr.len();
+    if len < window || window == 0 {
+        return Err(MonikaError::InvalidWindow);
+    }
+    let mut out = vec![f64::NAN; len];
+    let code = monika_ts_max_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
+    if code != 0 {
+        return Err(MonikaError::MathError("TS max failed".into()));
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_ts_max_f64(
+    arr_ptr: *const f64,
+    len: usize,
+    window: usize,
+    out_ptr: *mut f64,
+) -> i32 {
+    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+        return -1;
+    }
+    let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
+
+    for i in 0..(window - 1) {
+        out[i] = f64::NAN;
+    }
+
+    for i in (window - 1)..len {
+        let start = i - window + 1;
+        let mut max_val = f64::NEG_INFINITY;
+        let mut has_nan = false;
+        for offset in 0..window {
+            let v = arr[start + offset];
+            if !v.is_finite() {
+                has_nan = true;
+                break;
+            }
+            if v > max_val {
+                max_val = v;
+            }
+        }
+        out[i] = if has_nan { f64::NAN } else { max_val };
+    }
+    0
+}
+
+pub fn ts_min(arr: &[f64], window: usize) -> Result<Vec<f64>> {
+    let len = arr.len();
+    if len < window || window == 0 {
+        return Err(MonikaError::InvalidWindow);
+    }
+    let mut out = vec![f64::NAN; len];
+    let code = monika_ts_min_f64(arr.as_ptr(), len, window, out.as_mut_ptr());
+    if code != 0 {
+        return Err(MonikaError::MathError("TS min failed".into()));
+    }
+    Ok(out)
+}
+
+#[no_mangle]
+pub extern "C" fn monika_ts_min_f64(
+    arr_ptr: *const f64,
+    len: usize,
+    window: usize,
+    out_ptr: *mut f64,
+) -> i32 {
+    if arr_ptr.is_null() || out_ptr.is_null() || len < window || window < 1 {
+        return -1;
+    }
+    let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
+    let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
+
+    for i in 0..(window - 1) {
+        out[i] = f64::NAN;
+    }
+
+    for i in (window - 1)..len {
+        let start = i - window + 1;
+        let mut min_val = f64::INFINITY;
+        let mut has_nan = false;
+        for offset in 0..window {
+            let v = arr[start + offset];
+            if !v.is_finite() {
+                has_nan = true;
+                break;
+            }
+            if v < min_val {
+                min_val = v;
+            }
+        }
+        out[i] = if has_nan { f64::NAN } else { min_val };
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +612,39 @@ mod tests {
         let argmin = ts_argmin(&arr, 3).unwrap();
         assert_eq!(argmax[2], 1.0);
         assert_eq!(argmin[2], 0.0);
+    }
+
+    #[test]
+    fn test_ts_mean_and_sum() {
+        let arr = [1.0, 2.0, 3.0, 4.0];
+        let mean = ts_mean(&arr, 2).unwrap();
+        let sum = ts_sum(&arr, 2).unwrap();
+        assert!(mean[0].is_nan());
+        assert_eq!(mean[1], 1.5);
+        assert_eq!(mean[2], 2.5);
+        assert_eq!(mean[3], 3.5);
+
+        assert!(sum[0].is_nan());
+        assert_eq!(sum[1], 3.0);
+        assert_eq!(sum[2], 5.0);
+        assert_eq!(sum[3], 7.0);
+    }
+
+    #[test]
+    fn test_ts_std_and_extrema() {
+        let arr = [10.0, 20.0, 30.0];
+        let std = ts_std(&arr, 3).unwrap();
+        let max = ts_max(&arr, 2).unwrap();
+        let min = ts_min(&arr, 2).unwrap();
+        assert!(std[0].is_nan() && std[1].is_nan());
+        assert_eq!(std[2], 10.0);
+
+        assert!(max[0].is_nan());
+        assert_eq!(max[1], 20.0);
+        assert_eq!(max[2], 30.0);
+
+        assert!(min[0].is_nan());
+        assert_eq!(min[1], 10.0);
+        assert_eq!(min[2], 20.0);
     }
 }

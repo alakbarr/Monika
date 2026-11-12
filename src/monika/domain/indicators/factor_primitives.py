@@ -492,6 +492,29 @@ def ts_mean(df: Any, n: int) -> Any:
         return df.rolling_mean(window_size=n, min_samples=n)
     if isinstance(df, pl.DataFrame):
         return df.select(pl.all().rolling_mean(window_size=n, min_samples=n))
+
+    # Fast-path via native Rust C-ABI kernel (monika_core_rs)
+    if isinstance(df, np.ndarray):
+        from monika.core.native.rust_bridge import ts_mean_f64
+
+        arr = np.ascontiguousarray(df, dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_mean_f64(arr, n)
+            if fast is not None:
+                return fast
+        s = pd.Series(df)
+        return np.asarray(s.rolling(window=n, min_periods=n).mean())
+
+    if isinstance(df, pd.Series):
+        from monika.core.native.rust_bridge import ts_mean_f64
+
+        arr = df.to_numpy(dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_mean_f64(arr, n)
+            if fast is not None:
+                return pd.Series(fast, index=df.index, name=df.name)
+        return df.rolling(window=n, min_periods=n).mean()
+
     if hasattr(df, "rolling"):
         return df.rolling(window=n, min_periods=n).mean()
     s = pd.Series(df)
@@ -512,6 +535,29 @@ def ts_sum(df: Any, n: int) -> Any:
         return df.rolling_sum(window_size=n, min_samples=n)
     if isinstance(df, pl.DataFrame):
         return df.select(pl.all().rolling_sum(window_size=n, min_samples=n))
+
+    # Fast-path via native Rust C-ABI kernel (monika_core_rs)
+    if isinstance(df, np.ndarray):
+        from monika.core.native.rust_bridge import ts_sum_f64
+
+        arr = np.ascontiguousarray(df, dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_sum_f64(arr, n)
+            if fast is not None:
+                return fast
+        s = pd.Series(df)
+        return np.asarray(s.rolling(window=n, min_periods=n).sum())
+
+    if isinstance(df, pd.Series):
+        from monika.core.native.rust_bridge import ts_sum_f64
+
+        arr = df.to_numpy(dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_sum_f64(arr, n)
+            if fast is not None:
+                return pd.Series(fast, index=df.index, name=df.name)
+        return df.rolling(window=n, min_periods=n).sum()
+
     if hasattr(df, "rolling"):
         return df.rolling(window=n, min_periods=n).sum()
     s = pd.Series(df)
@@ -532,6 +578,29 @@ def ts_std(df: Any, n: int) -> Any:
         return df.rolling_std(window_size=n, min_samples=n, ddof=1)
     if isinstance(df, pl.DataFrame):
         return df.select(pl.all().rolling_std(window_size=n, min_samples=n, ddof=1))
+
+    # Fast-path via native Rust C-ABI kernel (monika_core_rs)
+    if isinstance(df, np.ndarray):
+        from monika.core.native.rust_bridge import ts_std_f64
+
+        arr = np.ascontiguousarray(df, dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_std_f64(arr, n)
+            if fast is not None:
+                return fast
+        s = pd.Series(df)
+        return np.asarray(s.rolling(window=n, min_periods=n).std(ddof=1))
+
+    if isinstance(df, pd.Series):
+        from monika.core.native.rust_bridge import ts_std_f64
+
+        arr = df.to_numpy(dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_std_f64(arr, n)
+            if fast is not None:
+                return pd.Series(fast, index=df.index, name=df.name)
+        return df.rolling(window=n, min_periods=n).std(ddof=1)
+
     if hasattr(df, "rolling"):
         return df.rolling(window=n, min_periods=n).std(ddof=1)
     s = pd.Series(df)
@@ -552,6 +621,29 @@ def ts_max(df: Any, n: int) -> Any:
         return df.rolling_max(window_size=n, min_samples=n)
     if isinstance(df, pl.DataFrame):
         return df.select(pl.all().rolling_max(window_size=n, min_samples=n))
+
+    # Fast-path via native Rust C-ABI kernel (monika_core_rs)
+    if isinstance(df, np.ndarray):
+        from monika.core.native.rust_bridge import ts_max_f64
+
+        arr = np.ascontiguousarray(df, dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_max_f64(arr, n)
+            if fast is not None:
+                return fast
+        s = pd.Series(df)
+        return np.asarray(s.rolling(window=n, min_periods=n).max())
+
+    if isinstance(df, pd.Series):
+        from monika.core.native.rust_bridge import ts_max_f64
+
+        arr = df.to_numpy(dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_max_f64(arr, n)
+            if fast is not None:
+                return pd.Series(fast, index=df.index, name=df.name)
+        return df.rolling(window=n, min_periods=n).max()
+
     if hasattr(df, "rolling"):
         return df.rolling(window=n, min_periods=n).max()
     s = pd.Series(df)
@@ -572,6 +664,29 @@ def ts_min(df: Any, n: int) -> Any:
         return df.rolling_min(window_size=n, min_samples=n)
     if isinstance(df, pl.DataFrame):
         return df.select(pl.all().rolling_min(window_size=n, min_samples=n))
+
+    # Fast-path via native Rust C-ABI kernel (monika_core_rs)
+    if isinstance(df, np.ndarray):
+        from monika.core.native.rust_bridge import ts_min_f64
+
+        arr = np.ascontiguousarray(df, dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_min_f64(arr, n)
+            if fast is not None:
+                return fast
+        s = pd.Series(df)
+        return np.asarray(s.rolling(window=n, min_periods=n).min())
+
+    if isinstance(df, pd.Series):
+        from monika.core.native.rust_bridge import ts_min_f64
+
+        arr = df.to_numpy(dtype=np.float64)
+        if arr.ndim == 1:
+            fast = ts_min_f64(arr, n)
+            if fast is not None:
+                return pd.Series(fast, index=df.index, name=df.name)
+        return df.rolling(window=n, min_periods=n).min()
+
     if hasattr(df, "rolling"):
         return df.rolling(window=n, min_periods=n).min()
     s = pd.Series(df)

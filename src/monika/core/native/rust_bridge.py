@@ -513,6 +513,69 @@ def _load_library() -> Optional[ctypes.CDLL]:
         ]
         lib.monika_resample_candles_f64.restype = ctypes.c_ssize_t
 
+        # 35. Native Candle RingBuffer
+        c_void_p = ctypes.c_void_p
+        if hasattr(lib, "monika_ring_buffer_create"):
+            lib.monika_ring_buffer_create.argtypes = [ctypes.c_size_t]
+            lib.monika_ring_buffer_create.restype = c_void_p
+
+            lib.monika_ring_buffer_free.argtypes = [c_void_p]
+            lib.monika_ring_buffer_free.restype = None
+
+            lib.monika_ring_buffer_clear.argtypes = [c_void_p]
+            lib.monika_ring_buffer_clear.restype = ctypes.c_int32
+
+            lib.monika_ring_buffer_size.argtypes = [c_void_p]
+            lib.monika_ring_buffer_size.restype = ctypes.c_size_t
+
+            lib.monika_ring_buffer_latest_timestamp.argtypes = [c_void_p, i64_p]
+            lib.monika_ring_buffer_latest_timestamp.restype = ctypes.c_int32
+
+            lib.monika_ring_buffer_append_or_update.argtypes = [
+                c_void_p,
+                ctypes.c_int64,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+            ]
+            lib.monika_ring_buffer_append_or_update.restype = ctypes.c_int32
+
+            lib.monika_ring_buffer_get_latest_candles.argtypes = [
+                c_void_p,
+                ctypes.c_size_t,
+                c_void_p,
+                ctypes.c_size_t,
+            ]
+            lib.monika_ring_buffer_get_latest_candles.restype = ctypes.c_size_t
+
+            lib.monika_ring_buffer_get_latest_arrays.argtypes = [
+                c_void_p,
+                ctypes.c_size_t,
+                i64_p,
+                f64_p,
+                f64_p,
+                f64_p,
+                f64_p,
+                f64_p,
+                ctypes.c_size_t,
+            ]
+            lib.monika_ring_buffer_get_latest_arrays.restype = ctypes.c_size_t
+
+        # 36. Additional Rolling Factor Primitives
+        for fn_name in (
+            "monika_ts_mean_f64",
+            "monika_ts_sum_f64",
+            "monika_ts_std_f64",
+            "monika_ts_max_f64",
+            "monika_ts_min_f64",
+        ):
+            if hasattr(lib, fn_name):
+                fn = getattr(lib, fn_name)
+                fn.argtypes = [f64_p, ctypes.c_size_t, ctypes.c_size_t, f64_p]
+                fn.restype = ctypes.c_int32
+
         _LIB_INSTANCE = lib
         logger.info(f"[RustBridge] Successfully loaded native Rust accelerator from {load_path}")
         return _LIB_INSTANCE
@@ -2100,3 +2163,182 @@ def resample_candles_f64(
         out_c[:actual_cnt].copy(),
         out_v[:actual_cnt].copy(),
     )
+
+
+class NativeRingBufferHandle:
+    """Wrapper around raw pointer to NativeCandleRingBuffer with deterministic cleanup."""
+
+    def __init__(self, capacity: int):
+        lib = _load_library()
+        if lib is None or not hasattr(lib, "monika_ring_buffer_create"):
+            raise RuntimeError("Native ring buffer not available in loaded Rust library")
+        self._lib = lib
+        self._ptr = lib.monika_ring_buffer_create(ctypes.c_size_t(capacity))
+        if not self._ptr:
+            raise RuntimeError("Failed to allocate native ring buffer")
+
+    def __del__(self):
+        if hasattr(self, "_ptr") and self._ptr and hasattr(self, "_lib"):
+            try:
+                self._lib.monika_ring_buffer_free(self._ptr)
+            except Exception:
+                pass
+            self._ptr = None
+
+    def clear(self) -> None:
+        if self._ptr:
+            self._lib.monika_ring_buffer_clear(self._ptr)
+
+    def size(self) -> int:
+        if not self._ptr:
+            return 0
+        return int(self._lib.monika_ring_buffer_size(self._ptr))
+
+    def latest_timestamp(self) -> Optional[int]:
+        if not self._ptr:
+            return None
+        out_ts = ctypes.c_int64(0)
+        res = self._lib.monika_ring_buffer_latest_timestamp(self._ptr, ctypes.byref(out_ts))
+        return int(out_ts.value) if res == 0 else None
+
+    def append_or_update(
+        self,
+        timestamp: int,
+        open_: float,
+        high: float,
+        low: float,
+        close: float,
+        volume: float,
+    ) -> bool:
+        if not self._ptr:
+            return False
+        res = self._lib.monika_ring_buffer_append_or_update(
+            self._ptr,
+            ctypes.c_int64(int(timestamp)),
+            ctypes.c_double(float(open_)),
+            ctypes.c_double(float(high)),
+            ctypes.c_double(float(low)),
+            ctypes.c_double(float(close)),
+            ctypes.c_double(float(volume)),
+        )
+        return res == 0
+
+    def get_latest_candles(self, count: int, out_array: np.ndarray) -> int:
+        """Copies directly into a NumPy structured array with CANDLE_DTYPE."""
+        if not self._ptr or len(out_array) == 0:
+            return 0
+        read_count = self._lib.monika_ring_buffer_get_latest_candles(
+            self._ptr,
+            ctypes.c_size_t(count),
+            ctypes.c_void_p(out_array.ctypes.data),
+            ctypes.c_size_t(len(out_array)),
+        )
+        return int(read_count)
+
+
+def create_native_ring_buffer(capacity: int) -> Optional[NativeRingBufferHandle]:
+    """Factory creating an accelerated native ring buffer handle, or None if unavailable."""
+    try:
+        return NativeRingBufferHandle(capacity)
+    except Exception:
+        return None
+
+
+def ts_mean_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
+    """Rolling arithmetic mean with strict warmup -> NaN."""
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_ts_mean_f64"):
+        return None
+    n = len(arr)
+    if n < window or window < 1:
+        return None
+    in_arr = np.ascontiguousarray(arr, dtype=np.float64)
+    out = np.full(n, np.nan, dtype=np.float64)
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    res = lib.monika_ts_mean_f64(
+        in_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(window)),
+        out.ctypes.data_as(f64_p),
+    )
+    return out if res == 0 else None
+
+
+def ts_sum_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
+    """Rolling arithmetic sum with strict warmup -> NaN."""
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_ts_sum_f64"):
+        return None
+    n = len(arr)
+    if n < window or window < 1:
+        return None
+    in_arr = np.ascontiguousarray(arr, dtype=np.float64)
+    out = np.full(n, np.nan, dtype=np.float64)
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    res = lib.monika_ts_sum_f64(
+        in_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(window)),
+        out.ctypes.data_as(f64_p),
+    )
+    return out if res == 0 else None
+
+
+def ts_std_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
+    """Rolling sample standard deviation (ddof=1) with strict warmup -> NaN."""
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_ts_std_f64"):
+        return None
+    n = len(arr)
+    if n < window or window < 2:
+        return None
+    in_arr = np.ascontiguousarray(arr, dtype=np.float64)
+    out = np.full(n, np.nan, dtype=np.float64)
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    res = lib.monika_ts_std_f64(
+        in_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(window)),
+        out.ctypes.data_as(f64_p),
+    )
+    return out if res == 0 else None
+
+
+def ts_max_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
+    """Rolling maximum with strict warmup -> NaN."""
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_ts_max_f64"):
+        return None
+    n = len(arr)
+    if n < window or window < 1:
+        return None
+    in_arr = np.ascontiguousarray(arr, dtype=np.float64)
+    out = np.full(n, np.nan, dtype=np.float64)
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    res = lib.monika_ts_max_f64(
+        in_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(window)),
+        out.ctypes.data_as(f64_p),
+    )
+    return out if res == 0 else None
+
+
+def ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
+    """Rolling minimum with strict warmup -> NaN."""
+    lib = _load_library()
+    if lib is None or not hasattr(lib, "monika_ts_min_f64"):
+        return None
+    n = len(arr)
+    if n < window or window < 1:
+        return None
+    in_arr = np.ascontiguousarray(arr, dtype=np.float64)
+    out = np.full(n, np.nan, dtype=np.float64)
+    f64_p = ctypes.POINTER(ctypes.c_double)
+    res = lib.monika_ts_min_f64(
+        in_arr.ctypes.data_as(f64_p),
+        ctypes.c_size_t(n),
+        ctypes.c_size_t(int(window)),
+        out.ctypes.data_as(f64_p),
+    )
+    return out if res == 0 else None
