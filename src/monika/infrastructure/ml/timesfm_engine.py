@@ -40,7 +40,7 @@ from monika.infrastructure.database.models import (
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
 
 
-def check_timesfm_sidecar_health(sidecar_url: str = "http://127.0.0.1:8001", timeout: float = 1.0) -> bool:
+def check_timesfm_sidecar_health(sidecar_url: str = "http://127.0.0.1:8002", timeout: float = 1.0) -> bool:
     """Quick synchronous health check for TimesFM sidecar microservice."""
     try:
         import urllib.request
@@ -54,7 +54,7 @@ def check_timesfm_sidecar_health(sidecar_url: str = "http://127.0.0.1:8001", tim
 
 
 def ensure_timesfm_sidecar_running(
-    sidecar_url: str = "http://127.0.0.1:8001",
+    sidecar_url: str = "http://127.0.0.1:8002",
     wait_seconds: float = 5.0,
     device: str = "cpu",
     model_id: str = "google/timesfm-3.0-pytorch",
@@ -68,6 +68,7 @@ def ensure_timesfm_sidecar_running(
     import subprocess
     import sys
     import time
+    import urllib.parse
     from pathlib import Path
 
     if not force_in_test and (("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)):
@@ -84,15 +85,19 @@ def ensure_timesfm_sidecar_running(
         logger.warning(f"[TimesFMEngine] Sidecar script not found at {script_path}")
         return False
 
+    parsed_url = urllib.parse.urlparse(sidecar_url)
+    sidecar_host = parsed_url.hostname or "127.0.0.1"
+    sidecar_port = str(parsed_url.port or 8002)
+
     python_exe = sys.executable or "python"
     current_pid = os.getpid()
     cmd = [
         python_exe,
         str(script_path),
         "--host",
-        "127.0.0.1",
+        sidecar_host,
         "--port",
-        "8001",
+        sidecar_port,
         "--device",
         device,
         "--model-id",
@@ -151,7 +156,7 @@ class TimesFMEngine:
         tfm_cfg = self.settings.get("timesfm", {})
         self.enabled = tfm_cfg.get("enabled", True)
         self.mode = str(tfm_cfg.get("mode", "sidecar")).lower()
-        self.sidecar_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8001"))
+        self.sidecar_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002"))
         self.sidecar_timeout = float(tfm_cfg.get("sidecar_timeout", 3.0))
         self.autospawn = bool(tfm_cfg.get("autospawn", True))
         self.context_length = int(tfm_cfg.get("context_length", 512))

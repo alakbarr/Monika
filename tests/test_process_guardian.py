@@ -374,3 +374,42 @@ def test_guardian_process_sleep_resume_detection(tmp_path: Path):
         # Heartbeat file was re-stamped with wake time
         new_hb = float(hb_file.read_text(encoding="utf-8").strip())
         assert new_hb >= initial_time + 2400.0
+
+
+def test_run_guardian_loop_socket_bind_error_resilience(tmp_path: Path):
+    """Verify that if ThreadingHTTPServer fails to bind, _run_guardian_loop does not crash and continues heartbeat loop."""
+    from monika.application.agent.monitors.process_guardian import _run_guardian_loop
+
+    hb_file = tmp_path / "monika_main.hb"
+    now = time.time()
+    hb_file.write_text(str(now), encoding="utf-8")
+    stop_event = threading.Event()
+
+    sleep_count = 0
+
+    def mock_sleep(_):
+        nonlocal sleep_count
+        sleep_count += 1
+        if sleep_count >= 2:
+            stop_event.set()
+
+    with (
+        patch("monika.application.agent.monitors.process_guardian._get_heartbeat_path", return_value=hb_file),
+        patch(
+            "http.server.ThreadingHTTPServer",
+            side_effect=OSError(
+                10013, "An attempt was made to access a socket in a way forbidden by its access permissions"
+            ),
+        ),
+        patch("time.sleep", side_effect=mock_sleep),
+        patch("psutil.pid_exists", return_value=True),
+    ):
+        # Should not raise exception and should run heartbeat loop until stop_event is set
+        _run_guardian_loop(port=8001, primary_pid=9999, stop_event=stop_event, stale_threshold=240.0)
+
+    assert sleep_count >= 2
+
+
+def test_guardian_supervisor_is_process_alive():
+    supervisor = GuardianSupervisor()
+    assert supervisor.is_process_alive is False

@@ -272,6 +272,48 @@ class SystemDoctor:
             else:
                 self._record("Config", "llm.task_roles", "WARN", "No task_roles defined in llm configuration.")
 
+            # Port collision prevention (Dashboard, Guardian, TimesFM Sidecar)
+            guardian_cfg = settings.get("guardian") or settings.get("system", {}).get("guardian") or {}
+            if isinstance(guardian_cfg, dict):
+                guardian_port = int(os.getenv("GUARDIAN_PORT") or guardian_cfg.get("port", 8001))
+            else:
+                guardian_port = int(os.getenv("GUARDIAN_PORT") or getattr(guardian_cfg, "port", 8001))
+
+            tfm_cfg = settings.get("timesfm", {})
+            tfm_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002"))
+            tfm_port = urllib.parse.urlparse(tfm_url).port or 8002
+
+            dashboard_port = int(os.getenv("DASHBOARD_PORT") or settings.get("dashboard", {}).get("port", 8000))
+
+            if guardian_port == tfm_port:
+                self._record(
+                    "Config",
+                    "port_allocation",
+                    "FAIL",
+                    f"Port collision: Guardian (port {guardian_port}) and TimesFM Sidecar ({tfm_url}) share port {guardian_port}! Configure timesfm.sidecar_url on port 8002.",
+                )
+            elif guardian_port == dashboard_port:
+                self._record(
+                    "Config",
+                    "port_allocation",
+                    "FAIL",
+                    f"Port collision: Guardian and Dashboard share port {guardian_port}!",
+                )
+            elif tfm_port == dashboard_port:
+                self._record(
+                    "Config",
+                    "port_allocation",
+                    "FAIL",
+                    f"Port collision: TimesFM Sidecar and Dashboard share port {dashboard_port}!",
+                )
+            else:
+                self._record(
+                    "Config",
+                    "port_allocation",
+                    "OK",
+                    f"Dedicated ports isolated (Dashboard: {dashboard_port}, Guardian: {guardian_port}, TimesFM: {tfm_port}).",
+                )
+
         except Exception as e:
             self._record("Config", "settings.yaml", "FAIL", f"Configuration parsing error: {e}")
 

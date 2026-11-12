@@ -102,3 +102,30 @@ def test_settings_disk_lkg_recovery():
         files = os.listdir(tmpdir)
         corrupt_files = [f for f in files if "corrupt" in f]
         assert len(corrupt_files) >= 1
+
+
+def test_system_doctor_port_collision_detection():
+    doctor = SystemDoctor(fix=False, live_probes=False)
+
+    # Collision scenario: guardian and timesfm on same port 8001
+    colliding_settings = {
+        "guardian": {"port": 8001},
+        "timesfm": {"sidecar_url": "http://127.0.0.1:8001"},
+        "dashboard": {"port": 8000},
+    }
+    doctor.check_configuration(colliding_settings)
+    port_diag = next(d for d in doctor.diagnostics if d.name == "port_allocation")
+    assert port_diag.status == "FAIL"
+    assert "Port collision" in port_diag.message
+
+    # Clean scenario: guardian 8001, timesfm 8002, dashboard 8000
+    doctor.diagnostics.clear()
+    clean_settings = {
+        "guardian": {"port": 8001},
+        "timesfm": {"sidecar_url": "http://127.0.0.1:8002"},
+        "dashboard": {"port": 8000},
+    }
+    doctor.check_configuration(clean_settings)
+    port_diag_clean = next(d for d in doctor.diagnostics if d.name == "port_allocation")
+    assert port_diag_clean.status == "OK"
+    assert "Dedicated ports isolated" in port_diag_clean.message

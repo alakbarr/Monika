@@ -565,7 +565,7 @@ async def _acli_run(args: Any) -> None:
         if tfm_cfg.get("enabled", True) and tfm_cfg.get("mode", "sidecar") == "sidecar":
             logger.info("[TimesFM] Ensuring TimesFM 3.0 Sidecar is running...")
             ensure_timesfm_sidecar_running(
-                sidecar_url=str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8001")),
+                sidecar_url=str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002")),
                 device=str(tfm_cfg.get("device", "cpu")),
                 model_id=str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),
             )

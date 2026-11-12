@@ -87,7 +87,7 @@ async def test_timesfm_sidecar_prediction(db_session):
     from unittest.mock import AsyncMock, patch
 
     await _seed_test_bars(db_session, "XAUUSD")
-    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8001"}})
+    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8002"}})
     assert engine.mode == "sidecar"
 
     mock_quantiles = {f"q{d * 10}": [2000.0 + d * 0.5] * 24 for d in range(1, 10)}
@@ -106,7 +106,7 @@ async def test_timesfm_sidecar_fallback_when_offline(db_session):
     from unittest.mock import AsyncMock, patch
 
     await _seed_test_bars(db_session, "XAUUSD")
-    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8001"}})
+    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8002"}})
 
     with patch.object(engine, "_predict_via_sidecar", new_callable=AsyncMock) as mock_sidecar:
         mock_sidecar.return_value = None  # simulate sidecar unreachable/timeout
@@ -127,10 +127,10 @@ def test_check_timesfm_sidecar_health():
     mock_resp.__enter__.return_value = mock_resp
 
     with patch("urllib.request.urlopen", return_value=mock_resp):
-        assert check_timesfm_sidecar_health("http://127.0.0.1:8001") is True
+        assert check_timesfm_sidecar_health("http://127.0.0.1:8002") is True
 
     with patch("urllib.request.urlopen", side_effect=Exception("Connection refused")):
-        assert check_timesfm_sidecar_health("http://127.0.0.1:8001") is False
+        assert check_timesfm_sidecar_health("http://127.0.0.1:8002") is False
 
 
 def test_ensure_timesfm_sidecar_running_already_healthy():
@@ -157,3 +157,27 @@ def test_ensure_timesfm_sidecar_running_spawns_process():
             call_args = mock_popen.call_args[0][0]
             assert any("--parent-pid" in arg for arg in call_args)
             assert any("timesfm_sidecar.py" in arg for arg in call_args)
+            assert "--port" in call_args
+            assert call_args[call_args.index("--port") + 1] == "8002"
+
+
+def test_ensure_timesfm_sidecar_running_dynamic_port():
+    from unittest.mock import MagicMock, patch
+    from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
+
+    mock_proc = MagicMock()
+    with patch(
+        "monika.infrastructure.ml.timesfm_engine.check_timesfm_sidecar_health",
+        side_effect=[False, True],
+    ):
+        with patch("subprocess.Popen", return_value=mock_proc) as mock_popen:
+            success = ensure_timesfm_sidecar_running(
+                sidecar_url="http://127.0.0.1:9095",
+                wait_seconds=1.0,
+                force_in_test=True,
+            )
+            assert success is True
+            assert mock_popen.called
+            call_args = mock_popen.call_args[0][0]
+            assert "--port" in call_args
+            assert call_args[call_args.index("--port") + 1] == "9095"

@@ -181,6 +181,7 @@ class GuardianRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        self.wfile.flush()
 
     def _handle_kill(self) -> None:
         trigger_emergency_kill(source="HTTP /kill endpoint")
@@ -207,6 +208,7 @@ class GuardianRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        self.wfile.flush()
 
     def _handle_shutdown(self) -> None:
         resp = {"status": "shutting_down", "message": "GuardianProcess stopping."}
@@ -216,6 +218,7 @@ class GuardianRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+        self.wfile.flush()
 
         if self.shutdown_flag:
             self.shutdown_flag.set()
@@ -248,18 +251,19 @@ def _run_guardian_loop(
     local_stop = threading.Event()
     handler_class.shutdown_flag = local_stop
 
+    server: Optional[http.server.ThreadingHTTPServer] = None
     try:
         server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler_class)
         server.timeout = 1.0
+        logger.info(f"[GuardianProcess] Emergency socket active at http://127.0.0.1:{port}/kill")
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True, name="guardian-http")
+        server_thread.start()
     except Exception as bind_err:
-        logger.error(f"[GuardianProcess] Failed binding to port {port}: {bind_err}")
-        return
-
-    logger.info(f"[GuardianProcess] Emergency socket active at http://127.0.0.1:{port}/kill")
-
-    # Start HTTP server loop in thread
-    server_thread = threading.Thread(target=server.serve_forever, daemon=True, name="guardian-http")
-    server_thread.start()
+        logger.critical(
+            f"[GuardianProcess] CRITICAL: Failed binding emergency HTTP socket to port {port}: {bind_err}. "
+            "Emergency HTTP endpoints (/kill, /health) are disabled, but heartbeat watchdog loop will CONTINUE "
+            f"RUNNING to protect primary PID {primary_pid}!"
+        )
 
     hb_path = _get_heartbeat_path()
     last_resume_grace_until = 0.0
@@ -330,8 +334,12 @@ def _run_guardian_loop(
     except KeyboardInterrupt:
         logger.info("[GuardianProcess] Interrupted by user (SIGINT/KeyboardInterrupt).")
     finally:
-        server.shutdown()
-        server.server_close()
+        if server is not None:
+            try:
+                server.shutdown()
+                server.server_close()
+            except Exception:
+                pass
         logger.info("[GuardianProcess] Shutdown complete.")
 
 
@@ -374,6 +382,11 @@ class GuardianSupervisor:
                     getattr(guardian_cfg, "heartbeat_stale_threshold_seconds", HEARTBEAT_STALE_THRESHOLD_SECONDS)
                 )
         self.heartbeat_stale_threshold_seconds = resolved_threshold
+
+    @property
+    def is_process_alive(self) -> bool:
+        """Returns True if the child Guardian OS process is currently running."""
+        return bool(self._process and self._process.is_alive())
 
     def start(self) -> None:
         """Spawn the independent Guardian process."""

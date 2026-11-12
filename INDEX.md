@@ -5834,6 +5834,7 @@
     - `do_POST() -> None`
   - `class GuardianSupervisor`: Manages the lifecycle of the independent GuardianProcess from the main trading application.
     - `__init__(settings: Optional[dict[str, Any]], port: int)`
+    - `is_process_alive() -> bool` - *Returns True if the child Guardian OS process is currently running.*
     - `start() -> None` - *Spawn the independent Guardian process.*
     - `async start_async_heartbeat(stop_event: Optional[asyncio.Event]) -> None` - *Periodic heartbeat writer executing directly inside the main asyncio event loop.*
     - `stop() -> None` - *Signal and join the Guardian child process.*

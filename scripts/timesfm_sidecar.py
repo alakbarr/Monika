@@ -199,7 +199,7 @@ def parent_watchdog(parent_pid: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Monika TimesFM 3.0 Sidecar Microservice")
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8001, help="Bind port (default: 8001)")
+    parser.add_argument("--port", type=int, default=8002, help="Bind port (default: 8002)")
     parser.add_argument("--device", default="cpu", help="Compute device: cpu, cuda (default: cpu)")
     parser.add_argument(
         "--model-id",
