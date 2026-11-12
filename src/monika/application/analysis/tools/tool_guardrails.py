@@ -553,6 +553,9 @@ class ReadBeforeMutateGuard:
         "modify_file",
         "patch_source_file",
         "write_source_file",
+        "apply_file_patch",
+        "create_file",
+        "patch",
     }
 
     READ_TOOLS: Set[str] = {
@@ -560,6 +563,7 @@ class ReadBeforeMutateGuard:
         "view_file",
         "get_source_code",
         "read_source_file",
+        "inspect_file",
     }
 
     def __init__(self):
@@ -569,7 +573,7 @@ class ReadBeforeMutateGuard:
         """Record path read and sync with FilePatchEngine observation tracker."""
         if not path:
             return
-        norm = os.path.normpath(os.path.abspath(str(path)))
+        norm = os.path.normcase(os.path.abspath(str(path)))
         self.observed_paths.add(norm)
         try:
             from monika.application.analysis.tools.file_patch_engine import record_file_observation
@@ -582,26 +586,75 @@ class ReadBeforeMutateGuard:
         if tool_name not in self.MUTATION_TOOLS:
             return GuardrailVerdict(allowed=True, guard_name="ReadBeforeMutateGuard", reason="OK")
 
-        raw_path = args.get("path") or args.get("Path") or args.get("file_path") or args.get("target_file")
-        if not raw_path:
-            return GuardrailVerdict(allowed=True, guard_name="ReadBeforeMutateGuard", reason="OK")
+        target_paths: List[str] = []
+        if tool_name == "apply_file_patch":
+            patch_text = str(args.get("patch_text") or "")
+            if not patch_text.strip():
+                return GuardrailVerdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason="Mechanical Invariant Rejection: Tool 'apply_file_patch' requires non-empty 'patch_text'.",
+                    action="reject",
+                    suggested_fix="Provide valid unified patch text.",
+                )
+            from monika.application.analysis.tools.file_patch_engine import V4APatchParser
 
-        norm = os.path.normpath(os.path.abspath(str(raw_path)))
-        # If file does not exist on disk, fresh file creation is allowed
-        if not os.path.exists(norm):
-            return GuardrailVerdict(allowed=True, guard_name="ReadBeforeMutateGuard", reason="OK (Fresh file)")
-
-        if norm not in self.observed_paths:
-            return GuardrailVerdict(
-                allowed=False,
-                guard_name="ReadBeforeMutateGuard",
-                reason=(
-                    f"[READ-BEFORE-MUTATE VIOLATION]: File '{raw_path}' exists on disk but has not been read "
-                    f"in this session. You must call read_file or view_file before editing it."
-                ),
-                action="reject",
-                suggested_fix=f"Call read_file on '{raw_path}' first to verify existing content before modifying.",
+            try:
+                parsed_ops = V4APatchParser.parse(patch_text)
+                target_paths = [op.path for op in parsed_ops if op.path]
+                if not target_paths:
+                    return GuardrailVerdict(
+                        allowed=False,
+                        guard_name="ReadBeforeMutateGuard",
+                        reason="Mechanical Invariant Rejection: No target file paths found in patch_text.",
+                        action="reject",
+                        suggested_fix="Ensure patch header contains valid file paths.",
+                    )
+            except Exception as e:
+                return GuardrailVerdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason=f"Mechanical Invariant Rejection: Invalid patch format ({e}).",
+                    action="reject",
+                    suggested_fix="Ensure patch adheres to unified patch format.",
+                )
+        else:
+            raw_path = (
+                args.get("path")
+                or args.get("Path")
+                or args.get("file_path")
+                or args.get("filepath")
+                or args.get("target_file")
+                or args.get("filename")
+                or args.get("file")
             )
+            if not raw_path or not str(raw_path).strip():
+                return GuardrailVerdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason=f"Mechanical Invariant Rejection: Tool '{tool_name}' requires a valid target file path parameter.",
+                    action="reject",
+                    suggested_fix=f"Specify target file path in arguments for '{tool_name}'.",
+                )
+            target_paths = [str(raw_path).strip()]
+
+        for tp in target_paths:
+            norm = os.path.normcase(os.path.abspath(tp))
+            # If file does not exist on disk, fresh file creation is allowed
+            if not os.path.exists(norm):
+                continue
+
+            if norm not in self.observed_paths:
+                return GuardrailVerdict(
+                    allowed=False,
+                    guard_name="ReadBeforeMutateGuard",
+                    reason=(
+                        f"[READ-BEFORE-MUTATE VIOLATION]: File '{tp}' exists on disk but has not been read "
+                        f"in this session. You must call read_file or view_file before editing it."
+                    ),
+                    action="reject",
+                    suggested_fix=f"Call read_file on '{tp}' first to verify existing content before modifying.",
+                )
 
         return GuardrailVerdict(allowed=True, guard_name="ReadBeforeMutateGuard", reason="OK")
 
@@ -611,6 +664,79 @@ class ReadBeforeMutateGuard:
 
     def reset(self) -> None:
         self.observed_paths.clear()
+
+
+class PlanModeGuard:
+    """
+    Enforces that only exploration, read-only inspection, and analytical calculation tools
+    execute when Plan Mode is active.
+    """
+
+    def __init__(self):
+        self.is_plan_mode: bool = False
+
+    def evaluate(
+        self, tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]] = None
+    ) -> GuardrailVerdict:
+        if not self.is_plan_mode:
+            return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode inactive")
+
+        if context and context.get("is_plan_mode") is False:
+            return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode disabled in context")
+
+        # Plan control tools
+        if tool_name in ("propose_plan", "exit_plan_mode", "chat_response", "ask_question", "update_scratchpad"):
+            return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode control tool allowed")
+
+        # Pure data reads and exploration
+        if any(
+            tool_name.startswith(p)
+            for p in (
+                "get_",
+                "fetch_",
+                "list_",
+                "inspect_",
+                "search_",
+                "view_",
+                "read_",
+                "check_",
+                "git_status",
+                "git_diff",
+                "git_log",
+            )
+        ):
+            return GuardrailVerdict(
+                allowed=True, guard_name="PlanModeGuard", reason="Read-only tool allowed in Plan Mode"
+            )
+
+        # Analytical calculation and risk sizing tools
+        if any(
+            tool_name.startswith(p)
+            for p in (
+                "calculate_",
+                "calc_",
+                "eval_",
+                "simulate_",
+                "validate_",
+                "estimate_",
+                "derive_",
+            )
+        ):
+            return GuardrailVerdict(
+                allowed=True, guard_name="PlanModeGuard", reason="Analytical calculation tool allowed in Plan Mode"
+            )
+
+        return GuardrailVerdict(
+            allowed=False,
+            guard_name="PlanModeGuard",
+            reason=(
+                f"Plan Mode Violation: Tool '{tool_name}' performs system mutations or executes actions with side-effects. "
+                f"While Plan Mode is active, only exploration, read-only inspection, and analytical calculations are permitted. "
+                f"Please formulate your plan, call 'propose_plan', and obtain user approval to exit plan mode before executing mutations."
+            ),
+            action="reject",
+            suggested_fix="Formulate plan or request plan mode exit before calling mutation tools.",
+        )
 
 
 class ToolGuardrailController:
@@ -629,6 +755,7 @@ class ToolGuardrailController:
         self.mandatory_sizing = MandatorySizingGuard()
         self.category_turn_cap = CategoryTurnCapGuard()
         self.denial_breaker = DenialCircuitBreakerGuard(threshold=int(self.settings.get("denial_breaker_threshold", 3)))
+        self.plan_mode = PlanModeGuard()
 
     def record_denial(self) -> bool:
         """Record an external or internal denial/rejection event."""
@@ -653,6 +780,12 @@ class ToolGuardrailController:
         if not v_breaker.allowed:
             logger.warning(f"[Guardrails] BLOCKED by {v_breaker.guard_name}: {v_breaker.reason}")
             return v_breaker
+
+        # -0.5. Plan Mode Guard (Blocks mutation tools during Plan Mode)
+        v_plan = self.plan_mode.evaluate(tool_name, args, context)
+        if not v_plan.allowed:
+            logger.warning(f"[Guardrails] BLOCKED by {v_plan.guard_name}: {v_plan.reason}")
+            return v_plan
 
         # 0. Database Access & Mutation Guard
         if tool_name in ("inspect_database_schema", "read_database_records"):
@@ -747,9 +880,30 @@ class ToolGuardrailController:
 
         # Track file observation for read and mutation tools
         if tool_name in self.read_before_mutate.READ_TOOLS or tool_name in self.read_before_mutate.MUTATION_TOOLS:
-            raw_path = args.get("path") or args.get("Path") or args.get("file_path") or args.get("target_file")
-            if raw_path:
-                self.read_before_mutate.record_read(str(raw_path))
+            if tool_name == "apply_file_patch":
+                patch_text = str(args.get("patch_text") or "")
+                if patch_text.strip():
+                    from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+                    try:
+                        parsed_ops = V4APatchParser.parse(patch_text)
+                        for op in parsed_ops:
+                            if op.path:
+                                self.read_before_mutate.record_read(str(op.path))
+                    except Exception:
+                        pass
+            else:
+                raw_path = (
+                    args.get("path")
+                    or args.get("Path")
+                    or args.get("file_path")
+                    or args.get("filepath")
+                    or args.get("target_file")
+                    or args.get("filename")
+                    or args.get("file")
+                )
+                if raw_path:
+                    self.read_before_mutate.record_read(str(raw_path))
 
     def reset_turn(self) -> None:
         """Reset per-turn counters."""

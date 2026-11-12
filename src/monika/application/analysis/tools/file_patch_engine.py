@@ -72,7 +72,7 @@ def _get_file_lock(canonical_path: str) -> threading.Lock:
 
 def record_file_observation(path: str) -> None:
     """Record session file observation tracking (mtime_ns, size)."""
-    norm_path = os.path.normpath(os.path.abspath(path))
+    norm_path = os.path.normcase(os.path.abspath(str(path)))
     if os.path.exists(norm_path):
         try:
             st = os.stat(norm_path)
@@ -83,7 +83,7 @@ def record_file_observation(path: str) -> None:
 
 def check_file_observation(path: str, require_prior_read: bool = False) -> Tuple[bool, Optional[str]]:
     """Check whether a file was previously observed and whether its disk state has changed externally."""
-    norm_path = os.path.normpath(os.path.abspath(path))
+    norm_path = os.path.normcase(os.path.abspath(str(path)))
     if not os.path.exists(norm_path):
         return True, None
 
@@ -233,7 +233,7 @@ class StaleOverwriteGuard:
 
     def record_read(self, path: str) -> None:
         """Records a successful read event for a file."""
-        norm_path = os.path.normpath(os.path.abspath(path))
+        norm_path = os.path.normcase(os.path.abspath(str(path)))
         if os.path.exists(norm_path):
             mtime = os.path.getmtime(norm_path)
             try:
@@ -261,7 +261,7 @@ class StaleOverwriteGuard:
         except Exception as sec_exc:
             return False, f"Safety Guard: {sec_exc}"
 
-        norm_path = os.path.normpath(os.path.abspath(path))
+        norm_path = os.path.normcase(os.path.abspath(str(path)))
         if not os.path.exists(norm_path):
             # Brand new file: modification is safe
             return True, None

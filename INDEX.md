@@ -7860,6 +7860,9 @@
     - `evaluate(tool_name: str, args: Dict[str, Any]) -> GuardrailVerdict`
     - `validate_mutation(tool_name: str, args: Dict[str, Any]) -> GuardrailVerdict` - *Alias for evaluate to provide direct, expressive guard checking.*
     - `reset() -> None`
+  - `class PlanModeGuard`: Enforces that only exploration, read-only inspection, and analytical calculation tools
+    - `__init__()`
+    - `evaluate(tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]]) -> GuardrailVerdict`
   - `class ToolGuardrailController`: Unified Tool Guardrail Controller.
     - `__init__(settings: Optional[Dict[str, Any]])`
     - `record_denial() -> bool` - *Record an external or internal denial/rejection event.*
@@ -8110,7 +8113,10 @@
 - **Classes**:
   - `class ComputerUseInput(BaseModel)`: Schema for OS-level GUI automation actions.
 - **Top-Level Functions**:
-  - `focus_mt5_window() -> bool`: Attempt to find and bring MetaTrader 5 window to foreground on Windows.
+  - `ensure_dpi_awareness() -> None`: Set process DPI awareness context to Per-Monitor v2 on Windows to avoid scaling drift.
+  - `get_window_visual_rect(hwnd: int) -> Optional[Tuple[int, int, int, int]]`: Extract accurate visual bounding rect (left, top, right, bottom) of window,
+  - `find_and_focus_window(target_name: Optional[str]) -> Optional[Tuple[int, int, int, int]]`: Find window matching target_name (case-insensitive substring), bring to foreground,
+  - `normalize_to_screen_coords(coord: List[int], window_rect: Optional[Tuple[int, int, int, int]], screen_w: int, ...) -> Tuple[int, int]`: Convert 0-999 normalized coordinates to physical screen pixel coordinates.
   - `async handle_computer_use(params: ComputerUseInput, context: Optional[Any]) -> str`: Execute desktop GUI interaction or capture screen state.
 
 #### `cron_tool.py` - *Dynamic Recurring Cron Job & Background Schedule Tool for Monika.*
@@ -9075,7 +9081,7 @@
     - `start() -> int` - *Bind to ephemeral loopback port and start background listener thread.*
     - `stop() -> None` - *Stop server, close socket, and clean up active client threads.*
 - **Top-Level Functions**:
-  - `generate_monika_tools_client_code(port: int, token: str, allowed_tools: Set[str] | FrozenSet[str]) -> str`: Generate client stub script to be injected into the execution sandbox environment.
+  - `generate_monika_tools_client_code(port: int, token: str, allowed_tools: Set[str] | FrozenSet[str], ...) -> str`: Generate client stub script to be injected into the execution sandbox environment.
   - `render_tools_sdk_py(tool_schemas: List[Dict[str, Any]]) -> str`: Generate clean Python TypedDict and Tools(Protocol) type stub documentation
 
 #### `env_sanitizer.py` - *Backward compatibility facade for Subprocess Environment Sanitizer.*

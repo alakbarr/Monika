@@ -6,10 +6,8 @@
 Host-side RPC Server for Programmatic Tool Calling (PTC).
 Institutional-grade engine turn protection architecture.
 
-Enables sandboxed or persistent Python scripts to execute Monika tools
-directly over loopback TCP IPC without paying multiple LLM inference turn roundtrips.
 Enforces per-call token authentication, strict tool allowlisting, call budgets,
-and thread-safe async dispatching via UnifiedToolRegistry.
+persistent loopback TCP framing, and thread-safe async dispatching via UnifiedToolRegistry.
 """
 
 from __future__ import annotations
@@ -21,7 +19,7 @@ import secrets
 import socket
 import threading
 import time
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set
 
 logger = logging.getLogger("TradingAgent.Tools.CodeExecutionRpc")
 
@@ -52,23 +50,196 @@ DEFAULT_SANDBOX_TOOLS = frozenset(
 )
 
 
-def generate_monika_tools_client_code(port: int, token: str, allowed_tools: Set[str] | FrozenSet[str]) -> str:
+_INSPECT_FUNCTION_CODE = '''def inspect(*values: Any, max_depth: int = 2, max_items: int = 20, max_chars: int = 1000) -> str:
+    """
+    Compact, depth-limited value inspector for programmatic tool calling.
+    Safely summarizes nested structures without overflowing terminal or context buffers.
+    """
+    def _summarize(val: Any, depth: int) -> str:
+        if depth > max_depth:
+            return f"<{type(val).__name__} ...>"
+        if isinstance(val, (int, float, bool, type(None))):
+            return repr(val)
+        if isinstance(val, (str, bytes)):
+            s = repr(val)
+            if len(s) > 120:
+                return s[:115] + "...'"
+            return s
+        if isinstance(val, list):
+            if not val:
+                return "[]"
+            items = [_summarize(x, depth + 1) for x in val[:max_items]]
+            more = f", ... +{len(val) - max_items} more" if len(val) > max_items else ""
+            return f"[{', '.join(items)}{more}] (len={len(val)})"
+        if isinstance(val, dict):
+            if not val:
+                return "{}"
+            entries = []
+            for i, (k, v) in enumerate(val.items()):
+                if i >= max_items:
+                    entries.append(f"... +{len(val) - max_items} more keys")
+                    break
+                entries.append(f"{repr(k)}: {_summarize(v, depth + 1)}")
+            return "{" + ", ".join(entries) + f"}} (keys={len(val)})"
+        if isinstance(val, (set, tuple)):
+            prefix, suffix = ("set([", "])") if isinstance(val, set) else ("(", ")")
+            val_l = list(val)
+            items = [_summarize(x, depth + 1) for x in val_l[:max_items]]
+            more = f", ... +{len(val_l) - max_items} more" if len(val_l) > max_items else ""
+            return f"{prefix}{', '.join(items)}{more}{suffix} (len={len(val)})"
+        return f"<{type(val).__name__} {str(val)[:80]}>"
+
+    formatted = []
+    for v in values:
+        s = _summarize(v, depth=0)
+        if len(s) > max_chars:
+            s = s[: max_chars - 20] + f"... [truncated at {max_chars} chars]"
+        formatted.append(s)
+    out = " ".join(formatted)
+    print(out)
+    return out'''
+
+
+def generate_monika_tools_client_code(
+    port: int,
+    token: str,
+    allowed_tools: Set[str] | FrozenSet[str],
+    tool_schemas: Optional[List[Dict[str, Any]]] = None,
+) -> str:
     """
     Generate client stub script to be injected into the execution sandbox environment.
-    Provides convenient `call_tool(tool_name, **kwargs)` and named stubs.
+    Provides persistent connection loopback RPC, dynamic tool stubs, and inspect() utility.
     """
     tools_list_repr = repr(list(sorted(allowed_tools)))
+
+    # Map schemas by name
+    schema_map: Dict[str, Dict[str, Any]] = {}
+    if tool_schemas:
+        for sch in tool_schemas:
+            fn_data = sch.get("function", sch)
+            name = fn_data.get("name")
+            if name:
+                schema_map[name] = fn_data
+
+    # For tools not in tool_schemas, attempt to inspect unified_tool_registry
+    try:
+        from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+        for t_name in allowed_tools:
+            if t_name not in schema_map:
+                entry = unified_tool_registry.get_tool(t_name)
+                if entry:
+                    schema_map[t_name] = {
+                        "name": t_name,
+                        "description": entry.description,
+                        "parameters": entry.get_parameters_schema(),
+                    }
+    except Exception:
+        pass
+
+    type_mapping = {
+        "string": "str",
+        "integer": "int",
+        "number": "float",
+        "boolean": "bool",
+        "array": "list",
+        "object": "dict",
+    }
+
+    # Generate stubs for each allowed tool
+    stub_functions: List[str] = []
+    for tool_name in sorted(allowed_tools):
+        fn_data = schema_map.get(tool_name, {})
+        description = fn_data.get("description", "").strip()
+        first_line_desc = (
+            description.splitlines()[0].replace('"', '\\"')
+            if description
+            else f"Invoke '{tool_name}' via loopback RPC."
+        )
+        params = fn_data.get("parameters", {})
+        properties = params.get("properties", {})
+        required = set(params.get("required", []))
+
+        # Check known signatures
+        if tool_name == "calculate_position_size":
+            stub = f'''def calculate_position_size(symbol: str, entry_price: float = 0.0, stop_loss: float = 0.0, risk_pct: float = 1.0, **kwargs) -> str:
+    """{first_line_desc}"""
+    return call_tool("calculate_position_size", symbol=symbol, entry_price=entry_price, stop_loss=stop_loss, risk_pct=risk_pct, **kwargs)'''
+        elif tool_name == "get_market_quote":
+            stub = f'''def get_market_quote(symbol: str, **kwargs) -> str:
+    """{first_line_desc}"""
+    return call_tool("get_market_quote", symbol=symbol, **kwargs)'''
+        elif tool_name == "search_historical_memories":
+            stub = f'''def search_historical_memories(query: str, top_k: int = 5, **kwargs) -> str:
+    """{first_line_desc}"""
+    return call_tool("search_historical_memories", query=query, top_k=top_k, **kwargs)'''
+        elif tool_name == "read_database_records":
+            stub = f'''def read_database_records(table_name: str, limit: int = 50, **kwargs) -> str:
+    """{first_line_desc}"""
+    return call_tool("read_database_records", table_name=table_name, limit=limit, **kwargs)'''
+        elif properties:
+            req_params: List[str] = []
+            opt_params: List[str] = []
+            for p_name, p_def in properties.items():
+                if not str(p_name).isidentifier():
+                    continue
+                raw_type = p_def.get("type", "") if isinstance(p_def, dict) else ""
+                if isinstance(raw_type, list):
+                    non_null = [t for t in raw_type if t != "null"]
+                    raw_type = non_null[0] if non_null else "any"
+                py_t = type_mapping.get(str(raw_type), "Any")
+                if p_name in required:
+                    req_params.append(f"{p_name}: {py_t}")
+                else:
+                    opt_params.append(f"{p_name}: {py_t} = None")
+            all_sig_params = req_params + opt_params + ["**kwargs"]
+            sig_str = ", ".join(all_sig_params)
+            stub = f'''def {tool_name}({sig_str}) -> str:
+    """{first_line_desc}"""
+    _k = {{k: v for k, v in locals().items() if k not in ('kwargs', '_k') and v is not None}}
+    _k.update(kwargs)
+    return call_tool("{tool_name}", **_k)'''
+        else:
+            stub = f'''def {tool_name}(**kwargs) -> str:
+    """{first_line_desc}"""
+    return call_tool("{tool_name}", **kwargs)'''
+        stub_functions.append(stub)
+
+    stubs_code = "\n\n".join(stub_functions)
+
     return f'''# Auto-generated Monika Programmatic Tool Calling (PTC) Client
 import json
 import socket
+from typing import Any, Dict, List, Optional
 
 _RPC_HOST = "127.0.0.1"
 _RPC_PORT = {port}
 _RPC_TOKEN = "{token}"
 _ALLOWED_TOOLS = set({tools_list_repr})
+_SESSION_SOCKET: Optional[socket.socket] = None
+
+def _get_socket() -> socket.socket:
+    global _SESSION_SOCKET
+    if _SESSION_SOCKET is not None:
+        return _SESSION_SOCKET
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(60.0)
+    sock.connect((_RPC_HOST, _RPC_PORT))
+    _SESSION_SOCKET = sock
+    return _SESSION_SOCKET
+
+def close_session() -> None:
+    """Close the active persistent RPC socket connection if open."""
+    global _SESSION_SOCKET
+    if _SESSION_SOCKET is not None:
+        try:
+            _SESSION_SOCKET.close()
+        except Exception:
+            pass
+        _SESSION_SOCKET = None
 
 def call_tool(tool_name: str, **kwargs) -> str:
-    """Invoke a registered Monika tool directly via loopback RPC."""
+    """Invoke a registered Monika tool directly via loopback RPC with persistent connection."""
     if tool_name not in _ALLOWED_TOOLS:
         raise ValueError(f"Tool '{{tool_name}}' is not allowed in sandbox. Allowed: {{sorted(_ALLOWED_TOOLS)}}")
 
@@ -77,50 +248,48 @@ def call_tool(tool_name: str, **kwargs) -> str:
         "tool": tool_name,
         "args": kwargs,
     }}
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.settimeout(60.0)
-    try:
-        sock.connect((_RPC_HOST, _RPC_PORT))
-        req_bytes = (json.dumps(payload) + "\\n").encode("utf-8")
-        sock.sendall(req_bytes)
+    req_bytes = (json.dumps(payload) + "\\n").encode("utf-8")
 
-        response_buf = bytearray()
-        while True:
-            chunk = sock.recv(65536)
-            if not chunk:
-                break
-            response_buf.extend(chunk)
-            if b"\\n" in chunk:
-                break
-        res_str = response_buf.decode("utf-8").strip()
+    global _SESSION_SOCKET
+    for attempt in range(2):
         try:
-            parsed = json.loads(res_str)
-            if isinstance(parsed, dict) and "error" in parsed:
-                return f"Error: {{parsed['error']}}"
-            return res_str
-        except Exception:
-            return res_str
-    finally:
-        sock.close()
+            s = _get_socket()
+            s.sendall(req_bytes)
 
-# Export helper functions for common tools
-def get_market_quote(symbol: str) -> str:
-    return call_tool("get_market_quote", symbol=symbol)
+            response_buf = bytearray()
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    raise ConnectionResetError("Connection closed by RPC server")
+                response_buf.extend(chunk)
+                if b"\\n" in chunk:
+                    break
+            res_str = response_buf.decode("utf-8").strip()
+            try:
+                parsed = json.loads(res_str)
+                if isinstance(parsed, dict) and "error" in parsed:
+                    return f"Error: {{parsed['error']}}"
+                return res_str
+            except Exception:
+                return res_str
+        except (ConnectionResetError, BrokenPipeError, OSError):
+            close_session()
+            if attempt == 1:
+                raise
+    return ""
 
-def search_historical_memories(query: str, top_k: int = 5) -> str:
-    return call_tool("search_historical_memories", query=query, top_k=top_k)
+{_INSPECT_FUNCTION_CODE}
 
-def calculate_position_size(symbol: str, entry_price: float = 0.0, stop_loss: float = 0.0, risk_pct: float = 1.0, **kwargs) -> str:
-    return call_tool("calculate_position_size", symbol=symbol, entry_price=entry_price, stop_loss=stop_loss, risk_pct=risk_pct, **kwargs)
-
-def read_database_records(table_name: str, limit: int = 50) -> str:
-    return call_tool("read_database_records", table_name=table_name, limit=limit)
+# Export helper functions for allowed tools
+{stubs_code}
 '''
 
 
 class CodeExecutionRpcServer:
     """
     Host-side Loopback TCP RPC Server for Programmatic Tool Calling.
+    Supports persistent connection framing, per-token authentication,
+    and concurrent client worker threads.
     """
 
     def __init__(
@@ -192,10 +361,17 @@ class CodeExecutionRpcServer:
         for p in BLOCKED_TOOL_PARAMS:
             tool_args.pop(p, None)
 
-        if self.loop and self.loop.is_running():
+        loop = self.loop
+        if loop is None:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+
+        if loop and loop.is_running():
             future = asyncio.run_coroutine_threadsafe(
                 unified_tool_registry.dispatch(tool_name, tool_args),
-                self.loop,
+                loop,
             )
             return future.result(timeout=60.0)
         else:
@@ -279,23 +455,31 @@ class CodeExecutionRpcServer:
             conn.settimeout(60.0)
             buf = bytearray()
             while not self.stop_event.is_set():
-                chunk = conn.recv(65536)
+                try:
+                    chunk = conn.recv(65536)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
                 if not chunk:
                     break
                 buf.extend(chunk)
                 if len(buf) > 5 * 1024 * 1024:
                     conn.sendall(json.dumps({"error": "Payload exceeds 5MB limit"}).encode("utf-8") + b"\n")
                     return
-                if b"\n" in chunk:
-                    break
-            if buf:
-                line = buf.decode("utf-8").strip()
-                try:
-                    req_data = json.loads(line)
-                    resp_str = self._handle_request(req_data)
-                except Exception as e:
-                    resp_str = json.dumps({"error": f"Invalid RPC payload: {e}"})
-                conn.sendall((resp_str + "\n").encode("utf-8"))
+                while b"\n" in buf:
+                    line_end = buf.index(b"\n")
+                    line_bytes = buf[:line_end]
+                    del buf[: line_end + 1]
+                    line = line_bytes.decode("utf-8").strip()
+                    if not line:
+                        continue
+                    try:
+                        req_data = json.loads(line)
+                        resp_str = self._handle_request(req_data)
+                    except Exception as e:
+                        resp_str = json.dumps({"error": f"Invalid RPC payload: {e}"})
+                    conn.sendall((resp_str + "\n").encode("utf-8"))
         except Exception as e:
             logger.debug(f"[CodeExecutionRPC] Connection error: {e}")
         finally:

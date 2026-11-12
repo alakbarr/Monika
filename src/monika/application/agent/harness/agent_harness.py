@@ -174,6 +174,9 @@ class AgentHarness:
         from monika.application.agent.harness.interactive_todo import TodoListState
 
         self.todo_state = TodoListState()
+        from monika.application.agent.harness.turn_journal import get_turn_journal
+
+        self.journal = get_turn_journal()
         self._active_turn_task: Optional[asyncio.Task] = None
 
         # Dual-Queue Steering Engine (Immediate Steering + Follow-Up Processing)
@@ -1132,6 +1135,13 @@ class AgentHarness:
             turn_state.iteration = turns
             turn_state.current_phase = TurnPhase.PREFLIGHT
             self.guardrail_controller.reset_turn()
+            if hasattr(self, "journal") and self.journal:
+                self.journal.record_turn_started(
+                    turn_state.turn_id,
+                    turn_state.session_id,
+                    turns,
+                    user_prompt=turn_state.user_prompt,
+                )
 
             # Check wall-clock time budget and inject wrap-up directive at >= 80% (Phase 6.4)
             if not _wrapup_injected and stage_timeout_seconds:
@@ -1557,6 +1567,14 @@ class AgentHarness:
                 )
             except Exception as e:
                 logger.debug(f"[{stage_name}][AgentHarness] Token save failed: {e}")
+
+        if hasattr(self, "journal") and self.journal:
+            self.journal.record_turn_completed(
+                turn_state.turn_id,
+                turn_state.session_id,
+                turns,
+                success=unverified_stop_gate_error is None,
+            )
 
         clear_socket_graveyard()
         return {

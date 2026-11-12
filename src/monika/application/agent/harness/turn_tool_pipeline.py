@@ -671,15 +671,108 @@ class TurnToolPipeline:
             is_read_tool = (
                 c_name.startswith(("get_", "fetch_", "calc_", "calculate_")) and c_name not in REALTIME_FINANCIAL_TOOLS
             )
-            res_obj = None
+            res_obj: Any = None
             if is_read_tool:
                 cached_val = harness.replay_cache.get(c_name, c_input)
                 if cached_val is not None:
                     logger.info(f"[{stage_name}][AgentHarness] ReadOnlyReplayCache HIT for '{c_name}'")
                     res_obj = cached_val
 
+            MUTATION_FILE_TOOLS = frozenset(
+                {
+                    "patch_source_file",
+                    "write_source_file",
+                    "edit_file",
+                    "apply_file_patch",
+                    "create_file",
+                    "write_file",
+                    "patch",
+                }
+            )
+
+            if c_name in MUTATION_FILE_TOOLS and res_obj is None:
+                target_paths: List[str] = []
+                if c_name == "apply_file_patch":
+                    patch_text = str(c_input.get("patch_text") or "")
+                    if not patch_text.strip():
+                        res_obj = {
+                            "error": "Tool 'apply_file_patch' requires a non-empty 'patch_text' parameter.",
+                            "code": "FS_INVALID_PATCH",
+                            "status": "blocked",
+                        }
+                    else:
+                        from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+                        try:
+                            parsed_ops = V4APatchParser.parse(patch_text)
+                            target_paths = [op.path for op in parsed_ops if op.path]
+                            if not target_paths:
+                                res_obj = {
+                                    "error": "No valid target file paths found in patch_text.",
+                                    "code": "FS_INVALID_PATCH",
+                                    "status": "blocked",
+                                }
+                        except Exception as parse_err:
+                            res_obj = {
+                                "error": f"Invalid patch format: {parse_err}",
+                                "code": "FS_INVALID_PATCH",
+                                "status": "blocked",
+                            }
+                else:
+                    raw_target = (
+                        c_input.get("filepath") or c_input.get("path") or c_input.get("filename") or c_input.get("file")
+                    )
+                    if not raw_target or not str(raw_target).strip():
+                        res_obj = {
+                            "error": f"Mechanical Invariant Rejection: Tool '{c_name}' requires a valid target file path parameter.",
+                            "code": "FS_INVALID_PATH",
+                            "status": "blocked",
+                        }
+                    else:
+                        target_paths = [str(raw_target).strip()]
+
+                if res_obj is None and target_paths:
+                    obs_gate = getattr(harness, "fs_observation_gate", None)
+                    if obs_gate and hasattr(obs_gate, "check_write_allowed"):
+                        for tp in target_paths:
+                            allowed, err_code, err_msg = obs_gate.check_write_allowed(tp)
+                            if not allowed:
+                                logger.warning(
+                                    f"[{stage_name}][AgentHarness] Blocked mutation on '{tp}': {err_code} - {err_msg}"
+                                )
+                                res_obj = {
+                                    "error": f"Mechanical Invariant Rejection: {err_msg}",
+                                    "code": err_code or "FS_UNREAD",
+                                    "status": "blocked",
+                                    "recovery_hint": f"You must call 'read_file' on '{tp}' first before attempting modifications.",
+                                }
+                                break
+
+            from monika.application.agent.harness.turn_journal import FINANCIAL_MUTATION_TOOLS
+
+            journal = getattr(harness, "journal", None)
+            if res_obj is None and c_name in FINANCIAL_MUTATION_TOOLS:
+                if journal and journal.is_broker_reconciliation_required(turn_state.session_id):
+                    logger.critical(
+                        f"[{stage_name}][AgentHarness] FAIL-CLOSED: Tool '{c_name}' blocked by active broker reconciliation lock."
+                    )
+                    res_obj = {
+                        "error": "Mechanical Invariant Rejection: Financial mutation blocked because a previous session terminated unexpectedly with unconfirmed financial action. Reconcile broker state before retrying.",
+                        "code": "BROKER_RECONCILIATION_REQUIRED",
+                        "status": "blocked",
+                    }
+
             if res_obj is None:
                 try:
+                    if journal:
+                        journal.record_tool_dispatched(
+                            turn_state.turn_id,
+                            turn_state.session_id,
+                            c_id,
+                            c_name,
+                            c_input,
+                        )
+
                     plugin_mgr = get_plugin_manager()
                     await plugin_mgr.emit(
                         PluginHook.PRE_TOOL_CALL, tool_name=c_name, args=c_input, stage_name=stage_name
@@ -720,6 +813,15 @@ class TurnToolPipeline:
             )
             if not is_tool_err:
                 harness.guardrail_controller.record_success()
+            if journal:
+                journal.record_tool_completed(
+                    turn_state.turn_id,
+                    turn_state.session_id,
+                    c_id,
+                    c_name,
+                    is_tool_err,
+                    res_obj,
+                )
             harness.stall_guard.record_call(c_name, res_obj, turn_idx=turns, tool_args=c_input)
             harness.verification_ledger.record_tool_execution(c_name, c_input, res_obj)
 
@@ -773,17 +875,36 @@ class TurnToolPipeline:
                 "edit_file",
                 "apply_file_patch",
                 "create_file",
+                "write_file",
+                "patch",
             ):
-                target_file = (
-                    c_input.get("filepath") or c_input.get("path") or c_input.get("filename") or c_input.get("file")
-                )
-                if target_file:
-                    turn_state.stop_gate_context.mutated_files.append(str(target_file))
-                    if not is_tool_err and hasattr(harness, "fs_observation_gate") and harness.fs_observation_gate:
-                        harness.fs_observation_gate.record_write(str(target_file))
-                turn_state.stop_gate_context.has_unverified_file_edits = True
+                target_files: List[str] = []
+                if c_name == "apply_file_patch":
+                    patch_text = str(c_input.get("patch_text") or "")
+                    from monika.application.analysis.tools.file_patch_engine import V4APatchParser
 
-            if any(k in c_name.lower() for k in ("read", "view", "inspect_file")):
+                    try:
+                        parsed_ops = V4APatchParser.parse(patch_text)
+                        target_files = [op.path for op in parsed_ops if op.path]
+                    except Exception:
+                        target_files = []
+                else:
+                    raw_tf = (
+                        c_input.get("filepath") or c_input.get("path") or c_input.get("filename") or c_input.get("file")
+                    )
+                    if raw_tf:
+                        target_files = [str(raw_tf)]
+
+                if not is_tool_err and target_files:
+                    for tf in target_files:
+                        turn_state.stop_gate_context.mutated_files.append(str(tf))
+                        if hasattr(harness, "fs_observation_gate") and harness.fs_observation_gate:
+                            harness.fs_observation_gate.record_write(str(tf))
+                    turn_state.stop_gate_context.has_unverified_file_edits = True
+
+            if c_name in ("read_file", "view_file", "inspect_file") or any(
+                k in c_name.lower() for k in ("read", "view", "inspect_file")
+            ):
                 target_file = (
                     c_input.get("filepath") or c_input.get("path") or c_input.get("filename") or c_input.get("file")
                 )
@@ -927,6 +1048,16 @@ class TurnToolPipeline:
                     tool_res_content = harness.general_tool_pruner.prune_text(
                         tool_res_content, max_chars=16000, tool_name=c_name
                     )
+
+            if len(tool_res_content) > 8192:
+                from monika.application.agent.harness.context_compressor import prune_tool_result_content
+
+                tool_res_content = prune_tool_result_content(
+                    tool_res_content,
+                    threshold_chars=8192,
+                    head_chars=4096,
+                    tail_chars=1024,
+                )
 
             dedup_notice = harness.data_dedup.check_and_record(c_name, c_input, tool_res_content)
             if dedup_notice:

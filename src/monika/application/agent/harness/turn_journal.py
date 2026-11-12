@@ -1,0 +1,407 @@
+# ==============================================================================
+# File: application/agent/harness/turn_journal.py
+# ==============================================================================
+
+"""
+Event-Sourced Turn Journal & Anti-Orphan Crash Recovery.
+Institutional-grade state durability and financial safety architecture.
+
+Persists every turn transition, tool dispatch, and tool outcome to an
+append-only SQLite WAL journal. On process restart, detects orphaned in-flight
+calls and enforces fail-closed broker reconciliation before subsequent trading actions.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, FrozenSet, List, Optional
+
+logger = logging.getLogger("TradingAgent.Harness.TurnJournal")
+
+# Irreversible or risk-bearing actions that require strict broker state reconciliation on crash
+FINANCIAL_MUTATION_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "execute_order",
+        "modify_position",
+        "close_position",
+        "propose_trade",
+        "propose_action",
+        "cancel_order",
+    }
+)
+
+_DEFAULT_JOURNAL_DIR = Path("data/journals")
+_DEFAULT_JOURNAL_FILE = _DEFAULT_JOURNAL_DIR / "turn_journal.db"
+
+
+class TurnJournal:
+    """
+    Append-only SQLite WAL event journal for agent turns and tool dispatches.
+    Guarantees zero untracked mutation states across unexpected process terminations.
+    """
+
+    def __init__(self, db_path: Optional[str | Path] = None):
+        if db_path is None:
+            _DEFAULT_JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
+            self.db_path = str(_DEFAULT_JOURNAL_FILE)
+        else:
+            self.db_path = str(db_path)
+            if self.db_path != ":memory:":
+                Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
+
+        self._lock = threading.Lock()
+        self._seq_counters: Dict[str, int] = {}
+        self._conn: Optional[sqlite3.Connection] = None
+        self._init_db()
+
+    def _get_connection(self) -> sqlite3.Connection:
+        if self._conn is None:
+            self._conn = sqlite3.connect(
+                self.db_path,
+                check_same_thread=False,
+                timeout=30.0,
+            )
+            self._conn.row_factory = sqlite3.Row
+            if self.db_path != ":memory:":
+                self._conn.execute("PRAGMA journal_mode = WAL;")
+                self._conn.execute("PRAGMA synchronous = NORMAL;")
+        return self._conn
+
+    def _init_db(self) -> None:
+        with self._lock:
+            conn = self._get_connection()
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS journal_entries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    turn_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    sequence_num INTEGER NOT NULL,
+                    event_type TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    UNIQUE(turn_id, sequence_num)
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS reconciliation_locks (
+                    session_id TEXT PRIMARY KEY,
+                    reason TEXT NOT NULL,
+                    active INTEGER NOT NULL DEFAULT 1,
+                    cleared_at REAL,
+                    evidence TEXT,
+                    created_at REAL NOT NULL
+                );
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_session ON journal_entries(session_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_turn ON journal_entries(turn_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_event ON journal_entries(event_type);")
+            conn.commit()
+
+    def _next_sequence(self, turn_id: str) -> int:
+        if turn_id not in self._seq_counters:
+            conn = self._get_connection()
+            cur = conn.execute(
+                "SELECT COALESCE(MAX(sequence_num), 0) FROM journal_entries WHERE turn_id = ?",
+                (turn_id,),
+            )
+            row = cur.fetchone()
+            self._seq_counters[turn_id] = int(row[0]) if row else 0
+        self._seq_counters[turn_id] += 1
+        return self._seq_counters[turn_id]
+
+    def record_event(
+        self,
+        turn_id: str,
+        session_id: str,
+        event_type: str,
+        payload: Dict[str, Any],
+    ) -> int:
+        """Append an event to the journal with monotonic sequence number."""
+        now_ts = time.time()
+        payload_str = json.dumps(payload, default=str)
+        with self._lock:
+            conn = self._get_connection()
+            seq = self._next_sequence(turn_id)
+            conn.execute(
+                """
+                INSERT INTO journal_entries (turn_id, session_id, sequence_num, event_type, payload, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (turn_id, session_id, seq, event_type, payload_str, now_ts),
+            )
+            conn.commit()
+            return seq
+
+    def record_turn_started(
+        self,
+        turn_id: str,
+        session_id: str,
+        iteration: int,
+        user_prompt: str = "",
+    ) -> int:
+        return self.record_event(
+            turn_id=turn_id,
+            session_id=session_id,
+            event_type="TURN_STARTED",
+            payload={"iteration": iteration, "user_prompt": str(user_prompt)[:500]},
+        )
+
+    def record_tool_dispatched(
+        self,
+        turn_id: str,
+        session_id: str,
+        call_id: str,
+        tool_name: str,
+        tool_args: Dict[str, Any],
+    ) -> int:
+        return self.record_event(
+            turn_id=turn_id,
+            session_id=session_id,
+            event_type="TOOL_DISPATCHED",
+            payload={
+                "call_id": call_id,
+                "tool_name": tool_name,
+                "tool_args": tool_args,
+                "is_financial": tool_name in FINANCIAL_MUTATION_TOOLS,
+            },
+        )
+
+    def record_tool_completed(
+        self,
+        turn_id: str,
+        session_id: str,
+        call_id: str,
+        tool_name: str,
+        is_error: bool,
+        result_preview: Any,
+    ) -> int:
+        res_summary: str
+        if isinstance(result_preview, dict):
+            res_summary = json.dumps({k: v for k, v in result_preview.items() if k not in ("chart", "plot")})[:300]
+        else:
+            res_summary = str(result_preview)[:300]
+
+        return self.record_event(
+            turn_id=turn_id,
+            session_id=session_id,
+            event_type="TOOL_COMPLETED",
+            payload={
+                "call_id": call_id,
+                "tool_name": tool_name,
+                "is_error": is_error,
+                "summary": res_summary,
+            },
+        )
+
+    def record_turn_completed(
+        self,
+        turn_id: str,
+        session_id: str,
+        iteration: int,
+        success: bool,
+    ) -> int:
+        return self.record_event(
+            turn_id=turn_id,
+            session_id=session_id,
+            event_type="TURN_COMPLETED",
+            payload={"iteration": iteration, "success": success},
+        )
+
+    def record_turn_interrupted(
+        self,
+        turn_id: str,
+        session_id: str,
+        reason: str,
+    ) -> int:
+        return self.record_event(
+            turn_id=turn_id,
+            session_id=session_id,
+            event_type="TURN_INTERRUPTED",
+            payload={"reason": reason},
+        )
+
+    def is_broker_reconciliation_required(self, session_id: str) -> bool:
+        """Check if an active reconciliation lock is present for the given session."""
+        with self._lock:
+            conn = self._get_connection()
+            cur = conn.execute(
+                "SELECT active FROM reconciliation_locks WHERE session_id = ? AND active = 1",
+                (session_id,),
+            )
+            row = cur.fetchone()
+            return bool(row and row[0] == 1)
+
+    def clear_broker_reconciliation(self, session_id: str, reconciliation_evidence: str) -> None:
+        """Clear active reconciliation lock upon verified state reconciliation."""
+        with self._lock:
+            conn = self._get_connection()
+            conn.execute(
+                """
+                UPDATE reconciliation_locks
+                SET active = 0, cleared_at = ?, evidence = ?
+                WHERE session_id = ? AND active = 1
+                """,
+                (time.time(), reconciliation_evidence, session_id),
+            )
+            conn.commit()
+            logger.info(
+                f"[TurnJournal] Broker reconciliation cleared for session '{session_id}': {reconciliation_evidence}"
+            )
+
+    def recover_pending_journals(self, session_id: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Scan journal for uncompleted turns and orphaned tool calls.
+        Enforces fail-closed broker reconciliation lock for unconfirmed financial actions.
+        """
+        with self._lock:
+            conn = self._get_connection()
+            query = "SELECT DISTINCT turn_id, session_id FROM journal_entries WHERE 1=1"
+            params: List[Any] = []
+            if session_id:
+                query += " AND session_id = ?"
+                params.append(session_id)
+
+            rows = conn.execute(query, params).fetchall()
+
+            unreconciled_turns: List[str] = []
+            orphaned_mutations: List[Dict[str, Any]] = []
+            synthetic_resolutions: List[Dict[str, Any]] = []
+            broker_reconciliation_required = False
+
+            for r in rows:
+                t_id, s_id = r["turn_id"], r["session_id"]
+                entries_cur = conn.execute(
+                    "SELECT * FROM journal_entries WHERE turn_id = ? ORDER BY sequence_num ASC",
+                    (t_id,),
+                )
+                entries = entries_cur.fetchall()
+                if not entries:
+                    continue
+
+                event_types = [e["event_type"] for e in entries]
+                has_start = "TURN_STARTED" in event_types
+                has_end = "TURN_COMPLETED" in event_types or "TURN_INTERRUPTED" in event_types
+
+                if has_start and not has_end:
+                    unreconciled_turns.append(t_id)
+
+                    # Inspect dispatch vs completed calls
+                    dispatched: Dict[str, Dict[str, Any]] = {}
+                    completed_ids = set()
+
+                    for e in entries:
+                        ev_type = e["event_type"]
+                        try:
+                            payload = json.loads(e["payload"])
+                        except Exception:
+                            payload = {}
+
+                        if ev_type == "TOOL_DISPATCHED":
+                            cid = payload.get("call_id")
+                            if cid:
+                                dispatched[cid] = payload
+                        elif ev_type == "TOOL_COMPLETED":
+                            cid = payload.get("call_id")
+                            if cid:
+                                completed_ids.add(cid)
+
+                    # Identify orphaned calls
+                    orphaned = {cid: data for cid, data in dispatched.items() if cid not in completed_ids}
+                    for cid, data in orphaned.items():
+                        tool_name = data.get("tool_name", "")
+                        if tool_name in FINANCIAL_MUTATION_TOOLS:
+                            broker_reconciliation_required = True
+                            orphaned_mutations.append(
+                                {
+                                    "turn_id": t_id,
+                                    "session_id": s_id,
+                                    "call_id": cid,
+                                    "tool_name": tool_name,
+                                    "args": data.get("tool_args", {}),
+                                }
+                            )
+                            # Set persistent reconciliation lock
+                            conn.execute(
+                                """
+                                INSERT INTO reconciliation_locks (session_id, reason, active, created_at)
+                                VALUES (?, ?, 1, ?)
+                                ON CONFLICT(session_id) DO UPDATE SET active = 1, reason = excluded.reason
+                                """,
+                                (
+                                    s_id,
+                                    f"Orphaned financial tool '{tool_name}' in turn '{t_id}' detected during crash recovery",
+                                    time.time(),
+                                ),
+                            )
+                            logger.critical(
+                                f"[TurnJournal] CRITICAL: In-flight financial mutation '{tool_name}' (call_id='{cid}') "
+                                f"in turn '{t_id}' interrupted before completion! Broker reconciliation required."
+                            )
+                        else:
+                            # Idempotent or read tool - synthesize safe interrupted conclusion
+                            synthetic_resolutions.append(
+                                {
+                                    "turn_id": t_id,
+                                    "session_id": s_id,
+                                    "call_id": cid,
+                                    "tool_name": tool_name,
+                                    "resolution": "interrupted_by_restart",
+                                }
+                            )
+
+                    # Mark turn interrupted to prevent infinite recovery loops
+                    seq = self._next_sequence(t_id)
+                    now_ts = time.time()
+                    conn.execute(
+                        """
+                        INSERT INTO journal_entries (turn_id, session_id, sequence_num, event_type, payload, created_at)
+                        VALUES (?, ?, ?, 'TURN_INTERRUPTED', ?, ?)
+                        """,
+                        (
+                            t_id,
+                            s_id,
+                            seq,
+                            json.dumps({"reason": "process_restart_crash_recovery", "orphaned_count": len(orphaned)}),
+                            now_ts,
+                        ),
+                    )
+
+            conn.commit()
+            return {
+                "unreconciled_turns": unreconciled_turns,
+                "broker_reconciliation_required": broker_reconciliation_required,
+                "orphaned_mutations": orphaned_mutations,
+                "synthetic_resolutions": synthetic_resolutions,
+            }
+
+    def close(self) -> None:
+        """Close database connection."""
+        with self._lock:
+            if self._conn:
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
+                self._conn = None
+
+
+_GLOBAL_JOURNAL: Optional[TurnJournal] = None
+_GLOBAL_JOURNAL_LOCK = threading.Lock()
+
+
+def get_turn_journal(db_path: Optional[str | Path] = None) -> TurnJournal:
+    """Get or initialize process singleton TurnJournal."""
+    global _GLOBAL_JOURNAL
+    with _GLOBAL_JOURNAL_LOCK:
+        if _GLOBAL_JOURNAL is None or db_path is not None:
+            _GLOBAL_JOURNAL = TurnJournal(db_path=db_path)
+        return _GLOBAL_JOURNAL

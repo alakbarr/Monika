@@ -6,23 +6,23 @@
 OS Computer Use and GUI Automation Tool.
 Institutional-grade engine turn protection architecture.
 
-Enables Monika to interact with native desktop applications (MT5 terminal,
-charts, browser portals) via screenshots, mouse movements, clicks, and keystrokes.
-Includes strict coordinate boundary validation and fail-safe safety guards.
+Enforces:
+- 0-999 normalized coordinate space relative to target application windows
+- Per-monitor DPI awareness to prevent coordinate scaling drift
+- Visual bounding rect extraction via DwmGetWindowAttribute (stripping drop shadows)
+- Multi-application window targeting (MT5 terminal, VSCode, Chrome, desktop)
+- Fail-safe cursor bounds and cross-platform CI safety guards
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
-import io
 import logging
-import os
 import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -38,49 +38,163 @@ class ComputerUseInput(BaseModel):
         ...,
         description="The action to perform: 'screenshot', 'mouse_move', 'left_click', 'right_click', 'type_text', or 'key_press'.",
     )
-    coordinate: Optional[List[int]] = Field(None, description="Screen [x, y] pixel coordinates for mouse actions.")
+    coordinate: Optional[List[int]] = Field(
+        None,
+        description="Screen or window coordinates [x, y]. Coordinates in [0, 999] are treated as normalized relative to target_window. Larger values are treated as absolute physical pixels.",
+    )
     text: Optional[str] = Field(None, description="Text string to type into the active window.")
     key: Optional[str] = Field(None, description="Key name to press (e.g. 'enter', 'tab', 'f9', 'ctrl+s').")
+    target_window: Optional[str] = Field(
+        None,
+        description="Substring of window title to target (e.g. 'MetaTrader 5', 'Visual Studio Code', 'Chrome'). If omitted, defaults to MT5 if open, otherwise desktop.",
+    )
 
 
-def focus_mt5_window() -> bool:
-    """Attempt to find and bring MetaTrader 5 window to foreground on Windows."""
+def ensure_dpi_awareness() -> None:
+    """Set process DPI awareness context to Per-Monitor v2 on Windows to avoid scaling drift."""
     if sys.platform != "win32":
-        return False
+        return
+    try:
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        if not windll:
+            return
+        user32 = windll.user32
+        # -4 corresponds to DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        if hasattr(user32, "SetProcessDpiAwarenessContext"):
+            user32.SetProcessDpiAwarenessContext(-4)
+        elif hasattr(user32, "SetProcessDPIAware"):
+            user32.SetProcessDPIAware()
+    except Exception as e:
+        logger.debug(f"[ComputerUse] DPI awareness initialization notice: {e}")
+
+
+def get_window_visual_rect(hwnd: int) -> Optional[Tuple[int, int, int, int]]:
+    """
+    Extract accurate visual bounding rect (left, top, right, bottom) of window,
+    stripping Windows drop-shadow margins using DwmGetWindowAttribute.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        if not windll:
+            return None
+
+        class RECT(ctypes.Structure):
+            _fields_ = [
+                ("left", ctypes.c_long),
+                ("top", ctypes.c_long),
+                ("right", ctypes.c_long),
+                ("bottom", ctypes.c_long),
+            ]
+
+        rect = RECT()
+        dwmapi = getattr(windll, "dwmapi", None)
+        # DWMWA_EXTENDED_FRAME_BOUNDS = 9
+        if dwmapi and hasattr(dwmapi, "DwmGetWindowAttribute"):
+            hr = dwmapi.DwmGetWindowAttribute(
+                hwnd,
+                9,
+                ctypes.byref(rect),
+                ctypes.sizeof(rect),
+            )
+            if hr == 0 and (rect.right > rect.left) and (rect.bottom > rect.top):
+                return (rect.left, rect.top, rect.right, rect.bottom)
+
+        # Fallback to standard GetWindowRect
+        user32 = windll.user32
+        if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return (rect.left, rect.top, rect.right, rect.bottom)
+    except Exception as e:
+        logger.debug(f"[ComputerUse] Visual rect extraction notice: {e}")
+    return None
+
+
+def find_and_focus_window(target_name: Optional[str] = None) -> Optional[Tuple[int, int, int, int]]:
+    """
+    Find window matching target_name (case-insensitive substring), bring to foreground,
+    and return its visual bounding rect (left, top, right, bottom).
+    """
+    if sys.platform != "win32":
+        return None
     try:
         import ctypes
 
         windll = getattr(ctypes, "windll", None)
         winfunc = getattr(ctypes, "WINFUNCTYPE", None)
         if not windll or not winfunc:
-            return False
+            return None
         user32 = windll.user32
-        hwnd_target = None
 
-        def enum_windows_callback(hwnd, extra):
-            nonlocal hwnd_target
+        ensure_dpi_awareness()
+
+        target_query = (target_name or "metatrader").lower().strip()
+        matched_hwnd = None
+
+        def enum_cb(hwnd: int, extra: Any) -> bool:
+            nonlocal matched_hwnd
             if user32.IsWindowVisible(hwnd):
                 length = user32.GetWindowTextLengthW(hwnd)
                 if length > 0:
                     buff = ctypes.create_unicode_buffer(length + 1)
                     user32.GetWindowTextW(hwnd, buff, length + 1)
-                    title = buff.value
-                    if "MetaTrader 5" in title or "MetaTrader" in title:
-                        hwnd_target = hwnd
+                    title = buff.value.lower()
+                    if target_query in title:
+                        matched_hwnd = hwnd
                         return False
             return True
 
         WNDENUMPROC = winfunc(ctypes.c_bool, ctypes.c_int, ctypes.c_int)
-        user32.EnumWindows(WNDENUMPROC(enum_windows_callback), 0)
+        user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
 
-        if hwnd_target:
-            user32.ShowWindow(hwnd_target, 9)  # SW_RESTORE
-            user32.SetForegroundWindow(hwnd_target)
-            time.sleep(0.1)
-            return True
+        if matched_hwnd:
+            user32.ShowWindow(matched_hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(matched_hwnd)
+            time.sleep(0.05)
+            return get_window_visual_rect(matched_hwnd)
+        elif target_name is None:
+            fg_hwnd = user32.GetForegroundWindow()
+            if fg_hwnd:
+                return get_window_visual_rect(fg_hwnd)
     except Exception as e:
-        logger.debug(f"[ComputerUse] Could not focus MT5 window: {e}")
-    return False
+        logger.debug(f"[ComputerUse] Window focus notice: {e}")
+    return None
+
+
+def normalize_to_screen_coords(
+    coord: List[int],
+    window_rect: Optional[Tuple[int, int, int, int]],
+    screen_w: int,
+    screen_h: int,
+) -> Tuple[int, int]:
+    """
+    Convert 0-999 normalized coordinates to physical screen pixel coordinates.
+    Values >= 1000 or negative values are preserved as raw absolute coordinates.
+    """
+    x, y = coord[0], coord[1]
+    # Check if raw physical pixels or out-of-bounds sentinel
+    if x >= 1000 or y >= 1000 or x < 0 or y < 0:
+        return x, y
+
+    # Normalized [0, 999] mapping
+    x_norm = max(0, min(999, x))
+    y_norm = max(0, min(999, y))
+
+    if window_rect:
+        left, top, right, bottom = window_rect
+        w = max(1, right - left)
+        h = max(1, bottom - top)
+        phys_x = left + int((x_norm / 1000.0) * w)
+        phys_y = top + int((y_norm / 1000.0) * h)
+        return phys_x, phys_y
+    else:
+        phys_x = int((x_norm / 1000.0) * screen_w)
+        phys_y = int((y_norm / 1000.0) * screen_h)
+        return phys_x, phys_y
 
 
 @unified_tool_registry.register(
@@ -117,36 +231,49 @@ async def handle_computer_use(
         return "GUI Automation Unavailable: 'pyautogui' is required for desktop mouse/keyboard automation."
 
     try:
+        ensure_dpi_awareness()
         screen_w, screen_h = pyautogui.size()
+
+        # Resolve target window bounding rect if requested or available
+        window_rect: Optional[Tuple[int, int, int, int]] = None
+        if action in {"screenshot", "mouse_move", "left_click", "right_click", "type_text", "key_press"}:
+            window_rect = await asyncio.to_thread(find_and_focus_window, params.target_window)
 
         if action == "screenshot":
             screenshot = pyautogui.screenshot()
+            if window_rect:
+                left, top, right, bottom = window_rect
+                # Ensure coordinates are within screen boundaries
+                c_left = max(0, min(screen_w - 1, left))
+                c_top = max(0, min(screen_h - 1, top))
+                c_right = max(c_left + 1, min(screen_w, right))
+                c_bottom = max(c_top + 1, min(screen_h, bottom))
+                screenshot = screenshot.crop((c_left, c_top, c_right, c_bottom))
+
             tmp_dir = Path(tempfile.gettempdir()) / "monika_screenshots"
             tmp_dir.mkdir(parents=True, exist_ok=True)
             file_path = tmp_dir / f"screenshot_{int(time.time())}.png"
             screenshot.save(file_path, "PNG")
-            return f"[SCREENSHOT CAPTURED]: Saved to {file_path} ({screen_w}x{screen_h})"
-
-        # For interactive actions, snap focus to MT5 if available
-        if action in {"mouse_move", "left_click", "right_click", "type_text", "key_press"}:
-            await asyncio.to_thread(focus_mt5_window)
+            target_desc = f" window '{params.target_window}'" if params.target_window else ""
+            return f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} ({screenshot.width}x{screenshot.height})"
 
         if action in {"mouse_move", "left_click", "right_click"}:
             if not params.coordinate or len(params.coordinate) != 2:
                 return f"Error: Action '{action}' requires [x, y] coordinates."
-            x, y = params.coordinate
-            if not (0 <= x < screen_w and 0 <= y < screen_h):
-                return f"Error: Coordinates [{x}, {y}] are out of screen bounds ({screen_w}x{screen_h})."
+
+            phys_x, phys_y = normalize_to_screen_coords(params.coordinate, window_rect, screen_w, screen_h)
+            if not (0 <= phys_x < screen_w and 0 <= phys_y < screen_h):
+                return f"Error: Coordinates [{phys_x}, {phys_y}] are out of screen bounds ({screen_w}x{screen_h})."
 
             if action == "mouse_move":
-                pyautogui.moveTo(x, y, duration=0.2)
-                return f"Moved cursor to [{x}, {y}]."
+                pyautogui.moveTo(phys_x, phys_y, duration=0.2)
+                return f"Moved cursor to [{phys_x}, {phys_y}]."
             elif action == "left_click":
-                pyautogui.click(x, y, button="left")
-                return f"Left clicked at [{x}, {y}]."
+                pyautogui.click(phys_x, phys_y, button="left")
+                return f"Left clicked at [{phys_x}, {phys_y}]."
             elif action == "right_click":
-                pyautogui.click(x, y, button="right")
-                return f"Right clicked at [{x}, {y}]."
+                pyautogui.click(phys_x, phys_y, button="right")
+                return f"Right clicked at [{phys_x}, {phys_y}]."
 
         elif action == "type_text":
             if not params.text:

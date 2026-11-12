@@ -30,6 +30,15 @@ class ToolBatchPlanner:
         "modify_position",
         "close_position",
         "execute_order_guard",
+        # File mutation barriers (strictly serialized to prevent concurrent write races)
+        "patch_source_file",
+        "write_source_file",
+        "edit_file",
+        "apply_file_patch",
+        "create_file",
+        "write_file",
+        "patch",
+        "save_script",
     }
 
     def __init__(self, registry=None):
