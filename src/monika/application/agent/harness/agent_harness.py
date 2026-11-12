@@ -178,6 +178,14 @@ class AgentHarness:
 
         self.journal = get_turn_journal()
         self._active_turn_task: Optional[asyncio.Task] = None
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+
+        self.unified_loop = UnifiedAgentLoop(
+            llm_client=self.llm_client,
+            settings=self.settings,
+            max_tool_turns=self.max_tool_turns,
+            per_turn_timeout_seconds=self.per_turn_timeout_seconds,
+        )
 
         # Dual-Queue Steering Engine (Immediate Steering + Follow-Up Processing)
         self._steering_queue: deque = deque()
@@ -983,6 +991,33 @@ class AgentHarness:
             prefetch_satisfied_tools=prefetch_satisfied_tools,
             tool_executor=tool_executor,
             **kwargs,
+        )
+
+    async def run_unified_loop(
+        self,
+        session: Optional[AsyncSession],
+        system_prompt: Any,
+        messages: list,
+        tools: list,
+        max_tool_turns: Optional[int] = None,
+        stage_name: str = "unknown",
+        tool_executor: Optional[Any] = None,
+        **kwargs: Any,
+    ) -> Any:
+        """
+        Execute multi-turn ReAct turns using the event-sourced UnifiedAgentLoop engine.
+        """
+        if tool_executor is not None:
+            self.unified_loop.tool_executor = tool_executor
+        sys_str = str(system_prompt) if not isinstance(system_prompt, str) else system_prompt
+        return await self.unified_loop.run_loop(
+            session=session,
+            system_prompt=sys_str,
+            messages=messages,
+            tools=tools,
+            max_turns=max_tool_turns or self.max_tool_turns,
+            stage_name=stage_name,
+            timeout_seconds=float(kwargs.get("turn_timeout_seconds") or self.per_turn_timeout_seconds),
         )
 
     async def run_agent_from_messages(

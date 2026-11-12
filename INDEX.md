@@ -5504,6 +5504,7 @@
     - `compute_tool_signature(tool_name: str, tool_input: Any) -> str` - *Generate deterministic hash signature for tool name and argument payload.*
     - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Determine if a stage has an indispensable conclusion tool.*
     - `async run_agent(session: Optional[AsyncSession], system_prompt: Any, user_message: Union[str, list[dict[str, Any]]], ...) -> dict` - *Execute full ReAct agent lifecycle starting from single user message.*
+    - `async run_unified_loop(session: Optional[AsyncSession], system_prompt: Any, messages: list, ...) -> Any` - *Execute multi-turn ReAct turns using the event-sourced UnifiedAgentLoop engine.*
     - `async run_agent_from_messages(session: Optional[AsyncSession], system_prompt: Any, messages: list, ...) -> dict` - *Execute multi-turn tool calling loop continuing from existing message history.*
 - **Top-Level Functions**:
   - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`
@@ -7867,6 +7868,18 @@
     - `reset() -> None` - *Reset consecutive counter for fresh turns or new stages.*
 - **Top-Level Functions**:
   - `canonical_tool_hash(tool_name: str, args: Any) -> str`: Generate SHA-256 hash from canonicalized tool name and JSON argument payload.
+
+#### `ptc_engine.py` - *Native Programmatic Tool Calling (PTC) Engine.*
+- **Path**: [`src/monika/application/analysis/tools/ptc_engine.py`](src/monika/application/analysis/tools/ptc_engine.py)
+- **Classes**:
+  - `class PTCEngine`: Programmatic Tool Calling Engine coordinating schema-hidden prompt assembly and out-of-process execution.
+    - `__init__(tool_executor: Any, registry: Optional[ToolRegistry], settings: Optional[dict])`
+    - `get_prompt_stubs() -> str` - *Returns typed Python SDK stubs for system prompt injection.*
+    - `get_tool_schema() -> Dict[str, Any]` - *Returns the single `run_code` tool schema.*
+    - `async execute_code(code: str, allowed_tools: Optional[List[str]]) -> Dict[str, Any]` - *Executes code in isolated subprocess with Win32 Job Object confinement*
+- **Top-Level Functions**:
+  - `get_ptc_tool_schema() -> Dict[str, Any]`: Single OpenAI-compatible tool schema exposed when PTC mode is active.
+  - `generate_typed_python_stubs(registry: Optional[ToolRegistry], exempt_tools: Optional[Set[str]]) -> str`: Renders registered tools into a lightweight Typed Python SDK stub
 
 #### `registry.py` - *Self-registering tool registry with availability gating and bounded output (Phase 5).*
 - **Path**: [`src/monika/application/analysis/tools/registry.py`](src/monika/application/analysis/tools/registry.py)
