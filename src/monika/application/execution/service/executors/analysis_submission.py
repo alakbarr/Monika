@@ -348,7 +348,26 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             elapsed_ms=elapsed,
                         )
                 except Exception as ev_err:
-                    logger.debug(f"Pre-trade assertions non-fatal check error: {ev_err}")
+                    elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
+                    logger.error(f"Pre-trade assertions error for {symbol} (fail-closed): {ev_err}")
+                    return ExecutionResult(
+                        symbol=symbol,
+                        analysis_id=analysis.id,
+                        decision=decision,
+                        sizing=sizing,
+                        risk_approved=False,
+                        risk_checks_passed=verdict.checks_passed,
+                        risk_checks_failed=verdict.checks_failed + ["evidence_first_assertions_error"],
+                        risk_rejection_reasons=[f"Pre-trade assertions error (fail-closed): {ev_err}"],
+                        executed=False,
+                        mt5_ticket=None,
+                        executed_price=None,
+                        executed_lots=None,
+                        mt5_error=None,
+                        position_id=None,
+                        timestamp=start,
+                        elapsed_ms=elapsed,
+                    )
 
             # Langkah 3: Eksekusi MT5 / Broker Adapter
             comment = f"AI#{analysis.id}"

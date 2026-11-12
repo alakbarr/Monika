@@ -514,7 +514,12 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             return False, f"macro_regime_check_failed: {e}"
 
     async def _check_vpin_toxicity(
-        self, session: Any, symbol: str, as_of: datetime | None = None, is_backtest: bool = False
+        self,
+        session: Any,
+        symbol: str,
+        as_of: datetime | None = None,
+        is_backtest: bool = False,
+        is_paper: bool = False,
     ) -> tuple[bool, str]:
         """
         Check VPIN order flow toxicity for high-volatility assets (BTCUSD, XAUUSD).
@@ -545,8 +550,11 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 vpin = data.get("vpin")
                 if vpin is not None and float(vpin) > 0.75:
                     return False, f"VPIN order flow toxicity {vpin:.2f} > 0.75 threshold (adverse selection risk high)"
-                return True, f"VPIN={vpin or 'n/a'} (clean flow)"
-            return True, "VPIN check ok (no snapshot)"
+                if vpin is not None:
+                    return True, f"VPIN={vpin} (clean flow)"
+            if is_paper or is_backtest:
+                return True, "VPIN check skipped (paper/backtest no snapshot)"
+            return False, f"liquidity_unavailable: ORDER_FLOW_SNAPSHOT missing for {symbol} in live mode"
         except Exception as e:
             logger.warning(f"VPIN toxicity check error: {e}")
             return False, f"vpin_check_failed: {e}"

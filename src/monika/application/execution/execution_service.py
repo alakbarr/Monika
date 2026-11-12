@@ -93,9 +93,9 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
             elif isinstance(root_pt, bool):
                 paper_enabled = root_pt
             else:
-                paper_enabled = False
+                paper_enabled = True
         else:
-            paper_enabled = False
+            paper_enabled = True
         self.dry_run = dry_run or paper_enabled
 
         if broker_adapter is not None:

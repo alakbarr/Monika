@@ -215,11 +215,23 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         # See _check_weekly_drawdown: evaluate() passes is_paper explicitly;
         # direct callers keep the historical dry_run signal.
         is_paper_mode = is_paper if is_paper is not None else bool(getattr(self, "dry_run", False))
-        eff_equity = (
-            float(equity)
-            if (equity is not None and equity > 0)
-            else float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
-        )
+        eff_equity = 0.0
+        if equity is not None:
+            try:
+                candidate_eq = float(equity)
+                if math.isfinite(candidate_eq) and candidate_eq > 0:
+                    eff_equity = candidate_eq
+            except TypeError, ValueError:
+                eff_equity = 0.0
+        if eff_equity <= 0 and is_paper_mode:
+            raw_pt_bal = (self.settings.get("paper_trading") or {}).get("initial_balance")
+            if raw_pt_bal is not None:
+                try:
+                    candidate_pt = float(raw_pt_bal)
+                    if math.isfinite(candidate_pt) and candidate_pt > 0:
+                        eff_equity = candidate_pt
+                except TypeError, ValueError:
+                    eff_equity = 0.0
         if eff_equity <= 0:
             return False, "Daily drawdown unverifiable: equity is missing or non-positive"
 

@@ -463,7 +463,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 return False, f"Current spread {spread_pts} pts exceeds maximum allowed {max_spread} pts"
             return True, "ok"
         except Exception as e:
-            logger.debug(f"Spread check error: {e}")
+            logger.warning(f"Spread check error (fail-closed): {e}")
             return False, f"spread_check_error: {e}"
 
     async def _check_max_positions(

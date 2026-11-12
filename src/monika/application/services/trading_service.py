@@ -357,9 +357,35 @@ class TradingService:
                     from monika.domain.risk.risk_gate import RiskGate
 
                     rg = RiskGate(settings=load_settings(), mt5_client=broker_adapter)
+
+                resolved_equity: float | None = None
+                if is_paper:
+                    pt_cfg = (getattr(rg, "settings", None) or {}).get("paper_trading", {}) or {}
+                    raw_bal = pt_cfg.get("initial_balance")
+                    if raw_bal is not None:
+                        try:
+                            bal_f = float(raw_bal)
+                            if bal_f > 0.0:
+                                resolved_equity = bal_f
+                        except TypeError, ValueError:
+                            resolved_equity = None
+                elif broker_adapter is not None and hasattr(broker_adapter, "get_account_info"):
+                    try:
+                        acc_info = await broker_adapter.get_account_info()
+                        raw_eq = (
+                            acc_info.get("equity") if isinstance(acc_info, dict) else getattr(acc_info, "equity", None)
+                        )
+                        if raw_eq is not None:
+                            eq_f = float(raw_eq)
+                            if eq_f > 0.0:
+                                resolved_equity = eq_f
+                    except Exception as eq_err:
+                        logger.warning(f"[TradingService] Failed to fetch broker equity (fail-closed): {eq_err}")
+
                 verdict = await rg.evaluate_proposal(
                     session,
                     proposal,
+                    account_equity=resolved_equity,
                     is_paper=is_paper,
                     is_backtest=(actor == "unit_test"),
                 )

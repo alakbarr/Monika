@@ -14,6 +14,7 @@ import copy
 import hashlib
 import inspect
 import logging
+import math
 import random
 import time
 import uuid
@@ -23,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.application.agent.estop import is_estop_active
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.risk.position_sizing import PositionSizer, get_instrument_spec
@@ -68,6 +70,9 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
         if decision not in ("buy", "sell"):
             return {"success": False, "reason": f"Decision '{decision}' is not tradeable"}
 
+        if is_estop_active():
+            return {"success": False, "reason": "Emergency stop active (ESTOP)"}
+
         # Calculate sizing
         entry_price = float(
             getattr(analysis, "current_price", None)
@@ -77,9 +82,17 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
         )
         sl_price = float(analysis.stop_loss or 0.0)
         tp_price = float(analysis.take_profit or 0.0)
+        if not math.isfinite(entry_price) or entry_price <= 0 or not math.isfinite(sl_price) or sl_price <= 0:
+            return {"success": False, "reason": "Tranche order requires valid positive entry_price and stop_loss"}
 
         if account_equity is None and self.dry_run:
-            account_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
+            raw_pt_bal = (self.settings.get("paper_trading") or {}).get("initial_balance")
+            try:
+                candidate_pt = float(raw_pt_bal) if raw_pt_bal is not None else 0.0
+            except TypeError, ValueError:
+                candidate_pt = 0.0
+            if math.isfinite(candidate_pt) and candidate_pt > 0:
+                account_equity = candidate_pt
 
         sizing = await self.sizer.calculate_with_session(
             session=session,
@@ -129,13 +142,14 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
             return {"success": False, "reason": f"Risk gate rejected: {verdict.rejection_reasons}"}
 
         # Calculate Leg 2 TP (TP2 runner target: 1.5x R or custom tp_2)
+        spec_digits = int(getattr(spec, "digits", 5) or 5)
         tp_2 = getattr(analysis, "take_profit_2", None)
         if not tp_2:
             r_dist = abs(tp_price - entry_price)
             if decision == "buy":
-                tp_2 = round(entry_price + (r_dist * 1.5), 5)
+                tp_2 = round(entry_price + (r_dist * 1.5), spec_digits)
             else:
-                tp_2 = round(entry_price - (r_dist * 1.5), 5)
+                tp_2 = round(entry_price - (r_dist * 1.5), spec_digits)
 
         max_spread_mult = self.settings.get("execution", {}).get("max_spread_multiplier", {}).get(symbol, 10.0)
 

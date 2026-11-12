@@ -192,7 +192,17 @@ async def plan_refinement_node(state: TradingState, config: Optional[RunnableCon
                     from monika.domain.risk.position_sizing import PositionSizer
 
                     sizer = PositionSizer(settings)
-                    equity = float(trade.get("account_equity") or 10000.0)
+                    raw_eq = trade.get("account_equity")
+                    if raw_eq is None:
+                        raw_eq = state.get("account_equity")
+                    import math
+
+                    equity = float(raw_eq) if raw_eq is not None else 0.0
+                    if not math.isfinite(equity) or equity <= 0:
+                        logger.warning(
+                            f"[PlanRefinementNode] Equity unavailable or non-positive for {sym} ({raw_eq!r}). Dropping trade (fail-closed)."
+                        )
+                        continue
                     sizing_res = await sizer.calculate_with_session(
                         session=session,
                         symbol=sym,

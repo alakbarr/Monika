@@ -573,7 +573,12 @@ class RiskGate(
                         session, symbol, direction, as_of=as_of, is_backtest=is_backtest, proposal=analysis
                     ),
                 ),
-                ("vpin_toxicity", self._check_vpin_toxicity(session, symbol, as_of=as_of, is_backtest=is_backtest)),
+                (
+                    "vpin_toxicity",
+                    self._check_vpin_toxicity(
+                        session, symbol, as_of=as_of, is_backtest=is_backtest, is_paper=effective_is_paper
+                    ),
+                ),
                 (
                     "adv_liquidity_floor",
                     self._check_adv_liquidity(session, symbol, sizing, as_of=as_of, is_backtest=is_backtest),
@@ -799,11 +804,39 @@ class RiskGate(
                 rejection_reasons=rejections,
             )
 
-        eq = (
-            account_equity
-            or getattr(proposal, "account_equity", None)
-            or float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
-        )
+        if proposal.direction == "WAIT":
+            return RiskVerdict(
+                approved=True,
+                symbol=proposal.symbol,
+                proposed_lots=0.0,
+                checks_passed=["fortress_admission", "non_directional"],
+                checks_failed=[],
+                rejection_reasons=[],
+            )
+
+        raw_eq = account_equity if account_equity is not None else getattr(proposal, "account_equity", None)
+        eq_val: float | None = None
+        if raw_eq is not None:
+            try:
+                candidate_eq = float(raw_eq)
+                if math.isfinite(candidate_eq) and candidate_eq > 0.0:
+                    eq_val = candidate_eq
+            except TypeError, ValueError:
+                eq_val = None
+        if eq_val is None:
+            logger.warning(
+                f"[{proposal.symbol}] Proposal {proposal.proposal_id} rejected (fail-closed): "
+                f"account_equity unavailable, non-finite, or <= 0 ({raw_eq!r})"
+            )
+            return RiskVerdict(
+                approved=False,
+                symbol=proposal.symbol,
+                proposed_lots=proposal.lot_size,
+                checks_passed=[],
+                checks_failed=["equity_unavailable"],
+                rejection_reasons=["Account equity is missing, non-finite, or <= 0 (fail-closed)"],
+            )
+        eq = eq_val
 
         # PR-3: Validate against registered runtime invariants
         try:
@@ -878,16 +911,6 @@ class RiskGate(
                 checks_passed=[],
                 checks_failed=["invariant_registry_error"],
                 rejection_reasons=[f"Runtime invariant registry check error (fail-closed): {e}"],
-            )
-
-        if proposal.direction == "WAIT":
-            return RiskVerdict(
-                approved=True,
-                symbol=proposal.symbol,
-                proposed_lots=0.0,
-                checks_passed=["fortress_admission", "non_directional"],
-                checks_failed=[],
-                rejection_reasons=[],
             )
 
         if proposal.direction == "BUY":

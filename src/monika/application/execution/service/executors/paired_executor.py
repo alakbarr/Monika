@@ -13,14 +13,17 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import random
 import time
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_DOWN
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.application.agent.estop import is_estop_active
 from monika.application.execution.effect_gate import AbortRequested
 from monika.application.execution.service.base import _ExecutionServiceMixinBase
 from monika.domain.execution.order_creator import OrderCreator
@@ -61,15 +64,25 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
             f"{hedge.symbol} {hedge.decision} [group={pair_group_id[:8]}]"
         )
 
+        if is_estop_active():
+            logger.error("Paired execution aborted: Emergency stop (ESTOP) is active")
+            return {"success": False, "reason": "Emergency stop active (ESTOP)"}
+
         # Phase 1: Size with notional-weighted lots for proper spread hedge
         # Step 1: Size primary leg at full risk (the "anchor" leg)
         equity = account_equity if account_equity is not None else await self._get_equity()
-        if equity is None or equity <= 0:
+        if equity is None or not math.isfinite(float(equity)) or float(equity) <= 0:
             if not self.dry_run:
                 logger.error("Paired execution aborted: broker account equity unavailable in live mode")
                 return {"success": False, "reason": "Live trading requires verified broker account equity (> 0)"}
-            fallback_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
-            equity = fallback_equity
+            raw_pt_bal = (self.settings.get("paper_trading") or {}).get("initial_balance")
+            try:
+                candidate_pt = float(raw_pt_bal) if raw_pt_bal is not None else 0.0
+            except TypeError, ValueError:
+                candidate_pt = 0.0
+            if not math.isfinite(candidate_pt) or candidate_pt <= 0:
+                return {"success": False, "reason": "Paper trading requires positive initial_balance or account_equity"}
+            equity = candidate_pt
         spread_risk = self.settings.get("trading", {}).get("risk", {}).get("risk_percent_per_trade", 1.0)
         pair_lock_key = f"pair_{primary.symbol}_{hedge.symbol}"
         async with transactional_advisory_lock(session, lock_key=pair_lock_key) as is_locked:
@@ -89,7 +102,9 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 logger.warning(f"Failed to parse primary entry_zone: {e}")
                 return {"success": False, "reason": f"Invalid primary entry_zone: {e}"}
 
-            p_sl = float(primary.stop_loss) if primary.stop_loss is not None else 0.0
+            if primary.stop_loss is None or float(primary.stop_loss) <= 0:
+                return {"success": False, "reason": "Primary stop_loss missing or <= 0 (fail-closed)"}
+            p_sl = float(primary.stop_loss)
             p_tp = float(primary.take_profit) if primary.take_profit is not None else None
 
             sizing_primary = await self.sizer.calculate_with_session(
@@ -137,13 +152,24 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
 
             raw_hedge_lots = sizing_primary.recommended_lots * (primary_notional / hedge_notional)
 
-            # Round to lot_step and clamp to [volume_min, volume_max]
-            lot_step = max(float(hedge_info.get("volume_step") or 0.01), 0.001)
-            vol_min = max(float(hedge_info.get("volume_min") or 0.01), 0.001)
-            vol_max = max(float(hedge_info.get("volume_max") or 100.0), vol_min)
-            hedge_lots = max(vol_min, min(vol_max, round(round(raw_hedge_lots / lot_step) * lot_step, 2)))
+            # Round DOWN to lot_step using Decimal and reject below volume_min (never round up)
+            lot_step_d = max(Decimal(str(hedge_info.get("volume_step") or "0.01")), Decimal("0.001"))
+            vol_min_d = max(Decimal(str(hedge_info.get("volume_min") or "0.01")), Decimal("0.001"))
+            vol_max_d = max(Decimal(str(hedge_info.get("volume_max") or "100.0")), vol_min_d)
+            raw_hedge_d = Decimal(str(raw_hedge_lots))
+            rounded_hedge_d = ((raw_hedge_d / lot_step_d).to_integral_value(rounding=ROUND_DOWN) * lot_step_d).quantize(
+                lot_step_d, rounding=ROUND_DOWN
+            )
+            if rounded_hedge_d < vol_min_d:
+                return {
+                    "success": False,
+                    "reason": f"Hedge notional volume {rounded_hedge_d} < broker volume_min {vol_min_d} (fail-closed, never rounds up)",
+                }
+            hedge_lots = float(min(vol_max_d, rounded_hedge_d))
 
-            h_sl = float(hedge.stop_loss) if hedge.stop_loss is not None else 0.0
+            if hedge.stop_loss is None or float(hedge.stop_loss) <= 0:
+                return {"success": False, "reason": "Hedge stop_loss missing or <= 0 (fail-closed)"}
+            h_sl = float(hedge.stop_loss)
             h_tp = float(hedge.take_profit) if hedge.take_profit is not None else None
 
             # Build a SizingResult for the hedge leg
