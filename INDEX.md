@@ -5861,14 +5861,14 @@
   - `class TurnToolPipeline`: Executes tool calls while strictly adhering to safety invariants and guardrails.
     - `async execute_tools(harness: Any, session: Any, executor: Any, ...) -> ToolPipelineResult`
 
-#### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop.*
+#### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop (Next-Generation).*
 - **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)
 - **Classes**:
   - `class AgentExecutionResult(Mapping[str, Any])`: Structured outcome of an agent execution loop.
     - `to_dict() -> Dict[str, Any]` - *Convert result to standard dictionary.*
   - `class UnifiedAgentLoop`: Unified agent turn/step execution loop backed by SessionSurface.
     - `__init__(llm_client: Any, tool_executor: Optional[Any], settings: Optional[Dict[str, Any]], ...) -> None`
-    - `async run_loop(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop.*
+    - `async run_loop(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
 
 #### `user_approval_service.py` - *Unified Fail-Closed User Approval Service.*
 - **Path**: [`src/monika/application/agent/harness/user_approval_service.py`](src/monika/application/agent/harness/user_approval_service.py)
@@ -8740,6 +8740,11 @@
   - `async handle_list_active_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
   - `async handle_archive_market_intelligence(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`
   - `async handle_get_active_negative_constraints(tool_input: dict, session: Optional[AsyncSession], executor: Optional[Any]) -> dict`: Retrieve currently active negative reasoning constraints (DO NOT rules) formulated to prevent repeating past trading failures.
+
+#### `interactive_question.py` - *Structured Disambiguation and Clarification Tool Handler (ask_question).*
+- **Path**: [`src/monika/application/analysis/tools/handlers/interactive_question.py`](src/monika/application/analysis/tools/handlers/interactive_question.py)
+- **Top-Level Functions**:
+  - `async handle_ask_question(questions: List[Dict[str, Any]]) -> Dict[str, Any]`: Handle structured multi-choice question emission.
 
 #### `macro_data.py` - *Macro data tool handlers delegating directly to modular macro handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/macro_data.py`](src/monika/application/analysis/tools/handlers/macro_data.py)

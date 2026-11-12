@@ -721,9 +721,16 @@ class ContextCompressor:
                     prompt_parts.append(f"PREVIOUS CONTEXT SUMMARY:\n{existing_summary}")
                 prompt_parts.append(
                     "You are an expert quantitative trading context compactor. Summarize the following intermediate "
-                    "trading analysis conversation into the 8 standardized trading sections: <market_regime>, "
-                    "<technical_structure>, <liquidity_pois>, <intermarket_sentiment>, <active_hypotheses>, "
-                    "<established_levels>, <risk_constraints>, <completed_actions_evidence>.\n"
+                    "trading analysis conversation into the 8 standardized sections using concise Markdown bullets "
+                    "(zero fluff, exact numbers, timestamps, and prices preserved verbatim):\n"
+                    "## Primary Objective & Active Thesis\n"
+                    "## Quantitative & Macro Regime\n"
+                    "## Market Structure & Liquidity POIs\n"
+                    "## Completed Actions & Established Evidence\n"
+                    "## Open Positions & Risk Gate Status\n"
+                    "## Pending Jobs & Deferred Tasks\n"
+                    "## Next Step\n"
+                    "## Critical Constraints & Context\n"
                     "Enclose the output within <compacted-summary>...</compacted-summary>:\n\n"
                     f"{chunk}"
                 )
@@ -822,10 +829,16 @@ class ContextCompressor:
 
         compaction_directive = (
             "You are an expert quantitative trading context compactor. Condense the conversation ABOVE into "
-            "the 8 standardized trading sections: <market_regime>, <technical_structure>, <liquidity_pois>, "
-            "<intermarket_sentiment>, <active_hypotheses>, <established_levels>, <risk_constraints>, "
-            "<completed_actions_evidence>.\n"
-            "Enclose the output within <compacted-summary>...</compacted-summary>."
+            "the 8 standardized sections using concise Markdown engineering bullets (zero fluff, exact numbers and prices preserved):\n"
+            "## Primary Objective & Active Thesis\n"
+            "## Quantitative & Macro Regime\n"
+            "## Market Structure & Liquidity POIs\n"
+            "## Completed Actions & Established Evidence\n"
+            "## Open Positions & Risk Gate Status\n"
+            "## Pending Jobs & Deferred Tasks\n"
+            "## Next Step\n"
+            "## Critical Constraints & Context\n"
+            "Enclose the entire Markdown output within <compacted-summary>...</compacted-summary>."
         )
 
         replay_messages = list(head) + list(clean_middle) + [{"role": "user", "content": compaction_directive}]

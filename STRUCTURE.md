@@ -412,6 +412,7 @@ Monika/
 │       │   │   │   │   ├── db_tools.py
 │       │   │   │   │   ├── execution_handlers.py
 │       │   │   │   │   ├── intelligence.py
+│       │   │   │   │   ├── interactive_question.py
 │       │   │   │   │   ├── macro_data.py
 │       │   │   │   │   ├── macro_tools.py
 │       │   │   │   │   ├── market_data.py
@@ -2351,6 +2352,7 @@ Monika/
 │   │   │   ├── test_domain_universal_tools.py
 │   │   │   ├── test_file_tool_catalog_integration.py
 │   │   │   ├── test_handlers_regression.py
+│   │   │   ├── test_interactive_question_and_goal.py
 │   │   │   ├── test_loop_guard.py
 │   │   │   ├── test_market_quote_tool.py
 │   │   │   ├── test_news_tools.py
@@ -3397,4 +3399,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3067
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3069

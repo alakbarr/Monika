@@ -58,6 +58,7 @@ flowchart TD
 | [Autonomous Runtime & Orchestrator Hardening](autonomous_runtime_and_orchestrator_hardening.md) | Antigravity AI Engine / 2026-11-12 | `Draft` | `application/scheduler`, `application/orchestrator`, `infrastructure/database`, `application/analysis/tools` | `src/monika/application/scheduler/`, `src/monika/infrastructure/database/`, `src/monika/application/analysis/tools/` |
 | [Autonomous Agent Harness Evolution — Dual-Purpose Institutional Agent Harness](monika_autonomous_agent_harness_evolution.md) | Antigravity AI Engine / 2026-11-12 | `In Review` | `application/agent/harness`, `application/analysis/tools` | `src/monika/application/agent/harness/`, `src/monika/application/analysis/tools/` |
 | [Comprehensive Agent Harness Architecture Modernization](comprehensive_harness_enhancement_spec.md) | Antigravity AI Engine / 2026-11-13 | `In Review` | `application/agent`, `application/tools`, `infrastructure/sandboxes` | `src/monika/application/agent/`, `src/monika/application/analysis/tools/`, `src/monika/infrastructure/sandboxes/` |
+| [Next-Generation Autonomous Agent Harness Architecture](nextgen_agent_harness_architecture.md) | Antigravity Core / 2026-11-13 | `Draft` | `application/agent/harness`, `application/analysis/tools`, `domain/risk` | `src/monika/application/agent/harness/`, `src/monika/application/analysis/tools/`, `src/monika/domain/risk/` |
 | *(Example / Template)* | Monika Team | Template | `domain/risk` | `src/monika/domain/risk/` |
 
 > *Status values: `Draft` | `In Review` | `Approved` | `Implemented` | `Deprecated`*

@@ -1018,6 +1018,7 @@ class AgentHarness:
             max_turns=max_tool_turns or self.max_tool_turns,
             stage_name=stage_name,
             timeout_seconds=float(kwargs.get("turn_timeout_seconds") or self.per_turn_timeout_seconds),
+            steering_queue=self._steering_queue,
         )
 
     async def run_agent_from_messages(

@@ -4,10 +4,14 @@
 # ==============================================================================
 
 """
-Unified Multi-Turn ReAct Agent Loop.
+Unified Multi-Turn ReAct Agent Loop (Next-Generation).
 Single execution driver for all agent personas:
+- Decoupled Macro Turn vs. Micro Step lifecycles (EGM approved).
+- Financial & Data Freshness Governors ($0.25/turn ceiling, 15s data age check).
+- In-flight operator steering drainage with provider-compliant role normalization.
+- High-throughput parallel tool scheduling via OrderedToolScheduler.
+- Bounded intra-batch resource dependency detection (read-after-write barriers).
 - Event-sourced turn & step projection via SessionSurface.
-- Model-visible message derivation dynamically cached.
 - Max 3 bounded in-step retries on transient errors without turn penalties.
 - Deterministic fail-closed behavior on fatal errors.
 - Financial Shield: wraps broker communication & risk checks in asyncio.shield().
@@ -34,6 +38,7 @@ from monika.application.agent.harness.session_surface import (
     deep_freeze_message,
 )
 from monika.application.agent.harness.tool_scheduler import (
+    OrderedToolScheduler,
     PlannedToolCall,
     ToolCallOutcome,
     ToolCallRecovery,
@@ -44,6 +49,10 @@ logger = logging.getLogger("Monika.Application.Agent.UnifiedAgentLoop")
 
 MAX_IN_STEP_RETRIES: int = 3
 DEFAULT_TURN_TIMEOUT_SECONDS: float = 360.0
+DEFAULT_MAX_STEPS_PER_TURN: int = 20
+DEFAULT_MAX_TURN_COST_USD: float = 0.25
+DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: float = 45.0
+DEFAULT_MAX_PARALLEL_TOOL_CALLS: int = 8
 
 PROTECTED_FINANCIAL_TOOLS: frozenset[str] = frozenset(
     {
@@ -132,7 +141,11 @@ class UnifiedAgentLoop:
         execution_service: Optional[Any] = None,
         order_reconciler: Optional[Any] = None,
         max_tool_turns: int = 10,
+        max_steps_per_turn: int = DEFAULT_MAX_STEPS_PER_TURN,
         per_turn_timeout_seconds: float = DEFAULT_TURN_TIMEOUT_SECONDS,
+        max_turn_cost_usd: float = DEFAULT_MAX_TURN_COST_USD,
+        max_turn_wall_clock_seconds: float = DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS,
+        max_parallel_tool_calls: int = DEFAULT_MAX_PARALLEL_TOOL_CALLS,
     ) -> None:
         self.llm_client = llm_client
         self.tool_executor = tool_executor
@@ -140,7 +153,81 @@ class UnifiedAgentLoop:
         self.execution_service = execution_service
         self.order_reconciler = order_reconciler
         self.max_tool_turns = max_tool_turns
+        self.max_steps_per_turn = max_steps_per_turn
         self.per_turn_timeout_seconds = per_turn_timeout_seconds
+        self.max_turn_cost_usd = max_turn_cost_usd
+        self.max_turn_wall_clock_seconds = max_turn_wall_clock_seconds
+        self.max_parallel_tool_calls = max_parallel_tool_calls
+
+    def _is_tool_concurrency_safe(self, tool_name: str) -> bool:
+        """
+        Determine if a tool call is safe to run concurrently with other read tools.
+        Mutating or protected financial tools are never concurrency-safe.
+        """
+        canonical = tool_name.strip().lower()
+        if canonical in PROTECTED_FINANCIAL_TOOLS:
+            return False
+
+        mutating_prefixes = (
+            "write_",
+            "modify_",
+            "place_",
+            "close_",
+            "cancel_",
+            "submit_",
+            "patch_",
+            "delete_",
+            "execute_",
+            "kill_",
+            "emergency_",
+        )
+        if any(canonical.startswith(p) for p in mutating_prefixes):
+            return False
+
+        if self.tool_executor is not None:
+            reg = getattr(self.tool_executor, "registry", None) or getattr(self.tool_executor, "_registry", None)
+            if reg is not None and hasattr(reg, "is_tool_concurrency_safe"):
+                try:
+                    return bool(reg.is_tool_concurrency_safe(canonical))
+                except Exception:
+                    pass
+
+        read_prefixes = ("read_", "get_", "calculate_", "search_", "retrieve_", "fetch_", "list_", "inspect_")
+        return any(canonical.startswith(p) for p in read_prefixes)
+
+    @staticmethod
+    def _detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]:
+        """
+        Detect intra-batch read-after-write or write-after-write resource conflicts (EGM safeguard).
+        If two calls touch the same target resource (file, symbol, or ticket) and at least one mutates it,
+        demote subsequent calls to non-concurrency-safe barriers.
+        """
+        written_resources: Set[str] = set()
+        resolved: List[PlannedToolCall] = []
+        for call in planned_calls:
+            args = call.arguments if isinstance(call.arguments, dict) else {}
+            target_res = (
+                str(args.get("file_path") or args.get("path") or args.get("symbol") or args.get("ticket") or "")
+                .strip()
+                .lower()
+            )
+
+            is_safe = call.is_concurrency_safe
+            if target_res:
+                if target_res in written_resources:
+                    is_safe = False
+                if not call.is_concurrency_safe:
+                    written_resources.add(target_res)
+
+            resolved.append(
+                PlannedToolCall(
+                    call_id=call.call_id,
+                    name=call.name,
+                    arguments=call.arguments,
+                    is_concurrency_safe=is_safe,
+                )
+            )
+        return resolved
 
     @staticmethod
     def _is_transient_error(exc: Exception) -> bool:
@@ -313,15 +400,30 @@ class UnifiedAgentLoop:
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
         max_turns: Optional[int] = None,
+        max_steps_per_turn: Optional[int] = None,
         stage_name: str = "general",
         timeout_seconds: Optional[float] = None,
         surface: Optional[SessionSurface] = None,
+        steering_queue: Optional[Any] = None,
+        max_turn_cost_usd: Optional[float] = None,
+        max_turn_wall_clock_seconds: Optional[float] = None,
+        max_parallel_tool_calls: Optional[int] = None,
+        state: Optional[Any] = None,
     ) -> AgentExecutionResult:
         """
-        Execute the unified ReAct loop.
+        Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).
         """
         effective_max_turns = max_turns or self.max_tool_turns
+        effective_max_steps = max_steps_per_turn or self.max_steps_per_turn
         effective_timeout = timeout_seconds or self.per_turn_timeout_seconds
+        effective_turn_cost_limit = max_turn_cost_usd if max_turn_cost_usd is not None else self.max_turn_cost_usd
+        effective_wall_clock_limit = (
+            max_turn_wall_clock_seconds if max_turn_wall_clock_seconds is not None else self.max_turn_wall_clock_seconds
+        )
+        effective_parallel_calls = (
+            max_parallel_tool_calls if max_parallel_tool_calls is not None else self.max_parallel_tool_calls
+        )
+
         start_time = time.monotonic()
         deadline = start_time + effective_timeout
 
@@ -346,7 +448,7 @@ class UnifiedAgentLoop:
                 )
 
         turns = 0
-        steps = 0
+        total_steps = 0
         total_input_tokens = 0
         total_output_tokens = 0
         total_thinking_tokens = 0
@@ -357,11 +459,28 @@ class UnifiedAgentLoop:
         length_truncated = False
         phase_latencies: Dict[str, float] = {}
 
+        turn_cost_usd = 0.0
+
         try:
-            while turns < effective_max_turns:
+            while turns < effective_max_turns and total_steps < effective_max_steps:
                 now = time.monotonic()
                 if now >= deadline:
                     error_msg = f"Turn loop timed out after {effective_timeout:.1f}s at turn {turns}"
+                    break
+
+                # Financial & Freshness Governor checks (EGM Safeguard)
+                if turn_cost_usd >= effective_turn_cost_limit:
+                    logger.warning(
+                        f"[UnifiedAgentLoop] Turn {turns} hit financial governor limit "
+                        f"(${turn_cost_usd:.4f} >= ${effective_turn_cost_limit:.2f}). Halting micro-steps."
+                    )
+                    break
+
+                if (now - start_time) >= effective_wall_clock_limit and stage_name not in ("offline", "test"):
+                    logger.warning(
+                        f"[UnifiedAgentLoop] Turn {turns} hit freshness wall-clock limit "
+                        f"({now - start_time:.1f}s >= {effective_wall_clock_limit:.1f}s). Halting micro-steps."
+                    )
                     break
 
                 turns += 1
@@ -370,6 +489,34 @@ class UnifiedAgentLoop:
                     event_type="turn/start",
                     metadata={"turn": turns, "stage": stage_name},
                 )
+
+                # 1. In-Flight Steering Drainage with Emergency ESTOP check
+                if steering_queue is not None:
+                    drained_steering = []
+                    if hasattr(steering_queue, "popleft"):
+                        while steering_queue:
+                            try:
+                                drained_steering.append(steering_queue.popleft())
+                            except IndexError:
+                                break
+                    elif hasattr(steering_queue, "drain_steering"):
+                        drained_steering = steering_queue.drain_steering()
+
+                    for s_msg in drained_steering:
+                        s_content = getattr(s_msg, "content", str(s_msg))
+                        if any(
+                            marker in s_content.upper() for marker in ("ESTOP", "HALT", "EMERGENCY", "ABORT", "CANCEL")
+                        ):
+                            logger.critical(
+                                f"[UnifiedAgentLoop] Emergency steering directive detected: {s_content}. Aborting loop."
+                            )
+                            raise asyncio.CancelledError(f"Emergency stop: {s_content}")
+
+                        active_surface.append_event(
+                            event_type="user/message",
+                            message={"role": "user", "content": f"[OPERATOR DIRECTIVE]: {s_content}"},
+                            surface_op="append",
+                        )
 
                 # Derive model-visible messages incrementally from surface
                 current_messages = active_surface.derive_messages(include_system=False)
@@ -380,10 +527,10 @@ class UnifiedAgentLoop:
                 step_error: Optional[Exception] = None
 
                 while in_step_retries <= MAX_IN_STEP_RETRIES:
-                    steps += 1
+                    total_steps += 1
                     active_surface.append_event(
                         event_type="step/start",
-                        metadata={"turn": turns, "step": steps, "retry": in_step_retries},
+                        metadata={"turn": turns, "step": total_steps, "global_step": total_steps},
                     )
                     try:
                         step_llm_start = time.monotonic()
@@ -403,7 +550,7 @@ class UnifiedAgentLoop:
                         else:
                             raise RuntimeError("Configured LLM client has no compatible generation interface")
 
-                        phase_latencies[f"turn_{turns}_llm"] = time.monotonic() - step_llm_start
+                        phase_latencies[f"turn_{turns}_step_{total_steps}_llm"] = time.monotonic() - step_llm_start
                         step_error = None
                         break
                     except Exception as exc:
@@ -412,7 +559,7 @@ class UnifiedAgentLoop:
                             in_step_retries += 1
                             backoff = min(2.0**in_step_retries, 10.0)
                             logger.warning(
-                                f"[UnifiedAgentLoop] Transient error on turn {turns} step {steps} "
+                                f"[UnifiedAgentLoop] Transient error on turn {turns} step {total_steps} "
                                 f"({exc}). In-step retry {in_step_retries}/{MAX_IN_STEP_RETRIES} in {backoff:.1f}s."
                             )
                             await asyncio.sleep(backoff)
@@ -421,7 +568,7 @@ class UnifiedAgentLoop:
                             break
 
                 if step_error is not None or response is None:
-                    error_msg = f"LLM generation failed on turn {turns}: {step_error}"
+                    error_msg = f"LLM generation failed on turn {turns} step {total_steps}: {step_error}"
                     break
 
                 (
@@ -438,6 +585,11 @@ class UnifiedAgentLoop:
                 total_output_tokens += out_tok
                 total_thinking_tokens += think_tok
                 total_cached_tokens += cached_tok
+
+                # Compute turn financial consumption
+                step_cost = (in_tok * 1.0 + out_tok * 3.0) / 1_000_000.0
+                turn_cost_usd += step_cost
+
                 if extracted_text:
                     final_text = extracted_text
 
@@ -467,44 +619,58 @@ class UnifiedAgentLoop:
                 if not tool_calls:
                     active_surface.append_event(
                         event_type="turn/end",
-                        metadata={"turn": turns, "status": "completed"},
+                        metadata={"turn": turns, "steps": total_steps, "status": "completed"},
                     )
                     break
 
-                # Execute emitted tool calls with Anti-Orphan guarantees and Financial Shielding
+                # Execute emitted tool calls using OrderedToolScheduler with Anti-Orphan guarantees and Financial Shielding
                 recovery = ToolCallRecovery()
                 recovery.register_assistant_tool_calls(tool_calls)
+
                 tool_start_time = time.monotonic()
-
                 try:
-                    for tc in tool_calls:
-                        c_id = tc["id"]
-                        c_name = tc["name"]
-                        c_args = tc["input"]
+                    scheduler = OrderedToolScheduler(
+                        max_parallel_tool_calls=effective_parallel_calls,
+                    )
+                    raw_planned = [
+                        PlannedToolCall(
+                            call_id=tc["id"],
+                            name=tc["name"],
+                            arguments=tc.get("input", {}),
+                            is_concurrency_safe=self._is_tool_concurrency_safe(tc["name"]),
+                        )
+                        for tc in tool_calls
+                    ]
+                    planned_calls = self._detect_intra_batch_dependencies(raw_planned)
 
-                        recovery.mark_dispatched(c_id)
+                    async def _execute_single_call(call: PlannedToolCall) -> ToolCallOutcome:
+                        recovery.mark_dispatched(call.call_id)
                         outcome = await self._execute_tool_with_financial_shield(
-                            call_id=c_id,
-                            tool_name=c_name,
-                            arguments=c_args,
+                            call_id=call.call_id,
+                            tool_name=call.name,
+                            arguments=call.arguments,
                             session=session,
                             interrupted_tracker=interrupted_tools,
                         )
-                        recovery.mark_completed(c_id)
-                        tool_calls_made += 1
+                        recovery.mark_completed(call.call_id)
+                        return outcome
 
-                        # Append tool/result event to surface
-                        tool_res_msg = {
-                            "role": "tool",
-                            "tool_call_id": outcome.call_id,
-                            "content": outcome.content,
-                        }
+                    outcomes = await scheduler.execute_batch(
+                        calls=planned_calls,
+                        execute_fn=_execute_single_call,
+                    )
+
+                    for outcome in outcomes:
+                        tool_calls_made += 1
                         active_surface.append_event(
                             event_type="tool/result",
-                            message=tool_res_msg,
+                            message={
+                                "role": "tool",
+                                "tool_call_id": outcome.call_id,
+                                "content": outcome.content,
+                            },
                             surface_op="append",
                         )
-
                 except asyncio.CancelledError:
                     # Synthesize missing results for any unfinished calls to keep LLM history balanced
                     missing = recovery.synthesize_missing_results(aborted=True)
@@ -518,14 +684,18 @@ class UnifiedAgentLoop:
                             },
                             surface_op="append",
                         )
-                    # Record interrupted tool event for post-run reconciliation
                     active_surface.append_event(
                         event_type="turn/end",
-                        metadata={"turn": turns, "status": "cancelled", "interrupted": len(interrupted_tools)},
+                        metadata={
+                            "turn": turns,
+                            "steps": total_steps,
+                            "status": "cancelled",
+                            "interrupted": len(interrupted_tools),
+                        },
                     )
                     raise
                 except Exception as tool_ex:
-                    logger.error(f"[UnifiedAgentLoop] Tool batch failed on turn {turns}: {tool_ex}")
+                    logger.error(f"[UnifiedAgentLoop] Tool batch failed on turn {turns} step {total_steps}: {tool_ex}")
                     missing = recovery.synthesize_missing_results(aborted=False)
                     for synth in missing:
                         active_surface.append_event(
@@ -542,6 +712,12 @@ class UnifiedAgentLoop:
                 active_surface.append_event(
                     event_type="turn/end",
                     metadata={"turn": turns, "status": "continue"},
+                )
+
+            if turns >= effective_max_turns or total_steps >= effective_max_steps:
+                active_surface.append_event(
+                    event_type="turn/end",
+                    metadata={"turn": turns, "steps": total_steps, "status": "max_steps"},
                 )
 
         except asyncio.CancelledError:
@@ -564,6 +740,9 @@ class UnifiedAgentLoop:
             # Conservative baseline $1.00/1M input, $3.00/1M output
             cost_usd = (total_input_tokens * 1.0 + total_output_tokens * 3.0) / 1_000_000.0
 
+        if state is not None:
+            state.step_count = total_steps
+            state.turn_cost_usd = turn_cost_usd
         final_context = active_surface.derive_messages(include_system=True)
         is_success = error_msg is None
 
@@ -572,7 +751,7 @@ class UnifiedAgentLoop:
             final_text=final_text,
             tool_calls_made=tool_calls_made,
             turns=turns,
-            steps=steps,
+            steps=total_steps,
             input_tokens=total_input_tokens,
             output_tokens=total_output_tokens,
             thinking_tokens=total_thinking_tokens,

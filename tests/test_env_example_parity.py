@@ -15,6 +15,7 @@ IGNORED_SYSTEM_ENV_VARS = {
     "ALL_PROXY",
     "APPDATA",
     "COLORTERM",
+    "COMSPEC",
     "ConEmuPID",
     "EDITOR",
     "HTTPS_PROXY",

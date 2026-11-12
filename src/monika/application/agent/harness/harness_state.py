@@ -47,6 +47,12 @@ class HarnessState:
     system_prompt: Any = ""
     turn_count: int = 0
     max_turns: int = 15
+    step_count: int = 0
+    max_steps_per_turn: int = 20
+    turn_cost_usd: float = 0.0
+    max_turn_cost_usd: float = 0.25
+    max_turn_wall_clock_seconds: float = 45.0
+    active_phase: str = "idle"  # 'idle', 'maintenance', 'running'
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_cached_tokens: int = 0
