@@ -2999,6 +2999,7 @@ Monika/
 │   │   │   │   │   ├── test_tool_scheduler_and_guards.py
 │   │   │   │   │   ├── test_turn_deliverables.py
 │   │   │   │   │   ├── test_turn_journal_and_crash_recovery.py
+│   │   │   │   │   ├── test_unified_agent_loop_nextgen.py
 │   │   │   │   │   └── test_user_approval_service.py
 │   │   │   │   ├── team/
 │   │   │   │   │   └── test_team_messaging.py
@@ -3300,6 +3301,7 @@ Monika/
 │   │   ├── monika_autonomous_agent_harness_evolution.md
 │   │   ├── monika_performance_and_architecture_hardening.md
 │   │   ├── monika_ultra_lightweight_stability_spec.md
+│   │   ├── nextgen_agent_harness_architecture.md
 │   │   ├── polars_adoption_architecture.md
 │   │   ├── README.md
 │   │   ├── risk_gate_and_execution_fortress_hardening.md
@@ -3399,4 +3401,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3069
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3071
