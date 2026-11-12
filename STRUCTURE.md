@@ -917,6 +917,11 @@ Monika/
 │       │   │   │   │   │   ├── prng.rs
 │       │   │   │   │   │   ├── risk_parity.rs
 │       │   │   │   │   │   └── turnover.rs
+│       │   │   │   │   ├── simulation/
+│       │   │   │   │   │   ├── alignment.rs
+│       │   │   │   │   │   ├── metrics.rs
+│       │   │   │   │   │   ├── mod.rs
+│       │   │   │   │   │   └── trade_outcome.rs
 │       │   │   │   │   ├── smc/
 │       │   │   │   │   │   ├── fvg.rs
 │       │   │   │   │   │   ├── mod.rs
@@ -2566,6 +2571,7 @@ Monika/
 │   │   ├── test_polars_bridge.py
 │   │   ├── test_rust_kernels_parity.py
 │   │   ├── test_rust_native_bridge.py
+│   │   ├── test_rust_simulation_parity.py
 │   │   └── test_tick_coalescer.py
 │   ├── data_sources/
 │   │   ├── __init__.py
@@ -3337,4 +3343,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 292 | **Total Tracked Files**: 3015
+**Total Tracked Directories**: 293 | **Total Tracked Files**: 3020
