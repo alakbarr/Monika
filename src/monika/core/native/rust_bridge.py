@@ -64,6 +64,34 @@ def _get_shared_lib_path() -> Optional[Path]:
     return None
 
 
+class CSimulatedTradeOutcome(ctypes.Structure):
+    _fields_ = [
+        ("exit_price", ctypes.c_double),
+        ("exit_reason", ctypes.c_int32),  # 0=SL, 1=TP, 2=TimeExit
+        ("bars_held", ctypes.c_int32),
+        ("exit_timestamp", ctypes.c_int64),
+        ("r_multiple", ctypes.c_double),
+        ("equity_return", ctypes.c_double),
+        ("pnl_pct", ctypes.c_double),
+    ]
+
+
+class CPerformanceSummaryMetrics(ctypes.Structure):
+    _fields_ = [
+        ("total_trades", ctypes.c_int32),
+        ("winning_trades", ctypes.c_int32),
+        ("losing_trades", ctypes.c_int32),
+        ("win_rate_pct", ctypes.c_double),
+        ("profit_factor", ctypes.c_double),
+        ("max_drawdown_pct", ctypes.c_double),
+        ("total_pnl_pct", ctypes.c_double),
+        ("calmar_ratio", ctypes.c_double),
+        ("mean_return", ctypes.c_double),
+        ("std_return", ctypes.c_double),
+        ("per_trade_sharpe", ctypes.c_double),
+    ]
+
+
 def _load_library() -> Optional[ctypes.CDLL]:
     """
     Load the native library with shadow copying on Windows to prevent file-locking.
@@ -575,6 +603,76 @@ def _load_library() -> Optional[ctypes.CDLL]:
                 fn = getattr(lib, fn_name)
                 fn.argtypes = [f64_p, ctypes.c_size_t, ctypes.c_size_t, f64_p]
                 fn.restype = ctypes.c_int32
+
+        # 37. Simulation: Multi-timeframe alignment
+        if hasattr(lib, "monika_sim_align_timeframes_i64"):
+            lib.monika_sim_align_timeframes_i64.argtypes = [
+                i64_p,
+                ctypes.c_size_t,
+                i64_p,
+                ctypes.c_size_t,
+                i64_p,
+            ]
+            lib.monika_sim_align_timeframes_i64.restype = ctypes.c_int32
+
+        # 38. Simulation: Single & Batch Trade Outcomes
+        i32_p = ctypes.POINTER(ctypes.c_int32)
+        if hasattr(lib, "monika_sim_trade_outcome_f64"):
+            lib.monika_sim_trade_outcome_f64.argtypes = [
+                ctypes.c_int32,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_double,
+                ctypes.c_size_t,
+                f64_p,
+                f64_p,
+                f64_p,
+                f64_p,
+                i64_p,
+                ctypes.c_size_t,
+                ctypes.POINTER(CSimulatedTradeOutcome),
+            ]
+            lib.monika_sim_trade_outcome_f64.restype = ctypes.c_int32
+
+        if hasattr(lib, "monika_sim_batch_trade_outcomes_f64"):
+            lib.monika_sim_batch_trade_outcomes_f64.argtypes = [
+                i32_p,
+                usize_p,
+                f64_p,
+                f64_p,
+                f64_p,
+                ctypes.c_size_t,
+                ctypes.c_double,
+                ctypes.c_size_t,
+                f64_p,
+                f64_p,
+                f64_p,
+                f64_p,
+                i64_p,
+                ctypes.c_size_t,
+                ctypes.POINTER(CSimulatedTradeOutcome),
+            ]
+            lib.monika_sim_batch_trade_outcomes_f64.restype = ctypes.c_int32
+
+        # 39. Simulation: Performance Summary & Equity Drawdown
+        if hasattr(lib, "monika_sim_performance_summary_f64"):
+            lib.monika_sim_performance_summary_f64.argtypes = [
+                f64_p,
+                ctypes.c_size_t,
+                ctypes.POINTER(CPerformanceSummaryMetrics),
+            ]
+            lib.monika_sim_performance_summary_f64.restype = ctypes.c_int32
+
+        if hasattr(lib, "monika_sim_equity_and_drawdown_f64"):
+            lib.monika_sim_equity_and_drawdown_f64.argtypes = [
+                f64_p,
+                ctypes.c_size_t,
+                f64_p,
+                f64_p,
+                f64_p,
+            ]
+            lib.monika_sim_equity_and_drawdown_f64.restype = ctypes.c_int32
 
         _LIB_INSTANCE = lib
         logger.info(f"[RustBridge] Successfully loaded native Rust accelerator from {load_path}")
@@ -2342,3 +2440,317 @@ def ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]:
         out.ctypes.data_as(f64_p),
     )
     return out if res == 0 else None
+
+
+def sim_align_timeframes_i64(
+    primary_timestamps: np.ndarray,
+    secondary_timestamps: np.ndarray,
+) -> Optional[np.ndarray]:
+    """
+    Monotonic multi-timeframe timestamp alignment for zero-lookahead backtesting.
+    For each timestamp in primary, finds the rightmost index in secondary where secondary[k] <= primary[i].
+    Returns int64 array of indices, with -1 for times before secondary start.
+    """
+    n_p = len(primary_timestamps)
+    n_s = len(secondary_timestamps)
+    if n_p == 0 or n_s == 0:
+        return None
+
+    lib = _load_library()
+    if lib is not None and hasattr(lib, "monika_sim_align_timeframes_i64"):
+        p_arr = np.ascontiguousarray(primary_timestamps, dtype=np.int64)
+        s_arr = np.ascontiguousarray(secondary_timestamps, dtype=np.int64)
+        out = np.full(n_p, -1, dtype=np.int64)
+        i64_p = ctypes.POINTER(ctypes.c_int64)
+        res = lib.monika_sim_align_timeframes_i64(
+            p_arr.ctypes.data_as(i64_p),
+            ctypes.c_size_t(n_p),
+            s_arr.ctypes.data_as(i64_p),
+            ctypes.c_size_t(n_s),
+            out.ctypes.data_as(i64_p),
+        )
+        if res == 0:
+            return out
+
+    # Python monotonic two-pointer fallback
+    p_arr = np.ascontiguousarray(primary_timestamps, dtype=np.int64)
+    s_arr = np.ascontiguousarray(secondary_timestamps, dtype=np.int64)
+    out = np.full(n_p, -1, dtype=np.int64)
+    sec_idx = 0
+    for i in range(n_p):
+        p_val = p_arr[i]
+        while sec_idx < n_s and s_arr[sec_idx] <= p_val:
+            sec_idx += 1
+        if sec_idx > 0:
+            out[i] = sec_idx - 1
+    return out
+
+
+def sim_trade_outcome_f64(
+    direction: int,
+    entry_price: float,
+    sl: float,
+    tp: float,
+    future_opens: np.ndarray,
+    future_highs: np.ndarray,
+    future_lows: np.ndarray,
+    future_closes: np.ndarray,
+    future_timestamps: np.ndarray,
+    slippage_cost: float = 0.0,
+    max_hold_bars: int = 0,
+) -> Optional[dict[str, Any]]:
+    """
+    Simulates zero-lookahead forward intra-bar trade outcome.
+    Direction: 1 for Buy, -1 for Sell.
+    Returns dict containing: exit_price, exit_reason, bars_held, exit_timestamp,
+    r_multiple, equity_return, pnl_pct.
+    """
+    n = len(future_opens)
+    if (
+        n == 0
+        or len(future_highs) != n
+        or len(future_lows) != n
+        or len(future_closes) != n
+        or len(future_timestamps) != n
+    ):
+        return None
+
+    lib = _load_library()
+    if lib is not None and hasattr(lib, "monika_sim_trade_outcome_f64"):
+        f64_p = ctypes.POINTER(ctypes.c_double)
+        i64_p = ctypes.POINTER(ctypes.c_int64)
+        c_outcome = CSimulatedTradeOutcome()
+        o_arr = np.ascontiguousarray(future_opens, dtype=np.float64)
+        h_arr = np.ascontiguousarray(future_highs, dtype=np.float64)
+        l_arr = np.ascontiguousarray(future_lows, dtype=np.float64)
+        c_arr = np.ascontiguousarray(future_closes, dtype=np.float64)
+        t_arr = np.ascontiguousarray(future_timestamps, dtype=np.int64)
+
+        res = lib.monika_sim_trade_outcome_f64(
+            ctypes.c_int32(int(direction)),
+            ctypes.c_double(float(entry_price)),
+            ctypes.c_double(float(sl)),
+            ctypes.c_double(float(tp)),
+            ctypes.c_double(float(slippage_cost)),
+            ctypes.c_size_t(int(max_hold_bars)),
+            o_arr.ctypes.data_as(f64_p),
+            h_arr.ctypes.data_as(f64_p),
+            l_arr.ctypes.data_as(f64_p),
+            c_arr.ctypes.data_as(f64_p),
+            t_arr.ctypes.data_as(i64_p),
+            ctypes.c_size_t(n),
+            ctypes.byref(c_outcome),
+        )
+        if res == 0:
+            reasons = {0: "stop_loss", 1: "take_profit", 2: "time_exit"}
+            return {
+                "exit_price": float(c_outcome.exit_price),
+                "exit_reason": reasons.get(c_outcome.exit_reason, "unknown"),
+                "bars_held": int(c_outcome.bars_held),
+                "exit_timestamp": int(c_outcome.exit_timestamp),
+                "r_multiple": float(c_outcome.r_multiple),
+                "equity_return": float(c_outcome.equity_return),
+                "pnl_pct": float(c_outcome.pnl_pct),
+            }
+
+    # Pure Python fallback
+    max_bars = min(max_hold_bars, n) if max_hold_bars > 0 else n
+    exit_price = entry_price
+    exit_reason = "time_exit"
+    exit_time = int(future_timestamps[0])
+    bars_held = 0
+
+    for idx in range(max_bars):
+        f_open = float(future_opens[idx])
+        f_high = float(future_highs[idx])
+        f_low = float(future_lows[idx])
+        bars_held += 1
+        exit_time = int(future_timestamps[idx])
+
+        if direction == 1:
+            if f_open <= sl:
+                exit_price = f_open - slippage_cost
+                exit_reason = "stop_loss"
+                break
+            if f_low <= sl and f_high >= tp:
+                exit_price = sl - slippage_cost
+                exit_reason = "stop_loss"
+                break
+            elif f_low <= sl:
+                exit_price = sl - slippage_cost
+                exit_reason = "stop_loss"
+                break
+            elif f_high >= tp:
+                exit_price = tp
+                exit_reason = "take_profit"
+                break
+        else:
+            if f_open >= sl:
+                exit_price = f_open + slippage_cost
+                exit_reason = "stop_loss"
+                break
+            if f_high >= sl and f_low <= tp:
+                exit_price = sl + slippage_cost
+                exit_reason = "stop_loss"
+                break
+            elif f_high >= sl:
+                exit_price = sl + slippage_cost
+                exit_reason = "stop_loss"
+                break
+            elif f_low <= tp:
+                exit_price = tp
+                exit_reason = "take_profit"
+                break
+
+        if idx == max_bars - 1:
+            exit_price = float(future_closes[idx])
+            exit_reason = "time_exit"
+
+    price_diff = (exit_price - entry_price) if direction == 1 else (entry_price - exit_price)
+    risk_dist = abs(entry_price - sl)
+    r_multiple = (
+        (price_diff / risk_dist)
+        if risk_dist > 1e-7
+        else ((price_diff / entry_price) * 100.0 if entry_price > 0 else 0.0)
+    )
+    equity_return = r_multiple * 0.01
+    pnl_pct = r_multiple * 1.0
+
+    return {
+        "exit_price": exit_price,
+        "exit_reason": exit_reason,
+        "bars_held": bars_held,
+        "exit_timestamp": exit_time,
+        "r_multiple": r_multiple,
+        "equity_return": equity_return,
+        "pnl_pct": pnl_pct,
+    }
+
+
+def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]:
+    """
+    Computes performance summary metrics: win rate, profit factor, max drawdown,
+    total pnl %, calmar ratio, mean return, std return, per-trade sharpe.
+    """
+    n = len(returns)
+    if n == 0:
+        return None
+    r_arr = np.asarray(returns, dtype=np.float64)
+    if np.isnan(r_arr).any():
+        return None
+
+    lib = _load_library()
+    if lib is not None and hasattr(lib, "monika_sim_performance_summary_f64"):
+        f64_p = ctypes.POINTER(ctypes.c_double)
+        c_metrics = CPerformanceSummaryMetrics()
+        r_arr_c = np.ascontiguousarray(r_arr, dtype=np.float64)
+        res = lib.monika_sim_performance_summary_f64(
+            r_arr_c.ctypes.data_as(f64_p),
+            ctypes.c_size_t(n),
+            ctypes.byref(c_metrics),
+        )
+        if res == 0:
+            return {
+                "total_trades": int(c_metrics.total_trades),
+                "winning_trades": int(c_metrics.winning_trades),
+                "losing_trades": int(c_metrics.losing_trades),
+                "win_rate_pct": float(c_metrics.win_rate_pct),
+                "profit_factor": float(c_metrics.profit_factor),
+                "max_drawdown_pct": float(c_metrics.max_drawdown_pct),
+                "total_pnl_pct": float(c_metrics.total_pnl_pct),
+                "calmar_ratio": float(c_metrics.calmar_ratio),
+                "mean_return": float(c_metrics.mean_return),
+                "std_return": float(c_metrics.std_return),
+                "per_trade_sharpe": float(c_metrics.per_trade_sharpe),
+            }
+
+    # Python fallback
+    r_arr = np.asarray(returns, dtype=np.float64)
+    wins = r_arr[r_arr > 0.0]
+    losses = r_arr[r_arr < 0.0]
+    total_trades = len(r_arr)
+    win_rate_pct = (len(wins) / total_trades) * 100.0
+    sum_wins = float(np.sum(wins)) if len(wins) > 0 else 0.0
+    sum_losses = float(np.abs(np.sum(losses))) if len(losses) > 0 else 0.0
+    profit_factor = (sum_wins / sum_losses) if sum_losses > 1e-9 else (10.0 if sum_wins > 0 else 0.0)
+
+    equity = 1.0
+    peak = 1.0
+    max_dd = 0.0
+    for r in r_arr:
+        equity *= 1.0 + float(r)
+        if equity > peak:
+            peak = equity
+        dd = ((peak - equity) / peak) * 100.0 if peak > 0.0 else 0.0
+        if dd > max_dd:
+            max_dd = dd
+
+    mean_ret = float(np.mean(r_arr))
+    std_ret = float(np.std(r_arr, ddof=1)) if len(r_arr) > 1 else 1e-6
+    per_trade_sharpe = mean_ret / std_ret
+    total_pnl_pct = (equity - 1.0) * 100.0
+    calmar_ratio = (total_pnl_pct / max_dd) if max_dd > 0.01 else (10.0 if total_pnl_pct > 0 else 0.0)
+
+    return {
+        "total_trades": total_trades,
+        "winning_trades": len(wins),
+        "losing_trades": len(losses),
+        "win_rate_pct": win_rate_pct,
+        "profit_factor": profit_factor,
+        "max_drawdown_pct": max_dd,
+        "total_pnl_pct": total_pnl_pct,
+        "calmar_ratio": calmar_ratio,
+        "mean_return": mean_ret,
+        "std_return": std_ret,
+        "per_trade_sharpe": per_trade_sharpe,
+    }
+
+
+def sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]:
+    """
+    Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
+    Returns: (equity_array, drawdown_array, max_drawdown_pct)
+    """
+    n = len(returns)
+    if n == 0:
+        return None
+    r_arr = np.asarray(returns, dtype=np.float64)
+    if np.isnan(r_arr).any():
+        return None
+
+    lib = _load_library()
+    if lib is not None and hasattr(lib, "monika_sim_equity_and_drawdown_f64"):
+        f64_p = ctypes.POINTER(ctypes.c_double)
+        r_arr_c = np.ascontiguousarray(r_arr, dtype=np.float64)
+        out_equity = np.zeros(n, dtype=np.float64)
+        out_drawdown = np.zeros(n, dtype=np.float64)
+        max_dd = ctypes.c_double(0.0)
+
+        res = lib.monika_sim_equity_and_drawdown_f64(
+            r_arr_c.ctypes.data_as(f64_p),
+            ctypes.c_size_t(n),
+            out_equity.ctypes.data_as(f64_p),
+            out_drawdown.ctypes.data_as(f64_p),
+            ctypes.byref(max_dd),
+        )
+        if res == 0:
+            return out_equity, out_drawdown, float(max_dd.value)
+
+    # Python fallback
+    r_arr = np.asarray(returns, dtype=np.float64)
+    out_equity = np.zeros(n, dtype=np.float64)
+    out_drawdown = np.zeros(n, dtype=np.float64)
+    equity = 1.0
+    peak = 1.0
+    max_dd = 0.0
+    for i, r in enumerate(r_arr):
+        equity *= 1.0 + float(r)
+        if equity > peak:
+            peak = equity
+        dd = ((peak - equity) / peak) * 100.0 if peak > 0.0 else 0.0
+        if dd > max_dd:
+            max_dd = dd
+        out_equity[i] = equity
+        out_drawdown[i] = dd
+
+    return out_equity, out_drawdown, max_dd

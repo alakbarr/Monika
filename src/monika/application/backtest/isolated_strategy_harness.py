@@ -834,6 +834,15 @@ class IsolatedStrategyBacktestHarness:
         evaluation_errors = 0
         error_samples: List[str] = []
 
+        primary_opens = np.array([float(c.open) for c in primary_candles], dtype=np.float64)
+        primary_highs = np.array([float(c.high) for c in primary_candles], dtype=np.float64)
+        primary_lows = np.array([float(c.low) for c in primary_candles], dtype=np.float64)
+        primary_closes = np.array([float(c.close) for c in primary_candles], dtype=np.float64)
+        primary_timestamps = np.array(
+            [int(c["time"].timestamp()) if isinstance(c.get("time"), datetime) else 0 for c in primary_candles],
+            dtype=np.int64,
+        )
+
         i = burn_in_bars
         m15_idx = 0
         h4_idx = 0
@@ -938,69 +947,94 @@ class IsolatedStrategyBacktestHarness:
                 continue
 
             # Forward bar-by-bar outcome simulation with conservative intra-bar sequencing and gap modeling
-            exit_price = entry_price
-            exit_reason = "time_exit"
-            exit_time = cur_time
-            bars_held = 0
+            from monika.core.native.rust_bridge import sim_trade_outcome_f64
 
-            max_eval_bar = min(i + max_hold_bars + 1, len(primary_candles))
-            for f_idx in range(i + 1, max_eval_bar):
-                f_bar = primary_candles[f_idx]
-                f_open = float(f_bar.open)
-                f_high = float(f_bar.high)
-                f_low = float(f_bar.low)
-                bars_held += 1
-                exit_time = f_bar.get("time") or (cur_time + timedelta(hours=bars_held))
-
-                if sig.direction == "buy":
-                    # Gap open past stop loss
-                    if f_open <= sl:
-                        exit_price = f_open - self.slippage_cost
-                        exit_reason = "stop_loss"
-                        break
-                    # Intra-bar collision: conservative worst-case
-                    if f_low <= sl and f_high >= tp:
-                        exit_price = sl - self.slippage_cost
-                        exit_reason = "stop_loss"
-                        break
-                    elif f_low <= sl:
-                        exit_price = sl - self.slippage_cost
-                        exit_reason = "stop_loss"
-                        break
-                    elif f_high >= tp:
-                        exit_price = tp
-                        exit_reason = "take_profit"
-                        break
-                else:  # sell
-                    # Gap open past stop loss
-                    if f_open >= sl:
-                        exit_price = f_open + self.slippage_cost
-                        exit_reason = "stop_loss"
-                        break
-                    # Intra-bar collision: conservative worst-case
-                    if f_high >= sl and f_low <= tp:
-                        exit_price = sl + self.slippage_cost
-                        exit_reason = "stop_loss"
-                        break
-                    elif f_high >= sl:
-                        exit_price = sl + self.slippage_cost
-                        exit_reason = "stop_loss"
-                        break
-                    elif f_low <= tp:
-                        exit_price = tp
-                        exit_reason = "take_profit"
-                        break
-            else:
-                last_held_bar = primary_candles[max_eval_bar - 1]
-                exit_price = float(last_held_bar.close)
-                exit_reason = "time_exit"
-
-            ret_equity, ret_pct, r_mult = self._calculate_trade_pnl(
-                direction=sig.direction,
+            fast_outcome = sim_trade_outcome_f64(
+                direction=1 if sig.direction == "buy" else -1,
                 entry_price=entry_price,
-                exit_price=exit_price,
                 sl=sl,
+                tp=tp,
+                future_opens=primary_opens[i + 1 :],
+                future_highs=primary_highs[i + 1 :],
+                future_lows=primary_lows[i + 1 :],
+                future_closes=primary_closes[i + 1 :],
+                future_timestamps=primary_timestamps[i + 1 :],
+                slippage_cost=self.slippage_cost,
+                max_hold_bars=max_hold_bars,
             )
+
+            if fast_outcome is not None:
+                exit_price = fast_outcome["exit_price"]
+                exit_reason = fast_outcome["exit_reason"]
+                bars_held = fast_outcome["bars_held"]
+                exit_time = cur_time + timedelta(hours=bars_held)
+                ret_equity = round(fast_outcome["equity_return"], 5)
+                ret_pct = round(fast_outcome["pnl_pct"], 3)
+                r_mult = round(fast_outcome["r_multiple"], 3)
+            else:
+                exit_price = entry_price
+                exit_reason = "time_exit"
+                exit_time = cur_time
+                bars_held = 0
+
+                max_eval_bar = min(i + max_hold_bars + 1, len(primary_candles))
+                for f_idx in range(i + 1, max_eval_bar):
+                    f_bar = primary_candles[f_idx]
+                    f_open = float(f_bar.open)
+                    f_high = float(f_bar.high)
+                    f_low = float(f_bar.low)
+                    bars_held += 1
+                    exit_time = f_bar.get("time") or (cur_time + timedelta(hours=bars_held))
+
+                    if sig.direction == "buy":
+                        # Gap open past stop loss
+                        if f_open <= sl:
+                            exit_price = f_open - self.slippage_cost
+                            exit_reason = "stop_loss"
+                            break
+                        # Intra-bar collision: conservative worst-case
+                        if f_low <= sl and f_high >= tp:
+                            exit_price = sl - self.slippage_cost
+                            exit_reason = "stop_loss"
+                            break
+                        elif f_low <= sl:
+                            exit_price = sl - self.slippage_cost
+                            exit_reason = "stop_loss"
+                            break
+                        elif f_high >= tp:
+                            exit_price = tp
+                            exit_reason = "take_profit"
+                            break
+                    else:  # sell
+                        # Gap open past stop loss
+                        if f_open >= sl:
+                            exit_price = f_open + self.slippage_cost
+                            exit_reason = "stop_loss"
+                            break
+                        # Intra-bar collision: conservative worst-case
+                        if f_high >= sl and f_low <= tp:
+                            exit_price = sl + self.slippage_cost
+                            exit_reason = "stop_loss"
+                            break
+                        elif f_high >= sl:
+                            exit_price = sl + self.slippage_cost
+                            exit_reason = "stop_loss"
+                            break
+                        elif f_low <= tp:
+                            exit_price = tp
+                            exit_reason = "take_profit"
+                            break
+                else:
+                    last_held_bar = primary_candles[max_eval_bar - 1]
+                    exit_price = float(last_held_bar.close)
+                    exit_reason = "time_exit"
+
+                ret_equity, ret_pct, r_mult = self._calculate_trade_pnl(
+                    direction=sig.direction,
+                    entry_price=entry_price,
+                    exit_price=exit_price,
+                    sl=sl,
+                )
             trade_returns.append(ret_equity)
             trade_records.append(
                 StrategyTradeRecord(
@@ -1061,16 +1095,24 @@ class IsolatedStrategyBacktestHarness:
             else 0.0
         )
 
-        equity = 1.0
-        peak = 1.0
-        max_dd = 0.0
-        for r in returns:
-            equity *= 1.0 + r
-            if equity > peak:
-                peak = equity
-            dd = ((peak - equity) / peak) * 100.0 if peak > 0 else 0.0
-            if dd > max_dd:
-                max_dd = dd
+        # Fast-path via native Rust equity & drawdown evaluator
+        from monika.core.native.rust_bridge import sim_equity_and_drawdown_f64
+
+        native_res = sim_equity_and_drawdown_f64(np.asarray(returns, dtype=np.float64)) if returns else None
+        if native_res is not None:
+            eq_arr, _, max_dd = native_res
+            equity = float(eq_arr[-1]) if len(eq_arr) > 0 else 1.0
+        else:
+            equity = 1.0
+            peak = 1.0
+            max_dd = 0.0
+            for r in returns:
+                equity *= 1.0 + r
+                if equity > peak:
+                    peak = equity
+                dd = ((peak - equity) / peak) * 100.0 if peak > 0 else 0.0
+                if dd > max_dd:
+                    max_dd = dd
 
         total_pnl_pct = round((equity - 1.0) * 100.0, 2)
         calmar_ratio = round(total_pnl_pct / max_dd, 2) if max_dd > 0.01 else (10.0 if total_pnl_pct > 0 else 0.0)

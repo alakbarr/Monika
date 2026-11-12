@@ -670,6 +670,8 @@
 #### `rust_bridge.py`
 - **Path**: [`src/monika/core/native/rust_bridge.py`](src/monika/core/native/rust_bridge.py)
 - **Classes**:
+  - `class CSimulatedTradeOutcome(ctypes.Structure)`
+  - `class CPerformanceSummaryMetrics(ctypes.Structure)`
   - `class NativeRingBufferHandle`: Wrapper around raw pointer to NativeCandleRingBuffer with deterministic cleanup.
     - `__init__(capacity: int)`
     - `clear() -> None`
@@ -720,6 +722,10 @@
   - `ts_std_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling sample standard deviation (ddof=1) with strict warmup -> NaN.
   - `ts_max_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling maximum with strict warmup -> NaN.
   - `ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling minimum with strict warmup -> NaN.
+  - `sim_align_timeframes_i64(primary_timestamps: np.ndarray, secondary_timestamps: np.ndarray) -> Optional[np.ndarray]`: Monotonic multi-timeframe timestamp alignment for zero-lookahead backtesting.
+  - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
+  - `sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]`: Computes performance summary metrics: win rate, profit factor, max drawdown,
+  - `sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]`: Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
 
 ### Folder: `src/monika/core/primitives` <a id="folder-srcmonikacoreprimitives"></a>
 

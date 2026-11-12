@@ -1,0 +1,265 @@
+// ==============================================================================
+// File: simulation/metrics.rs
+// Description: High-performance quantitative performance and equity drawdown evaluator.
+// ==============================================================================
+
+use crate::error::MonikaError;
+
+/// Quantitative summary metrics of a backtest or live trading run.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PerformanceSummaryMetrics {
+    pub total_trades: i32,
+    pub winning_trades: i32,
+    pub losing_trades: i32,
+    pub win_rate_pct: f64,
+    pub profit_factor: f64,
+    pub max_drawdown_pct: f64,
+    pub total_pnl_pct: f64,
+    pub calmar_ratio: f64,
+    pub mean_return: f64,
+    pub std_return: f64,
+    pub per_trade_sharpe: f64,
+}
+
+impl Default for PerformanceSummaryMetrics {
+    fn default() -> Self {
+        Self {
+            total_trades: 0,
+            winning_trades: 0,
+            losing_trades: 0,
+            win_rate_pct: 0.0,
+            profit_factor: 0.0,
+            max_drawdown_pct: 0.0,
+            total_pnl_pct: 0.0,
+            calmar_ratio: 0.0,
+            mean_return: 0.0,
+            std_return: 0.0,
+            per_trade_sharpe: 0.0,
+        }
+    }
+}
+
+/// Evaluates compound equity curve and returns maximum drawdown percentage.
+pub fn compute_equity_and_drawdown(
+    returns: &[f64],
+    out_equity: &mut [f64],
+    out_drawdown: &mut [f64],
+) -> Result<f64, MonikaError> {
+    let n = returns.len();
+    if n == 0 || out_equity.len() != n || out_drawdown.len() != n {
+        return Err(MonikaError::InvalidDimensions(
+            "Array lengths must match and be non-empty".to_string(),
+        ));
+    }
+
+    let mut equity = 1.0f64;
+    let mut peak = 1.0f64;
+    let mut max_dd = 0.0f64;
+
+    for i in 0..n {
+        let r = returns[i];
+        if r.is_nan() {
+            return Err(MonikaError::InvalidDimensions("Returns must not contain NaN".to_string()));
+        }
+        equity *= 1.0 + r;
+        if equity > peak {
+            peak = equity;
+        }
+        let dd = if peak > 0.0 {
+            ((peak - equity) / peak) * 100.0
+        } else {
+            0.0
+        };
+        if dd > max_dd {
+            max_dd = dd;
+        }
+        out_equity[i] = equity;
+        out_drawdown[i] = dd;
+    }
+
+    Ok(max_dd)
+}
+
+/// Computes comprehensive quantitative summary metrics over an array of trade returns.
+pub fn compute_performance_summary(
+    returns: &[f64],
+) -> Result<PerformanceSummaryMetrics, MonikaError> {
+    let n = returns.len();
+    if n == 0 {
+        return Ok(PerformanceSummaryMetrics::default());
+    }
+
+    let mut winning_trades = 0i32;
+    let mut losing_trades = 0i32;
+    let mut sum_wins = 0.0f64;
+    let mut sum_losses = 0.0f64;
+    let mut sum_ret = 0.0f64;
+
+    let mut equity = 1.0f64;
+    let mut peak = 1.0f64;
+    let mut max_dd = 0.0f64;
+
+    for &r in returns {
+        if r.is_nan() {
+            return Err(MonikaError::InvalidDimensions("Returns must not contain NaN".to_string()));
+        }
+        sum_ret += r;
+        if r > 0.0 {
+            winning_trades += 1;
+            sum_wins += r;
+        } else if r < 0.0 {
+            losing_trades += 1;
+            sum_losses += r.abs();
+        }
+
+        equity *= 1.0 + r;
+        if equity > peak {
+            peak = equity;
+        }
+        let dd = if peak > 0.0 {
+            ((peak - equity) / peak) * 100.0
+        } else {
+            0.0
+        };
+        if dd > max_dd {
+            max_dd = dd;
+        }
+    }
+
+    let total_trades = n as i32;
+    let win_rate_pct = (winning_trades as f64 / total_trades as f64) * 100.0;
+    let profit_factor = if sum_losses > 1e-9 {
+        sum_wins / sum_losses
+    } else if sum_wins > 0.0 {
+        10.0
+    } else {
+        0.0
+    };
+
+    let mean_return = sum_ret / n as f64;
+    let mut variance = 0.0f64;
+    if n > 1 {
+        for &r in returns {
+            let diff = r - mean_return;
+            variance += diff * diff;
+        }
+        variance /= (n - 1) as f64;
+    }
+    let std_return = if variance > 0.0 { variance.sqrt() } else { 1e-6 };
+    let per_trade_sharpe = mean_return / std_return;
+
+    let total_pnl_pct = (equity - 1.0) * 100.0;
+    let calmar_ratio = if max_dd > 0.01 {
+        total_pnl_pct / max_dd
+    } else if total_pnl_pct > 0.0 {
+        10.0
+    } else {
+        0.0
+    };
+
+    Ok(PerformanceSummaryMetrics {
+        total_trades,
+        winning_trades,
+        losing_trades,
+        win_rate_pct,
+        profit_factor,
+        max_drawdown_pct: max_dd,
+        total_pnl_pct,
+        calmar_ratio,
+        mean_return,
+        std_return,
+        per_trade_sharpe,
+    })
+}
+
+// -----------------------------------------------------------------------------
+// Tier 2: C-ABI Foreign Function Interface (ctypes)
+// -----------------------------------------------------------------------------
+
+#[no_mangle]
+pub extern "C" fn monika_sim_performance_summary_f64(
+    returns: *const f64,
+    len: usize,
+    out_metrics: *mut PerformanceSummaryMetrics,
+) -> i32 {
+    if returns.is_null() || out_metrics.is_null() || len == 0 {
+        return -1;
+    }
+
+    let ret_slice = unsafe { std::slice::from_raw_parts(returns, len) };
+
+    match compute_performance_summary(ret_slice) {
+        Ok(metrics) => {
+            unsafe {
+                *out_metrics = metrics;
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn monika_sim_equity_and_drawdown_f64(
+    returns: *const f64,
+    len: usize,
+    out_equity: *mut f64,
+    out_drawdown: *mut f64,
+    out_max_dd: *mut f64,
+) -> i32 {
+    if returns.is_null()
+        || out_equity.is_null()
+        || out_drawdown.is_null()
+        || out_max_dd.is_null()
+        || len == 0
+    {
+        return -1;
+    }
+
+    let ret_slice = unsafe { std::slice::from_raw_parts(returns, len) };
+    let eq_slice = unsafe { std::slice::from_raw_parts_mut(out_equity, len) };
+    let dd_slice = unsafe { std::slice::from_raw_parts_mut(out_drawdown, len) };
+
+    match compute_equity_and_drawdown(ret_slice, eq_slice, dd_slice) {
+        Ok(max_dd) => {
+            unsafe {
+                *out_max_dd = max_dd;
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_performance_summary() {
+        let returns = vec![0.02, -0.01, 0.03, -0.01, 0.02];
+        let summary = compute_performance_summary(&returns).unwrap();
+
+        assert_eq!(summary.total_trades, 5);
+        assert_eq!(summary.winning_trades, 3);
+        assert_eq!(summary.losing_trades, 2);
+        assert!((summary.win_rate_pct - 60.0).abs() < 1e-4);
+        assert!((summary.profit_factor - (0.07 / 0.02)).abs() < 1e-4);
+        assert!(summary.total_pnl_pct > 0.0);
+    }
+
+    #[test]
+    fn test_compute_equity_and_drawdown() {
+        let returns = vec![0.10, -0.05, -0.10, 0.20];
+        let mut eq = vec![0.0; 4];
+        let mut dd = vec![0.0; 4];
+
+        let max_dd = compute_equity_and_drawdown(&returns, &mut eq, &mut dd).unwrap();
+        // Bar 0: eq = 1.10, peak = 1.10, dd = 0.0
+        // Bar 1: eq = 1.10 * 0.95 = 1.045, peak = 1.10, dd = (0.055 / 1.10) * 100 = 5.0%
+        // Bar 2: eq = 1.045 * 0.90 = 0.9405, peak = 1.10, dd = (0.1595 / 1.10) * 100 = 14.5%
+        // Bar 3: eq = 0.9405 * 1.20 = 1.1286, peak = 1.1286, dd = 0.0
+        assert!((max_dd - 14.5).abs() < 1e-3);
+    }
+}
