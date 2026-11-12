@@ -32,6 +32,44 @@ def test_h1_chat_compactor_preserves_user_messages():
     assert user_msgs[2]["content"] == "Should I enter now?"
 
 
+def test_h1_chat_compactor_evicts_older_turns():
+    """H1: In evict_older_turns=True mode, older assistant turns are compacted in-place, shrinking tokens."""
+    compactor = ChatMicroCompactor(max_history_tokens=100, evict_older_turns=True)
+
+    messages = [
+        {"role": "user", "content": "What is the price of EURUSD?"},
+        {"role": "assistant", "content": "EURUSD is at 1.0850. " + "Detailed technical analysis... " * 50},
+        {"role": "user", "content": "Please explain the RSI setup."},
+        {"role": "assistant", "content": "RSI is currently oversold at 28.5. " + "Further breakdown... " * 50},
+        {"role": "user", "content": "Should I enter now?"},
+        {"role": "assistant", "content": "Yes, enter with tight SL at 1.0820."},
+    ]
+
+    compacted = compactor.compact_history(messages)
+
+    # User messages preserved verbatim
+    user_msgs = [m for m in compacted if m["role"] == "user"]
+    assert len(user_msgs) == 3
+    assert user_msgs[0]["content"] == "What is the price of EURUSD?"
+
+    # Role alternation preserved (6 messages total)
+    assert len(compacted) == 6
+    assert compacted[0]["role"] == "user"
+    assert compacted[1]["role"] == "assistant"
+    assert compacted[1]["_compacted"] is True
+    assert "[Ringkasan respons sebelumnya:" in compacted[1]["content"]
+
+    # Recent assistant tail preserved verbatim
+    assert compacted[5]["content"] == "Yes, enter with tight SL at 1.0820."
+
+    # Monotonic token reduction achieved
+    from monika.infrastructure.llm.prompt_compressor import estimate_tokens
+
+    assert sum(estimate_tokens(str(m["content"])) for m in compacted) < sum(
+        estimate_tokens(str(m["content"])) for m in messages
+    )
+
+
 def test_m3_denial_circuit_breaker():
     """M3: 3 consecutive proposal denials trigger circuit breaker; resume_proposals resets it."""
     agent = ChatAgent(user_id=12345, settings={})

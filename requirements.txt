@@ -8,6 +8,7 @@ llmlingua>=0.2.2
 
 # Data Acquisition & Scraping
 DrissionPage>=4.0.0
+playwright>=1.44.0
 yfinance>=0.2.40
 feedparser>=6.0.0
 beautifulsoup4>=4.12.0
@@ -59,6 +60,7 @@ concurrent-log-handler>=0.9.25
 textual>=0.86.0
 prompt-toolkit>=3.0.0
 rich>=13.0.0
+pyte>=0.8.2
 
 # HTTP Client (async)
 aiohttp>=3.9.0

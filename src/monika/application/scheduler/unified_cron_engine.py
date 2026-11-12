@@ -206,6 +206,7 @@ class UnifiedCronEngine:
         self._execution_callbacks: List[Callable[[UnifiedCronJob], None]] = []
         self._running_jobs: Dict[str, float] = {}
         self._channel_dispatcher: Optional[Callable[[UnifiedCronJob, str], None]] = None
+        self._wake_event = threading.Event()
         self._init_db()
 
     def _get_connection(self) -> sqlite3.Connection:
@@ -426,6 +427,7 @@ class UnifiedCronEngine:
             f"[UnifiedCronEngine] Registered job '{job_id}' ({desc}) -> Next run at "
             f"{datetime.datetime.fromtimestamp(next_run).strftime('%Y-%m-%d %H:%M:%S UTC')}"
         )
+        self._wake_event.set()
         return job
 
     def unregister_job(self, job_id: str) -> bool:
@@ -507,6 +509,7 @@ class UnifiedCronEngine:
         """Stops the background scheduler thread and outbox flusher."""
         with self._lock:
             self._is_running = False
+            self._wake_event.set()
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=2.0)
         if self._outbox_thread and self._outbox_thread.is_alive():
@@ -527,15 +530,38 @@ class UnifiedCronEngine:
             except Exception:
                 pass
 
+    def get_nearest_due_time(self) -> Optional[float]:
+        """Query the earliest next_run_at timestamp among active, non-pending jobs."""
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                cursor = conn.cursor()
+                cursor.execute("SELECT MIN(next_run_at) FROM cron_jobs WHERE is_active = 1 AND pending_slot = 0")
+                row = cursor.fetchone()
+                if row and row[0] is not None:
+                    return float(row[0])
+                return None
+            finally:
+                conn.close()
+
     def _tick_loop(self) -> None:
-        """Main periodic evaluation loop."""
+        """Main periodic evaluation loop with adaptive nearest-deadline timing."""
         while self._is_running:
             try:
                 self.check_hung_jobs()
                 self._evaluate_due_jobs(async_dispatch=True)
             except Exception as exc:
                 logger.error(f"[UnifiedCronEngine] Error in tick loop: {exc}", exc_info=True)
-            time.sleep(self.tick_interval_seconds)
+
+            nearest = self.get_nearest_due_time()
+            if nearest is not None:
+                now = time.time()
+                timeout = max(0.0, min(self.tick_interval_seconds, nearest - now))
+            else:
+                timeout = self.tick_interval_seconds
+
+            self._wake_event.wait(timeout=timeout)
+            self._wake_event.clear()
 
     def _evaluate_due_jobs(self, async_dispatch: bool = False) -> None:
         """

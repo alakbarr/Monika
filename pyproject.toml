@@ -54,6 +54,7 @@ dependencies = [
     "openai>=1.14.0",
     # Data Acquisition & Scraping
     "DrissionPage>=4.0.0",
+    "playwright>=1.44.0",
     "yfinance>=0.2.40",
     "feedparser>=6.0.0",
     "beautifulsoup4>=4.12.0",
@@ -65,6 +66,7 @@ dependencies = [
     "MetaTrader5>=5.0.45; sys_platform == 'win32'",
     "rpyc>=5.3.0; sys_platform != 'win32'",
     "uvloop>=0.20.0; sys_platform == 'linux'",
+    "pyte>=0.8.2",
 ]
 
 [project.optional-dependencies]

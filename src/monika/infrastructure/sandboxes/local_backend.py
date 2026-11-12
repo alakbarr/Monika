@@ -29,6 +29,108 @@ logger = logging.getLogger(__name__)
 _IS_WINDOWS = sys.platform == "win32"
 MAX_OUTPUT_CHARS = 2_000_000
 
+if _IS_WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", ctypes.c_uint32),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", ctypes.c_uint32),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", ctypes.c_uint32),
+            ("SchedulingClass", ctypes.c_uint32),
+        ]
+
+    class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    _JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x00001000
+    _JobObjectExtendedLimitInformation = 9
+
+    def _create_confined_job_object() -> Any:
+        """Create a Win32 Job Object with KILL_ON_JOB_CLOSE to eliminate orphan processes."""
+        try:
+            h_job = ctypes.windll.kernel32.CreateJobObjectW(None, None)
+            if not h_job:
+                return None
+            info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = (
+                _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | _JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+            )
+            res = ctypes.windll.kernel32.SetInformationJobObject(
+                h_job,
+                _JobObjectExtendedLimitInformation,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            )
+            if not res:
+                info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                ctypes.windll.kernel32.SetInformationJobObject(
+                    h_job,
+                    _JobObjectExtendedLimitInformation,
+                    ctypes.byref(info),
+                    ctypes.sizeof(info),
+                )
+            return h_job
+        except Exception as exc:
+            logger.debug(f"[LocalBackend] Win32 Job Object creation failed: {exc}")
+            return None
+
+    def _assign_process_to_job(h_job: Any, proc: subprocess.Popen[Any]) -> bool:
+        """Assign Popen process handle to Win32 Job Object."""
+        try:
+            handle = getattr(proc, "_handle", None)
+            if handle is not None and h_job:
+                return bool(ctypes.windll.kernel32.AssignProcessToJobObject(h_job, wintypes.HANDLE(int(handle))))
+            return False
+        except Exception:
+            return False
+
+    def _terminate_and_close_job(h_job: Any) -> None:
+        """Terminate all processes in the job object and close the handle."""
+        if h_job:
+            try:
+                ctypes.windll.kernel32.TerminateJobObject(h_job, 1)
+            except Exception:
+                pass
+            try:
+                ctypes.windll.kernel32.CloseHandle(h_job)
+            except Exception:
+                pass
+else:
+
+    def _create_confined_job_object() -> Any:
+        return None
+
+    def _assign_process_to_job(h_job: Any, proc: subprocess.Popen[Any]) -> bool:
+        return False
+
+    def _terminate_and_close_job(h_job: Any) -> None:
+        pass
+
 
 class LocalTerminalBackend(BaseTerminalBackend):
     """Local OS execution backend."""
@@ -62,6 +164,7 @@ class LocalTerminalBackend(BaseTerminalBackend):
         else:
             preexec_fn = getattr(os, "setsid", None)
 
+        h_job = _create_confined_job_object() if _IS_WINDOWS else None
         proc: subprocess.Popen[str] | None = None
         try:
             proc = subprocess.Popen(
@@ -77,6 +180,9 @@ class LocalTerminalBackend(BaseTerminalBackend):
                 encoding="utf-8",
                 errors="replace",
             )
+            if h_job and proc is not None:
+                _assign_process_to_job(h_job, proc)
+
             stdout, stderr = proc.communicate(timeout=timeout)
             if len(stdout) > MAX_OUTPUT_CHARS:
                 stdout = stdout[:MAX_OUTPUT_CHARS] + "\n... [TRUNCATED DUE TO SIZE LIMIT]"
@@ -86,15 +192,22 @@ class LocalTerminalBackend(BaseTerminalBackend):
         except subprocess.TimeoutExpired:
             logger.warning(f"[LocalBackend] Command timed out after {timeout}s: {cmd[:60]}")
             if proc is not None:
-                self._kill_process_tree(proc)
+                self._kill_process_tree(proc, h_job=h_job)
             return "", f"Command timed out after {timeout} seconds.", -1
         except Exception as exc:
             logger.error(f"[LocalBackend] Execution failed: {exc}")
+            if proc is not None:
+                self._kill_process_tree(proc, h_job=h_job)
             return "", str(exc), -1
+        finally:
+            if h_job:
+                _terminate_and_close_job(h_job)
 
-    def _kill_process_tree(self, proc: subprocess.Popen[Any]) -> None:
+    def _kill_process_tree(self, proc: subprocess.Popen[Any], h_job: Any = None) -> None:
         """Kill the process and all its descendants."""
         try:
+            if h_job:
+                _terminate_and_close_job(h_job)
             if sys.platform == "win32":
                 subprocess.run(
                     ["taskkill", "/F", "/T", "/PID", str(proc.pid)],

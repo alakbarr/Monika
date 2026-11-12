@@ -28,8 +28,9 @@ class ChatMicroCompactor:
     ASSISTANT_SUMMARY_MAX_CHARS = 300  # Max chars for compacted assistant turn
     MIN_MESSAGES_TO_COMPACT = 6  # Don't compact if fewer messages
 
-    def __init__(self, max_history_tokens: int = 12000):
+    def __init__(self, max_history_tokens: int = 12000, evict_older_turns: bool = False):
         self.max_history_tokens = max_history_tokens
+        self.evict_older_turns = evict_older_turns
 
     def compact_history(
         self,
@@ -40,9 +41,9 @@ class ChatMicroCompactor:
 
         Strategy:
         1. Calculate total token usage
-        2. If over threshold, find oldest uncompacted assistant message
-        3. Replace assistant content with concise summary marker
-        4. Repeat until under threshold or all compactable turns done
+        2. If over threshold and evict_older_turns is True, compact older assistant turns in-place
+           to concise summaries, monotonically shrinking token consumption while preserving role alternation.
+        3. If evict_older_turns is False, append a single summary boundary turn (Option A).
         """
         if len(messages) < self.MIN_MESSAGES_TO_COMPACT:
             return messages
@@ -54,6 +55,31 @@ class ChatMicroCompactor:
             return messages
 
         result = [dict(m) for m in messages]
+
+        if self.evict_older_turns:
+            # Active Eviction Mode: Compress older assistant turns to shrink token usage monotonically
+            assistant_indices = [
+                idx for idx, m in enumerate(result) if m.get("role") == "assistant" and not m.get("_compacted")
+            ]
+            # Preserve the most recent assistant message (Tail) uncompacted
+            compactable_indices = assistant_indices[:-1] if len(assistant_indices) > 1 else assistant_indices
+
+            compacted_any = False
+            for idx in compactable_indices:
+                content = str(result[idx].get("content", ""))
+                if estimate_tokens(content) > 50:
+                    summary = self._summarize_assistant(content)
+                    result[idx]["content"] = f"[Ringkasan respons sebelumnya: {summary}]"
+                    result[idx]["_compacted"] = True
+                    compacted_any = True
+
+            if compacted_any:
+                tokens_after = sum(estimate_tokens(str(m.get("content", ""))) for m in result)
+                logger.info(
+                    f"Chat in-place micro-compaction: reduced tokens from {total_tokens} to {tokens_after} "
+                    f"({(total_tokens - tokens_after) / max(total_tokens, 1):.1%} reduction)"
+                )
+            return result
 
         # Option A: Append-only summary boundary.
         # Do NOT mutate historical assistant turns in-place (maintains KV prompt-cache invariance).
