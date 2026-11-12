@@ -1163,6 +1163,14 @@ class PositionSizer:
         ):
             return 0.0
 
+        # Fast-path via native Rust deterministic mechanical fortress kernel
+        try:
+            from monika.core.native.rust_bridge import risk_round_lot_down_f64
+
+            return risk_round_lot_down_f64(float(raw), float(step))
+        except Exception:
+            pass
+
         # Strict Decimal floor snapping without float epsilon drift (AGENTS.md §5.5)
         d_raw = Decimal(str(raw))
         d_step = Decimal(str(step))

@@ -14,10 +14,12 @@ pub mod indicators;
 pub mod market;
 pub mod microstructure;
 pub mod portfolio;
+pub mod risk;
 pub mod simulation;
 pub mod smc;
 pub mod statistics;
 
 pub use error::*;
 pub use market::*;
+pub use risk::*;
 pub use simulation::*;

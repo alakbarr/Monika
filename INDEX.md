@@ -672,6 +672,7 @@
 - **Classes**:
   - `class CSimulatedTradeOutcome(ctypes.Structure)`
   - `class CPerformanceSummaryMetrics(ctypes.Structure)`
+  - `class CCircuitBreakerStatus(ctypes.Structure)`
   - `class NativeRingBufferHandle`: Wrapper around raw pointer to NativeCandleRingBuffer with deterministic cleanup.
     - `__init__(capacity: int)`
     - `clear() -> None`
@@ -726,6 +727,10 @@
   - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
   - `sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]`: Computes performance summary metrics: win rate, profit factor, max drawdown,
   - `sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]`: Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
+  - `risk_round_lot_down_f64(raw: float, step: float) -> float`: Rounds lot size down to the nearest lot_step (fail closed, never round up).
+  - `risk_calculate_lots_f64(equity: float, risk_pct: float, sl_distance_pips: float, ...) -> Optional[float]`: Calculates quantized lot size adhering to risk budget and broker lot boundaries.
+  - `risk_validate_sl_tp_f64(direction: int, entry_price: float, stop_loss: float, ...) -> Optional[tuple[float, float, float]]`: Validates SL/TP against entry price.
+  - `risk_drawdown_breaker_f64(current_equity: float, peak_equity: float, daily_start_equity: float, ...) -> Optional[dict[str, Any]]`: Evaluates real-time drawdown against peak and daily starting equity.
 
 ### Folder: `src/monika/core/primitives` <a id="folder-srcmonikacoreprimitives"></a>
 
