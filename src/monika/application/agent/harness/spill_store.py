@@ -13,9 +13,23 @@ import hashlib
 import math
 import os
 from pathlib import Path
+import shutil
+import sys
 import time
 from typing import Any
 import uuid
+
+from monika.core.security.log_redactor import redact_sensitive_text
+
+_DEFAULT_MAX_SPILL_STORAGE_BYTES = 250 * 1024 * 1024  # 250 MB
+_DEFAULT_SPILL_TTL_SECONDS = 48 * 3600.0  # 48 hours
+
+
+def get_default_spill_dir() -> Path:
+    """Resolve OS-appropriate default spill directory."""
+    if sys.platform == "win32" and "LOCALAPPDATA" in os.environ:
+        return Path(os.environ["LOCALAPPDATA"]) / "monika" / "tool_spill"
+    return Path("data/tool_spill")
 
 
 def encode_safe_segment(name: str) -> str:
@@ -52,18 +66,72 @@ class SpillRef:
 
 
 class SpillStore:
-    """Stores spilled outputs under root_dir / session-<sha256(session_id)[:12]>."""
+    """Stores spilled outputs under root_dir / session-<sha256(session_id)[:12]> with TTL eviction."""
 
-    def __init__(self, root_dir: str | Path) -> None:
-        self.root_dir = Path(root_dir)
+    def __init__(self, root_dir: str | Path | None = None) -> None:
+        self.root_dir = Path(root_dir) if root_dir is not None else get_default_spill_dir()
 
     def get_session_dir(self, session_id: str) -> Path:
         session_hash = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:12]
         return self.root_dir / f"session-{session_hash}"
 
+    def reap_expired(
+        self,
+        ttl_seconds: float = _DEFAULT_SPILL_TTL_SECONDS,
+        max_bytes: int = _DEFAULT_MAX_SPILL_STORAGE_BYTES,
+    ) -> int:
+        """Evicts spilled files older than ttl_seconds or until total storage is below max_bytes."""
+        if not self.root_dir.exists():
+            return 0
+
+        now = time.time()
+        files_info: list[tuple[Path, float, int]] = []
+        total_size = 0
+        evicted_count = 0
+
+        for p in self.root_dir.rglob("*.txt"):
+            if p.is_file():
+                try:
+                    stat = p.stat()
+                    # 1. TTL eviction
+                    if now - stat.st_mtime > ttl_seconds:
+                        p.unlink(missing_ok=True)
+                        evicted_count += 1
+                        continue
+                    files_info.append((p, stat.st_mtime, stat.st_size))
+                    total_size += stat.st_size
+                except Exception:
+                    continue
+
+        # 2. Hard capacity quota eviction (oldest first)
+        if total_size > max_bytes:
+            files_info.sort(key=lambda x: x[1])  # Sort by mtime ascending (oldest first)
+            for p, _, sz in files_info:
+                try:
+                    p.unlink(missing_ok=True)
+                    evicted_count += 1
+                    total_size -= sz
+                    if total_size <= max_bytes:
+                        break
+                except Exception:
+                    continue
+
+        return evicted_count
+
+    def clean_session(self, session_id: str) -> bool:
+        """Clean all spilled files for a specific session upon archival."""
+        session_dir = self.get_session_dir(session_id)
+        if session_dir.exists() and session_dir.is_dir():
+            shutil.rmtree(session_dir, ignore_errors=True)
+            return True
+        return False
+
     def save_text(self, session_id: str, tool_name: str, content: str) -> SpillRef:
         session_dir = self.get_session_dir(session_id)
         session_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+        # Trigger proactive background eviction
+        self.reap_expired()
 
         safe_tool = encode_safe_segment(tool_name)
         timestamp_ns = time.time_ns()
@@ -71,7 +139,9 @@ class SpillStore:
         filename = f"{safe_tool}_{timestamp_ns}_{random_suffix}.txt"
         file_path = session_dir / filename
 
-        content_bytes = content.encode("utf-8")
+        # Redact secrets before spilling to persistent storage
+        redacted_content = redact_sensitive_text(content)
+        content_bytes = redacted_content.encode("utf-8")
         fd = os.open(str(file_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             os.write(fd, content_bytes)

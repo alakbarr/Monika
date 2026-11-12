@@ -48,6 +48,7 @@
 - [`src/monika/application/agent/chat`](#folder-srcmonikaapplicationagentchat)
 - [`src/monika/application/agent/harness`](#folder-srcmonikaapplicationagentharness)
 - [`src/monika/application/agent/monitors`](#folder-srcmonikaapplicationagentmonitors)
+- [`src/monika/application/agent/team`](#folder-srcmonikaapplicationagentteam)
 - [`src/monika/application/analysis`](#folder-srcmonikaapplicationanalysis)
 - [`src/monika/application/analysis/arbitration`](#folder-srcmonikaapplicationanalysisarbitration)
 - [`src/monika/application/analysis/calculators`](#folder-srcmonikaapplicationanalysiscalculators)
@@ -118,6 +119,7 @@
 - [`src/monika/infrastructure/brokers`](#folder-srcmonikainfrastructurebrokers)
 - [`src/monika/infrastructure/brokers/ea_bridge`](#folder-srcmonikainfrastructurebrokerseabridge)
 - [`src/monika/infrastructure/brokers/mt5`](#folder-srcmonikainfrastructurebrokersmt5)
+- [`src/monika/infrastructure/browser`](#folder-srcmonikainfrastructurebrowser)
 - [`src/monika/infrastructure/credentials`](#folder-srcmonikainfrastructurecredentials)
 - [`src/monika/infrastructure/data_ingestion`](#folder-srcmonikainfrastructuredataingestion)
 - [`src/monika/infrastructure/data_ingestion/scrapers`](#folder-srcmonikainfrastructuredataingestionscrapers)
@@ -5107,7 +5109,7 @@
 - **Path**: [`src/monika/application/agent/chat_compaction.py`](src/monika/application/agent/chat_compaction.py)
 - **Classes**:
   - `class ChatMicroCompactor`: Per-turn micro-compaction for unlimited chat conversations.
-    - `__init__(max_history_tokens: int)`
+    - `__init__(max_history_tokens: int, evict_older_turns: bool)`
     - `compact_history(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Compact chat history, preserving all user messages verbatim.*
 
 #### `chat_tool_router.py` - *Chat Tool Router — Progressive Tool Loading for Cognitive Chat Agent.*
@@ -5703,15 +5705,18 @@
 - **Path**: [`src/monika/application/agent/harness/spill_store.py`](src/monika/application/agent/harness/spill_store.py)
 - **Classes**:
   - `class SpillRef`: Reference to spilled output stored on disk.
-  - `class SpillStore`: Stores spilled outputs under root_dir / session-<sha256(session_id)[:12]>.
-    - `__init__(root_dir: str | Path) -> None`
+  - `class SpillStore`: Stores spilled outputs under root_dir / session-<sha256(session_id)[:12]> with TTL eviction.
+    - `__init__(root_dir: str | Path | None) -> None`
     - `get_session_dir(session_id: str) -> Path`
+    - `reap_expired(ttl_seconds: float, max_bytes: int) -> int` - *Evicts spilled files older than ttl_seconds or until total storage is below max_bytes.*
+    - `clean_session(session_id: str) -> bool` - *Clean all spilled files for a specific session upon archival.*
     - `save_text(session_id: str, tool_name: str, content: str) -> SpillRef`
   - `class SpillPolicy`: Enforces token budgets by spilling oversized tool outputs and generating head/tail excerpts.
     - `__init__(store: SpillStore, max_inline_tokens: int, exempt_tools: frozenset[str] | None) -> None`
     - `estimate_tokens(content: str) -> int`
     - `apply(session_id: str, tool_name: str, content: str) -> tuple[str, SpillRef | None]`
 - **Top-Level Functions**:
+  - `get_default_spill_dir() -> Path`: Resolve OS-appropriate default spill directory.
   - `encode_safe_segment(name: str) -> str`: Encode string for safe filesystem usage.
 
 #### `stall_guard.py`
@@ -5852,6 +5857,20 @@
   - `class TurnToolPipeline`: Executes tool calls while strictly adhering to safety invariants and guardrails.
     - `async execute_tools(harness: Any, session: Any, executor: Any, ...) -> ToolPipelineResult`
 
+#### `user_approval_service.py` - *Unified Fail-Closed User Approval Service.*
+- **Path**: [`src/monika/application/agent/harness/user_approval_service.py`](src/monika/application/agent/harness/user_approval_service.py)
+- **Classes**:
+  - `class ApprovalOutcome(str, Enum)`: Possible outcomes for a user authorization request.
+  - `class ApprovalAuditRecord`: Historical audit entry for authorization requests.
+  - `class UserApprovalService`: Coordinates interactive operator approvals across multi-surface interfaces.
+    - `__init__(default_timeout_seconds: float)`
+    - `register_answerer(answerer_fn: Callable[[str, str, Dict[str, Any]], Awaitable[ApprovalOutcome]]) -> None` - *Registers the active human-in-the-loop answerer callback (CLI, Web, or Telegram).*
+    - `unregister_answerer() -> None` - *Removes the active answerer callback.*
+    - `async request_approval(action_type: str, description: str, details: Optional[Dict[str, Any]], ...) -> ApprovalOutcome` - *Requests explicit operator authorization.*
+    - `async get_audit_history(limit: int) -> List[Dict[str, Any]]` - *Returns recent authorization audit records.*
+- **Top-Level Functions**:
+  - `get_user_approval_service() -> UserApprovalService`: Return process singleton UserApprovalService.
+
 #### `verification_evidence_ledger.py` - *Verification Evidence Ledger for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/verification_evidence_ledger.py`](src/monika/application/agent/harness/verification_evidence_ledger.py)
 - **Classes**:
@@ -5944,6 +5963,27 @@
   - `async verify_broker_ping(client, timeout: float) -> bool`: Verify broker connection and terminal responsiveness.
   - `async verify_data_feed_freshness(client, symbols: list, max_stale_sec: float) -> dict`: Verify that market data feeds are active and returning valid quotes.
   - `async run_cold_start_preflight(agent, max_wait_sec: float) -> dict`: PR-22: Cold-Start Pre-Flight Verification before enabling schedulers.
+
+### Folder: `src/monika/application/agent/team` <a id="folder-srcmonikaapplicationagentteam"></a>
+
+#### `__init__.py` - *Multi-Agent Team & Subagent Swarm Collaboration Package.*
+- **Path**: [`src/monika/application/agent/team/__init__.py`](src/monika/application/agent/team/__init__.py)
+
+#### `team_messaging.py` - *Hierarchical Subagent Swarm Messaging Engine.*
+- **Path**: [`src/monika/application/agent/team/team_messaging.py`](src/monika/application/agent/team/team_messaging.py)
+- **Classes**:
+  - `class TeamMessageType(str, Enum)`: Classification of team inter-agent messages.
+  - `class TeamMessage`: Represents a message sent between agents within a swarm.
+    - `to_dict() -> Dict[str, Any]`
+  - `class TeamMessagingRouter`: Coordinates asynchronous message delivery and buffering across subagents.
+    - `__init__(max_inbox_size: int)`
+    - `async register_agent(agent_id: str) -> None` - *Explicitly registers an active agent worker to receive team messages.*
+    - `async unregister_agent(agent_id: str) -> None` - *Cleans up and removes an agent inbox upon worker retirement.*
+    - `async send_message(sender_agent_id: str, recipient_agent_id: str, content: str, ...) -> TeamMessage` - *Dispatches a direct, broadcast, or interrupt message to recipient inbox(es).*
+    - `async receive_messages(agent_id: str, max_messages: int, timeout_seconds: float) -> List[TeamMessage]` - *Reads up to max_messages from the agent inbox with optional timeout.*
+    - `async interrupt_agent(sender_agent_id: str, target_agent_id: str, reason: str) -> TeamMessage` - *Sends an urgent interrupt signal to halt or supersede an active subagent task.*
+- **Top-Level Functions**:
+  - `get_team_messaging_router() -> TeamMessagingRouter`: Return process singleton TeamMessagingRouter.
 
 ### Folder: `src/monika/application/analysis` <a id="folder-srcmonikaapplicationanalysis"></a>
 
@@ -7835,7 +7875,8 @@
     - `is_available() -> bool` - *Check whether tool is currently available for LLM binding with 30s TTL and 60s grace.*
     - `async execute(arguments: dict, session, executor, ...) -> Any` - *Adapter method with cooperative deadline timeout.*
   - `class ToolRegistry`: Central registry for all agent tools with dynamic availability, routing, and legacy support.
-    - `__init__()`
+    - `__init__(parent: Optional['ToolRegistry'])`
+    - `derive_child() -> 'ToolRegistry'` - *Derive an isolated child registry that inherits and can shadow tools from this registry.*
     - `get_instance() -> 'ToolRegistry'`
     - `reset_instance() -> None` - *Reset singleton (primarily for test isolation).*
     - `register_definition(definition: ToolDefinition, allow_override: bool) -> ToolDefinition` - *Convenience method to register a ToolDefinition instance.*
@@ -7945,6 +7986,17 @@
     - `record_tool_call(tool_name: str, args: Dict[str, Any], result: Any) -> None` - *Catat eksekusi tool untuk memperbarui state pembacaan dan penghitungan kuota.*
     - `reset_turn() -> None` - *Reset per-turn counters.*
     - `reset_all() -> None` - *Reset seluruh guard (misal: siklus baru dimulai).*
+
+#### `tool_pipeline_engine.py` - *Decoupled 3-Stage Tool Pipeline Interceptor Engine.*
+- **Path**: [`src/monika/application/analysis/tools/tool_pipeline_engine.py`](src/monika/application/analysis/tools/tool_pipeline_engine.py)
+- **Classes**:
+  - `class ToolPipelineContext`: Carries session, turn, execution tracking, and metadata across pipeline stages.
+  - `class ToolExecutionBlock`: Normalized specification for a single tool call.
+  - `class ToolPipelineEngine`: Decoupled 3-Stage Tool Execution Engine.
+    - `__init__(registry: Optional[ToolRegistry])`
+    - `add_pre_interceptor(interceptor: PreExecuteInterceptor) -> None`
+    - `add_post_interceptor(interceptor: PostExecuteInterceptor) -> None`
+    - `async execute_batch(raw_tool_calls: Sequence[Dict[str, Any]], context: Optional[ToolPipelineContext]) -> List[Dict[str, Any]]` - *Executes a batch of tool calls through the full 3-stage pipeline.*
 
 #### `tool_plugin.py` - *Pluggable LLM Tool Plugin Interface (Phase 3e).*
 - **Path**: [`src/monika/application/analysis/tools/tool_plugin.py`](src/monika/application/analysis/tools/tool_plugin.py)
@@ -8150,6 +8202,21 @@
 #### `__init__.py` - *Domain-specific tool handlers for modular tool execution.*
 - **Path**: [`src/monika/application/analysis/tools/domain/__init__.py`](src/monika/application/analysis/tools/domain/__init__.py)
 
+#### `browser_session_tools.py` - *Session-Attached Browser Automation Domain Tools.*
+- **Path**: [`src/monika/application/analysis/tools/domain/browser_session_tools.py`](src/monika/application/analysis/tools/domain/browser_session_tools.py)
+- **Classes**:
+  - `class BrowserSessionNavigateInput(BaseModel)`
+  - `class BrowserSessionClickInput(BaseModel)`
+  - `class BrowserSessionTypeInput(BaseModel)`
+  - `class BrowserSessionSnapshotInput(BaseModel)`
+  - `class BrowserSessionCloseInput(BaseModel)`
+- **Top-Level Functions**:
+  - `async handle_browser_session_navigate(params: BrowserSessionNavigateInput, context: Optional[Any]) -> str`: Navigate to a web page or file URI and return a token-compressed semantic DOM snapshot.
+  - `async handle_browser_session_click(params: BrowserSessionClickInput, context: Optional[Any]) -> str`: Click an interactive link or button within the active browser session.
+  - `async handle_browser_session_type(params: BrowserSessionTypeInput, context: Optional[Any]) -> str`: Enter text into a form input field within the active browser session.
+  - `async handle_browser_session_snapshot(params: BrowserSessionSnapshotInput, context: Optional[Any]) -> str`: Inspect the current compressed DOM and page state of an active browser session.
+  - `async handle_browser_session_close(params: BrowserSessionCloseInput, context: Optional[Any]) -> str`: Terminate and clear an active browser session.
+
 #### `browser_tool.py` - *Interactive Browser Automation Tool via DrissionPage.*
 - **Path**: [`src/monika/application/analysis/tools/domain/browser_tool.py`](src/monika/application/analysis/tools/domain/browser_tool.py)
 - **Classes**:
@@ -8352,6 +8419,19 @@
   - `async handle_claim_board_task(params: ClaimBoardTaskInput, context: Optional[Any]) -> str`: Claim a task using Compare-And-Swap (CAS) revision matching and write-scope validation.
   - `async handle_complete_board_task(params: CompleteBoardTaskInput, context: Optional[Any]) -> str`: Mark a task completed or failed with CAS verification and failure cascading.
   - `async handle_list_board_tasks(params: ListBoardTasksInput, context: Optional[Any]) -> str`: List tasks on the shared board filtered by status or owner.
+
+#### `team_messaging_tools.py` - *Subagent Swarm & Team Collaboration Domain Tools.*
+- **Path**: [`src/monika/application/analysis/tools/domain/team_messaging_tools.py`](src/monika/application/analysis/tools/domain/team_messaging_tools.py)
+- **Classes**:
+  - `class TeamSendMessageInput(BaseModel)`
+  - `class TeamReceiveMessagesInput(BaseModel)`
+  - `class TeamBroadcastInput(BaseModel)`
+  - `class TeamInterruptAgentInput(BaseModel)`
+- **Top-Level Functions**:
+  - `async handle_team_send_message(params: TeamSendMessageInput, context: Optional[Any]) -> str`: Send point-to-point, broadcast, or interrupt message to another agent in the swarm.
+  - `async handle_team_receive_messages(params: TeamReceiveMessagesInput, context: Optional[Any]) -> str`: Retrieve and drain incoming messages from the agent inbox.
+  - `async handle_team_broadcast(params: TeamBroadcastInput, context: Optional[Any]) -> str`: Broadcast an announcement to all active subagents in the swarm.
+  - `async handle_team_interrupt_agent(params: TeamInterruptAgentInput, context: Optional[Any]) -> str`: Send an urgent interrupt directive to halt a running subagent.
 
 #### `technical_handlers.py` - *Technical domain tool handlers (OHLCV, Indicators, SMC, Fibonacci, ATR).*
 - **Path**: [`src/monika/application/analysis/tools/domain/technical_handlers.py`](src/monika/application/analysis/tools/domain/technical_handlers.py)
@@ -11201,6 +11281,7 @@
     - `start(loop: Optional[asyncio.AbstractEventLoop]) -> None` - *Starts the background scheduler tick thread and outbox flusher.*
     - `stop() -> None` - *Stops the background scheduler thread and outbox flusher.*
     - `close() -> None` - *Closes workers and checkpoints WAL database.*
+    - `get_nearest_due_time() -> Optional[float]` - *Query the earliest next_run_at timestamp among active, non-pending jobs.*
     - `enqueue_outbox_delivery(job_id: str, channel: str, destination: Optional[str], ...) -> str` - *Enqueues an outbox delivery with initial PENDING status.*
     - `acquire_outbox_lease(batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]` - *Acquires lease on pending or expired sending deliveries.*
     - `mark_outbox_sent(delivery_id: str) -> None` - *Marks outbox delivery as successfully delivered.*
@@ -11883,6 +11964,34 @@
 - **Path**: [`src/monika/infrastructure/brokers/mt5/primitives.py`](src/monika/infrastructure/brokers/mt5/primitives.py)
 - **Top-Level Functions**:
   - `format_mt5_error(retcode: int, comment: str) -> str`: Format MT5 error retcode into human-actionable Indonesian explanation.
+
+### Folder: `src/monika/infrastructure/browser` <a id="folder-srcmonikainfrastructurebrowser"></a>
+
+#### `__init__.py` - *Session-Attached Browser Automation Package.*
+- **Path**: [`src/monika/infrastructure/browser/__init__.py`](src/monika/infrastructure/browser/__init__.py)
+
+#### `session_browser.py` - *Session-Attached Browser Automation Engine.*
+- **Path**: [`src/monika/infrastructure/browser/session_browser.py`](src/monika/infrastructure/browser/session_browser.py)
+- **Classes**:
+  - `class BrowserPageSnapshot`: Represents a compressed page state snapshot returned to the agent.
+    - `to_dict() -> Dict[str, Any]`
+  - `class CompactDomExtractor(HTMLParser)`: Strips noise (scripts, styles, tracking pixels) and extracts an indented,
+    - `__init__()`
+    - `title() -> str`
+    - `get_compressed_dom() -> str`
+    - `handle_starttag(tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None`
+    - `handle_endtag(tag: str) -> None`
+    - `handle_data(data: str) -> None`
+  - `class BrowserSession`: Encapsulates state for an individual persistent browser session.
+  - `class SessionBrowserController`: Central controller for state-isolated browser automation.
+    - `__init__(data_root: Optional[Path])`
+    - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Navigates to URL and compresses the returned DOM structure.*
+    - `async click(session_id: str, target: str) -> bool` - *Simulates clicking an interactive link or button.*
+    - `async type_text(session_id: str, target_name: str, text: str) -> bool` - *Simulates entering text into a form input field.*
+    - `async get_snapshot(session_id: str) -> Optional[BrowserPageSnapshot]` - *Returns the current page snapshot for the session.*
+    - `async close_session(session_id: str) -> bool` - *Terminates and clears the session.*
+- **Top-Level Functions**:
+  - `get_session_browser_controller() -> SessionBrowserController`: Return process singleton SessionBrowserController.
 
 ### Folder: `src/monika/infrastructure/credentials` <a id="folder-srcmonikainfrastructurecredentials"></a>
 

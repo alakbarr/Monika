@@ -211,7 +211,13 @@ class PTCHandler:
 
                 def _run_proc():
                     import subprocess
+                    from monika.infrastructure.sandboxes.local_backend import (
+                        _create_confined_job_object,
+                        _assign_process_to_job,
+                        _terminate_and_close_job,
+                    )
 
+                    h_job = _create_confined_job_object()
                     p = subprocess.Popen(
                         [sys.executable, "-I", script_path],
                         stdout=subprocess.PIPE,
@@ -219,10 +225,15 @@ class PTCHandler:
                         env=env,
                         cwd=str(scratch_dir),
                     )
+                    if h_job and p is not None:
+                        _assign_process_to_job(h_job, p)
+
                     try:
                         out, err = p.communicate(timeout=PTC_TIMEOUT_SECONDS)
                         return p.returncode, out, err, False
                     except subprocess.TimeoutExpired:
+                        if h_job:
+                            _terminate_and_close_job(h_job)
                         try:
                             if sys.platform == "win32":
                                 subprocess.run(
@@ -238,6 +249,9 @@ class PTCHandler:
                             p.kill()
                         p.wait()
                         return -1, b"", b"", True
+                    finally:
+                        if h_job:
+                            _terminate_and_close_job(h_job)
 
                 returncode, stdout_bytes, stderr_bytes, timed_out = await asyncio.to_thread(_run_proc)
 

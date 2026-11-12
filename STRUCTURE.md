@@ -54,6 +54,7 @@ Monika/
 │       │   │   │   ├── turn_response_evaluator.py
 │       │   │   │   ├── turn_stop_auditor.py
 │       │   │   │   ├── turn_tool_pipeline.py
+│       │   │   │   ├── user_approval_service.py
 │       │   │   │   └── verification_evidence_ledger.py
 │       │   │   ├── monitors/
 │       │   │   │   ├── __init__.py
@@ -65,6 +66,9 @@ Monika/
 │       │   │   │   ├── process_guardian.py
 │       │   │   │   ├── scraper_loop.py
 │       │   │   │   └── startup_watchdog.py
+│       │   │   ├── team/
+│       │   │   │   ├── __init__.py
+│       │   │   │   └── team_messaging.py
 │       │   │   ├── __init__.py
 │       │   │   ├── agent_loop.py
 │       │   │   ├── auxiliary_model_router.py
@@ -335,6 +339,7 @@ Monika/
 │       │   │   │   │   └── trading.py
 │       │   │   │   ├── domain/
 │       │   │   │   │   ├── __init__.py
+│       │   │   │   │   ├── browser_session_tools.py
 │       │   │   │   │   ├── browser_tool.py
 │       │   │   │   │   ├── clarify_tool.py
 │       │   │   │   │   ├── code_execution_tool.py
@@ -354,6 +359,7 @@ Monika/
 │       │   │   │   │   ├── skill_tools.py
 │       │   │   │   │   ├── spill_reader_tool.py
 │       │   │   │   │   ├── task_board_tools.py
+│       │   │   │   │   ├── team_messaging_tools.py
 │       │   │   │   │   ├── technical_handlers.py
 │       │   │   │   │   ├── terminal_interactive_tool.py
 │       │   │   │   │   ├── terminal_tools.py
@@ -453,6 +459,7 @@ Monika/
 │       │   │   │   ├── tool_catalog.py
 │       │   │   │   ├── tool_executor.py
 │       │   │   │   ├── tool_guardrails.py
+│       │   │   │   ├── tool_pipeline_engine.py
 │       │   │   │   ├── tool_plugin.py
 │       │   │   │   ├── tool_presentation.py
 │       │   │   │   ├── tool_registry.py
@@ -1671,6 +1678,9 @@ Monika/
 │       │   │   ├── mt5_compat.py
 │       │   │   ├── paper_tracker.py
 │       │   │   └── rate_throttler.py
+│       │   ├── browser/
+│       │   │   ├── __init__.py
+│       │   │   └── session_browser.py
 │       │   ├── credentials/
 │       │   │   ├── __init__.py
 │       │   │   ├── credential_pool.py
@@ -2983,10 +2993,14 @@ Monika/
 │   │   │   │   │   ├── test_spill_and_warm_compaction.py
 │   │   │   │   │   ├── test_tool_scheduler_and_guards.py
 │   │   │   │   │   ├── test_turn_deliverables.py
-│   │   │   │   │   └── test_turn_journal_and_crash_recovery.py
+│   │   │   │   │   ├── test_turn_journal_and_crash_recovery.py
+│   │   │   │   │   └── test_user_approval_service.py
+│   │   │   │   ├── team/
+│   │   │   │   │   └── test_team_messaging.py
 │   │   │   │   └── test_replay_envelope_and_recovery.py
 │   │   │   └── analysis/
 │   │   │       ├── test_agentic_architecture.py
+│   │   │       ├── test_browser_session_tools.py
 │   │   │       ├── test_computer_use_normalized.py
 │   │   │       ├── test_debate_prefix_cache_sharing.py
 │   │   │       ├── test_forked_subagent_cache.py
@@ -2996,9 +3010,12 @@ Monika/
 │   │   │       ├── test_ptc_dynamic_sdk_and_inspect.py
 │   │   │       ├── test_spill_and_ptc_parallel.py
 │   │   │       ├── test_stage2_session_concurrency.py
+│   │   │       ├── test_team_messaging_tools.py
 │   │   │       ├── test_terminal_interactive_tool.py
 │   │   │       └── test_tool_presentation.py
 │   │   ├── infrastructure/
+│   │   │   ├── browser/
+│   │   │   │   └── test_session_browser.py
 │   │   │   ├── llm/
 │   │   │   │   ├── test_cache_threshold_and_capabilities.py
 │   │   │   │   ├── test_caveman_compressor.py
@@ -3271,6 +3288,7 @@ Monika/
 │   │   └── OVERVIEW.md
 │   ├── designs/
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
+│   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
 │   │   ├── modular_refactor_of_god_modules.md
@@ -3376,4 +3394,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 296 | **Total Tracked Files**: 3050
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3064
