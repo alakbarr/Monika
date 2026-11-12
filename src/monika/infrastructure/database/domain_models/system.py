@@ -488,6 +488,22 @@ class JobDelivery(Base):
     delivered_at: Mapped[float] = mapped_column(Float, nullable=False)
 
 
+class IdempotencyInFlight(Base):
+    """Durable transactional idempotency lock table for broker order deduplication."""
+
+    __tablename__ = "idempotency_in_flight"
+    __table_args__ = (Index("ix_idempotency_in_flight_expires", "expires_at"),)
+
+    idempotency_key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    ticket: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 __all__ = [
     "RiskState",
     "TelegramConversation",
@@ -508,4 +524,5 @@ __all__ = [
     "RepairLedger",
     "ScheduledJob",
     "JobDelivery",
+    "IdempotencyInFlight",
 ]

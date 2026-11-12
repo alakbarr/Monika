@@ -24,9 +24,83 @@ class MT5SelfHealingExecutor:
     INITIAL_DELAY: float = 1.0
     GLOBAL_TIMEOUT: float = 60.0
 
-    def __init__(self, broker_adapter: Any, mt5_client: Optional[Any] = None):
+    def __init__(
+        self,
+        broker_adapter: Any,
+        mt5_client: Optional[Any] = None,
+        risk_gate: Optional[Any] = None,
+        effect_gate: Optional[Any] = None,
+    ):
         self.broker_adapter = broker_adapter
         self.mt5_client = mt5_client or getattr(broker_adapter, "mt5_client", None)
+        self.risk_gate = risk_gate
+        self.effect_gate = effect_gate
+
+    async def _resubmit_repaired_order(
+        self,
+        order: Any,
+        symbol: str,
+        current_sl: Optional[float],
+        current_tp: Optional[float],
+        comment: str,
+        attempt: int,
+        max_spread_multiplier: Optional[float],
+        session: Optional[Any] = None,
+        account_equity: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Validate ESTOP, RiskGate/EffectGate (when bound), and submit with <=31-char comment & derived key."""
+        from monika.application.agent.estop import is_estop_active
+
+        if is_estop_active():
+            return {"success": False, "retcode": -1, "error": "ESTOP active during self-healing re-submission"}
+
+        base_key = getattr(order, "idempotency_key", None) or getattr(order, "client_order_id", None) or symbol
+        derived_key = f"{base_key}:h{attempt}"
+        if hasattr(order, "idempotency_key"):
+            order.idempotency_key = derived_key
+
+        if self.effect_gate is not None and hasattr(self.effect_gate, "check_and_record"):
+            ok, reason = await self.effect_gate.check_and_record(
+                action_type="self_heal_resubmit",
+                target=symbol,
+                idempotency_key=derived_key,
+            )
+            if not ok:
+                return {"success": False, "retcode": -1, "error": f"EffectGate blocked repair: {reason}"}
+
+        if self.risk_gate is not None and hasattr(self.risk_gate, "evaluate_proposal"):
+            from monika.domain.risk.trade_proposal import TradeProposal
+
+            entry_px = float(
+                getattr(order, "planned_entry_price", None) or getattr(order, "requested_price", 0.0) or 0.0
+            )
+            vol = float(getattr(order, "requested_volume", 0.0) or 0.0)
+            direction = str(getattr(order, "order_type", "BUY")).upper()
+            prop = TradeProposal(
+                symbol=symbol,
+                direction="BUY" if "BUY" in direction else "SELL",
+                entry_price=entry_px,
+                stop_loss=float(current_sl or 0.0),
+                take_profit=float(current_tp or 0.0),
+                lot_size=vol,
+            )
+            verdict = await self.risk_gate.evaluate_proposal(
+                session,
+                prop,
+                account_equity=account_equity,
+            )
+            if not getattr(verdict, "approved", False):
+                reasons = ", ".join(getattr(verdict, "rejection_reasons", []) or ["RiskGate rejected"])
+                return {"success": False, "retcode": -1, "error": f"RiskGate blocked repair: {reasons}"}
+
+        heal_comment = f"{comment[:24]}|h{attempt}"[:31]
+        return await self.broker_adapter.submit_order(
+            order=order,
+            sl=current_sl,
+            tp=current_tp,
+            comment=heal_comment,
+            max_spread_multiplier=max_spread_multiplier,
+        )
 
     async def heal_and_reexecute(
         self,
@@ -93,6 +167,17 @@ class MT5SelfHealingExecutor:
                 except Exception as rec_err:
                     logger.error(f"[SelfHealingMT5] Reconciliation error prior to retry: {rec_err}")
 
+                # Never retry ambiguous broker failures (timeout, disconnect, network) after reconciliation
+                is_ambiguous = retcode in (10011, 10012, 10031) or any(
+                    tok in err_msg for tok in ("timeout", "timed out", "disconnect", "connection", "network")
+                )
+                if is_ambiguous or (retcode == -1 and not err_msg):
+                    logger.error(
+                        f"[SelfHealingMT5] {symbol} Ambiguous broker failure ({retcode}: '{err_msg}'). "
+                        "Reconciled only — refusing blind retry (fail-closed)."
+                    )
+                    return mt5_result
+
                 # ── 1. Retcode 10016: TRADE_RETCODE_INVALID_STOPS ──
                 if retcode == 10016 or "invalid stops" in err_msg or "stops" in err_msg:
                     healed_stops = await self._heal_stops(symbol, current_sl, current_tp, is_buy)
@@ -103,11 +188,13 @@ class MT5SelfHealingExecutor:
                             f"SL: {current_sl} -> {new_sl}, TP: {current_tp} -> {new_tp}"
                         )
                         current_sl, current_tp = new_sl, new_tp
-                        mt5_result = await self.broker_adapter.submit_order(
+                        mt5_result = await self._resubmit_repaired_order(
                             order=order,
-                            sl=current_sl,
-                            tp=current_tp,
-                            comment=f"{comment[:24]}|heal_sl",
+                            symbol=symbol,
+                            current_sl=current_sl,
+                            current_tp=current_tp,
+                            comment=comment,
+                            attempt=attempt,
                             max_spread_multiplier=max_spread_multiplier,
                         )
                         if mt5_result.get("success"):
@@ -122,11 +209,13 @@ class MT5SelfHealingExecutor:
                         logger.warning(f"[SelfHealingMT5] {symbol} Volume healed: {curr_volume} -> {snapped_vol}")
                         curr_volume = snapped_vol
                         order.requested_volume = curr_volume
-                        mt5_result = await self.broker_adapter.submit_order(
+                        mt5_result = await self._resubmit_repaired_order(
                             order=order,
-                            sl=current_sl,
-                            tp=current_tp,
-                            comment=f"{comment[:24]}|heal_vol",
+                            symbol=symbol,
+                            current_sl=current_sl,
+                            current_tp=current_tp,
+                            comment=comment,
+                            attempt=attempt,
                             max_spread_multiplier=max_spread_multiplier,
                         )
                         if mt5_result.get("success"):
@@ -139,11 +228,13 @@ class MT5SelfHealingExecutor:
                     can_reprice = await self._check_reprice_tolerance(symbol, order, is_buy, atr)
                     if can_reprice:
                         logger.warning(f"[SelfHealingMT5] {symbol} Re-pricing order within ATR tolerance buffer...")
-                        mt5_result = await self.broker_adapter.submit_order(
+                        mt5_result = await self._resubmit_repaired_order(
                             order=order,
-                            sl=current_sl,
-                            tp=current_tp,
-                            comment=f"{comment[:24]}|heal_prc",
+                            symbol=symbol,
+                            current_sl=current_sl,
+                            current_tp=current_tp,
+                            comment=comment,
+                            attempt=attempt,
                             max_spread_multiplier=max_spread_multiplier,
                         )
                         if mt5_result.get("success"):
@@ -242,7 +333,13 @@ class MT5SelfHealingExecutor:
             steps = math.floor((volume / vol_step) + 1e-9)
             floored = steps * vol_step
             decimals = 2 if vol_step >= 0.01 else (3 if vol_step >= 0.001 else 0)
-            snapped = max(vol_min, min(vol_max, round(floored, decimals)))
+            floored_rounded = round(floored, decimals)
+            if floored_rounded < vol_min:
+                logger.warning(
+                    f"[SelfHealingMT5] {symbol} Floored volume {floored_rounded} < min_lot {vol_min} (fail-closed)"
+                )
+                return None
+            snapped = min(vol_max, floored_rounded)
             return round(snapped, decimals)
         except Exception as e:
             logger.debug(f"[SelfHealingMT5] Error snapping volume: {e}")

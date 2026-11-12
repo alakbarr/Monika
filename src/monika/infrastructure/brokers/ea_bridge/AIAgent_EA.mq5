@@ -34,6 +34,7 @@ input bool   ENABLE_SL_GUARDIAN        = true;
 #define CLAUDE_MAGIC_NUMBER AI_MAGIC_NUMBER
 
 //--- State variables
+datetime eaInitTime        = 0;
 datetime lastHeartbeatTime = 0;
 datetime lastCheckTime     = 0;
 bool     emergencyClosed   = false;
@@ -43,7 +44,8 @@ bool     emergencyClosed   = false;
 //+------------------------------------------------------------------+
 int OnInit()
 {
-    Print("[AIAgent EA] Initialized.");
+    eaInitTime = TimeGMT();
+    Print("[AIAgent EA] Initialized at GMT ", TimeToString(eaInitTime));
     Print("[AIAgent EA] Heartbeat timeout: ", HEARTBEAT_TIMEOUT_SECONDS, "s");
     Print("[AIAgent EA] Magic number: ", AI_MAGIC_NUMBER);
     Print("[AIAgent EA] Dead-man switch: ", ENABLE_DEAD_MANS_SWITCH ? "ON" : "OFF");
@@ -98,14 +100,14 @@ void CheckPythonHeartbeat(datetime now)
 {
     if(!FileIsExist(HEARTBEAT_FILE_PYTHON, FILE_COMMON))
     {
-        // File doesn't exist yet — not an error on first run
         Print("[AIAgent EA] Heartbeat file not found: ", HEARTBEAT_FILE_PYTHON);
-        if(lastHeartbeatTime > 0)
+        datetime refTime = (lastHeartbeatTime > 0) ? lastHeartbeatTime : eaInitTime;
+        if(refTime > 0)
         {
-            long staleSeconds = (long)(now - lastHeartbeatTime);
+            long staleSeconds = (long)(now - refTime);
             if(staleSeconds > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
             {
-                Print("[AIAgent EA] HEARTBEAT FILE MISSING AND TIMEOUT EXCEEDED! CLOSING ALL AI POSITIONS");
+                Print("[AIAgent EA] HEARTBEAT FILE MISSING BEYOND TIMEOUT (", staleSeconds, "s)! CLOSING ALL AI POSITIONS");
                 EmergencyCloseAllAIPositions();
                 emergencyClosed = true;
             }
@@ -117,7 +119,8 @@ void CheckPythonHeartbeat(datetime now)
     if(handle == INVALID_HANDLE)
     {
         Print("[AIAgent EA] Cannot open heartbeat file.");
-        if(lastHeartbeatTime > 0 && (long)(now - lastHeartbeatTime) > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
+        datetime refTime = (lastHeartbeatTime > 0) ? lastHeartbeatTime : eaInitTime;
+        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
         {
             Print("[AIAgent EA] HEARTBEAT READ TIMEOUT! CLOSING ALL AI POSITIONS");
             EmergencyCloseAllAIPositions();
@@ -137,7 +140,8 @@ void CheckPythonHeartbeat(datetime now)
     if(heartbeatTs <= 0)
     {
         Print("[AIAgent EA] Invalid heartbeat timestamp: ", content);
-        if(lastHeartbeatTime > 0 && (long)(now - lastHeartbeatTime) > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
+        datetime refTime = (lastHeartbeatTime > 0) ? lastHeartbeatTime : eaInitTime;
+        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
         {
             Print("[AIAgent EA] HEARTBEAT INVALID CONTENT TIMEOUT! CLOSING ALL AI POSITIONS");
             EmergencyCloseAllAIPositions();

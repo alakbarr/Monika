@@ -112,6 +112,16 @@ class HeartbeatManager:
             self._consecutive_write_failures += 1
             logger.error(f"Failed to write heartbeat ({self._consecutive_write_failures}): {e}")
             if self._consecutive_write_failures >= 3:
+                logger.critical(
+                    f"CRITICAL: Python heartbeat writer failed {self._consecutive_write_failures} consecutive times; "
+                    f"arming ESTOP and halting heartbeat loop: {e}"
+                )
+                try:
+                    from monika.application.agent.estop import arm_estop
+
+                    arm_estop(f"Heartbeat writer failed {self._consecutive_write_failures}x: {e}")
+                except Exception:
+                    pass
                 try:
                     from monika.core.primitives.event_bus import CircuitBreakerEvent, get_event_bus
 
@@ -122,6 +132,7 @@ class HeartbeatManager:
                     )
                 except Exception:
                     pass
+                self.stop()
 
     def check_ea_alive(self, stale_threshold_seconds: Optional[float] = None) -> tuple[bool, int]:
         """Periksa apakah EA baru-baru ini menulis file heartbeat-nya (EA masih aktif)."""

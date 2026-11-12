@@ -2884,6 +2884,8 @@ def risk_calculate_lots_f64(
         )
         if res == 0:
             return float(out_lots.value)
+        logger.warning(f"monika_risk_calculate_lots_f64 returned error code {res}; failing closed.")
+        return None
 
     # Python fallback
     risk_amount = equity * (risk_pct / 100.0)
@@ -2937,6 +2939,8 @@ def risk_validate_sl_tp_f64(
         )
         if res == 0:
             return float(sl_price.value), float(sl_pips.value), float(rr.value)
+        logger.warning(f"monika_risk_validate_sl_tp_f64 returned error code {res}; failing closed.")
+        return None
 
     # Python fallback
     if direction == 1:

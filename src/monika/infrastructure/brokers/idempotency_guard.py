@@ -7,9 +7,11 @@ network reconnects, and concurrent scheduler triggers.
 
 import asyncio
 import hashlib
+import json
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -103,44 +105,102 @@ class IdempotencyGuard:
             self._cleanup_expired(now)
 
             record = self._records.get(key)
-            if not record:
-                # Check DB for persisted record across restarts
-                try:
-                    import json
-                    from monika.infrastructure.database.db import get_session
-                    from monika.infrastructure.database.domain_models.system import SystemConfig
-
-                    async with get_session() as session:
-                        cfg = await session.get(SystemConfig, f"idem:{key}")
-                        if cfg and cfg.value:
-                            data = json.loads(cfg.value)
-                            persisted_rec = IdempotencyRecord(
-                                key=key,
-                                symbol=data.get("symbol", symbol),
-                                direction=data.get("direction", direction),
-                                state=IdempotencyState(data.get("state", "COMPLETED")),
-                                ticket=data.get("ticket"),
-                                created_at=data.get("created_at", now),
-                                expires_at=data.get("expires_at", 0.0),
-                                metadata=data.get("metadata", {}),
-                            )
-                            if not persisted_rec.is_expired(now):
-                                self._records[key] = persisted_rec
-                                record = persisted_rec
-                except Exception as db_err:
-                    logger.debug(f"DB lookup for idempotency key {key} non-fatal: {db_err}")
-
             if record:
                 if record.state == IdempotencyState.IN_FLIGHT and not record.is_expired(now):
                     return False, f"Order {key} is already IN_FLIGHT (created {now - record.created_at:.1f}s ago)"
                 if record.state == IdempotencyState.COMPLETED and not record.is_expired(now):
                     return False, f"Order {key} already COMPLETED with MT5 ticket #{record.ticket}"
 
-            # Acquire exclusivity
+            sym_clean = symbol.strip().upper()
+            dir_clean = direction.strip().upper()
+            now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
+            exp_dt = datetime.fromtimestamp(now + ttl_seconds, tz=timezone.utc)
+            payload_hash = hashlib.sha256(
+                json.dumps(
+                    {"symbol": sym_clean, "direction": dir_clean, "metadata": metadata or {}},
+                    sort_keys=True,
+                    default=str,
+                ).encode("utf-8")
+            ).hexdigest()
+
+            # Acquire durable transactional lock in PostgreSQL/SQLAlchemy before broker write
+            try:
+                from sqlalchemy import select
+                from sqlalchemy.exc import IntegrityError
+                from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
+
+                async with get_session() as session:
+                    bind = getattr(session, "bind", None) or (
+                        session.get_bind() if hasattr(session, "get_bind") else None
+                    )
+                    is_pg = getattr(getattr(bind, "dialect", None), "name", None) == "postgresql"
+                    stmt = select(IdempotencyInFlight).where(IdempotencyInFlight.idempotency_key == key)
+                    if is_pg:
+                        stmt = stmt.with_for_update()
+                    res = await session.execute(stmt)
+                    db_row = res.scalar_one_or_none()
+                    if db_row is not None:
+                        db_exp = db_row.expires_at
+                        if db_exp.tzinfo is None:
+                            db_exp = db_exp.replace(tzinfo=timezone.utc)
+                        if (
+                            db_row.status
+                            in (
+                                IdempotencyState.IN_FLIGHT.value,
+                                IdempotencyState.COMPLETED.value,
+                            )
+                            and db_exp.timestamp() > now
+                        ):
+                            db_created = db_row.created_at
+                            if db_created.tzinfo is None:
+                                db_created = db_created.replace(tzinfo=timezone.utc)
+                            self._records[key] = IdempotencyRecord(
+                                key=key,
+                                symbol=db_row.symbol,
+                                direction=db_row.action,
+                                state=IdempotencyState(db_row.status),
+                                ticket=db_row.ticket,
+                                created_at=db_created.timestamp(),
+                                expires_at=db_exp.timestamp(),
+                                metadata=metadata or {},
+                            )
+                            if db_row.status == IdempotencyState.COMPLETED.value:
+                                return False, f"Order {key} already COMPLETED with MT5 ticket #{db_row.ticket}"
+                            return False, f"Order {key} is already IN_FLIGHT in database"
+                        db_row.symbol = sym_clean
+                        db_row.action = dir_clean
+                        db_row.status = IdempotencyState.IN_FLIGHT.value
+                        db_row.ticket = None
+                        db_row.payload_hash = payload_hash
+                        db_row.created_at = now_dt
+                        db_row.expires_at = exp_dt
+                    else:
+                        session.add(
+                            IdempotencyInFlight(
+                                idempotency_key=key,
+                                symbol=sym_clean,
+                                action=dir_clean,
+                                status=IdempotencyState.IN_FLIGHT.value,
+                                ticket=None,
+                                payload_hash=payload_hash,
+                                created_at=now_dt,
+                                expires_at=exp_dt,
+                            )
+                        )
+                    try:
+                        await session.commit()
+                    except IntegrityError:
+                        await session.rollback()
+                        return False, f"Order {key} concurrent database lock conflict"
+            except Exception as db_err:
+                logger.debug(f"DB lock acquisition for idempotency key {key} skipped (non-DB/test mode): {db_err}")
+
+            # Acquire exclusivity in memory
             self._records[key] = IdempotencyRecord(
                 key=key,
-                symbol=symbol.strip().upper(),
-                direction=direction.strip().upper(),
+                symbol=sym_clean,
+                direction=dir_clean,
                 state=IdempotencyState.IN_FLIGHT,
                 created_at=now,
                 expires_at=now + ttl_seconds,
@@ -176,24 +236,37 @@ class IdempotencyGuard:
 
             # Persist completion to DB across restarts
             try:
-                import json
                 from monika.infrastructure.database.db import get_session
-                from monika.infrastructure.database.domain_models.system import SystemConfig
+                from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
+                now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
+                exp_dt = datetime.fromtimestamp(now + self.COMPLETION_COOLDOWN_SECONDS, tz=timezone.utc)
                 async with get_session() as session:
-                    val = json.dumps(
-                        {
-                            "key": key,
-                            "symbol": rec.symbol,
-                            "direction": rec.direction,
-                            "state": IdempotencyState.COMPLETED.value,
-                            "ticket": ticket,
-                            "created_at": now,
-                            "expires_at": now + self.COMPLETION_COOLDOWN_SECONDS,
-                            "metadata": metadata or {},
-                        }
-                    )
-                    await SystemConfig.upsert(session, key=f"idem:{key}", value=val, description="Idempotency record")
+                    db_row = await session.get(IdempotencyInFlight, key)
+                    if db_row is not None:
+                        db_row.status = IdempotencyState.COMPLETED.value
+                        db_row.ticket = ticket
+                        db_row.expires_at = exp_dt
+                    else:
+                        payload_hash = hashlib.sha256(
+                            json.dumps(
+                                {"symbol": rec.symbol, "direction": rec.direction, "ticket": ticket},
+                                sort_keys=True,
+                                default=str,
+                            ).encode("utf-8")
+                        ).hexdigest()
+                        session.add(
+                            IdempotencyInFlight(
+                                idempotency_key=key,
+                                symbol=rec.symbol,
+                                action=rec.direction,
+                                status=IdempotencyState.COMPLETED.value,
+                                ticket=ticket,
+                                payload_hash=payload_hash,
+                                created_at=now_dt,
+                                expires_at=exp_dt,
+                            )
+                        )
                     await session.commit()
             except Exception as db_err:
                 logger.debug(f"DB persist for idempotency key {key} non-fatal: {db_err}")
@@ -210,6 +283,20 @@ class IdempotencyGuard:
                 rec.expires_at = now + 30.0
             logger.warning(f"Idempotency key={key} marked FAILED: {error}")
 
+            try:
+                from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
+
+                exp_dt = datetime.fromtimestamp(now + 30.0, tz=timezone.utc)
+                async with get_session() as session:
+                    db_row = await session.get(IdempotencyInFlight, key)
+                    if db_row is not None:
+                        db_row.status = IdempotencyState.FAILED.value
+                        db_row.expires_at = exp_dt
+                        await session.commit()
+            except Exception as db_err:
+                logger.debug(f"DB mark_failed for idempotency key {key} non-fatal: {db_err}")
+
     async def release_lock(self, key: str) -> None:
         """Explicitly releases lock (e.g. if order was rejected by RiskGate before sending)."""
         async with self._lock:
@@ -219,12 +306,12 @@ class IdempotencyGuard:
 
             try:
                 from monika.infrastructure.database.db import get_session
-                from monika.infrastructure.database.domain_models.system import SystemConfig
+                from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
                 async with get_session() as session:
-                    cfg = await session.get(SystemConfig, f"idem:{key}")
-                    if cfg:
-                        await session.delete(cfg)
+                    db_row = await session.get(IdempotencyInFlight, key)
+                    if db_row is not None:
+                        await session.delete(db_row)
                         await session.commit()
             except Exception as db_err:
                 logger.debug(f"DB delete for idempotency key {key} non-fatal: {db_err}")

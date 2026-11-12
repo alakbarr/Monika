@@ -202,37 +202,35 @@ async def action_kill_symbol(symbol: str, request: Request):
 @actions_router.post("/api/v1/kill", tags=["Actions"])
 @require_role(Role.ADMIN)
 async def action_emergency_kill(request: Request):
-    """Trigger emergency kill switch and position liquidation safely via daemon with timeout."""
-    exec_svc = get_dashboard_dependency("execution_service")
-    guardian = get_dashboard_dependency("position_guardian")
-    liquidation_result: Dict[str, Any] = {}
-    executed = False
-
-    try:
-        async with asyncio.timeout(15.0):
-            if exec_svc and hasattr(exec_svc, "kill_switch"):
-                liquidation_result = await exec_svc.kill_switch("Dashboard emergency kill switch") or {}
-                executed = True
-            elif (
-                guardian
-                and hasattr(guardian, "execution_service")
-                and hasattr(guardian.execution_service, "kill_switch")
-            ):
-                liquidation_result = (
-                    await guardian.execution_service.kill_switch("Dashboard emergency kill switch") or {}
-                )
-                executed = True
-    except asyncio.TimeoutError:
-        logger.error("[KillSwitch] Broker liquidation timed out after 15 seconds")
-        raise HTTPException(
-            status_code=504,
-            detail="Emergency kill switch timed out after 15 seconds. Reconcile broker state immediately.",
-        )
-
-    # Step 2: Persist state to database
+    """Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation."""
+    import os
+    from monika.application.agent.estop import arm_estop
+    from monika.core.paths import DATA_DIR
     from monika.infrastructure.database.db import AsyncSessionLocal
     from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
 
+    # Step 1 (<5ms): Latch in-memory ESTOP and atomic write+fsync kill_switch.flag BEFORE broker calls
+    arm_estop("Dashboard emergency kill switch")
+    flag_path = DATA_DIR / "kill_switch.flag"
+    tmp_flag = DATA_DIR / "kill_switch.flag.tmp"
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        payload = f"ACTIVATED {datetime.now(timezone.utc).isoformat()} Dashboard emergency kill switch\n"
+        with open(tmp_flag, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_flag, flag_path)
+    except Exception as disk_err:
+        logger.error(f"[KillSwitch] Failed to write kill_switch.flag: {disk_err}", exc_info=True)
+    finally:
+        if tmp_flag.exists():
+            try:
+                tmp_flag.unlink()
+            except OSError:
+                pass
+
+    # Step 2: Persist kill switch state to database BEFORE broker liquidation
     try:
         async with AsyncSessionLocal() as session:
             cfg_repo = SystemConfigRepository(session)
@@ -246,6 +244,51 @@ async def action_emergency_kill(request: Request):
             await session.commit()
     except Exception as db_err:
         logger.error(f"Failed to persist kill switch activation to DB: {db_err}", exc_info=True)
+
+    # Step 3: Verify execution service / guardian binding; fail closed with 503 if unbound
+    exec_svc = get_dashboard_dependency("execution_service")
+    guardian = get_dashboard_dependency("position_guardian")
+    liquidation_result: Dict[str, Any] = {}
+    executed = False
+
+    has_exec_svc = bool(exec_svc and hasattr(exec_svc, "kill_switch"))
+    has_guardian_exec = bool(
+        guardian and hasattr(guardian, "execution_service") and hasattr(guardian.execution_service, "kill_switch")
+    )
+    if not has_exec_svc and not has_guardian_exec:
+        await broadcast_live_event(
+            "kill_switch_activated",
+            {
+                "activated_at": datetime.now(timezone.utc).isoformat(),
+                "reason": "Emergency kill switch latched (executor unbound)",
+            },
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Emergency kill switch latched (ESTOP + disk flag + DB), but no execution service is bound.",
+        )
+
+    try:
+        async with asyncio.timeout(15.0):
+            if exec_svc is not None and hasattr(exec_svc, "kill_switch"):
+                liquidation_result = await exec_svc.kill_switch("Dashboard emergency kill switch") or {}
+                executed = True
+            elif (
+                guardian is not None
+                and hasattr(guardian, "execution_service")
+                and guardian.execution_service is not None
+                and hasattr(guardian.execution_service, "kill_switch")
+            ):
+                liquidation_result = (
+                    await guardian.execution_service.kill_switch("Dashboard emergency kill switch") or {}
+                )
+                executed = True
+    except asyncio.TimeoutError:
+        logger.error("[KillSwitch] Broker liquidation timed out after 15 seconds (ESTOP + flag already latched)")
+        raise HTTPException(
+            status_code=504,
+            detail="Emergency kill switch timed out after 15 seconds. ESTOP is latched; reconcile broker state immediately.",
+        )
 
     await broadcast_live_event(
         "kill_switch_activated",
