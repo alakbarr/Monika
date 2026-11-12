@@ -38,7 +38,10 @@ class StartupChecker:
         ok = True
         warnings: List[str] = []
 
+        from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
+
         # 1. AST task role check
+        global_startup_watchdog.report_progress("startup_check_ast_roles", lease_seconds=30.0)
         role_ok, role_warns = self._check_task_roles()
         if not role_ok:
             ok = False
@@ -63,6 +66,7 @@ class StartupChecker:
         warnings.extend(preflight_warns)
 
         # 5. Database schema check & auto-healing (run before paper gate so all columns exist)
+        global_startup_watchdog.report_progress("startup_check_db_schema", lease_seconds=45.0)
         db_ok, db_warns = await self._check_db_schema()
         warnings.extend(db_warns)
         if not db_ok:
@@ -75,6 +79,7 @@ class StartupChecker:
         warnings.extend(paper_warns)
 
         # 7. API keys and model catalog ping
+        global_startup_watchdog.report_progress("startup_check_api_keys", lease_seconds=60.0)
         api_ok, api_warns = await self._check_api_keys()
         if not api_ok:
             ok = False
@@ -85,12 +90,14 @@ class StartupChecker:
         warnings.extend(ext_warns)
 
         # 9. MT5 connectivity
+        global_startup_watchdog.report_progress("startup_check_mt5_conn", lease_seconds=30.0)
         mt5_ok, mt5_warns = await self._check_mt5_connection()
         if not mt5_ok:
             ok = False
         warnings.extend(mt5_warns)
 
         # 10. Tool handlers validation
+        global_startup_watchdog.report_progress("startup_check_tool_handlers", lease_seconds=30.0)
         tools_ok, tools_warns = await self._check_tool_handlers()
         if not tools_ok:
             ok = False
@@ -111,10 +118,22 @@ class StartupChecker:
             declared_roles = set(self.settings.get("llm", {}).get("task_roles", {}).keys())
             if declared_roles:
                 used_roles = set()
-                for py_file in pathlib.Path(".").rglob("*.py"):
-                    parts = [p.lower() for p in py_file.parts]
-                    if any(p in ("tests", "test", "venv", ".venv", "__pycache__") for p in parts):
-                        continue
+                from monika.core.paths import get_repo_root
+
+                src_root = get_repo_root() / "src" / "monika"
+                target_files = (
+                    [
+                        f
+                        for f in src_root.rglob("*.py")
+                        if not any(
+                            p in ("tests", "test", "venv", ".venv", "__pycache__")
+                            for p in [part.lower() for part in f.parts]
+                        )
+                    ]
+                    if src_root.exists()
+                    else []
+                )
+                for py_file in target_files:
                     try:
                         tree = ast.parse(py_file.read_text(encoding="utf-8"))
                     except Exception:
@@ -610,6 +629,7 @@ class StartupChecker:
 
             factory = LLMFactory(self.settings)
 
+            ping_candidates: List[Tuple[str, str]] = []
             for provider_name, config in providers_cfg.items():
                 if not config.get("enabled", False):
                     continue
@@ -663,8 +683,11 @@ class StartupChecker:
                     )
                     continue
 
+                ping_candidates.append((provider_name, test_model))
+
+            async def _ping_single_provider(prov_name: str, model_id: str) -> None:
                 try:
-                    if provider_name in ("ninerouter", "9router", "nine_router"):
+                    if prov_name in ("ninerouter", "9router", "nine_router"):
                         try:
                             from monika.infrastructure.providers.nine_router_provider import NineRouterProvider
 
@@ -672,26 +695,35 @@ class StartupChecker:
                         except Exception:
                             pass
 
-                    client = factory._create_client_instance(test_model, {"max_tokens": 64})
+                    client = factory._create_client_instance(model_id, {"max_tokens": 64})
                     if client:
-                        logger.info(f"  [TEST] Pinging {provider_name} (model: {test_model})...")
-                        if provider_name == "typesafe":
-                            res = await client.classify_json(
-                                "ping", schema={"type": "object", "properties": {"ok": {"type": "boolean"}}}
-                            )
-                        else:
-                            res = await client.generate("ping", temperature=0.0)
+                        logger.info(f"  [TEST] Pinging {prov_name} (model: {model_id})...")
+                        async with asyncio.timeout(8.0):
+                            if prov_name == "typesafe":
+                                res = await client.classify_json(
+                                    "ping", schema={"type": "object", "properties": {"ok": {"type": "boolean"}}}
+                                )
+                            else:
+                                res = await client.generate("ping", temperature=0.0)
                         if res is None:
                             raise Exception("API returned None")
                         served_model = getattr(client, "last_served_model", None)
                         served_info = (
-                            f" (served by: {served_model})" if served_model and served_model != test_model else ""
+                            f" (served by: {served_model})" if served_model and served_model != model_id else ""
                         )
-                        logger.info(f"  [OK] {provider_name} API is functional{served_info}")
-                except Exception as e:
+                        logger.info(f"  [OK] {prov_name} API is functional{served_info}")
+                except TimeoutError:
                     logger.warning(
-                        f"  [WARN] {provider_name} ping failed: {e}. System will rely on fallback providers."
+                        f"  [WARN] {prov_name} ping timed out after 8.0s. System will rely on fallback providers."
                     )
+                except Exception as e:
+                    logger.warning(f"  [WARN] {prov_name} ping failed: {e}. System will rely on fallback providers.")
+
+            if ping_candidates:
+                await asyncio.gather(
+                    *[_ping_single_provider(p_name, m_id) for p_name, m_id in ping_candidates],
+                    return_exceptions=True,
+                )
         except Exception as factory_err:
             logger.error(f"  [FAIL] Error initializing API test loop: {factory_err}")
             ok = False

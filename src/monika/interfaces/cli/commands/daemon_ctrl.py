@@ -573,13 +573,17 @@ async def _acli_run(args: Any) -> None:
         logger.warning("[TimesFM] Notice while checking TimesFM Sidecar: %s", exc)
 
     # 3. Init DB & Health Checks
+    from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
     from monika.application.bootstrap import bootstrap_application
 
+    global_startup_watchdog.report_progress("container_bootstrap", lease_seconds=60.0)
     container = bootstrap_application(settings=settings)
 
+    global_startup_watchdog.report_progress("database_initialization", lease_seconds=60.0)
     logger.info("Initializing database...")
     await cli_main.init_db()
 
+    global_startup_watchdog.report_progress("startup_health_checks", lease_seconds=120.0)
     logger.info("Running startup health checks...")
     checks_ok = await cli_main.run_startup_checks(settings)
     if not checks_ok:
@@ -588,8 +592,10 @@ async def _acli_run(args: Any) -> None:
         sys.exit(1)
 
     # 4. Instantiate & Start Agent
+    global_startup_watchdog.report_progress("agent_instantiation", lease_seconds=60.0)
     agent = cli_main.TradingAgent(settings=settings, dry_run=is_dry_run, container=container)
     try:
+        global_startup_watchdog.report_progress("agent_lifecycle_start", lease_seconds=90.0)
         await agent.start()
     finally:
         await cli_main.close_db()

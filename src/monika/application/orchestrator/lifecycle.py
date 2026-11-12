@@ -213,15 +213,17 @@ class AgentLifecycleMixin:
         # Arm startup watchdog to detect deadlocks during component initialization
         from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
 
-        global_startup_watchdog.start()
+        global_startup_watchdog.start(timeout_seconds=120.0)
 
         # Register signal handlers
         self._register_signals()
 
         # Initialize components
+        global_startup_watchdog.report_progress("component_initialization", lease_seconds=60.0)
         self._init_components()
 
         # Connect MT5 / Broker Gateway Adapter
+        global_startup_watchdog.report_progress("broker_connection", lease_seconds=45.0)
         try:
             from monika.infrastructure.brokers.broker_adapter import MT5LiveAdapter
 

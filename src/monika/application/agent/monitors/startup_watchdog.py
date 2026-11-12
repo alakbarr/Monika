@@ -53,7 +53,7 @@ class StartupWatchdog:
         with self._lock:
             if timeout_seconds:
                 self._timeout = timeout_seconds
-                self._deadline = time.time() + timeout_seconds
+            self._deadline = max(self._deadline, time.time() + self._timeout)
             if self._started:
                 return
             self._started = True
@@ -86,6 +86,44 @@ class StartupWatchdog:
     @property
     def is_complete(self) -> bool:
         return self._complete.is_set()
+
+    @staticmethod
+    def _dump_asyncio_tasks_diagnostic():
+        """Dump active asyncio tasks and call stacks if an asyncio event loop is running."""
+        try:
+            import asyncio
+            import traceback
+
+            loop = None
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                pass
+
+            if loop is None:
+                try:
+                    loop = asyncio.get_event_loop()
+                except RuntimeError:
+                    pass
+
+            if loop and loop.is_running():
+                tasks = [t for t in asyncio.all_tasks(loop) if not t.done()]
+                if tasks:
+                    sys.stderr.write(f"\n[CRITICAL FATAL] Active Asyncio Tasks Dump ({len(tasks)} in-flight tasks):\n")
+                    for idx, t in enumerate(tasks, 1):
+                        name = t.get_name()
+                        coro = getattr(t, "get_coro", lambda: None)()
+                        sys.stderr.write(f"\n--- Task #{idx}: {name} ({coro}) ---\n")
+                        stack = t.get_stack()
+                        if stack:
+                            traceback.print_stack(stack[-1], file=sys.stderr)
+                        else:
+                            sys.stderr.write(
+                                "  (No active python stack frame available — awaiting external I/O or future)\n"
+                            )
+                    sys.stderr.flush()
+        except Exception as e:
+            sys.stderr.write(f"Notice dumping asyncio tasks: {e}\n")
 
     def _watch(self):
         last_cpu = time.process_time()
@@ -128,6 +166,7 @@ class StartupWatchdog:
                 faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
             except Exception:
                 pass
+            self._dump_asyncio_tasks_diagnostic()
 
             is_test = ("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)
             if self._enforce_exit and not is_test:
