@@ -264,6 +264,11 @@ async def consume_sse_stream(
                         last_chunk_time = time.monotonic()
                         result.chunks_received += 1
                         is_first_chunk = False
+                        if touch_callback:
+                            try:
+                                touch_callback()
+                            except Exception:
+                                pass
 
                         # Let provider-specific parser process chunk
                         is_done = parser(chunk_json, result)
@@ -311,6 +316,7 @@ async def streaming_request(
     config: StreamConfig,
     parser: Callable[[dict, StreamResult], bool],
     model_name: str = "unknown",
+    touch_callback: Optional[Callable[[], Any]] = None,
 ) -> StreamResult:
     """
     High-level: buat HTTP POST request dan consume SSE stream.
@@ -356,4 +362,4 @@ async def streaming_request(
                     status=response.status, message=clean_msg, body=body, retry_after=retry_after, url=clean_url
                 )
 
-            return await consume_sse_stream(response, config, parser, model_name)
+            return await consume_sse_stream(response, config, parser, model_name, touch_callback=touch_callback)

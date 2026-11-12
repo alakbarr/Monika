@@ -1120,6 +1120,8 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
             "currency_bias": inp.get("currency_bias", {}),
             "risk_sentiment": inp.get("risk_sentiment", "mixed"),
             "confidence": inp.get("confidence", 0.5),
+            "macro_narrative": inp.get("macro_narrative", ""),
+            "macro_catalysts": inp.get("macro_catalysts", []),
         }
         is_safe, contamination_issues, contamination_risk = await BriefContaminationGuard.validate_brief_integrity(
             self.session, brief_data_for_check, self.settings

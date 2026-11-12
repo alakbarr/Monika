@@ -357,6 +357,10 @@ class OpenAIProvider(OpenAIChatMixin):
                 chunks_received += 1
                 is_first_chunk = False
 
+                wd = getattr(self, "_active_watchdog", None)
+                if wd is not None and hasattr(wd, "advance_generation"):
+                    wd.advance_generation(1)
+
                 if hasattr(chunk, "usage") and chunk.usage:
                     usage = chunk.usage
 

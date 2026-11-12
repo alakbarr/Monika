@@ -312,6 +312,11 @@ class TurnLLMRunner:
                             except Exception as th_err:
                                 logger.debug(f"[{stage_name}] Turn thinking budget calculation non-fatal: {th_err}")
 
+                            if hasattr(harness.llm_client, "set_active_watchdog"):
+                                harness.llm_client.set_active_watchdog(watchdog)
+                            else:
+                                setattr(harness.llm_client, "_active_watchdog", watchdog)
+
                             try:
                                 api_call = harness.llm_client.run_tool_agent(
                                     send_messages, effective_tools, effective_sys, tool_choice=effective_tool_choice
@@ -331,6 +336,10 @@ class TurnLLMRunner:
                                 response = await harness._active_turn_task
                             finally:
                                 harness._active_turn_task = None
+                                if hasattr(harness.llm_client, "set_active_watchdog"):
+                                    harness.llm_client.set_active_watchdog(None)
+                                elif hasattr(harness.llm_client, "_active_watchdog"):
+                                    setattr(harness.llm_client, "_active_watchdog", None)
                             watchdog.record_activity("api_response_received")
                     except (asyncio.TimeoutError, TimeoutError) as to_err:
                         raise TimeoutError(f"Turn {turns} LLM call timed out after {turn_timeout:.0f}s") from to_err

@@ -1165,6 +1165,12 @@ class GeminiProvider(BaseLLMClient):
                     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
                 else:
                     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+                touch_cb = None
+                active_wd = getattr(self, "_active_watchdog", None)
+                if active_wd is not None and hasattr(active_wd, "advance_generation"):
+                    adv_fn = getattr(active_wd, "advance_generation")
+                    touch_cb = lambda: adv_fn(1)
+
                 if use_streaming:
                     stream_res = await streaming_request(
                         url,
@@ -1173,6 +1179,7 @@ class GeminiProvider(BaseLLMClient):
                         config=stream_config,
                         parser=_gemini_stream_parser,
                         model_name=self.model,
+                        touch_callback=touch_cb,
                     )
                     break
                 else:

@@ -13625,6 +13625,7 @@
     - `provider_name() -> str` - *Name of the underlying LLM provider (e.g. gemini, anthropic, openai).*
     - `provider_name(value: str) -> None`
     - `set_thinking_budget(budget: int) -> None` - *Set dynamic reasoning/thinking token budget for this client instance.*
+    - `set_active_watchdog(watchdog: Any) -> None` - *Set or clear the active turn liveness watchdog for generation heartbeat tracking.*
     - `set_api_key(api_key: str) -> None` - *Update active API key on this client instance and underlying SDK client.*
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Single-turn text generation. Returns plain text or None.*
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]` - *Generate content with optional JSON schema enforcement.*
@@ -13702,6 +13703,7 @@
     - `provider_name() -> str` - *Returns the provider name of the currently active model slot.*
     - `provider_name(value: str) -> None`
     - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget dynamically for wrapper and upcoming provider invocations.*
+    - `set_active_watchdog(watchdog: Any) -> None` - *Sets or clears the active turn liveness watchdog for generation heartbeat tracking.*
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]`
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`

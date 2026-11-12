@@ -2238,6 +2238,7 @@ Monika/
 │   │   ├── test_runtime_lifecycle.py
 │   │   ├── test_startup_watchdog.py
 │   │   ├── test_startup_watchdog_enhancement.py
+│   │   ├── test_startup_watchdog_rearm.py
 │   │   ├── test_task_registry.py
 │   │   ├── test_turn_hardening_and_guards.py
 │   │   ├── test_turn_lease_manager.py
@@ -3348,4 +3349,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 294 | **Total Tracked Files**: 3024
+**Total Tracked Directories**: 294 | **Total Tracked Files**: 3025

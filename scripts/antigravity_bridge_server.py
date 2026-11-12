@@ -333,8 +333,10 @@ class AntigravityBridgeHandler(http.server.BaseHTTPRequestHandler):
         )
 
         # 3. Invoke Antigravity Engine via STDIN NDJSON to bypass OS command-line character limits
-        agy_timeout = int(os.environ.get("ANTIGRAVITY_TIMEOUT", 180))
-        print_timeout = max(agy_timeout - 10, 10)
+        req_timeout = req_data.get("timeout") or req_data.get("timeout_seconds")
+        default_timeout = int(os.environ.get("ANTIGRAVITY_TIMEOUT", 420))
+        agy_timeout = int(req_timeout) if req_timeout else default_timeout
+        print_timeout = max(agy_timeout - 15, 10)
         cmd = [
             AGY_PATH,
             "--model",

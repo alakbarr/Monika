@@ -483,6 +483,10 @@ class BaseLLMClient(LlmPort, ABC):
         """Set dynamic reasoning/thinking token budget for this client instance."""
         self.thinking_budget = budget
 
+    def set_active_watchdog(self, watchdog: Any) -> None:
+        """Set or clear the active turn liveness watchdog for generation heartbeat tracking."""
+        self._active_watchdog = watchdog
+
     def set_api_key(self, api_key: str) -> None:
         """Update active API key on this client instance and underlying SDK client."""
         self.api_key = api_key

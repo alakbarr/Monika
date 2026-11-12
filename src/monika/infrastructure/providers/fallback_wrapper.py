@@ -252,6 +252,10 @@ class FallbackClientWrapper(BaseLLMClient):
         self.thinking_budget = quantized
         self._dynamic_thinking_budget = quantized
 
+    def set_active_watchdog(self, watchdog: Any) -> None:
+        """Sets or clears the active turn liveness watchdog for generation heartbeat tracking."""
+        self._active_watchdog = watchdog
+
     async def _execute_with_fallback(self, method_name: str, *args, **kwargs) -> Any:
         # Check dynamic runtime model hot-swap overrides
         try:
@@ -420,6 +424,11 @@ class FallbackClientWrapper(BaseLLMClient):
                 continue
             client.role = self.task_role
             client.task_role = self.task_role
+            if getattr(self, "_active_watchdog", None) is not None:
+                if hasattr(client, "set_active_watchdog"):
+                    client.set_active_watchdog(self._active_watchdog)
+                else:
+                    setattr(client, "_active_watchdog", self._active_watchdog)
             is_none_thinking = str(getattr(self, "thinking_level", "")).lower() in ("none", "off") or str(
                 getattr(client, "thinking_level", "")
             ).lower() in ("none", "off")
