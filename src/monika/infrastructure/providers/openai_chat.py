@@ -232,6 +232,16 @@ class OpenAIChatMixin(BaseLLMClient):
 
         flat_sys = _flatten_system_prompt(static_sys)
         provider_name = self._get_provider_name()
+        if isinstance(flat_sys, str) and flat_sys:
+            from monika.infrastructure.llm.prompt_tiers import compile_system_prompt_for_capacity
+
+            flat_sys = compile_system_prompt_for_capacity(
+                flat_sys,
+                model_name=self.model,
+                provider_name=provider_name,
+                settings=getattr(self, "settings", None),
+                max_tokens=getattr(self, "max_tokens", None),
+            )
         is_openrouter = (
             provider_name in ("openrouter", "9router")
             or "openrouter" in str(getattr(self.client, "base_url", "")).lower()
@@ -274,12 +284,33 @@ class OpenAIChatMixin(BaseLLMClient):
             norm_msgs = cbm.apply_to_messages(norm_msgs, max_message_breakpoints=max_msg_bp)
 
         req_messages.extend(norm_msgs)
-        openai_tools = self._convert_tools(tools) if tools else None
+        from monika.infrastructure.llm.prompt_tiers import filter_tool_schemas_for_capacity
+        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+
+        capacity_tools = (
+            filter_tool_schemas_for_capacity(
+                tools,
+                model_name=self.model,
+                provider_name=provider_name,
+                settings=getattr(self, "settings", None),
+            )
+            if tools
+            else []
+        )
+        openai_tools = self._convert_tools(capacity_tools) if capacity_tools else None
+        effective_max_tok = resolve_effective_max_tokens(
+            model_name=self.model,
+            provider_name=provider_name,
+            requested_max_tokens=self.max_tokens,
+            thinking_budget=getattr(self, "thinking_budget", None),
+            thinking_level=getattr(self, "thinking_level", "none"),
+            settings=getattr(self, "settings", None),
+        )
 
         kwargs = {
             "model": self.model,
             "messages": req_messages,
-            "max_tokens": self.max_tokens,
+            "max_tokens": effective_max_tok,
             "temperature": self.kwargs.get("temperature", self.default_temperature),
         }
         if openai_tools:

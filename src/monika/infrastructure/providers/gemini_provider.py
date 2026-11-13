@@ -503,7 +503,7 @@ class GeminiProvider(BaseLLMClient):
                 self.resolved_thinking_level = "LOW"
             self.thinking_level = self.resolved_thinking_level.lower()
 
-    def _build_thinking_config(self) -> Optional[dict]:
+    def _build_thinking_config(self, eff_max_tokens: Optional[int] = None) -> Optional[dict]:
         """
         Builds model-compatible thinkingConfig for Google Gemini API.
         - Gemini 2.5 series models use 'thinkingBudget' (integer).
@@ -520,7 +520,12 @@ class GeminiProvider(BaseLLMClient):
         if "2.5" in resolved:
             if is_thinking_off:
                 return {"thinkingBudget": 0}
-            return {"thinkingBudget": max(0, self.thinking_budget or 0)}
+            raw_budget = max(0, self.thinking_budget or 0)
+            if isinstance(eff_max_tokens, int) and eff_max_tokens > 0:
+                from monika.infrastructure.llm.adaptive_thinking import clamp_thinking_budget_to_answer_room
+
+                raw_budget = clamp_thinking_budget_to_answer_room(raw_budget, eff_max_tokens, min_answer_tokens=1024)
+            return {"thinkingBudget": raw_budget}
 
         if "3.8" in resolved and is_thinking_off:
             return None
@@ -570,7 +575,7 @@ class GeminiProvider(BaseLLMClient):
                 "temperature": eff_temp,
             },
         }
-        thinking_cfg = self._build_thinking_config()
+        thinking_cfg = self._build_thinking_config(eff_max_tokens=eff_max_tokens)
         if thinking_cfg is not None:
             payload["generationConfig"]["thinkingConfig"] = thinking_cfg
 
@@ -855,27 +860,83 @@ class GeminiProvider(BaseLLMClient):
         **kwargs: Any,
     ) -> Optional[dict]:
         from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-
-        anchored_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-            system_prompt or "", model_name=self.model, provider_name="gemini"
+        from monika.infrastructure.llm.prompt_tiers import (
+            PromptCapacityTier,
+            compile_system_prompt_for_capacity,
+            resolve_prompt_capacity_tier,
         )
-        full_prompt = prompt if schema else f"{prompt}\n\nRespond with ONLY valid JSON, no markdown, no explanation."
-        result = await self.generate(
-            full_prompt,
-            system=anchored_sys,
-            response_schema=schema,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            **kwargs,
-        )
-        if not result:
-            return None
         from monika.infrastructure.providers.base_provider import extract_and_parse_json
 
-        parsed = extract_and_parse_json(result)
-        if parsed is not None:
-            return parsed
-        logger.warning(f"Gemini classify_json: parse failed (schema={bool(schema)}): {result[:200]}")
+        raw_sys = system_prompt or ""
+        tier = resolve_prompt_capacity_tier(
+            model_name=self.model,
+            provider_name="gemini",
+            settings=getattr(self, "settings", None),
+            max_tokens=max_tokens,
+        )
+        if tier == PromptCapacityTier.COMPACT:
+            eff_sys = compile_system_prompt_for_capacity(
+                raw_sys,
+                model_name=self.model,
+                provider_name="gemini",
+                settings=getattr(self, "settings", None),
+                max_tokens=max_tokens,
+                tier=tier,
+            )
+        else:
+            eff_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+                raw_sys, model_name=self.model, provider_name="gemini"
+            )
+
+        base_prompt = prompt if schema else f"{prompt}\n\nRespond with ONLY valid JSON, no markdown, no explanation."
+        current_prompt = base_prompt
+        is_array_schema = isinstance(schema, dict) and str(schema.get("type", "")).lower() == "array"
+        req_keys = (
+            [str(k) for k in schema.get("required", [])]
+            if isinstance(schema, dict) and isinstance(schema.get("required"), list)
+            else []
+        )
+
+        for attempt in range(2):
+            override_tokens = (
+                max(int(max_tokens or getattr(self, "max_tokens", 4096) or 4096), 4096) if attempt > 0 else max_tokens
+            )
+            result = await self.generate(
+                current_prompt,
+                system=eff_sys,
+                response_schema=schema,
+                temperature=temperature,
+                max_tokens=override_tokens,
+                **kwargs,
+            )
+            if result is None:
+                return None
+
+            parsed = extract_and_parse_json(result) if result else None
+            err_reason = ""
+            if parsed is not None:
+                if is_array_schema and isinstance(parsed, dict):
+                    if isinstance(parsed.get("items"), list):
+                        return parsed
+                    err_reason = "Expected JSON array/items payload."
+                elif req_keys and isinstance(parsed, dict):
+                    missing = [k for k in req_keys if k not in parsed or parsed.get(k) is None]
+                    if not missing:
+                        return parsed
+                    err_reason = f"Missing required schema keys: {missing}."
+                else:
+                    return parsed
+            else:
+                err_reason = f"Could not parse valid JSON from output: {str(result)[:200]}"
+
+            logger.warning(f"Gemini classify_json attempt {attempt + 1} failed (schema={bool(schema)}): {err_reason}")
+            if attempt == 0:
+                current_prompt = (
+                    f"{base_prompt}\n\n"
+                    f"[TURN FAILURE DIAGNOSTIC — SELF-CORRECTION REQUIRED]\n"
+                    f"Root Cause: {err_reason}\n"
+                    f"Required: Return ONLY syntactically valid JSON conforming strictly to the requested schema."
+                )
         return None
 
     async def run_tool_agent(
@@ -1107,7 +1168,7 @@ class GeminiProvider(BaseLLMClient):
                 "maxOutputTokens": eff_max_tokens,
             },
         }
-        thinking_cfg = self._build_thinking_config()
+        thinking_cfg = self._build_thinking_config(eff_max_tokens=eff_max_tokens)
         if thinking_cfg is not None:
             payload["generationConfig"]["thinkingConfig"] = thinking_cfg
         if flat_sys:

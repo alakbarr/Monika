@@ -7982,6 +7982,15 @@
 - **Top-Level Functions**:
   - `register_tool(name: str, aliases: Optional[List[str]], category: Optional[str], ...)`: Decorator to register tool handlers into the default_tool_registry.
 
+#### `session_scope.py` - *Per-session ContextVar scope and bounded store lookup for stateful domain tools.*
+- **Path**: [`src/monika/application/analysis/tools/session_scope.py`](src/monika/application/analysis/tools/session_scope.py)
+- **Top-Level Functions**:
+  - `get_active_tool_session_id() -> str`: Return the active async/thread tool session identifier.
+  - `resolve_tool_session_id(context: Any, session_id: Optional[str]) -> str`: Resolve explicit session_id, context.session_id, or active ContextVar session.
+  - `bind_tool_session_id(session_id: Optional[str]) -> contextvars.Token[str]`: Bind the active ContextVar to session_id and return a reset token.
+  - `reset_tool_session_id(token: contextvars.Token[str]) -> None`: Reset the active tool session ContextVar using the captured token.
+  - `get_or_create_session_slot(stores: OrderedDict[str, T], default_slot: T, factory: Callable[[], T]) -> T`: Fetch or lazily instantiate a session-isolated engine/store with bounded LRU eviction.
+
 #### `terminal_process_engine.py` - *Universal Terminal & Background Process Engine.*
 - **Path**: [`src/monika/application/analysis/tools/terminal_process_engine.py`](src/monika/application/analysis/tools/terminal_process_engine.py)
 - **Classes**:
@@ -13594,8 +13603,13 @@
     - `get_dynamic_suffix() -> str` - *Returns Tier 3 dynamic/volatile runtime context.*
     - `compile_tuple() -> Tuple[str, str]` - *Returns (cacheable_prefix, dynamic_suffix) tuple*
     - `compile_full() -> str` - *Returns the full monolithic prompt string.*
+  - `class PromptCapacityTier(str, Enum)`: Capacity-aware system prompt compilation tiers across model sizes.
 - **Top-Level Functions**:
   - `build_tiered_prompt(tier1_identity: str, tier2_domain: str, tier3_runtime: str) -> TieredPrompt`: Helper factory for creating a TieredPrompt.
+  - `strip_cache_anchor_padding(prompt_text: str) -> str`: Remove Gemini/Anthropic minimum-token cache padding while preserving core role instructions.
+  - `resolve_prompt_capacity_tier(model_name: str, provider_name: str, settings: Optional[Dict[str, Any]], ...) -> PromptCapacityTier`: Resolve COMPACT / STANDARD / FULL tier from model capabilities, provider, and context window.
+  - `compile_system_prompt_for_capacity(system_prompt: str, model_name: str, provider_name: str, ...) -> str`: Compile system prompt for COMPACT / STANDARD / FULL model capacity tiers.
+  - `filter_tool_schemas_for_capacity(tools: Optional[Sequence[Dict[str, Any]]], model_name: str, provider_name: str, ...) -> List[Dict[str, Any]]`: Bound initial injected tool schemas for COMPACT models to prevent tool-choice confusion.
 
 #### `semantic_cache.py` - *Semantic Caching Subsystem for Repeated Financial / Macro LLM Queries.*
 - **Path**: [`src/monika/infrastructure/llm/semantic_cache.py`](src/monika/infrastructure/llm/semantic_cache.py)
@@ -14079,6 +14093,7 @@
   - `resolve_stale_timeout_floor(model_name: Optional[str], default_timeout: float, thinking_level: Optional[str], ...) -> float`: Enforces minimum timeout floors for reasoning models to prevent premature disconnects.
   - `clamp_reasoning_effort(model_name: str, requested_effort: str) -> str`: Maps requested reasoning effort ('high', 'medium', 'low') to the closest supported
   - `resolve_effective_max_tokens(model_name: Optional[str], provider_name: Optional[str], requested_max_tokens: Optional[int], ...) -> int`: Multi-Tier Max Output Tokens Resolution Cascade:
+  - `validate_role_token_headroom(settings: Optional[Dict[str, Any]], default_min_output_reserve: int) -> Dict[str, Any]`: Validate task_roles token budgets against thinking_budget + min_output_reserve invariant.
 
 #### `capabilities_catalog.py` - *Static Declarative Model Capabilities Catalog.*
 - **Path**: [`src/monika/infrastructure/providers/capabilities_catalog.py`](src/monika/infrastructure/providers/capabilities_catalog.py)

@@ -712,13 +712,16 @@ class OpenAIProvider(OpenAIChatMixin):
             static_sys = system[0]
             dynamic_sys = str(system[1]).strip() if system[1] else ""
         flat_sys = _flatten_system_prompt(static_sys)
-        if (self.model in ("openrouter/free", "free") or ":free" in str(self.model).lower()) and isinstance(
-            flat_sys, str
-        ):
-            if "=== ROLE DIRECTIVE ===\n\n" in flat_sys:
-                flat_sys = flat_sys.split("=== ROLE DIRECTIVE ===\n\n", 1)[1]
-            elif "\n\n---\n\n" in flat_sys and flat_sys.startswith("=== CANONICAL SYSTEM GOVERNANCE"):
-                flat_sys = flat_sys.split("\n\n---\n\n", 1)[1]
+        if isinstance(flat_sys, str) and flat_sys:
+            from monika.infrastructure.llm.prompt_tiers import compile_system_prompt_for_capacity
+
+            flat_sys = compile_system_prompt_for_capacity(
+                flat_sys,
+                model_name=self.model,
+                provider_name=self._get_provider_name(),
+                settings=self.settings,
+                max_tokens=max_tokens,
+            )
         if flat_sys:
             provider_name = self._get_provider_name()
             is_openrouter = (
@@ -918,13 +921,16 @@ class OpenAIProvider(OpenAIChatMixin):
     ) -> Optional[str]:
         messages = []
         eff_sys = system_prompt
-        if (self.model in ("openrouter/free", "free") or ":free" in str(self.model).lower()) and isinstance(
-            eff_sys, str
-        ):
-            if "=== ROLE DIRECTIVE ===\n\n" in eff_sys:
-                eff_sys = eff_sys.split("=== ROLE DIRECTIVE ===\n\n", 1)[1]
-            elif "\n\n---\n\n" in eff_sys and eff_sys.startswith("=== CANONICAL SYSTEM GOVERNANCE"):
-                eff_sys = eff_sys.split("\n\n---\n\n", 1)[1]
+        if isinstance(eff_sys, str) and eff_sys:
+            from monika.infrastructure.llm.prompt_tiers import compile_system_prompt_for_capacity
+
+            eff_sys = compile_system_prompt_for_capacity(
+                eff_sys,
+                model_name=self.model,
+                provider_name=self._get_provider_name(),
+                settings=self.settings,
+                max_tokens=max_tokens,
+            )
 
         if eff_sys:
             provider_name = self._get_provider_name()
@@ -980,8 +986,44 @@ class OpenAIProvider(OpenAIChatMixin):
                 "temperature": eff_temp,
             }
 
-            is_antigravity = self._get_provider_name() == "antigravity"
-            if is_openrouter or is_antigravity:
+            is_antigravity = provider_name == "antigravity"
+            is_ollama = provider_name == "ollama" or "ollama" in self.__class__.__name__.lower()
+            if is_ollama:
+                from monika.infrastructure.llm.constrained_sampling import (
+                    ConstrainedSamplingConfig,
+                    can_use_strict_schema,
+                    resolve_grammar_for_provider,
+                )
+
+                target_schema = (
+                    {"type": "object", "properties": {"items": response_schema}, "required": ["items"]}
+                    if is_array_schema
+                    else response_schema
+                )
+                use_strict = isinstance(target_schema, dict) and can_use_strict_schema(target_schema)
+                grammar = resolve_grammar_for_provider(
+                    ConstrainedSamplingConfig(json_schema=target_schema, strict=use_strict),
+                    "ollama",
+                )
+                if grammar and "format" in grammar:
+                    existing_extra = kwargs.get("extra_body")
+                    extra_dict = dict(existing_extra) if isinstance(existing_extra, dict) else {}
+                    extra_dict["format"] = grammar["format"]
+                    kwargs["extra_body"] = extra_dict
+                    kwargs["response_format"] = {
+                        "type": "json_schema",
+                        "json_schema": {"name": "structured_response", "schema": grammar["format"], "strict": False},
+                    }
+                json_hint = (
+                    f"\n\nReturn ONLY valid JSON matching this schema (no markdown or commentary):\n"
+                    f"{json.dumps(target_schema)}"
+                )
+                user_msg = kwargs["messages"][-1]["content"]
+                if isinstance(user_msg, str):
+                    kwargs["messages"][-1]["content"] += json_hint
+                elif isinstance(user_msg, list):
+                    kwargs["messages"][-1]["content"].append({"type": "text", "text": json_hint})
+            elif is_openrouter or is_antigravity:
                 # OpenRouter / Antigravity: Avoid sending strict response_format if reasoning is active or unsupported.
                 # Prompt-enforced JSON schema is 100% reliable across bridge proxies and reasoning models.
                 if self.thinking_level == "none" and not is_array_schema and not is_antigravity:
@@ -1010,19 +1052,22 @@ class OpenAIProvider(OpenAIChatMixin):
                 elif isinstance(user_msg, list):
                     kwargs["messages"][-1]["content"].append({"type": "text", "text": json_hint})
             else:
+                from monika.infrastructure.llm.constrained_sampling import can_use_strict_schema
+
                 is_strict_capable = (self._get_provider_name() == "openai") or any(
                     m in str(self.model).lower() for m in ("gpt-4o", "gpt-4.1", "o1", "o3")
                 )
 
                 if is_array_schema:
                     wrapped_schema = {"type": "object", "properties": {"items": response_schema}, "required": ["items"]}
+                    strict_ok = is_strict_capable and can_use_strict_schema(wrapped_schema)
                     final_schema = make_openai_strict_schema(wrapped_schema) if is_strict_capable else wrapped_schema
                     kwargs["response_format"] = {
                         "type": "json_schema",
                         "json_schema": {
                             "name": "structured_response",
                             "schema": final_schema,
-                            "strict": is_strict_capable,
+                            "strict": strict_ok or is_strict_capable,
                         },
                     }
                     json_hint = "\n\nYou MUST return a JSON object with key 'items' containing the array."
@@ -1030,13 +1075,16 @@ class OpenAIProvider(OpenAIChatMixin):
                     if isinstance(user_msg, str):
                         kwargs["messages"][-1]["content"] += json_hint
                 else:
+                    strict_ok = is_strict_capable and (
+                        not isinstance(response_schema, dict) or can_use_strict_schema(response_schema)
+                    )
                     final_schema = make_openai_strict_schema(response_schema) if is_strict_capable else response_schema
                     kwargs["response_format"] = {
                         "type": "json_schema",
                         "json_schema": {
                             "name": "structured_response",
                             "schema": final_schema,
-                            "strict": is_strict_capable,
+                            "strict": strict_ok or is_strict_capable,
                         },
                     }
 

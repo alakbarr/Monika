@@ -50,9 +50,16 @@ from monika.core.security.tool_classification import (
     is_safe_read_only_terminal,
 )
 
+from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_tool_calls
+from monika.application.agent.harness.repetition_guard import detect_text_repetition
 from monika.application.agent.harness.session_surface import (
     SessionSurface,
     deep_freeze_message,
+)
+from monika.application.agent.harness.tool_repair import (
+    coerce_tool_arguments,
+    deep_repair_tool_arguments,
+    repair_tool_name,
 )
 from monika.application.agent.harness.tool_scheduler import (
     OrderedToolScheduler,
@@ -60,6 +67,7 @@ from monika.application.agent.harness.tool_scheduler import (
     ToolCallOutcome,
     ToolCallRecovery,
 )
+from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.analysis.tools.session_scope import (
     bind_tool_session_id,
     reset_tool_session_id,
@@ -642,6 +650,89 @@ class UnifiedAgentLoop:
         )
         return True
 
+    @staticmethod
+    def _capture_client_thinking_state(client: Any) -> Dict[str, Any]:
+        """Snapshot mutable thinking attributes on client so run_loop restores them on exit."""
+        return {
+            "has_budget": hasattr(client, "thinking_budget"),
+            "thinking_budget": getattr(client, "thinking_budget", None),
+            "has_level": hasattr(client, "thinking_level"),
+            "thinking_level": getattr(client, "thinking_level", None),
+            "has_resolved": hasattr(client, "resolved_thinking_level"),
+            "resolved_thinking_level": getattr(client, "resolved_thinking_level", None),
+        }
+
+    @staticmethod
+    def _restore_client_thinking_state(client: Any, snapshot: Dict[str, Any]) -> None:
+        """Restore thinking attributes saved at loop entry."""
+        if client is None or not snapshot:
+            return
+        if snapshot.get("has_budget"):
+            client.thinking_budget = snapshot["thinking_budget"]
+        if snapshot.get("has_level"):
+            client.thinking_level = snapshot["thinking_level"]
+        if snapshot.get("has_resolved"):
+            client.resolved_thinking_level = snapshot["resolved_thinking_level"]
+
+    def _apply_turn_thinking_budget(
+        self,
+        *,
+        turns: int,
+        called_tools: Set[str],
+        base_thinking_level: str,
+        escalation_steps: int,
+        touched_snapshots: Dict[int, Tuple[Any, Dict[str, Any]]],
+    ) -> Optional[int]:
+        """Compute and apply turn-phase adaptive thinking budget with answer-headroom clamping."""
+        client = self.llm_client
+        set_fn = getattr(client, "set_thinking_budget", None)
+        if client is None or not callable(set_fn):
+            return None
+
+        lvl_clean = (base_thinking_level or "none").strip().lower()
+        if lvl_clean in ("none", "off") and escalation_steps <= 0:
+            return None
+
+        if id(client) not in touched_snapshots:
+            touched_snapshots[id(client)] = (client, self._capture_client_thinking_state(client))
+
+        from monika.infrastructure.llm.adaptive_thinking import (
+            clamp_thinking_budget_to_answer_room,
+            resolve_turn_thinking_budget,
+        )
+        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+
+        eff_base = "medium" if lvl_clean in ("none", "off") else lvl_clean
+        raw_budget = resolve_turn_thinking_budget(
+            turn=turns,
+            called_tools=called_tools,
+            base_thinking=eff_base,
+            is_agentic=True,
+            domain_profile=self.domain_profile,
+        )
+        if escalation_steps > 0:
+            ladder = (1024, 4096, 10000, 16000)
+            idx = min(len(ladder) - 1, next((i for i, v in enumerate(ladder) if v >= raw_budget), 0) + escalation_steps)
+            raw_budget = max(raw_budget, ladder[idx])
+
+        prov_name = str(getattr(client, "provider_name", None) or getattr(client, "provider", None) or "")
+        model_name = str(getattr(client, "model_name", None) or getattr(client, "model", None) or "")
+        min_reserve = 2048 if self.domain_profile in ("coding", "research", "cua") else 1024
+        max_tok = resolve_effective_max_tokens(
+            model_name=model_name,
+            provider_name=prov_name,
+            requested_max_tokens=getattr(client, "max_tokens", None),
+            thinking_budget=raw_budget,
+            thinking_level=eff_base,
+            settings=self.settings,
+            min_answer_headroom=min_reserve,
+        )
+        clamped = clamp_thinking_budget_to_answer_room(raw_budget, max_tok, min_answer_tokens=min_reserve)
+        if clamped > 0 or lvl_clean not in ("none", "off"):
+            set_fn(clamped)
+            return clamped
+        return None
+
     async def _invoke_llm_step(
         self,
         messages: List[Dict[str, Any]],
@@ -863,11 +954,13 @@ class UnifiedAgentLoop:
                 )
                 fn = getattr(tc, "function", None) if not isinstance(tc, dict) else tc.get("function")
                 if fn is not None:
-                    name = getattr(fn, "name", "") if not isinstance(fn, dict) else fn.get("name", "")
+                    raw_name = getattr(fn, "name", "") if not isinstance(fn, dict) else fn.get("name", "")
+                    name = repair_tool_name(str(raw_name))
                     raw_args = getattr(fn, "arguments", {}) if not isinstance(fn, dict) else fn.get("arguments", {})
                     args = UnifiedAgentLoop._parse_raw_arguments(raw_args)
                 else:
-                    name = getattr(tc, "name", "") if not isinstance(tc, dict) else tc.get("name", "")
+                    raw_name = getattr(tc, "name", "") if not isinstance(tc, dict) else tc.get("name", "")
+                    name = repair_tool_name(str(raw_name))
                     raw_args = (
                         getattr(tc, "arguments", getattr(tc, "input", {}))
                         if not isinstance(tc, dict)
@@ -890,7 +983,7 @@ class UnifiedAgentLoop:
                             tool_calls.append(
                                 {
                                     "id": block.get("id", f"call_{len(tool_calls)}"),
-                                    "name": block.get("name", ""),
+                                    "name": repair_tool_name(str(block.get("name", ""))),
                                     "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
                                 }
                             )
@@ -963,7 +1056,7 @@ class UnifiedAgentLoop:
                             raw_block_args = getattr(block, "input", getattr(block, "arguments", {}))
                             call_dict = {
                                 "id": getattr(block, "id", f"call_{len(tool_calls)}"),
-                                "name": getattr(block, "name", ""),
+                                "name": repair_tool_name(str(getattr(block, "name", ""))),
                                 "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
                             }
                             tool_calls.append(call_dict)
@@ -975,7 +1068,7 @@ class UnifiedAgentLoop:
                             raw_block_args = block.get("input", block.get("arguments", {}))
                             call_dict = {
                                 "id": block.get("id", f"call_{len(tool_calls)}"),
-                                "name": block.get("name", ""),
+                                "name": repair_tool_name(str(block.get("name", ""))),
                                 "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
                             }
                             tool_calls.append(call_dict)
@@ -1618,6 +1711,9 @@ class UnifiedAgentLoop:
         repeat_suppress_threshold: int,
         turn_state: Any,
         interrupted_tools: List[Dict[str, Any]],
+        dynamic_tool_schemas: Optional[Dict[str, Dict[str, Any]]] = None,
+        assistant_text: str = "",
+        target_symbol: Optional[str] = None,
     ) -> ToolCallOutcome:
         """Validate, safety-check, execute, and record outcomes for a single PlannedToolCall."""
         if isinstance(call.arguments, dict) and "__parse_error__" in call.arguments:
@@ -1758,28 +1854,72 @@ class UnifiedAgentLoop:
             except Exception:
                 pass
 
+        schema: Any = None
         if self.tool_executor is not None and hasattr(self.tool_executor, "get_tool_schema"):
             schema = self.tool_executor.get_tool_schema(call.name)
             if inspect.isawaitable(schema):
                 schema = await schema
-            if isinstance(schema, dict):
-                req = schema.get("required") or (schema.get("input_schema") or {}).get("required") or []
+        if not isinstance(schema, dict) and dynamic_tool_schemas:
+            schema = dynamic_tool_schemas.get(call.name)
+        if isinstance(schema, dict):
+            raw_inner = schema.get("input_schema")
+            input_schema: Dict[str, Any] = raw_inner if isinstance(raw_inner, dict) else schema
+            args_dict = call.arguments if isinstance(call.arguments, dict) else {}
+            coerce_tool_arguments(args_dict, input_schema, default_symbol=target_symbol)
+            schema_err: Optional[str] = None
+            try:
+                import jsonschema
+
+                jsonschema.validate(instance=args_dict, schema=input_schema)
+            except ImportError:
+                req = input_schema.get("required") or []
                 if isinstance(req, (list, tuple)):
-                    missing_fields = [k for k in req if k not in (call.arguments or {})]
+                    missing_fields = [k for k in req if k not in args_dict]
                     if missing_fields:
-                        recovery.mark_dispatched(call.call_id)
-                        recovery.mark_completed(call.call_id)
-                        return ToolCallOutcome(
-                            call_id=call.call_id,
-                            name=call.name,
-                            content=json.dumps(
-                                {
-                                    "status": "schema_validation_error",
-                                    "error": f"Missing required fields: {missing_fields}",
-                                }
-                            ),
-                            is_error=True,
-                        )
+                        schema_err = f"Missing required fields: {missing_fields}"
+            except Exception as ve:
+                schema_err = str(getattr(ve, "message", ve))
+
+            if schema_err:
+                healed = deep_repair_tool_arguments(
+                    call.name,
+                    args_dict,
+                    input_schema,
+                    schema_err,
+                    assistant_text=assistant_text,
+                    default_symbol=target_symbol,
+                )
+                if healed:
+                    schema_err = None
+
+            if schema_err:
+                diag = TurnFailureDiagnosticBuilder.from_schema_validation_error(
+                    turn_number=turns,
+                    tool_name=call.name,
+                    tool_input=args_dict,
+                    error_msg=schema_err,
+                    schema=input_schema,
+                )
+                recovery.mark_dispatched(call.call_id)
+                recovery.mark_completed(call.call_id)
+                if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+                    unpersisted_validation_failures.add(call.name)
+                else:
+                    self.guardrail_controller.record_denial()
+                return ToolCallOutcome(
+                    call_id=call.call_id,
+                    name=call.name,
+                    content=json.dumps(
+                        {
+                            "status": "schema_validation_error",
+                            "error": f"Invalid arguments for '{call.name}': {schema_err}",
+                            "expected_schema": diag.expected_schema_summary,
+                            "diagnostic_directive": diag.format_directive(),
+                        }
+                    ),
+                    is_error=True,
+                    error_code="SCHEMA_VALIDATION_ERROR",
+                )
 
         recovery.mark_dispatched(call.call_id)
         outcome = await self._execute_tool_with_financial_shield(
@@ -1907,6 +2047,11 @@ class UnifiedAgentLoop:
         unpersisted_validation_failures: Set[str] = set()
         stall_reminders_sent = 0
         empty_attempts = 0
+        repetition_strikes = 0
+        escalation_steps = 0
+        dynamic_tool_schemas: Dict[str, Dict[str, Any]] = {}
+        touched_thinking_snapshots: Dict[int, Tuple[Any, Dict[str, Any]]] = {}
+        base_thinking_level = str(getattr(self.llm_client, "thinking_level", "none") or "none").lower()
         max_tool_result_chars = int((self.settings or {}).get("max_tool_result_chars", 8000))
 
         merged_guard_ctx: Dict[str, Any] = dict(self.guard_context)
@@ -1915,6 +2060,12 @@ class UnifiedAgentLoop:
         merged_guard_ctx.setdefault("stage_name", stage_name)
         merged_guard_ctx.setdefault("task_role", self.task_role or stage_name)
         merged_guard_ctx.setdefault("domain_profile", self.domain_profile)
+        raw_target_symbol = merged_guard_ctx.get("symbol") or getattr(self.tool_executor, "symbol", None)
+        target_symbol_ctx = (
+            str(raw_target_symbol)
+            if isinstance(raw_target_symbol, str) and raw_target_symbol and not raw_target_symbol.startswith("<")
+            else None
+        )
         active_tool_name_set = {
             str(t.get("name") or (t.get("function") or {}).get("name") or "")
             for t in active_tools
@@ -1998,6 +2149,14 @@ class UnifiedAgentLoop:
                 # Derive model-visible messages incrementally from surface
                 current_messages = active_surface.derive_messages(include_system=False)
 
+                self._apply_turn_thinking_budget(
+                    turns=turns,
+                    called_tools=called_tools,
+                    base_thinking_level=base_thinking_level,
+                    escalation_steps=escalation_steps,
+                    touched_snapshots=touched_thinking_snapshots,
+                )
+
                 # Step execution with bounded in-step retry for transient failures
                 response, step_error, total_steps = await self._execute_llm_turn_with_retries(
                     active_surface=active_surface,
@@ -2055,15 +2214,75 @@ class UnifiedAgentLoop:
                 turn_cost_dec += step_cost_dec
                 turn_cost_usd = float(turn_cost_dec)
 
+                if not tool_calls and extracted_text:
+                    mandatory_tool = self.get_mandatory_tool_for_stage(stage_name)
+                    avail_pseudo_names = active_tool_name_set | set(dynamic_tool_schemas.keys())
+                    pseudo_calls = extract_pseudo_tool_calls(
+                        extracted_text,
+                        available_tool_names=avail_pseudo_names or None,
+                        mandatory_tool=mandatory_tool,
+                    )
+                    if pseudo_calls:
+                        tool_calls = [
+                            {
+                                "id": str(pc.get("id") or f"call_pseudo_{idx}"),
+                                "name": repair_tool_name(str(pc.get("name") or "")),
+                                "input": pc.get("input", {}) if isinstance(pc.get("input"), dict) else {},
+                            }
+                            for idx, pc in enumerate(pseudo_calls)
+                        ]
+
                 prov_name = str(
                     getattr(self.llm_client, "provider_name", None)
                     or getattr(self.llm_client, "provider", None)
                     or "unknown"
                 )
                 model_str = model_id or "unknown"
+                if not tool_calls and extracted_text:
+                    is_rep, rep_snippet = detect_text_repetition(extracted_text)
+                    if is_rep:
+                        repetition_strikes += 1
+                        escalation_steps += 1
+                        logger.warning(
+                            f"[UnifiedAgentLoop] Degenerate repetition detected on turn {turns} "
+                            f"(strike {repetition_strikes}, snippet={rep_snippet!r})."
+                        )
+                        active_surface.append_event(
+                            event_type="assistant/message",
+                            message={
+                                "role": "assistant",
+                                "content": "[Repetitive narrative truncated by RepetitionGuard.]",
+                            },
+                            surface_op="append",
+                        )
+                        if repetition_strikes >= 2:
+                            self._try_fallback_swap(stage_name, RuntimeError(f"Repetition loop: {rep_snippet}"))
+                        if repetition_strikes >= 3 or turns >= effective_max_turns:
+                            error_msg = f"RepetitionGuard halted repeated generation loop ({rep_snippet})"
+                            break
+                        active_surface.append_event(
+                            event_type="user/message",
+                            message={
+                                "role": "user",
+                                "content": (
+                                    "<system-reminder type='repetition-guard'>"
+                                    "Degenerate repetition loop detected and pruned. Stop repeating text. "
+                                    "Use your existing observations and either call a required tool or return a concise final answer now."
+                                    "</system-reminder>"
+                                ),
+                            },
+                            surface_op="append",
+                        )
+                        active_surface.append_event(
+                            event_type="turn/end",
+                            metadata={"turn": turns, "steps": total_steps, "status": "repetition_recovery"},
+                        )
+                        continue
+
                 if not tool_calls and self.empty_response_guard.is_empty_response(extracted_text, out_tok):
                     self.empty_response_guard.record_empty_response(prov_name, model_str, stop_reason or "empty")
                     empty_attempts += 1
+                    escalation_steps += 1
                     eligible, retry_reason = self.empty_response_guard.evaluate_retry_eligibility(
                         provider=prov_name,
                         model=model_str,
@@ -2257,6 +2476,9 @@ class UnifiedAgentLoop:
                             repeat_suppress_threshold=repeat_suppress_threshold,
                             turn_state=turn_state,
                             interrupted_tools=interrupted_tools,
+                            dynamic_tool_schemas=dynamic_tool_schemas,
+                            assistant_text=extracted_text or "",
+                            target_symbol=target_symbol_ctx,
                         )
 
                     outcomes = await scheduler.execute_batch(
@@ -2267,6 +2489,8 @@ class UnifiedAgentLoop:
                     mandatory_tool = self.get_mandatory_tool_for_stage(stage_name)
                     for outcome in outcomes:
                         tool_calls_made += 1
+                        if outcome.is_error:
+                            escalation_steps += 1
                         if not outcome.is_error:
                             called_tools.add(outcome.name)
                             if outcome.name == mandatory_tool:
@@ -2277,20 +2501,43 @@ class UnifiedAgentLoop:
                                     new_schemas = (
                                         loaded_payload.get("schemas") if isinstance(loaded_payload, dict) else None
                                     )
+                                    loaded_cat = (
+                                        str(loaded_payload.get("category", "dynamic"))
+                                        if isinstance(loaded_payload, dict)
+                                        else "dynamic"
+                                    )
                                     if isinstance(new_schemas, list):
-                                        existing_names = {
-                                            str(t.get("name") or (t.get("function") or {}).get("name") or "")
-                                            for t in active_tools
-                                            if isinstance(t, dict)
-                                        }
+                                        newly_registered: List[Dict[str, Any]] = []
                                         for s in new_schemas:
                                             if isinstance(s, dict):
                                                 s_name = str(
                                                     s.get("name") or (s.get("function") or {}).get("name") or ""
                                                 )
-                                                if s_name and s_name not in existing_names:
-                                                    active_tools.append(s)
-                                                    existing_names.add(s_name)
+                                                if (
+                                                    s_name
+                                                    and s_name not in active_tool_name_set
+                                                    and s_name not in dynamic_tool_schemas
+                                                ):
+                                                    dynamic_tool_schemas[s_name] = s
+                                                    newly_registered.append(s)
+                                        if newly_registered:
+                                            newly_registered.sort(
+                                                key=lambda item: str(
+                                                    item.get("name") or (item.get("function") or {}).get("name") or ""
+                                                )
+                                            )
+                                            active_surface.append_event(
+                                                event_type="user/message",
+                                                message={
+                                                    "role": "user",
+                                                    "content": (
+                                                        f'<loaded_tool_schemas category="{loaded_cat}">\n'
+                                                        f"{json.dumps(newly_registered)}\n"
+                                                        f"</loaded_tool_schemas>"
+                                                    ),
+                                                },
+                                                surface_op="append",
+                                            )
                                 except Exception:
                                     pass
                         self.stall_guard.record_call(outcome.name, outcome.content, turn_idx=turns)
@@ -2454,6 +2701,8 @@ class UnifiedAgentLoop:
             error_msg = "Execution cancelled."
             raise
         finally:
+            for cl_obj, snap in touched_thinking_snapshots.values():
+                self._restore_client_thinking_state(cl_obj, snap)
             reset_tool_session_id(tool_session_token)
             if state is not None and hasattr(state, "mark_idle"):
                 state.mark_idle()

@@ -109,6 +109,12 @@ class StartupChecker:
             ok = False
         warnings.extend(model_roles_warns)
 
+        # 12. Thinking vs output token headroom invariant
+        headroom_ok, headroom_warns = self._check_token_headroom()
+        if not headroom_ok:
+            ok = False
+        warnings.extend(headroom_warns)
+
         return ok, warnings
 
     def _check_task_roles(self) -> Tuple[bool, List[str]]:
@@ -1009,6 +1015,45 @@ class StartupChecker:
         except Exception as e:
             logger.error(f"  [FAIL] Anthropic client init: {e}")
             ok = False
+
+        return ok, warnings
+
+    def _check_token_headroom(self, strict: Optional[bool] = None) -> Tuple[bool, List[str]]:
+        """Verify max_tokens >= thinking_budget + min_output_reserve invariant across task_roles."""
+        from monika.infrastructure.providers.capabilities import validate_role_token_headroom
+
+        report = validate_role_token_headroom(self.settings)
+        ok = bool(report.get("ok", True))
+        warnings: List[str] = []
+
+        for err in report.get("errors", []):
+            logger.error(f"[STARTUP CHECK FAIL] {err}")
+            ok = False
+
+        conflicts = report.get("conflicts", [])
+        llm_cfg = self.settings.get("llm", {}) if isinstance(self.settings, dict) else {}
+        strict_flag = (
+            strict
+            if strict is not None
+            else bool(llm_cfg.get("strict_token_headroom", False))
+            if isinstance(llm_cfg, dict)
+            else False
+        )
+        if conflicts:
+            sample = ", ".join(
+                f"{c['role']}[{c['slot']}] (max_tokens={c['max_tokens']} < thinking={c['thinking_budget']}+{c['min_output_reserve']})"
+                for c in conflicts[:5]
+            )
+            msg = (
+                f"Detected {len(conflicts)} task_role headroom conflicts (max_tokens < thinking_budget + reserve): "
+                f"{sample}"
+            )
+            if strict_flag:
+                logger.error(f"[STARTUP CHECK FAIL] {msg}")
+                ok = False
+            else:
+                logger.warning(f"  [WARN] {msg} (runtime auto-remediation active)")
+                warnings.append(msg)
 
         return ok, warnings
 

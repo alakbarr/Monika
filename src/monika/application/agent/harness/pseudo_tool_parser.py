@@ -15,7 +15,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Set
 
-from monika.application.agent.harness.tool_repair import repair_tool_arguments
+from monika.application.agent.harness.tool_repair import repair_tool_arguments, repair_tool_name
 
 logger = logging.getLogger("TradingAgent.AgentHarness.PseudoToolParser")
 
@@ -43,13 +43,13 @@ def extract_pseudo_tool_calls(
 
     # 1. XML-style tool calls: <tool_call name="tool_name">...</tool_call>
     xml_named_pattern = re.compile(
-        r'<tool_call\s+name=["\']([a-zA-Z0-9_-]+)["\']\s*>([\s\S]*?)</tool_call>',
+        r'<tool_call\s+name=["\']([a-zA-Z0-9_.:()-]+)["\']\s*>([\s\S]*?)</tool_call>',
         re.IGNORECASE,
     )
     for m in xml_named_pattern.finditer(cleaned_text):
-        fn_name = m.group(1).strip()
+        fn_name = repair_tool_name(m.group(1).strip())
         raw_body = m.group(2).strip()
-        if avail and fn_name not in avail:
+        if not fn_name or (avail and fn_name not in avail):
             continue
         parsed_args = repair_tool_arguments(raw_body)
         call_idx += 1
@@ -71,7 +71,7 @@ def extract_pseudo_tool_calls(
         raw_body = m.group(1).strip()
         parsed = repair_tool_arguments(raw_body)
         if isinstance(parsed, dict):
-            fn_name = str(parsed.get("name") or parsed.get("tool") or "").strip()
+            fn_name = repair_tool_name(str(parsed.get("name") or parsed.get("tool") or "").strip())
             args = (
                 parsed.get("arguments")
                 or parsed.get("parameters")
@@ -107,7 +107,7 @@ def extract_pseudo_tool_calls(
             continue
 
         # Subcase 2a: Tool call wrapper object {"name": "xyz", "arguments": {...}}
-        fn_name = str(parsed.get("name") or parsed.get("tool") or "").strip()
+        fn_name = repair_tool_name(str(parsed.get("name") or parsed.get("tool") or "").strip())
         if fn_name and (not avail or fn_name in avail):
             args = (
                 parsed.get("arguments")
@@ -163,7 +163,7 @@ def extract_pseudo_tool_calls(
             parsed = repair_tool_arguments(cleaned_text)
 
         if isinstance(parsed, dict) and parsed:
-            fn_name = str(parsed.get("name") or parsed.get("tool") or "").strip()
+            fn_name = repair_tool_name(str(parsed.get("name") or parsed.get("tool") or "").strip())
             if fn_name and (not avail or fn_name in avail):
                 args = (
                     parsed.get("arguments")

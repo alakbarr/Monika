@@ -9,7 +9,7 @@ to eliminate scattered ad-hoc if/else branching across providers.
 """
 
 import re
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from monika.infrastructure.providers.capabilities_catalog import (
     DEFAULT_CAPABILITIES,
@@ -26,6 +26,7 @@ __all__ = [
     "resolve_effective_context_window",
     "resolve_effective_max_tokens",
     "resolve_stale_timeout_floor",
+    "validate_role_token_headroom",
 ]
 
 
@@ -424,7 +425,8 @@ def resolve_effective_max_tokens(
     clean_model = str(model_name).strip().lower() if isinstance(model_name, str) else ""
     clean_prov = str(provider_name).strip().lower() if isinstance(provider_name, str) else ""
 
-    # Tier 1: Settings override
+    # Tier 1: Settings override (feeds into ceiling & headroom computation rather than bypassing Tier 5)
+    settings_max_tokens: Optional[int] = None
     if isinstance(settings, dict):
         llm_cfg = settings.get("llm", {})
         if isinstance(llm_cfg, dict):
@@ -432,12 +434,13 @@ def resolve_effective_max_tokens(
             if isinstance(models_cfg, dict) and clean_model in models_cfg:
                 m_entry = models_cfg[clean_model]
                 if isinstance(m_entry, dict) and "max_tokens" in m_entry:
-                    return int(m_entry["max_tokens"])
-            provs_cfg = llm_cfg.get("providers", {})
-            if isinstance(provs_cfg, dict) and clean_prov in provs_cfg:
-                p_entry = provs_cfg[clean_prov]
-                if isinstance(p_entry, dict) and "max_tokens" in p_entry:
-                    return int(p_entry["max_tokens"])
+                    settings_max_tokens = int(m_entry["max_tokens"])
+            if settings_max_tokens is None:
+                provs_cfg = llm_cfg.get("providers", {})
+                if isinstance(provs_cfg, dict) and clean_prov in provs_cfg:
+                    p_entry = provs_cfg[clean_prov]
+                    if isinstance(p_entry, dict) and "max_tokens" in p_entry:
+                        settings_max_tokens = int(p_entry["max_tokens"])
 
     # Tier 2 & 3: ModelCapabilities lookup
     caps = get_model_capabilities(clean_model)
@@ -486,33 +489,104 @@ def resolve_effective_max_tokens(
         else level_to_budget.get(lvl, 0)
     )
 
-    # Tier 5: Compute Effective Max Tokens
-    if resolved_budget > 0:
-        # When thinking is active, ensure room for BOTH thinking and visible answer
-        needed = resolved_budget + min_answer_headroom
+    eff_requested = (
+        requested_max_tokens
         if (
             isinstance(requested_max_tokens, (int, float))
             and not isinstance(requested_max_tokens, bool)
             and requested_max_tokens > 0
-        ):
-            needed = max(needed, requested_max_tokens + resolved_budget)
-        else:
-            # When caller did not constrain requested_max_tokens, provide substantial
-            # answer headroom for large-capacity models (>= 32k ceiling) so complex
-            # analyses and tables are not prematurely truncated at budget + 4096.
-            if model_ceiling >= 32768:
-                needed = max(needed, resolved_budget + 16384)
+        )
+        else settings_max_tokens
+    )
+
+    # Tier 5: Compute Effective Max Tokens (fail-closed anti-starvation guarantee)
+    if resolved_budget > 0:
+        needed = resolved_budget + min_answer_headroom
+        if isinstance(eff_requested, (int, float)) and not isinstance(eff_requested, bool) and eff_requested > 0:
+            needed = max(needed, int(eff_requested) + resolved_budget)
+        elif model_ceiling >= 32768:
+            needed = max(needed, resolved_budget + 16384)
         effective = min(needed, model_ceiling)
         effective = max(effective, min(min_answer_headroom, model_ceiling))
     else:
-        # Non-thinking mode
-        if (
-            isinstance(requested_max_tokens, (int, float))
-            and not isinstance(requested_max_tokens, bool)
-            and requested_max_tokens > 0
-        ):
-            effective = min(requested_max_tokens, model_ceiling)
+        if isinstance(eff_requested, (int, float)) and not isinstance(eff_requested, bool) and eff_requested > 0:
+            effective = min(int(eff_requested), model_ceiling)
         else:
             effective = min(8192, model_ceiling)
 
     return effective
+
+
+def validate_role_token_headroom(
+    settings: Optional[Dict[str, Any]],
+    default_min_output_reserve: int = 1024,
+) -> Dict[str, Any]:
+    """Validate task_roles token budgets against thinking_budget + min_output_reserve invariant."""
+    level_budgets = {
+        "none": 0,
+        "off": 0,
+        "minimal": 1024,
+        "low": 2048,
+        "medium": 4096,
+        "high": 8192,
+        "xhigh": 16384,
+        "extended": 16384,
+        "max": 16000,
+    }
+    coding_or_analysis_hints = ("coding", "code_", "plan_", "research", "stage", "specialist", "judge", "adjudicat")
+    errors: List[str] = []
+    conflicts: List[Dict[str, Any]] = []
+
+    llm_cfg = settings.get("llm", {}) if isinstance(settings, dict) else {}
+    task_roles = llm_cfg.get("task_roles", {}) if isinstance(llm_cfg, dict) else {}
+    if not isinstance(task_roles, dict):
+        return {"ok": True, "errors": [], "conflicts": []}
+
+    for role_name, role_cfg in task_roles.items():
+        if not isinstance(role_cfg, dict):
+            continue
+        max_tok = role_cfg.get("max_tokens")
+        if max_tok is not None and (not isinstance(max_tok, int) or isinstance(max_tok, bool) or max_tok <= 0):
+            errors.append(f"task_roles.{role_name}.max_tokens must be a positive int, got {max_tok!r}")
+            continue
+
+        min_reserve = (
+            max(2048, default_min_output_reserve)
+            if any(h in str(role_name).lower() for h in coding_or_analysis_hints)
+            else default_min_output_reserve
+        )
+        raw_tb = role_cfg.get("thinking_budget")
+        raw_thinking = role_cfg.get("thinking")
+        pairs: List[tuple[str, str]] = []
+        if isinstance(raw_thinking, str):
+            pairs.append(("default", raw_thinking))
+        elif isinstance(raw_thinking, dict):
+            for prov_key, lvl_val in raw_thinking.items():
+                if isinstance(lvl_val, str):
+                    pairs.append((str(prov_key), lvl_val))
+
+        if max_tok is not None:
+            for slot_key, lvl_str in pairs:
+                budget = (
+                    raw_tb
+                    if isinstance(raw_tb, int) and not isinstance(raw_tb, bool) and raw_tb > 0
+                    else level_budgets.get(lvl_str.strip().lower(), 0)
+                )
+                if budget > 0 and max_tok < budget + min_reserve:
+                    conflicts.append(
+                        {
+                            "role": role_name,
+                            "slot": slot_key,
+                            "max_tokens": max_tok,
+                            "thinking": lvl_str,
+                            "thinking_budget": budget,
+                            "required_min_max_tokens": budget + min_reserve,
+                            "min_output_reserve": min_reserve,
+                        }
+                    )
+
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "conflicts": conflicts,
+    }

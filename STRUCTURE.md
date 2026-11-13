@@ -458,6 +458,7 @@ Monika/
 │       │   │   │   ├── loop_guard.py
 │       │   │   │   ├── ptc_engine.py
 │       │   │   │   ├── registry.py
+│       │   │   │   ├── session_scope.py
 │       │   │   │   ├── terminal_process_engine.py
 │       │   │   │   ├── tool_catalog.py
 │       │   │   │   ├── tool_executor.py
@@ -2266,6 +2267,7 @@ Monika/
 │   │   ├── test_memory_supervisor.py
 │   │   ├── test_moa_loop.py
 │   │   ├── test_multiagent_and_delegation.py
+│   │   ├── test_p0_harness_security_and_invariants.py
 │   │   ├── test_p0_safety_and_invariants.py
 │   │   ├── test_pgvector_startup_check.py
 │   │   ├── test_reactor_monitors_perf.py
@@ -3433,4 +3435,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3102
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3104
