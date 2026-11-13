@@ -518,36 +518,60 @@ async def test_agent_harness_populates_stop_gate_context(tmp_path):
 
 @pytest.mark.asyncio
 async def test_agent_harness_load_tool_category_activation():
-    """Executing load_tool_category appends new tool definitions to active_tools in sorted order."""
+    """Executing load_tool_category keeps base active_tools KV-immutable and exposes schemas via dynamic delta."""
     from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = MagicMock()
     mock_client.provider = "openai"
     mock_client.model = "gpt-4o"
 
-    # Turn 1: call load_tool_category. Turn 2: conclude.
+    # Turn 1: call load_tool_category. Turn 2: call dynamically loaded tool. Turn 3: conclude.
     resp1 = _MockResponse(
         [_MockBlock("tool_use", id="c1", name="load_tool_category", input={"category": "crypto"})],
         stop_reason="tool_use",
     )
-    resp2 = _MockResponse([_MockBlock("text", text="Tools loaded.")], stop_reason="end_turn")
-    mock_client.run_tool_agent = AsyncMock(side_effect=[resp1, resp2])
+    resp2 = _MockResponse(
+        [_MockBlock("tool_use", id="c2", name="get_crypto_orderbook", input={"symbol": "BTCUSDT"})],
+        stop_reason="tool_use",
+    )
+    resp3 = _MockResponse([_MockBlock("text", text="Tools loaded and orderbook inspected.")], stop_reason="end_turn")
+    mock_client.run_tool_agent = AsyncMock(side_effect=[resp1, resp2, resp3])
 
     loaded_schemas = [
-        {"name": "get_crypto_funding_rates", "description": "Fetch funding rates"},
-        {"name": "get_crypto_orderbook", "description": "Fetch orderbook"},
+        {
+            "name": "get_crypto_orderbook",
+            "description": "Fetch orderbook",
+            "input_schema": {
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}},
+                "required": ["symbol"],
+            },
+        },
+        {
+            "name": "get_crypto_funding_rates",
+            "description": "Fetch funding rates",
+            "input_schema": {
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}},
+                "required": ["symbol"],
+            },
+        },
     ]
-    mock_executor = AsyncMock()
-    mock_executor.execute = AsyncMock(
-        return_value={
-            "status": "success",
-            "category": "crypto",
-            "schemas": loaded_schemas,
-        }
-    )
 
-    harness = AgentHarness(mock_client, max_tool_turns=3)
-    base_tools = [{"name": "inspect_workspace"}]
+    async def _exec(name, args, **_kwargs):
+        if name == "load_tool_category":
+            return {
+                "status": "success",
+                "category": "crypto",
+                "schemas": loaded_schemas,
+            }
+        return {"status": "ok", "bids": [[50000.0, 1.0]]}
+
+    mock_executor = MagicMock()
+    mock_executor.execute = AsyncMock(side_effect=_exec)
+
+    harness = AgentHarness(mock_client, max_tool_turns=5)
+    base_tools = [{"name": "inspect_workspace", "input_schema": {"type": "object", "properties": {}}}]
 
     result = await harness.run_agent_from_messages(
         session=None,
@@ -559,11 +583,27 @@ async def test_agent_harness_load_tool_category_activation():
     )
 
     assert result["success"] is True
-    # Second turn run_tool_agent call must preserve the initial tool prefix and append newly loaded tools!
+    assert mock_executor.execute.call_count == 2
+    assert mock_executor.execute.call_args_list[1][0][0] == "get_crypto_orderbook"
+
+    # Second and third turn run_tool_agent calls must keep the static tool prefix untouched for KV-cache hits!
     call_args_turn2 = mock_client.run_tool_agent.call_args_list[1]
+    turn2_messages = call_args_turn2[0][0]
     turn2_tools = call_args_turn2[0][1]
-    tool_names = [t["name"] for t in turn2_tools]
-    assert tool_names == ["inspect_workspace", "get_crypto_funding_rates", "get_crypto_orderbook"]
+    assert [t["name"] for t in turn2_tools] == ["inspect_workspace"]
+
+    call_args_turn3 = mock_client.run_tool_agent.call_args_list[2]
+    assert [t["name"] for t in call_args_turn3[0][1]] == ["inspect_workspace"]
+
+    # Newly activated schemas must arrive sorted inside <loaded_tool_schemas category="crypto"> in messages tail.
+    delta_blobs = [
+        str(m.get("content", ""))
+        for m in turn2_messages
+        if isinstance(m, dict) and "<loaded_tool_schemas" in str(m.get("content", ""))
+    ]
+    assert len(delta_blobs) == 1
+    assert 'category="crypto"' in delta_blobs[0]
+    assert delta_blobs[0].index("get_crypto_funding_rates") < delta_blobs[0].index("get_crypto_orderbook")
 
 
 @pytest.mark.asyncio
