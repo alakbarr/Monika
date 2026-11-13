@@ -44,9 +44,13 @@ class AcpServer:
     JSON-RPC stdio protocol server for editor integration.
     """
 
-    def __init__(self, agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]] = None):
-
+    def __init__(
+        self,
+        agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]] = None,
+        unified_loop: Optional[Any] = None,
+    ):
         self.agent_runner = agent_runner
+        self.unified_loop = unified_loop
         self.is_authenticated: bool = False
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
@@ -242,6 +246,22 @@ class AcpServer:
             if self.agent_runner:
                 # Custom agent runner callback
                 self.agent_runner(session_id, prompt, self.send_notification)
+            elif self.unified_loop is not None:
+                import asyncio
+
+                res = asyncio.run(
+                    self.unified_loop.run_loop(
+                        session=None,
+                        system_prompt="Monika ACP IDE Assistant",
+                        messages=[{"role": "user", "content": prompt}],
+                        tools=[],
+                        stage_name="acp_ide",
+                    )
+                )
+                self.send_notification(
+                    "text_delta",
+                    {"session_id": session_id, "delta": getattr(res, "final_text", "") or ""},
+                )
             else:
                 # Fallback simulated response
                 self.send_notification(

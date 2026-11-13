@@ -1079,8 +1079,8 @@ class PluginEngine:
                 plugin.status = "STOP_FAILED"
                 plugin.state = PluginState.STOPPED
 
-            # Run registered engine disposers
-            for disposer in self._disposers.get(pid, []):
+            # Run registered engine disposers in strict LIFO order
+            for disposer in reversed(self._disposers.get(pid, [])):
                 try:
                     res = disposer()
                     if inspect.isawaitable(res):
@@ -1088,8 +1088,8 @@ class PluginEngine:
                 except Exception as d_err:
                     logger.debug(f"[PluginEngine] Disposer note for {pid}: {d_err}")
 
-        # Tear down all active PluginContext instances
-        for pid, ctx in list(self.contexts.items()):
+        # Tear down all active PluginContext instances in LIFO order
+        for pid, ctx in reversed(list(self.contexts.items())):
             try:
                 await ctx.teardown()
             except Exception as ctx_err:
