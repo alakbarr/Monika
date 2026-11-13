@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 import yaml
 
+from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.graph.nodes.debate.helpers import resolve_debate_timeout
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
@@ -88,6 +89,24 @@ class TeamCompiler:
         return [p.stem for p in PRESETS_DIR.glob("*.yaml")]
 
     @classmethod
+    def validate_role_tools(cls, required_tools: List[str], strict: bool = False) -> List[str]:
+        """Validate YAML required_tools against unified_tool_registry while preserving valid tools."""
+        registered = set(unified_tool_registry.list_tools())
+        valid: List[str] = []
+        unknown: List[str] = []
+        for tool_name in required_tools:
+            if not registered or tool_name in registered:
+                valid.append(tool_name)
+            else:
+                unknown.append(tool_name)
+        if unknown:
+            msg = f"Desk YAML references unregistered tools: {unknown}"
+            if strict:
+                raise ValueError(msg)
+            logger.warning(msg)
+        return valid
+
+    @classmethod
     def load_desk_config(cls, desk_id: str) -> Optional[DeskConfig]:
         """Loads and validates desk configuration from YAML."""
         yaml_path = PRESETS_DIR / f"{desk_id}.yaml"
@@ -104,7 +123,7 @@ class TeamCompiler:
                     role_id=r.get("role_id", f"role_{i}"),
                     name=r.get("name", "Desk Analyst"),
                     system_prompt=r.get("system_prompt", "").strip(),
-                    required_tools=r.get("required_tools", []),
+                    required_tools=cls.validate_role_tools(list(r.get("required_tools", []))),
                 )
                 for i, r in enumerate(data.get("roles", []))
             ]

@@ -17,6 +17,11 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from monika.application.agent.harness.subagent_coordinator import (
+    MAX_CONCURRENT_LLM_CALLS,
+    MAX_SUBAGENT_DEPTH,
+    SubagentCoordinator,
+)
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
 logger = logging.getLogger("TradingAgent.IsolatedSubagent")
@@ -25,18 +30,20 @@ DEFAULT_TIMEOUT = 600  # 10 minutes per specialist
 HEARTBEAT_INTERVAL = 30  # Check liveness every 30s
 
 _subagent_depth: contextvars.ContextVar[int] = contextvars.ContextVar("_subagent_depth", default=0)
-MAX_SUBAGENT_DEPTH: int = 3
-MAX_TOTAL_CONCURRENT_AGENTS: int = 8
+MAX_TOTAL_CONCURRENT_AGENTS: int = MAX_CONCURRENT_LLM_CALLS
 
 
 class TreeBudgetTracker:
-    """Tracks tree-wide concurrent subagent allocations and prevents unbounded recursion."""
+    """Tracks tree-wide concurrent subagent allocations via SubagentCoordinator."""
 
     _instance: Optional[TreeBudgetTracker] = None
 
     def __init__(self, max_concurrent: int = MAX_TOTAL_CONCURRENT_AGENTS) -> None:
         self.max_concurrent = max_concurrent
-        self._semaphore: Optional[asyncio.Semaphore] = None
+        self.coordinator = SubagentCoordinator(
+            max_concurrent_llm_calls=max_concurrent,
+            max_depth=MAX_SUBAGENT_DEPTH,
+        )
 
     @classmethod
     def get_instance(cls) -> TreeBudgetTracker:
@@ -46,9 +53,7 @@ class TreeBudgetTracker:
 
     @property
     def semaphore(self) -> asyncio.Semaphore:
-        if self._semaphore is None:
-            self._semaphore = asyncio.Semaphore(self.max_concurrent)
-        return self._semaphore
+        return self.coordinator.semaphore
 
 
 def extract_completed_turn_prefix(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -136,8 +141,13 @@ def _extract_and_validate(
 class IsolatedSubagentRunner:
     """Run analysis subagents with dedicated harness instances."""
 
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(
+        self,
+        settings: Optional[dict] = None,
+        coordinator: Optional[SubagentCoordinator] = None,
+    ):
         self.settings = settings or {}
+        self.coordinator = coordinator or TreeBudgetTracker.get_instance().coordinator
 
     async def run_isolated(
         self,
@@ -222,9 +232,15 @@ class IsolatedSubagentRunner:
                 pass
 
         hb_task = asyncio.create_task(_heartbeat())
+        parent_session_id = str(getattr(session, "session_id", None) or kwargs.get("parent_session_id") or "default")
+        run_id = self.coordinator.record_run_start(
+            parent_session_id=parent_session_id,
+            role_name=role_name,
+            depth=current_depth + 1,
+        )
 
         try:
-            async with TreeBudgetTracker.get_instance().semaphore:
+            async with self.coordinator.llm_slot():
                 raw_result = await asyncio.wait_for(
                     isolated_harness.run_agent_from_messages(
                         session=session,
@@ -237,6 +253,7 @@ class IsolatedSubagentRunner:
                     timeout=timeout,
                 )
             result: Dict[str, Any] = dict(raw_result)
+            result["run_id"] = run_id
 
             # Output Schema Validation & 1-Turn Auto-Correction Contract
             if output_schema and result.get("success") and result.get("final_text"):
@@ -262,15 +279,16 @@ class IsolatedSubagentRunner:
                         {"role": "user", "content": correction_nudge},
                     ]
                     try:
-                        corr_res = await isolated_harness.run_agent_from_messages(
-                            session=session,
-                            system_prompt=system_prompt,
-                            messages=correction_messages,
-                            tools=[],
-                            stage_name=f"{stage_name}_{role_name}_correction",
-                            max_turns=1,
-                            **kwargs,
-                        )
+                        async with self.coordinator.llm_slot():
+                            corr_res = await isolated_harness.run_agent_from_messages(
+                                session=session,
+                                system_prompt=system_prompt,
+                                messages=correction_messages,
+                                tools=[],
+                                stage_name=f"{stage_name}_{role_name}_correction",
+                                max_turns=1,
+                                **kwargs,
+                            )
                         if corr_res.get("success") and corr_res.get("final_text"):
                             c_parsed, c_err = _extract_and_validate(corr_res["final_text"], output_schema, jsonschema)
                             if not c_err:
@@ -290,17 +308,32 @@ class IsolatedSubagentRunner:
                     result["schema_valid"] = True
 
             if result.get("success"):
+                self.coordinator.record_run_finish(
+                    run_id=run_id,
+                    status="completed",
+                    result_summary=str(result.get("final_text", ""))[:500],
+                )
                 logger.info(
                     f"[IsolatedSubagent:{role_name}] Completed in "
                     f"{result.get('turns', '?')} turns, "
                     f"{result.get('tool_calls_made', 0)} tool calls"
                 )
             else:
+                self.coordinator.record_run_finish(
+                    run_id=run_id,
+                    status="failed",
+                    error=str(result.get("error", "unknown")),
+                )
                 logger.warning(f"[IsolatedSubagent:{role_name}] Failed: {result.get('error', 'unknown')}")
 
             return result
 
         except asyncio.TimeoutError:
+            self.coordinator.record_run_finish(
+                run_id=run_id,
+                status="timed_out",
+                error=f"Specialist {role_name} timed out after {timeout}s",
+            )
             logger.error(
                 f"[IsolatedSubagent:{role_name}] Timed out after {timeout}s — killing and returning partial result"
             )
@@ -312,6 +345,11 @@ class IsolatedSubagentRunner:
                 "turns": 0,
             }
         except Exception as e:
+            self.coordinator.record_run_finish(
+                run_id=run_id,
+                status="failed",
+                error=str(e),
+            )
             logger.error(
                 f"[IsolatedSubagent:{role_name}] Unexpected error: {e}",
                 exc_info=True,
@@ -323,6 +361,7 @@ class IsolatedSubagentRunner:
             }
         finally:
             hb_task.cancel()
+            await asyncio.gather(hb_task, return_exceptions=True)
             _subagent_depth.reset(depth_token)
 
     async def run_parallel_isolated(

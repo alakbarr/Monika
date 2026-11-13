@@ -80,7 +80,14 @@ class SharedTaskBoard:
     Append-only SQLite WAL-backed task board with CAS locking and DAG dependency validation.
     """
 
-    def __init__(self, db_path: Optional[str | Path] = None):
+    def __init__(
+        self,
+        db_path: Optional[str | Path] = None,
+        session_id: str = "default",
+        team_id: str = "default",
+    ):
+        self.session_id = session_id or "default"
+        self.team_id = team_id or "default"
         if db_path is None:
             _DEFAULT_BOARD_DIR.mkdir(parents=True, exist_ok=True)
             self.db_path = str(_DEFAULT_BOARD_FILE)
@@ -112,7 +119,9 @@ class SharedTaskBoard:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS board_tasks (
-                    task_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL DEFAULT 'default',
+                    team_id TEXT NOT NULL DEFAULT 'default',
+                    task_id TEXT NOT NULL,
                     title TEXT NOT NULL,
                     description TEXT NOT NULL,
                     status TEXT NOT NULL,
@@ -123,10 +132,16 @@ class SharedTaskBoard:
                     lease_expires_at REAL,
                     result_summary TEXT,
                     created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL
+                    updated_at REAL NOT NULL,
+                    PRIMARY KEY (session_id, team_id, task_id)
                 );
                 """
             )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(board_tasks)").fetchall()}
+            if "session_id" not in cols:
+                conn.execute("ALTER TABLE board_tasks ADD COLUMN session_id TEXT NOT NULL DEFAULT 'default';")
+            if "team_id" not in cols:
+                conn.execute("ALTER TABLE board_tasks ADD COLUMN team_id TEXT NOT NULL DEFAULT 'default';")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS task_history (
@@ -171,8 +186,11 @@ class SharedTaskBoard:
         return canon
 
     def _check_cycle(self, new_task_id: str, new_deps: List[str], conn: sqlite3.Connection) -> None:
-        """Kahn / DFS cycle check on the dependency graph."""
-        rows = conn.execute("SELECT task_id, dependencies FROM board_tasks").fetchall()
+        """Kahn's topological sort cycle check on the scoped (session_id, team_id) dependency graph."""
+        rows = conn.execute(
+            "SELECT task_id, dependencies FROM board_tasks WHERE session_id = ? AND team_id = ?",
+            (self.session_id, self.team_id),
+        ).fetchall()
         graph: Dict[str, List[str]] = {}
         for r in rows:
             t_id = r["task_id"]
@@ -180,27 +198,32 @@ class SharedTaskBoard:
             graph[t_id] = d_list
         graph[new_task_id] = list(new_deps)
 
-        visited: Set[str] = set()
-        rec_stack: Set[str] = set()
+        # Kahn's algorithm: edges dep -> node
+        all_nodes: Set[str] = set(graph.keys())
+        for deps in graph.values():
+            all_nodes.update(deps)
 
-        def dfs(node: str) -> bool:
-            visited.add(node)
-            rec_stack.add(node)
-            for neighbor in graph.get(node, []):
-                if neighbor not in visited:
-                    if dfs(neighbor):
-                        return True
-                elif neighbor in rec_stack:
-                    return True
-            rec_stack.remove(node)
-            return False
+        in_degree: Dict[str, int] = {node: 0 for node in all_nodes}
+        dependents: Dict[str, List[str]] = {node: [] for node in all_nodes}
+        for node, deps in graph.items():
+            for dep in set(deps):
+                dependents[dep].append(node)
+                in_degree[node] += 1
 
-        for node in graph:
-            if node not in visited:
-                if dfs(node):
-                    raise CycleDependencyError(
-                        f"Circular dependency detected involving task '{new_task_id}' and dependency path."
-                    )
+        queue: List[str] = [n for n, deg in in_degree.items() if deg == 0]
+        visited_count = 0
+        while queue:
+            curr = queue.pop(0)
+            visited_count += 1
+            for nxt in dependents.get(curr, []):
+                in_degree[nxt] -= 1
+                if in_degree[nxt] == 0:
+                    queue.append(nxt)
+
+        if visited_count != len(all_nodes):
+            raise CycleDependencyError(
+                f"Circular dependency detected involving task '{new_task_id}' and dependency path."
+            )
 
     def create_task(
         self,
@@ -217,8 +240,11 @@ class SharedTaskBoard:
 
         with self._lock:
             conn = self._get_connection()
-            # Check existence
-            existing = conn.execute("SELECT task_id FROM board_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            # Check existence within (session_id, team_id)
+            existing = conn.execute(
+                "SELECT task_id FROM board_tasks WHERE session_id = ? AND team_id = ? AND task_id = ?",
+                (self.session_id, self.team_id, task_id),
+            ).fetchone()
             if existing:
                 raise BoardError(f"Task with ID '{task_id}' already exists.")
 
@@ -228,13 +254,23 @@ class SharedTaskBoard:
             conn.execute(
                 """
                 INSERT INTO board_tasks (
-                    task_id, title, description, status, owner_agent_id, revision,
+                    session_id, team_id, task_id, title, description, status, owner_agent_id, revision,
                     dependencies, write_scope_paths, lease_expires_at, result_summary,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, 'todo', NULL, 1, ?, ?, NULL, NULL, ?, ?)
+                VALUES (?, ?, ?, ?, ?, 'todo', NULL, 1, ?, ?, NULL, NULL, ?, ?)
                 """,
-                (task_id, title, description, json.dumps(deps), json.dumps(scopes), now_ts, now_ts),
+                (
+                    self.session_id,
+                    self.team_id,
+                    task_id,
+                    title,
+                    description,
+                    json.dumps(deps),
+                    json.dumps(scopes),
+                    now_ts,
+                    now_ts,
+                ),
             )
             conn.execute(
                 """
@@ -479,7 +515,10 @@ class SharedTaskBoard:
     def get_task(self, task_id: str) -> Optional[TaskRecord]:
         with self._lock:
             conn = self._get_connection()
-            row = conn.execute("SELECT * FROM board_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM board_tasks WHERE session_id = ? AND team_id = ? AND task_id = ?",
+                (self.session_id, self.team_id, task_id),
+            ).fetchone()
             if not row:
                 return None
             return self._row_to_record(row)
@@ -491,8 +530,8 @@ class SharedTaskBoard:
     ) -> List[TaskRecord]:
         with self._lock:
             conn = self._get_connection()
-            query = "SELECT * FROM board_tasks WHERE 1=1"
-            params: List[Any] = []
+            query = "SELECT * FROM board_tasks WHERE session_id = ? AND team_id = ?"
+            params: List[Any] = [self.session_id, self.team_id]
             if status:
                 query += " AND status = ?"
                 params.append(status)
@@ -518,10 +557,16 @@ _GLOBAL_BOARD: Optional[SharedTaskBoard] = None
 _GLOBAL_BOARD_LOCK = threading.Lock()
 
 
-def get_shared_task_board(db_path: Optional[str | Path] = None) -> SharedTaskBoard:
-    """Get or initialize singleton SharedTaskBoard."""
+def get_shared_task_board(
+    db_path: Optional[str | Path] = None,
+    session_id: str = "default",
+    team_id: str = "default",
+) -> SharedTaskBoard:
+    """Get or initialize SharedTaskBoard (scoped when session_id/team_id are non-default)."""
     global _GLOBAL_BOARD
+    if session_id != "default" or team_id != "default":
+        return SharedTaskBoard(db_path=db_path, session_id=session_id, team_id=team_id)
     with _GLOBAL_BOARD_LOCK:
         if _GLOBAL_BOARD is None or db_path is not None:
-            _GLOBAL_BOARD = SharedTaskBoard(db_path=db_path)
+            _GLOBAL_BOARD = SharedTaskBoard(db_path=db_path, session_id=session_id, team_id=team_id)
         return _GLOBAL_BOARD

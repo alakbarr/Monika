@@ -202,7 +202,7 @@ class SkillsGuard:
             except SyntaxError as e:
                 findings.append(
                     AuditFinding(
-                        severity="MEDIUM",
+                        severity="HIGH",
                         file_path=str(py_file),
                         line_number=e.lineno or 0,
                         rule="SYNTAX_ERROR",

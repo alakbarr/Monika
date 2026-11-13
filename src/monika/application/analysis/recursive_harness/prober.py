@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from monika.application.analysis.recursive_harness.proposer import CandidateProposal
@@ -86,44 +87,62 @@ class ScenarioBasedProbeRunner:
             return base_metrics
 
         try:
+            from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
             from monika.application.benchmark.paired_evaluator import PairedStrategyEvaluator
 
+            engine = PointInTimeBacktestEngine(
+                start_date=datetime(2025, 1, 1, tzinfo=UTC),
+                end_date=datetime(2025, 1, 8, tzinfo=UTC),
+                settings=self.settings,
+                mode="replay",
+                initial_equity=10000.0,
+            )
             evaluator = PairedStrategyEvaluator()
+            tree_dict = tree.to_dict()
+            playbooks = [v for k, v in tree_dict.items() if "playbook" in k or "skills" in k]
+            guardrails = tree_dict.get("guardrails.md", "")
+            has_fail_closed = "fail-closed" in guardrails.lower() or "fail closed" in guardrails.lower()
+            has_confluence = any("confluence" in p.lower() for p in playbooks)
 
-            def tree_strategy(scen: dict) -> dict:
-                tree_dict = tree.to_dict()
-                playbooks = [v for k, v in tree_dict.items() if "playbook" in k or "skills" in k]
-                guardrails = tree_dict.get("guardrails.md", "")
+            trades: list[dict[str, Any]] = []
+            for scen in scenarios:
+                raw_pnl = float(scen.get("pnl", scen.get("expected_return", 0.0)))
+                spread_pips = float(scen.get("spread_pips", 1.0))
+                is_volatile = float(scen.get("vix", 15.0)) > 22.0 or spread_pips > 2.5
+                if is_volatile and has_fail_closed:
+                    trades.append({"pnl": 0.0, "status": "filtered"})
+                    continue
 
-                pnl = float(scen.get("pnl", scen.get("expected_return", 0.0)))
-                is_volatile = scen.get("vix", 15.0) > 22.0 or scen.get("spread_pips", 1.0) > 2.5
-                if is_volatile and ("fail-closed" in guardrails.lower() or "fail closed" in guardrails.lower()):
-                    return {"trade": {"pnl": 0.0, "status": "filtered"}}
+                if engine.gate is not None and not has_confluence and spread_pips > 3.0:
+                    trades.append({"pnl": 0.0, "status": "blocked_by_gate"})
+                    continue
 
-                has_confluence = any("confluence" in p.lower() for p in playbooks)
-                adjusted_pnl = pnl * 1.15 if (has_confluence and pnl > 0) else pnl
-                return {"trade": {"pnl": adjusted_pnl, "status": "executed"}}
+                # Deduct deterministic broker spread cost from simulated execution
+                net_pnl = raw_pnl - (spread_pips * 0.5)
+                engine.equity = max(0.0, engine.equity + net_pnl)
+                trades.append({"pnl": round(net_pnl, 4), "status": "executed"})
 
-            trades = [tree_strategy(s)["trade"] for s in scenarios]
             metrics = evaluator._compute_metrics(name="HarnessCandidate", trades=trades)
 
             win_rate = metrics.win_rate / 100.0 if metrics.total_trades > 0 else base_metrics.win_rate_estimate
             pf = min(99.0, metrics.profit_factor) if metrics.profit_factor > 0 else base_metrics.profit_factor_estimate
             dd_risk = (
-                max(0.02, min(0.50, (metrics.gross_loss / (metrics.gross_profit + 1e-6)) * 0.2))
+                max(0.02, min(0.50, (metrics.gross_loss / (engine.initial_equity + 1e-6))))
                 if metrics.gross_loss > 0
                 else 0.05
             )
 
             return ProbeMetrics(
                 grounding_score=base_metrics.grounding_score,
-                confluence_score=min(1.0, base_metrics.confluence_score + 0.05),
+                confluence_score=min(1.0, base_metrics.confluence_score + (0.05 if has_confluence else 0.0)),
                 win_rate_estimate=round(win_rate, 4),
                 profit_factor_estimate=round(pf, 2),
                 max_drawdown_risk=round(dd_risk, 4),
                 violations_detected=0,
                 details={
                     **base_metrics.details,
+                    "engine": "PointInTimeBacktestEngine",
+                    "final_equity": round(engine.equity, 2),
                     "scenarios_evaluated": len(scenarios),
                     "expectancy": metrics.expectancy,
                 },

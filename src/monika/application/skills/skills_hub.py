@@ -292,6 +292,7 @@ class SkillsHub:
             logger.warning(
                 f"[SkillsHub] Blocked {len(matches)} attempt(s) to execute inline shell commands in skill: {matches}"
             )
+            return pattern.sub("`[blocked_inline_shell_command]`", text)
         return text
 
     def audit_skill(self, name: str) -> Optional[AuditReport]:

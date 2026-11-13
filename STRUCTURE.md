@@ -1689,7 +1689,8 @@ Monika/
 │       │   ├── browser/
 │       │   │   ├── __init__.py
 │       │   │   ├── playwright_controller.py
-│       │   │   └── session_browser.py
+│       │   │   ├── session_browser.py
+│       │   │   └── ssrf_proxy.py
 │       │   ├── credentials/
 │       │   │   ├── __init__.py
 │       │   │   ├── credential_pool.py
@@ -2055,6 +2056,7 @@ Monika/
 │       │   │   │   ├── tokens.py
 │       │   │   │   ├── trace_search.py
 │       │   │   │   ├── trading.py
+│       │   │   │   ├── uploads.py
 │       │   │   │   └── websocket.py
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
@@ -3028,6 +3030,10 @@ Monika/
 │   │   │   │   │   └── test_team_messaging.py
 │   │   │   │   └── test_replay_envelope_and_recovery.py
 │   │   │   └── analysis/
+│   │   │       ├── tools/
+│   │   │       │   ├── test_phase2_browser_cua_multimodal_voice.py
+│   │   │       │   ├── test_phase2_lsp_pty_ptc.py
+│   │   │       │   └── test_phase2_tool_contracts_and_patching.py
 │   │   │       ├── test_agentic_architecture.py
 │   │   │       ├── test_browser_session_tools.py
 │   │   │       ├── test_computer_use_normalized.py
@@ -3427,4 +3433,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3097
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3102

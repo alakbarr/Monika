@@ -28,6 +28,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from monika.application.scheduler.cron_nlp_parser import MARKET_SESSIONS_UTC, parse_natural_schedule
 
@@ -126,14 +127,24 @@ class UnifiedCronJob:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
-def compute_next_cron_timestamp(cron_expr: str, from_ts: Optional[float] = None) -> float:
+def compute_next_cron_timestamp(
+    cron_expr: str,
+    from_ts: Optional[float] = None,
+    tzid: str = "UTC",
+) -> float:
     """
-    Computes next execution epoch timestamp for a standard 5-part cron expression.
+    Computes next execution epoch timestamp for a standard 5-part cron expression
+    in the given IANA timezone (`tzid`, default `UTC`).
     Format: 'minute hour day_of_month month day_of_week' (0-6 Sunday to Saturday, or 1-5 Mon-Fri).
     Uses lightweight forward scanning up to 366 days.
     """
+    try:
+        tz = ZoneInfo(tzid or "UTC")
+    except (ZoneInfoNotFoundError, Exception) as exc:
+        raise ValueError(f"Invalid IANA timezone identifier '{tzid}': {exc}") from exc
+
     base_ts = from_ts or time.time()
-    dt = datetime.datetime.fromtimestamp(base_ts, tz=datetime.timezone.utc)
+    dt = datetime.datetime.fromtimestamp(base_ts, tz=tz)
     # Start looking from the next whole minute
     dt = dt.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
 
@@ -295,7 +306,13 @@ class UnifiedCronEngine:
         finally:
             conn.close()
 
-    def parse_schedule_expression(self, expr: str, from_timestamp: Optional[float] = None) -> Tuple[float, str]:
+    def parse_schedule_expression(
+        self,
+        expr: str,
+        from_timestamp: Optional[float] = None,
+        tzid: str = "UTC",
+        min_interval_seconds: int = 0,
+    ) -> Tuple[float, str]:
         """
         Parses schedule expression into (next_run_epoch, resolved_description).
         Supports:
@@ -324,16 +341,20 @@ class UnifiedCronEngine:
                 "day": 86400,
             }
             sec_delta = val * multipliers.get(unit, 60)
+            if min_interval_seconds > 0 and sec_delta < min_interval_seconds:
+                raise ValueError(f"Recurring cron interval {sec_delta}s is below minimum {min_interval_seconds}s.")
             return ScheduleParseResult(now + sec_delta, f"Interval: {val} {unit}")
 
         # 2. NLP and Market presets via cron_nlp_parser
         cron_expr, interval_sec, description = parse_natural_schedule(expr_clean)
 
         if interval_sec is not None:
+            if min_interval_seconds > 0 and interval_sec < min_interval_seconds:
+                raise ValueError(f"Recurring cron interval {interval_sec}s is below minimum {min_interval_seconds}s.")
             return ScheduleParseResult(now + interval_sec, description)
 
         if cron_expr is not None:
-            next_ts = compute_next_cron_timestamp(cron_expr, from_ts=now)
+            next_ts = compute_next_cron_timestamp(cron_expr, from_ts=now, tzid=tzid)
             return ScheduleParseResult(next_ts, description)
 
         # Fail closed on unrecognized schedules
@@ -353,10 +374,22 @@ class UnifiedCronEngine:
         no_agent: bool = False,
         timeout_seconds: float = 300.0,
         metadata: Optional[Dict[str, Any]] = None,
+        tzid: str = "UTC",
+        caller_is_subagent: bool = False,
     ) -> UnifiedCronJob:
         """
         Registers a new background job with safety checks and at-most-once semantics.
         """
+        if caller_is_subagent:
+            raise PermissionError("Subagents are not permitted to register cron jobs.")
+        try:
+            from monika.application.analysis.subagent.isolated_harness import _subagent_depth
+
+            if _subagent_depth.get() > 0:
+                raise PermissionError("Subagents are not permitted to register cron jobs.")
+        except ImportError:
+            pass
+
         # Validate destructive patterns
         for pat in _ANTI_SUICIDE_PATTERNS:
             if pat.search(prompt):
@@ -368,7 +401,13 @@ class UnifiedCronEngine:
                 )
                 raise ValueError("prohibited destructive pattern detected in monitor script.")
 
-        next_run, desc = self.parse_schedule_expression(schedule_expression)
+        next_run, desc = self.parse_schedule_expression(
+            schedule_expression,
+            tzid=tzid,
+            min_interval_seconds=60,
+        )
+        merged_meta = dict(metadata or {})
+        merged_meta["tzid"] = tzid
 
         job = UnifiedCronJob(
             job_id=job_id,
@@ -383,7 +422,7 @@ class UnifiedCronEngine:
             is_active=True,
             no_agent=no_agent,
             timeout_seconds=timeout_seconds,
-            metadata=metadata or {},
+            metadata=merged_meta,
         )
 
         with self._lock:
@@ -743,7 +782,13 @@ class UnifiedCronEngine:
                 execution_output = str(job.last_output)
 
             # Dispatch result to requested channel if configured via Outbox Delivery Lease
-            if execution_output and job.target_delivery != "session":
+            if execution_output and job.target_delivery == "session":
+                self.enqueue_session_cron_delivery(
+                    job_id=job.job_id,
+                    target_session_id=job.target_destination or "default",
+                    payload=execution_output,
+                )
+            elif execution_output and job.target_delivery != "session":
                 del_id = self.enqueue_outbox_delivery(
                     job_id=job.job_id,
                     channel=job.target_delivery,
@@ -781,6 +826,90 @@ class UnifiedCronEngine:
         finally:
             self._running_jobs.pop(job.job_id, None)
             self._release_pending_slot(job.job_id, exit_code=exit_code, output=execution_output)
+
+    def enqueue_session_cron_delivery(
+        self,
+        job_id: str,
+        target_session_id: str,
+        payload: str,
+        db_path: Optional[Path] = None,
+    ) -> str:
+        """Persist a cron delivery targeting a HarnessState session steering queue."""
+        from monika.infrastructure.database.sqlite_wal import open_wal_connection
+
+        delivery_id = f"cdel_{uuid.uuid4().hex[:12]}"
+        now = datetime.datetime.now(datetime.UTC).isoformat()
+        conn = open_wal_connection(db_path)
+        try:
+            conn.execute(
+                """
+                INSERT INTO cron_deliveries
+                (delivery_id, job_id, target_session_id, payload_json, status, created_at, delivered_at)
+                VALUES (?, ?, ?, ?, 'pending', ?, NULL)
+                """,
+                (delivery_id, job_id, target_session_id or "default", json.dumps({"text": payload}), now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return delivery_id
+
+    @classmethod
+    def drain_cron_deliveries(
+        cls,
+        target_session_id: str,
+        steering_queue: Optional[Any] = None,
+        db_path: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Drain pending `cron_deliveries` for `target_session_id` into `HarnessState.steering_queue`
+        (or a deque/list) and mark them delivered.
+        """
+        from monika.application.agent.harness.harness_state import SteeringMessage
+        from monika.infrastructure.database.sqlite_wal import open_wal_connection
+
+        now = datetime.datetime.now(datetime.UTC).isoformat()
+        conn = open_wal_connection(db_path)
+        drained: List[Dict[str, Any]] = []
+        try:
+            rows = conn.execute(
+                """
+                SELECT delivery_id, job_id, payload_json, created_at
+                FROM cron_deliveries
+                WHERE target_session_id = ? AND status = 'pending'
+                ORDER BY created_at ASC
+                """,
+                (target_session_id or "default",),
+            ).fetchall()
+            for r in rows:
+                payload = json.loads(r["payload_json"])
+                text = str(payload.get("text", ""))
+                item = {
+                    "delivery_id": r["delivery_id"],
+                    "job_id": r["job_id"],
+                    "text": text,
+                    "created_at": r["created_at"],
+                }
+                drained.append(item)
+                if steering_queue is not None:
+                    msg = SteeringMessage(
+                        content=f"[cron:{r['job_id']}] {text}",
+                        sender="cron",
+                        mode="immediate",
+                        source_channel="cron",
+                    )
+                    if hasattr(steering_queue, "enqueue_steering"):
+                        steering_queue.enqueue_steering(msg)
+                    elif hasattr(steering_queue, "append"):
+                        steering_queue.append(msg)
+                conn.execute(
+                    "UPDATE cron_deliveries SET status = 'delivered', delivered_at = ? WHERE delivery_id = ?",
+                    (now, r["delivery_id"]),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        return drained
 
     def enqueue_outbox_delivery(
         self,

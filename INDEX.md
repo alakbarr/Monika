@@ -5744,7 +5744,7 @@
   - `class TaskRecord`
     - `to_dict() -> Dict[str, Any]`
   - `class SharedTaskBoard`: Append-only SQLite WAL-backed task board with CAS locking and DAG dependency validation.
-    - `__init__(db_path: Optional[str | Path])`
+    - `__init__(db_path: Optional[str | Path], session_id: str, team_id: str)`
     - `create_task(task_id: str, title: str, description: str, ...) -> TaskRecord` - *Create a new task in the board, verifying DAG cycle-free invariants.*
     - `update_dependencies(task_id: str, dependencies: List[str]) -> TaskRecord` - *Update dependencies of a task, verifying cycle-free invariants.*
     - `claim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord` - *Claim a task atomically using Compare-And-Swap (CAS) revision matching.*
@@ -5753,7 +5753,7 @@
     - `list_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]`
     - `close() -> None`
 - **Top-Level Functions**:
-  - `get_shared_task_board(db_path: Optional[str | Path]) -> SharedTaskBoard`: Get or initialize singleton SharedTaskBoard.
+  - `get_shared_task_board(db_path: Optional[str | Path], session_id: str, team_id: str) -> SharedTaskBoard`: Get or initialize SharedTaskBoard (scoped when session_id/team_id are non-default).
 
 #### `spill_store.py` - *Creation-time output spill store and spill policy.*
 - **Path**: [`src/monika/application/agent/harness/spill_store.py`](src/monika/application/agent/harness/spill_store.py)
@@ -7851,12 +7851,12 @@
 #### `isolated_harness.py` - *Lightweight Async Subagent Isolation.*
 - **Path**: [`src/monika/application/analysis/subagent/isolated_harness.py`](src/monika/application/analysis/subagent/isolated_harness.py)
 - **Classes**:
-  - `class TreeBudgetTracker`: Tracks tree-wide concurrent subagent allocations and prevents unbounded recursion.
+  - `class TreeBudgetTracker`: Tracks tree-wide concurrent subagent allocations via SubagentCoordinator.
     - `__init__(max_concurrent: int) -> None`
     - `get_instance() -> TreeBudgetTracker`
     - `semaphore() -> asyncio.Semaphore`
   - `class IsolatedSubagentRunner`: Run analysis subagents with dedicated harness instances.
-    - `__init__(settings: Optional[dict])`
+    - `__init__(settings: Optional[dict], coordinator: Optional[SubagentCoordinator])`
     - `async run_isolated(role_name: str, llm_client: Any, system_prompt: str, ...) -> Dict[str, Any]` - *Spawn a subagent with dedicated AgentHarness instance.*
     - `async run_parallel_isolated(specs: List[Dict[str, Any]], timeout: int, session: Any) -> List[Dict[str, Any]]` - *Run multiple isolated subagents concurrently.*
 - **Top-Level Functions**:
@@ -8798,7 +8798,14 @@
 
 #### `interactive_question.py` - *Structured Disambiguation and Clarification Tool Handler (ask_question).*
 - **Path**: [`src/monika/application/analysis/tools/handlers/interactive_question.py`](src/monika/application/analysis/tools/handlers/interactive_question.py)
+- **Classes**:
+  - `class TimedQuestionWait`: Bounded async waiter unifying CLI, Telegram, and Dashboard answers for ask_question.
+    - `__init__() -> None`
+    - `register(question_id: str) -> asyncio.Event`
+    - `resolve_answer(question_id: str, answer: Any) -> bool`
+    - `async await_answer(question_id: str, timeout_seconds: float, fallback: Any) -> Tuple[bool, Any]`
 - **Top-Level Functions**:
+  - `get_timed_question_wait() -> TimedQuestionWait`: Return the shared TimedQuestionWait coordinator.
   - `async handle_ask_question(questions: List[Dict[str, Any]]) -> Dict[str, Any]`: Handle structured multi-choice question emission.
 
 #### `macro_data.py` - *Macro data tool handlers delegating directly to modular macro handlers.*
@@ -10423,6 +10430,7 @@
   - `class DeskConfig`
   - `class TeamCompiler`: Loads and compiles modular financial desk swarm configurations.
     - `list_available_desks() -> List[str]` - *Returns list of available desk IDs in the presets catalog.*
+    - `validate_role_tools(required_tools: List[str], strict: bool) -> List[str]` - *Validate YAML required_tools against unified_tool_registry while preserving valid tools.*
     - `load_desk_config(desk_id: str) -> Optional[DeskConfig]` - *Loads and validates desk configuration from YAML.*
     - `async execute_role_analysis(role: DeskRole, symbol: str, fact_sheet: Dict[str, Any], ...) -> Dict[str, Any]` - *Executes a specialized desk analyst role against live market fact sheet and grounding context.*
     - `async execute_desk_swarm(desk_id: str, symbol: str, fact_sheet: Dict[str, Any], ...) -> Dict[str, Any]` - *Executes all roles within a specialized desk concurrently via asyncio.gather.*
@@ -11363,7 +11371,7 @@
   - `class UnifiedCronJob`: Unified schema for scheduled background recurring tasks and one-shots.
   - `class UnifiedCronEngine`: Centralized Cron Engine unifying natural language scheduling,
     - `__init__(db_path: str, tick_interval_seconds: float, loop: Optional[asyncio.AbstractEventLoop])`
-    - `parse_schedule_expression(expr: str, from_timestamp: Optional[float]) -> Tuple[float, str]` - *Parses schedule expression into (next_run_epoch, resolved_description).*
+    - `parse_schedule_expression(expr: str, from_timestamp: Optional[float], tzid: str, ...) -> Tuple[float, str]` - *Parses schedule expression into (next_run_epoch, resolved_description).*
     - `register_job(job_id: str, schedule_expression: str, prompt: str, ...) -> UnifiedCronJob` - *Registers a new background job with safety checks and at-most-once semantics.*
     - `unregister_job(job_id: str) -> bool` - *Deletes a job from the database.*
     - `get_job(job_id: str) -> Optional[UnifiedCronJob]` - *Retrieves a job by its unique ID.*
@@ -11374,6 +11382,8 @@
     - `stop() -> None` - *Stops the background scheduler thread and outbox flusher.*
     - `close() -> None` - *Closes workers and checkpoints WAL database.*
     - `get_nearest_due_time() -> Optional[float]` - *Query the earliest next_run_at timestamp among active, non-pending jobs.*
+    - `enqueue_session_cron_delivery(job_id: str, target_session_id: str, payload: str, ...) -> str` - *Persist a cron delivery targeting a HarnessState session steering queue.*
+    - `drain_cron_deliveries(target_session_id: str, steering_queue: Optional[Any], db_path: Optional[Path]) -> List[Dict[str, Any]]` - *Drain pending `cron_deliveries` for `target_session_id` into `HarnessState.steering_queue`*
     - `enqueue_outbox_delivery(job_id: str, channel: str, destination: Optional[str], ...) -> str` - *Enqueues an outbox delivery with initial PENDING status.*
     - `acquire_outbox_lease(batch_size: int, lease_seconds: float) -> List[Dict[str, Any]]` - *Acquires lease on pending or expired sending deliveries.*
     - `mark_outbox_sent(delivery_id: str) -> None` - *Marks outbox delivery as successfully delivered.*
@@ -11382,7 +11392,7 @@
     - `get_instance(db_path: str) -> 'UnifiedCronEngine'`
     - `reset() -> None`
 - **Top-Level Functions**:
-  - `compute_next_cron_timestamp(cron_expr: str, from_ts: Optional[float]) -> float`: Computes next execution epoch timestamp for a standard 5-part cron expression.
+  - `compute_next_cron_timestamp(cron_expr: str, from_ts: Optional[float], tzid: str) -> float`: Computes next execution epoch timestamp for a standard 5-part cron expression
   - `get_unified_cron_engine(db_path: str) -> UnifiedCronEngine`: Returns global singleton UnifiedCronEngine instance.
 
 #### `universal_cron_scheduler.py` - *Canonical forwarder and compatibility facade for UniversalCronScheduler.*
@@ -12115,6 +12125,17 @@
     - `async close_session(session_id: str) -> bool` - *Terminates and clears the session.*
 - **Top-Level Functions**:
   - `get_session_browser_controller() -> SessionBrowserController`: Return process singleton SessionBrowserController.
+
+#### `ssrf_proxy.py` - *Localhost SSRF-Enforcing HTTP/CONNECT Proxy for Playwright Browser Isolation.*
+- **Path**: [`src/monika/infrastructure/browser/ssrf_proxy.py`](src/monika/infrastructure/browser/ssrf_proxy.py)
+- **Classes**:
+  - `class SSRFEnforcingProxy`: Loopback HTTP/CONNECT proxy enforcing `ssrf_guard` IP pinning.
+    - `__init__(require_auth: bool, allowed_ports: Optional[Set[int]]) -> None`
+    - `proxy_url() -> str`
+    - `async start() -> int`
+    - `async stop() -> None`
+- **Top-Level Functions**:
+  - `async resolve_and_validate_host(host: str, port: int, allowed_ports: Optional[Set[int]]) -> Tuple[str, int]`: Resolve `host` asynchronously and return the first safe non-private IP address.
 
 ### Folder: `src/monika/infrastructure/credentials` <a id="folder-srcmonikainfrastructurecredentials"></a>
 
@@ -15263,6 +15284,13 @@
 
 #### `trading.py` - *Backward-compatible facade for Dashboard Trading routes.*
 - **Path**: [`src/monika/interfaces/dashboard/routes/trading.py`](src/monika/interfaces/dashboard/routes/trading.py)
+
+#### `uploads.py`
+- **Path**: [`src/monika/interfaces/dashboard/routes/uploads.py`](src/monika/interfaces/dashboard/routes/uploads.py)
+- **Classes**:
+  - `class UploadRefResponse(BaseModel)`: Structured reference returned after sanitizing and storing an uploaded image.
+- **Top-Level Functions**:
+  - `async upload_image(file: Annotated[UploadFile, File(...)], session_id: Annotated[str, Form()]) -> UploadRefResponse`: Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).
 
 #### `websocket.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/websocket.py`](src/monika/interfaces/dashboard/routes/websocket.py)

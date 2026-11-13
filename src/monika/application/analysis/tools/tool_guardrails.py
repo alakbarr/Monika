@@ -685,7 +685,14 @@ class PlanModeGuard:
             return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode disabled in context")
 
         # Plan control tools
-        if tool_name in ("propose_plan", "exit_plan_mode", "chat_response", "ask_question", "update_scratchpad"):
+        if tool_name in (
+            "enter_plan_mode",
+            "propose_plan",
+            "exit_plan_mode",
+            "chat_response",
+            "ask_question",
+            "update_scratchpad",
+        ):
             return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode control tool allowed")
 
         # Pure data reads and exploration
