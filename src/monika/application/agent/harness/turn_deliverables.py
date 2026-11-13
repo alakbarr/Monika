@@ -131,25 +131,36 @@ class TurnDeliverablesTracker:
                 elif "D" in code:
                     status = "deleted"
 
-                # Extract diff statistics
-                diff_cmd = ["git", "diff", "--", file_path]
-                diff_res = subprocess.run(
-                    diff_cmd,
-                    cwd=str(self.workspace_root),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    check=False,
-                    timeout=5.0,
-                )
-                diff_text = diff_res.stdout
+                # Extract diff statistics (count lines directly for untracked created files)
+                diff_text = ""
                 ins = 0
                 dels = 0
-                for d_line in diff_text.splitlines():
-                    if d_line.startswith("+") and not d_line.startswith("+++"):
-                        ins += 1
-                    elif d_line.startswith("-") and not d_line.startswith("---"):
-                        dels += 1
+                if status == "created" and "?" in code:
+                    abs_new = self.workspace_root / file_path
+                    if abs_new.is_file():
+                        try:
+                            new_lines = abs_new.read_text(encoding="utf-8", errors="replace").splitlines()
+                            ins = len(new_lines)
+                            diff_text = "\n".join(f"+{ln}" for ln in new_lines)
+                        except OSError:
+                            pass
+                else:
+                    diff_cmd = ["git", "diff", "--", file_path]
+                    diff_res = subprocess.run(
+                        diff_cmd,
+                        cwd=str(self.workspace_root),
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        check=False,
+                        timeout=5.0,
+                    )
+                    diff_text = diff_res.stdout
+                    for d_line in diff_text.splitlines():
+                        if d_line.startswith("+") and not d_line.startswith("+++"):
+                            ins += 1
+                        elif d_line.startswith("-") and not d_line.startswith("---"):
+                            dels += 1
 
                 # Truncate preview to 40 lines
                 preview_lines = diff_text.splitlines()[:40]

@@ -223,51 +223,70 @@ class OrderedToolScheduler:
                 slot_ready_events = [asyncio.Event() for _ in group]
 
                 async def worker(idx: int, call: PlannedToolCall) -> None:
-                    async with sem:
-                        if cancel_event is not None and cancel_event.is_set():
-                            slots[idx] = ToolCallOutcome(
-                                call_id=call.call_id,
-                                name=call.name,
-                                content="Tool execution cancelled.",
-                                is_error=True,
-                                error_code="CANCELLED",
-                            )
-                            slot_ready_events[idx].set()
-                            return
-                        try:
-                            outcome = await execute_fn(call)
-                        except Exception as exc:
-                            outcome = ToolCallOutcome(
-                                call_id=call.call_id,
-                                name=call.name,
-                                content=f"Tool execution raised unhandled exception: {exc}",
-                                is_error=True,
-                                error_code="EXECUTION_EXCEPTION",
-                            )
-                        slots[idx] = outcome
+                    try:
+                        async with sem:
+                            if cancel_event is not None and cancel_event.is_set():
+                                slots[idx] = ToolCallOutcome(
+                                    call_id=call.call_id,
+                                    name=call.name,
+                                    content="Tool execution cancelled.",
+                                    is_error=True,
+                                    error_code="CANCELLED",
+                                )
+                                return
+                            try:
+                                outcome = await execute_fn(call)
+                            except asyncio.CancelledError:
+                                slots[idx] = ToolCallOutcome(
+                                    call_id=call.call_id,
+                                    name=call.name,
+                                    content="Tool execution cancelled.",
+                                    is_error=True,
+                                    error_code="CANCELLED",
+                                )
+                                raise
+                            except Exception as exc:
+                                outcome = ToolCallOutcome(
+                                    call_id=call.call_id,
+                                    name=call.name,
+                                    content=f"Tool execution raised unhandled exception: {exc}",
+                                    is_error=True,
+                                    error_code="EXECUTION_EXCEPTION",
+                                )
+                            slots[idx] = outcome
+                    finally:
                         slot_ready_events[idx].set()
 
                 tasks = [asyncio.create_task(worker(i, c)) for i, c in enumerate(group)]
 
-                # Stage 3: Contiguous Head-of-Line commit order
-                for idx in range(len(group)):
-                    await slot_ready_events[idx].wait()
-                    outcome = slots[idx]
-                    if outcome is None:
-                        outcome = ToolCallOutcome(
-                            call_id=group[idx].call_id,
-                            name=group[idx].name,
-                            content="Slot outcome was missing.",
-                            is_error=True,
-                            error_code="INTERNAL_ERROR",
-                        )
-                    if commit_fn is not None:
-                        res = commit_fn(outcome)
-                        if inspect.isawaitable(res):
-                            await res
-                    all_outcomes.append(outcome)
+                # Stage 3: Contiguous Head-of-Line commit order (wake barriers on BaseException)
+                try:
+                    for idx in range(len(group)):
+                        await slot_ready_events[idx].wait()
+                        outcome = slots[idx]
+                        if outcome is None:
+                            outcome = ToolCallOutcome(
+                                call_id=group[idx].call_id,
+                                name=group[idx].name,
+                                content="Slot outcome was missing.",
+                                is_error=True,
+                                error_code="INTERNAL_ERROR",
+                            )
+                        if commit_fn is not None:
+                            res = commit_fn(outcome)
+                            if inspect.isawaitable(res):
+                                await res
+                        all_outcomes.append(outcome)
 
-                await asyncio.gather(*tasks)
+                    await asyncio.gather(*tasks)
+                except BaseException:
+                    for ev in slot_ready_events:
+                        ev.set()
+                    for t in tasks:
+                        if not t.done():
+                            t.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    raise
             else:
                 # Serial execution for barrier calls or singletons
                 for call in group:

@@ -40,7 +40,7 @@ Every performance report must include:
 
 ### Word Document Generation (`DocxReportGenerator`):
 ```python
-from logging_observability.reporting.docx_report_generator import DocxReportGenerator
+from monika.core.telemetry.reporting.docx_report_generator import DocxReportGenerator
 
 generator = DocxReportGenerator(output_dir="data/reports")
 filepath = generator.generate_report(
@@ -67,7 +67,7 @@ filepath = generator.generate_report(
 
 ### PowerPoint Deck Generation (`PptxDeckGenerator`):
 ```python
-from logging_observability.reporting.pptx_deck_generator import PptxDeckGenerator
+from monika.core.telemetry.reporting.pptx_deck_generator import PptxDeckGenerator
 
 deck_gen = PptxDeckGenerator(output_dir="data/reports")
 filepath = deck_gen.generate_pitch_deck(

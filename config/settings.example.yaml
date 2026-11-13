@@ -584,12 +584,23 @@ database:
     backup_dir: backups
     keep_last_n: 7
 cost_tracking:
+  enforce: true
   monthly_budget_usd: 60.0
   weekly_budget_usd: 18.0
   daily_budget_usd: 3.0
   alert_threshold_pct: 80
   daily_anthropic_limit: 10000000
   daily_gemini_limit: 4000000
+  trading:
+    enforce: true
+    daily_budget_usd: 3.0
+    weekly_budget_usd: 18.0
+    monthly_budget_usd: 60.0
+  general:
+    enforce: true
+    daily_budget_usd: 10.0
+    weekly_budget_usd: 50.0
+    monthly_budget_usd: 150.0
 data_retention_days:
   ohlcv_m15: 7
   ohlcv_d1: 400
@@ -859,7 +870,8 @@ llm:
         json_schema: true
     opencode:
       enabled: false
-      api_style: openai_compatible
+      plan: go  # "go" (fixed-price Go/Go Plus subscription) or "zen" (pay-per-token / free)
+      api_style: multi_dialect
       base_url: https://opencode.ai/inference/go/openai/v1
       timeout_seconds: 180
       streaming:
@@ -871,6 +883,17 @@ llm:
         tool_calling: true
         reasoning: true
         json_schema: true
+    claude_agent:
+      enabled: false
+      timeout_seconds: 180
+      streaming:
+        enabled: true
+        idle_timeout_seconds: 60
+        safety_timeout_seconds: 600
+      features:
+        tool_calling: true
+        reasoning: true
+        json_schema: false
   model_catalog:
     # ── 9Router Free & Upstream Models ──
     kr/claude-sonnet-4.5:
@@ -3356,9 +3379,37 @@ harness:
   compaction_cooldown_seconds: 120.0
   max_context_chars: 100000
   retain_recent_turns: 2
+  unified_loop_enabled: false
   enable_legacy_turn6_tool_stubbing: false  # When false, maintains 100% byte-stable tool schemas across turns to preserve KV-cache
   preserve_tool_prefix: true                # Appends dynamically loaded tools after baseline tools to prevent shifting indices at token 0
   enable_prefetch_distillation: false       # When false, avoids rewriting token 0 prefetch data to maintain full KV-cache hit rate
+  domain_budgets:
+    trading:
+      max_turn_cost_usd: 0.35
+      max_wall_clock_seconds: 45.0
+      max_data_age_seconds: 15.0
+      require_quantitative_grounding: true
+      require_deliverable_files: false
+    coding:
+      max_turn_cost_usd: 3.50
+      max_wall_clock_seconds: 600.0
+      require_quantitative_grounding: false
+      require_deliverable_files: true
+    research:
+      max_turn_cost_usd: 2.00
+      max_wall_clock_seconds: 300.0
+      require_quantitative_grounding: false
+      require_deliverable_files: false
+    cua:
+      max_turn_cost_usd: 2.00
+      max_wall_clock_seconds: 300.0
+      require_quantitative_grounding: false
+      require_deliverable_files: false
+    chat:
+      max_turn_cost_usd: 1.00
+      max_wall_clock_seconds: 120.0
+      require_quantitative_grounding: false
+      require_deliverable_files: false
 
 # ==============================================================================
 # Multi-Process Guardian & Emergency Watchdog

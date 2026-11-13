@@ -28,6 +28,7 @@ Key Architectural Capabilities:
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import logging
@@ -72,14 +73,15 @@ class SkillsHub:
         base_dir = get_skills_dir()
         rt_dir = get_runtime_skills_dir()
         self.search_directories = search_directories or [
-            str(rt_dir / "trading"),
-            str(rt_dir / "crystallized"),
+            str(base_dir / "general"),
             str(base_dir / "trading"),
             str(base_dir / "crystallized"),
-            str(base_dir / "general"),
+            str(rt_dir / "trading"),
+            str(rt_dir / "crystallized"),
         ]
         self._skills: Dict[str, SkillMetadata] = {}
-        self._loaded_fingerprints: Set[str] = set()
+        self._loaded_fingerprints: collections.OrderedDict[str, float] = collections.OrderedDict()
+        self._max_fingerprints: int = 512
         self.discover_skills()
 
     def discover_skills(self) -> int:
@@ -257,11 +259,14 @@ class SkillsHub:
                 content_hash = hashlib.sha256(content.encode()).hexdigest()
                 dedup_key = f"{session_id}:{name}:{content_hash}"
                 if dedup_key in self._loaded_fingerprints:
+                    self._loaded_fingerprints.move_to_end(dedup_key)
                     return (
                         True,
                         f"[Skill '{name}' is already active and loaded in this session - instructions unchanged]",
                     )
-                self._loaded_fingerprints.add(dedup_key)
+                self._loaded_fingerprints[dedup_key] = 1.0
+                while len(self._loaded_fingerprints) > self._max_fingerprints:
+                    self._loaded_fingerprints.popitem(last=False)
 
             # Preprocessing: Variable substitution
             processed = content.replace("${MONIKA_SKILL_DIR}", str(skill_dir))

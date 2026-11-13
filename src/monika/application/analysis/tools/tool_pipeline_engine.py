@@ -248,8 +248,9 @@ class ToolPipelineEngine:
             return
 
         if is_parallel and len(blocks) > 1:
-            tasks = [self._execute_single_block(b, ctx) for b in blocks]
-            await asyncio.gather(*tasks, return_exceptions=True)
+            async with asyncio.TaskGroup() as tg:
+                for b in blocks:
+                    tg.create_task(self._execute_single_block(b, ctx))
         else:
             for b in blocks:
                 await self._execute_single_block(b, ctx)
@@ -260,9 +261,9 @@ class ToolPipelineEngine:
         tool_name = block.canonical_name or block.name
         try:
             # Financial Shield: Wrap broker and risk lifecycle actions in asyncio.shield
-            is_broker_action = any(
-                p in tool_name for p in ("submit_order", "execute_order", "close_position", "modify_position")
-            )
+            from monika.core.security.tool_classification import is_broker_write_tool
+
+            is_broker_action = is_broker_write_tool(tool_name)
 
             coro = self._dispatch_tool_call(tool_name, block.arguments, ctx)
             if is_broker_action:

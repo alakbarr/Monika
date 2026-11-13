@@ -80,6 +80,8 @@ class TaskRoleConfig(BaseModel, extra="allow"):
     fallback: Union[list[str], str] | None = None
     fallbacks: list[str] | None = None
     max_cost_per_call: float | None = None
+    max_turn_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_wall_clock_seconds: float | None = Field(default=None, ge=0.0)
     max_tokens: int | None = Field(default=8192, ge=256, le=131072)
     max_tool_turns: int | None = Field(default=15, ge=1, le=100)
     temperature: float | None = Field(default=0.0, ge=0.0, le=2.0)
@@ -98,6 +100,31 @@ class CacheWarmingConfig(SubscriptableConfig):
     )
 
 
+class CycleBudgetConfig(SubscriptableConfig):
+    enforce: bool = Field(default=True, description="Enforce per-cycle AI cost and token ceilings")
+    max_cycle_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_cycle_tokens: int | None = Field(default=None, ge=0)
+
+
+class CostBucketConfig(SubscriptableConfig):
+    enforce: bool = Field(default=True, description="Enable budget circuit breaker for this bucket")
+    daily_budget_usd: float | None = Field(default=3.0, ge=0.0)
+    weekly_budget_usd: float | None = Field(default=18.0, ge=0.0)
+    monthly_budget_usd: float | None = Field(default=60.0, ge=0.0)
+
+
+class CostTrackingConfig(SubscriptableConfig):
+    enforce: bool = Field(default=True, description="Master toggle for budget circuit breaker enforcement")
+    daily_budget_usd: float | None = Field(default=3.0, ge=0.0)
+    weekly_budget_usd: float | None = Field(default=18.0, ge=0.0)
+    monthly_budget_usd: float | None = Field(default=60.0, ge=0.0)
+    alert_threshold_pct: float = Field(default=80.0, ge=0.0, le=100.0)
+    daily_anthropic_limit: int = Field(default=10_000_000, ge=0)
+    daily_gemini_limit: int = Field(default=4_000_000, ge=0)
+    trading: CostBucketConfig | None = None
+    general: CostBucketConfig | None = None
+
+
 class LLMConfig(SubscriptableConfig):
     task_roles: dict[str, TaskRoleConfig] | None = None
     providers: dict[str, Any] | None = None
@@ -109,6 +136,7 @@ class LLMConfig(SubscriptableConfig):
     )
     small_roles_anchor: SmallRolesAnchorConfig | None = Field(default_factory=SmallRolesAnchorConfig)
     cache_warming: CacheWarmingConfig | None = Field(default_factory=CacheWarmingConfig)
+    cycle_budget: CycleBudgetConfig | None = Field(default_factory=CycleBudgetConfig)
 
 
 class SchedulerConfig(SubscriptableConfig):
@@ -173,10 +201,60 @@ class UIConfig(SubscriptableConfig):
     steer_mode: str | None = Field(default="one-at-a-time")
 
 
+class DomainBudgetConfig(SubscriptableConfig):
+    max_turn_cost_usd: float | None = Field(default=None, ge=0.0)
+    max_wall_clock_seconds: float | None = Field(default=None, ge=0.0)
+    max_data_age_seconds: float | None = Field(default=None, ge=0.0)
+    require_quantitative_grounding: bool = False
+    require_deliverable_files: bool = False
+
+
+def _default_domain_budgets() -> dict[str, DomainBudgetConfig]:
+    return {
+        "trading": DomainBudgetConfig(
+            max_turn_cost_usd=0.35,
+            max_wall_clock_seconds=45.0,
+            max_data_age_seconds=15.0,
+            require_quantitative_grounding=True,
+            require_deliverable_files=False,
+        ),
+        "coding": DomainBudgetConfig(
+            max_turn_cost_usd=3.50,
+            max_wall_clock_seconds=600.0,
+            max_data_age_seconds=None,
+            require_quantitative_grounding=False,
+            require_deliverable_files=True,
+        ),
+        "research": DomainBudgetConfig(
+            max_turn_cost_usd=2.00,
+            max_wall_clock_seconds=300.0,
+            max_data_age_seconds=None,
+            require_quantitative_grounding=False,
+            require_deliverable_files=False,
+        ),
+        "cua": DomainBudgetConfig(
+            max_turn_cost_usd=2.00,
+            max_wall_clock_seconds=300.0,
+            max_data_age_seconds=None,
+            require_quantitative_grounding=False,
+            require_deliverable_files=False,
+        ),
+        "chat": DomainBudgetConfig(
+            max_turn_cost_usd=1.00,
+            max_wall_clock_seconds=120.0,
+            max_data_age_seconds=None,
+            require_quantitative_grounding=False,
+            require_deliverable_files=False,
+        ),
+    }
+
+
 class HarnessConfig(SubscriptableConfig):
     compaction_cooldown_seconds: float | None = Field(default=120.0, ge=0.0)
     max_context_chars: int | None = Field(default=100000, ge=1000)
     retain_recent_turns: int | None = Field(default=2, ge=1)
+    unified_loop_enabled: bool = False
+    domain_budgets: dict[str, DomainBudgetConfig] = Field(default_factory=_default_domain_budgets)
 
 
 class EvalsConfig(SubscriptableConfig):
@@ -282,7 +360,7 @@ class TradingAgentConfig(SubscriptableConfig):
     data_sources: dict[str, Any] | None = Field(default_factory=dict)
     notifications: dict[str, Any] | None = Field(default_factory=dict)
     claude: dict[str, Any] | None = Field(default_factory=dict)
-    cost_tracking: dict[str, Any] | None = Field(default_factory=dict)
+    cost_tracking: CostTrackingConfig | dict[str, Any] | None = Field(default_factory=CostTrackingConfig)
     data_retention_days: int | dict[str, Any] | None = None
     backtest: dict[str, Any] | None = Field(default_factory=dict)
     analysis: dict[str, Any] | None = Field(default_factory=dict)

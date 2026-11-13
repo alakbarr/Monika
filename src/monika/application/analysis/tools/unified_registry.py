@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Type, Union
 from pydantic import BaseModel
 
 from monika.application.analysis.tools.kernel.output_spiller import truncate_and_spill_output
+from monika.core.security.tool_classification import ToolCapability, is_parallel_safe_capability
 
 logger = logging.getLogger("TradingAgent.Tools.UnifiedRegistry")
 
@@ -214,7 +215,8 @@ class ToolEntry:
         is_async: bool = True,
         aliases: Optional[List[str]] = None,
         timeout_seconds: float = 30.0,
-        parallel_safe: bool = True,
+        parallel_safe: Optional[bool] = None,
+        capability: Optional[ToolCapability] = None,
     ):
         self.name = name
         self.category = category
@@ -226,7 +228,10 @@ class ToolEntry:
         self.is_async = is_async
         self.aliases = aliases or []
         self.timeout_seconds = timeout_seconds
-        self.parallel_safe = parallel_safe
+        self.capability = capability
+        self.parallel_safe = (
+            bool(parallel_safe) if parallel_safe is not None else is_parallel_safe_capability(capability)
+        )
 
     def get_parameters_schema(self) -> Dict[str, Any]:
         """Return base JSON schema parameters dictionary with inlined references."""
@@ -382,7 +387,8 @@ class UnifiedToolRegistry:
         input_model: Type[BaseModel],
         check_fn: Optional[Callable[[], bool]] = None,
         timeout_seconds: float = 30.0,
-        parallel_safe: bool = True,
+        parallel_safe: Optional[bool] = None,
+        capability: Optional[ToolCapability] = None,
     ) -> Callable:
         """Decorator to register a tool handler function with a Pydantic model."""
 
@@ -399,6 +405,7 @@ class UnifiedToolRegistry:
                 is_async=is_async,
                 timeout_seconds=timeout_seconds,
                 parallel_safe=parallel_safe,
+                capability=capability,
             )
             with self._lock:
                 self._tools[name] = entry
@@ -418,7 +425,8 @@ class UnifiedToolRegistry:
         check_fn: Optional[Callable[[], bool]] = None,
         aliases: Optional[List[str]] = None,
         timeout_seconds: float = 30.0,
-        parallel_safe: bool = True,
+        parallel_safe: Optional[bool] = None,
+        capability: Optional[ToolCapability] = None,
     ) -> ToolEntry:
         """Imperative method to register a tool handler function or MCP bridge."""
         if is_async is None:
@@ -440,6 +448,7 @@ class UnifiedToolRegistry:
             aliases=aliases,
             timeout_seconds=timeout_seconds,
             parallel_safe=parallel_safe,
+            capability=capability,
         )
         with self._lock:
             self._tools[name] = entry

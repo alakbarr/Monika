@@ -232,11 +232,28 @@ class LLMFactory:
 
     @staticmethod
     def _split_provider_prefix(model_name: str) -> tuple[Optional[str], str]:
-        """Splits an explicit 'provider:model_name' prefix if the prefix is a known provider."""
+        """Splits an explicit 'provider:model_name' or subscription 'provider/model_name' prefix."""
         if ":" in model_name:
             prefix, remainder = model_name.split(":", 1)
             prefix_lower = prefix.strip().lower()
             if prefix_lower in KNOWN_PROVIDER_PREFIXES and remainder.strip():
+                return prefix_lower, remainder.strip()
+        elif "/" in model_name:
+            prefix, remainder = model_name.split("/", 1)
+            prefix_lower = prefix.strip().lower()
+            if (
+                prefix_lower
+                in (
+                    "claude_agent",
+                    "claude-agent",
+                    "ca",
+                    "codex",
+                    "opencode",
+                    "opencode_go",
+                    "opencode-go",
+                )
+                and remainder.strip()
+            ):
                 return prefix_lower, remainder.strip()
         return None, model_name
 
@@ -697,7 +714,7 @@ class LLMFactory:
             provider_name=provider_name,
             model_name=clean_model_name,
             settings=self._settings,
-            role_config=role_config,
+            role_config=role_cfg_effective,
             task_role=task_role or "default",
             thinking_level=thinking_level,
             api_key=pooled_key,
@@ -743,6 +760,8 @@ class LLMFactory:
                         adaptive_budget = clamp_thinking_budget_to_answer_room(
                             adaptive_budget, max_tokens=final_eff_max, min_answer_tokens=1024
                         )
+                        if hasattr(client, "max_tokens"):
+                            client.max_tokens = final_eff_max
 
                     if hasattr(client, "set_thinking_budget"):
                         client.set_thinking_budget(adaptive_budget)

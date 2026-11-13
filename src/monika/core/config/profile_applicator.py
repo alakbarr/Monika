@@ -76,6 +76,12 @@ ALL_TASK_ROLES = [
     "jev_debate_evaluator",
     "strategy_discovery",
     "voice_transcription",
+    "coding_agent",
+    "code_reviewer",
+    "repo_researcher",
+    "plan_architect",
+    "cua_desktop_operator",
+    "deep_research_synthesizer",
 ]
 ALL_49_ROLES = ALL_TASK_ROLES
 
@@ -250,6 +256,10 @@ class ProfileApplicator:
             "trade_reflection",
             "portfolio_synthesis",
             "deep_research",
+            "deep_research_synthesizer",
+            "coding_agent",
+            "code_reviewer",
+            "plan_architect",
             "report_synthesizer",
             "chat_telegram_complex",
             "macro_analyst",
@@ -266,6 +276,8 @@ class ProfileApplicator:
             "portfolio_manager_per_trade",
             "fundamental_verifier",
             "pattern_context_verifier",
+            "repo_researcher",
+            "cua_desktop_operator",
             "risk_gate",
             "risk_gate_conservative",
             "risk_gate_aggressive",

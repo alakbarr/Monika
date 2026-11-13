@@ -148,33 +148,66 @@ class CostTracker:
 
         return calculated_cost
 
-    @staticmethod
-    async def check_and_update_budget_status(
-        session: AsyncSession,
-        settings: dict,
-        history: list | None = None,
-        latest_cost: float = 0.0,
-    ) -> dict:
-        """
-        Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).
-        Memperbarui SystemConfig(key='budget_pause') dan cache memory CostTracker.
+    @classmethod
+    def invalidate_cache(cls) -> None:
+        """Clear cached budget pause state so updated user limits take effect immediately."""
+        cls._cached_pause_state = False
+        cls._cached_pause_time = None
 
-        Returns:
-            dict ringkasan status budget (mtd_cost, monthly_budget, usage_pct, daily_cost, daily_budget, is_paused).
-        """
-        cost_cfg = (settings or {}).get("cost_tracking", {})
+    @staticmethod
+    def _resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]:
+        """Resolve (enforce, daily, weekly, monthly) for a budget bucket without overriding explicit 0."""
         from monika.core.config.settings import (
             DEFAULT_DAILY_BUDGET_USD,
             DEFAULT_MONTHLY_BUDGET_USD,
             DEFAULT_WEEKLY_BUDGET_USD,
         )
 
-        budget_usd: float = float(cost_cfg.get("monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD))
-        if not budget_usd or budget_usd <= 0:
-            budget_usd = DEFAULT_MONTHLY_BUDGET_USD
+        raw_bucket = cost_cfg.get(bucket)
+        bucket_cfg: dict[str, Any] = raw_bucket if isinstance(raw_bucket, dict) else {}
+        enforce_raw = bucket_cfg.get("enforce", cost_cfg.get("enforce", True))
+        enforce = bool(enforce_raw)
 
-        daily_budget_usd = float(cost_cfg.get("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD))
-        weekly_budget_usd = float(cost_cfg.get("weekly_budget_usd", DEFAULT_WEEKLY_BUDGET_USD))
+        def _pick(key: str, default_val: float) -> float:
+            if key in bucket_cfg and bucket_cfg[key] is not None:
+                return float(bucket_cfg[key])
+            if bucket == "trading" and key in cost_cfg and cost_cfg[key] is not None:
+                return float(cost_cfg[key])
+            if bucket == "general":
+                # General coding/research defaults are higher unless user sets explicit limits
+                return {"daily_budget_usd": 10.0, "weekly_budget_usd": 50.0, "monthly_budget_usd": 150.0}.get(
+                    key, default_val
+                )
+            return default_val
+
+        return (
+            enforce,
+            _pick("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD),
+            _pick("weekly_budget_usd", DEFAULT_WEEKLY_BUDGET_USD),
+            _pick("monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD),
+        )
+
+    @staticmethod
+    async def check_and_update_budget_status(
+        session: AsyncSession,
+        settings: dict,
+        history: list | None = None,
+        latest_cost: float = 0.0,
+        bucket: str = "trading",
+    ) -> dict:
+        """
+        Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).
+        Memperbarui SystemConfig(key='budget_pause_<bucket>') dan cache memory CostTracker.
+
+        Returns:
+            dict ringkasan status budget (mtd_cost, monthly_budget, usage_pct, daily_cost, daily_budget, is_paused).
+        """
+        cost_cfg = (settings or {}).get("cost_tracking", {}) or {}
+        if not isinstance(cost_cfg, dict):
+            cost_cfg = dict(cost_cfg)
+        enforce_budget, budget_usd, weekly_budget_usd, daily_budget_usd = (lambda b: (b[0], b[3], b[2], b[1]))(
+            CostTracker._resolve_bucket_limits(cost_cfg, bucket)
+        )
         limit_anthropic = int(cost_cfg.get("daily_anthropic_limit", 10_000_000))
         limit_gemini = int(cost_cfg.get("daily_gemini_limit", cost_cfg.get("daily_token_limit", 4_000_000)))
 
@@ -217,27 +250,54 @@ class CostTracker:
                         pass
                 return default
 
-            db_mtd_res = await session.execute(
-                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(
-                    TokenUsageLog.timestamp >= month_start,
-                    (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
+            general_roles = (
+                "coding_agent",
+                "code_reviewer",
+                "repo_researcher",
+                "plan_architect",
+                "cua_desktop_operator",
+                "deep_research_synthesizer",
+                "general",
+                "chat",
+                "chat_telegram",
+            )
+            bucket_filter = None
+            if bucket == "general":
+                bucket_filter = TokenUsageLog.task_role.in_(general_roles) | TokenUsageLog.subsystem.in_(general_roles)
+            elif bucket == "trading":
+                bucket_filter = (TokenUsageLog.task_role.is_(None) | ~TokenUsageLog.task_role.in_(general_roles)) & (
+                    TokenUsageLog.subsystem.is_(None) | ~TokenUsageLog.subsystem.in_(general_roles)
                 )
+
+            mtd_conds = [
+                TokenUsageLog.timestamp >= month_start,
+                (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
+            ]
+            weekly_conds = [
+                TokenUsageLog.timestamp >= week_start_dt,
+                (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
+            ]
+            daily_conds = [
+                TokenUsageLog.timestamp >= day_start_dt,
+                (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
+            ]
+            if bucket_filter is not None:
+                mtd_conds.append(bucket_filter)
+                weekly_conds.append(bucket_filter)
+                daily_conds.append(bucket_filter)
+
+            db_mtd_res = await session.execute(
+                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*mtd_conds)
             )
             mtd_cost = _extract_scalar(db_mtd_res, 0.0)
 
             db_weekly_res = await session.execute(
-                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(
-                    TokenUsageLog.timestamp >= week_start_dt,
-                    (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
-                )
+                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*weekly_conds)
             )
             weekly_cost_usd = _extract_scalar(db_weekly_res, 0.0)
 
             db_daily_res = await session.execute(
-                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(
-                    TokenUsageLog.timestamp >= day_start_dt,
-                    (TokenUsageLog.is_paid.is_(True)) | (TokenUsageLog.cost_estimate > 0.0),
-                )
+                select(func.coalesce(func.sum(TokenUsageLog.cost_estimate), 0.0)).where(*daily_conds)
             )
             daily_cost_usd = _extract_scalar(db_daily_res, 0.0)
 
@@ -303,15 +363,16 @@ class CostTracker:
         # Enforce Monotonic Invariants: MTD >= Weekly >= Daily
         weekly_cost_usd = max(weekly_cost_usd, daily_cost_usd)
         mtd_cost = max(mtd_cost, weekly_cost_usd, daily_cost_usd)
-        usage_pct = (mtd_cost / budget_usd) * 100
+        usage_pct = (mtd_cost / budget_usd) * 100 if budget_usd > 0 else 0.0
         logger.info(
-            f"API cost status: MTD ${mtd_cost:.4f}/${budget_usd:.2f} ({usage_pct:.1f}%), "
+            f"API cost status [{bucket}]: MTD ${mtd_cost:.4f}/${budget_usd:.2f} ({usage_pct:.1f}%), "
             f"Weekly ${weekly_cost_usd:.4f}/${weekly_budget_usd:.2f}, Daily ${daily_cost_usd:.4f}/${daily_budget_usd:.2f}"
         )
 
-        # 2. Limit validations
-        is_daily_budget_exceeded = daily_budget_usd > 0 and daily_cost_usd >= daily_budget_usd
-        is_weekly_budget_exceeded = weekly_budget_usd > 0 and weekly_cost_usd >= weekly_budget_usd
+        # 2. Limit validations (respect enforce_budget and 0 = disabled)
+        is_monthly_budget_exceeded = enforce_budget and budget_usd > 0 and usage_pct >= 95
+        is_daily_budget_exceeded = enforce_budget and daily_budget_usd > 0 and daily_cost_usd >= daily_budget_usd
+        is_weekly_budget_exceeded = enforce_budget and weekly_budget_usd > 0 and weekly_cost_usd >= weekly_budget_usd
         alerts = []
         if limit_anthropic > 0 and daily_anthropic >= limit_anthropic * 0.9:
             alerts.append(
@@ -332,7 +393,7 @@ class CostTracker:
             except Exception:
                 pass
 
-        if usage_pct >= 95:
+        if is_monthly_budget_exceeded:
             msg = (
                 f" <b>API BUDGET EXCEEDED</b>\n"
                 f"MTD cost: ${mtd_cost:.4f} — budget: ${budget_usd:.2f} ({usage_pct:.1f}%)\n"
@@ -346,21 +407,33 @@ class CostTracker:
             except Exception as e:
                 logger.warning(f"Could not send budget alert: {e}")
 
-        should_pause = (usage_pct >= 95) or is_daily_budget_exceeded or is_weekly_budget_exceeded
+        should_pause = enforce_budget and (
+            is_monthly_budget_exceeded or is_daily_budget_exceeded or is_weekly_budget_exceeded
+        )
 
+        bucket_key = f"budget_pause_{bucket}"
+        bucket_pause_cfg = (
+            await session.execute(select(SystemConfig).where(SystemConfig.key == bucket_key))
+        ).scalar_one_or_none()
         pause_cfg = (
             await session.execute(select(SystemConfig).where(SystemConfig.key == "budget_pause"))
         ).scalar_one_or_none()
 
         if should_pause:
-            if pause_cfg:
-                pause_cfg.value = "true"
+            if bucket_pause_cfg:
+                bucket_pause_cfg.value = "true"
             else:
-                session.add(SystemConfig(key="budget_pause", value="true"))
+                session.add(SystemConfig(key=bucket_key, value="true"))
+            if bucket == "trading":
+                if pause_cfg:
+                    pause_cfg.value = "true"
+                else:
+                    session.add(SystemConfig(key="budget_pause", value="true"))
             await session.commit()
-            CostTracker._cached_pause_state = True
-            CostTracker._cached_pause_time = now
-            if is_daily_budget_exceeded and not (usage_pct >= 95):
+            if bucket == "trading":
+                CostTracker._cached_pause_state = True
+                CostTracker._cached_pause_time = now
+            if is_daily_budget_exceeded and not is_monthly_budget_exceeded:
                 try:
                     notifier = AgentNotifier()
                     await notifier.send_critical(
@@ -368,7 +441,7 @@ class CostTracker:
                     )
                 except Exception:
                     pass
-            elif is_weekly_budget_exceeded and not (usage_pct >= 95):
+            elif is_weekly_budget_exceeded and not is_monthly_budget_exceeded:
                 try:
                     notifier = AgentNotifier()
                     await notifier.send_critical(
@@ -377,15 +450,22 @@ class CostTracker:
                 except Exception:
                     pass
         else:
-            # Auto-clear lingering budget_pause when cost is safely within budget
-            if pause_cfg and pause_cfg.value == "true":
+            # Auto-clear lingering budget_pause when cost is safely within budget or enforce=False
+            committed = False
+            if bucket_pause_cfg and bucket_pause_cfg.value == "true":
+                bucket_pause_cfg.value = "false"
+                committed = True
+            if bucket == "trading" and pause_cfg and pause_cfg.value == "true":
                 pause_cfg.value = "false"
+                committed = True
+            if committed:
                 await session.commit()
                 logger.info(
-                    f"Budget pause auto-cleared: MTD ${mtd_cost:.4f}/${budget_usd:.2f}, Weekly ${weekly_cost_usd:.4f}/${weekly_budget_usd:.2f}, Daily ${daily_cost_usd:.4f}/${daily_budget_usd:.2f}"
+                    f"Budget pause auto-cleared [{bucket}]: MTD ${mtd_cost:.4f}/${budget_usd:.2f}, Weekly ${weekly_cost_usd:.4f}/${weekly_budget_usd:.2f}, Daily ${daily_cost_usd:.4f}/${daily_budget_usd:.2f}"
                 )
-            CostTracker._cached_pause_state = False
-            CostTracker._cached_pause_time = now
+            if bucket == "trading":
+                CostTracker._cached_pause_state = False
+                CostTracker._cached_pause_time = now
 
         if 80 <= usage_pct < 95:
             msg = (

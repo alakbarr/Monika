@@ -11,6 +11,7 @@ external boundaries, upholding the Dependency Inversion Principle.
 
 from monika.domain.ports.event_publisher import EventPublisherPort
 from monika.domain.ports.execution import BrokerPort, ExecutionPort
+from monika.domain.ports.harness_ports import ApprovalHubPort, RiskStateQueryPort, ToolDispatchPort
 from monika.domain.ports.llm import LlmPort, ModelProviderPort
 from monika.domain.ports.market_data import MarketDataPort
 from monika.domain.ports.notifier import NotifierPort
@@ -39,4 +40,7 @@ __all__ = [
     "NotifierPort",
     "LlmPort",
     "ModelProviderPort",
+    "RiskStateQueryPort",
+    "ApprovalHubPort",
+    "ToolDispatchPort",
 ]

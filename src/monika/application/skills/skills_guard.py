@@ -55,6 +55,7 @@ SENSITIVE_ENV_PATTERNS = re.compile(
 DESTRUCTIVE_SHELL_PATTERNS = [
     re.compile(r"rm\s+-rf\s+(/|~|\$HOME)", re.IGNORECASE),
     re.compile(r"del\s+/[fs]\s+c:\\", re.IGNORECASE),
+    re.compile(r"Remove-Item\s+.*-Recurse", re.IGNORECASE),
     re.compile(r":\(\)\s*\{\s*:\|\:&\s*\};:", re.IGNORECASE),  # Fork bomb
     re.compile(r"format\s+[a-z]:", re.IGNORECASE),
 ]
@@ -219,8 +220,8 @@ class SkillsGuard:
                     )
                 )
 
-        # 2. Audit Shell scripts
-        for script_file in list(p.glob("**/*.sh")) + list(p.glob("**/*.bat")):
+        # 2. Audit Shell scripts (.sh, .bat, .ps1)
+        for script_file in list(p.glob("**/*.sh")) + list(p.glob("**/*.bat")) + list(p.glob("**/*.ps1")):
             try:
                 with open(script_file, "r", encoding="utf-8", errors="replace") as f:
                     lines = f.readlines()

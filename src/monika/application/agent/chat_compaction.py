@@ -28,7 +28,7 @@ class ChatMicroCompactor:
     ASSISTANT_SUMMARY_MAX_CHARS = 300  # Max chars for compacted assistant turn
     MIN_MESSAGES_TO_COMPACT = 6  # Don't compact if fewer messages
 
-    def __init__(self, max_history_tokens: int = 12000, evict_older_turns: bool = False):
+    def __init__(self, max_history_tokens: int = 12000, evict_older_turns: bool = True):
         self.max_history_tokens = max_history_tokens
         self.evict_older_turns = evict_older_turns
 

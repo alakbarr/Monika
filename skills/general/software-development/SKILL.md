@@ -12,7 +12,7 @@ tags: [software_engineering, architecture, testing, refactoring, invariants]
 
 ## 1. Pre-Edit Mandatory Checklist
 Before making any file modifications:
-1. **Read-Before-Write**: Always read the target file completely using `view_file` or `read_file` to understand surrounding context and existing imports.
+1. **Read-Before-Write**: Always read the target file completely using `read_file` to understand surrounding context and existing imports.
 2. **Identify Callers**: Search for all call-sites across the codebase to ensure interface changes do not break downstream consumers.
 3. **Locate Test Fixtures**: Find corresponding test files in `tests/` to prepare validation assertions.
 4. **Stale Overwrite Protection**: Never overwrite a file without inspecting its latest disk state.

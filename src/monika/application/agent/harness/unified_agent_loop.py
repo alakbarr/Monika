@@ -43,6 +43,7 @@ from monika.application.agent.harness.tool_scheduler import (
     ToolCallOutcome,
     ToolCallRecovery,
 )
+from monika.core.analytics.pricing import CanonicalUsage, cost_from_canonical
 from monika.core.security.log_redactor import redact_sensitive_text
 
 logger = logging.getLogger("Monika.Application.Agent.UnifiedAgentLoop")
@@ -50,9 +51,57 @@ logger = logging.getLogger("Monika.Application.Agent.UnifiedAgentLoop")
 MAX_IN_STEP_RETRIES: int = 3
 DEFAULT_TURN_TIMEOUT_SECONDS: float = 360.0
 DEFAULT_MAX_STEPS_PER_TURN: int = 20
-DEFAULT_MAX_TURN_COST_USD: float = 0.25
-DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: float = 45.0
+DEFAULT_MAX_TURN_COST_USD: Optional[float] = 0.35
+DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: Optional[float] = 45.0
 DEFAULT_MAX_PARALLEL_TOOL_CALLS: int = 8
+
+_DOMAIN_BUDGET_FALLBACKS: Dict[str, tuple[Optional[float], Optional[float]]] = {
+    "trading": (0.35, 45.0),
+    "coding": (3.50, 600.0),
+    "research": (2.00, 300.0),
+    "cua": (2.00, 300.0),
+    "chat": (1.00, 120.0),
+}
+
+
+def resolve_domain_turn_budgets(
+    settings: Optional[Dict[str, Any]],
+    domain_profile: str = "trading",
+    task_role: Optional[str] = None,
+) -> tuple[Optional[float], Optional[float]]:
+    """Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig."""
+    cfg = settings or {}
+    harness_cfg = cfg.get("harness", {}) if isinstance(cfg, dict) else getattr(cfg, "harness", {}) or {}
+    if not isinstance(harness_cfg, dict):
+        harness_cfg = dict(harness_cfg)
+    domain_budgets = harness_cfg.get("domain_budgets", {}) or {}
+    prof_cfg = domain_budgets.get(domain_profile, {}) if isinstance(domain_budgets, dict) else {}
+    if prof_cfg and not isinstance(prof_cfg, dict):
+        prof_cfg = dict(prof_cfg)
+
+    fb_cost, fb_wall = _DOMAIN_BUDGET_FALLBACKS.get(domain_profile, (0.35, 45.0))
+    cost_cap = prof_cfg.get("max_turn_cost_usd", fb_cost) if isinstance(prof_cfg, dict) else fb_cost
+    wall_cap = prof_cfg.get("max_wall_clock_seconds", fb_wall) if isinstance(prof_cfg, dict) else fb_wall
+
+    if task_role:
+        llm_cfg = cfg.get("llm", {}) if isinstance(cfg, dict) else getattr(cfg, "llm", {}) or {}
+        if not isinstance(llm_cfg, dict):
+            llm_cfg = dict(llm_cfg)
+        roles = llm_cfg.get("task_roles", {}) or {}
+        role_cfg = roles.get(task_role, {}) if isinstance(roles, dict) else {}
+        if role_cfg and not isinstance(role_cfg, dict):
+            role_cfg = dict(role_cfg)
+        if isinstance(role_cfg, dict):
+            if role_cfg.get("max_turn_cost_usd") is not None:
+                cost_cap = role_cfg["max_turn_cost_usd"]
+            if role_cfg.get("max_wall_clock_seconds") is not None:
+                wall_cap = role_cfg["max_wall_clock_seconds"]
+
+    # Explicit 0 disables the per-turn ceiling
+    resolved_cost = None if cost_cap is None or float(cost_cap) <= 0 else float(cost_cap)
+    resolved_wall = None if wall_cap is None or float(wall_cap) <= 0 else float(wall_cap)
+    return resolved_cost, resolved_wall
+
 
 PROTECTED_FINANCIAL_TOOLS: frozenset[str] = frozenset(
     {
@@ -143,9 +192,11 @@ class UnifiedAgentLoop:
         max_tool_turns: int = 10,
         max_steps_per_turn: int = DEFAULT_MAX_STEPS_PER_TURN,
         per_turn_timeout_seconds: float = DEFAULT_TURN_TIMEOUT_SECONDS,
-        max_turn_cost_usd: float = DEFAULT_MAX_TURN_COST_USD,
-        max_turn_wall_clock_seconds: float = DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS,
+        max_turn_cost_usd: Optional[float] = None,
+        max_turn_wall_clock_seconds: Optional[float] = None,
         max_parallel_tool_calls: int = DEFAULT_MAX_PARALLEL_TOOL_CALLS,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
     ) -> None:
         self.llm_client = llm_client
         self.tool_executor = tool_executor
@@ -155,8 +206,19 @@ class UnifiedAgentLoop:
         self.max_tool_turns = max_tool_turns
         self.max_steps_per_turn = max_steps_per_turn
         self.per_turn_timeout_seconds = per_turn_timeout_seconds
-        self.max_turn_cost_usd = max_turn_cost_usd
-        self.max_turn_wall_clock_seconds = max_turn_wall_clock_seconds
+        self.domain_profile = domain_profile
+        self.task_role = task_role
+        cfg_cost, cfg_wall = resolve_domain_turn_budgets(self.settings, domain_profile, task_role)
+        self.max_turn_cost_usd = (
+            (None if max_turn_cost_usd <= 0 else float(max_turn_cost_usd))
+            if max_turn_cost_usd is not None
+            else cfg_cost
+        )
+        self.max_turn_wall_clock_seconds = (
+            (None if max_turn_wall_clock_seconds <= 0 else float(max_turn_wall_clock_seconds))
+            if max_turn_wall_clock_seconds is not None
+            else cfg_wall
+        )
         self.max_parallel_tool_calls = max_parallel_tool_calls
 
     def _is_tool_concurrency_safe(self, tool_name: str) -> bool:
@@ -416,10 +478,16 @@ class UnifiedAgentLoop:
         effective_max_turns = max_turns or self.max_tool_turns
         effective_max_steps = max_steps_per_turn or self.max_steps_per_turn
         effective_timeout = timeout_seconds or self.per_turn_timeout_seconds
-        effective_turn_cost_limit = max_turn_cost_usd if max_turn_cost_usd is not None else self.max_turn_cost_usd
-        effective_wall_clock_limit = (
-            max_turn_wall_clock_seconds if max_turn_wall_clock_seconds is not None else self.max_turn_wall_clock_seconds
-        )
+        if max_turn_cost_usd is not None:
+            effective_turn_cost_limit = None if max_turn_cost_usd <= 0 else float(max_turn_cost_usd)
+        else:
+            effective_turn_cost_limit = self.max_turn_cost_usd
+        if max_turn_wall_clock_seconds is not None:
+            effective_wall_clock_limit = (
+                None if max_turn_wall_clock_seconds <= 0 else float(max_turn_wall_clock_seconds)
+            )
+        else:
+            effective_wall_clock_limit = self.max_turn_wall_clock_seconds
         effective_parallel_calls = (
             max_parallel_tool_calls if max_parallel_tool_calls is not None else self.max_parallel_tool_calls
         )
@@ -468,15 +536,19 @@ class UnifiedAgentLoop:
                     error_msg = f"Turn loop timed out after {effective_timeout:.1f}s at turn {turns}"
                     break
 
-                # Financial & Freshness Governor checks (EGM Safeguard)
-                if turn_cost_usd >= effective_turn_cost_limit:
+                # Financial & Freshness Governor checks (EGM Safeguard; 0/None disables ceiling)
+                if effective_turn_cost_limit is not None and turn_cost_usd >= effective_turn_cost_limit:
                     logger.warning(
                         f"[UnifiedAgentLoop] Turn {turns} hit financial governor limit "
                         f"(${turn_cost_usd:.4f} >= ${effective_turn_cost_limit:.2f}). Halting micro-steps."
                     )
                     break
 
-                if (now - start_time) >= effective_wall_clock_limit and stage_name not in ("offline", "test"):
+                if (
+                    effective_wall_clock_limit is not None
+                    and (now - start_time) >= effective_wall_clock_limit
+                    and stage_name not in ("offline", "test")
+                ):
                     logger.warning(
                         f"[UnifiedAgentLoop] Turn {turns} hit freshness wall-clock limit "
                         f"({now - start_time:.1f}s >= {effective_wall_clock_limit:.1f}s). Halting micro-steps."
@@ -586,8 +658,16 @@ class UnifiedAgentLoop:
                 total_thinking_tokens += think_tok
                 total_cached_tokens += cached_tok
 
-                # Compute turn financial consumption
-                step_cost = (in_tok * 1.0 + out_tok * 3.0) / 1_000_000.0
+                # Compute turn financial consumption via CanonicalUsage & pricing registry
+                model_id = str(
+                    getattr(self.llm_client, "model_name", None) or getattr(self.llm_client, "model", "") or ""
+                )
+                step_usage = CanonicalUsage(
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    cache_read_tokens=cached_tok,
+                )
+                step_cost = cost_from_canonical(model_id, step_usage)
                 turn_cost_usd += step_cost
 
                 if extracted_text:
@@ -734,11 +814,8 @@ class UnifiedAgentLoop:
                 except Exception as rec_err:
                     logger.critical(f"[UnifiedAgentLoop] Emergency broker reconciliation failed: {rec_err}")
 
-        # Compute cost estimation
-        cost_usd = 0.0
-        if total_input_tokens > 0 or total_output_tokens > 0:
-            # Conservative baseline $1.00/1M input, $3.00/1M output
-            cost_usd = (total_input_tokens * 1.0 + total_output_tokens * 3.0) / 1_000_000.0
+        # Use CanonicalUsage step-accumulated cost
+        cost_usd = turn_cost_usd
 
         if state is not None:
             state.step_count = total_steps

@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 logger = logging.getLogger("TradingAgent.Prompt.SectionRegistry")
 
@@ -32,6 +32,7 @@ class PromptSectionOrder:
     PLAN_MODE_POLICY = 700
     PTC_RUNTIME = 800
     TOOL_DEFINITIONS = 1000
+    SKILL_INDEX = 2000
     STRUCTURED_OUTPUTS = 9000
     PERSONA_EPILOGUE = 10200
 
@@ -44,23 +45,138 @@ class DynamicContextOrder:
     APPROVAL_POLICY = 120
     ACTIVE_GOAL = 130
     PORTFOLIO_RISK_LIMITS = 140
+    TARGET_ASSET_PARAMS = 150
+    VOLATILE_TIME_EQUITY = 160
+    ACTIVE_TODOS = 170
+
+
+_VALID_LEGACY_POSITIONS = frozenset({"before_instructions", "after_memory", "system_append"})
+_LEGACY_DEFAULT_MAX_CHARS = 4000
 
 
 @dataclass(frozen=True)
 class RegisteredSection:
     name: str
     order: int
-    provider: Callable[[], str]
+    provider: Callable[..., str]
+    position: str = "after_memory"
+    max_chars: int = _LEGACY_DEFAULT_MAX_CHARS
+    plugin_id: str = ""
+    accepts_context: bool = False
 
 
 class PromptSectionRegistry:
     """
-    Coordinates static prompt section compilation and dynamic context delta emission.
+    Coordinates static prompt section compilation, dynamic context delta emission,
+    and legacy plugin prompt section compatibility.
     """
+
+    _instance: Optional["PromptSectionRegistry"] = None
 
     def __init__(self):
         self._static_sections: Dict[str, RegisteredSection] = {}
         self._dynamic_contexts: Dict[str, RegisteredSection] = {}
+        self._sections: Dict[str, RegisteredSection] = {}
+
+    @classmethod
+    def get_instance(cls) -> "PromptSectionRegistry":
+        if cls._instance is None:
+            cls._instance = cls()
+        return cls._instance
+
+    def register(
+        self,
+        section_id: str,
+        content: Union[str, Callable[..., str]],
+        position: str = "after_memory",
+        max_chars: int = _LEGACY_DEFAULT_MAX_CHARS,
+        plugin_id: str = "",
+    ) -> bool:
+        """Legacy-compatible plugin registration API mapped cleanly into PromptSectionRegistry."""
+        clean_id = section_id.strip().lower()
+        if not clean_id:
+            logger.warning("Rejected prompt section with empty ID.")
+            return False
+        if position not in _VALID_LEGACY_POSITIONS:
+            logger.warning(f"Invalid position '{position}' for section '{clean_id}'. Defaulting to 'after_memory'.")
+            position = "after_memory"
+
+        accepts_context = False
+        if callable(content):
+            import inspect
+
+            accepts_context = len(inspect.signature(content).parameters) > 0
+            provider: Callable[..., str] = content
+        else:
+            text_val = str(content)
+            provider = lambda _ctx=None, _t=text_val: _t
+
+        order_map = {
+            "before_instructions": PromptSectionOrder.HARNESS_IDENTITY + 100,
+            "after_memory": PromptSectionOrder.SKILL_INDEX + 100,
+            "system_append": PromptSectionOrder.PERSONA_EPILOGUE + 100,
+        }
+        sec = RegisteredSection(
+            name=clean_id,
+            order=order_map[position],
+            provider=provider,
+            position=position,
+            max_chars=max_chars,
+            plugin_id=plugin_id,
+            accepts_context=accepts_context,
+        )
+        self._sections[clean_id] = sec
+        return True
+
+    def unregister(self, section_id: str) -> bool:
+        clean_id = section_id.strip().lower()
+        return self._sections.pop(clean_id, None) is not None
+
+    def get_rendered_sections(
+        self,
+        position: Optional[str] = None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> List[str]:
+        ctx = context or {}
+        rendered: List[str] = []
+        for s in self._sections.values():
+            if position and s.position != position:
+                continue
+            try:
+                text = str(s.provider(ctx) if s.accepts_context else s.provider())
+                if len(text) > s.max_chars:
+                    text = text[: s.max_chars] + "… [section truncated]"
+                cleaned = text.strip()
+                if cleaned:
+                    rendered.append(cleaned)
+            except Exception as e:
+                logger.error(f"[PromptSectionRegistry] Failed rendering section '{s.name}': {e}")
+        return rendered
+
+    def get_sections(self, position: Optional[str] = None) -> List[str]:
+        return self.get_rendered_sections(position=position)
+
+    def render_prefix(self, context: Optional[Mapping[str, Any]] = None) -> str:
+        return "\n\n".join(self.get_rendered_sections("before_instructions", context))
+
+    def format_full_prompt(
+        self,
+        base_prompt: str,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> str:
+        before = self.get_rendered_sections("before_instructions", context)
+        after_mem = self.get_rendered_sections("after_memory", context)
+        append = self.get_rendered_sections("system_append", context)
+        parts: List[str] = []
+        if before:
+            parts.append("\n\n".join(before))
+        if base_prompt:
+            parts.append(base_prompt)
+        if after_mem:
+            parts.append("\n\n".join(after_mem))
+        if append:
+            parts.append("\n\n".join(append))
+        return "\n\n".join(parts)
 
     def register_static_section(self, name: str, order: int, provider: Callable[[], str]) -> None:
         """Registers a static prompt section associated with a deterministic slot order."""
@@ -119,9 +235,9 @@ class PromptSectionRegistry:
         return wrapper, current_hash
 
 
-_GLOBAL_PROMPT_REGISTRY = PromptSectionRegistry()
-
-
 def get_prompt_section_registry() -> PromptSectionRegistry:
     """Return process singleton PromptSectionRegistry."""
-    return _GLOBAL_PROMPT_REGISTRY
+    return PromptSectionRegistry.get_instance()
+
+
+prompt_section_registry: PromptSectionRegistry = PromptSectionRegistry.get_instance()

@@ -301,6 +301,7 @@ def resolve_turn_thinking_budget(
     base_thinking: Union[str, int, None] = None,
     is_agentic: bool = True,
     complexity_ceiling: Optional[str] = None,
+    domain_profile: str = "trading",
 ) -> int:
     """
     Computes turn-phase cognitive routing budget for agentic cycles:
@@ -324,8 +325,8 @@ def resolve_turn_thinking_budget(
 
     has_gathered_data = bool(called & COMPOSITE_BUNDLE_TOOLS) or len(called) >= 2
 
-    # Phase 1: Pure data gathering turn
-    if turn == 1 and not has_gathered_data:
+    # Phase 1: Pure data gathering turn (trading only; general coding/research retains full budget)
+    if domain_profile == "trading" and turn == 1 and not has_gathered_data:
         return 1024
 
     # Determine ceiling

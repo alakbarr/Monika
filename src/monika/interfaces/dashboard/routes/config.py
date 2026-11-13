@@ -298,9 +298,11 @@ async def update_config_settings(payload: ConfigUpdateRequest, request: Request)
         logger.warning(f"Failed to create config backup: {e}")
 
     try:
+        from monika.core.analytics.cost_tracker import CostTracker
         from monika.core.config.atomic_writer import AtomicConfigWriter
 
         AtomicConfigWriter.write(settings_path, merged_settings, create_backup=False)
+        CostTracker.invalidate_cache()
     except Exception as e:
         return JSONResponse(
             status_code=500,
