@@ -6092,7 +6092,7 @@
     - `async run() -> SubagentResult` - *Executes the subagent task within an isolated context sandbox and strict timeout.*
   - `class DynamicSubagentPool`: Dynamic Subagent Pool.
     - `__init__(settings: Optional[dict], max_concurrency: int, default_timeout: float, ...)`
-    - `async spawn_worker(spec: SubagentSpec, client: Optional[Any], progress_callback: Optional[Callable[[str], Any]]) -> SubagentResult` - *Runs a single worker within semaphore throttling and depth control.*
+    - `async spawn_worker(spec: SubagentSpec, client: Optional[Any], progress_callback: Optional[Callable[[str], Any]]) -> SubagentResult` - *Runs a single worker within per-depth semaphore throttling, depth control, and USD ceiling.*
     - `async run_parallel(specs: List[SubagentSpec], client: Optional[Any], progress_callback: Optional[Callable[[str], Any]]) -> List[SubagentResult]` - *Executes a roster of SubagentWorkers in parallel with semaphore concurrency guarding.*
     - `decompose_research_query(query: str, base_system_prompt: str, available_tools: Optional[List[Dict[str, Any]]], ...) -> List[SubagentSpec]` - *Dynamically analyzes user research query and decomposes it into a tailored roster*
 
@@ -12035,6 +12035,17 @@
 
 #### `__init__.py` - *Session-Attached Browser Automation Package.*
 - **Path**: [`src/monika/infrastructure/browser/__init__.py`](src/monika/infrastructure/browser/__init__.py)
+
+#### `playwright_controller.py` - *Playwright-backed live browser automation controller.*
+- **Path**: [`src/monika/infrastructure/browser/playwright_controller.py`](src/monika/infrastructure/browser/playwright_controller.py)
+- **Classes**:
+  - `class PlaywrightUnavailableError(RuntimeError)`: Raised fail-closed when Playwright or a live browser session is unavailable.
+  - `class PlaywrightBrowserController`: Real Playwright browser session controller for interactive click and type actions.
+    - `__init__() -> None`
+    - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
+    - `async click(session_id: str, selector: str) -> bool`
+    - `async type_text(session_id: str, selector: str, text: str) -> bool`
+    - `async close_session(session_id: str) -> None`
 
 #### `session_browser.py` - *Session-Attached Browser Automation Engine.*
 - **Path**: [`src/monika/infrastructure/browser/session_browser.py`](src/monika/infrastructure/browser/session_browser.py)

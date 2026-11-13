@@ -1686,6 +1686,7 @@ Monika/
 │       │   │   └── rate_throttler.py
 │       │   ├── browser/
 │       │   │   ├── __init__.py
+│       │   │   ├── playwright_controller.py
 │       │   │   └── session_browser.py
 │       │   ├── credentials/
 │       │   │   ├── __init__.py
@@ -2742,6 +2743,7 @@ Monika/
 │   │   ├── test_message_repair.py
 │   │   ├── test_p1_foundations_and_budgets.py
 │   │   ├── test_p2_loop_fs_terminal_reporting.py
+│   │   ├── test_p3_sandbox_ptc_cua_web.py
 │   │   ├── test_plugin_engine.py
 │   │   ├── test_plugin_kernel_namespace.py
 │   │   ├── test_repetition_and_candidate.py
@@ -3418,4 +3420,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3088
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3090
