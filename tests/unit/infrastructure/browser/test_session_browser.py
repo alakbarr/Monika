@@ -5,6 +5,7 @@
 from pathlib import Path
 import pytest
 
+from monika.infrastructure.browser.playwright_controller import PlaywrightUnavailableError
 from monika.infrastructure.browser.session_browser import (
     CompactDomExtractor,
     SessionBrowserController,
@@ -69,14 +70,13 @@ async def test_session_browser_controller_file_navigation(tmp_path: Path):
     assert snapshot.interactive_elements_count >= 3
     assert "Submit Order" in snapshot.compressed_dom
 
-    # 2. Type text
-    type_res = await controller.type_text(session_id, target_name="lot_size", text="0.50")
-    assert type_res is True
+    # 2. Type text / Click button without live Playwright page must fail closed (no fake mocks)
+    with pytest.raises(PlaywrightUnavailableError):
+        await controller.type_text(session_id, target_name="lot_size", text="0.50")
 
-    # 3. Click button
-    click_res = await controller.click(session_id, target="Submit Order")
-    assert click_res is True
+    with pytest.raises(PlaywrightUnavailableError):
+        await controller.click(session_id, target="Submit Order")
 
-    # 4. Close session
+    # 3. Close session
     closed = await controller.close_session(session_id)
     assert closed is True
