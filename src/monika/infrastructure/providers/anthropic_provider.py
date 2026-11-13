@@ -131,16 +131,12 @@ class AnthropicProvider(BaseLLMClient):
         api_key = kwargs.get("api_key") or vault.get_secret("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_API_KEY", "")
         auth_token = kwargs.get("auth_token")
 
-        if not api_key and not auth_token:
-            try:
-                from monika.infrastructure.auth.claude_oauth import resolve_claude_access_token
-
-                resolved_oauth = resolve_claude_access_token()
-                if resolved_oauth:
-                    auth_token = resolved_oauth
-                    logger.info("Using Claude Code OAuth token for AnthropicProvider.")
-            except Exception as e:
-                logger.debug("Failed to resolve Claude OAuth token: %s", e)
+        if isinstance(api_key, str) and api_key.startswith("sk-ant-oat"):
+            logger.error(
+                "AnthropicProvider cannot use consumer OAuth tokens (sk-ant-oat*) on direct /v1/messages. "
+                "Use provider 'claude_agent' for Claude Pro/Max/Ultra subscriptions or a Console ANTHROPIC_API_KEY."
+            )
+            api_key = ""
 
         if (
             not api_key
@@ -151,7 +147,10 @@ class AnthropicProvider(BaseLLMClient):
             api_key = "mock_key"
 
         if not api_key and not auth_token:
-            logger.error("Neither ANTHROPIC_API_KEY nor Claude OAuth token found. Claude will not function.")
+            logger.error(
+                "ANTHROPIC_API_KEY not found for AnthropicProvider. "
+                "For Claude Pro/Max/Ultra subscriptions, use 'claude_agent' instead."
+            )
             self.client = None
         else:
             provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
@@ -166,13 +165,18 @@ class AnthropicProvider(BaseLLMClient):
 
     def set_api_key(self, api_key: str) -> None:
         """Update active API key and underlying AsyncAnthropic client."""
+        if isinstance(api_key, str) and api_key.startswith("sk-ant-oat"):
+            raise ValueError(
+                "AnthropicProvider refuses consumer OAuth tokens (sk-ant-oat*); use 'claude_agent' or a Console API key."
+            )
         super().set_api_key(api_key)
         self.api_key = api_key
         old_client = getattr(self, "client", None)
         if old_client is not None and hasattr(old_client, "close"):
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(old_client.close())
+                task = loop.create_task(old_client.close())
+                task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
             except RuntimeError:
                 pass
         try:

@@ -119,8 +119,33 @@ class ProfileApplicator:
 
     @staticmethod
     def detect_available_providers(env_dict: dict[str, str] | None = None) -> dict[str, bool]:
-        """Detect which providers have valid API keys in environment or supplied dictionary."""
+        """Detect which providers have valid API keys or subscription credentials (zero subprocesses)."""
+        import shutil
+        from pathlib import Path
+
         env = env_dict if env_dict is not None else os.environ
+        has_vault_opencode = False
+        has_codex = bool(env.get("CODEX_ACCESS_TOKEN"))
+        has_claude_agent = False
+        if env_dict is None:
+            try:
+                from monika.core.security.credential_vault import vault
+                from monika.infrastructure.auth import (
+                    get_claude_credentials_path,
+                    get_codex_cli_auth_path,
+                    get_oauth_tokens,
+                )
+
+                has_vault_opencode = bool(vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"))
+                has_codex = has_codex or bool(get_oauth_tokens("codex")) or Path(get_codex_cli_auth_path()).exists()
+                has_claude_agent = bool(
+                    shutil.which("claude")
+                    or env.get("CLAUDE_CLI_PATH")
+                    or env.get("OPENCODE_CLAUDE_PATH")
+                    or Path(get_claude_credentials_path()).exists()
+                )
+            except Exception:
+                pass
         return {
             "gemini": bool(env.get("GEMINI_API_KEY") or env.get("GEMINI_API_KEYS")),
             "openrouter": bool(env.get("OPENROUTER_API_KEY") or env.get("OPENROUTER_API_KEYS")),
@@ -128,6 +153,9 @@ class ProfileApplicator:
             "openai": bool(env.get("OPENAI_API_KEY")),
             "groq": bool(env.get("GROQ_API_KEY") or env.get("GROQ_API_KEYS")),
             "deepseek": bool(env.get("DEEPSEEK_API_KEY")),
+            "opencode": bool(env.get("OPENCODE_API_KEY")) or has_vault_opencode,
+            "codex": has_codex,
+            "claude_agent": has_claude_agent,
             "9router": bool(env.get("ENABLE_9ROUTER", "true").lower() in ("1", "true", "yes")),
         }
 

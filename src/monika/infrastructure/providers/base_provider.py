@@ -5,6 +5,7 @@ Base LLM Client — interface abstrak yang WAJIB diimplementasikan oleh setiap p
 import asyncio
 import json
 import logging
+import time
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
 
@@ -421,8 +422,31 @@ def extract_retry_after(error_or_headers: Any) -> Optional[float]:
                 except ValueError, TypeError:
                     pass
 
-    # 2. Inspect exception message for explicit retry backoff patterns
+    # 2. Inspect dict body or exception attributes for Codex resets_in_seconds / resets_at
+    if isinstance(error_or_headers, dict):
+        resets_in = error_or_headers.get("resets_in_seconds")
+        if isinstance(resets_in, (int, float)) and resets_in > 0:
+            return float(resets_in)
+        resets_at = error_or_headers.get("resets_at")
+        if isinstance(resets_at, (int, float)) and resets_at > 0:
+            return max(1.0, float(resets_at) - time.time())
+
+    # 3. Inspect exception message for explicit retry backoff patterns
     msg = str(error_or_headers).lower()
+    m_resets_in = re.search(r"resets_in_seconds[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", msg)
+    if m_resets_in:
+        try:
+            return max(1.0, float(m_resets_in.group(1)))
+        except ValueError, TypeError:
+            pass
+
+    m_resets_at = re.search(r"resets_at[\"']?\s*[:=]\s*(\d+(?:\.\d+)?)", msg)
+    if m_resets_at:
+        try:
+            return max(1.0, float(m_resets_at.group(1)) - time.time())
+        except ValueError, TypeError:
+            pass
+
     m_sec = re.search(r"retry\s*(?:after|in)?\s*[:=]?\s*(\d+(?:\.\d+)?)\s*s(?:ec|econds)?\b", msg)
     if m_sec:
         try:
@@ -909,6 +933,14 @@ class BaseLLMClient(LlmPort, ABC):
                         filtered_content.append(block_clean)
                         continue
 
+                    # Codex encrypted reasoning items: preserve only for Codex replay
+                    if (block_type == "reasoning" or "encrypted_content" in block) and "codex" not in target_prov:
+                        if block_type == "reasoning":
+                            continue
+                        block_clean = {k: v for k, v in block.items() if k != "encrypted_content"}
+                        filtered_content.append(block_clean)
+                        continue
+
                     filtered_content.append(block)
                 msg_copy["content"] = filtered_content
 
@@ -1126,8 +1158,8 @@ class BaseLLMClient(LlmPort, ABC):
                     resolved_cost_source = f"{provider_name}_rate_card"
 
             log_entry = TokenUsageLog(
-                provider=provider_name,
-                model_name=model_name,
+                provider=str(provider_name)[:20],
+                model_name=str(model_name)[:50],
                 task_name=task_name,
                 task_role=resolved_role,
                 subsystem=resolved_subsystem,
@@ -1141,7 +1173,7 @@ class BaseLLMClient(LlmPort, ABC):
                 cache_creation_tokens=cache_creation_tokens,
                 cost_estimate=cost_estimate,
                 is_paid=resolved_is_paid,
-                cost_source=resolved_cost_source,
+                cost_source=str(resolved_cost_source)[:32],
                 execution_time_ms=execution_time_ms,
                 status=status,
                 slot_name=slot_name,

@@ -433,10 +433,15 @@ def infer_provider_from_model(model_name: str) -> str:
     return "unknown"
 
 
+_OPENCODE_FREE_MODELS = frozenset({"beam-free", "longcat-2.5-free", "iceman-contributor-free"})
+
+
 def is_paid_model(
     model_name: str,
     provider: str | dict[str, Any] | None = None,
     is_direct_free_tier: bool | None = None,
+    *,
+    plan: str | None = None,
 ) -> bool:
     """
     Evaluasi apakah pemanggilan model masuk kategori Berbayar (Paid Tier).
@@ -444,6 +449,7 @@ def is_paid_model(
     """
     clean_name = str(model_name).strip().lower()
     prov_str: str | None = None
+    inferred_plan = plan
     if isinstance(provider, dict):
         raw_p = provider.get("primary") or provider.get("provider") or provider.get("name")
         if not raw_p:
@@ -452,6 +458,8 @@ def is_paid_model(
                     raw_p = v
                     break
         prov_str = str(raw_p) if raw_p is not None else ""
+        if inferred_plan is None and isinstance(provider.get("plan"), str):
+            inferred_plan = provider.get("plan")
     elif isinstance(provider, str):
         prov_str = provider
     elif provider is not None:
@@ -463,13 +471,19 @@ def is_paid_model(
     if not prov:
         prov = infer_provider_from_model(model_name)
 
-    # Antigravity desktop bridge & OAuth models are treated as free tier ($0 marginal per-token cost)
+    # Flat-rate subscriptions & Antigravity desktop bridge ($0 marginal per-token cost)
     if prov in (
         "antigravity",
         "agy",
         "antigravity_bridge",
         "agy_bridge",
-    ) or clean_name.startswith(("antigravity/", "antigravity:", "agy/", "agy:")):
+        "codex",
+        "claude_agent",
+        "claude-agent",
+        "ca",
+    ) or clean_name.startswith(
+        ("antigravity/", "antigravity:", "agy/", "agy:", "codex:", "codex/", "claude_agent:", "claude_agent/")
+    ):
         return False
 
     if is_direct_free_tier is False:
@@ -488,11 +502,10 @@ def is_paid_model(
         if clean_name.startswith(pfx) and clean_name[len(pfx) :] in FREE_TIER_MODELS:
             return False
 
-    # 3. Provider Free Tiers
+    # 3. Provider Free Tiers & Subscription Plans
     if prov in (
         "groq",
         "ollama",
-        "opencode",
         "opencode_go",
         "opencode-go",
         "antigravity",
@@ -501,6 +514,16 @@ def is_paid_model(
         "agy_bridge",
     ):
         return False
+
+    if prov == "opencode":
+        bare_model = clean_name.split(":", 1)[-1].split("/", 1)[-1]
+        if bare_model in _OPENCODE_FREE_MODELS or clean_name in _OPENCODE_FREE_MODELS:
+            return False
+        plan_norm = str(inferred_plan or "").strip().lower()
+        if plan_norm in ("go", "free"):
+            return False
+        # Zen / auto / unknown plan fails closed as paid unless explicitly a free model
+        return True
 
     if prov == "gemini":
         if clean_name.startswith(("vertex/", "google/")):

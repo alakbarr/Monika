@@ -10,15 +10,150 @@ using Monika's institutional Credential Vault (Windows Credential Manager / Fern
 
 from __future__ import annotations
 
+import asyncio
 import base64
+from contextlib import asynccontextmanager, contextmanager
 import json
 import logging
+import os
+from pathlib import Path
+import sys
+import tempfile
 import time
-from typing import Any
+from typing import Any, AsyncIterator, Iterator
+import weakref
 
 from monika.core.security.credential_vault import vault
 
 logger = logging.getLogger(__name__)
+
+_ASYNC_AUTH_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_lock_file_path(name: str) -> Path:
+    """Resolve OS advisory lock file path for cross-process OAuth serialization."""
+    safe_name = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in name.strip().lower()) or "auth"
+    try:
+        from monika.core.paths import get_data_dir
+
+        lock_dir = get_data_dir() / "locks"
+    except Exception:
+        lock_dir = Path(tempfile.gettempdir()) / "monika_auth_locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    return lock_dir / f"{safe_name}.lock"
+
+
+@contextmanager
+def cross_process_auth_lock(name: str) -> Iterator[None]:
+    """Serialize token refreshes across CLI, Daemon, and Dashboard OS processes."""
+    lock_path = _get_lock_file_path(name)
+    fh = open(lock_path, "a+b")
+    try:
+        if fh.tell() == 0:
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(b"\0")
+                fh.flush()
+        fh.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            while True:
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fh.seek(0)
+            if sys.platform == "win32":
+                import msvcrt
+
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        fh.close()
+
+
+@asynccontextmanager
+async def async_auth_refresh_lock(name: str) -> AsyncIterator[None]:
+    """Event-loop-safe async lock + cross-process OS advisory lock for OAuth refresh."""
+    loop = asyncio.get_running_loop()
+    loop_locks = _ASYNC_AUTH_LOCKS.get(loop)
+    if loop_locks is None:
+        loop_locks = {}
+        _ASYNC_AUTH_LOCKS[loop] = loop_locks
+    async_lock = loop_locks.get(name)
+    if async_lock is None:
+        async_lock = asyncio.Lock()
+        loop_locks[name] = async_lock
+
+    async with async_lock:
+        lock_path = _get_lock_file_path(name)
+        fh = await asyncio.to_thread(open, lock_path, "a+b")
+        try:
+
+            def _lock_sync() -> None:
+                if fh.tell() == 0:
+                    fh.seek(0, os.SEEK_END)
+                    if fh.tell() == 0:
+                        fh.write(b"\0")
+                        fh.flush()
+                fh.seek(0)
+                if sys.platform == "win32":
+                    import msvcrt
+
+                    while True:
+                        try:
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                            break
+                        except OSError:
+                            time.sleep(0.05)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+
+            await asyncio.to_thread(_lock_sync)
+            yield
+        finally:
+
+            def _unlock_sync() -> None:
+                try:
+                    fh.seek(0)
+                    if sys.platform == "win32":
+                        import msvcrt
+
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                fh.close()
+
+            await asyncio.to_thread(_unlock_sync)
+
+
+def _register_token_secrets(token_data: dict[str, Any]) -> None:
+    """Register individual raw token values in CredentialVault redaction buffers."""
+    for field in ("access_token", "accessToken", "refresh_token", "refreshToken", "id_token"):
+        val = token_data.get(field)
+        if isinstance(val, str) and len(val) >= 8:
+            vault.register_secret(val)
 
 
 def _provider_key(provider: str) -> str:
@@ -56,6 +191,7 @@ def save_oauth_tokens(provider: str, token_data: dict[str, Any]) -> bool:
         return False
     key = _provider_key(provider)
     try:
+        _register_token_secrets(token_data)
         payload = json.dumps(token_data)
         success = vault.set_secret(key, payload, persist_to_os=True)
         if success:
@@ -95,7 +231,10 @@ def get_oauth_tokens(provider: str) -> dict[str, Any] | None:
         return None
     try:
         data = json.loads(raw)
-        return data if isinstance(data, dict) else None
+        if isinstance(data, dict):
+            _register_token_secrets(data)
+            return data
+        return None
     except Exception as exc:
         logger.warning("Failed to parse decrypted OAuth tokens for %s: %s", provider, exc)
         return None
@@ -228,7 +367,7 @@ def clear_oauth_accounts(provider: str) -> bool:
 
 def list_authenticated_providers() -> list[str]:
     """Return list of provider names that currently have active tokens stored in vault."""
-    known = ["anthropic", "codex", "zai", "gemini", "antigravity"]
+    known = ["anthropic", "codex", "opencode", "opencode_go", "claude_agent", "zai", "gemini", "antigravity"]
     return [p for p in known if get_oauth_tokens(p) is not None or get_oauth_accounts(p)]
 
 
@@ -264,10 +403,16 @@ def get_token_expiry_timestamp(token_data: dict[str, Any]) -> float | None:
     return None
 
 
-def is_token_expiring(token_data: dict[str, Any], skew_seconds: int = 120) -> bool:
+def is_token_expiring(
+    token_data: dict[str, Any],
+    skew_seconds: int = 120,
+    *,
+    fail_closed: bool = False,
+) -> bool:
     """
     Check if the token is already expired or expiring within `skew_seconds`.
-    Returns True if expiring or if expiration cannot be determined while access_token is missing.
+    Returns True if expiring or if access_token is missing. When `fail_closed=True`,
+    missing or unparseable expiration metadata also returns True.
     """
     if not isinstance(token_data, dict):
         return True
@@ -278,7 +423,6 @@ def is_token_expiring(token_data: dict[str, Any], skew_seconds: int = 120) -> bo
 
     expiry_ts = get_token_expiry_timestamp(token_data)
     if expiry_ts is None:
-        # If no expiry info is found, assume valid as long as access_token exists
-        return False
+        return fail_closed
 
     return time.time() >= (expiry_ts - max(0, skew_seconds))

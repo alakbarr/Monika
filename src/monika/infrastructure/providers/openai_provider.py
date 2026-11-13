@@ -51,6 +51,8 @@ class OpenAIProvider(OpenAIChatMixin):
         "qwen3.6-27b",
     }
 
+    _allow_openai_env_fallback: bool = True
+
     def __init__(
         self,
         model: str,
@@ -79,13 +81,24 @@ class OpenAIProvider(OpenAIChatMixin):
         if not hasattr(self, "raw_model_name"):
             self.raw_model_name = model
         self.provider_name = target_prov
-        from monika.core.security.credential_vault import vault
+        allow_env_fallback = bool(
+            kwargs.get("resolve_openai_env_key", getattr(self, "_allow_openai_env_fallback", True))
+        )
+        if api_key:
+            self.api_key = api_key
+        elif allow_env_fallback and target_prov in ("openai", "openrouter", "groq", "deepseek"):
+            from monika.core.security.credential_vault import vault
 
-        self.api_key = api_key or vault.get_secret("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
+            self.api_key = vault.get_secret("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY")
+        else:
+            self.api_key = None
         self.role = kwargs.get("role", getattr(self, "role", model))
         self.kwargs = kwargs
         self.last_served_model: Optional[str] = None
         self._prompt_cache_key_supported: bool = True
+        if not allow_env_fallback and not self.api_key:
+            self.client = None
+            return
         try:
             from openai import AsyncOpenAI
 
@@ -114,7 +127,8 @@ class OpenAIProvider(OpenAIChatMixin):
         if old_client is not None and hasattr(old_client, "close"):
             try:
                 loop = asyncio.get_running_loop()
-                loop.create_task(old_client.close())
+                task = loop.create_task(old_client.close())
+                task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
             except RuntimeError:
                 pass
         try:

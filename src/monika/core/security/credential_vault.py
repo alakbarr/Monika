@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
@@ -37,6 +38,8 @@ _VAULT_REDACTION_VALUES: collections.deque = collections.deque(maxlen=1000)
 SECRET_PATTERNS = [
     re.compile(r"sk-ant-[a-zA-Z0-9_\-]{20,}"),  # Anthropic
     re.compile(r"sk-[a-zA-Z0-9_\-]{20,}"),  # OpenAI
+    re.compile(r"oc_sk_[A-Za-z0-9_\-]{12,}"),  # OpenCode Console / Go / Zen
+    re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]+"),  # JWTs
     re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),  # Google Gemini
     re.compile(r"gsk_[a-zA-Z0-9_\-]{20,}"),  # Groq
     re.compile(r"(password|passwd|pwd|token|api_key|secret)\s*[:=]\s*['\"]?([^'\"\s,}&]+)", re.IGNORECASE),
@@ -321,11 +324,12 @@ class _EncryptedFileVault:
 
     def save_store(self, data: dict[str, str]) -> bool:
         self._ensure_initialized()
+        tmp_path: Path | None = None
         try:
             payload = json.dumps(data)
             encrypted = self._encrypt(payload)
-            # Atomic file write using temp file and os.replace
-            tmp_path = self.vault_path.with_suffix(".tmp")
+            # Atomic file write using PID/UUID-unique temp file and os.replace
+            tmp_path = self.vault_path.with_name(f"{self.vault_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
             tmp_path.write_bytes(encrypted)
             if sys.platform != "win32":
                 try:
@@ -335,6 +339,11 @@ class _EncryptedFileVault:
             os.replace(tmp_path, self.vault_path)
             return True
         except Exception as e:
+            if tmp_path is not None and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except Exception:
+                    pass
             logger.error(f"Failed to save vault file: {e}")
             return False
 
@@ -365,8 +374,10 @@ class CredentialVault:
         3. Encrypted File Vault (Linux/VPS)
         4. OS Environment variables
         """
-        # 1. In-memory cache
-        if key in self._mem_store:
+        is_mutable_oauth = key.startswith("OAUTH_")
+
+        # 1. In-memory cache (bypass for mutable OAuth keys so cross-process refreshes stay visible)
+        if not is_mutable_oauth and key in self._mem_store:
             val = self._mem_store[key]
             self.register_secret(val)
             return val
@@ -385,6 +396,12 @@ class CredentialVault:
         if key in file_store:
             val = file_store[key]
             self._mem_store[key] = val
+            self.register_secret(val)
+            return val
+
+        # 3b. In-memory fallback for mutable OAuth keys (e.g., persist_to_os=False in tests)
+        if is_mutable_oauth and key in self._mem_store:
+            val = self._mem_store[key]
             self.register_secret(val)
             return val
 

@@ -145,7 +145,9 @@ def handle_auth_command(args) -> int:
     if action == "login":
         provider = getattr(args, "provider", None)
         tier = getattr(args, "tier", None)
-        return login_provider(provider, tier=tier)
+        api_key = getattr(args, "api_key", None)
+        no_input = bool(getattr(args, "no_input", False))
+        return login_provider(provider, tier=tier, api_key=api_key, no_input=no_input)
     if action == "logout":
         provider = getattr(args, "provider", None)
         email = getattr(args, "email", None)
@@ -330,11 +332,18 @@ def _format_expiry(expiry_ts: Optional[float]) -> str:
     return f"[{GREEN}]Expires in {hours}h {minutes}m[/]"
 
 
-def login_provider(provider: Optional[str], tier: Optional[str] = None) -> int:
+def login_provider(
+    provider: Optional[str],
+    tier: Optional[str] = None,
+    api_key: Optional[str] = None,
+    no_input: bool = False,
+) -> int:
     """Authenticate with a specific subscription provider."""
     _ensure_auth_imported()
     if not provider:
-        console.print(f"{stamp_err('ERROR')} Please specify a provider: zai, opencode, antigravity, claude, codex")
+        console.print(
+            f"{stamp_err('ERROR')} Please specify a provider: zai, opencode, antigravity, claude, claude_agent, codex"
+        )
         return 1
 
     p = provider.strip().lower()
@@ -342,7 +351,9 @@ def login_provider(provider: Optional[str], tier: Optional[str] = None) -> int:
     if p in ("zai", "glm", "z-ai", "z.ai"):
         return _login_zai()
     elif p in ("opencode", "opencode_go", "opencode-go"):
-        return _login_opencode()
+        return _login_opencode(api_key=api_key, no_input=no_input)
+    elif p in ("claude_agent", "claude-agent", "ca"):
+        return _login_claude_agent()
     elif p in ("claude", "anthropic"):
         return _login_claude()
     elif p in ("codex", "chatgpt", "openai"):
@@ -351,18 +362,61 @@ def login_provider(provider: Optional[str], tier: Optional[str] = None) -> int:
         return _login_antigravity(tier=tier)
     else:
         console.print(
-            f"{stamp_err('ERROR')} Unknown provider '{provider}'. Choose from: zai, opencode, antigravity, claude, codex"
+            f"{stamp_err('ERROR')} Unknown provider '{provider}'. Choose from: zai, opencode, antigravity, claude, claude_agent, codex"
         )
         return 1
 
 
-def _login_opencode() -> int:
-    """Interactive login for OpenCode Go subscription ($10/mo multi-model)."""
+def _login_claude_agent() -> int:
+    """Verify local Claude CLI installation and session credentials for claude_agent."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    console.print(f"\n[bold {BRASS}]=== CLAUDE AGENT CLI (PRO/MAX/ULTRA) VERIFICATION ===[/]\n")
+    cli_bin = os.getenv("OPENCODE_CLAUDE_PATH") or os.getenv("CLAUDE_CLI_PATH") or shutil.which("claude")
+    if not cli_bin:
+        console.print(f"{stamp_err('MISSING')} 'claude' CLI binary not found on PATH or CLAUDE_CLI_PATH.")
+        console.print(f"  [{MUTED}]Install Claude Code CLI (>=2.1.248) and run 'claude auth login'.[/]")
+        return 1
+    try:
+        res = subprocess.run(
+            [cli_bin, "--version"], capture_output=True, text=True, timeout=3.0, stdin=subprocess.DEVNULL
+        )
+        if res.returncode != 0:
+            console.print(f"{stamp_err('FAILED')} '{cli_bin} --version' exited with code {res.returncode}.")
+            return 1
+        creds_path = Path(get_claude_credentials_path())
+        if not creds_path.exists():
+            console.print(
+                f"{stamp_warn('UNAUTHENTICATED')} CLI found ({res.stdout.strip()}), but {creds_path} is missing."
+            )
+            console.print(f"  [{MUTED}]Run 'claude auth login' in your terminal first.[/]")
+            return 1
+        console.print(
+            f"{stamp_ok('READY')} Claude CLI ({res.stdout.strip()}) and credentials detected at {creds_path}\n"
+        )
+        return 0
+    except Exception as exc:
+        console.print(f"{stamp_err('ERROR')} Failed checking Claude CLI: {exc}")
+        return 1
+
+
+def _login_opencode(api_key: Optional[str] = None, no_input: bool = False) -> int:
+    """Interactive or non-interactive login for OpenCode Go/Zen subscription."""
     console.print(f"\n[bold {BRASS}]=== OPENCODE GO / ZEN SUBSCRIPTION AUTHENTICATION ===[/]\n")
     console.print(f"  [{MUTED}]Obtain your API Key from your OpenCode Console at https://opencode.ai[/]")
-    console.print(f"  [{MUTED}]Supported models: DeepSeek V3/R1, GLM-5/4, Qwen Coder, Kimi, Claude Haiku, etc.[/]\n")
+    console.print(
+        f"  [{MUTED}]Supported models: DeepSeek V4, GLM-5.3, Kimi K3, GPT-6 Luna, Claude Haiku 5.5, Gemini 4 Argon[/]\n"
+    )
 
-    key = getpass.getpass("Enter your OpenCode API Key (oc_sk_...): ").strip()
+    if api_key is not None:
+        key = api_key.strip()
+    elif no_input:
+        console.print(f"{stamp_err('ABORTED')} --api-key is required when --no-input is set.")
+        return 1
+    else:
+        key = getpass.getpass("Enter your OpenCode API Key (oc_sk_...): ").strip()
     if not key:
         console.print(f"{stamp_err('ABORTED')} No API key entered.")
         return 1
@@ -387,6 +441,8 @@ def _login_opencode() -> int:
                 return 0
     except urllib.error.HTTPError as err:
         console.print(f"{stamp_err('VALIDATION FAILED')} OpenCode returned HTTP {err.code}: {err.reason}")
+        if no_input:
+            return 1
         ans = input("Save key anyway without online verification? [y/N]: ").strip().lower()
         if ans in ("y", "yes"):
             vault.set_secret("OPENCODE_API_KEY", key)
@@ -396,6 +452,8 @@ def _login_opencode() -> int:
         return 1
     except Exception as exc:
         console.print(f"{stamp_err('CONNECTION FAILED')} Could not connect to OpenCode: {exc}")
+        if no_input:
+            return 1
         ans = input("Save key anyway without online verification? [y/N]: ").strip().lower()
         if ans in ("y", "yes"):
             vault.set_secret("OPENCODE_API_KEY", key)
@@ -459,7 +517,8 @@ def _login_claude() -> int:
     # Step 2: PKCE browser login flow
     console.print(f"  [{MUTED}]Starting browser authorization flow...[/]")
     verifier, challenge = generate_pkce_pair()
-    auth_url = get_claude_authorization_url(challenge, state="monika_cli_login")
+    expected_state = secrets.token_urlsafe(24)
+    auth_url = get_claude_authorization_url(challenge, state=expected_state)
 
     console.print("\n  1. Open this URL in your browser to sign in with Anthropic:")
     console.print(f"     [bold {CYAN}]{auth_url}[/]\n")
@@ -471,11 +530,15 @@ def _login_claude() -> int:
         console.print(f"{stamp_err('ABORTED')} No authorization code provided.")
         return 1
 
-    # Extract code if full URL was pasted
+    # Extract code and verify PKCE state if full URL was pasted
     code = code_or_url
     if "code=" in code_or_url:
         parsed = urllib.parse.urlparse(code_or_url)
         params = urllib.parse.parse_qs(parsed.query)
+        returned_state = params.get("state", [None])[0]
+        if returned_state is not None and not secrets.compare_digest(returned_state, expected_state):
+            console.print(f"{stamp_err('ABORTED')} OAuth PKCE state mismatch.")
+            return 1
         code = params.get("code", [code_or_url])[0]
 
     console.print(f"{stamp_info('EXCHANGING')} Swapping code for access tokens...")

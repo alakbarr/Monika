@@ -340,6 +340,55 @@ class SystemDoctor:
             else:
                 self._record("Credentials", env_var, "WARN", f"{name} ({env_var}) not set in environment.")
 
+        # Check subscription & gateway providers (OpenCode, Codex, Claude Agent CLI)
+        try:
+            import subprocess
+
+            from monika.core.security.credential_vault import vault
+            from monika.infrastructure.auth import (
+                get_claude_credentials_path,
+                get_codex_cli_auth_path,
+                get_oauth_tokens,
+            )
+
+            if os.getenv("OPENCODE_API_KEY") or vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"):
+                self._record("Credentials", "OPENCODE_API_KEY", "OK", "OpenCode Go/Zen credentials configured.")
+                active_count += 1
+
+            if os.getenv("CODEX_ACCESS_TOKEN") or get_oauth_tokens("codex") or Path(get_codex_cli_auth_path()).exists():
+                self._record("Credentials", "CODEX_OAUTH", "OK", "ChatGPT Codex subscription credentials available.")
+                active_count += 1
+
+            claude_bin = os.getenv("OPENCODE_CLAUDE_PATH") or os.getenv("CLAUDE_CLI_PATH") or shutil.which("claude")
+            if claude_bin:
+                try:
+                    ver = subprocess.run(
+                        [claude_bin, "--version"],
+                        capture_output=True,
+                        text=True,
+                        timeout=2.0,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    if ver.returncode == 0 and Path(get_claude_credentials_path()).exists():
+                        self._record(
+                            "Credentials",
+                            "CLAUDE_AGENT_CLI",
+                            "OK",
+                            f"Claude CLI ({ver.stdout.strip()}) & credentials detected.",
+                        )
+                        active_count += 1
+                    elif ver.returncode == 0:
+                        self._record(
+                            "Credentials",
+                            "CLAUDE_AGENT_CLI",
+                            "INFO",
+                            f"Claude CLI ({ver.stdout.strip()}) found; run 'claude auth login' if using claude_agent.",
+                        )
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
         if active_count == 0:
             self._record(
                 "Credentials",

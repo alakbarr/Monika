@@ -1,7 +1,8 @@
 import asyncio
 import logging
 import time
-from typing import ClassVar, Optional
+from typing import ClassVar
+import weakref
 
 logger = logging.getLogger("TradingAgent.ClaudeRateLimiter")
 
@@ -9,7 +10,7 @@ logger = logging.getLogger("TradingAgent.ClaudeRateLimiter")
 class ClaudeRateLimiter:
     """Simple sliding window rate limiter for Claude API calls."""
 
-    _lock: ClassVar[Optional[asyncio.Lock]] = None
+    _locks: ClassVar[weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]] = weakref.WeakKeyDictionary()
     _call_times: ClassVar[list] = []
 
     # Conservative limits: 50 calls/minute max (Sonnet tier has higher limits)
@@ -21,14 +22,24 @@ class ClaudeRateLimiter:
 
     @classmethod
     def _get_lock(cls) -> asyncio.Lock:
-        if cls._lock is None:
-            cls._lock = asyncio.Lock()
-        return cls._lock
+        loop = asyncio.get_running_loop()
+        lock = cls._locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            cls._locks[loop] = lock
+        return lock
 
     @classmethod
-    async def acquire_session_slot(cls, model_name: str = "", estimated_tokens: int = 0) -> None:
+    async def acquire_session_slot(
+        cls,
+        model_name: str = "",
+        estimated_tokens: int = 0,
+        provider_name: str = "",
+    ) -> None:
         """Wait until it's safe to start a new Claude session without holding the lock during sleep."""
-        # Only rate-limit Anthropic Claude models; non-Claude models are governed by their own provider rate limits
+        # Only rate-limit direct Anthropic API calls; OpenCode/Claude Agent have independent limits
+        if provider_name and provider_name.lower() != "anthropic":
+            return
         if model_name and "claude" not in model_name.lower():
             return
 

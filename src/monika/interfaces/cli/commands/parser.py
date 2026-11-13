@@ -398,7 +398,11 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
             "glm",
             "opencode",
             "opencode_go",
+            "opencode-go",
             "claude",
+            "claude_agent",
+            "claude-agent",
+            "ca",
             "anthropic",
             "codex",
             "chatgpt",
@@ -413,6 +417,18 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
         default=None,
         help="Subscription tier for this account: 'paid' (subs) or 'free' (default)",
     )
+    login_p.add_argument(
+        "--api-key",
+        default=None,
+        dest="api_key",
+        help="Provide API key non-interactively (e.g., oc_sk_... for OpenCode)",
+    )
+    login_p.add_argument(
+        "--no-input",
+        action="store_true",
+        dest="no_input",
+        help="Disable interactive prompts (fail closed if input is required)",
+    )
     logout_p = auth_sub.add_parser("logout", help="Log out and clear stored tokens for a provider")
     logout_p.add_argument(
         "provider",
@@ -421,7 +437,11 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
             "glm",
             "opencode",
             "opencode_go",
+            "opencode-go",
             "claude",
+            "claude_agent",
+            "claude-agent",
+            "ca",
             "anthropic",
             "codex",
             "chatgpt",

@@ -68,7 +68,9 @@ _MARGIN_PATTERNS = re.compile(r"margin.?call|insufficient.?margin|not.?enough.?m
 _INVALID_REQ_PATTERNS = re.compile(r"400|bad.?request|invalid.?request|schema.?validation.?failed", re.IGNORECASE)
 _NOT_FOUND_PATTERNS = re.compile(r"404|model.?not.?found|does.?not.?exist|not_found_error", re.IGNORECASE)
 _OVERLOAD_PATTERNS = re.compile(
-    r"overloaded|503|529|service.?unavailable|capacity|high.?demand|spikes.?in.?demand|temporarily.?unavailable|model.?unavailable|unavailable",
+    r"overloaded|server_is_overloaded|503|529|service.?unavailable|capacity|"
+    r"selected model is at capacity|model_at_capacity|high.?demand|spikes.?in.?demand|"
+    r"temporarily.?unavailable|model.?unavailable|unavailable",
     re.IGNORECASE,
 )
 _FILTER_PATTERNS = re.compile(r"content.?filter|content.?policy|safety|blocked|harmful", re.IGNORECASE)
@@ -83,7 +85,13 @@ _ROLE_ALT_PATTERNS = re.compile(
 )
 _THINKING_PATTERNS = re.compile(r"thinking\s+signature|thought\s+signature|invalid\s+thought", re.IGNORECASE)
 _ENTITLEMENT_PATTERNS = re.compile(
-    r"not\s+entitled|does\s+not\s+have\s+access|permission\s+denied|tier\s+required", re.IGNORECASE
+    r"not\s+entitled|does\s+not\s+have\s+access|permission\s+denied|tier\s+required|"
+    r"model_entitlement|region.*(?:global|not\s+supported)|training\s+opt.?in|workspace.*(?:403|restrict)",
+    re.IGNORECASE,
+)
+_SUB_QUOTA_PATTERNS = re.compile(
+    r"usage_limit_reached|weekly_limit_reached|five_hour_limit|seven_day_limit",
+    re.IGNORECASE,
 )
 _IMAGE_LARGE_PATTERNS = re.compile(r"image\s+too\s+large|maximum\s+image\s+size|exceeds\s+image\s+limit", re.IGNORECASE)
 _IMAGE_CORRUPT_PATTERNS = re.compile(
@@ -171,7 +179,13 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
             return FailoverReason.RATE_LIMIT_MODEL, "Model-level rate limit"
         return FailoverReason.TRANSIENT_RATE_LIMIT, "Transient rate limit (RPM/TPM with delay hint)"
 
-    # 4. Hard Quota & Billing
+    # 4. Hard Quota & Billing (including subscription usage_limit_reached)
+    if _SUB_QUOTA_PATTERNS.search(full_text):
+        if re.search(r"resets_at|resets_in_seconds|retry.?after", full_text, re.IGNORECASE) or getattr(
+            error, "retry_after", None
+        ):
+            return FailoverReason.RATE_LIMIT_MODEL, "Subscription usage limit reached with reset window"
+        return FailoverReason.BILLING_EXHAUSTED, "Subscription quota exhausted"
     if _HARD_QUOTA_PATTERNS.search(msg):
         return FailoverReason.HARD_QUOTA_EXHAUSTED, "Hard quota / credits depleted for provider"
     if _BILLING_PATTERNS.search(msg):
@@ -186,6 +200,10 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
         if re.search(r"requests.?per.?minute|tokens.?per.?minute|RPM|TPM", msg, re.IGNORECASE):
             return FailoverReason.TRANSIENT_RATE_LIMIT, "Transient rate limit (RPM/TPM)"
         return FailoverReason.RATE_LIMIT_API, "API gateway rate limit"
+
+    # 5b. Model entitlement (MUST check before generic 403 WAF patterns for OpenCode region/opt-in errors)
+    if _ENTITLEMENT_PATTERNS.search(full_text):
+        return FailoverReason.MODEL_ENTITLEMENT, "Account lacks access, region, or opt-in entitlement for model"
 
     # 6. WAF / Cloudflare blockage (must check before generic filter or 403)
     if _WAF_PATTERNS.search(msg):

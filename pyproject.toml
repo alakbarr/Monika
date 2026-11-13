@@ -46,6 +46,7 @@ dependencies = [
     "hmmlearn>=0.3.2",
     # LLM & Graph
     "anthropic>=0.30.0",
+    "claude-agent-sdk>=0.2.181",
     "typesafe-sdk>=0.6.0",
     "langgraph>=0.0.25",
     "langgraph-checkpoint-postgres>=2.0.0",

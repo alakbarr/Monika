@@ -62,6 +62,9 @@ KNOWN_PROVIDER_PREFIXES: tuple[str, ...] = (
     "z-ai",
     "z.ai",
     "codex",
+    "claude_agent",
+    "claude-agent",
+    "ca",
 )
 
 
@@ -306,6 +309,8 @@ class LLMFactory:
                 )
                 for n in combined_names
             )
+        if prov in ("claude_agent", "claude-agent", "ca"):
+            return any(any(k in n for k in ("claude", "sonnet", "opus", "haiku", "default")) for n in combined_names)
         if prov in ("opencode", "opencode_go", "opencode-go"):
             return any(
                 any(
@@ -323,6 +328,13 @@ class LLMFactory:
                         "gpt",
                         "deepseek",
                         "qwen",
+                        "grok",
+                        "hy3",
+                        "hy4",
+                        "longcat",
+                        "step",
+                        "beam",
+                        "iceman",
                     )
                 )
                 for n in combined_names
@@ -393,8 +405,21 @@ class LLMFactory:
         ):
             return "9router"
 
-        # System One Decision Models (TypeSafe Jev, Kev, NanoJev, Liquid, Luna, Mercury) â€” direct or routed via OpenRouter
-        if any(k in name for k in ("jev", "typesafe", "kev", "nanojev", "liquid", "luna", "mercury")):
+        # System One Decision Models (TypeSafe Jev, Kev, NanoJev, Liquid, Luna-Decision, Mercury)
+        if any(
+            k in name
+            for k in (
+                "jev",
+                "typesafe",
+                "kev",
+                "nanojev",
+                "liquid",
+                "luna-decision",
+                "luna/decision",
+                "gpt-6-luna-decisions",
+                "mercury",
+            )
+        ):
             return "typesafe"
 
         # Guess provider
@@ -593,6 +618,9 @@ class LLMFactory:
                     "agy",
                     "vertex",
                     "anthropic",
+                    "claude_agent",
+                    "claude-agent",
+                    "ca",
                     "openai",
                     "codex",
                     "deepseek",

@@ -751,7 +751,8 @@ class FallbackClientWrapper(BaseLLMClient):
                 except (asyncio.TimeoutError, StreamTimeoutError, StreamSafetyTimeoutError) as timeout_err:
                     # Attempt 1x dual-protocol non-streaming fallback if stream failed
                     if (
-                        kwargs.get("stream", True)
+                        getattr(client, "supports_non_streaming", True)
+                        and kwargs.get("stream", True)
                         and method_name in ["generate", "generate_content"]
                         and callable(method)
                     ):
@@ -893,11 +894,15 @@ class FallbackClientWrapper(BaseLLMClient):
                     if is_rate_or_auth:
                         try:
                             from monika.infrastructure.credentials.credential_pool import CredentialPool
+                            from monika.infrastructure.providers.base_provider import extract_retry_after
 
                             cred_pool = CredentialPool.get_instance()
                             curr_key = getattr(client, "api_key", None) or getattr(client, "_api_key", None)
                             if curr_key:
-                                cred_pool.report_rate_limit(provider, curr_key, model=model)
+                                pre_retry_delay = extract_retry_after(e)
+                                cred_pool.report_rate_limit(
+                                    provider, curr_key, model=model, retry_after=pre_retry_delay
+                                )
                             next_key = cred_pool.get_key(provider, model=model, is_hot_path=is_hot_path)
                             if next_key and next_key != curr_key:
                                 logger.info(
