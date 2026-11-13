@@ -161,7 +161,11 @@ class StartupChecker:
                                         break
                             if role_val:
                                 used_roles.add(role_val)
-                missing_roles = used_roles - declared_roles
+                from monika.infrastructure.providers.llm_factory import ROLE_ALIASES
+
+                missing_roles = {
+                    r for r in used_roles if r not in declared_roles and ROLE_ALIASES.get(r) not in declared_roles
+                }
                 if missing_roles:
                     logger.error(
                         f"[STARTUP CHECK FAIL] Task role used in code but NOT FOUND in settings.yaml: {missing_roles}"

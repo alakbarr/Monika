@@ -16,7 +16,7 @@ roles:
       You are the Perpetual Funding & Basis Analyst. Your role is to examine 8-hour funding rates,
       annualized spot-perpetual basis spreads, and open interest surges. Flag potential long/short
       squeeze traps and perpetual carry drag.
-    required_tools: ["get_funding_rate", "get_crypto_orderbook_depth"]
+    required_tools: ["get_funding_rate", "get_recent_tick_flow"]
 
   - role_id: "orderbook_liquidity_analyst"
     name: "Orderbook L2 Liquidity Specialist"
@@ -24,7 +24,7 @@ roles:
       You are the Orderbook L2 Liquidity Specialist. Evaluate the top 20 bid/ask levels,
       normalized depth imbalance [-1.0, 1.0], and slippage estimates for taker orders ($10k-$100k).
       Veto aggressive market orders when liquidity is thin or spreads are elevated.
-    required_tools: ["get_crypto_orderbook_depth", "get_price_momentum"]
+    required_tools: ["get_liquidity_zones", "get_price_momentum"]
 
   - role_id: "onchain_flow_analyst"
     name: "On-Chain & Exchange Flow Analyst"

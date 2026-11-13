@@ -91,11 +91,12 @@ class TeamCompiler:
     @classmethod
     def validate_role_tools(cls, required_tools: List[str], strict: bool = False) -> List[str]:
         """Validate YAML required_tools against unified_tool_registry while preserving valid tools."""
-        registered = set(unified_tool_registry.list_tools())
+        entries = unified_tool_registry.list_tools(only_available=False)
+        registered = {e.name if hasattr(e, "name") else str(e) for e in entries}
         valid: List[str] = []
         unknown: List[str] = []
         for tool_name in required_tools:
-            if not registered or tool_name in registered:
+            if not registered or tool_name in registered or unified_tool_registry.get_tool(tool_name) is not None:
                 valid.append(tool_name)
             else:
                 unknown.append(tool_name)

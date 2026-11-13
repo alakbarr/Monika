@@ -360,6 +360,7 @@ class ReadBeforeActGuard:
                 or ctx.get("has_prefetched_data")
                 or ctx.get("raw_bundle_data")
                 or ctx.get("user_has_prefetched_bundle")
+                or ctx.get("has_read_tools_available") is False
                 or is_fundamental_stage
                 or len(self._read_tools_called) > 0
             )
@@ -398,8 +399,12 @@ class MandatorySizingGuard:
     ) -> GuardrailVerdict:
         if tool_name == "place_order":
             params = args.get("params") or args
-            lots = params.get("lot_size") or params.get("lots")
-            risk_pct = params.get("risk_percent") or params.get("risk_pct")
+            lots = None
+            for key in ("lot_size", "lots", "volume"):
+                if key in params and params[key] is not None:
+                    lots = params[key]
+                    break
+            risk_pct = params.get("risk_percent") if params.get("risk_percent") is not None else params.get("risk_pct")
 
             # If both are missing or zero
             if lots is None and risk_pct is None:

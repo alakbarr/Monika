@@ -15,23 +15,41 @@ Tools registered:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import logging
+import threading
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.file_patch_engine import FilePatchEngine
+from monika.application.analysis.tools.session_scope import (
+    DEFAULT_TOOL_SESSION_ID,
+    get_or_create_session_slot,
+    resolve_tool_session_id,
+)
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.FileTools")
 
-# Global singleton engine instance maintaining session read records
+# Default singleton engine instance preserved for backward compatibility
 _FILE_PATCH_ENGINE = FilePatchEngine()
+_SESSION_FILE_PATCH_ENGINES: OrderedDict[str, FilePatchEngine] = OrderedDict(
+    [(DEFAULT_TOOL_SESSION_ID, _FILE_PATCH_ENGINE)]
+)
+_FILE_PATCH_ENGINE_LOCK = threading.Lock()
 
 
-def get_file_patch_engine() -> FilePatchEngine:
-    """Return the global FilePatchEngine singleton."""
-    return _FILE_PATCH_ENGINE
+def get_file_patch_engine(session_id: Optional[str] = None, context: Any = None) -> FilePatchEngine:
+    """Return the FilePatchEngine scoped to the active or explicit session."""
+    sid = resolve_tool_session_id(context=context, session_id=session_id)
+    return get_or_create_session_slot(
+        _SESSION_FILE_PATCH_ENGINES,
+        _FILE_PATCH_ENGINE,
+        FilePatchEngine,
+        session_id=sid,
+        lock=_FILE_PATCH_ENGINE_LOCK,
+    )
 
 
 class ReadFileInput(BaseModel):
@@ -76,8 +94,9 @@ async def handle_read_file(
     context: Optional[Any] = None,
 ) -> str:
     """Read file content with line numbers under stale-overwrite tracking."""
+    engine = get_file_patch_engine(context=context)
     success, result = await asyncio.to_thread(
-        _FILE_PATCH_ENGINE.read_file,
+        engine.read_file,
         path=params.path,
         offset=params.offset,
         limit=params.limit,
@@ -95,8 +114,9 @@ async def handle_write_file(
     context: Optional[Any] = None,
 ) -> str:
     """Write file under stale-overwrite protection and post-write syntax linting."""
+    engine = get_file_patch_engine(context=context)
     success, result = await asyncio.to_thread(
-        _FILE_PATCH_ENGINE.write_file,
+        engine.write_file,
         path=params.path,
         content=params.content,
         allow_overwrite=params.allow_overwrite,
@@ -115,8 +135,9 @@ async def handle_patch(
     context: Optional[Any] = None,
 ) -> str:
     """Apply targeted replacement via 9-stage fuzzy matching with automatic syntax validation."""
+    engine = get_file_patch_engine(context=context)
     success, result = await asyncio.to_thread(
-        _FILE_PATCH_ENGINE.patch_file,
+        engine.patch_file,
         path=params.path,
         old_string=params.old_string,
         new_string=params.new_string,
@@ -143,8 +164,9 @@ async def handle_apply_file_patch(
     context: Optional[Any] = None,
 ) -> str:
     """Apply multi-file V4A patch atomically with CRLF/Unicode fuzzy matching and syntax linting."""
+    engine = get_file_patch_engine(context=context)
     success, message, summaries = await asyncio.to_thread(
-        _FILE_PATCH_ENGINE.apply_multi_patch,
+        engine.apply_multi_patch,
         patch_text=params.patch_text,
         dry_run=params.dry_run,
     )

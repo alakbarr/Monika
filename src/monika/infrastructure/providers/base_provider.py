@@ -808,14 +808,13 @@ class BaseLLMClient(LlmPort, ABC):
         is_chat: bool = False,
     ) -> str:
         """Single-turn text generation (ClaudeClient compatibility)."""
-        old_max = self.max_tokens
-        if max_tokens and max_tokens != self.max_tokens:
-            self.max_tokens = max_tokens
-        try:
-            result = await self.generate(user_prompt, system=system_prompt, temperature=temperature)
-            return result or "ERROR: Generation failed"
-        finally:
-            self.max_tokens = old_max
+        result = await self.generate(
+            user_prompt,
+            system=system_prompt,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        return result or "ERROR: Generation failed"
 
     async def ask(self, prompt: str, system: str = "") -> str:
         """Alias for generate_text (ClaudeClient compatibility)."""

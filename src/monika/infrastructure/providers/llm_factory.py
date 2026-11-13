@@ -36,6 +36,7 @@ ROLE_ALIASES: dict[str, str] = {
     "risk_gate_neutral": "neutral_risk",
     "trade_reflection": "reflection",
     "reflection": "trade_reflection",
+    "adjudication_verifier": "fundamental_verifier",
 }
 
 KNOWN_PROVIDER_PREFIXES: tuple[str, ...] = (

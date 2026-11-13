@@ -17,23 +17,44 @@ Enforces:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import logging
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
+from monika.application.analysis.tools.session_scope import (
+    DEFAULT_TOOL_SESSION_ID,
+    get_or_create_session_slot,
+    resolve_tool_session_id,
+)
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.ComputerUse")
-_SNAPSHOT_METADATA: dict[
-    str,
-    tuple[float, Optional[int], Optional[Tuple[int, int, int, int]], Tuple[float, float]],
-] = {}
+_SnapshotEntry = tuple[float, Optional[int], Optional[Tuple[int, int, int, int]], Tuple[float, float]]
+_SNAPSHOT_METADATA: dict[str, _SnapshotEntry] = {}
+_SESSION_SNAPSHOT_METADATA: OrderedDict[str, dict[str, _SnapshotEntry]] = OrderedDict(
+    [(DEFAULT_TOOL_SESSION_ID, _SNAPSHOT_METADATA)]
+)
+_SNAPSHOT_LOCK = threading.Lock()
 _SNAPSHOT_TTL_SECONDS: float = 120.0
+
+
+def get_snapshot_metadata_store(session_id: Optional[str] = None, context: Any = None) -> dict[str, _SnapshotEntry]:
+    """Return the per-session snapshot metadata store with LRU capping."""
+    sid = resolve_tool_session_id(context=context, session_id=session_id)
+    return get_or_create_session_slot(
+        _SESSION_SNAPSHOT_METADATA,
+        _SNAPSHOT_METADATA,
+        dict,
+        session_id=sid,
+        lock=_SNAPSHOT_LOCK,
+    )
 
 
 def _get_foreground_hwnd() -> Optional[int]:
@@ -75,9 +96,12 @@ def record_snapshot_metadata(
     hwnd: Optional[int],
     rect: Optional[Tuple[int, int, int, int]],
     dpi: Tuple[float, float] = (1.0, 1.0),
+    session_id: Optional[str] = None,
 ) -> None:
-    """Bind a screenshot snapshot_id to its captured (hwnd, rect, dpi) metadata."""
-    _SNAPSHOT_METADATA[snapshot_id] = (time.monotonic(), hwnd, rect, dpi)
+    """Bind a screenshot snapshot_id to its captured (hwnd, rect, dpi) metadata within session scope."""
+    store = get_snapshot_metadata_store(session_id=session_id)
+    with _SNAPSHOT_LOCK:
+        store[snapshot_id] = (time.monotonic(), hwnd, rect, dpi)
 
 
 def validate_snapshot_metadata(
@@ -85,12 +109,15 @@ def validate_snapshot_metadata(
     current_hwnd: Optional[int],
     current_rect: Optional[Tuple[int, int, int, int]],
     current_dpi: Tuple[float, float] = (1.0, 1.0),
+    session_id: Optional[str] = None,
 ) -> Optional[str]:
     """
     Validate snapshot freshness and (hwnd, rect, dpi) binding before GUI mutation.
     Returns None when valid, or an error message string when stale/mismatched.
     """
-    entry = _SNAPSHOT_METADATA.get(snapshot_id)
+    store = get_snapshot_metadata_store(session_id=session_id)
+    with _SNAPSHOT_LOCK:
+        entry = store.get(snapshot_id)
     if entry is None:
         return f"Error: Stale or unknown snapshot_id '{snapshot_id}'. Capture a fresh screenshot first."
     snap_ts, snap_hwnd, snap_rect, snap_dpi = entry
@@ -351,7 +378,8 @@ async def handle_computer_use(
             cur_hwnd = _get_foreground_hwnd()
             cur_rect = get_window_visual_rect(cur_hwnd) if cur_hwnd else None
             cur_dpi = _get_window_dpi_scale(cur_hwnd)
-            snap_err = validate_snapshot_metadata(params.snapshot_id, cur_hwnd, cur_rect, cur_dpi)
+            cua_sid = resolve_tool_session_id(context=context)
+            snap_err = validate_snapshot_metadata(params.snapshot_id, cur_hwnd, cur_rect, cur_dpi, session_id=cua_sid)
             if snap_err is not None:
                 return snap_err
 
@@ -430,7 +458,8 @@ async def handle_computer_use(
             snap_id = f"snap_{int(time.monotonic() * 1000)}"
             cap_hwnd = _get_foreground_hwnd()
             cap_dpi = _get_window_dpi_scale(cap_hwnd)
-            record_snapshot_metadata(snap_id, cap_hwnd, window_rect, cap_dpi)
+            cua_sid = resolve_tool_session_id(context=context)
+            record_snapshot_metadata(snap_id, cap_hwnd, window_rect, cap_dpi, session_id=cua_sid)
             target_desc = f" window '{params.target_window}'" if params.target_window else ""
             return f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} ({cap_w}x{cap_h}) snapshot_id={snap_id}"
 

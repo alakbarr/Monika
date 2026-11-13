@@ -34,6 +34,7 @@ Institutional-grade software engineering precision editing tools for Monika.
 from __future__ import annotations
 
 import ast
+from collections import OrderedDict
 import difflib
 import hashlib
 import json
@@ -45,6 +46,11 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from monika.application.analysis.tools.session_scope import (
+    DEFAULT_TOOL_SESSION_ID,
+    get_or_create_session_slot,
+)
 
 logger = logging.getLogger("TradingAgent.Tools.FilePatchEngine")
 
@@ -59,8 +65,22 @@ class FileReadRecord:
 
 # Session File Observation Tracking (ObservedStateGate pattern)
 _OBSERVED_FILES: Dict[str, Tuple[int, int, bool]] = {}
+_SESSION_OBSERVED_FILES: OrderedDict[str, Dict[str, Tuple[int, int, bool]]] = OrderedDict(
+    [(DEFAULT_TOOL_SESSION_ID, _OBSERVED_FILES)]
+)
 _FILE_LOCKS: Dict[str, threading.Lock] = {}
 _GLOBAL_FILE_LOCK = threading.Lock()
+
+
+def _get_observed_files_store(session_id: Optional[str] = None) -> Dict[str, Tuple[int, int, bool]]:
+    """Return the session-scoped observed-files map preserving _OBSERVED_FILES for default."""
+    return get_or_create_session_slot(
+        _SESSION_OBSERVED_FILES,
+        _OBSERVED_FILES,
+        dict,
+        session_id=session_id,
+        lock=_GLOBAL_FILE_LOCK,
+    )
 
 
 def _get_file_lock(canonical_path: str) -> threading.Lock:
@@ -70,24 +90,32 @@ def _get_file_lock(canonical_path: str) -> threading.Lock:
         return _FILE_LOCKS[canonical_path]
 
 
-def record_file_observation(path: str, *, truncated: bool = False) -> None:
+def record_file_observation(path: str, *, truncated: bool = False, session_id: Optional[str] = None) -> None:
     """Record session file observation tracking (mtime_ns, size, truncated)."""
     norm_path = os.path.normcase(os.path.abspath(str(path)))
     if os.path.exists(norm_path):
         try:
             st = os.stat(norm_path)
-            _OBSERVED_FILES[norm_path] = (st.st_mtime_ns, st.st_size, bool(truncated))
+            observed = _get_observed_files_store(session_id=session_id)
+            with _GLOBAL_FILE_LOCK:
+                observed[norm_path] = (st.st_mtime_ns, st.st_size, bool(truncated))
         except OSError:
             pass
 
 
-def check_file_observation(path: str, require_prior_read: bool = False) -> Tuple[bool, Optional[str]]:
+def check_file_observation(
+    path: str, require_prior_read: bool = False, *, session_id: Optional[str] = None
+) -> Tuple[bool, Optional[str]]:
     """Check whether a file was previously observed and whether its disk state has changed externally."""
     norm_path = os.path.normcase(os.path.abspath(str(path)))
     if not os.path.exists(norm_path):
         return True, None
 
-    if norm_path not in _OBSERVED_FILES:
+    observed = _get_observed_files_store(session_id=session_id)
+    with _GLOBAL_FILE_LOCK:
+        entry = observed.get(norm_path)
+
+    if entry is None:
         if require_prior_read:
             return (
                 False,
@@ -101,7 +129,7 @@ def check_file_observation(path: str, require_prior_read: bool = False) -> Tuple
     except OSError as e:
         return False, f"Safety Guard error stating file '{path}': {e}"
 
-    obs_mtime_ns, obs_size, obs_truncated = _OBSERVED_FILES[norm_path]
+    obs_mtime_ns, obs_size, obs_truncated = entry
     if obs_truncated:
         return (
             False,

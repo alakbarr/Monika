@@ -41,6 +41,12 @@ class PhysicalDeliverableGate:
         self.workspace_root = workspace_root or os.getcwd()
         self._initial_git_snapshot: Optional[Set[str]] = None
 
+    async def capture_git_snapshot_async(self) -> Optional[Set[str]]:
+        """Non-blocking wrapper for capture_git_snapshot inside async event loops."""
+        import asyncio
+
+        return await asyncio.to_thread(self.capture_git_snapshot)
+
     def capture_git_snapshot(self) -> Optional[Set[str]]:
         """Captures working tree porcelain status at turn start."""
         try:
@@ -64,6 +70,12 @@ class PhysicalDeliverableGate:
             logger.debug(f"[PhysicalDeliverableGate] Git snapshot capture skipped: {e}")
         self._initial_git_snapshot = None
         return None
+
+    async def get_git_diff_changes_async(self) -> Set[str]:
+        """Non-blocking wrapper for get_git_diff_changes inside async event loops."""
+        import asyncio
+
+        return await asyncio.to_thread(self.get_git_diff_changes)
 
     def get_git_diff_changes(self) -> Set[str]:
         """Returns set of relative paths changed/created since start of turn."""
@@ -167,6 +179,22 @@ class PhysicalDeliverableGate:
             status="verified",
             message=f"All {len(verified)} deliverable(s) verified on disk.",
             verified_paths=verified,
+        )
+
+    async def audit_claimed_completion_async(
+        self,
+        response_text: str,
+        touched_files: Optional[List[str]] = None,
+        ledger: Optional[Any] = None,
+    ) -> DeliverableVerdict:
+        """Non-blocking completion audit that offloads git status/path verification to a worker thread."""
+        import asyncio
+
+        return await asyncio.to_thread(
+            self.audit_claimed_completion,
+            response_text,
+            touched_files,
+            ledger,
         )
 
     def audit_claimed_completion(

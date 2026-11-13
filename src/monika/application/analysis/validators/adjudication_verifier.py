@@ -50,6 +50,84 @@ Evaluation Task:
 - Respond in valid JSON adhering to the provided schema."""
 
 
+def _deterministic_adjudication_audit(
+    specialist_biases: dict,
+    final_decision: str,
+    specialist_trust_weights: Optional[dict] = None,
+    confluence_score: Optional[int] = None,
+    effective_threshold: Optional[int] = None,
+) -> dict:
+    """
+    Deterministic fallback audit when verifier LLM is unreachable or returns empty output.
+    Checks objective framework invariants (confluence threshold gate and unanimous opposing bias).
+    """
+    decision_norm = str(final_decision or "").strip().lower()
+    if (
+        decision_norm in ("buy", "sell")
+        and confluence_score is not None
+        and effective_threshold is not None
+        and confluence_score < effective_threshold
+    ):
+        return {
+            "has_contradiction": True,
+            "expected_outcome": "wait",
+            "reason": (
+                f"Deterministic check: decision '{decision_norm}' violates confluence gate "
+                f"({confluence_score} < {effective_threshold})."
+            ),
+        }
+
+    bull_count = 0
+    bear_count = 0
+    weighted_score = 0.0
+    total_weight = 0.0
+    for name, raw_bias in (specialist_biases or {}).items():
+        bias = str(raw_bias or "").strip().lower()
+        weight = 1.0
+        if specialist_trust_weights and name in specialist_trust_weights:
+            try:
+                weight = max(0.0, float(specialist_trust_weights[name]))
+            except ValueError, TypeError:
+                weight = 1.0
+        if bias == "bullish":
+            bull_count += 1
+            weighted_score += weight
+            total_weight += weight
+        elif bias == "bearish":
+            bear_count += 1
+            weighted_score -= weight
+            total_weight += weight
+
+    if decision_norm == "buy" and bear_count >= 1 and bull_count == 0:
+        return {
+            "has_contradiction": True,
+            "expected_outcome": "wait",
+            "reason": f"Deterministic check: 'buy' contradicts non-bullish specialists ({specialist_biases}).",
+        }
+    if decision_norm == "sell" and bull_count >= 1 and bear_count == 0:
+        return {
+            "has_contradiction": True,
+            "expected_outcome": "wait",
+            "reason": f"Deterministic check: 'sell' contradicts non-bearish specialists ({specialist_biases}).",
+        }
+    if total_weight > 0:
+        norm_weighted = weighted_score / total_weight
+        if decision_norm == "buy" and norm_weighted < -0.5:
+            return {
+                "has_contradiction": True,
+                "expected_outcome": "wait",
+                "reason": f"Deterministic check: 'buy' strongly opposed by trust-weighted score ({norm_weighted:.2f}).",
+            }
+        if decision_norm == "sell" and norm_weighted > 0.5:
+            return {
+                "has_contradiction": True,
+                "expected_outcome": "wait",
+                "reason": f"Deterministic check: 'sell' strongly opposed by trust-weighted score ({norm_weighted:.2f}).",
+            }
+
+    return {"has_contradiction": False, "expected_outcome": decision_norm or "wait", "reason": ""}
+
+
 async def verify_adjudication(
     settings: dict,
     symbol: str,
@@ -67,7 +145,7 @@ async def verify_adjudication(
     konsisten dengan Synthesis Adjudication Framework yang seharusnya diterapkan,
     membedakan antara Directional Bias vs Execution Timing (misal: conditional WAIT for pullback).
     """
-    client = get_client_for_task("stage2_adjudicator", settings)
+    client = get_client_for_task("adjudication_verifier", settings)
 
     trust_str = (
         f"Specialist Trust Weights: {json.dumps(specialist_trust_weights, sort_keys=True)}"
@@ -97,9 +175,10 @@ Rationale: {rationale[:1500]}"""
         adjudication_jev_q = build_adjudication_questions()
         padded_system_prompt = CacheBreakpointManager.pad_system_prompt_to_threshold(
             ADJUDICATION_SYSTEM_PROMPT,
-            task_role="stage2_adjudicator",
+            task_role="adjudication_verifier",
             model_name=getattr(client, "model", ""),
             force=True,
+            settings=settings,
         )
         result = await client.classify_json(
             prompt=user_prompt,
@@ -107,17 +186,34 @@ Rationale: {rationale[:1500]}"""
             schema=ADJUDICATION_VERIFY_SCHEMA,
             jev_questions=adjudication_jev_q,
             temperature=0.0,
-            task_role="stage2_adjudicator",
+            task_role="adjudication_verifier",
             subsystem="stage2",
             symbol=symbol,
             task_name=f"verify_adjudication_{symbol}",
         )
         if not result or not isinstance(result, dict):
+            det = _deterministic_adjudication_audit(
+                specialist_biases,
+                final_decision,
+                specialist_trust_weights=specialist_trust_weights,
+                confluence_score=confluence_score,
+                effective_threshold=effective_threshold,
+            )
+            if det["has_contradiction"]:
+                return {
+                    "verdict": "CONTRADICTS_OWN_FRAMEWORK",
+                    "adjudication_rule_correctly_applied": False,
+                    "is_conditional_wait": False,
+                    "expected_outcome_per_rules": det["expected_outcome"],
+                    "mismatch_explanation": f"{det['reason']} (Verifier fallback after empty response)",
+                    "deterministic_fallback": True,
+                }
             return {
                 "verdict": "UNVERIFIED",
                 "adjudication_rule_correctly_applied": None,
                 "expected_outcome_per_rules": final_decision,
                 "mismatch_explanation": "Empty response from verifier model",
+                "deterministic_fallback": True,
             }
 
         mismatch_expl = str(result.get("mismatch_explanation", "") or "")
@@ -141,10 +237,27 @@ Rationale: {rationale[:1500]}"""
             "mismatch_explanation": mismatch_expl,
         }
     except Exception as e:
-        logger.warning(f"[AdjudicationVerifier] failed (non-fatal, unverified): {e}")
+        logger.warning(f"[AdjudicationVerifier] failed (non-fatal, checking deterministic fallback): {e}")
+        det = _deterministic_adjudication_audit(
+            specialist_biases,
+            final_decision,
+            specialist_trust_weights=specialist_trust_weights,
+            confluence_score=confluence_score,
+            effective_threshold=effective_threshold,
+        )
+        if det["has_contradiction"]:
+            return {
+                "verdict": "CONTRADICTS_OWN_FRAMEWORK",
+                "adjudication_rule_correctly_applied": False,
+                "is_conditional_wait": False,
+                "expected_outcome_per_rules": det["expected_outcome"],
+                "mismatch_explanation": f"{det['reason']} (Verifier exception: {e})",
+                "deterministic_fallback": True,
+            }
         return {
             "verdict": "UNVERIFIED",
             "adjudication_rule_correctly_applied": None,
             "expected_outcome_per_rules": final_decision,
             "mismatch_explanation": str(e),
+            "deterministic_fallback": True,
         }

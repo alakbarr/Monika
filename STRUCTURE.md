@@ -3016,6 +3016,7 @@ Monika/
 │   │   │   │   │   ├── test_batch_planner_file_barriers.py
 │   │   │   │   │   ├── test_phase1_cache_and_overflow.py
 │   │   │   │   │   ├── test_phase3_subagents_taskboard_plan_cron_skills.py
+│   │   │   │   │   ├── test_phase4_di_ws_otlp_evals.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
 │   │   │   │   │   ├── test_session_surface_and_cache_invariants.py
 │   │   │   │   │   ├── test_shared_task_board_cas.py
@@ -3432,4 +3433,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3101
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3102

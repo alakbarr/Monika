@@ -1066,6 +1066,8 @@
 - **Top-Level Functions**:
   - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
   - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.
+  - `is_safe_read_only_terminal(cmd: str) -> bool`: Classify shell commands as safe read-only queries versus mutating or dangerous actions.
+  - `is_mutating_mcp_tool(tool_name: str) -> bool`: Classify MCP tools for approval; unknown tools fail closed (require approval).
 
 ### Folder: `src/monika/core/serialization` <a id="folder-srcmonikacoreserialization"></a>
 
@@ -5515,9 +5517,6 @@
     - `was_last_turn_streamed() -> bool` - *Returns True if the most recent turn was successfully rendered via live streaming.*
     - `was_last_turn_streamed(value: bool) -> None`
     - `set_tool_event_listener(listener: Optional[Any])` - *Register a callback for tool events ('start' and 'result').*
-- **Top-Level Functions**:
-  - `is_safe_read_only_terminal(cmd: str) -> bool`: Classify shell commands as safe read-only queries versus mutating or dangerous actions.
-  - `is_mutating_mcp_tool(tool_name: str) -> bool`: Classify MCP tools for approval; unknown tools fail closed (require approval).
 
 #### `tiers.py` - *Execution tier runners (lite, medium, deep, research) and model provider adapters.*
 - **Path**: [`src/monika/application/agent/chat/tiers.py`](src/monika/application/agent/chat/tiers.py)
@@ -5660,11 +5659,14 @@
   - `class DeliverableVerdict`
   - `class PhysicalDeliverableGate`: Physical Ground-Truth Probing Gate for Agent Harness Deliverables.
     - `__init__(workspace_root: Optional[str])`
+    - `async capture_git_snapshot_async() -> Optional[Set[str]]` - *Non-blocking wrapper for capture_git_snapshot inside async event loops.*
     - `capture_git_snapshot() -> Optional[Set[str]]` - *Captures working tree porcelain status at turn start.*
+    - `async get_git_diff_changes_async() -> Set[str]` - *Non-blocking wrapper for get_git_diff_changes inside async event loops.*
     - `get_git_diff_changes() -> Set[str]` - *Returns set of relative paths changed/created since start of turn.*
     - `resolve_path(path_str: str) -> Path` - *Resolves path safely against workspace root.*
     - `verify_file_deliverable(path_str: str, min_bytes: int) -> DeliverableVerdict` - *Probes a single file deliverable for existence and minimum size.*
     - `verify_deliverables_batch(paths: List[str], min_bytes: int) -> DeliverableVerdict` - *Probes multiple deliverables, collecting verified and missing paths.*
+    - `async audit_claimed_completion_async(response_text: str, touched_files: Optional[List[str]], ledger: Optional[Any]) -> DeliverableVerdict` - *Non-blocking completion audit that offloads git status/path verification to a worker thread.*
     - `audit_claimed_completion(response_text: str, touched_files: Optional[List[str]], ledger: Optional[Any]) -> DeliverableVerdict` - *Audits model response text for claimed file operations.*
 
 #### `pseudo_tool_parser.py` - *File: src/monika/application/agent/harness/pseudo_tool_parser.py*
@@ -5904,6 +5906,7 @@
   - `class StopAuditVerdict`: Verdict on whether agent is allowed to finalize and exit or must be nudged.
   - `class TurnStopAuditor`: Audits completion claims when LLM provides text without tool calls.
     - `audit_completion(harness: Any, current_messages: List[dict], final_text: str, ...) -> StopAuditVerdict`
+    - `async audit_completion_async(harness: Any, current_messages: List[dict], final_text: str, ...) -> StopAuditVerdict` - *Async variant executing PhysicalDeliverableGate off the event loop.*
 
 #### `turn_tool_pipeline.py` - *File: src/monika/application/agent/harness/turn_tool_pipeline.py*
 - **Path**: [`src/monika/application/agent/harness/turn_tool_pipeline.py`](src/monika/application/agent/harness/turn_tool_pipeline.py)
@@ -8345,7 +8348,8 @@
 - **Classes**:
   - `class ComputerUseInput(BaseModel)`: Schema for OS-level GUI automation actions.
 - **Top-Level Functions**:
-  - `record_snapshot_metadata(snapshot_id: str, hwnd: Optional[int], rect: Optional[Tuple[int, int, int, int]], ...) -> None`: Bind a screenshot snapshot_id to its captured (hwnd, rect, dpi) metadata.
+  - `get_snapshot_metadata_store(session_id: Optional[str], context: Any) -> dict[str, _SnapshotEntry]`: Return the per-session snapshot metadata store with LRU capping.
+  - `record_snapshot_metadata(snapshot_id: str, hwnd: Optional[int], rect: Optional[Tuple[int, int, int, int]], ...) -> None`: Bind a screenshot snapshot_id to its captured (hwnd, rect, dpi) metadata within session scope.
   - `validate_snapshot_metadata(snapshot_id: str, current_hwnd: Optional[int], current_rect: Optional[Tuple[int, int, int, int]], ...) -> Optional[str]`: Validate snapshot freshness and (hwnd, rect, dpi) binding before GUI mutation.
   - `ensure_dpi_awareness() -> None`: Set process DPI awareness context to Per-Monitor v2 on Windows to avoid scaling drift.
   - `get_window_visual_rect(hwnd: int) -> Optional[Tuple[int, int, int, int]]`: Extract accurate visual bounding rect (left, top, right, bottom) of window,
@@ -8394,7 +8398,7 @@
   - `class PatchFileInput(BaseModel)`: Input parameters for fuzzy patching a file.
   - `class ApplyFilePatchInput(BaseModel)`: Input parameters for V4A multi-file atomic patch application.
 - **Top-Level Functions**:
-  - `get_file_patch_engine() -> FilePatchEngine`: Return the global FilePatchEngine singleton.
+  - `get_file_patch_engine(session_id: Optional[str], context: Any) -> FilePatchEngine`: Return the FilePatchEngine scoped to the active or explicit session.
   - `async handle_read_file(params: ReadFileInput, context: Optional[Any]) -> str`: Read file content with line numbers under stale-overwrite tracking.
   - `async handle_write_file(params: WriteFileInput, context: Optional[Any]) -> str`: Write file under stale-overwrite protection and post-write syntax linting.
   - `async handle_patch(params: PatchFileInput, context: Optional[Any]) -> str`: Apply targeted replacement via 9-stage fuzzy matching with automatic syntax validation.
@@ -8570,7 +8574,7 @@
   - `class TerminalInput(BaseModel)`: Input parameters for running a command in the terminal.
   - `class ProcessManageInput(BaseModel)`: Input parameters for managing background processes.
 - **Top-Level Functions**:
-  - `get_terminal_process_engine() -> TerminalProcessEngine`: Return the global TerminalProcessEngine singleton.
+  - `get_terminal_process_engine(session_id: Optional[str], context: Any) -> TerminalProcessEngine`: Return the TerminalProcessEngine scoped to the active or explicit session.
   - `async handle_terminal(params: TerminalInput, context: Optional[Any]) -> str`: Execute shell command with auto-demotion to background if long-running.
   - `async handle_process_manage(params: ProcessManageInput, context: Optional[Any]) -> str`: Manage background processes: list, poll, view log, terminate, or transfer ownership.
 

@@ -42,7 +42,7 @@ class TurnStopAuditor:
     """Audits completion claims when LLM provides text without tool calls."""
 
     @staticmethod
-    def audit_completion(
+    def _audit_pre_deliverable(
         harness: Any,
         current_messages: List[dict],
         final_text: str,
@@ -57,7 +57,8 @@ class TurnStopAuditor:
         emergency_recovery_turns_used: int,
         max_emergency_recovery_turns: int,
         current_unverified_error: Optional[str] = None,
-    ) -> StopAuditVerdict:
+    ) -> Tuple[Optional[StopAuditVerdict], str, Optional[str], int, bool]:
+        """Run stop gates 1-3 prior to the PhysicalDeliverableGate check."""
         unverified_stop_gate_error = current_unverified_error
         turns_added = 0
 
@@ -106,10 +107,16 @@ class TurnStopAuditor:
                     ),
                 )
             current_messages.append({"role": "user", "content": nudge_text})
-            return StopAuditVerdict(
-                can_break=False,
-                final_text=final_text,
-                unverified_stop_gate_error=unverified_stop_gate_error,
+            return (
+                StopAuditVerdict(
+                    can_break=False,
+                    final_text=final_text,
+                    unverified_stop_gate_error=unverified_stop_gate_error,
+                ),
+                final_text,
+                unverified_stop_gate_error,
+                turns_added,
+                False,
             )
         elif mandatory_tool and (mandatory_tool not in called_tools or is_mandatory_unpersisted):
             logger.warning(
@@ -134,10 +141,16 @@ class TurnStopAuditor:
                     f"Nudging agent for risk/sizing verification..."
                 )
                 current_messages.append({"role": "user", "content": trade_verdict.nudge_text})
-                return StopAuditVerdict(
-                    can_break=False,
-                    final_text=final_text,
-                    unverified_stop_gate_error=unverified_stop_gate_error,
+                return (
+                    StopAuditVerdict(
+                        can_break=False,
+                        final_text=final_text,
+                        unverified_stop_gate_error=unverified_stop_gate_error,
+                    ),
+                    final_text,
+                    unverified_stop_gate_error,
+                    turns_added,
+                    False,
                 )
             else:
                 logger.warning(
@@ -173,19 +186,39 @@ class TurnStopAuditor:
                 )
                 logger.info(f"[{stage_name}][AgentHarness] Modular Stop Gate intercepted: {modular_nudge}")
                 current_messages.append({"role": "user", "content": f"{modular_nudge}\n\n{diag.format_directive()}"})
-                return StopAuditVerdict(
-                    can_break=False,
-                    final_text=final_text,
-                    unverified_stop_gate_error=unverified_stop_gate_error,
-                    emergency_recovery_turns_added=turns_added,
+                return (
+                    StopAuditVerdict(
+                        can_break=False,
+                        final_text=final_text,
+                        unverified_stop_gate_error=unverified_stop_gate_error,
+                        emergency_recovery_turns_added=turns_added,
+                    ),
+                    final_text,
+                    unverified_stop_gate_error,
+                    turns_added,
+                    can_stop_modular,
                 )
 
-        # ── 4. Physical Deliverable Gate (Anti-Hallucination & File Integrity Audit) ──
-        deliverable_verdict = harness.physical_deliverable_gate.audit_claimed_completion(
-            final_text,
-            touched_files=turn_state.stop_gate_context.mutated_files,
-            ledger=harness.verification_ledger,
-        )
+        return None, final_text, unverified_stop_gate_error, turns_added, can_stop_modular
+
+    @staticmethod
+    def _audit_post_deliverable(
+        harness: Any,
+        current_messages: List[dict],
+        final_text: str,
+        stage_name: str,
+        turns: int,
+        effective_max_turns: int,
+        called_tools: Set[str],
+        tool_calls_made: int,
+        emergency_recovery_turns_used: int,
+        max_emergency_recovery_turns: int,
+        unverified_stop_gate_error: Optional[str],
+        turns_added: int,
+        can_stop_modular: bool,
+        deliverable_verdict: Any,
+    ) -> StopAuditVerdict:
+        """Evaluate deliverable verdict and stop gates 5-7."""
         if not deliverable_verdict.is_valid and deliverable_verdict.message:
             unverified_stop_gate_error = deliverable_verdict.message
             current_effective_max = effective_max_turns + turns_added
@@ -305,10 +338,13 @@ class TurnStopAuditor:
         # ── 7. Dual-Queue Follow-Up Processing ──
         if harness._follow_up_queue:
             f_msg = harness._follow_up_queue.popleft()
-            logger.info(f"[{stage_name}][AgentHarness] Draining follow-up directive from '{f_msg.sender}'.")
-            current_messages.append(
-                {"role": "user", "content": f"[{f_msg.sender.upper()} FOLLOW-UP TASK]: {f_msg.content}"}
+            f_sender = f_msg.get("sender") if isinstance(f_msg, dict) else getattr(f_msg, "sender", None)
+            f_content = (
+                f_msg.get("content", str(f_msg)) if isinstance(f_msg, dict) else getattr(f_msg, "content", str(f_msg))
             )
+            sender_label = str(f_sender).upper() if f_sender else "OPERATOR"
+            logger.info(f"[{stage_name}][AgentHarness] Draining follow-up directive from '{f_sender or 'operator'}'.")
+            current_messages.append({"role": "user", "content": f"[{sender_label} FOLLOW-UP TASK]: {f_content}"})
             return StopAuditVerdict(
                 can_break=False,
                 final_text=final_text,
@@ -321,4 +357,129 @@ class TurnStopAuditor:
             final_text=final_text,
             unverified_stop_gate_error=unverified_stop_gate_error,
             emergency_recovery_turns_added=turns_added,
+        )
+
+    @staticmethod
+    def audit_completion(
+        harness: Any,
+        current_messages: List[dict],
+        final_text: str,
+        stage_name: str,
+        stage_symbol: Optional[str],
+        turns: int,
+        effective_max_turns: int,
+        called_tools: Set[str],
+        unpersisted_validation_failures: Set[str],
+        turn_state: TurnState,
+        tool_calls_made: int,
+        emergency_recovery_turns_used: int,
+        max_emergency_recovery_turns: int,
+        current_unverified_error: Optional[str] = None,
+    ) -> StopAuditVerdict:
+        early, upd_text, upd_err, turns_added, can_stop_modular = TurnStopAuditor._audit_pre_deliverable(
+            harness=harness,
+            current_messages=current_messages,
+            final_text=final_text,
+            stage_name=stage_name,
+            stage_symbol=stage_symbol,
+            turns=turns,
+            effective_max_turns=effective_max_turns,
+            called_tools=called_tools,
+            unpersisted_validation_failures=unpersisted_validation_failures,
+            turn_state=turn_state,
+            tool_calls_made=tool_calls_made,
+            emergency_recovery_turns_used=emergency_recovery_turns_used,
+            max_emergency_recovery_turns=max_emergency_recovery_turns,
+            current_unverified_error=current_unverified_error,
+        )
+        if early is not None:
+            return early
+
+        deliverable_verdict = harness.physical_deliverable_gate.audit_claimed_completion(
+            upd_text,
+            touched_files=turn_state.stop_gate_context.mutated_files,
+            ledger=harness.verification_ledger,
+        )
+        return TurnStopAuditor._audit_post_deliverable(
+            harness=harness,
+            current_messages=current_messages,
+            final_text=upd_text,
+            stage_name=stage_name,
+            turns=turns,
+            effective_max_turns=effective_max_turns,
+            called_tools=called_tools,
+            tool_calls_made=tool_calls_made,
+            emergency_recovery_turns_used=emergency_recovery_turns_used,
+            max_emergency_recovery_turns=max_emergency_recovery_turns,
+            unverified_stop_gate_error=upd_err,
+            turns_added=turns_added,
+            can_stop_modular=can_stop_modular,
+            deliverable_verdict=deliverable_verdict,
+        )
+
+    @staticmethod
+    async def audit_completion_async(
+        harness: Any,
+        current_messages: List[dict],
+        final_text: str,
+        stage_name: str,
+        stage_symbol: Optional[str],
+        turns: int,
+        effective_max_turns: int,
+        called_tools: Set[str],
+        unpersisted_validation_failures: Set[str],
+        turn_state: TurnState,
+        tool_calls_made: int,
+        emergency_recovery_turns_used: int,
+        max_emergency_recovery_turns: int,
+        current_unverified_error: Optional[str] = None,
+    ) -> StopAuditVerdict:
+        """Async variant executing PhysicalDeliverableGate off the event loop."""
+        early, upd_text, upd_err, turns_added, can_stop_modular = TurnStopAuditor._audit_pre_deliverable(
+            harness=harness,
+            current_messages=current_messages,
+            final_text=final_text,
+            stage_name=stage_name,
+            stage_symbol=stage_symbol,
+            turns=turns,
+            effective_max_turns=effective_max_turns,
+            called_tools=called_tools,
+            unpersisted_validation_failures=unpersisted_validation_failures,
+            turn_state=turn_state,
+            tool_calls_made=tool_calls_made,
+            emergency_recovery_turns_used=emergency_recovery_turns_used,
+            max_emergency_recovery_turns=max_emergency_recovery_turns,
+            current_unverified_error=current_unverified_error,
+        )
+        if early is not None:
+            return early
+
+        gate = harness.physical_deliverable_gate
+        if hasattr(gate, "audit_claimed_completion_async"):
+            deliverable_verdict = await gate.audit_claimed_completion_async(
+                upd_text,
+                touched_files=turn_state.stop_gate_context.mutated_files,
+                ledger=harness.verification_ledger,
+            )
+        else:
+            deliverable_verdict = gate.audit_claimed_completion(
+                upd_text,
+                touched_files=turn_state.stop_gate_context.mutated_files,
+                ledger=harness.verification_ledger,
+            )
+        return TurnStopAuditor._audit_post_deliverable(
+            harness=harness,
+            current_messages=current_messages,
+            final_text=upd_text,
+            stage_name=stage_name,
+            turns=turns,
+            effective_max_turns=effective_max_turns,
+            called_tools=called_tools,
+            tool_calls_made=tool_calls_made,
+            emergency_recovery_turns_used=emergency_recovery_turns_used,
+            max_emergency_recovery_turns=max_emergency_recovery_turns,
+            unverified_stop_gate_error=upd_err,
+            turns_added=turns_added,
+            can_stop_modular=can_stop_modular,
+            deliverable_verdict=deliverable_verdict,
         )

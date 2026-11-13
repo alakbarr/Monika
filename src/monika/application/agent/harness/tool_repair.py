@@ -11,8 +11,9 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger("TradingAgent.ToolRepair")
 
 TOOL_NAME_ALIASES: Dict[str, str] = {
+    # Shell & Execution
+    "run_shell": "terminal",
     # Search & Web
-    "run_shell": "web_search",
     "search": "web_search",
     "search_web": "web_search",
     "google_search": "web_search",

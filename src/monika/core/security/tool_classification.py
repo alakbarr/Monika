@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import FrozenSet
+import re
+from typing import Dict, FrozenSet
 
 
 class ToolCapability(str, Enum):
@@ -89,3 +90,267 @@ def is_broker_write_tool(name: str, capability: ToolCapability | None = None) ->
 def is_parallel_safe_capability(capability: ToolCapability | None) -> bool:
     """Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution."""
     return capability in PTC_ALLOWED_CAPABILITIES
+
+
+FILE_WRITE_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "write_file",
+        "patch",
+        "patch_file",
+        "edit_file",
+        "modify_file",
+        "patch_source_file",
+        "write_source_file",
+        "apply_file_patch",
+        "create_file",
+    }
+)
+
+MUTATING_ACTIONS_MAP: Dict[str, str] = {
+    "place_order": "place_order",
+    "close_position": "close_position",
+    "close_positions_batch": "close_all_positions",
+    "set_trailing_stop": "set_trailing_stop",
+    "cancel_stale_pending_orders": "cancel_stale_pending_orders",
+    "modify_sl_tp": "modify_sl_tp",
+    "bulk_breakeven": "bulk_breakeven",
+    "secure_positions": "secure_positions",
+    "cancel_order": "cancel_order",
+    "close_paper_trade": "close_paper_trade",
+    "modify_paper_sl_tp": "modify_paper_sl_tp",
+    "update_config_parameter": "update_config",
+    "restart_mt5_service": "restart_service",
+}
+
+_MCP_MUTATING_TOKENS: FrozenSet[str] = frozenset(
+    {
+        "add",
+        "append",
+        "apply",
+        "chmod",
+        "chown",
+        "clear",
+        "commit",
+        "copy",
+        "create",
+        "delete",
+        "drop",
+        "edit",
+        "execute",
+        "grant",
+        "insert",
+        "install",
+        "kill",
+        "merge",
+        "mkdir",
+        "modify",
+        "move",
+        "patch",
+        "post",
+        "publish",
+        "purge",
+        "push",
+        "put",
+        "remove",
+        "rename",
+        "replace",
+        "reset",
+        "restart",
+        "revoke",
+        "run",
+        "save",
+        "send",
+        "set",
+        "start",
+        "stop",
+        "sync",
+        "terminate",
+        "touch",
+        "uninstall",
+        "update",
+        "upload",
+        "write",
+    }
+)
+
+_MCP_READ_ONLY_TOKENS: FrozenSet[str] = frozenset(
+    {
+        "browse",
+        "check",
+        "count",
+        "describe",
+        "exists",
+        "fetch",
+        "find",
+        "get",
+        "head",
+        "health",
+        "info",
+        "inspect",
+        "list",
+        "lookup",
+        "ping",
+        "query",
+        "read",
+        "scan",
+        "search",
+        "show",
+        "stat",
+        "status",
+        "tail",
+        "validate",
+        "view",
+    }
+)
+
+_SAFE_PIPE_FILTERS: FrozenSet[str] = frozenset(
+    {
+        "head",
+        "tail",
+        "grep",
+        "findstr",
+        "select-object",
+        "select-string",
+        "more",
+        "less",
+        "sort",
+        "wc",
+        "measure-object",
+        "out-string",
+        "find",
+    }
+)
+
+_DANGEROUS_PIPE_TARGETS: FrozenSet[str] = frozenset(
+    {
+        "bash",
+        "sh",
+        "zsh",
+        "powershell",
+        "pwsh",
+        "cmd",
+        "iex",
+        "invoke-expression",
+        "sudo",
+        "rm",
+        "del",
+        "python",
+        "python3",
+        "py",
+        "node",
+        "ruby",
+        "perl",
+        "curl",
+        "wget",
+        "tee",
+        "set-content",
+        "add-content",
+        "out-file",
+        "remove-item",
+    }
+)
+
+_MULTI_WORD_READ_ONLY_STARTERS = (
+    "git status",
+    "git log",
+    "git diff",
+    "git branch",
+    "git show",
+)
+
+_SINGLE_WORD_READ_ONLY_STARTERS: FrozenSet[str] = frozenset(
+    {
+        "uptime",
+        "tasklist",
+        "dir",
+        "ls",
+        "ps",
+        "whoami",
+        "date",
+        "hostname",
+        "cat",
+        "type",
+        "head",
+        "tail",
+        "get-content",
+        "findstr",
+        "grep",
+        "wc",
+    }
+)
+
+
+def is_safe_read_only_terminal(cmd: str) -> bool:
+    """Classify shell commands as safe read-only queries versus mutating or dangerous actions."""
+    if not isinstance(cmd, str):
+        return False
+    cmd_clean = cmd.strip()
+    if not cmd_clean:
+        return False
+    cmd_lower = cmd_clean.lower()
+
+    has_secret_ref = any(
+        s in cmd_lower
+        for s in (
+            ".env",
+            "secret",
+            "credentials",
+            "id_rsa",
+            "id_ed25519",
+            ".key",
+            ".pem",
+            "shadow",
+            "passwd",
+            ".ssh",
+        )
+    )
+    if has_secret_ref:
+        return False
+
+    has_forbidden = any(ch in cmd_clean for ch in (";", "&", ">", "<", "`", "\n", "\r")) or "$(" in cmd_clean
+    if has_forbidden:
+        return False
+
+    def _is_read_only_head(segment: str) -> bool:
+        seg_lower = segment.strip().lower()
+        if not seg_lower:
+            return False
+        if any(seg_lower.startswith(s) for s in _MULTI_WORD_READ_ONLY_STARTERS):
+            return True
+        first_word = seg_lower.split()[0]
+        return first_word in _SINGLE_WORD_READ_ONLY_STARTERS
+
+    if "|" not in cmd_clean:
+        return _is_read_only_head(cmd_clean)
+
+    segments = [s.strip() for s in cmd_clean.split("|")]
+    if not segments or not segments[0]:
+        return False
+    if not _is_read_only_head(segments[0]):
+        return False
+
+    for seg in segments[1:]:
+        seg_lower = seg.lower().strip()
+        if not seg_lower:
+            return False
+        tokens = seg_lower.split()
+        first_word = tokens[0]
+        if first_word not in _SAFE_PIPE_FILTERS:
+            return False
+        seg_tokens = set(re.findall(r"[a-zA-Z0-9_\-]+", seg_lower))
+        if seg_tokens.intersection(_DANGEROUS_PIPE_TARGETS):
+            return False
+
+    return True
+
+
+def is_mutating_mcp_tool(tool_name: str) -> bool:
+    """Classify MCP tools for approval; unknown tools fail closed (require approval)."""
+    if not isinstance(tool_name, str) or not tool_name.startswith("mcp_"):
+        return False
+    tokens = {part for part in tool_name.lower().split("_") if part}
+    if tokens & _MCP_MUTATING_TOKENS:
+        return True
+    if tokens & _MCP_READ_ONLY_TOKENS:
+        return False
+    return True

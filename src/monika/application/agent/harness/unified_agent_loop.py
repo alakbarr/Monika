@@ -36,7 +36,19 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.core.security.tool_classification import is_broker_write_tool
+from monika.core.security.terminal_guard import (
+    SecurityViolationError,
+    assert_safe_read_path,
+    assert_safe_write_path,
+    is_hardline_blocked_command,
+)
+from monika.core.security.tool_classification import (
+    FILE_WRITE_TOOLS,
+    MUTATING_ACTIONS_MAP,
+    is_broker_write_tool,
+    is_mutating_mcp_tool,
+    is_safe_read_only_terminal,
+)
 
 from monika.application.agent.harness.session_surface import (
     SessionSurface,
@@ -47,6 +59,16 @@ from monika.application.agent.harness.tool_scheduler import (
     PlannedToolCall,
     ToolCallOutcome,
     ToolCallRecovery,
+)
+from monika.application.analysis.tools.session_scope import (
+    bind_tool_session_id,
+    reset_tool_session_id,
+)
+from monika.application.analysis.tools.tool_guardrails import (
+    DATA_READ_TOOLS,
+    TERMINAL_ACTION_TOOLS,
+    ReadBeforeMutateGuard,
+    ToolGuardrailController,
 )
 from monika.core.analytics.pricing import CanonicalUsage, cost_from_canonical, cost_usd
 from monika.core.security.log_redactor import redact_sensitive_text
@@ -206,6 +228,10 @@ class UnifiedAgentLoop:
         db_session: Optional[Any] = None,
         fallback_client: Optional[Any] = None,
         max_context_chars: Optional[int] = None,
+        guardrail_controller: Optional[Any] = None,
+        guard_context: Optional[Dict[str, Any]] = None,
+        approval_callback: Optional[Callable[[str, str, Dict[str, Any]], Any]] = None,
+        require_approval: Optional[bool] = None,
     ) -> None:
         self.llm_client = llm_client
         self.fallback_client = fallback_client
@@ -213,6 +239,9 @@ class UnifiedAgentLoop:
         self.max_context_chars = max_context_chars
         self.tool_executor = tool_executor
         self.settings = settings or {}
+        self.guard_context: Dict[str, Any] = dict(guard_context or {})
+        self.approval_callback = approval_callback
+        self.require_approval = require_approval
         self.execution_service = execution_service
         self.order_reconciler = order_reconciler
         self.max_tool_turns = max_tool_turns
@@ -254,6 +283,7 @@ class UnifiedAgentLoop:
         from monika.infrastructure.llm.context_compaction import ContextCompactionEngine
 
         self.empty_response_guard = EmptyResponseGuard()
+        self.guardrail_controller = guardrail_controller or ToolGuardrailController(settings=self.settings)
         self.stall_guard = StallGuard(
             warning_threshold=int(self.settings.get("stall_warning_threshold", 10)),
             force_terminate_threshold=int(self.settings.get("stall_terminate_threshold", 15)),
@@ -263,6 +293,8 @@ class UnifiedAgentLoop:
         self.physical_deliverable_gate = PhysicalDeliverableGate()
         self.general_tool_pruner = GeneralToolPruner()
         self._surface_node_0: Optional[Any] = None
+        self._active_surface: Optional[SessionSurface] = None
+        self._fallback_used: bool = False
         self._active_turn_task: Optional[asyncio.Task[Any]] = None
         self.todo_state: Optional[Any] = None
 
@@ -552,6 +584,256 @@ class UnifiedAgentLoop:
         return f"{tool_name}:{digest}"
 
     @staticmethod
+    def _parse_raw_arguments(raw_args: Any) -> Dict[str, Any]:
+        """Parse raw tool arguments, attempting safe repair before failing closed."""
+        if isinstance(raw_args, dict):
+            return raw_args
+        if raw_args is None:
+            return {}
+        if isinstance(raw_args, str):
+            stripped = raw_args.strip()
+            if not stripped:
+                return {}
+            try:
+                parsed = json.loads(stripped)
+                if isinstance(parsed, dict):
+                    return parsed
+                return {
+                    "__raw_args__": raw_args,
+                    "__parse_error__": f"Expected JSON object arguments, got {type(parsed).__name__}",
+                }
+            except Exception as parse_err:
+                from monika.application.agent.harness.tool_repair import repair_tool_arguments
+
+                repaired = repair_tool_arguments(raw_args)
+                if isinstance(repaired, dict) and repaired:
+                    return repaired
+                return {"__raw_args__": raw_args, "__parse_error__": str(parse_err)}
+        try:
+            return dict(raw_args)
+        except Exception as conv_err:
+            return {"__raw_args__": str(raw_args), "__parse_error__": str(conv_err)}
+
+    def _try_fallback_swap(self, stage_name: str, exc: Optional[Exception] = None) -> bool:
+        """Swap primary client to configured fallback_client and adapt surface history for the new model."""
+        if self._fallback_used or self.fallback_client is None or self.llm_client is self.fallback_client:
+            return False
+
+        from monika.application.agent.harness.message_repair import transform_messages_for_target_model
+
+        self._fallback_used = True
+        self.llm_client = self.fallback_client
+        tgt_prov = str(getattr(self.llm_client, "provider", "") or getattr(self.llm_client, "provider_name", "") or "")
+        tgt_model = str(getattr(self.llm_client, "model", "") or getattr(self.llm_client, "model_name", "") or "")
+        if self._active_surface is not None:
+            for evt in self._active_surface._event_by_seq.values():
+                if evt.message and evt.message.get("role") in ("assistant", "model"):
+                    transformed = transform_messages_for_target_model(
+                        [evt.message],
+                        target_provider=tgt_prov,
+                        target_model=tgt_model,
+                    )
+                    if transformed:
+                        evt.message.clear()
+                        evt.message.update(transformed[0])
+        logger.warning(
+            f"[UnifiedAgentLoop] Stage '{stage_name}' swapped to fallback client "
+            f"(provider={tgt_prov or 'unknown'}, model={tgt_model or 'unknown'}): {exc}"
+        )
+        return True
+
+    async def _invoke_llm_step(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        system_prompt: Any,
+    ) -> Any:
+        """Invoke the active LLM client while forwarding next-turn tool_choice only if accepted."""
+        tool_choice = self._next_turn_tool_choice
+        self._next_turn_tool_choice = None
+
+        def _optional_tool_choice_kwargs(method: Any) -> Dict[str, Any]:
+            if tool_choice is None:
+                return {}
+            try:
+                params = inspect.signature(method).parameters
+                accepts_kw = "tool_choice" in params or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+                )
+                return {"tool_choice": tool_choice} if accepts_kw else {}
+            except ValueError, TypeError:
+                return {}
+
+        if hasattr(self.llm_client, "run_tool_agent"):
+            extra_kw = _optional_tool_choice_kwargs(self.llm_client.run_tool_agent)
+            return await self.llm_client.run_tool_agent(messages, tools, system_prompt, **extra_kw)
+        if hasattr(self.llm_client, "generate_with_tools"):
+            extra_kw = _optional_tool_choice_kwargs(self.llm_client.generate_with_tools)
+            return await self.llm_client.generate_with_tools(
+                messages=messages,
+                tools=tools,
+                system_prompt=system_prompt,
+                **extra_kw,
+            )
+        if hasattr(self.llm_client, "generate"):
+            txt = await self.llm_client.generate(
+                prompt=messages[-1].get("content", "") if messages else "",
+                system=system_prompt,
+            )
+            return type("TextResponse", (), {"content": txt, "usage": None})()
+        raise RuntimeError("Configured LLM client has no compatible generation interface")
+
+    @staticmethod
+    def _extract_target_paths(tool_name: str, arguments: Any) -> List[str]:
+        """Extract filesystem path arguments for safety validation and deliverable tracking."""
+        if not isinstance(arguments, dict):
+            return []
+        if tool_name == "apply_file_patch":
+            patch_text = str(arguments.get("patch_text") or "")
+            if not patch_text.strip():
+                return []
+            try:
+                from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+                return [str(op.path) for op in V4APatchParser.parse(patch_text) if op.path]
+            except Exception:
+                return []
+        raw_path = (
+            arguments.get("path")
+            or arguments.get("Path")
+            or arguments.get("file_path")
+            or arguments.get("filepath")
+            or arguments.get("target_file")
+            or arguments.get("filename")
+            or arguments.get("file")
+        )
+        return [str(raw_path).strip()] if raw_path and str(raw_path).strip() else []
+
+    async def _check_safety_fortress(
+        self,
+        call_id: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        effective_approval_cb: Optional[Callable[[str, str, Dict[str, Any]], Any]],
+        effective_require_approval: Optional[bool],
+        session_id: str,
+    ) -> Optional[ToolCallOutcome]:
+        """Enforce hardline security blocklist, path safety, and fail-closed operator approval."""
+        from monika.application.agent.harness.user_approval_service import (
+            ApprovalOutcome,
+            get_user_approval_service,
+        )
+
+        if tool_name == "terminal":
+            cmd = str((arguments or {}).get("command", "")).strip()
+            blocked, reason = is_hardline_blocked_command(cmd)
+            if blocked:
+                return ToolCallOutcome(
+                    call_id=call_id,
+                    name=tool_name,
+                    content=json.dumps({"status": "blocked_by_safety_fortress", "error": reason}),
+                    is_error=True,
+                    error_code="SECURITY_BLOCKLIST",
+                )
+
+        if tool_name in FILE_WRITE_TOOLS or tool_name in ReadBeforeMutateGuard.MUTATION_TOOLS:
+            for tp in self._extract_target_paths(tool_name, arguments):
+                try:
+                    assert_safe_write_path(tp)
+                except SecurityViolationError as sec_err:
+                    return ToolCallOutcome(
+                        call_id=call_id,
+                        name=tool_name,
+                        content=json.dumps({"status": "blocked_by_safety_fortress", "error": str(sec_err)}),
+                        is_error=True,
+                        error_code="SECURITY_PATH_VIOLATION",
+                    )
+
+        if tool_name in ReadBeforeMutateGuard.READ_TOOLS:
+            for tp in self._extract_target_paths(tool_name, arguments):
+                try:
+                    assert_safe_read_path(tp)
+                except SecurityViolationError as sec_err:
+                    return ToolCallOutcome(
+                        call_id=call_id,
+                        name=tool_name,
+                        content=json.dumps({"status": "blocked_by_safety_fortress", "error": str(sec_err)}),
+                        is_error=True,
+                        error_code="SECURITY_PATH_VIOLATION",
+                    )
+
+        if effective_require_approval is False:
+            return None
+
+        action_type: Optional[str] = None
+        action_desc = ""
+        if tool_name == "terminal":
+            cmd = str((arguments or {}).get("command", "")).strip()
+            if not is_safe_read_only_terminal(cmd):
+                action_type = "execute_terminal_command"
+                action_desc = f"Execute mutating terminal command: {cmd}"
+        elif tool_name == "computer_use":
+            gui_action = str((arguments or {}).get("action", "")).lower().strip()
+            if gui_action != "screenshot":
+                action_type = "desktop_gui_action"
+                action_desc = f"Desktop GUI action '{gui_action}'"
+        elif is_mutating_mcp_tool(tool_name):
+            action_type = "mcp_write"
+            action_desc = f"MCP write tool '{tool_name}'"
+        elif effective_require_approval is True or (
+            effective_require_approval is None and self.domain_profile == "chat"
+        ):
+            if tool_name in FILE_WRITE_TOOLS:
+                action_type = "file_write"
+                action_desc = f"File write tool '{tool_name}'"
+            elif tool_name in MUTATING_ACTIONS_MAP:
+                action_type = MUTATING_ACTIONS_MAP[tool_name]
+                action_desc = f"Mutating tool '{tool_name}' ({action_type})"
+
+        if action_type is None:
+            return None
+
+        details = {"tool_name": tool_name, "args": arguments or {}, "session_id": session_id}
+        approved = False
+        if effective_approval_cb is not None:
+            try:
+                cb_res = effective_approval_cb(action_type, action_desc, details)
+                if inspect.isawaitable(cb_res):
+                    cb_res = await cb_res
+                if isinstance(cb_res, bool):
+                    approved = cb_res
+                elif cb_res == ApprovalOutcome.ALLOWED_ONCE:
+                    approved = True
+                elif isinstance(cb_res, str):
+                    approved = cb_res.strip().lower() in ("allow", "allowed", "allowed-once", "approved", "yes", "true")
+            except Exception as cb_err:
+                logger.warning(f"[SafetyFortress] Approval callback error for '{tool_name}' (failing closed): {cb_err}")
+                approved = False
+        else:
+            outcome = await get_user_approval_service().request_approval(
+                action_type=action_type,
+                description=action_desc,
+                details=details,
+            )
+            approved = outcome == ApprovalOutcome.ALLOWED_ONCE
+
+        if not approved:
+            return ToolCallOutcome(
+                call_id=call_id,
+                name=tool_name,
+                content=json.dumps(
+                    {
+                        "status": "blocked_by_safety_fortress",
+                        "action_type": action_type,
+                        "error": f"Tool '{tool_name}' requires operator authorization and was denied/unavailable.",
+                    }
+                ),
+                is_error=True,
+                error_code="APPROVAL_REQUIRED",
+            )
+        return None
+
+    @staticmethod
     def _safe_int(val: Any) -> int:
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             return int(val)
@@ -583,20 +865,15 @@ class UnifiedAgentLoop:
                 if fn is not None:
                     name = getattr(fn, "name", "") if not isinstance(fn, dict) else fn.get("name", "")
                     raw_args = getattr(fn, "arguments", {}) if not isinstance(fn, dict) else fn.get("arguments", {})
-                    if isinstance(raw_args, str):
-                        try:
-                            args = json.loads(raw_args) if raw_args.strip() else {}
-                        except Exception:
-                            args = {}
-                    else:
-                        args = raw_args or {}
+                    args = UnifiedAgentLoop._parse_raw_arguments(raw_args)
                 else:
                     name = getattr(tc, "name", "") if not isinstance(tc, dict) else tc.get("name", "")
-                    args = (
+                    raw_args = (
                         getattr(tc, "arguments", getattr(tc, "input", {}))
                         if not isinstance(tc, dict)
                         else tc.get("arguments", tc.get("input", {}))
                     )
+                    args = UnifiedAgentLoop._parse_raw_arguments(raw_args)
                 tool_calls.append({"id": str(call_id), "name": str(name), "input": args})
 
         # Handle dict response (e.g. scripted/eval clients)
@@ -609,11 +886,12 @@ class UnifiedAgentLoop:
                         if b_type == "text":
                             final_text += str(block.get("text", ""))
                         elif b_type in ("tool_use", "tool_call"):
+                            raw_block_args = block.get("input", block.get("arguments", {}))
                             tool_calls.append(
                                 {
                                     "id": block.get("id", f"call_{len(tool_calls)}"),
                                     "name": block.get("name", ""),
-                                    "input": block.get("input", block.get("arguments", {})),
+                                    "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
                                 }
                             )
             elif isinstance(content, str):
@@ -682,10 +960,11 @@ class UnifiedAgentLoop:
                         if block.type == "text" and hasattr(block, "text"):
                             final_text += block.text
                         elif block.type == "tool_use":
+                            raw_block_args = getattr(block, "input", getattr(block, "arguments", {}))
                             call_dict = {
                                 "id": getattr(block, "id", f"call_{len(tool_calls)}"),
                                 "name": getattr(block, "name", ""),
-                                "input": getattr(block, "input", {}),
+                                "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
                             }
                             tool_calls.append(call_dict)
                     elif isinstance(block, dict):
@@ -693,10 +972,11 @@ class UnifiedAgentLoop:
                         if b_type == "text":
                             final_text += block.get("text", "")
                         elif b_type in ("tool_use", "tool_call"):
+                            raw_block_args = block.get("input", block.get("arguments", {}))
                             call_dict = {
                                 "id": block.get("id", f"call_{len(tool_calls)}"),
                                 "name": block.get("name", ""),
-                                "input": block.get("input", block.get("arguments", {})),
+                                "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
                             }
                             tool_calls.append(call_dict)
             elif isinstance(content, str):
@@ -854,6 +1134,680 @@ class UnifiedAgentLoop:
                 error_code="EXECUTION_EXCEPTION",
             )
 
+    def _seed_surface_initial_events(
+        self,
+        active_surface: SessionSurface,
+        system_prompt: Any,
+        messages: List[Dict[str, Any]],
+    ) -> None:
+        """Seed system prompt and initial conversation messages onto a fresh SessionSurface."""
+        volatile_overlay = ""
+        resolved_sys: Any = system_prompt
+        if isinstance(system_prompt, tuple) and len(system_prompt) >= 2:
+            resolved_sys = system_prompt[0]
+            volatile_overlay = str(system_prompt[1] or "")
+        else:
+            assemble_fn = getattr(system_prompt, "assemble", None)
+            if callable(assemble_fn):
+                provider_name = str(getattr(self.llm_client, "provider_name", "default") or "default").lower()
+                resolved_sys = assemble_fn(provider=provider_name, quarantine_volatile=True)
+                volatile_overlay = str(getattr(system_prompt, "tier3_volatile", "") or "")
+
+        system_update_note = ""
+        if self._surface_node_0 is None and resolved_sys:
+            self._surface_node_0 = resolved_sys
+        elif self._surface_node_0 is not None and resolved_sys and resolved_sys != self._surface_node_0:
+            system_update_note = f"[SYSTEM INSTRUCTION UPDATE]: {resolved_sys}"
+        effective_sys = self._surface_node_0 if self._surface_node_0 is not None else resolved_sys
+        if effective_sys:
+            active_surface.append_event(
+                event_type="system/message",
+                message={"role": "system", "content": effective_sys},
+                surface_op="append",
+            )
+        cloned_msgs = [dict(m) for m in messages]
+        if volatile_overlay:
+            overlay_block = f"<volatile_overlay>\n{volatile_overlay}\n</volatile_overlay>"
+            injected_overlay = False
+            for m_copy in reversed(cloned_msgs):
+                if m_copy.get("role") == "user" and isinstance(m_copy.get("content"), str):
+                    m_copy["content"] = f"{m_copy['content']}\n\n{overlay_block}"
+                    injected_overlay = True
+                    break
+            if not injected_overlay:
+                cloned_msgs.append({"role": "user", "content": overlay_block})
+        for m_copy in cloned_msgs:
+            role = m_copy.get("role", "user")
+            evt_type = "user/message" if role == "user" else "assistant/message"
+            active_surface.append_event(
+                event_type=evt_type,
+                message=m_copy,
+                surface_op="append",
+            )
+        if system_update_note:
+            active_surface.append_event(
+                event_type="user/message",
+                message={"role": "user", "content": system_update_note},
+                surface_op="append",
+            )
+
+    def _drain_steering_directives(
+        self,
+        active_surface: SessionSurface,
+        steering_queue: Optional[Any],
+    ) -> None:
+        """Drain queued in-flight steering messages and abort cleanly on ESTOP directives."""
+        drained_steering = []
+        while self._steering_queue:
+            drained_steering.append(self._steering_queue.popleft())
+        if steering_queue is not None:
+            if hasattr(steering_queue, "popleft"):
+                while steering_queue:
+                    try:
+                        drained_steering.append(steering_queue.popleft())
+                    except IndexError:
+                        break
+            elif hasattr(steering_queue, "drain_steering"):
+                drained_steering.extend(steering_queue.drain_steering())
+
+        for s_msg in drained_steering:
+            s_content = (
+                s_msg.get("content", str(s_msg)) if isinstance(s_msg, dict) else getattr(s_msg, "content", str(s_msg))
+            )
+            s_sender = s_msg.get("sender") if isinstance(s_msg, dict) else getattr(s_msg, "sender", None)
+            if re.search(r"\b(?:ESTOP|HALT_AGENT|ABORT_LOOP)\b", s_content.upper()):
+                logger.critical(
+                    f"[UnifiedAgentLoop] Emergency steering directive detected: {s_content}. Aborting loop."
+                )
+                raise asyncio.CancelledError(f"Emergency stop: {s_content}")
+
+            directive_prefix = f"[{str(s_sender).upper()} STEERING DIRECTIVE]" if s_sender else "[OPERATOR DIRECTIVE]"
+            active_surface.append_event(
+                event_type="user/message",
+                message={"role": "user", "content": f"{directive_prefix}: {s_content}"},
+                surface_op="append",
+            )
+
+    async def _execute_llm_turn_with_retries(
+        self,
+        active_surface: SessionSurface,
+        current_messages: List[Dict[str, Any]],
+        active_tools: List[Dict[str, Any]],
+        system_prompt: Any,
+        turns: int,
+        total_steps: int,
+        effective_timeout: float,
+        stage_name: str,
+        phase_latencies: Dict[str, float],
+    ) -> Tuple[Any, Optional[Exception], int]:
+        """Run an LLM step with bounded retries, emergency compaction, and fallback swap."""
+        response = None
+        in_step_retries = 0
+        step_error: Optional[Exception] = None
+        msgs_for_step = current_messages
+
+        while in_step_retries <= MAX_IN_STEP_RETRIES:
+            total_steps += 1
+            active_surface.append_event(
+                event_type="step/start",
+                metadata={"turn": turns, "step": total_steps, "global_step": total_steps},
+            )
+            try:
+                step_llm_start = time.monotonic()
+                sys_prompt_for_llm = self._surface_node_0 if self._surface_node_0 is not None else system_prompt
+                msgs_for_llm = copy.deepcopy(msgs_for_step)
+                async with asyncio.timeout(effective_timeout):
+                    response = await self._invoke_llm_step(
+                        msgs_for_llm,
+                        active_tools,
+                        sys_prompt_for_llm,
+                    )
+
+                phase_latencies[f"turn_{turns}_step_{total_steps}_llm"] = time.monotonic() - step_llm_start
+                step_error = None
+                break
+            except TimeoutError:
+                step_error = TimeoutError(f"LLM call timed out after {int(effective_timeout)}s")
+                if in_step_retries < 1:
+                    in_step_retries += 1
+                    logger.warning(f"[UnifiedAgentLoop] Timeout on turn {turns} step {total_steps}; retrying once.")
+                    continue
+                logger.error(f"[UnifiedAgentLoop] {step_error}")
+                break
+            except Exception as exc:
+                step_error = exc
+                err_str = str(exc).lower()
+                if (
+                    "maximum context length" in err_str
+                    or "context_length_exceeded" in err_str
+                    or "too many tokens" in err_str
+                ) and in_step_retries < MAX_IN_STEP_RETRIES:
+                    in_step_retries += 1
+                    logger.warning(
+                        f"[UnifiedAgentLoop] Context overflow on turn {turns}; invoking emergency compaction."
+                    )
+                    msgs_for_step = self.compactor.emergency_compact(msgs_for_step)
+                    continue
+                if self._is_transient_error(exc) and in_step_retries < MAX_IN_STEP_RETRIES:
+                    in_step_retries += 1
+                    backoff = min(2.0**in_step_retries, 10.0)
+                    logger.warning(
+                        f"[UnifiedAgentLoop] Transient error on turn {turns} step {total_steps} "
+                        f"({exc}). In-step retry {in_step_retries}/{MAX_IN_STEP_RETRIES} in {backoff:.1f}s."
+                    )
+                    await asyncio.sleep(backoff)
+                else:
+                    logger.error(f"[UnifiedAgentLoop] Fatal error on turn {turns}: {exc}")
+                    break
+
+        if (
+            (step_error is not None or response is None)
+            and not self._fallback_used
+            and self.fallback_client is not None
+        ):
+            if self._try_fallback_swap(stage_name, step_error):
+                msgs_for_fb = active_surface.derive_messages(include_system=False)
+                sys_prompt_for_llm = self._surface_node_0 if self._surface_node_0 is not None else system_prompt
+                step_error = None
+                try:
+                    response = await self._invoke_llm_step(
+                        copy.deepcopy(msgs_for_fb),
+                        active_tools,
+                        sys_prompt_for_llm,
+                    )
+                except Exception as fb_exc:
+                    step_error = fb_exc
+                    response = None
+
+        return response, step_error, total_steps
+
+    def _append_follow_up_event(
+        self,
+        active_surface: SessionSurface,
+        turns: int,
+        total_steps: int,
+    ) -> None:
+        """Pop one queued follow-up item and append it onto the surface for continuation."""
+        f_msg = self._follow_up_queue.popleft()
+        f_content = (
+            f_msg.get("content", str(f_msg)) if isinstance(f_msg, dict) else getattr(f_msg, "content", str(f_msg))
+        )
+        f_sender = f_msg.get("sender") if isinstance(f_msg, dict) else getattr(f_msg, "sender", None)
+        f_prefix = f"[{str(f_sender).upper()} FOLLOW-UP TASK]" if f_sender else "[FOLLOW-UP]"
+        active_surface.append_event(
+            event_type="user/message",
+            message={"role": "user", "content": f"{f_prefix}: {f_content}"},
+            surface_op="append",
+        )
+        active_surface.append_event(
+            event_type="turn/end",
+            metadata={"turn": turns, "steps": total_steps, "status": "follow_up"},
+        )
+
+    def _evaluate_anti_slop_retry(
+        self,
+        active_surface: SessionSurface,
+        final_text: str,
+        stage_name: str,
+        turns: int,
+        total_steps: int,
+        effective_max_turns: int,
+        slop_retry_done: bool,
+        min_chars: int = 0,
+    ) -> Tuple[bool, str, bool]:
+        """Run AntiSlopQualityGate once and either request a retry or sanitize the final text."""
+        from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
+
+        meets_len = bool(final_text) and len(final_text.strip()) >= min_chars
+        if meets_len and not slop_retry_done and turns < effective_max_turns:
+            slop_verdict = AntiSlopQualityGate.evaluate(
+                final_text,
+                stage_name=stage_name,
+                require_quantitative_grounding=(self.domain_profile == "trading"),
+                forbid_emojis=(self.domain_profile in ("trading", "coding")),
+            )
+            if not slop_verdict.passed:
+                active_surface.append_event(
+                    event_type="user/message",
+                    message={
+                        "role": "user",
+                        "content": (
+                            "<system-reminder type='quality-gate'>"
+                            f"Output rejected by AntiSlopQualityGate ({'; '.join(slop_verdict.violations)}). "
+                            "Provide a grounded, concise, complete answer without placeholders or filler."
+                            "</system-reminder>"
+                        ),
+                    },
+                    surface_op="append",
+                )
+                active_surface.append_event(
+                    event_type="turn/end",
+                    metadata={"turn": turns, "steps": total_steps, "status": "quality_retry"},
+                )
+                return True, final_text, True
+        sanitized = (
+            AntiSlopQualityGate.sanitize_surface_slop(final_text) if (min_chars == 0 or meets_len) else final_text
+        )
+        return False, sanitized, slop_retry_done
+
+    async def _handle_no_tool_calls_turn(
+        self,
+        active_surface: SessionSurface,
+        active_tools: List[Dict[str, Any]],
+        stage_name: str,
+        enforce_mandatory_when_unequipped: bool,
+        extracted_text: str,
+        final_text: str,
+        turns: int,
+        total_steps: int,
+        effective_max_turns: int,
+        called_tools: Set[str],
+        unpersisted_validation_failures: Set[str],
+        turn_state: Any,
+        tool_calls_made: int,
+        slop_retry_done: bool,
+    ) -> Tuple[str, str, Optional[str], int, bool]:
+        """Audit completion via TurnStopAuditor, follow-up queue, and AntiSlopQualityGate."""
+        from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
+
+        derived_msgs = active_surface.derive_messages(include_system=True)
+        pre_audit_len = len(derived_msgs)
+        active_tool_names = {
+            str(t.get("name") or (t.get("function") or {}).get("name") or "")
+            for t in active_tools
+            if isinstance(t, dict)
+        }
+        mandatory_for_stage = self.get_mandatory_tool_for_stage(stage_name)
+        audit_stage_name = (
+            stage_name
+            if (
+                not mandatory_for_stage or mandatory_for_stage in active_tool_names or enforce_mandatory_when_unequipped
+            )
+            else f"unequipped_{stage_name}"
+        )
+        stop_verdict = await TurnStopAuditor.audit_completion_async(
+            harness=self,
+            current_messages=derived_msgs,
+            final_text=extracted_text or "",
+            stage_name=audit_stage_name,
+            stage_symbol=None,
+            turns=turns,
+            effective_max_turns=effective_max_turns,
+            called_tools=called_tools,
+            unpersisted_validation_failures=unpersisted_validation_failures,
+            turn_state=turn_state,
+            tool_calls_made=tool_calls_made,
+            emergency_recovery_turns_used=0,
+            max_emergency_recovery_turns=1,
+        )
+        if not stop_verdict.can_break:
+            new_audit_msgs = derived_msgs[pre_audit_len:]
+            if any("FOLLOW-UP" in str(m.get("content", "")) for m in new_audit_msgs) and turns >= effective_max_turns:
+                effective_max_turns += 1
+        if not stop_verdict.can_break and turns < effective_max_turns:
+            for new_msg in derived_msgs[pre_audit_len:]:
+                role = new_msg.get("role", "user")
+                evt_type = "user/message" if role == "user" else "assistant/message"
+                active_surface.append_event(
+                    event_type=evt_type,
+                    message=new_msg,
+                    surface_op="append",
+                )
+            active_surface.append_event(
+                event_type="turn/end",
+                metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_nudge"},
+            )
+            return "continue", final_text, None, effective_max_turns, slop_retry_done
+
+        updated_final = stop_verdict.final_text or final_text
+        if (
+            mandatory_for_stage
+            and audit_stage_name == stage_name
+            and mandatory_for_stage not in called_tools
+            and turns >= effective_max_turns
+        ):
+            err = (
+                stop_verdict.unverified_stop_gate_error
+                or f"Mandatory submission tool '{mandatory_for_stage}' was never called before max turns ({effective_max_turns})."
+            )
+            active_surface.append_event(
+                event_type="turn/end",
+                metadata={"turn": turns, "steps": total_steps, "status": "mandatory_tool_missing"},
+            )
+            return "break", updated_final, err, effective_max_turns, slop_retry_done
+
+        if stop_verdict.unverified_stop_gate_error and turns >= effective_max_turns:
+            active_surface.append_event(
+                event_type="turn/end",
+                metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_failed"},
+            )
+            return "break", updated_final, stop_verdict.unverified_stop_gate_error, effective_max_turns, slop_retry_done
+
+        if self._follow_up_queue:
+            if turns >= effective_max_turns:
+                effective_max_turns += 1
+            self._append_follow_up_event(active_surface, turns, total_steps)
+            return "continue", updated_final, None, effective_max_turns, slop_retry_done
+
+        should_retry, sanitized_text, new_slop_done = self._evaluate_anti_slop_retry(
+            active_surface=active_surface,
+            final_text=updated_final,
+            stage_name=stage_name,
+            turns=turns,
+            total_steps=total_steps,
+            effective_max_turns=effective_max_turns,
+            slop_retry_done=slop_retry_done,
+            min_chars=0,
+        )
+        if should_retry:
+            return "continue", updated_final, None, effective_max_turns, new_slop_done
+
+        active_surface.append_event(
+            event_type="turn/end",
+            metadata={"turn": turns, "steps": total_steps, "status": "completed"},
+        )
+        return "break", sanitized_text, None, effective_max_turns, new_slop_done
+
+    def _record_tool_success_side_effects(
+        self,
+        outcome: ToolCallOutcome,
+        call: PlannedToolCall,
+        turn_state: Any,
+        seen_signatures: Set[str],
+        signature_counts: Dict[str, int],
+        sig: str,
+        call_count: int,
+        repeat_suppress_threshold: int,
+    ) -> ToolCallOutcome:
+        """Update guardrail tracking, stop-gate context, and duplicate advisories on tool success."""
+        call_args = call.arguments if isinstance(call.arguments, dict) else {}
+        self.guardrail_controller.record_tool_call(call.name, call_args)
+        self.guardrail_controller.record_success()
+        is_mutating_file_tool = (
+            call.name in FILE_WRITE_TOOLS
+            or call.name in ReadBeforeMutateGuard.MUTATION_TOOLS
+            or (
+                call.name == "file_tools"
+                and str(call_args.get("action") or "").lower()
+                in ("write", "edit", "patch", "replace", "delete", "append", "mkdir", "move", "rename")
+            )
+        )
+        if is_mutating_file_tool:
+            mutated_paths = self._extract_target_paths(call.name, call.arguments)
+            for mp in mutated_paths:
+                if mp not in turn_state.stop_gate_context.mutated_files:
+                    turn_state.stop_gate_context.mutated_files.append(mp)
+            if mutated_paths:
+                turn_state.stop_gate_context.has_unverified_file_edits = True
+
+        res_obj: object = None
+        if outcome.content:
+            try:
+                res_obj = json.loads(outcome.content)
+            except ValueError, TypeError:
+                res_obj = None
+
+        if call.name in (
+            "run_verification_gate",
+            "verify_syntax",
+            "run_terminal_command",
+            "execute_code",
+            "run_command",
+            "terminal",
+            "shell",
+        ):
+            cmd_str = str(call_args.get("command") or call_args.get("cmd") or "").strip().lower()
+            is_shell_tool = call.name in ("run_terminal_command", "run_command", "terminal", "shell")
+            is_trivial_echo = is_shell_tool and (
+                cmd_str in ("", "true", "echo", "echo ok", "rem") or cmd_str.startswith("echo ")
+            )
+            rc_ok = not isinstance(res_obj, dict) or (
+                res_obj.get("returncode", 0) == 0
+                and res_obj.get("exit_code", 0) == 0
+                and res_obj.get("passed", True) is not False
+                and str(res_obj.get("status") or "").lower() not in ("failed", "error", "blocked")
+            )
+            if rc_ok and not is_trivial_echo:
+                turn_state.stop_gate_context.verification_commands_run.append(call.name)
+                turn_state.stop_gate_context.has_unverified_file_edits = False
+
+        if call.name in ("propose_action", "propose_trade") or (
+            call.name == "submit_asset_analysis"
+            and (
+                str(call_args.get("decision") or "").lower() in ("buy", "sell", "long", "short")
+                or (
+                    isinstance(res_obj, dict)
+                    and str(res_obj.get("decision") or "").lower() in ("buy", "sell", "long", "short")
+                )
+            )
+        ):
+            turn_state.stop_gate_context.proposed_actions.append(call_args)
+            turn_state.stop_gate_context.has_unregistered_trade_proposals = False
+
+        seen_signatures.add(sig)
+        signature_counts[sig] = call_count
+        if 2 <= call_count < repeat_suppress_threshold:
+            return ToolCallOutcome(
+                call_id=outcome.call_id,
+                name=outcome.name,
+                content=(
+                    f"{outcome.content}\n[ADVISORY REMINDER: Tool '{call.name}' was already called with identical "
+                    "parameters. Synthesize prior results before retrying.]"
+                ),
+                is_error=outcome.is_error,
+                error_code=outcome.error_code,
+            )
+        return outcome
+
+    async def _execute_planned_tool_call(
+        self,
+        call: PlannedToolCall,
+        recovery: ToolCallRecovery,
+        session: Optional[AsyncSession],
+        turns: int,
+        effective_max_turns: int,
+        effective_approval_cb: Optional[Callable[[str, str, Dict[str, Any]], Any]],
+        effective_require_approval: Optional[bool],
+        raw_sess_id: str,
+        called_tools: Set[str],
+        prefetch_tools: Set[str],
+        unpersisted_validation_failures: Set[str],
+        merged_guard_ctx: Dict[str, Any],
+        seen_signatures: Set[str],
+        signature_counts: Dict[str, int],
+        repeat_suppress_threshold: int,
+        turn_state: Any,
+        interrupted_tools: List[Dict[str, Any]],
+    ) -> ToolCallOutcome:
+        """Validate, safety-check, execute, and record outcomes for a single PlannedToolCall."""
+        if isinstance(call.arguments, dict) and "__parse_error__" in call.arguments:
+            recovery.mark_dispatched(call.call_id)
+            recovery.mark_completed(call.call_id)
+            if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+                unpersisted_validation_failures.add(call.name)
+            else:
+                self.guardrail_controller.record_denial()
+            return ToolCallOutcome(
+                call_id=call.call_id,
+                name=call.name,
+                content=json.dumps(
+                    {
+                        "status": "invalid_tool_arguments",
+                        "error": f"Malformed JSON arguments for '{call.name}': {call.arguments.get('__parse_error__')}",
+                    }
+                ),
+                is_error=True,
+                error_code="INVALID_TOOL_ARGS",
+            )
+
+        args_dict = call.arguments if isinstance(call.arguments, dict) else {}
+        safety_block = await self._check_safety_fortress(
+            call_id=call.call_id,
+            tool_name=call.name,
+            arguments=args_dict,
+            effective_approval_cb=effective_approval_cb,
+            effective_require_approval=effective_require_approval,
+            session_id=raw_sess_id,
+        )
+        if safety_block is not None:
+            recovery.mark_dispatched(call.call_id)
+            recovery.mark_completed(call.call_id)
+            self.guardrail_controller.record_denial()
+            return safety_block
+
+        sig = self.compute_tool_signature(call.name, call.arguments)
+        call_count = signature_counts.get(sig, 0) + 1
+        if call_count >= repeat_suppress_threshold and sig in seen_signatures:
+            recovery.mark_dispatched(call.call_id)
+            recovery.mark_completed(call.call_id)
+            return ToolCallOutcome(
+                call_id=call.call_id,
+                name=call.name,
+                content=json.dumps(
+                    {
+                        "status": "already_executed",
+                        "notice": (
+                            f"Tool '{call.name}' with identical parameters was already executed in this session (anti-oscillation)."
+                        ),
+                    }
+                ),
+                is_error=False,
+            )
+
+        rationale_txt = str(args_dict.get("rationale") or args_dict.get("ssvp_rationale") or "").lower()
+        has_ssvp_rationale = any(
+            kw in rationale_txt for kw in ("cds", "ssvp", "contradiction", "insufficient evidence")
+        )
+        if (
+            turns == 1
+            and call.name == "submit_asset_analysis"
+            and str(args_dict.get("decision", "")).lower() == "wait"
+            and not called_tools
+            and not prefetch_tools
+            and not has_ssvp_rationale
+            and turns < effective_max_turns
+        ):
+            recovery.mark_dispatched(call.call_id)
+            recovery.mark_completed(call.call_id)
+            return ToolCallOutcome(
+                call_id=call.call_id,
+                name=call.name,
+                content=json.dumps(
+                    {
+                        "status": "anti_laziness_nudge",
+                        "notice": "Call at least one analysis/data tool before concluding WAIT.",
+                    }
+                ),
+                is_error=True,
+            )
+
+        guard_verdict = self.guardrail_controller.validate_tool_call(call.name, args_dict, context=merged_guard_ctx)
+        if not guard_verdict.allowed:
+            recovery.mark_dispatched(call.call_id)
+            recovery.mark_completed(call.call_id)
+            if guard_verdict.guard_name == "AntiOscillationGuard":
+                return ToolCallOutcome(
+                    call_id=call.call_id,
+                    name=call.name,
+                    content=json.dumps(
+                        {
+                            "status": "already_executed",
+                            "guard": guard_verdict.guard_name,
+                            "notice": guard_verdict.reason,
+                        }
+                    ),
+                    is_error=False,
+                )
+            if guard_verdict.action in ("reject", "nudge"):
+                if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+                    unpersisted_validation_failures.add(call.name)
+                else:
+                    self.guardrail_controller.record_denial()
+            return ToolCallOutcome(
+                call_id=call.call_id,
+                name=call.name,
+                content=json.dumps(
+                    {
+                        "status": f"guardrail_{guard_verdict.action}",
+                        "guard": guard_verdict.guard_name,
+                        "error": guard_verdict.reason,
+                        "suggested_fix": guard_verdict.suggested_fix,
+                    }
+                ),
+                is_error=guard_verdict.action in ("reject", "nudge"),
+                error_code="GUARDRAIL_BLOCKED",
+            )
+
+        if hasattr(self.compactor, "check_tool_family_quota"):
+            try:
+                allowed_q, quota_warn = self.compactor.check_tool_family_quota(call.name, list(called_tools))
+                if not allowed_q:
+                    recovery.mark_dispatched(call.call_id)
+                    recovery.mark_completed(call.call_id)
+                    return ToolCallOutcome(
+                        call_id=call.call_id,
+                        name=call.name,
+                        content=json.dumps(
+                            {
+                                "status": "quota_exceeded",
+                                "notice": quota_warn or f"Quota exceeded for {call.name}",
+                            }
+                        ),
+                        is_error=False,
+                    )
+            except Exception:
+                pass
+
+        if self.tool_executor is not None and hasattr(self.tool_executor, "get_tool_schema"):
+            schema = self.tool_executor.get_tool_schema(call.name)
+            if inspect.isawaitable(schema):
+                schema = await schema
+            if isinstance(schema, dict):
+                req = schema.get("required") or (schema.get("input_schema") or {}).get("required") or []
+                if isinstance(req, (list, tuple)):
+                    missing_fields = [k for k in req if k not in (call.arguments or {})]
+                    if missing_fields:
+                        recovery.mark_dispatched(call.call_id)
+                        recovery.mark_completed(call.call_id)
+                        return ToolCallOutcome(
+                            call_id=call.call_id,
+                            name=call.name,
+                            content=json.dumps(
+                                {
+                                    "status": "schema_validation_error",
+                                    "error": f"Missing required fields: {missing_fields}",
+                                }
+                            ),
+                            is_error=True,
+                        )
+
+        recovery.mark_dispatched(call.call_id)
+        outcome = await self._execute_tool_with_financial_shield(
+            call_id=call.call_id,
+            tool_name=call.name,
+            arguments=call.arguments,
+            session=session,
+            interrupted_tracker=interrupted_tools,
+        )
+        if not outcome.is_error:
+            outcome = self._record_tool_success_side_effects(
+                outcome=outcome,
+                call=call,
+                turn_state=turn_state,
+                seen_signatures=seen_signatures,
+                signature_counts=signature_counts,
+                sig=sig,
+                call_count=call_count,
+                repeat_suppress_threshold=repeat_suppress_threshold,
+            )
+        else:
+            if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+                unpersisted_validation_failures.add(call.name)
+            else:
+                self.guardrail_controller.record_denial()
+        recovery.mark_completed(call.call_id)
+        return outcome
+
     async def run_loop(
         self,
         session: Optional[AsyncSession],
@@ -872,6 +1826,9 @@ class UnifiedAgentLoop:
         state: Optional[Any] = None,
         cycle_id: Optional[str] = None,
         enforce_mandatory_when_unequipped: bool = False,
+        guard_context: Optional[Dict[str, Any]] = None,
+        approval_callback: Optional[Callable[[str, str, Dict[str, Any]], Any]] = None,
+        require_approval: Optional[bool] = None,
     ) -> AgentExecutionResult:
         """
         Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).
@@ -892,64 +1849,34 @@ class UnifiedAgentLoop:
         effective_parallel_calls = (
             max_parallel_tool_calls if max_parallel_tool_calls is not None else self.max_parallel_tool_calls
         )
+        effective_approval_cb = approval_callback if approval_callback is not None else self.approval_callback
+        effective_require_approval = require_approval if require_approval is not None else self.require_approval
 
         start_time = time.monotonic()
         deadline = start_time + effective_timeout
 
         active_surface = surface or SessionSurface()
+        self._active_surface = active_surface
+        self._fallback_used = False
+        self._next_turn_tool_choice = None
+        is_fresh_surface = not active_surface.nodes
         interrupted_tools: List[Dict[str, Any]] = []
+
+        raw_sess_id = (
+            active_surface.session_id
+            or (
+                str(getattr(session, "session_id", ""))
+                if session is not None and getattr(session, "session_id", None)
+                else ""
+            )
+            or cycle_id
+            or f"loop_{id(active_surface)}"
+        )
+        tool_session_token = bind_tool_session_id(raw_sess_id)
 
         # Scoping Discipline: append system/message and initial messages strictly at session start
         if not active_surface.nodes:
-            volatile_overlay = ""
-            resolved_sys: Any = system_prompt
-            if isinstance(system_prompt, tuple) and len(system_prompt) >= 2:
-                resolved_sys = system_prompt[0]
-                volatile_overlay = str(system_prompt[1] or "")
-            else:
-                assemble_fn = getattr(system_prompt, "assemble", None)
-                if callable(assemble_fn):
-                    provider_name = str(getattr(self.llm_client, "provider_name", "default") or "default").lower()
-                    resolved_sys = assemble_fn(provider=provider_name, quarantine_volatile=True)
-                    volatile_overlay = str(getattr(system_prompt, "tier3_volatile", "") or "")
-
-            system_update_note = ""
-            if self._surface_node_0 is None and resolved_sys:
-                self._surface_node_0 = resolved_sys
-            elif self._surface_node_0 is not None and resolved_sys and resolved_sys != self._surface_node_0:
-                system_update_note = f"[SYSTEM INSTRUCTION UPDATE]: {resolved_sys}"
-            effective_sys = self._surface_node_0 if self._surface_node_0 is not None else resolved_sys
-            if effective_sys:
-                active_surface.append_event(
-                    event_type="system/message",
-                    message={"role": "system", "content": effective_sys},
-                    surface_op="append",
-                )
-            cloned_msgs = [dict(m) for m in messages]
-            if volatile_overlay:
-                overlay_block = f"<volatile_overlay>\n{volatile_overlay}\n</volatile_overlay>"
-                injected_overlay = False
-                for m_copy in reversed(cloned_msgs):
-                    if m_copy.get("role") == "user" and isinstance(m_copy.get("content"), str):
-                        m_copy["content"] = f"{m_copy['content']}\n\n{overlay_block}"
-                        injected_overlay = True
-                        break
-                if not injected_overlay:
-                    cloned_msgs.append({"role": "user", "content": overlay_block})
-            for m_copy in cloned_msgs:
-                role = m_copy.get("role", "user")
-                evt_type = "user/message" if role == "user" else "assistant/message"
-                active_surface.append_event(
-                    event_type=evt_type,
-                    message=m_copy,
-                    surface_op="append",
-                )
-            if system_update_note:
-                active_surface.append_event(
-                    event_type="user/message",
-                    message={"role": "user", "content": system_update_note},
-                    surface_op="append",
-                )
+            self._seed_surface_initial_events(active_surface, system_prompt, messages)
 
         turns = 0
         total_steps = 0
@@ -971,25 +1898,63 @@ class UnifiedAgentLoop:
         signature_counts: Dict[str, int] = {}
         repeat_suppress_threshold = int((self.settings or {}).get("repeat_tool_suppress_threshold", 2))
         active_tools: List[Dict[str, Any]] = list(tools or [])
-        fallback_used = False
         dedup_refunds_used = 0
         prefetch_tools: Set[str] = set(getattr(self, "_active_prefetch_tools", set()) or set())
+        if not prefetch_tools and self.tool_executor is not None:
+            exec_prefetch = getattr(self.tool_executor, "prefetch_satisfied_tools", None)
+            if exec_prefetch:
+                prefetch_tools.update(exec_prefetch)
         unpersisted_validation_failures: Set[str] = set()
         stall_reminders_sent = 0
+        empty_attempts = 0
+        max_tool_result_chars = int((self.settings or {}).get("max_tool_result_chars", 8000))
 
-        from monika.application.agent.harness.stall_guard import StallGuard
-        from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
+        merged_guard_ctx: Dict[str, Any] = dict(self.guard_context)
+        if guard_context:
+            merged_guard_ctx.update(guard_context)
+        merged_guard_ctx.setdefault("stage_name", stage_name)
+        merged_guard_ctx.setdefault("task_role", self.task_role or stage_name)
+        merged_guard_ctx.setdefault("domain_profile", self.domain_profile)
+        active_tool_name_set = {
+            str(t.get("name") or (t.get("function") or {}).get("name") or "")
+            for t in active_tools
+            if isinstance(t, dict)
+        }
+        has_read_tools = any(
+            (
+                t_name in DATA_READ_TOOLS
+                or t_name.startswith(("get_", "read_", "query_", "fetch_", "search_"))
+                or t_name == "load_tool_category"
+            )
+            and t_name not in TERMINAL_ACTION_TOOLS
+            for t_name in active_tool_name_set
+        )
+        merged_guard_ctx.setdefault("has_read_tools_available", has_read_tools)
+        if prefetch_tools:
+            merged_guard_ctx["prefetch_satisfied_tools"] = set(prefetch_tools)
+
         from monika.application.agent.turn_phase_machine import TurnState
 
-        stall_guard = StallGuard()
+        if is_fresh_surface:
+            if hasattr(self.stall_guard, "reset"):
+                self.stall_guard.reset()
+            self.empty_response_guard.reset()
         last_user_text = ""
         if messages:
             last_user_text = str(messages[-1].get("content", "") or "")
         turn_state = TurnState(
             turn_id="turn_0",
-            session_id=active_surface.session_id or "default",
+            session_id=raw_sess_id,
             user_prompt=last_user_text,
         )
+
+        if self.domain_profile in ("coding", "cua", "general", "chat") or any(
+            kw in stage_name.lower() for kw in ("code", "coding", "cua", "general", "chat", "fix", "patch", "build")
+        ):
+            try:
+                await self.physical_deliverable_gate.capture_git_snapshot_async()
+            except Exception as snap_err:
+                logger.debug(f"[UnifiedAgentLoop] Async git snapshot capture skipped: {snap_err}")
 
         if state is not None and hasattr(state, "mark_running"):
             state.mark_running()
@@ -1028,165 +1993,23 @@ class UnifiedAgentLoop:
                 )
 
                 # 1. In-Flight Steering Drainage with Emergency ESTOP check
-                drained_steering = []
-                while self._steering_queue:
-                    drained_steering.append(self._steering_queue.popleft())
-                if steering_queue is not None:
-                    if hasattr(steering_queue, "popleft"):
-                        while steering_queue:
-                            try:
-                                drained_steering.append(steering_queue.popleft())
-                            except IndexError:
-                                break
-                    elif hasattr(steering_queue, "drain_steering"):
-                        drained_steering.extend(steering_queue.drain_steering())
-
-                for s_msg in drained_steering:
-                    s_content = (
-                        s_msg.get("content", str(s_msg))
-                        if isinstance(s_msg, dict)
-                        else getattr(s_msg, "content", str(s_msg))
-                    )
-                    s_sender = s_msg.get("sender") if isinstance(s_msg, dict) else getattr(s_msg, "sender", None)
-                    if re.search(r"\b(?:ESTOP|HALT_AGENT|ABORT_LOOP)\b", s_content.upper()):
-                        logger.critical(
-                            f"[UnifiedAgentLoop] Emergency steering directive detected: {s_content}. Aborting loop."
-                        )
-                        raise asyncio.CancelledError(f"Emergency stop: {s_content}")
-
-                    directive_prefix = (
-                        f"[{str(s_sender).upper()} STEERING DIRECTIVE]" if s_sender else "[OPERATOR DIRECTIVE]"
-                    )
-                    active_surface.append_event(
-                        event_type="user/message",
-                        message={"role": "user", "content": f"{directive_prefix}: {s_content}"},
-                        surface_op="append",
-                    )
+                self._drain_steering_directives(active_surface, steering_queue)
 
                 # Derive model-visible messages incrementally from surface
                 current_messages = active_surface.derive_messages(include_system=False)
 
                 # Step execution with bounded in-step retry for transient failures
-                response = None
-                in_step_retries = 0
-                step_error: Optional[Exception] = None
-
-                while in_step_retries <= MAX_IN_STEP_RETRIES:
-                    total_steps += 1
-                    active_surface.append_event(
-                        event_type="step/start",
-                        metadata={"turn": turns, "step": total_steps, "global_step": total_steps},
-                    )
-                    try:
-                        step_llm_start = time.monotonic()
-                        sys_prompt_for_llm = self._surface_node_0 if self._surface_node_0 is not None else system_prompt
-                        msgs_for_llm = copy.deepcopy(current_messages)
-                        async with asyncio.timeout(effective_timeout):
-                            if hasattr(self.llm_client, "run_tool_agent"):
-                                response = await self.llm_client.run_tool_agent(
-                                    msgs_for_llm,
-                                    active_tools,
-                                    sys_prompt_for_llm,
-                                )
-                            elif hasattr(self.llm_client, "generate_with_tools"):
-                                response = await self.llm_client.generate_with_tools(
-                                    messages=msgs_for_llm,
-                                    tools=active_tools,
-                                    system_prompt=sys_prompt_for_llm,
-                                )
-                            elif hasattr(self.llm_client, "generate"):
-                                # Text-only fallback
-                                txt = await self.llm_client.generate(
-                                    prompt=msgs_for_llm[-1].get("content", "") if msgs_for_llm else "",
-                                    system=sys_prompt_for_llm,
-                                )
-                                response = type("TextResponse", (), {"content": txt, "usage": None})()
-                            else:
-                                raise RuntimeError("Configured LLM client has no compatible generation interface")
-
-                        phase_latencies[f"turn_{turns}_step_{total_steps}_llm"] = time.monotonic() - step_llm_start
-                        step_error = None
-                        break
-                    except TimeoutError as exc:
-                        step_error = TimeoutError(f"LLM call timed out after {int(effective_timeout)}s")
-                        if in_step_retries < 1:
-                            in_step_retries += 1
-                            logger.warning(
-                                f"[UnifiedAgentLoop] Timeout on turn {turns} step {total_steps}; retrying once."
-                            )
-                            continue
-                        logger.error(f"[UnifiedAgentLoop] {step_error}")
-                        break
-                    except Exception as exc:
-                        step_error = exc
-                        err_str = str(exc).lower()
-                        if (
-                            "maximum context length" in err_str
-                            or "context_length_exceeded" in err_str
-                            or "too many tokens" in err_str
-                        ) and in_step_retries < MAX_IN_STEP_RETRIES:
-                            in_step_retries += 1
-                            logger.warning(
-                                f"[UnifiedAgentLoop] Context overflow on turn {turns}; invoking emergency compaction."
-                            )
-                            current_messages = self.compactor.emergency_compact(current_messages)
-                            continue
-                        if self._is_transient_error(exc) and in_step_retries < MAX_IN_STEP_RETRIES:
-                            in_step_retries += 1
-                            backoff = min(2.0**in_step_retries, 10.0)
-                            logger.warning(
-                                f"[UnifiedAgentLoop] Transient error on turn {turns} step {total_steps} "
-                                f"({exc}). In-step retry {in_step_retries}/{MAX_IN_STEP_RETRIES} in {backoff:.1f}s."
-                            )
-                            await asyncio.sleep(backoff)
-                        else:
-                            logger.error(f"[UnifiedAgentLoop] Fatal error on turn {turns}: {exc}")
-                            break
-
-                if (
-                    (step_error is not None or response is None)
-                    and not fallback_used
-                    and self.fallback_client is not None
-                ):
-                    from monika.application.agent.harness.message_repair import transform_messages_for_target_model
-
-                    fallback_used = True
-                    self.llm_client = self.fallback_client
-                    tgt_prov = str(
-                        getattr(self.llm_client, "provider", "") or getattr(self.llm_client, "provider_name", "") or ""
-                    )
-                    tgt_model = str(
-                        getattr(self.llm_client, "model", "") or getattr(self.llm_client, "model_name", "") or ""
-                    )
-                    for evt in active_surface._event_by_seq.values():
-                        if evt.message and evt.message.get("role") in ("assistant", "model"):
-                            transformed = transform_messages_for_target_model(
-                                [evt.message],
-                                target_provider=tgt_prov,
-                                target_model=tgt_model,
-                            )
-                            if transformed:
-                                evt.message.clear()
-                                evt.message.update(transformed[0])
-                    current_messages = active_surface.derive_messages(include_system=False)
-                    sys_prompt_for_llm = self._surface_node_0 if self._surface_node_0 is not None else system_prompt
-                    step_error = None
-                    try:
-                        if hasattr(self.llm_client, "run_tool_agent"):
-                            response = await self.llm_client.run_tool_agent(
-                                copy.deepcopy(current_messages),
-                                active_tools,
-                                sys_prompt_for_llm,
-                            )
-                        elif hasattr(self.llm_client, "generate_with_tools"):
-                            response = await self.llm_client.generate_with_tools(
-                                messages=copy.deepcopy(current_messages),
-                                tools=active_tools,
-                                system_prompt=sys_prompt_for_llm,
-                            )
-                    except Exception as fb_exc:
-                        step_error = fb_exc
-                        response = None
+                response, step_error, total_steps = await self._execute_llm_turn_with_retries(
+                    active_surface=active_surface,
+                    current_messages=current_messages,
+                    active_tools=active_tools,
+                    system_prompt=system_prompt,
+                    turns=turns,
+                    total_steps=total_steps,
+                    effective_timeout=effective_timeout,
+                    stage_name=stage_name,
+                    phase_latencies=phase_latencies,
+                )
 
                 if step_error is not None or response is None:
                     error_msg = f"LLM generation failed on turn {turns} step {total_steps}: {step_error}"
@@ -1231,6 +2054,52 @@ class UnifiedAgentLoop:
                     ) / Decimal("1000000")
                 turn_cost_dec += step_cost_dec
                 turn_cost_usd = float(turn_cost_dec)
+
+                prov_name = str(
+                    getattr(self.llm_client, "provider_name", None)
+                    or getattr(self.llm_client, "provider", None)
+                    or "unknown"
+                )
+                model_str = model_id or "unknown"
+                if not tool_calls and self.empty_response_guard.is_empty_response(extracted_text, out_tok):
+                    self.empty_response_guard.record_empty_response(prov_name, model_str, stop_reason or "empty")
+                    empty_attempts += 1
+                    eligible, retry_reason = self.empty_response_guard.evaluate_retry_eligibility(
+                        provider=prov_name,
+                        model=model_str,
+                        finish_reason=stop_reason or "empty",
+                        current_attempt=empty_attempts - 1,
+                        estimated_input_cost_usd=float(step_cost_dec),
+                    )
+                    ladder_action = self.empty_response_guard.get_recovery_ladder_action(
+                        provider=prov_name,
+                        model=model_str,
+                        attempt=empty_attempts,
+                        raw_response=extracted_text,
+                        task_role=self.task_role or stage_name,
+                    )
+                    if not eligible or ladder_action.step >= 6:
+                        self._try_fallback_swap(stage_name, RuntimeError(retry_reason))
+                    if turns < effective_max_turns:
+                        logger.warning(
+                            f"[UnifiedAgentLoop] Empty response recovery step {ladder_action.step} "
+                            f"({ladder_action.action_type}) on turn {turns}: {retry_reason}"
+                        )
+                        active_surface.append_event(
+                            event_type="user/message",
+                            message={
+                                "role": "user",
+                                "content": f"<system-reminder type='empty-recovery'>{ladder_action.instruction}</system-reminder>",
+                            },
+                            surface_op="append",
+                        )
+                        active_surface.append_event(
+                            event_type="turn/end",
+                            metadata={"turn": turns, "steps": total_steps, "status": "empty_recovery"},
+                        )
+                        continue
+                elif extracted_text or tool_calls:
+                    self.empty_response_guard.record_successful_response(prov_name, model_str)
 
                 if extracted_text:
                     final_text = extracted_text
@@ -1285,138 +2154,32 @@ class UnifiedAgentLoop:
 
                 # If no tool calls emitted, audit completion via TurnStopAuditor
                 if not tool_calls:
-                    derived_msgs = active_surface.derive_messages(include_system=True)
-                    pre_audit_len = len(derived_msgs)
-                    active_tool_names = {
-                        str(t.get("name") or (t.get("function") or {}).get("name") or "")
-                        for t in (tools or [])
-                        if isinstance(t, dict)
-                    }
-                    mandatory_for_stage = self.get_mandatory_tool_for_stage(stage_name)
-                    audit_stage_name = (
-                        stage_name
-                        if (
-                            not mandatory_for_stage
-                            or mandatory_for_stage in active_tool_names
-                            or enforce_mandatory_when_unequipped
-                        )
-                        else f"unequipped_{stage_name}"
-                    )
-                    stop_verdict = TurnStopAuditor.audit_completion(
-                        harness=self,
-                        current_messages=derived_msgs,
-                        final_text=extracted_text or "",
-                        stage_name=audit_stage_name,
-                        stage_symbol=None,
+                    (
+                        action,
+                        final_text,
+                        audit_err,
+                        effective_max_turns,
+                        slop_retry_done,
+                    ) = await self._handle_no_tool_calls_turn(
+                        active_surface=active_surface,
+                        active_tools=active_tools,
+                        stage_name=stage_name,
+                        enforce_mandatory_when_unequipped=enforce_mandatory_when_unequipped,
+                        extracted_text=extracted_text or "",
+                        final_text=final_text,
                         turns=turns,
+                        total_steps=total_steps,
                         effective_max_turns=effective_max_turns,
                         called_tools=called_tools,
                         unpersisted_validation_failures=unpersisted_validation_failures,
                         turn_state=turn_state,
                         tool_calls_made=tool_calls_made,
-                        emergency_recovery_turns_used=0,
-                        max_emergency_recovery_turns=1,
+                        slop_retry_done=slop_retry_done,
                     )
-                    if not stop_verdict.can_break:
-                        new_audit_msgs = derived_msgs[pre_audit_len:]
-                        has_followup = any("FOLLOW-UP" in str(m.get("content", "")) for m in new_audit_msgs)
-                        if has_followup and turns >= effective_max_turns:
-                            effective_max_turns += 1
-                    if not stop_verdict.can_break and turns < effective_max_turns:
-                        for new_msg in derived_msgs[pre_audit_len:]:
-                            role = new_msg.get("role", "user")
-                            evt_type = "user/message" if role == "user" else "assistant/message"
-                            active_surface.append_event(
-                                event_type=evt_type,
-                                message=new_msg,
-                                surface_op="append",
-                            )
-                        active_surface.append_event(
-                            event_type="turn/end",
-                            metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_nudge"},
-                        )
+                    if audit_err is not None:
+                        error_msg = audit_err
+                    if action == "continue":
                         continue
-                    final_text = stop_verdict.final_text or final_text
-                    if (
-                        mandatory_for_stage
-                        and audit_stage_name == stage_name
-                        and mandatory_for_stage not in called_tools
-                        and turns >= effective_max_turns
-                    ):
-                        error_msg = (
-                            stop_verdict.unverified_stop_gate_error
-                            or f"Mandatory submission tool '{mandatory_for_stage}' was never called before max turns ({effective_max_turns})."
-                        )
-                        active_surface.append_event(
-                            event_type="turn/end",
-                            metadata={"turn": turns, "steps": total_steps, "status": "mandatory_tool_missing"},
-                        )
-                        break
-                    if stop_verdict.unverified_stop_gate_error and turns >= effective_max_turns:
-                        error_msg = stop_verdict.unverified_stop_gate_error
-                        active_surface.append_event(
-                            event_type="turn/end",
-                            metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_failed"},
-                        )
-                        break
-
-                    if self._follow_up_queue:
-                        if turns >= effective_max_turns:
-                            effective_max_turns += 1
-                        f_msg = self._follow_up_queue.popleft()
-                        f_content = (
-                            f_msg.get("content", str(f_msg))
-                            if isinstance(f_msg, dict)
-                            else getattr(f_msg, "content", str(f_msg))
-                        )
-                        f_sender = f_msg.get("sender") if isinstance(f_msg, dict) else getattr(f_msg, "sender", None)
-                        f_prefix = f"[{str(f_sender).upper()} FOLLOW-UP TASK]" if f_sender else "[FOLLOW-UP]"
-                        active_surface.append_event(
-                            event_type="user/message",
-                            message={"role": "user", "content": f"{f_prefix}: {f_content}"},
-                            surface_op="append",
-                        )
-                        active_surface.append_event(
-                            event_type="turn/end",
-                            metadata={"turn": turns, "steps": total_steps, "status": "follow_up"},
-                        )
-                        continue
-
-                    from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
-
-                    if final_text and not slop_retry_done and turns < effective_max_turns:
-                        slop_verdict = AntiSlopQualityGate.evaluate(
-                            final_text,
-                            stage_name=stage_name,
-                            require_quantitative_grounding=(self.domain_profile == "trading"),
-                            forbid_emojis=(self.domain_profile in ("trading", "coding")),
-                        )
-                        if not slop_verdict.passed:
-                            slop_retry_done = True
-                            active_surface.append_event(
-                                event_type="user/message",
-                                message={
-                                    "role": "user",
-                                    "content": (
-                                        f"<system-reminder type='quality-gate'>"
-                                        f"Output rejected by AntiSlopQualityGate ({'; '.join(slop_verdict.violations)}). "
-                                        "Provide a grounded, concise, complete answer without placeholders or filler."
-                                        "</system-reminder>"
-                                    ),
-                                },
-                                surface_op="append",
-                            )
-                            active_surface.append_event(
-                                event_type="turn/end",
-                                metadata={"turn": turns, "steps": total_steps, "status": "quality_retry"},
-                            )
-                            continue
-                    final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
-
-                    active_surface.append_event(
-                        event_type="turn/end",
-                        metadata={"turn": turns, "steps": total_steps, "status": "completed"},
-                    )
                     break
 
                 # Refuse truncated tool calls safely when output hit max_tokens/length
@@ -1476,131 +2239,38 @@ class UnifiedAgentLoop:
                     planned_calls = self._detect_intra_batch_dependencies(raw_planned)
 
                     async def _execute_single_call(call: PlannedToolCall) -> ToolCallOutcome:
-                        sig = self.compute_tool_signature(call.name, call.arguments)
-                        call_count = signature_counts.get(sig, 0) + 1
-                        if call_count >= repeat_suppress_threshold and sig in seen_signatures:
-                            recovery.mark_dispatched(call.call_id)
-                            recovery.mark_completed(call.call_id)
-                            return ToolCallOutcome(
-                                call_id=call.call_id,
-                                name=call.name,
-                                content=json.dumps(
-                                    {
-                                        "status": "already_executed",
-                                        "notice": (
-                                            f"Tool '{call.name}' with identical parameters was already executed "
-                                            "in this session (anti-oscillation)."
-                                        ),
-                                    }
-                                ),
-                                is_error=False,
-                            )
-
-                        rationale_txt = str(
-                            (call.arguments or {}).get("rationale")
-                            or (call.arguments or {}).get("ssvp_rationale")
-                            or ""
-                        ).lower()
-                        has_ssvp_rationale = any(
-                            kw in rationale_txt for kw in ("cds", "ssvp", "contradiction", "insufficient evidence")
-                        )
-                        if (
-                            turns == 1
-                            and call.name == "submit_asset_analysis"
-                            and str((call.arguments or {}).get("decision", "")).lower() == "wait"
-                            and not called_tools
-                            and not prefetch_tools
-                            and not has_ssvp_rationale
-                            and turns < effective_max_turns
-                        ):
-                            recovery.mark_dispatched(call.call_id)
-                            recovery.mark_completed(call.call_id)
-                            return ToolCallOutcome(
-                                call_id=call.call_id,
-                                name=call.name,
-                                content=json.dumps(
-                                    {
-                                        "status": "anti_laziness_nudge",
-                                        "notice": "Call at least one analysis/data tool before concluding WAIT.",
-                                    }
-                                ),
-                                is_error=True,
-                            )
-
-                        if hasattr(self.compactor, "check_tool_family_quota"):
-                            try:
-                                allowed_q, quota_warn = self.compactor.check_tool_family_quota(
-                                    call.name, list(called_tools)
-                                )
-                                if not allowed_q:
-                                    recovery.mark_dispatched(call.call_id)
-                                    recovery.mark_completed(call.call_id)
-                                    return ToolCallOutcome(
-                                        call_id=call.call_id,
-                                        name=call.name,
-                                        content=json.dumps(
-                                            {
-                                                "status": "quota_exceeded",
-                                                "notice": quota_warn or f"Quota exceeded for {call.name}",
-                                            }
-                                        ),
-                                        is_error=False,
-                                    )
-                            except Exception:
-                                pass
-
-                        if self.tool_executor is not None and hasattr(self.tool_executor, "get_tool_schema"):
-                            schema = self.tool_executor.get_tool_schema(call.name)
-                            if isinstance(schema, dict):
-                                req = schema.get("required") or (schema.get("input_schema") or {}).get("required") or []
-                                if isinstance(req, (list, tuple)):
-                                    missing_fields = [k for k in req if k not in (call.arguments or {})]
-                                    if missing_fields:
-                                        recovery.mark_dispatched(call.call_id)
-                                        recovery.mark_completed(call.call_id)
-                                        return ToolCallOutcome(
-                                            call_id=call.call_id,
-                                            name=call.name,
-                                            content=json.dumps(
-                                                {
-                                                    "status": "schema_validation_error",
-                                                    "error": f"Missing required fields: {missing_fields}",
-                                                }
-                                            ),
-                                            is_error=True,
-                                        )
-
-                        recovery.mark_dispatched(call.call_id)
-                        outcome = await self._execute_tool_with_financial_shield(
-                            call_id=call.call_id,
-                            tool_name=call.name,
-                            arguments=call.arguments,
+                        return await self._execute_planned_tool_call(
+                            call=call,
+                            recovery=recovery,
                             session=session,
-                            interrupted_tracker=interrupted_tools,
+                            turns=turns,
+                            effective_max_turns=effective_max_turns,
+                            effective_approval_cb=effective_approval_cb,
+                            effective_require_approval=effective_require_approval,
+                            raw_sess_id=raw_sess_id,
+                            called_tools=called_tools,
+                            prefetch_tools=prefetch_tools,
+                            unpersisted_validation_failures=unpersisted_validation_failures,
+                            merged_guard_ctx=merged_guard_ctx,
+                            seen_signatures=seen_signatures,
+                            signature_counts=signature_counts,
+                            repeat_suppress_threshold=repeat_suppress_threshold,
+                            turn_state=turn_state,
+                            interrupted_tools=interrupted_tools,
                         )
-                        if not outcome.is_error:
-                            seen_signatures.add(sig)
-                            signature_counts[sig] = call_count
-                            if 2 <= call_count < repeat_suppress_threshold:
-                                outcome = ToolCallOutcome(
-                                    call_id=outcome.call_id,
-                                    name=outcome.name,
-                                    content=f"{outcome.content}\n[ADVISORY REMINDER: Tool '{call.name}' was already called with identical parameters. Synthesize prior results before retrying.]",
-                                    is_error=outcome.is_error,
-                                    error_code=outcome.error_code,
-                                )
-                        recovery.mark_completed(call.call_id)
-                        return outcome
 
                     outcomes = await scheduler.execute_batch(
                         calls=planned_calls,
                         execute_fn=_execute_single_call,
                     )
 
+                    mandatory_tool = self.get_mandatory_tool_for_stage(stage_name)
                     for outcome in outcomes:
                         tool_calls_made += 1
                         if not outcome.is_error:
                             called_tools.add(outcome.name)
+                            if outcome.name == mandatory_tool:
+                                unpersisted_validation_failures.discard(outcome.name)
                             if outcome.name == "load_tool_category":
                                 try:
                                     loaded_payload = json.loads(outcome.content)
@@ -1623,18 +2293,23 @@ class UnifiedAgentLoop:
                                                     existing_names.add(s_name)
                                 except Exception:
                                     pass
-                        stall_guard.record_call(outcome.name, outcome.content, turn_idx=turns)
+                        self.stall_guard.record_call(outcome.name, outcome.content, turn_idx=turns)
+                        pruned_content = self.general_tool_pruner.prune_by_tool_type(
+                            outcome.name,
+                            outcome.content,
+                            max_chars=max_tool_result_chars,
+                        )
                         active_surface.append_event(
                             event_type="tool/result",
                             message={
                                 "role": "tool",
                                 "tool_call_id": outcome.call_id,
-                                "content": outcome.content,
+                                "content": pruned_content,
                             },
                             surface_op="append",
                         )
 
-                    is_stalled, should_abort, stall_reason = stall_guard.check_stall()
+                    is_stalled, should_abort, stall_reason = self.stall_guard.check_stall()
                     if should_abort:
                         error_msg = f"StallGuard aborted loop: {stall_reason}"
                         break
@@ -1663,7 +2338,6 @@ class UnifiedAgentLoop:
                         turns = max(0, turns - 1)
                         dedup_refunds_used += 1
 
-                    mandatory_tool = self.get_mandatory_tool_for_stage(stage_name)
                     if mandatory_tool and any(
                         o.name == mandatory_tool
                         and not o.is_error
@@ -1678,8 +2352,48 @@ class UnifiedAgentLoop:
                         )
                         for o in outcomes
                     ):
+                        if self._follow_up_queue:
+                            if turns >= effective_max_turns:
+                                effective_max_turns += 1
+                            self._append_follow_up_event(active_surface, turns, total_steps)
+                            continue
+                        if self.todo_state and self.todo_state.has_items():
+                            all_done, todo_audit_msg = self.todo_state.audit_completion()
+                            if not all_done and turns < effective_max_turns:
+                                active_surface.append_event(
+                                    event_type="user/message",
+                                    message={
+                                        "role": "user",
+                                        "content": (
+                                            f"[CRITICAL TODO AUDIT]: You have unfinished items in your TODO list:\n"
+                                            f"{todo_audit_msg}\nPlease complete or resolve them before finalizing."
+                                        ),
+                                    },
+                                    surface_op="append",
+                                )
+                                active_surface.append_event(
+                                    event_type="turn/end",
+                                    metadata={"turn": turns, "steps": total_steps, "status": "todo_audit"},
+                                )
+                                continue
+                        should_retry, final_text, slop_retry_done = self._evaluate_anti_slop_retry(
+                            active_surface=active_surface,
+                            final_text=final_text,
+                            stage_name=stage_name,
+                            turns=turns,
+                            total_steps=total_steps,
+                            effective_max_turns=effective_max_turns,
+                            slop_retry_done=slop_retry_done,
+                            min_chars=80,
+                        )
+                        if should_retry:
+                            continue
                         logger.info(
                             f"[UnifiedAgentLoop] Mandatory tool '{mandatory_tool}' persisted on turn {turns}; concluding cleanly."
+                        )
+                        active_surface.append_event(
+                            event_type="turn/end",
+                            metadata={"turn": turns, "steps": total_steps, "status": "completed"},
                         )
                         break
                 except asyncio.CancelledError:
@@ -1740,6 +2454,7 @@ class UnifiedAgentLoop:
             error_msg = "Execution cancelled."
             raise
         finally:
+            reset_tool_session_id(tool_session_token)
             if state is not None and hasattr(state, "mark_idle"):
                 state.mark_idle()
             # Financial Reconciler Hook: If any protected broker tool was interrupted, invoke reconciliation
@@ -1762,7 +2477,7 @@ class UnifiedAgentLoop:
                     input_tokens=total_input_tokens,
                     output_tokens=total_output_tokens,
                     session=session,
-                    task_role=stage_name,
+                    task_role=self.task_role or stage_name,
                     cached_tokens=total_cached_tokens,
                     thinking_tokens=total_thinking_tokens,
                     from_agent_harness=True,
@@ -1909,6 +2624,9 @@ class UnifiedAgentLoop:
             state=kwargs.get("state"),
             cycle_id=kwargs.get("cycle_id"),
             enforce_mandatory_when_unequipped=bool(kwargs.get("enforce_mandatory_when_unequipped", False)),
+            guard_context=kwargs.get("guard_context"),
+            approval_callback=kwargs.get("approval_callback"),
+            require_approval=kwargs.get("require_approval"),
         )
 
     @staticmethod

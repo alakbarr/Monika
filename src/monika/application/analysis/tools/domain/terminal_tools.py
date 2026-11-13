@@ -15,24 +15,42 @@ Tools registered:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import json
 import logging
+import threading
 from typing import Any, List, Optional
 
 from pydantic import BaseModel, Field
 
+from monika.application.analysis.tools.session_scope import (
+    DEFAULT_TOOL_SESSION_ID,
+    get_or_create_session_slot,
+    resolve_tool_session_id,
+)
 from monika.application.analysis.tools.terminal_process_engine import TerminalProcessEngine
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.TerminalTools")
 
-# Global singleton process engine instance
+# Default singleton process engine instance preserved for backward compatibility
 _TERMINAL_ENGINE = TerminalProcessEngine()
+_SESSION_TERMINAL_ENGINES: OrderedDict[str, TerminalProcessEngine] = OrderedDict(
+    [(DEFAULT_TOOL_SESSION_ID, _TERMINAL_ENGINE)]
+)
+_TERMINAL_ENGINE_LOCK = threading.Lock()
 
 
-def get_terminal_process_engine() -> TerminalProcessEngine:
-    """Return the global TerminalProcessEngine singleton."""
-    return _TERMINAL_ENGINE
+def get_terminal_process_engine(session_id: Optional[str] = None, context: Any = None) -> TerminalProcessEngine:
+    """Return the TerminalProcessEngine scoped to the active or explicit session."""
+    sid = resolve_tool_session_id(context=context, session_id=session_id)
+    return get_or_create_session_slot(
+        _SESSION_TERMINAL_ENGINES,
+        _TERMINAL_ENGINE,
+        TerminalProcessEngine,
+        session_id=sid,
+        lock=_TERMINAL_ENGINE_LOCK,
+    )
 
 
 class TerminalInput(BaseModel):
@@ -80,8 +98,9 @@ async def handle_terminal(
     context: Optional[Any] = None,
 ) -> str:
     """Execute shell command with auto-demotion to background if long-running."""
+    engine = get_terminal_process_engine(context=context)
     result = await asyncio.to_thread(
-        _TERMINAL_ENGINE.execute,
+        engine.execute,
         command=params.command,
         workdir=params.workdir,
         timeout=int(params.timeout),
@@ -111,11 +130,12 @@ async def handle_process_manage(
 ) -> str:
     """Manage background processes: list, poll, view log, terminate, or transfer ownership."""
     action = params.action.lower().strip()
+    engine = get_terminal_process_engine(context=context)
 
     if action == "list":
-        with _TERMINAL_ENGINE._lock:
+        with engine._lock:
             active_list = []
-            for sid, p in _TERMINAL_ENGINE._processes.items():
+            for sid, p in engine._processes.items():
                 active_list.append(
                     {
                         "session_id": sid,
@@ -132,11 +152,11 @@ async def handle_process_manage(
         return "[ERROR] 'session_id' is required for action: " + action
 
     if action == "poll":
-        res = _TERMINAL_ENGINE.poll_process(params.session_id)
+        res = engine.poll_process(params.session_id)
         return json.dumps(res, indent=2)
 
     elif action == "log":
-        res = _TERMINAL_ENGINE.read_log(
+        res = engine.read_log(
             session_id=params.session_id,
             offset=params.offset,
             limit=params.limit,
@@ -144,13 +164,13 @@ async def handle_process_manage(
         return json.dumps(res, indent=2)
 
     elif action == "kill":
-        res = _TERMINAL_ENGINE.kill_process(params.session_id)
+        res = engine.kill_process(params.session_id)
         return json.dumps(res, indent=2)
 
     elif action == "handoff":
         if not params.new_owner_agent_id:
             return "[ERROR] 'new_owner_agent_id' is required for handoff."
-        res = _TERMINAL_ENGINE.handoff_process(
+        res = engine.handoff_process(
             session_id=params.session_id,
             new_owner_agent_id=params.new_owner_agent_id,
         )

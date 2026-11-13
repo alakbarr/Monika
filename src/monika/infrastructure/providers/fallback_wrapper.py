@@ -100,6 +100,7 @@ class FallbackClientWrapper(BaseLLMClient):
         self._slot_backoff_count: dict[str, int] = self._shared_role_backoff[self.task_role]
         self._primary_cooldown_until = self._slot_cooldowns.get("primary")
         self._active_slot: str = "primary"
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
         try:
             primary_provider = factory._resolve_provider(primary, role_config=role_config, slot_name="primary")
@@ -683,17 +684,20 @@ class FallbackClientWrapper(BaseLLMClient):
                             self._primary_cooldown_until = self._slot_cooldowns[slot_name]
                         break
 
-                    # Normalize metadata when fallback generative LLM answers a Jev-intended task
-                    if provider != "typesafe" and isinstance(result, dict):
-                        result.setdefault("_confidence", 0.85)
-                        result.setdefault("_is_fallback", True)
-                        if "_is_high_confidence" not in result:
-                            result["_is_high_confidence"] = True
+                    if isinstance(result, dict):
+                        result = dict(result)
+                        is_jev_fallback = provider != "typesafe" and kwargs.get("jev_questions") is not None
+                        # Normalize metadata only when a fallback slot ran or a generative LLM answered a Jev task
+                        if is_jev_fallback:
+                            result.setdefault("_confidence", 0.85)
+                            result.setdefault("_is_fallback", True)
+                            result.setdefault("_is_high_confidence", True)
+                        elif slot_name != "primary":
+                            result.setdefault("_is_fallback", True)
+                        result["model_used"] = model
 
                     self.model = model
                     self._active_slot = slot_name
-                    if isinstance(result, dict):
-                        result["model_used"] = model
                     self.thinking_level = getattr(client, "thinking_level", self.thinking_level)
                     ProviderCircuitBreaker.record_provider_success(provider, model=model)
                     # Reset backoff count and clear cooldown for this slot on success
@@ -727,7 +731,9 @@ class FallbackClientWrapper(BaseLLMClient):
                                 except Exception as db_err:
                                     logger.debug(f"Failed to record fallback log to DB: {db_err}")
 
-                            asyncio.create_task(_record_fallback_log(msg))
+                            task = asyncio.create_task(_record_fallback_log(msg))
+                            self._background_tasks.add(task)
+                            task.add_done_callback(self._background_tasks.discard)
                         except Exception:
                             pass
 
