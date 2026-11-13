@@ -991,7 +991,8 @@ Monika/
 │       │   │   ├── supply_chain_quarantine.py
 │       │   │   ├── terminal_guard.py
 │       │   │   ├── threat_detector.py
-│       │   │   └── threat_scanner.py
+│       │   │   ├── threat_scanner.py
+│       │   │   └── tool_classification.py
 │       │   ├── serialization/
 │       │   │   ├── __init__.py
 │       │   │   └── fast_json.py
@@ -2934,6 +2935,7 @@ Monika/
 │   │   ├── test_credential_vault.py
 │   │   ├── test_fase3_security_hardening.py
 │   │   ├── test_fase4_central_config_and_security.py
+│   │   ├── test_p0d_security_ingress.py
 │   │   ├── test_security_guards.py
 │   │   └── test_supply_chain_and_win32.py
 │   ├── services/
@@ -3409,4 +3411,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3079
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3081

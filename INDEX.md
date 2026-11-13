@@ -307,6 +307,7 @@
 - **Classes**:
   - `class CostTracker`
     - `async log_cycle_cost(session: AsyncSession, stage1_input: int, stage1_output: int, ...) -> float` - *Mencatat biaya API dari satu siklus analisis dan mengeceknya terhadap anggaran.*
+    - `invalidate_cache() -> None` - *Clear cached budget pause state so updated user limits take effect immediately.*
     - `async check_and_update_budget_status(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `async evaluate_budget(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan dan harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `is_budget_paused_cached() -> bool` - *Synchronous in-memory check if AI budget is paused.*
@@ -573,12 +574,16 @@
   - `class TaskRoleConfig(BaseModel)`
   - `class SmallRolesAnchorConfig(SubscriptableConfig)`
   - `class CacheWarmingConfig(SubscriptableConfig)`
+  - `class CycleBudgetConfig(SubscriptableConfig)`
+  - `class CostBucketConfig(SubscriptableConfig)`
+  - `class CostTrackingConfig(SubscriptableConfig)`
   - `class LLMConfig(SubscriptableConfig)`
   - `class SchedulerConfig(SubscriptableConfig)`
   - `class ExecutionConfig(SubscriptableConfig)`
   - `class IndicatorsConfig(SubscriptableConfig)`
   - `class TradingConfig(SubscriptableConfig)`
   - `class UIConfig(SubscriptableConfig)`
+  - `class DomainBudgetConfig(SubscriptableConfig)`
   - `class HarnessConfig(SubscriptableConfig)`
   - `class EvalsConfig(SubscriptableConfig)`
   - `class BenchmarkCandidateConfig(BaseModel)`
@@ -1044,6 +1049,14 @@
 - **Top-Level Functions**:
   - `scan_content(text: str) -> list[tuple[str, str]]`: Scans input text for prompt injection and trade manipulation patterns.
   - `sanitize_or_block(text: str, source: str) -> str`: Evaluates content for threats via PromptInjectionScanner.
+
+#### `tool_classification.py` - *Canonical ToolCapability classification contract across core, domain, application, and infrastructure.*
+- **Path**: [`src/monika/core/security/tool_classification.py`](src/monika/core/security/tool_classification.py)
+- **Classes**:
+  - `class ToolCapability(str, Enum)`: Single authoritative capability classification for every tool in Monika.
+- **Top-Level Functions**:
+  - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
+  - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.
 
 ### Folder: `src/monika/core/serialization` <a id="folder-srcmonikacoreserialization"></a>
 
@@ -5869,6 +5882,8 @@
   - `class UnifiedAgentLoop`: Unified agent turn/step execution loop backed by SessionSurface.
     - `__init__(llm_client: Any, tool_executor: Optional[Any], settings: Optional[Dict[str, Any]], ...) -> None`
     - `async run_loop(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
+- **Top-Level Functions**:
+  - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
 
 #### `user_approval_service.py` - *Unified Fail-Closed User Approval Service.*
 - **Path**: [`src/monika/application/agent/harness/user_approval_service.py`](src/monika/application/agent/harness/user_approval_service.py)
@@ -6027,21 +6042,8 @@
     - `async execute_analysis_cycle(session: AsyncSession, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Executes a complete market analysis cycle for the given asset universe.*
     - `get_pipeline_telemetry() -> Dict[str, Any]` - *Returns pipeline-specific telemetry and performance metrics for the dashboard.*
 
-#### `prompt_sections.py` - *System Prompt Section Registry and Formatter for Monika LLM Prompts.*
+#### `prompt_sections.py` - *Compatibility adapter re-exporting unified PromptSectionRegistry from prompt.prompt_section_registry.*
 - **Path**: [`src/monika/application/analysis/prompt_sections.py`](src/monika/application/analysis/prompt_sections.py)
-- **Classes**:
-  - `class PromptSection`
-  - `class PromptSectionRegistry`: Registry managing dynamically registered system prompt sections.
-    - `__init__()`
-    - `get_instance() -> 'PromptSectionRegistry'`
-    - `register(section_id: str, content: Union[str, Callable[..., str]], position: str, ...) -> bool`
-    - `unregister(section_id: str) -> bool`
-    - `get_rendered_sections(position: Optional[str], context: Optional[Mapping[str, Any]]) -> List[str]` - *Render all active sections matching position, clamped to max_chars.*
-    - `get_sections(position: Optional[str]) -> List[str]` - *Convenience alias for get_rendered_sections.*
-    - `render_prefix(context: Optional[Mapping[str, Any]]) -> str` - *Render all sections registered for 'before_instructions'.*
-    - `format_full_prompt(base_prompt: str, context: Optional[Mapping[str, Any]]) -> str` - *Compose base prompt with all registered sections at appropriate positions.*
-- **Top-Level Functions**:
-  - `get_prompt_section_registry() -> PromptSectionRegistry`
 
 #### `scenario_tree.py` - *DAG-based Scenario Tree for Multi-Hypothesis Trading Analysis.*
 - **Path**: [`src/monika/application/analysis/scenario_tree.py`](src/monika/application/analysis/scenario_tree.py)
@@ -7149,8 +7151,15 @@
   - `class PromptSectionOrder`: Canonical slot orders for static system prompt sections.
   - `class DynamicContextOrder`: Canonical slot orders for dynamic runtime context items.
   - `class RegisteredSection`
-  - `class PromptSectionRegistry`: Coordinates static prompt section compilation and dynamic context delta emission.
+  - `class PromptSectionRegistry`: Coordinates static prompt section compilation, dynamic context delta emission,
     - `__init__()`
+    - `get_instance() -> 'PromptSectionRegistry'`
+    - `register(section_id: str, content: Union[str, Callable[..., str]], position: str, ...) -> bool` - *Legacy-compatible plugin registration API mapped cleanly into PromptSectionRegistry.*
+    - `unregister(section_id: str) -> bool`
+    - `get_rendered_sections(position: Optional[str], context: Optional[Mapping[str, Any]]) -> List[str]`
+    - `get_sections(position: Optional[str]) -> List[str]`
+    - `render_prefix(context: Optional[Mapping[str, Any]]) -> str`
+    - `format_full_prompt(base_prompt: str, context: Optional[Mapping[str, Any]]) -> str`
     - `register_static_section(name: str, order: int, provider: Callable[[], str]) -> None` - *Registers a static prompt section associated with a deterministic slot order.*
     - `unregister_static_section(name: str) -> bool` - *Removes a static prompt section by name.*
     - `register_dynamic_context(name: str, order: int, provider: Callable[[], str]) -> None` - *Registers a dynamic runtime context provider.*
@@ -14126,6 +14135,12 @@
     - `provider() -> str`
     - `async aclose() -> None`
     - `set_api_key(api_key: str) -> None`
+    - `async generate(prompt: str, system: Optional[str], temperature: Optional[float], ...) -> Optional[str]`
+    - `async generate_content(prompt: Any, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
+    - `async generate_content_stream(prompt: Any, system: Optional[Any], on_delta: Optional[Any], ...) -> Optional[str]`
+    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
+    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
+    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
 - **Top-Level Functions**:
   - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply aliases, and return ``(wire_model, spec)``.
 

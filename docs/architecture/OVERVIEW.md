@@ -159,7 +159,7 @@ Monika supports a seamless dual-tier database strategy designed for zero-frictio
 Monika decouples analytical task roles from hardcoded models:
 - **Role-Based Task Routing**: Roles (`stage1_fundamental`, `stage1_escalation`, `stage2_prescreen`, `debate_bull`, `debate_bear`, `debate_judge`) map to configured model providers with automated multi-tier fallbacks.
 - **Antigravity Desktop OAuth**: Direct PKCE authentication with local Antigravity Bridge proxy (`http://127.0.0.1:8877/v1`), enabling Google Gemini 3.8 Flash inference classified as zero-cost free-tier in token usage tracking.
-- **Multi-Horizon AI Budget Governor**: Strict ceilings ($3.00/day, $18.00/week, $60.00/month) with 90% soft-guard throttling and 100% hard circuit breakers on AI calls while preserving deterministic mechanical capital protection.
+- **Multi-Horizon AI Budget Governor**: User-configurable spend ceilings per bucket (`cost_tracking.trading` / `cost_tracking.general`; trading defaults `$3.00/day`, `$18.00/week`, `$60.00/month`, `enforce` toggleable) with 90% soft-guard throttling and 100% hard circuit breakers on AI calls while preserving deterministic mechanical capital protection.
 - **Adaptive Memory Supervisor**: Automatic compaction and token budget pruning to prevent context blowout during 24/7 continuous operation.
 
 ---
