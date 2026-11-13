@@ -33,6 +33,8 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.core.security.tool_classification import is_broker_write_tool
+
 from monika.application.agent.harness.session_surface import (
     SessionSurface,
     deep_freeze_message,
@@ -101,20 +103,6 @@ def resolve_domain_turn_budgets(
     resolved_cost = None if cost_cap is None or float(cost_cap) <= 0 else float(cost_cap)
     resolved_wall = None if wall_cap is None or float(wall_cap) <= 0 else float(wall_cap)
     return resolved_cost, resolved_wall
-
-
-PROTECTED_FINANCIAL_TOOLS: frozenset[str] = frozenset(
-    {
-        "place_order",
-        "modify_order",
-        "close_order",
-        "close_all_positions",
-        "cancel_order",
-        "emergency_stop",
-        "kill",
-        "submit_asset_analysis",
-    }
-)
 
 
 @dataclass
@@ -227,7 +215,7 @@ class UnifiedAgentLoop:
         Mutating or protected financial tools are never concurrency-safe.
         """
         canonical = tool_name.strip().lower()
-        if canonical in PROTECTED_FINANCIAL_TOOLS:
+        if is_broker_write_tool(canonical):
             return False
 
         mutating_prefixes = (
@@ -408,7 +396,7 @@ class UnifiedAgentLoop:
         Execute tool call under financial shield if protected, returning structured outcome.
         Guarantees that broker mutations complete even if outer turn task is cancelled.
         """
-        is_protected = tool_name in PROTECTED_FINANCIAL_TOOLS
+        is_protected = is_broker_write_tool(tool_name)
 
         async def _run() -> Any:
             if self.tool_executor is not None:

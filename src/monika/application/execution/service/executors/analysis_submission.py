@@ -538,25 +538,19 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     if self.broker_adapter is None:
                         raise RuntimeError("Broker adapter is not initialized")
                     async with asyncio.timeout(10.0):
-                        if hasattr(self, "effect_gate") and self.effect_gate is not None:
-                            mt5_result = await self.effect_gate.admit(
-                                lambda: self.broker_adapter.submit_order(
-                                    order=order,
-                                    sl=sl_price,
-                                    tp=tp_price,
-                                    comment=comment,
-                                    max_spread_multiplier=max_spread_mult,
-                                ),
-                                context_name=f"order_{order.client_order_id}_{symbol}",
-                            )
-                        else:
-                            mt5_result = await self.broker_adapter.submit_order(
+                        effect_gate = getattr(self, "effect_gate", None)
+                        if effect_gate is None:
+                            raise AbortRequested("EffectGate is not initialized — failing closed")
+                        mt5_result = await effect_gate.admit(
+                            lambda: self.broker_adapter.submit_order(
                                 order=order,
                                 sl=sl_price,
                                 tp=tp_price,
                                 comment=comment,
                                 max_spread_multiplier=max_spread_mult,
-                            )
+                            ),
+                            context_name=f"order_{order.client_order_id}_{symbol}",
+                        )
                 except AbortRequested as abort_err:
                     elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
                     logger.warning(f"[EffectGate] Order blocked for {symbol}: {abort_err}")

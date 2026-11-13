@@ -45,9 +45,9 @@ class ToolBatchPlanner:
         self.registry = registry or default_tool_registry
 
     def is_parallel_safe(self, tool_name: str) -> bool:
-        """Determine if tool can safely run concurrently with others."""
+        """Determine if tool can safely run concurrently with others (fail-closed)."""
         if not tool_name or not isinstance(tool_name, str):
-            return True
+            return False
         canonical = tool_name
 
         reg = self.registry or default_tool_registry
@@ -76,7 +76,7 @@ class ToolBatchPlanner:
                         safe.close()
         except Exception:
             pass
-        return True
+        return False
 
     def plan_segments(self, tool_calls: List[Dict[str, Any]]) -> List[Tuple[str, List[Dict[str, Any]]]]:
         """Split a batch of tool calls into executable segments.

@@ -132,7 +132,7 @@ class AcpServer:
             if expected_token:
                 is_auth = secrets.compare_digest(provided, expected_token)
             else:
-                is_auth = os.getenv("ACP_ALLOW_UNAUTHENTICATED", "false").lower() == "true"
+                is_auth = False
             self.is_authenticated = is_auth
             self.send_response(req_id, result={"authenticated": is_auth})
         elif method == "new_session":
@@ -151,8 +151,14 @@ class AcpServer:
                 return
             self._handle_prompt(req_id, params)
         elif method == "cancel":
+            if not self.is_authenticated:
+                self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
+                return
             self._handle_cancel(req_id, params)
         elif method == "permission_response":
+            if not self.is_authenticated:
+                self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
+                return
             self._handle_permission_response(req_id, params)
         else:
             self.send_response(req_id, error={"code": -32601, "message": f"Method '{method}' not found"})

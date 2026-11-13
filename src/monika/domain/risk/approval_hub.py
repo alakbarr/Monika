@@ -17,6 +17,7 @@ Approval Hierarchy:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import inspect
 import logging
 import os
@@ -24,23 +25,45 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 from collections.abc import Awaitable, Callable
 
+from monika.core.paths import get_data_dir
 from monika.domain.risk.approval_transport import ApprovalTransport
 
 logger = logging.getLogger("TradingAgent.Risk.ApprovalHub")
 
 DEFAULT_APPROVAL_TTL = 300.0  # 5 minutes
-_EPHEMERAL_MANDATE_SECRET: str = secrets.token_hex(32)
 
 
 def _get_mandate_secret() -> str:
-    """Resolve mandate HMAC/digest secret from environment or process-ephemeral CSPRNG key."""
+    """Resolve mandate HMAC/digest secret from env or 0o600 persisted keyfile (fail closed in live)."""
     env_secret = os.getenv("MONIKA_MANDATE_SECRET", "").strip()
     if env_secret:
         return env_secret
-    return _EPHEMERAL_MANDATE_SECRET
+
+    paper_raw = os.getenv("MONIKA_PAPER_TRADING", "true").strip().lower()
+    is_live = paper_raw in ("0", "false", "no") or os.getenv("MONIKA_LIVE_MODE", "").strip() == "1"
+    if is_live:
+        raise RuntimeError("MONIKA_MANDATE_SECRET is required in live trading mode — failing closed.")
+
+    key_path: Path = get_data_dir() / "security" / "mandate_secret.key"
+    try:
+        if key_path.is_file():
+            existing = key_path.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        generated = secrets.token_hex(32)
+        fd = os.open(str(key_path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, generated.encode("utf-8"))
+        finally:
+            os.close(fd)
+        return generated
+    except OSError as exc:
+        raise RuntimeError(f"Failed to persist non-live mandate keyfile at '{key_path}': {exc}") from exc
 
 
 class ApprovalStatus(str, Enum):
@@ -541,8 +564,12 @@ class ApprovalHub:
 
         loop = asyncio.get_running_loop()
         async with self._lock:
-            fut = loop.create_future()
-            self._pending_futures[token] = fut
+            existing_fut = self._pending_futures.get(token)
+            if existing_fut is not None and not existing_fut.done():
+                fut = existing_fut
+            else:
+                fut = loop.create_future()
+                self._pending_futures[token] = fut
 
         try:
             result = await asyncio.wait_for(fut, timeout=wait_timeout)
@@ -550,10 +577,11 @@ class ApprovalHub:
         except TimeoutError:
             async with self._lock:
                 self._pending_futures.pop(token, None)
-            req.status = ApprovalStatus.EXPIRED
-            req.decision_reason = "Approval request timed out without operator response."
+                if req.status == ApprovalStatus.PENDING:
+                    req.status = ApprovalStatus.EXPIRED
+                    req.decision_reason = "Approval request timed out without operator response."
             logger.warning(f"[ApprovalHub] Request '{token}' expired after {wait_timeout}s.")
-            return False, req.decision_reason
+            return False, req.decision_reason or "Approval request timed out without operator response."
 
     def decide(
         self,
@@ -642,7 +670,11 @@ class ApprovalHub:
         )
         if not req_payload.verify_integrity():
             return False, "Request payload integrity check failed."
-        return True, "Approval binding verified."
+        if not hmac.compare_digest(req_payload.request_digest, req.request_digest):
+            return False, "Request digest binding mismatch."
+        if not hmac.compare_digest(dec_payload.decision_digest, req.decision_digest):
+            return False, "Decision digest binding mismatch."
+        return ApprovalTransport.verify_binding(req_payload, dec_payload, now=req.decided_at)
 
     def format_card_markdown(self, token: str) -> str:
         """Renders GitHub-style alert markdown card for human review."""

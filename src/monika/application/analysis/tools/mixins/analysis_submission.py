@@ -481,7 +481,8 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                             f"Specify a structural limit/pullback/breakout entry condition at a confirmed level (OB/FVG/sweep) with confluence >= 5, or submit decision='wait'."
                         )
         except Exception as e:
-            logger.warning(f"Mechanical gates failed (fail-open): {e}")
+            logger.exception(f"[{symbol}] Mechanical gates failed (fail-closed): {e}")
+            errors.append(f"MECHANICAL GATE ERROR (fail-closed): {e}")
 
         if decision in ("buy", "sell"):
             from monika.application.analysis.prompt.risk_contract import build_risk_contract
@@ -545,8 +546,11 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     ).scalar_one_or_none()
                     if last_bar:
                         entry_price = last_bar.close
-                except Exception:
-                    pass  # Non-fatal, validation skipped if market data unavailable
+                except Exception as price_err:
+                    logger.exception(f"[{symbol}] Failed to fetch live market price for SL/TP validation: {price_err}")
+                    errors.append(
+                        f"Unable to verify live market price for SL/TP sanity validation (fail-closed): {price_err}"
+                    )
 
             if entry_price and sl_price and tp_price:
                 sl_dist = abs(entry_price - sl_price)

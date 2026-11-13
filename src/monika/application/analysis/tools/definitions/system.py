@@ -620,7 +620,7 @@ TERMINAL_TOOL = _tool(
 
 COMPUTER_USE_TOOL = _tool(
     name="computer_use",
-    description="Interact with desktop GUI applications (MetaTrader 5 terminal) via screenshot, mouse clicks, keystrokes, and text typing.",
+    description="Interact with desktop GUI applications via screenshot, mouse clicks, keystrokes, and text typing.",
     properties={
         "action": {
             "type": "string",
@@ -630,10 +630,18 @@ COMPUTER_USE_TOOL = _tool(
         "coordinate": {
             "type": "array",
             "items": {"type": "integer"},
-            "description": "Screen [x, y] pixel coordinates for mouse action.",
+            "description": "Screen or window [x, y] coordinates ([0, 999] normalized or physical pixels).",
         },
         "text": {"type": "string", "description": "Text to type into active window."},
         "key": {"type": "string", "description": "Key to press (e.g. 'enter', 'tab', 'f9', 'ctrl+s')."},
+        "target_window": {
+            "type": "string",
+            "description": "Optional window title substring to focus and scope coordinates/screenshots to.",
+        },
+        "snapshot_id": {
+            "type": "string",
+            "description": "Optional snapshot_id returned by a prior screenshot to verify UI state freshness.",
+        },
     },
     required=["action"],
 )

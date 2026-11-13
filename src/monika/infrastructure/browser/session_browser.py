@@ -173,49 +173,70 @@ class SessionBrowserController:
 
     async def navigate(self, session_id: str, url: str) -> BrowserPageSnapshot:
         """Navigates to URL and compresses the returned DOM structure."""
-        import aiohttp
         import time
 
+        import aiohttp
+
+        from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
+
         clean_url = url.strip()
-        if not clean_url.startswith(("http://", "https://", "file://")):
+        parsed_initial = urllib.parse.urlparse(clean_url)
+        if not parsed_initial.scheme:
             clean_url = "https://" + clean_url
 
         session = self._get_or_create_session(session_id)
         session.current_url = clean_url
 
-        # Check for local file URL
-        if clean_url.startswith("file://"):
-            from monika.infrastructure.lsp.lsp_service import uri_to_path
+        status = 500
+        raw_html = ""
+        final_url = clean_url
 
-            f_path = Path(uri_to_path(clean_url))
-            if f_path.is_file():
-                raw_html = f_path.read_text(encoding="utf-8", errors="replace")
-                status = 200
-            else:
-                raw_html = f"<html><body><h1>404 File Not Found</h1><p>{f_path}</p></body></html>"
-                status = 404
-        else:
-            try:
-                headers = {
-                    "User-Agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                    )
-                }
-                async with aiohttp.ClientSession(cookies=session.cookies) as client:
+        try:
+            current_url = await async_validate_request_url(clean_url)
+            headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                )
+            }
+            async with aiohttp.ClientSession(cookies=session.cookies) as client:
+                for _hop in range(6):
+                    await async_validate_request_url(current_url)
                     async with client.get(
-                        clean_url, headers=headers, timeout=aiohttp.ClientTimeout(total=15.0)
+                        current_url,
+                        headers=headers,
+                        timeout=aiohttp.ClientTimeout(total=15.0),
+                        allow_redirects=False,
                     ) as resp:
+                        if resp.status in (301, 302, 303, 307, 308):
+                            location = resp.headers.get("Location")
+                            if not location:
+                                status = resp.status
+                                raw_html = await resp.text(errors="replace")
+                                final_url = current_url
+                                break
+                            next_url = urllib.parse.urljoin(current_url, location)
+                            current_url = await async_validate_request_url(next_url)
+                            continue
                         status = resp.status
-                        raw_html = await resp.text()
-                        # Update session cookies
+                        raw_html = await resp.text(errors="replace")
+                        final_url = current_url
                         for cookie in client.cookie_jar:
                             session.cookies[cookie.key] = cookie.value
-            except Exception as e:
-                logger.warning(f"[SessionBrowser] HTTP request to '{clean_url}' failed: {e}")
-                raw_html = f"<html><body><h1>Navigation Error</h1><p>{e}</p></body></html>"
-                status = 500
+                        break
+                else:
+                    status = 508
+                    raw_html = "<html><body><h1>508 Too Many Redirects</h1></body></html>"
+        except SSRFViolationError as ssrf_err:
+            logger.warning(f"[SessionBrowser] Blocked SSRF/unsafe URL '{clean_url}': {ssrf_err}")
+            status = 403
+            raw_html = f"<html><body><h1>403 Forbidden</h1><p>{ssrf_err}</p></body></html>"
+        except Exception as e:
+            logger.warning(f"[SessionBrowser] HTTP request to '{clean_url}' failed: {e}")
+            raw_html = f"<html><body><h1>Navigation Error</h1><p>{e}</p></body></html>"
+            status = 500
 
+        session.current_url = final_url
         session.page_content = raw_html
 
         # Parse & compress DOM
@@ -226,13 +247,13 @@ class SessionBrowserController:
         except Exception as parse_err:
             logger.debug(f"[SessionBrowser] DOM compression error: {parse_err}")
 
-        session.current_title = extractor.title or f"Page ({clean_url})"
+        session.current_title = extractor.title or f"Page ({final_url})"
         session.compressed_dom = extractor.get_compressed_dom()
         session.interactive_count = extractor.interactive_count
 
         snapshot = BrowserPageSnapshot(
             session_id=session.session_id,
-            url=clean_url,
+            url=final_url,
             title=session.current_title,
             status_code=status,
             compressed_dom=session.compressed_dom,

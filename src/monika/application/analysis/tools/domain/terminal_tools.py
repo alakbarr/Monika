@@ -90,7 +90,7 @@ async def handle_terminal(
         owner_agent_id=params.owner_agent_id,
     )
 
-    if params.background or result.get("status") == "running_background":
+    if params.background or str(result.get("status", "")).lower() == "running_background":
         return json.dumps(result, indent=2)
 
     if result.get("success"):

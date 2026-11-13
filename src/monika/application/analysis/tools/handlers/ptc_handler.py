@@ -83,6 +83,10 @@ class PTCHandler:
             "setattr",
             "delattr",
             "hasattr",
+            "globals",
+            "locals",
+            "vars",
+            "dir",
         }
         DANGEROUS_ATTRIBUTES = {
             "system",
@@ -224,6 +228,7 @@ class PTCHandler:
                         stderr=subprocess.PIPE,
                         env=env,
                         cwd=str(scratch_dir),
+                        start_new_session=(sys.platform != "win32"),
                     )
                     if h_job and p is not None:
                         _assign_process_to_job(h_job, p)

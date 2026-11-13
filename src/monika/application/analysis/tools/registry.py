@@ -376,14 +376,25 @@ class ToolRegistry:
         return name
 
     def is_parallel_safe(self, name: str) -> bool:
-        """Check if a tool can safely run concurrently in a batch segment."""
+        """Check if a tool can safely run concurrently in a batch segment (fail-closed for unknown)."""
+        from monika.core.security.tool_classification import (
+            AUDITED_PARALLEL_SAFE_READ_TOOLS,
+            is_broker_write_tool,
+            is_parallel_safe_capability,
+        )
+
         canonical = self.resolve_name(name)
-        if canonical in ("submit_asset_analysis", "propose_action", "submit_fundamental_brief"):
+        if is_broker_write_tool(canonical):
             return False
         handler = self.get(canonical)
-        if handler is not None and hasattr(handler, "parallel_safe"):
+        if handler is None:
+            return canonical in AUDITED_PARALLEL_SAFE_READ_TOOLS
+        if hasattr(handler, "parallel_safe"):
             return bool(getattr(handler, "parallel_safe"))
-        return True
+        capability = getattr(handler, "capability", None)
+        if capability is not None:
+            return is_parallel_safe_capability(capability)
+        return canonical in AUDITED_PARALLEL_SAFE_READ_TOOLS
 
     @classmethod
     def is_tool_concurrency_safe(cls, tool_name: str, args: Optional[dict] = None) -> bool:

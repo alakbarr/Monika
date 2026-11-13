@@ -773,29 +773,46 @@ class TurnToolPipeline:
                         )
 
                     plugin_mgr = get_plugin_manager()
-                    await plugin_mgr.emit(
+                    hook_results = await plugin_mgr.emit(
                         PluginHook.PRE_TOOL_CALL, tool_name=c_name, args=c_input, stage_name=stage_name
                     )
+                    abort_reason = None
+                    for hr in hook_results or []:
+                        if isinstance(hr, dict) and hr.get("abort") is True:
+                            abort_reason = str(hr.get("reason") or "Blocked by pre_tool_call hook")
+                            break
+                        if hr is False:
+                            abort_reason = "Blocked by pre_tool_call hook"
+                            break
 
-                    with tool_span(c_name, symbol=stage_symbol):
-                        res_obj = await executor.execute(c_name, c_input)
+                    if abort_reason is not None:
+                        logger.warning(f"[{stage_name}][AgentHarness] PRE_TOOL_CALL aborted '{c_name}': {abort_reason}")
+                        res_obj = {
+                            "error": abort_reason,
+                            "status": "blocked",
+                            "code": "PRE_TOOL_CALL_ABORT",
+                            "tool": c_name,
+                        }
+                    else:
+                        with tool_span(c_name, symbol=stage_symbol):
+                            res_obj = await executor.execute(c_name, c_input)
 
-                    from monika.application.analysis.tools.composite_tools import COMPOSITE_BUNDLE_SUBTOOLS_MAP
+                        from monika.application.analysis.tools.composite_tools import COMPOSITE_BUNDLE_SUBTOOLS_MAP
 
-                    if c_name in COMPOSITE_BUNDLE_SUBTOOLS_MAP:
-                        tracking.called_tools.update(COMPOSITE_BUNDLE_SUBTOOLS_MAP[c_name])
-                    if hasattr(executor, "called_tools"):
-                        tracking.called_tools.update(executor.called_tools)
+                        if c_name in COMPOSITE_BUNDLE_SUBTOOLS_MAP:
+                            tracking.called_tools.update(COMPOSITE_BUNDLE_SUBTOOLS_MAP[c_name])
+                        if hasattr(executor, "called_tools"):
+                            tracking.called_tools.update(executor.called_tools)
 
-                    await plugin_mgr.emit(
-                        PluginHook.POST_TOOL_CALL,
-                        tool_name=c_name,
-                        args=c_input,
-                        result=res_obj,
-                        stage_name=stage_name,
-                    )
-                    if is_read_tool and isinstance(res_obj, dict) and "error" not in res_obj:
-                        harness.replay_cache.put(c_name, c_input, res_obj)
+                        await plugin_mgr.emit(
+                            PluginHook.POST_TOOL_CALL,
+                            tool_name=c_name,
+                            args=c_input,
+                            result=res_obj,
+                            stage_name=stage_name,
+                        )
+                        if is_read_tool and isinstance(res_obj, dict) and "error" not in res_obj:
+                            harness.replay_cache.put(c_name, c_input, res_obj)
                 except Exception as ex:
                     logger.error(f"[{stage_name}][AgentHarness] Tool execution exception in '{c_name}': {ex}")
                     res_obj = {"error": f"Tool execution failed: {str(ex)}", "tool": c_name}
@@ -803,11 +820,17 @@ class TurnToolPipeline:
             await harness._log_tool_call(session, stage_name, c_name, c_input, res_obj)
             harness.guardrail_controller.record_tool_call(c_name, c_input, res_obj)
             is_tool_err = bool(
-                isinstance(res_obj, dict)
-                and (
-                    bool(res_obj.get("error"))
-                    or res_obj.get("status") in ("error", "failed", "rejected", "blocked", "validation_error")
-                    or res_obj.get("valid") is False
+                (
+                    isinstance(res_obj, dict)
+                    and (
+                        bool(res_obj.get("error"))
+                        or res_obj.get("status") in ("error", "failed", "rejected", "blocked", "validation_error")
+                        or res_obj.get("valid") is False
+                    )
+                )
+                or (
+                    isinstance(res_obj, str)
+                    and res_obj.lstrip().startswith(("Error:", "ERROR:", "Exit code ", "[FAILED", "[ERROR"))
                 )
             )
             if not is_tool_err:
@@ -969,7 +992,10 @@ class TurnToolPipeline:
 
             # Format tool result block
             try:
-                sanitized_result, is_valid, warning = ToolResponseValidator.validate_and_sanitize(c_name, res_obj)
+                if isinstance(res_obj, dict):
+                    sanitized_result, is_valid, warning = ToolResponseValidator.validate_and_sanitize(c_name, res_obj)
+                else:
+                    sanitized_result, is_valid, warning = res_obj, True, ""
                 if not is_valid:
                     error_context = ToolResponseValidator.build_error_context(c_name, warning)
                     tool_res_content = (

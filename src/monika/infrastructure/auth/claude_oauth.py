@@ -12,6 +12,7 @@ Supports:
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import base64
 import hashlib
 import json
@@ -20,6 +21,7 @@ import os
 import platform
 import secrets
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -35,6 +37,40 @@ from monika.infrastructure.auth.oauth_store import (
 
 logger = logging.getLogger(__name__)
 _claude_refresh_lock = threading.Lock()
+
+
+@contextmanager
+def _claude_cross_process_lock():
+    """Serialize OAuth token refresh across processes via OS file lock."""
+    from monika.core.paths import get_data_dir
+
+    lock_dir = get_data_dir() / "locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / "claude_oauth_refresh.lock"
+    with open(lock_path, "a+b") as fh:
+        fh.seek(0)
+        if fh.tell() == 0 and lock_path.stat().st_size == 0:
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
 
 CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 CLAUDE_OAUTH_TOKEN_URLS = [
@@ -124,8 +160,8 @@ def refresh_claude_token(refresh_token: str | dict[str, Any]) -> dict[str, Any] 
     if not token_str:
         return None
 
-    with _claude_refresh_lock:
-        # Re-check if another thread already refreshed while waiting for the lock
+    with _claude_refresh_lock, _claude_cross_process_lock():
+        # Re-check if another thread or process already refreshed while waiting for the lock
         current_store = get_oauth_tokens("anthropic")
         if current_store and not is_token_expiring(current_store, skew_seconds=180):
             return current_store

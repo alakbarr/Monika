@@ -120,10 +120,56 @@ def get_window_visual_rect(hwnd: int) -> Optional[Tuple[int, int, int, int]]:
     return None
 
 
+def _get_virtual_screen_bounds(screen_w: int, screen_h: int) -> Tuple[int, int, int, int]:
+    """Return (vx_left, vy_top, vx_right, vy_bottom) for multi-monitor virtual desktop."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            user32 = getattr(getattr(ctypes, "windll", None), "user32", None)
+            if user32:
+                vx = int(user32.GetSystemMetrics(76))  # SM_XVIRTUALSCREEN
+                vy = int(user32.GetSystemMetrics(77))  # SM_YVIRTUALSCREEN
+                vw = int(user32.GetSystemMetrics(78))  # SM_CXVIRTUALSCREEN
+                vh = int(user32.GetSystemMetrics(79))  # SM_CYVIRTUALSCREEN
+                if vw > 0 and vh > 0:
+                    return (vx, vy, vx + vw, vy + vh)
+        except Exception:
+            pass
+    return (0, 0, screen_w, screen_h)
+
+
+def _is_hwnd_uipi_blocked(hwnd: int) -> bool:
+    """Return True if target window runs at higher integrity (UIPI) than current process."""
+    if sys.platform != "win32" or not hwnd:
+        return False
+    try:
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        if not windll:
+            return False
+        pid = ctypes.c_ulong(0)
+        windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return False
+        kernel32 = windll.kernel32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if not handle:
+            err = kernel32.GetLastError()
+            return err == 5  # ERROR_ACCESS_DENIED (UIPI / elevated target)
+        kernel32.CloseHandle(handle)
+    except Exception:
+        return False
+    return False
+
+
 def find_and_focus_window(target_name: Optional[str] = None) -> Optional[Tuple[int, int, int, int]]:
     """
     Find window matching target_name (case-insensitive substring), bring to foreground,
     and return its visual bounding rect (left, top, right, bottom).
+    Raises PermissionError('CUA_ELEVATED_TARGET_DENIED: ...') if blocked by Win32 UIPI.
     """
     if sys.platform != "win32":
         return None
@@ -138,34 +184,45 @@ def find_and_focus_window(target_name: Optional[str] = None) -> Optional[Tuple[i
 
         ensure_dpi_awareness()
 
-        target_query = (target_name or "metatrader").lower().strip()
+        target_query = (target_name or "").lower().strip()
         matched_hwnd = None
 
-        def enum_cb(hwnd: int, extra: Any) -> bool:
-            nonlocal matched_hwnd
-            if user32.IsWindowVisible(hwnd):
-                length = user32.GetWindowTextLengthW(hwnd)
-                if length > 0:
-                    buff = ctypes.create_unicode_buffer(length + 1)
-                    user32.GetWindowTextW(hwnd, buff, length + 1)
-                    title = buff.value.lower()
-                    if target_query in title:
-                        matched_hwnd = hwnd
-                        return False
-            return True
+        if target_query:
 
-        WNDENUMPROC = winfunc(ctypes.c_bool, ctypes.c_int, ctypes.c_int)
-        user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+            def enum_cb(hwnd: int, extra: Any) -> bool:
+                nonlocal matched_hwnd
+                if user32.IsWindowVisible(hwnd):
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    if length > 0:
+                        buff = ctypes.create_unicode_buffer(length + 1)
+                        user32.GetWindowTextW(hwnd, buff, length + 1)
+                        title = buff.value.lower()
+                        if target_query in title:
+                            matched_hwnd = hwnd
+                            return False
+                return True
 
-        if matched_hwnd:
-            user32.ShowWindow(matched_hwnd, 9)  # SW_RESTORE
-            user32.SetForegroundWindow(matched_hwnd)
+            WNDENUMPROC = winfunc(ctypes.c_bool, ctypes.c_int, ctypes.c_int)
+            user32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+
+        target_hwnd = matched_hwnd
+        if target_hwnd:
+            if _is_hwnd_uipi_blocked(target_hwnd):
+                raise PermissionError("CUA_ELEVATED_TARGET_DENIED: Target window runs with elevated privileges (UIPI).")
+            user32.ShowWindow(target_hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(target_hwnd)
             time.sleep(0.05)
-            return get_window_visual_rect(matched_hwnd)
-        elif target_name is None:
+            return get_window_visual_rect(target_hwnd)
+        elif not target_query:
             fg_hwnd = user32.GetForegroundWindow()
             if fg_hwnd:
+                if _is_hwnd_uipi_blocked(fg_hwnd):
+                    raise PermissionError(
+                        "CUA_ELEVATED_TARGET_DENIED: Foreground window runs with elevated privileges (UIPI)."
+                    )
                 return get_window_visual_rect(fg_hwnd)
+    except PermissionError:
+        raise
     except Exception as e:
         logger.debug(f"[ComputerUse] Window focus notice: {e}")
     return None
@@ -249,12 +306,16 @@ async def handle_computer_use(
             try:
                 from PIL import ImageGrab
 
-                img = ImageGrab.grab()
-                tmp_dir = Path(tempfile.gettempdir()) / "monika_screenshots"
-                tmp_dir.mkdir(parents=True, exist_ok=True)
-                file_path = tmp_dir / f"screenshot_{int(time.time())}.png"
-                img.save(file_path, "PNG")
-                return f"[SCREENSHOT CAPTURED via PIL]: Saved to {file_path} ({img.width}x{img.height})"
+                def _grab_and_save() -> Tuple[Path, int, int]:
+                    img = ImageGrab.grab(all_screens=True)
+                    tmp_dir = Path(tempfile.gettempdir()) / "monika_screenshots"
+                    tmp_dir.mkdir(parents=True, exist_ok=True)
+                    f_path = tmp_dir / f"screenshot_{int(time.time())}.png"
+                    img.save(f_path, "PNG")
+                    return f_path, img.width, img.height
+
+                file_path, img_w, img_h = await asyncio.to_thread(_grab_and_save)
+                return f"[SCREENSHOT CAPTURED via PIL]: Saved to {file_path} ({img_w}x{img_h})"
             except Exception as e:
                 return f"GUI Automation Unavailable: 'pyautogui' and 'PIL.ImageGrab' could not be initialized ({e})."
         return "GUI Automation Unavailable: 'pyautogui' is required for desktop mouse/keyboard automation."
@@ -262,57 +323,65 @@ async def handle_computer_use(
     try:
         ensure_dpi_awareness()
         screen_w, screen_h = pyautogui.size()
+        vx_left, vy_top, vx_right, vy_bottom = _get_virtual_screen_bounds(screen_w, screen_h)
 
         # Resolve target window bounding rect if requested or available
         window_rect: Optional[Tuple[int, int, int, int]] = None
         if action in {"screenshot", "mouse_move", "left_click", "right_click", "type_text", "key_press"}:
-            window_rect = await asyncio.to_thread(find_and_focus_window, params.target_window)
+            try:
+                window_rect = await asyncio.to_thread(find_and_focus_window, params.target_window)
+            except PermissionError as uipi_err:
+                return f"Error: {uipi_err}"
 
         if action == "screenshot":
-            screenshot = pyautogui.screenshot()
-            if window_rect:
-                left, top, right, bottom = window_rect
-                # Ensure coordinates are within screen boundaries
-                c_left = max(0, min(screen_w - 1, left))
-                c_top = max(0, min(screen_h - 1, top))
-                c_right = max(c_left + 1, min(screen_w, right))
-                c_bottom = max(c_top + 1, min(screen_h, bottom))
-                screenshot = screenshot.crop((c_left, c_top, c_right, c_bottom))
 
-            tmp_dir = Path(tempfile.gettempdir()) / "monika_screenshots"
-            tmp_dir.mkdir(parents=True, exist_ok=True)
-            file_path = tmp_dir / f"screenshot_{int(time.time())}.png"
-            screenshot.save(file_path, "PNG")
+            def _capture_screenshot() -> Tuple[Path, int, int]:
+                screenshot = pyautogui.screenshot()
+                if window_rect:
+                    left, top, right, bottom = window_rect
+                    c_left = max(0, min(screenshot.width - 1, left - vx_left))
+                    c_top = max(0, min(screenshot.height - 1, top - vy_top))
+                    c_right = max(c_left + 1, min(screenshot.width, right - vx_left))
+                    c_bottom = max(c_top + 1, min(screenshot.height, bottom - vy_top))
+                    screenshot = screenshot.crop((c_left, c_top, c_right, c_bottom))
+
+                tmp_dir = Path(tempfile.gettempdir()) / "monika_screenshots"
+                tmp_dir.mkdir(parents=True, exist_ok=True)
+                f_path = tmp_dir / f"screenshot_{int(time.time())}.png"
+                screenshot.save(f_path, "PNG")
+                return f_path, screenshot.width, screenshot.height
+
+            file_path, cap_w, cap_h = await asyncio.to_thread(_capture_screenshot)
             snap_id = f"snap_{int(time.monotonic() * 1000)}"
             _SNAPSHOT_TIMESTAMPS[snap_id] = time.monotonic()
             target_desc = f" window '{params.target_window}'" if params.target_window else ""
-            return (
-                f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} "
-                f"({screenshot.width}x{screenshot.height}) snapshot_id={snap_id}"
-            )
+            return f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} ({cap_w}x{cap_h}) snapshot_id={snap_id}"
 
         if action in {"mouse_move", "left_click", "right_click"}:
             if not params.coordinate or len(params.coordinate) != 2:
                 return f"Error: Action '{action}' requires [x, y] coordinates."
 
             phys_x, phys_y = normalize_to_screen_coords(params.coordinate, window_rect, screen_w, screen_h)
-            if not (0 <= phys_x < screen_w and 0 <= phys_y < screen_h):
-                return f"Error: Coordinates [{phys_x}, {phys_y}] are out of screen bounds ({screen_w}x{screen_h})."
+            if not (vx_left <= phys_x < vx_right and vy_top <= phys_y < vy_bottom):
+                return (
+                    f"Error: Coordinates [{phys_x}, {phys_y}] are out of virtual screen bounds "
+                    f"([{vx_left},{vy_top}]..[{vx_right},{vy_bottom}])."
+                )
 
             if action == "mouse_move":
-                pyautogui.moveTo(phys_x, phys_y, duration=0.2)
+                await asyncio.to_thread(pyautogui.moveTo, phys_x, phys_y, duration=0.2)
                 return f"Moved cursor to [{phys_x}, {phys_y}]."
             elif action == "left_click":
-                pyautogui.click(phys_x, phys_y, button="left")
+                await asyncio.to_thread(pyautogui.click, phys_x, phys_y, button="left")
                 return f"Left clicked at [{phys_x}, {phys_y}]."
             elif action == "right_click":
-                pyautogui.click(phys_x, phys_y, button="right")
+                await asyncio.to_thread(pyautogui.click, phys_x, phys_y, button="right")
                 return f"Right clicked at [{phys_x}, {phys_y}]."
 
         elif action == "type_text":
             if not params.text:
                 return "Error: Action 'type_text' requires 'text' parameter."
-            pyautogui.write(params.text, interval=0.02)
+            await asyncio.to_thread(pyautogui.write, params.text, interval=0.02)
             return f"Typed {len(params.text)} characters into active focus."
 
         elif action == "key_press":
@@ -320,9 +389,9 @@ async def handle_computer_use(
                 return "Error: Action 'key_press' requires 'key' parameter."
             keys = [k.strip() for k in params.key.split("+")]
             if len(keys) > 1:
-                pyautogui.hotkey(*keys)
+                await asyncio.to_thread(pyautogui.hotkey, *keys)
             else:
-                pyautogui.press(keys[0])
+                await asyncio.to_thread(pyautogui.press, keys[0])
             return f"Pressed key '{params.key}'."
 
         return f"Error: Unrecognized computer_use action '{action}'."

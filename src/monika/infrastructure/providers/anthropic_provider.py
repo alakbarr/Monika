@@ -331,28 +331,23 @@ class AnthropicProvider(BaseLLMClient):
                             return int(val)
                         return 0
 
-                    raw_inp = _safe_int(getattr(response.usage, "input_tokens", 0))
-                    outp = _safe_int(getattr(response.usage, "output_tokens", 0))
-                    cached_in = _safe_int(getattr(response.usage, "cache_read_input_tokens", 0))
+                    from monika.core.analytics.pricing import CanonicalUsage
+
+                    canonical = CanonicalUsage.from_anthropic(response.usage)
                     cached_1h = _safe_int(getattr(response.usage, "ephemeral_1h_input_tokens", 0))
-                    if cached_1h > 0:
-                        cached_in = max(cached_in, cached_1h)
-                    cache_create = _safe_int(getattr(response.usage, "cache_creation_input_tokens", 0))
-                    outp_details = getattr(response.usage, "output_tokens_details", None)
-                    thinking = (
-                        _safe_int(getattr(outp_details, "thinking_tokens", 0))
-                        if (outp_details and not type(outp_details).__name__.startswith("MagicMock"))
-                        else 0
+                    cached_in = (
+                        max(canonical.cache_read_tokens, cached_1h) if cached_1h > 0 else canonical.cache_read_tokens
                     )
-                    # Normalize input_tokens to total prompt tokens (uncached + cached_read + cache_create)
-                    inp = raw_inp + cached_in + cache_create
+                    outp_details = getattr(response.usage, "output_tokens_details", None)
+                    thinking = _safe_int(getattr(outp_details, "thinking_tokens", 0)) if outp_details else 0
+                    inp = canonical.input_tokens + cached_in + canonical.cache_creation_tokens
                     await self._save_token_usage(
                         self.model,
                         "generate",
                         inp,
-                        outp,
+                        canonical.output_tokens,
                         cached_tokens=cached_in,
-                        cache_creation_tokens=cache_create,
+                        cache_creation_tokens=canonical.cache_creation_tokens,
                         thinking_tokens=thinking,
                     )
 
@@ -526,21 +521,19 @@ class AnthropicProvider(BaseLLMClient):
                 return None
 
             if hasattr(response, "usage") and response.usage:
-                raw_inp = getattr(response.usage, "input_tokens", 0)
-                outp = getattr(response.usage, "output_tokens", 0)
-                cached_in = getattr(response.usage, "cache_read_input_tokens", 0) or 0
-                cache_create = getattr(response.usage, "cache_creation_input_tokens", 0) or 0
+                from monika.core.analytics.pricing import CanonicalUsage
+
+                canonical = CanonicalUsage.from_anthropic(response.usage)
                 outp_details = getattr(response.usage, "output_tokens_details", None)
                 thinking = getattr(outp_details, "thinking_tokens", 0) or 0 if outp_details else 0
-                # Normalize input_tokens to total prompt tokens (uncached + cached_read + cache_create)
-                inp = raw_inp + cached_in + cache_create
+                inp = canonical.input_tokens + canonical.cache_read_tokens + canonical.cache_creation_tokens
                 await self._save_token_usage(
                     self.model,
                     "classify_json_structured",
                     inp,
-                    outp,
-                    cached_tokens=cached_in,
-                    cache_creation_tokens=cache_create,
+                    canonical.output_tokens,
+                    cached_tokens=canonical.cache_read_tokens,
+                    cache_creation_tokens=canonical.cache_creation_tokens,
                     thinking_tokens=thinking,
                 )
 

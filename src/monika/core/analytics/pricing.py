@@ -690,10 +690,10 @@ def cost_usd_decimal(
 
     # Tentukan apakah input_tokens sudah berstatus uncached
     if is_already_uncached:
-        uncached_input = input_tokens
+        uncached_input = max(0, input_tokens)
     else:
-        # Standard: subtract cached tokens if input_tokens was total
-        uncached_input = max(0, input_tokens - cached_tokens)
+        # Standard: subtract both cached_read and cache_creation tokens if input_tokens was total prompt tokens
+        uncached_input = max(0, input_tokens - cached_tokens - cache_creation_tokens)
 
     # Use Decimal for high-precision institutional accounting
     rate_in = Decimal(str(p.input))

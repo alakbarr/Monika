@@ -127,6 +127,17 @@ class MonikaMcpDispatcher:
             # Check if it's one of the dedicated quant tools
             quant_tool_names = {t["name"] for t in self._quant_server.get_tool_definitions()}
             if tool_name in quant_tool_names:
+                verdict = ToolGuardrailController().validate_tool_call(
+                    tool_name,
+                    tool_args if isinstance(tool_args, dict) else {},
+                    context={"is_admin": False, "source": "mcp_dispatcher"},
+                )
+                if not verdict.allowed:
+                    return make_error_response(
+                        req_id,
+                        INVALID_PARAMS,
+                        f"Guardrail blocked '{tool_name}': {verdict.reason}",
+                    )
                 return await self._quant_server.handle_request(request)
 
             # Check if it's in the UnifiedToolRegistry

@@ -46,7 +46,7 @@ def get_dispatcher() -> MonikaMcpDispatcher:
 
 
 @mcp_router.get("/tools")
-@require_role(Role.VIEWER)
+@require_role(Role.OPERATOR)
 async def list_mcp_tools(request: Request):
     """List all MCP tools exposed by Monika."""
     dispatcher = get_dispatcher()
@@ -55,7 +55,7 @@ async def list_mcp_tools(request: Request):
 
 
 @mcp_router.get("/sse")
-@require_role(Role.VIEWER)
+@require_role(Role.OPERATOR)
 async def mcp_sse_endpoint(request: Request):
     """Server-Sent Events (SSE) endpoint for standard MCP client connections."""
     session_id = str(uuid.uuid4())
@@ -95,7 +95,7 @@ async def mcp_sse_endpoint(request: Request):
 
 
 @mcp_router.post("/messages")
-@require_role(Role.VIEWER)
+@require_role(Role.ADMIN)
 async def mcp_post_message(request: Request, sessionId: Optional[str] = Query(None)):
     """Receives JSON-RPC requests from MCP clients and returns response."""
     try:

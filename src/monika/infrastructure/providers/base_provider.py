@@ -999,9 +999,9 @@ class BaseLLMClient(LlmPort, ABC):
         if input_tokens == 0 and output_tokens == 0:
             return
 
-        # Normalization: ensure input_tokens always represents total prompt tokens (input_tokens >= cached_tokens)
-        if cached_tokens > input_tokens:
-            input_tokens = input_tokens + cached_tokens
+        # Normalization: ensure input_tokens always represents total prompt tokens
+        if (cached_tokens + cache_creation_tokens) > input_tokens:
+            input_tokens = input_tokens + cached_tokens + cache_creation_tokens
         try:
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import TokenUsageLog
@@ -1040,12 +1040,16 @@ class BaseLLMClient(LlmPort, ABC):
                 cost_estimate = round(float(exact_cost), 6)
             else:
                 try:
-                    from monika.core.analytics.pricing import cost_usd
+                    from monika.core.analytics.pricing import cost_usd_decimal
 
-                    kwargs_cost = {"cached_tokens": cached_tokens, "provider": provider_name}
+                    kwargs_cost: Dict[str, Any] = {
+                        "cached_tokens": cached_tokens,
+                        "cache_creation_tokens": cache_creation_tokens,
+                        "provider": provider_name,
+                    }
                     if is_direct_free_tier is not None:
                         kwargs_cost["is_direct_free_tier"] = is_direct_free_tier
-                    cost_estimate = cost_usd(model_name, input_tokens, output_tokens, **kwargs_cost)
+                    cost_estimate = float(cost_usd_decimal(model_name, input_tokens, output_tokens, **kwargs_cost))
                 except Exception:
                     pass
 

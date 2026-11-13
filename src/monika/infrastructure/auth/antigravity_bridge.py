@@ -14,6 +14,7 @@ Supports:
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import http.server
 import json
@@ -21,6 +22,7 @@ import logging
 import os
 from pathlib import Path
 import secrets
+import sys
 import threading
 import time
 from typing import Any
@@ -42,6 +44,40 @@ from monika.infrastructure.auth.oauth_store import (
 logger = logging.getLogger(__name__)
 _antigravity_refresh_lock = threading.Lock()
 _antigravity_pool_lock = threading.Lock()
+
+
+@contextmanager
+def _antigravity_cross_process_lock():
+    """Serialize Antigravity OAuth token refresh across processes via OS file lock."""
+    from monika.core.paths import get_data_dir
+
+    lock_dir = get_data_dir() / "locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / "antigravity_oauth_refresh.lock"
+    with open(lock_path, "a+b") as fh:
+        fh.seek(0)
+        if fh.tell() == 0 and lock_path.stat().st_size == 0:
+            fh.write(b"\0")
+            fh.flush()
+        fh.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
 
 DEFAULT_ANTIGRAVITY_PROXY_URL = os.environ.get("ANTIGRAVITY_PROXY_URL", "http://127.0.0.1:8877/v1")
 
@@ -175,7 +211,7 @@ def refresh_antigravity_token(refresh_token: str | dict[str, Any], timeout: floa
     if not token_str:
         return None
 
-    with _antigravity_refresh_lock:
+    with _antigravity_refresh_lock, _antigravity_cross_process_lock():
         form_data = urllib.parse.urlencode(
             {
                 "grant_type": "refresh_token",

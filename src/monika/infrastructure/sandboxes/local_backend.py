@@ -77,23 +77,13 @@ if _IS_WINDOWS:
             if not h_job:
                 return None
             info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-            info.BasicLimitInformation.LimitFlags = (
-                _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | _JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
-            )
-            res = ctypes.windll.kernel32.SetInformationJobObject(
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            ctypes.windll.kernel32.SetInformationJobObject(
                 h_job,
                 _JobObjectExtendedLimitInformation,
                 ctypes.byref(info),
                 ctypes.sizeof(info),
             )
-            if not res:
-                info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                ctypes.windll.kernel32.SetInformationJobObject(
-                    h_job,
-                    _JobObjectExtendedLimitInformation,
-                    ctypes.byref(info),
-                    ctypes.sizeof(info),
-                )
             return h_job
         except Exception as exc:
             logger.debug(f"[LocalBackend] Win32 Job Object creation failed: {exc}")
@@ -167,19 +157,42 @@ class LocalTerminalBackend(BaseTerminalBackend):
         h_job = _create_confined_job_object() if _IS_WINDOWS else None
         proc: subprocess.Popen[str] | None = None
         try:
-            proc = subprocess.Popen(
-                cmd,
-                shell=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=target_cwd,
-                env=sanitized_env,
-                creationflags=creationflags,
-                preexec_fn=preexec_fn,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
+            import shlex
+
+            has_shell_meta = any(ch in cmd for ch in ("|", "&", "<", ">", ";", "\n", "%", "$", "`"))
+            if not has_shell_meta:
+                args = shlex.split(cmd, posix=(sys.platform != "win32"))
+                if sys.platform == "win32":
+                    args = [
+                        a.strip('"') if (len(a) >= 2 and a.startswith('"') and a.endswith('"')) else a for a in args
+                    ]
+                proc = subprocess.Popen(
+                    args,
+                    shell=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=target_cwd,
+                    env=sanitized_env,
+                    creationflags=creationflags,
+                    preexec_fn=preexec_fn,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            else:
+                proc = subprocess.Popen(
+                    cmd,
+                    shell=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    cwd=target_cwd,
+                    env=sanitized_env,
+                    creationflags=creationflags,
+                    preexec_fn=preexec_fn,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
             if h_job and proc is not None:
                 _assign_process_to_job(h_job, proc)
 

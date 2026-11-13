@@ -192,6 +192,27 @@ class _EncryptedFileVault:
             self._init_backend()
             self._initialized = True
 
+    @staticmethod
+    def _restrict_file_permissions(path: Path) -> None:
+        """Restrict secret file permissions to current user on POSIX and Win32."""
+        try:
+            if sys.platform != "win32":
+                os.chmod(path, 0o600)
+                return
+            import getpass
+            import subprocess
+
+            user = os.environ.get("USERNAME") or getpass.getuser()
+            if user:
+                subprocess.run(
+                    ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                    capture_output=True,
+                    check=False,
+                    timeout=5,
+                )
+        except Exception:
+            pass
+
     def _init_backend(self) -> None:
         try:
             self.vault_path.parent.mkdir(parents=True, exist_ok=True)
@@ -215,8 +236,7 @@ class _EncryptedFileVault:
                 self._raw_key = secrets.token_bytes(32)
                 try:
                     self.key_path.write_bytes(self._raw_key)
-                    if sys.platform != "win32":
-                        os.chmod(self.key_path, 0o600)
+                    self._restrict_file_permissions(self.key_path)
                 except Exception as e:
                     logger.debug(f"Could not write vault key file: {e}")
 
@@ -331,11 +351,7 @@ class _EncryptedFileVault:
             # Atomic file write using PID/UUID-unique temp file and os.replace
             tmp_path = self.vault_path.with_name(f"{self.vault_path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
             tmp_path.write_bytes(encrypted)
-            if sys.platform != "win32":
-                try:
-                    os.chmod(tmp_path, 0o600)
-                except Exception:
-                    pass
+            self._restrict_file_permissions(tmp_path)
             os.replace(tmp_path, self.vault_path)
             return True
         except Exception as e:

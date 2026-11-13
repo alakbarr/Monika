@@ -220,7 +220,7 @@
   - `get_default_monika_home() -> Path`: Return platform-standard persistent user directory for Monika.
   - `get_repo_root() -> Path`: Return repository root directory.
   - `get_base_dir() -> Path`: Return base root directory (either REPO_ROOT or MONIKA_HOME).
-  - `get_data_dir() -> Path`: Return canonical data directory, ensuring it exists.
+  - `get_data_dir() -> Path`: Return canonical data directory (respecting MONIKA_DATA_DIR / MONIKA_HOME), ensuring it exists.
   - `get_logs_dir() -> Path`: Return canonical logs directory, ensuring it exists.
   - `get_config_dir() -> Path`: Return canonical config directory, ensuring it exists.
   - `get_profiles_dir() -> Path`: Return canonical profiles directory, ensuring it exists.
@@ -1004,6 +1004,7 @@
   - `canonicalize_ip_or_host(host_str: str) -> str`: Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
   - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private or link-local ranges.
   - `validate_request_url(url: str, allowed_ports: set[int] | None) -> str`: Validates that a URL is safe for outbound requests.
+  - `async async_validate_request_url(url: str, allowed_ports: set[int] | None) -> str`: Async counterpart to validate_request_url that offloads DNS resolution to a worker thread.
   - `is_url_safe(url: str) -> bool`: Safe boolean checker that does not raise exceptions.
 
 #### `supply_chain_quarantine.py` - *14-Day Supply-Chain Quarantine & Dependency Verification Sentinel.*
@@ -5780,7 +5781,7 @@
 - **Classes**:
   - `class ToolBatchPlanner`: Segment Planner: Partitions tool call batches into:
     - `__init__(registry)`
-    - `is_parallel_safe(tool_name: str) -> bool` - *Determine if tool can safely run concurrently with others.*
+    - `is_parallel_safe(tool_name: str) -> bool` - *Determine if tool can safely run concurrently with others (fail-closed).*
     - `plan_segments(tool_calls: List[Dict[str, Any]]) -> List[Tuple[str, List[Dict[str, Any]]]]` - *Split a batch of tool calls into executable segments.*
 
 #### `tool_repair.py`
@@ -5909,8 +5910,8 @@
   - `class ApprovalAuditRecord`: Historical audit entry for authorization requests.
   - `class UserApprovalService`: Coordinates interactive operator approvals across multi-surface interfaces.
     - `__init__(default_timeout_seconds: float)`
-    - `register_answerer(answerer_fn: Callable[[str, str, Dict[str, Any]], Awaitable[ApprovalOutcome]]) -> None` - *Registers the active human-in-the-loop answerer callback (CLI, Web, or Telegram).*
-    - `unregister_answerer() -> None` - *Removes the active answerer callback.*
+    - `register_answerer(answerer_fn: Callable[[str, str, Dict[str, Any]], Awaitable[ApprovalOutcome]], scope: Optional[str]) -> None` - *Registers an interactive human-in-the-loop answerer callback (global or scoped by session/surface).*
+    - `unregister_answerer(scope: Optional[str]) -> None` - *Removes the active answerer callback (global or for a specific scope).*
     - `async request_approval(action_type: str, description: str, details: Optional[Dict[str, Any]], ...) -> ApprovalOutcome` - *Requests explicit operator authorization.*
     - `async get_audit_history(limit: int) -> List[Dict[str, Any]]` - *Returns recent authorization audit records.*
 - **Top-Level Functions**:
@@ -7942,7 +7943,7 @@
     - `has_tool(name: str) -> bool` - *Check if a tool or handler is registered under the given name.*
     - `get(name: str, settings: Optional[dict]) -> Any` - *Resolve canonical name and return an instantiated ToolHandler or ToolDefinition.*
     - `resolve_name(name: str) -> str` - *Resolve alias to canonical tool name.*
-    - `is_parallel_safe(name: str) -> bool` - *Check if a tool can safely run concurrently in a batch segment.*
+    - `is_parallel_safe(name: str) -> bool` - *Check if a tool can safely run concurrently in a batch segment (fail-closed for unknown).*
     - `is_tool_concurrency_safe(tool_name: str, args: Optional[dict]) -> bool` - *Determine whether a tool can safely execute concurrently without serial session lock contention.*
     - `list_tools() -> List[str]` - *Return all registered canonical tool names.*
     - `get_by_category(category: str) -> List[str]` - *Return tool names under a given category.*
@@ -10150,8 +10151,11 @@
   - `class EffectGate`: Synchronous admission gate for mutating side-effect operations (broker order dispatch).
     - `__init__()`
     - `is_aborted() -> bool` - *Returns True if the gate is currently aborted.*
+    - `needs_reconciliation() -> bool` - *Returns True if an in-flight effect was interrupted and reconciliation is required.*
+    - `in_flight_count() -> int` - *Returns the number of currently executing admitted effects.*
     - `abort_reason() -> str` - *Returns the reason string for the most recent abort request.*
-    - `request_abort(reason: str)` - *Triggers a synchronous abort signal on the gate.*
+    - `mark_reconciled() -> None` - *Clears the reconciliation-required flag after broker state is verified.*
+    - `request_abort(reason: str)` - *Triggers a synchronous abort signal on the gate and cancels active in-flight tasks.*
     - `reset()` - *Resets gate status to active (used when trading is resumed).*
     - `async admit(effect_fn: Callable[[], Coroutine[Any, Any, T]], abort_signal: Optional[asyncio.Event], context_name: str) -> T` - *Executes coroutine effect_fn ONLY if no abort signal is active.*
 
@@ -15468,7 +15472,7 @@
     - `reset() -> None`
     - `__init__(verifier: Optional[WebhookSignatureVerifier], enforce_signature: bool, enforce_timestamp: bool, ...)`
     - `register_handler(event_type: str, handler: WebhookHandler) -> None` - *Registers an asynchronous event handler for a given event type.*
-    - `async process_event(raw_body: bytes, headers: Dict[str, str], now: Optional[float]) -> WebhookIngressResult` - *Processes an incoming webhook HTTP request:*
+    - `async process_event(raw_body: bytes, headers: Dict[str, str], now: Optional[float], ...) -> WebhookIngressResult` - *Processes an incoming webhook HTTP request:*
 - **Top-Level Functions**:
   - `normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict`: Normalizes a TradingView Pine Script webhook alert payload into Monika's standard trade_signal structure.
   - `get_webhook_router() -> WebhookIngressRouter`: Singleton getter for the global WebhookIngressRouter (fail-closed).

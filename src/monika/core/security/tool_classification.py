@@ -47,6 +47,23 @@ PTC_ALLOWED_CAPABILITIES: FrozenSet[ToolCapability] = frozenset(
     }
 )
 
+AUDITED_PARALLEL_SAFE_READ_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "read_file",
+        "view_file",
+        "inspect_file",
+        "list_dir",
+        "search_files",
+        "lsp_query",
+        "get_market_quote",
+        "get_account_info",
+        "get_candles",
+        "get_open_positions",
+        "get_symbol_info",
+        "get_market_regime",
+    }
+)
+
 PLAN_MODE_EXTRA_TOOLS: FrozenSet[str] = frozenset(
     {
         "propose_plan",

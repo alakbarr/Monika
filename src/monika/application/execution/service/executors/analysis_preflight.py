@@ -251,7 +251,25 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                         elapsed_ms=0,
                     ), None
             except Exception as pt_err:
-                logger.error(f"Failed to check paper trades count: {pt_err}")
+                logger.exception(f"Failed to check paper trades count (fail-closed): {pt_err}")
+                return ExecutionResult(
+                    symbol=symbol,
+                    analysis_id=analysis.id,
+                    decision=decision,
+                    sizing=None,
+                    risk_approved=False,
+                    risk_checks_passed=[],
+                    risk_checks_failed=["paper_trade_check_error"],
+                    risk_rejection_reasons=[f"Paper trade prerequisite check failed (fail-closed): {pt_err}"],
+                    executed=False,
+                    mt5_ticket=None,
+                    executed_price=None,
+                    executed_lots=None,
+                    mt5_error=None,
+                    position_id=None,
+                    timestamp=start,
+                    elapsed_ms=0,
+                ), None
         # Cek umur analisis — tolak jika sudah terlalu lama (basi)
         max_execute_age_minutes = self.settings.get("execution", {}).get(
             "max_analysis_age_for_execute_minutes",
@@ -412,10 +430,46 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                                     elapsed_ms=0,
                                 ), None
                         except Exception as e:
-                            logger.debug(f"Magnitude staleness check failed: {e}")
+                            logger.exception(f"Magnitude staleness check failed (fail-closed): {e}")
+                            return ExecutionResult(
+                                symbol=symbol,
+                                analysis_id=analysis.id,
+                                decision=decision,
+                                sizing=None,
+                                risk_approved=False,
+                                risk_checks_passed=[],
+                                risk_checks_failed=["magnitude_staleness_check_error"],
+                                risk_rejection_reasons=[f"Magnitude staleness check failed (fail-closed): {e}"],
+                                executed=False,
+                                mt5_ticket=None,
+                                executed_price=None,
+                                executed_lots=None,
+                                mt5_error=None,
+                                position_id=None,
+                                timestamp=start,
+                                elapsed_ms=0,
+                            ), None
 
             except Exception as brief_err:
-                logger.debug(f"Brief age check failed (non-fatal): {brief_err}")
+                logger.exception(f"Brief age check failed (fail-closed): {brief_err}")
+                return ExecutionResult(
+                    symbol=symbol,
+                    analysis_id=analysis.id,
+                    decision=decision,
+                    sizing=None,
+                    risk_approved=False,
+                    risk_checks_passed=[],
+                    risk_checks_failed=["brief_age_check_error"],
+                    risk_rejection_reasons=[f"Brief age check failed (fail-closed): {brief_err}"],
+                    executed=False,
+                    mt5_ticket=None,
+                    executed_price=None,
+                    executed_lots=None,
+                    mt5_error=None,
+                    position_id=None,
+                    timestamp=start,
+                    elapsed_ms=0,
+                ), None
 
         # Cegah eksekusi order duplikat (Phase 5)
         from monika.infrastructure.database.models import Position
@@ -1047,11 +1101,30 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                         )
                         logger.info(
                             f"Confluence verified for {symbol}: "
-                            f"computed={verification['computed_score']}, "
+                            f"computed={verification.get('computed_score', score_val)}, "
                             f"ai={score_val}"
                         )
                 except Exception as e:
-                    logger.warning(f"Confluence verification error (non-fatal, proceeding): {e}")
+                    logger.exception(f"Confluence verification error (fail-closed): {e}")
+                    elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
+                    return ExecutionResult(
+                        symbol=symbol,
+                        analysis_id=analysis.id,
+                        decision=decision,
+                        sizing=sizing,
+                        risk_approved=False,
+                        risk_checks_passed=verdict.checks_passed,
+                        risk_checks_failed=verdict.checks_failed + ["confluence_verification_error"],
+                        risk_rejection_reasons=[f"Confluence verification error (fail-closed): {e}"],
+                        executed=False,
+                        mt5_ticket=None,
+                        executed_price=None,
+                        executed_lots=None,
+                        mt5_error=None,
+                        position_id=None,
+                        timestamp=start,
+                        elapsed_ms=elapsed,
+                    ), None
 
         # Task 2.1: Adversarial Validation Pass (Pre-Execution) - Reuse cached check if already run
         if (

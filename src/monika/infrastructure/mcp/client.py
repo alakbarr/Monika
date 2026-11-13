@@ -200,7 +200,7 @@ class McpServerProcess:
         self.proxy = config.get("proxy")
         explicit_env = config.get("env", {}) or {}
         self._explicit_env_keys: set[str] = set(explicit_env.keys())
-        self.env = {**os.environ, **explicit_env}
+        self.env = {**_scrub_inherited_secrets(dict(os.environ), self._explicit_env_keys), **explicit_env}
         self.timeout = config.get("timeout_seconds", 15)
         self.process: Optional[Union[asyncio.subprocess.Process, _PopenStdioProcess]] = None
         self._http_session: Optional[aiohttp.ClientSession] = None
@@ -277,6 +277,15 @@ class McpServerProcess:
             if self.is_running:
                 return True
             try:
+                if self.transport in ("sse", "http"):
+                    from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
+
+                    try:
+                        await async_validate_request_url(self.url)
+                    except SSRFViolationError as ssrf_err:
+                        logger.warning(f"MCP {self.transport.upper()} URL blocked for '{self.name}': {ssrf_err}")
+                        return False
+
                 if self.transport == "sse":
                     self._endpoint_discovered = asyncio.Event()
                     self._post_url = self.url

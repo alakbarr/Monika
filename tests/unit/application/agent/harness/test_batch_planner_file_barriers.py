@@ -70,3 +70,13 @@ def test_plan_segments_serializes_multiple_mutations():
     for seg_type, batch in segments:
         assert seg_type == "sequential"
         assert len(batch) == 1
+
+
+def test_unknown_and_invalid_tools_fail_closed_as_sequential():
+    """Verify unknown, empty, or unregistered tools fail closed as serial barriers."""
+    planner = ToolBatchPlanner()
+    assert planner.is_parallel_safe("totally_unknown_tool_xyz") is False
+    assert planner.is_parallel_safe("") is False
+
+    segments = planner.plan_segments([{"id": "u1", "name": "unknown_tool", "input": {}}])
+    assert segments == [("sequential", [{"id": "u1", "name": "unknown_tool", "input": {}}])]

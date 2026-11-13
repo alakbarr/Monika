@@ -1810,7 +1810,9 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
             )
             assert r_cnt_err2.executed is False
 
-        # Broker submission: effect_gate=None -> broker_adapter.submit_order, partial fill (0 < exec_vol < req_vol), slippage calculation from exec_price, probe_lots <= 0.01, atr_row JSON, zero-trust verification warning, send_execution_notification fallback
+        # Broker submission: EffectGate fail-closed when None, then admitted partial fill (0 < exec_vol < req_vol), slippage calculation from exec_price, probe_lots <= 0.01, atr_row JSON, zero-trust verification warning, send_execution_notification fallback
+        from monika.application.execution.effect_gate import EffectGate
+
         svc.effect_gate = None
         svc.evidence_verifier = MagicMock(
             pre_trade_assertions=AsyncMock(return_value=(True, [])),
@@ -1854,6 +1856,16 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
                 ),
             ),
         ):
+            r_no_gate = await svc._submit_and_record_order(
+                _FakeSession(scalar_vals=[None, None, 0, 0, 0, 0, MagicMock(value_json="0.0050"), None]),
+                _make_analysis(id=30141),
+                ctx_tiny,
+            )
+            assert r_no_gate.executed is False
+            assert "effect_gate_aborted" in r_no_gate.risk_checks_failed
+            _EXECUTED_ANALYSIS_IDS.clear()
+
+            svc.effect_gate = EffectGate()
             r_exec_ok = await svc._submit_and_record_order(
                 _FakeSession(scalar_vals=[None, None, 0, 0, 0, 0, MagicMock(value_json="0.0050"), None]),
                 _make_analysis(id=3015),
@@ -2918,6 +2930,9 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             await svc._submit_and_record_order(_FakeSession(), sub_an, ctx_sub)
 
         # Lines 597 (partial fill), 721-722 (bad atr json), 793-794 (add_all raises), 809-810 (DecisionLogger raises), 835-836 (bad biases json), 865-866 (trajectory_logger raises), 883 (existing cfg), 887-888 (commit raises)
+        from monika.application.execution.effect_gate import EffectGate
+
+        svc.effect_gate = EffectGate()
         svc.broker_adapter = MagicMock(
             submit_order=AsyncMock(
                 return_value={"success": True, "ticket": 7001, "price": 1.1001, "executed_volume": 0.10}

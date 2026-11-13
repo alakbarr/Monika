@@ -63,12 +63,11 @@ async def test_session_browser_controller_file_navigation(tmp_path: Path):
     controller = SessionBrowserController(data_root=tmp_path / "sessions")
     session_id = "test-browser-sess-01"
 
-    # 1. Navigate
+    # 1. Navigate to file:// must be blocked (fail-closed SSRF policy)
     snapshot = await controller.navigate(session_id, sample_page.as_uri())
-    assert snapshot.status_code == 200
-    assert snapshot.title == "MT5 Bridge"
-    assert snapshot.interactive_elements_count >= 3
-    assert "Submit Order" in snapshot.compressed_dom
+    assert snapshot.status_code == 403
+    assert "MT5 Bridge" not in snapshot.compressed_dom
+    assert "Submit Order" not in snapshot.compressed_dom
 
     # 2. Type text / Click button without live Playwright page must fail closed (no fake mocks)
     with pytest.raises(PlaywrightUnavailableError):

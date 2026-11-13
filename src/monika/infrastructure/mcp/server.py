@@ -168,8 +168,8 @@ class MonikaMcpServer:
             except Exception as e:
                 logger.warning(f"[MCP] DB unavailable for monika_get_status: {e}")
                 return {
-                    "kill_switch": False,
-                    "system_paused": False,
+                    "kill_switch": True,
+                    "system_paused": True,
                     "auto_execute": False,
                     "open_real_positions": 0,
                     "open_paper_positions": 0,

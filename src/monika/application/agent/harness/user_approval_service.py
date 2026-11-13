@@ -56,6 +56,7 @@ class UserApprovalService:
     def __init__(self, default_timeout_seconds: float = 60.0):
         self.default_timeout_seconds = default_timeout_seconds
         self._answerer: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[ApprovalOutcome]]] = None
+        self._scoped_answerers: Dict[str, Callable[[str, str, Dict[str, Any]], Awaitable[ApprovalOutcome]]] = {}
         self._audit_log: List[ApprovalAuditRecord] = []
         self._max_audit_records: int = 100
         self._lock = asyncio.Lock()
@@ -63,15 +64,24 @@ class UserApprovalService:
     def register_answerer(
         self,
         answerer_fn: Callable[[str, str, Dict[str, Any]], Awaitable[ApprovalOutcome]],
+        scope: Optional[str] = None,
     ) -> None:
-        """Registers the active human-in-the-loop answerer callback (CLI, Web, or Telegram)."""
-        self._answerer = answerer_fn
-        logger.info("[UserApprovalService] Interactive answerer registered.")
+        """Registers an interactive human-in-the-loop answerer callback (global or scoped by session/surface)."""
+        if scope:
+            self._scoped_answerers[scope] = answerer_fn
+            logger.info(f"[UserApprovalService] Scoped answerer registered for '{scope}'.")
+        else:
+            self._answerer = answerer_fn
+            logger.info("[UserApprovalService] Interactive answerer registered.")
 
-    def unregister_answerer(self) -> None:
-        """Removes the active answerer callback."""
-        self._answerer = None
-        logger.info("[UserApprovalService] Interactive answerer unregistered.")
+    def unregister_answerer(self, scope: Optional[str] = None) -> None:
+        """Removes the active answerer callback (global or for a specific scope)."""
+        if scope:
+            self._scoped_answerers.pop(scope, None)
+            logger.info(f"[UserApprovalService] Scoped answerer unregistered for '{scope}'.")
+        else:
+            self._answerer = None
+            logger.info("[UserApprovalService] Interactive answerer unregistered.")
 
     async def request_approval(
         self,
@@ -86,11 +96,17 @@ class UserApprovalService:
         """
         payload_details = details or {}
         timeout = timeout_seconds or self.default_timeout_seconds
-        now = time.time()
 
-        if self._answerer is None:
-            # Check domain ApprovalHub as institutional fallback
-            hub_outcome = await self._try_domain_approval_hub(action_type, description, payload_details)
+        scope_key = str(payload_details.get("session_id") or payload_details.get("surface") or "").strip()
+        active_answerer = self._scoped_answerers.get(scope_key) if scope_key else None
+        if active_answerer is None:
+            active_answerer = self._answerer
+
+        if active_answerer is None:
+            # Check domain ApprovalHub only when a live channel listener is bound
+            hub_outcome = await self._try_domain_approval_hub(
+                action_type, description, payload_details, timeout_seconds=timeout
+            )
             if hub_outcome is not None:
                 await self._record_audit(action_type, description, hub_outcome, payload_details)
                 return hub_outcome
@@ -106,7 +122,7 @@ class UserApprovalService:
 
         try:
             outcome = await asyncio.wait_for(
-                self._answerer(action_type, description, payload_details),
+                active_answerer(action_type, description, payload_details),
                 timeout=timeout,
             )
         except asyncio.TimeoutError:
@@ -120,15 +136,19 @@ class UserApprovalService:
         return outcome
 
     async def _try_domain_approval_hub(
-        self, action_type: str, description: str, details: Dict[str, Any]
+        self,
+        action_type: str,
+        description: str,
+        details: Dict[str, Any],
+        timeout_seconds: float = 60.0,
     ) -> Optional[ApprovalOutcome]:
-        """Attempts to route trade/order mutation approvals through domain ApprovalHub if present."""
+        """Routes approval through domain ApprovalHub ONLY when a live channel listener is bound."""
         try:
             import uuid
-            from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
+            from monika.domain.risk.approval_hub import ApprovalHub
 
             hub = ApprovalHub.get_instance()
-            if not hub:
+            if not hub or not getattr(hub, "_listeners", None):
                 return None
 
             req_id = f"appr-{uuid.uuid4().hex[:12]}"
@@ -139,19 +159,13 @@ class UserApprovalService:
                 details=details,
                 level=2,
             )
-            current_req = hub.get_request(req.token)
-            if not current_req:
-                return None
-
-            if current_req.status == ApprovalStatus.APPROVED:
+            approved, _reason = await hub.await_decision(req.token, timeout_seconds=timeout_seconds)
+            if approved:
                 return ApprovalOutcome.ALLOWED_ONCE
-            elif current_req.status == ApprovalStatus.REJECTED:
-                return ApprovalOutcome.REJECTED
-            elif current_req.status in (ApprovalStatus.EXPIRED, "expired"):
-                return ApprovalOutcome.UNAVAILABLE
-            return None
-        except Exception:
-            return None
+            return ApprovalOutcome.REJECTED
+        except Exception as exc:
+            logger.exception(f"[UserApprovalService] ApprovalHub fallback failed (failing closed): {exc}")
+            return ApprovalOutcome.UNAVAILABLE
 
     async def _record_audit(
         self,

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Union
 
+from monika.core.security.log_redactor import mask_credential
 from monika.infrastructure.credentials.error_taxonomy import FailoverReason
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class KeyHealth:
             effective_cd = self.calculate_exponential_cooldown(base_seconds, max_seconds)
 
         now = time.time()
-        masked = self.key[:6] + "..." + self.key[-4:] if len(self.key) > 12 else "***"
+        masked = mask_credential(self.key)
 
         if model:
             self.model_cooldowns[model] = now + effective_cd
@@ -182,7 +183,7 @@ class KeyHealth:
             cd = reset_sec if reset_sec and reset_sec > 0 else 10.0
             self.cooldown_until = max(self.cooldown_until, time.time() + cd)
             logger.info(
-                f"[CredentialPool] Proactive rate limit arming on {self.key[:6]}... ({self.provider}): "
+                f"[CredentialPool] Proactive rate limit arming on {mask_credential(self.key)} ({self.provider}): "
                 f"remaining_req={rem_req}, remaining_tokens={rem_tokens}, cooldown={cd:.1f}s."
             )
 
@@ -194,7 +195,7 @@ class KeyHealth:
         """Record non-rate-limit error (e.g. auth, billing, transient 5xx)."""
         self.consecutive_errors += 1
         self.total_errors += 1
-        masked = self.key[:6] + "..." + self.key[-4:] if len(self.key) > 12 else "***"
+        masked = mask_credential(self.key)
 
         reason_str = str(reason.value if isinstance(reason, FailoverReason) else reason).lower()
 
@@ -316,7 +317,7 @@ class CredentialPool:
                 pass
 
             self._pools[prov].append(KeyHealth(key=key, provider=prov))
-            masked = key[:6] + "..." + key[-4:] if len(key) > 12 else "***"
+            masked = mask_credential(key)
             logger.debug(f"[CredentialPool] Registered key {masked} for provider '{prov}'")
 
     def total_keys(self, provider: Optional[str] = None) -> int:
@@ -566,7 +567,7 @@ class CredentialPool:
             for kh in self._pools.get(p, []):
                 entries.append(
                     {
-                        "masked_key": kh.key[:6] + "..." + kh.key[-4:] if len(kh.key) > 12 else "***",
+                        "masked_key": mask_credential(kh.key),
                         "is_active": kh.is_active,
                         "is_available": kh.is_available,
                         "cooldown_remaining_sec": max(0.0, kh.cooldown_until - now),

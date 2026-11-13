@@ -312,62 +312,99 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 # ---------------------------------------------------------------------------
 # Webhook Ingress Endpoints (TradingView & Omnichannel)
 # ---------------------------------------------------------------------------
+def _webhook_http_status(status: Any) -> int:
+    """Map WebhookIngressStatus to fail-closed HTTP status code."""
+    val = getattr(status, "value", str(status))
+    if val in ("invalid_signature", "expired_timestamp"):
+        return 401
+    if val == "replay_detected":
+        return 409
+    if val == "invalid_payload":
+        return 400
+    if val == "handler_error":
+        return 500
+    return 202
+
+
 @gateway_router.post("/api/v1/webhooks/tradingview")
 @gateway_router.post("/webhooks/tradingview")
 async def tradingview_webhook(request: Request):
     """
     Ingress point for TradingView Webhook Alerts.
-    Normalizes Pine Script alerts and routes to the internal event pipeline.
+    Verifies raw-body HMAC signature, timestamp, and durable SQLite nonce BEFORE normalization.
     """
-    from monika.interfaces.gateway.webhook_ingress import get_webhook_router, normalize_tradingview_payload
+    from monika.interfaces.gateway.webhook_ingress import (
+        WebhookIngressStatus,
+        get_webhook_router,
+        normalize_tradingview_payload,
+    )
 
     try:
         raw_body = await request.body()
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to read request body: {e}")
 
-    import secrets
+    router = get_webhook_router()
+    if router.enforce_signature and router.verifier is None:
+        raise HTTPException(status_code=503, detail="Webhook signature verification enabled but secret not configured.")
 
     expected_passphrase = os.getenv("TRADINGVIEW_PASSPHRASE", "").strip()
+    req_headers = dict(request.headers)
+
+    def _transform_and_check_passphrase(body: bytes) -> Dict[str, Any]:
+        norm = normalize_tradingview_payload(body)
+        if expected_passphrase:
+            provided = norm.get("passphrase") or request.headers.get("X-Passphrase", "")
+            if not secrets.compare_digest(str(provided), expected_passphrase):
+                raise PermissionError("Forbidden: Invalid webhook passphrase.")
+        return norm
 
     try:
-        normalized = normalize_tradingview_payload(raw_body)
-    except ValueError as val_err:
-        logger.warning(f"[ApiServer] Invalid TradingView alert: {val_err}")
-        raise HTTPException(status_code=400, detail=str(val_err))
-    if expected_passphrase:
-        provided = normalized.get("passphrase") or request.headers.get("X-Passphrase", "")
-        if not secrets.compare_digest(provided, expected_passphrase):
-            logger.warning("[ApiServer] TradingView webhook rejected: invalid passphrase.")
-            raise HTTPException(status_code=403, detail="Forbidden: Invalid webhook passphrase.")
+        result = await router.process_event(
+            raw_body=raw_body,
+            headers=req_headers,
+            payload_transformer=_transform_and_check_passphrase,
+        )
+    except PermissionError as auth_err:
+        logger.warning("[ApiServer] TradingView webhook rejected: invalid passphrase.")
+        raise HTTPException(status_code=403, detail=str(auth_err))
 
-    # Dispatch to WebhookIngressRouter
-    router = get_webhook_router()
-    event_bytes = json.dumps(normalized).encode("utf-8")
-    req_headers = dict(request.headers)
-    result = await router.process_event(raw_body=event_bytes, headers=req_headers)
+    if not result.is_success and result.status != WebhookIngressStatus.UNHANDLED_EVENT:
+        return JSONResponse(
+            status_code=_webhook_http_status(result.status),
+            content={
+                "status": "rejected",
+                "result": result.status.value,
+                "event_id": result.event_id,
+                "message": result.message,
+            },
+        )
 
-    return {
-        "status": "success" if result.is_success else "rejected",
-        "result": result.status.value,
-        "event_id": result.event_id,
-        "message": result.message,
-        "signal": {
-            "symbol": normalized.get("symbol"),
-            "direction": normalized.get("direction"),
-            "volume": normalized.get("volume"),
-            "price": normalized.get("price"),
-            "sl": normalized.get("sl"),
-            "tp": normalized.get("tp"),
+    normalized = (result.data or {}).get("payload", {})
+    return JSONResponse(
+        status_code=202,
+        content={
+            "status": "success",
+            "result": result.status.value,
+            "event_id": result.event_id,
+            "message": result.message,
+            "signal": {
+                "symbol": normalized.get("symbol"),
+                "direction": normalized.get("direction"),
+                "volume": normalized.get("volume"),
+                "price": normalized.get("price"),
+                "sl": normalized.get("sl"),
+                "tp": normalized.get("tp"),
+            },
         },
-    }
+    )
 
 
 @gateway_router.post("/api/v1/webhooks/ingress")
 @gateway_router.post("/webhooks/ingress")
 async def general_webhook_ingress(request: Request):
     """General purpose webhook ingress endpoint for external integrations."""
-    from monika.interfaces.gateway.webhook_ingress import get_webhook_router
+    from monika.interfaces.gateway.webhook_ingress import WebhookIngressStatus, get_webhook_router
 
     try:
         raw_body = await request.body()
@@ -375,15 +412,31 @@ async def general_webhook_ingress(request: Request):
         raise HTTPException(status_code=400, detail=f"Failed to read request body: {e}")
 
     router = get_webhook_router()
+    if router.enforce_signature and router.verifier is None:
+        raise HTTPException(status_code=503, detail="Webhook signature verification enabled but secret not configured.")
+
     req_headers = dict(request.headers)
     result = await router.process_event(raw_body=raw_body, headers=req_headers)
+    if not result.is_success and result.status != WebhookIngressStatus.UNHANDLED_EVENT:
+        return JSONResponse(
+            status_code=_webhook_http_status(result.status),
+            content={
+                "status": "rejected",
+                "result": result.status.value,
+                "event_id": result.event_id,
+                "message": result.message,
+            },
+        )
 
-    return {
-        "status": "success" if result.is_success else "rejected",
-        "result": result.status.value,
-        "event_id": result.event_id,
-        "message": result.message,
-    }
+    return JSONResponse(
+        status_code=202,
+        content={
+            "status": "success",
+            "result": result.status.value,
+            "event_id": result.event_id,
+            "message": result.message,
+        },
+    )
 
 
 # ---------------------------------------------------------------------------

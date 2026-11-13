@@ -53,9 +53,11 @@ class ConfigReloader:
 
                 new_config = load_settings(self.config_path)
             except Exception as load_err:
-                logger.debug(f"[HotReload] load_settings fallback to yaml.safe_load: {load_err}")
-                with open(self.config_path, encoding="utf-8") as f:
-                    new_config = yaml.safe_load(f)
+                logger.warning(
+                    f"[HotReload] Failed to load validated settings from {self.config_path}; "
+                    f"failing closed and keeping previous config: {load_err}"
+                )
+                return False
 
             if new_config and isinstance(new_config, dict):
                 # Extract risk section and validate

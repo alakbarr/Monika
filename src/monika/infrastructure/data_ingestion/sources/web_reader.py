@@ -132,17 +132,19 @@ class WebReader:
 
     def __init__(
         self,
-        max_chars: int = 12000,
+        max_chars: int = 16000,
         timeout_seconds: float = 12.0,
         max_body_bytes: int = MAX_BODY_BYTES,
         browser_fallback: bool = True,
         browser_timeout_seconds: float = 20.0,
+        allow_wayback_fallback: bool = False,
     ):
         self.max_chars = max_chars
         self.timeout = aiohttp.ClientTimeout(total=timeout_seconds)
         self.max_body_bytes = max_body_bytes
         self.browser_fallback = browser_fallback
         self.browser_timeout_seconds = browser_timeout_seconds
+        self.allow_wayback_fallback = allow_wayback_fallback
         self._active_scraper: Optional[Any] = None
         self._active_browser_pid: Optional[int] = None
 
@@ -213,6 +215,14 @@ class WebReader:
 
     async def _read_url_with_browser(self, url: str) -> Optional[Dict[str, Any]]:
         """Asynchronously executes browser fallback in a worker thread with a timeout."""
+        from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
+
+        try:
+            await async_validate_request_url(url)
+        except SSRFViolationError as ssrf_err:
+            logger.warning(f"WebReader browser SSRF blocked for {url}: {ssrf_err}")
+            return None
+
         self._active_scraper = None
         self._active_browser_pid = None
         try:
@@ -265,7 +275,9 @@ class WebReader:
             return None
 
     async def _read_archive_fallback(self, url: str) -> Optional[Dict[str, Any]]:
-        """Attempts to fetch archived mirror from Wayback Machine if original page is paywalled/blocked."""
+        """Attempts to fetch archived mirror from Wayback Machine if explicitly enabled."""
+        if not self.allow_wayback_fallback:
+            return None
         try:
             wayback_url = f"https://web.archive.org/web/2/{url}"
             logger.info(f"WebReader attempting archive fallback via Wayback Machine: {wayback_url}")
@@ -374,6 +386,27 @@ class WebReader:
                             if pdf_res:
                                 return pdf_res
 
+                        # 2. Pre-BeautifulSoup binary/non-HTML MIME sniff guard
+                        if content_type:
+                            mime_main = content_type.split(";", 1)[0].strip()
+                            if mime_main.startswith(("image/", "audio/", "video/", "font/")) or mime_main in (
+                                "application/octet-stream",
+                                "application/zip",
+                                "application/x-gzip",
+                                "application/x-tar",
+                                "application/x-msdownload",
+                                "application/x-bzip2",
+                                "application/x-7z-compressed",
+                            ):
+                                return {
+                                    "success": False,
+                                    "url": clean_url,
+                                    "error": f"Unsupported binary content-type: {mime_main}",
+                                    "content": "",
+                                    "title": "",
+                                    "engine": "http",
+                                }
+
                         encoding = response.get_encoding() or "utf-8"
                         try:
                             html = raw_bytes.decode(encoding, errors="replace")
@@ -390,10 +423,11 @@ class WebReader:
                             browser_res = await self._read_url_with_browser(current_url)
                             if browser_res and browser_res.get("success") and browser_res.get("content"):
                                 return browser_res
-                            # Try Wayback archive fallback if browser also failed
-                            archive_res = await self._read_archive_fallback(clean_url)
-                            if archive_res and archive_res.get("success"):
-                                return archive_res
+                            # Try Wayback archive fallback if explicitly enabled and browser also failed
+                            if self.allow_wayback_fallback:
+                                archive_res = await self._read_archive_fallback(clean_url)
+                                if archive_res and archive_res.get("success"):
+                                    return archive_res
                         return content_res
 
             return {
@@ -430,9 +464,51 @@ class WebReader:
                 "engine": "http",
             }
 
-    def _extract_content(self, url: str, html: str) -> Dict[str, Any]:
+    def _extract_content(self, url: str, html: str, max_dom_depth: int = 512) -> Dict[str, Any]:
         """Extracts title, meta description, and clean paragraphs from raw HTML."""
+        # Guard against pathological deeply-nested DOM bombs before BeautifulSoup traversal
+        void_tags = {
+            "area",
+            "base",
+            "br",
+            "col",
+            "embed",
+            "hr",
+            "img",
+            "input",
+            "link",
+            "meta",
+            "param",
+            "source",
+            "track",
+            "wbr",
+        }
+        depth = 0
+        for match in re.finditer(r"<(/?)([a-zA-Z][a-zA-Z0-9]*)\b[^>]*?(/?)>", html):
+            is_close, tag_name, self_close = match.group(1), match.group(2).lower(), match.group(3)
+            if is_close:
+                depth = max(0, depth - 1)
+            elif not self_close and tag_name not in void_tags:
+                depth += 1
+                if depth > max_dom_depth:
+                    return {
+                        "success": False,
+                        "url": url,
+                        "title": "",
+                        "content": "",
+                        "error": f"HTML DOM nesting depth exceeded {max_dom_depth}",
+                        "engine": "http",
+                    }
+
         soup = BeautifulSoup(html, "html.parser")
+
+        # Clamp extreme colspan values to mitigate table-expansion memory bombs
+        for cell in soup.find_all(["td", "th"], attrs={"colspan": True}):
+            try:
+                if int(str(cell["colspan"])) > 64:
+                    cell["colspan"] = "64"
+            except ValueError, TypeError:
+                cell["colspan"] = "1"
 
         # Extract title
         title = ""

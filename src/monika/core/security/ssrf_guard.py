@@ -17,10 +17,11 @@ webhook dispatchers, and web readers to:
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import logging
 import socket
-from typing import Optional, Set
+from typing import Any, Optional, Set
 from urllib.parse import urlparse
 
 logger = logging.getLogger("monika.core.security.ssrf_guard")
@@ -119,13 +120,8 @@ def is_ip_private_or_reserved(ip_str: str) -> bool:
         return True
 
 
-def validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str:
-    """
-    Validates that a URL is safe for outbound requests.
-    Resolves domain DNS and blocks private/metadata destinations.
-    Enforces Fail-Closed security: unresolvable domains or non-standard IPs are rejected.
-    Returns cleaned canonical URL, or raises SSRFViolationError.
-    """
+def _validate_url_base(url: str, allowed_ports: set[int] | None = None) -> tuple[str, str, int, bool]:
+    """Validate scheme, host, port, and literal IP without performing DNS resolution."""
     if not url or not isinstance(url, str):
         raise SSRFViolationError("Empty or invalid URL provided")
 
@@ -155,26 +151,58 @@ def validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str
     if port not in valid_ports:
         raise SSRFViolationError(f"Access to non-standard port {port} is denied by SSRF policy.")
 
-    # Check literal IP address (standard or canonicalized)
     try:
         ipaddress.ip_address(hostname)
         if is_ip_private_or_reserved(hostname):
             raise SSRFViolationError(f"Access to private/reserved IP {hostname} is blocked.")
-        return cleaned_url
+        return cleaned_url, hostname, port, True
     except ValueError:
-        # Hostname is a domain name, resolve via DNS
-        pass
+        return cleaned_url, hostname, port, False
+
+
+def _verify_resolved_addrs(hostname: str, resolved_addrs: list[Any]) -> None:
+    if not resolved_addrs:
+        raise SSRFViolationError(f"DNS resolution returned no addresses for host '{hostname}'. SSRF blocked.")
+    for _family, _socktype, _proto, _canonname, sockaddr in resolved_addrs:
+        resolved_ip = str(sockaddr[0])
+        if is_ip_private_or_reserved(resolved_ip):
+            raise SSRFViolationError(
+                f"Domain '{hostname}' resolved to private/reserved IP {resolved_ip}. SSRF blocked."
+            )
+
+
+def validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str:
+    """
+    Validates that a URL is safe for outbound requests.
+    Resolves domain DNS and blocks private/metadata destinations.
+    Enforces Fail-Closed security: unresolvable domains or non-standard IPs are rejected.
+    Returns cleaned canonical URL, or raises SSRFViolationError.
+    """
+    cleaned_url, hostname, port, is_literal_ip = _validate_url_base(url, allowed_ports=allowed_ports)
+    if is_literal_ip:
+        return cleaned_url
 
     try:
         resolved_addrs = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
-        if not resolved_addrs:
-            raise SSRFViolationError(f"DNS resolution returned no addresses for host '{hostname}'. SSRF blocked.")
-        for family, socktype, proto, canonname, sockaddr in resolved_addrs:
-            resolved_ip = str(sockaddr[0])
-            if is_ip_private_or_reserved(resolved_ip):
-                raise SSRFViolationError(
-                    f"Domain '{hostname}' resolved to private/reserved IP {resolved_ip}. SSRF blocked."
-                )
+        _verify_resolved_addrs(hostname, resolved_addrs)
+    except socket.gaierror as e:
+        logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
+        raise SSRFViolationError(
+            f"DNS resolution failed for host '{hostname}': access denied by fail-closed SSRF policy."
+        ) from e
+
+    return cleaned_url
+
+
+async def async_validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str:
+    """Async counterpart to validate_request_url that offloads DNS resolution to a worker thread."""
+    cleaned_url, hostname, port, is_literal_ip = _validate_url_base(url, allowed_ports=allowed_ports)
+    if is_literal_ip:
+        return cleaned_url
+
+    try:
+        resolved_addrs = await asyncio.to_thread(socket.getaddrinfo, hostname, port, proto=socket.IPPROTO_TCP)
+        _verify_resolved_addrs(hostname, resolved_addrs)
     except socket.gaierror as e:
         logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
         raise SSRFViolationError(

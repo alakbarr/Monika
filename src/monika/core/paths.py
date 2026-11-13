@@ -46,6 +46,7 @@ def _resolve_base_dir() -> Path:
 BASE_DIR = _resolve_base_dir()
 TRADING_AGENT_DIR = BASE_DIR
 
+
 # Core runtime directories (always absolute, never dependent on current working directory)
 DATA_DIR = BASE_DIR / "data"
 LOGS_DIR = BASE_DIR / "logs"
@@ -75,9 +76,15 @@ def get_base_dir() -> Path:
 
 
 def get_data_dir() -> Path:
-    """Return canonical data directory, ensuring it exists."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    return DATA_DIR
+    """Return canonical data directory (respecting MONIKA_DATA_DIR / MONIKA_HOME), ensuring it exists."""
+    monika_data_dir = os.environ.get("MONIKA_DATA_DIR", "").strip()
+    if monika_data_dir:
+        resolved = Path(monika_data_dir).resolve()
+    else:
+        monika_home = os.environ.get("MONIKA_HOME", "").strip()
+        resolved = (Path(monika_home).resolve() / "data") if monika_home else DATA_DIR
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def get_logs_dir() -> Path:

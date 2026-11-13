@@ -155,8 +155,8 @@ class WebhookIngressRouter:
     def get_instance(
         cls,
         verifier: Optional[WebhookSignatureVerifier] = None,
-        enforce_signature: bool = False,
-        enforce_timestamp: bool = False,
+        enforce_signature: bool = True,
+        enforce_timestamp: bool = True,
     ) -> "WebhookIngressRouter":
         if cls._instance is None:
             cls._instance = cls(
@@ -238,6 +238,7 @@ class WebhookIngressRouter:
         raw_body: bytes,
         headers: Dict[str, str],
         now: Optional[float] = None,
+        payload_transformer: Optional[Callable[[bytes], Dict[str, Any]]] = None,
     ) -> WebhookIngressResult:
         """
         Processes an incoming webhook HTTP request:
@@ -297,13 +298,16 @@ class WebhookIngressRouter:
                 message=f"Duplicate request / replay detected (nonce={nonce}).",
             )
 
-        # 4. JSON Payload Parsing
+        # 4. Payload Parsing / Normalization (runs ONLY AFTER raw-body HMAC, timestamp & nonce checks)
         try:
-            payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            if payload_transformer is not None:
+                payload = payload_transformer(raw_body)
+            else:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
         except Exception as exc:
             return WebhookIngressResult(
                 status=WebhookIngressStatus.INVALID_PAYLOAD,
-                message=f"Payload is not valid JSON: {exc}",
+                message=f"Payload is not valid: {exc}",
             )
 
         event_type = payload.get("event_type") or payload.get("type") or norm_headers.get("x-event-type") or "generic"

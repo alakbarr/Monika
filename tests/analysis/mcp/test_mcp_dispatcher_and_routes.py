@@ -63,23 +63,30 @@ async def test_mcp_cli_subcommand_instantiation():
 
 
 @pytest.mark.asyncio
-async def test_dashboard_mcp_routes():
+async def test_dashboard_mcp_routes(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        # Test tools listing
-        resp = await ac.get("/api/v1/mcp/tools")
+        # Unauthenticated / VIEWER access must be denied (fail-closed RBAC)
+        denied_resp = await ac.get("/api/v1/mcp/tools")
+        assert denied_resp.status_code in (401, 403)
+
+        monkeypatch.setenv("DASHBOARD_API_KEY", "test-mcp-admin-key")
+        auth_headers = {"X-API-Key": "test-mcp-admin-key"}
+
+        # Test tools listing with ADMIN credentials
+        resp = await ac.get("/api/v1/mcp/tools", headers=auth_headers)
         assert resp.status_code == 200
         data = resp.json()
         assert "tools" in data
         assert data["count"] > 0
 
-        # Test JSON-RPC direct POST message
+        # Test JSON-RPC direct POST message with ADMIN credentials
         rpc_req = {
             "jsonrpc": "2.0",
             "id": 42,
             "method": "initialize",
             "params": {},
         }
-        post_resp = await ac.post("/api/v1/mcp/messages", json=rpc_req)
+        post_resp = await ac.post("/api/v1/mcp/messages", json=rpc_req, headers=auth_headers)
         assert post_resp.status_code == 200
         body = post_resp.json()
         assert body["id"] == 42
