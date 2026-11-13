@@ -703,7 +703,7 @@ class UnifiedCronEngine:
                     from monika.core.config.settings import load_settings
 
                     settings = load_settings()
-                    agent = ChatAgent(settings, user_id=job.target_destination or "cron_scheduler", is_admin=True)
+                    agent = ChatAgent(settings, user_id=job.target_destination or "cron_scheduler", is_admin=False)
 
                     async def _run_agent():
                         r, _ = await agent.handle(job.prompt)

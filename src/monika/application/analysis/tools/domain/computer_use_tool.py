@@ -209,6 +209,24 @@ async def handle_computer_use(
     """Execute desktop GUI interaction or capture screen state."""
     action = params.action.lower().strip()
 
+    # Mutating GUI actions (clicks, cursor moves, typing, keystrokes) require Level-2 ApprovalHub gate.
+    # Read-only 'screenshot' remains available without blocking.
+    if action in {"mouse_move", "left_click", "right_click", "type_text", "key_press"}:
+        from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
+
+        hub = ApprovalHub.get_instance()
+        req = hub.request_approval(
+            action_type="computer_use",
+            level=2,
+            description=f"Desktop GUI action '{action}' on window '{params.target_window or 'active'}'",
+            details={"action": action, "target_window": params.target_window, "coordinate": params.coordinate},
+            ttl_seconds=30.0,
+        )
+        if req.status != ApprovalStatus.APPROVED:
+            approved, reason = await hub.await_decision(req.token, timeout_seconds=30.0)
+            if not approved:
+                return f"Error: Computer use action '{action}' denied by ApprovalHub ({reason})."
+
     try:
         import importlib
 

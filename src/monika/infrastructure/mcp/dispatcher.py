@@ -27,6 +27,7 @@ from monika.infrastructure.mcp.protocol import (
     make_result_response,
 )
 from monika.infrastructure.mcp.server import MonikaMcpServer
+from monika.application.analysis.tools.tool_guardrails import ToolGuardrailController
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.MCP.Dispatcher")
@@ -143,6 +144,17 @@ class MonikaMcpDispatcher:
                     call_kwargs = tool_args
 
                 handler = t_def.handler
+                verdict = ToolGuardrailController().validate_tool_call(
+                    tool_name,
+                    call_kwargs if isinstance(call_kwargs, dict) else {},
+                    context={"is_admin": False, "source": "mcp_dispatcher"},
+                )
+                if not verdict.allowed:
+                    return make_error_response(
+                        req_id,
+                        INVALID_PARAMS,
+                        f"Guardrail blocked '{tool_name}': {verdict.reason}",
+                    )
                 if t_def.is_async:
                     result = await handler(**call_kwargs)
                 else:

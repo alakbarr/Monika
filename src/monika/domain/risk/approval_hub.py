@@ -20,6 +20,7 @@ import asyncio
 import inspect
 import logging
 import os
+import secrets
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -31,6 +32,15 @@ from monika.domain.risk.approval_transport import ApprovalTransport
 logger = logging.getLogger("TradingAgent.Risk.ApprovalHub")
 
 DEFAULT_APPROVAL_TTL = 300.0  # 5 minutes
+_EPHEMERAL_MANDATE_SECRET: str = secrets.token_hex(32)
+
+
+def _get_mandate_secret() -> str:
+    """Resolve mandate HMAC/digest secret from environment or process-ephemeral CSPRNG key."""
+    env_secret = os.getenv("MONIKA_MANDATE_SECRET", "").strip()
+    if env_secret:
+        return env_secret
+    return _EPHEMERAL_MANDATE_SECRET
 
 
 class ApprovalStatus(str, Enum):
@@ -139,10 +149,11 @@ class BoundedMandate:
         if not self.signature:
             self.signature = self.compute_signature()
 
-    def compute_signature(self, secret: str = "monika_mandate_sec") -> str:
+    def compute_signature(self, secret: str | None = None) -> str:
         import hashlib
         import json
 
+        resolved_secret = secret if secret is not None else _get_mandate_secret()
         payload = {
             "mandate_id": self.mandate_id,
             "operator": self.operator,
@@ -153,12 +164,12 @@ class BoundedMandate:
             "max_leverage": float(self.max_leverage),
             "issued_at": round(float(self.issued_at), 3),
             "expires_at": round(float(self.expires_at), 3),
-            "secret": secret,
+            "secret": resolved_secret,
         }
         canonical = json.dumps(payload, sort_keys=True)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
-    def verify_integrity(self, secret: str = "monika_mandate_sec") -> bool:
+    def verify_integrity(self, secret: str | None = None) -> bool:
         return self.signature == self.compute_signature(secret)
 
     @property

@@ -20,10 +20,14 @@ import hashlib
 import hmac
 import json
 import logging
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple, Union
+
+from monika.core.paths import resolve_data_path
 
 logger = logging.getLogger("TradingAgent.Gateway.WebhookIngress")
 
@@ -171,18 +175,40 @@ class WebhookIngressRouter:
         verifier: Optional[WebhookSignatureVerifier] = None,
         enforce_signature: bool = True,
         enforce_timestamp: bool = True,
+        nonce_db_path: Optional[Union[str, Path]] = None,
     ):
         self.verifier = verifier
         self.enforce_signature = enforce_signature
         self.enforce_timestamp = enforce_timestamp
         self._handlers: Dict[str, List[WebhookHandler]] = collections.defaultdict(list)
         self._seen_nonces: collections.OrderedDict[str, float] = collections.OrderedDict()
+        self._nonce_db_path = Path(nonce_db_path) if nonce_db_path else resolve_data_path("webhook_nonces.db")
+        self._nonce_db_initialized = False
         self._lock = asyncio.Lock()
 
     def register_handler(self, event_type: str, handler: WebhookHandler) -> None:
         """Registers an asynchronous event handler for a given event type."""
         self._handlers[event_type].append(handler)
         logger.debug(f"[WebhookIngress] Registered handler for event '{event_type}'.")
+
+    def _check_and_record_nonce_sqlite(self, nonce: str, now: float, cutoff: float) -> bool:
+        """Durable SQLite nonce replay check & prune executed in worker thread."""
+        import contextlib
+
+        self._nonce_db_path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.closing(sqlite3.connect(str(self._nonce_db_path), timeout=5.0)) as conn:
+            if not self._nonce_db_initialized:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS webhook_nonces (nonce TEXT PRIMARY KEY, seen_at REAL NOT NULL)"
+                )
+                self._nonce_db_initialized = True
+            conn.execute("DELETE FROM webhook_nonces WHERE seen_at < ?", (cutoff,))
+            cur = conn.execute("SELECT 1 FROM webhook_nonces WHERE nonce = ?", (nonce,))
+            if cur.fetchone() is not None:
+                return False
+            conn.execute("INSERT INTO webhook_nonces (nonce, seen_at) VALUES (?, ?)", (nonce, now))
+            conn.commit()
+        return True
 
     async def _check_and_record_nonce(self, nonce: str, now: float) -> bool:
         """Returns True if nonce is fresh and recorded; False if duplicate (replay)."""
@@ -197,6 +223,11 @@ class WebhookIngressRouter:
                     break
 
             if nonce in self._seen_nonces:
+                return False
+
+            is_fresh = await asyncio.to_thread(self._check_and_record_nonce_sqlite, nonce, now, cutoff)
+            if not is_fresh:
+                self._seen_nonces[nonce] = now
                 return False
 
             self._seen_nonces[nonce] = now
@@ -469,10 +500,9 @@ def normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict:
 
 
 def get_webhook_router() -> WebhookIngressRouter:
-    """Singleton getter for the global WebhookIngressRouter."""
+    """Singleton getter for the global WebhookIngressRouter (fail-closed)."""
     import os
 
     secret = os.getenv("WEBHOOK_SECRET") or os.getenv("GATEWAY_WEBHOOK_SECRET")
     verifier = WebhookSignatureVerifier(primary_secret=secret) if secret else None
-    enforce = bool(secret)
-    return WebhookIngressRouter.get_instance(verifier=verifier, enforce_signature=enforce, enforce_timestamp=enforce)
+    return WebhookIngressRouter.get_instance(verifier=verifier, enforce_signature=True, enforce_timestamp=True)

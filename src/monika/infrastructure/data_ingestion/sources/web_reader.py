@@ -474,6 +474,10 @@ class WebReader:
         if is_truncated:
             extracted_text = extracted_text[: self.max_chars] + "\n\n... [Content Truncated]"
 
+        from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+        extracted_text = PromptInjectionScanner.sanitize_or_block(extracted_text, source=url)
+
         return {
             "success": True,
             "url": url,

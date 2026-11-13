@@ -47,6 +47,7 @@ class AcpServer:
     def __init__(self, agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]] = None):
 
         self.agent_runner = agent_runner
+        self.is_authenticated: bool = False
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
         self._active_turn_locks: Dict[str, threading.Event] = {}
@@ -127,13 +128,23 @@ class AcpServer:
             if expected_token:
                 is_auth = secrets.compare_digest(provided, expected_token)
             else:
-                is_auth = True
+                is_auth = os.getenv("ACP_ALLOW_UNAUTHENTICATED", "false").lower() == "true"
+            self.is_authenticated = is_auth
             self.send_response(req_id, result={"authenticated": is_auth})
         elif method == "new_session":
+            if not self.is_authenticated:
+                self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
+                return
             self._handle_new_session(req_id, params)
         elif method == "load_session":
+            if not self.is_authenticated:
+                self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
+                return
             self._handle_load_session(req_id, params)
         elif method == "prompt":
+            if not self.is_authenticated:
+                self.send_response(req_id, error={"code": -32001, "message": "Unauthorized: authenticate first."})
+                return
             self._handle_prompt(req_id, params)
         elif method == "cancel":
             self._handle_cancel(req_id, params)

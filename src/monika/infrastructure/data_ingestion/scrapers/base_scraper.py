@@ -435,7 +435,6 @@ class BaseScraper:
         )
 
         # Strategi anti-deteksi dan peningkatan performa
-        options.set_argument("--no-sandbox")
         options.set_argument("--disable-gpu")
         options.set_argument("--disable-dev-shm-usage")
         options.set_argument("--disable-blink-features=AutomationControlled")
@@ -530,54 +529,14 @@ class BaseScraper:
         return False
 
     def _handle_cloudflare_challenge(self, wait_selector: Optional[str] = None, timeout: int = 40) -> bool:
-        """Menangani atau menunggu penyelesaian Cloudflare challenge / Turnstile."""
+        """Detects Cloudflare/anti-bot challenge and fails closed without attempting automated bypass."""
         if not self.page:
             return False
-        logger.info(f"Cloudflare verification detected. Waiting up to {timeout}s for challenge pass...")
-        end_time = time.time() + timeout
-        page_obj: Any = self.page
-
-        while time.time() < end_time:
-            if getattr(self, "is_closed", False):
-                return False
-            try:
-                cf_iframe = page_obj.get_frame(
-                    'xpath://iframe[contains(@src, "challenges.cloudflare.com") or contains(@src, "turnstile")]'
-                )
-                if cf_iframe:
-                    cb = cf_iframe.ele(
-                        'xpath://input[@type="checkbox"] | //span[contains(@class, "mark")] | //div[contains(@class, "cb-lb")]',
-                        timeout=1,
-                    )
-                    if cb:
-                        logger.info("Attempting auto-click on Cloudflare Turnstile checkbox...")
-                        cb.click()
-            except Exception:
-                pass
-
-            try:
-                direct_cb = page_obj.ele(
-                    'css:div.cf-turnstile input[type="checkbox"], #turnstile-wrapper input[type="checkbox"]',
-                    timeout=0.5,
-                )
-                if direct_cb:
-                    logger.info("Attempting auto-click on direct Turnstile checkbox...")
-                    direct_cb.click()
-            except Exception:
-                pass
-
-            if wait_selector:
-                try:
-                    if page_obj.wait.ele_displayed(wait_selector, timeout=2):
-                        logger.info(f"Challenge resolved! Target selector {wait_selector} is displayed.")
-                        return True
-                except Exception:
-                    pass
-            elif not self._is_cloudflare_challenge():
-                logger.info("Cloudflare challenge cleared.")
-                return True
-
-            time.sleep(1.5)
+        logger.warning(
+            "Anti-bot / Cloudflare challenge detected on target page. "
+            "Automated CAPTCHA/Turnstile bypass is disabled; failing closed."
+        )
+        return False
 
         return False
 

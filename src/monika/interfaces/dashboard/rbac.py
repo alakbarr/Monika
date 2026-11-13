@@ -93,8 +93,13 @@ def resolve_role(api_key: str, is_localhost: bool = False) -> Role:
         if secrets.compare_digest(single_key, clean_key):
             return Role.ADMIN
 
-    # 3. Localhost fallback if no keys configured
-    if not multi_keys and not single_key and is_localhost:
+    # 3. Localhost fallback ONLY if explicitly opted in via MONIKA_ALLOW_LOCALHOST_VIEWER=true
+    if (
+        not multi_keys
+        and not single_key
+        and is_localhost
+        and os.getenv("MONIKA_ALLOW_LOCALHOST_VIEWER", "false").lower() == "true"
+    ):
         return Role.VIEWER
 
     raise PermissionError("Invalid or missing API key")

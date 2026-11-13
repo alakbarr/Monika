@@ -117,6 +117,7 @@ PROTECTED_TARGETS: set[str] = {
     "authorized_keys",
     "known_hosts",
     "AIAgent_EA.mq5",  # Protected MQL5 EA source code
+    "kill_switch.flag",  # Protected emergency kill-switch latch
 }
 
 PROTECTED_DIRECTORIES: set[str] = {
@@ -290,12 +291,29 @@ def assert_safe_write_path(target_path: str, safe_root: str | None = None) -> st
             f"Path traversal blocked: '{target_path}' is outside designated safe root '{root_path}'."
         )
 
-    # 2. Check protected file names and secret credential files
+    # 2. Check protected file names, database files, and secret credential files
     base_name = target.name.lower()
-    if is_secret_credential_file(base_name) or base_name in {p.lower() for p in PROTECTED_TARGETS}:
+    if (
+        is_secret_credential_file(base_name)
+        or base_name in {p.lower() for p in PROTECTED_TARGETS}
+        or target.suffix.lower() in {".db", ".db-wal", ".db-shm"}
+    ):
         raise SecurityViolationError(
-            f"Access denied: Target '{target.name}' is a protected system asset or secret credential."
+            f"Access denied: Target '{target.name}' is a protected system asset, database, or secret credential."
         )
+
+    # 2b. Protect critical risk/execution source subtrees unless explicitly in non-live maintenance mode
+    target_posix = target.as_posix().lower()
+    if any(seg in target_posix for seg in ("/domain/risk/", "/application/execution/")):
+        maintenance_ok = os.getenv("MONIKA_MAINTENANCE_MODE", "") == "1"
+        is_paper = (
+            os.getenv("MONIKA_PAPER_TRADING", "true").lower() != "false"
+            and os.getenv("TRADING_MODE", "paper").lower() != "live"
+        )
+        if not (maintenance_ok and is_paper):
+            raise SecurityViolationError(
+                f"Access denied: Target '{target.name}' resides in protected risk/execution source subtree."
+            )
 
     # 3. Check protected directories in path parts
     for part in target.parts:

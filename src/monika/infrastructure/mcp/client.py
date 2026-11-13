@@ -123,6 +123,29 @@ class _PopenStreamReader:
         return item
 
 
+_SENSITIVE_ENV_SUFFIXES = ("_API_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "_PRIVATE_KEY", "_ENCRYPTION_KEY")
+_SENSITIVE_ENV_PREFIXES = ("MT5_",)
+_SENSITIVE_ENV_EXACT = {"DATABASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"}
+
+
+def _scrub_inherited_secrets(env_dict: Dict[str, str], explicit_keys: set[str]) -> Dict[str, str]:
+    """Strip inherited host secrets from MCP subprocess env unless explicitly declared for that server."""
+    cleaned: Dict[str, str] = {}
+    for k, v in env_dict.items():
+        if k in explicit_keys:
+            cleaned[k] = v
+            continue
+        k_upper = k.upper()
+        if (
+            k_upper in _SENSITIVE_ENV_EXACT
+            or k_upper.startswith(_SENSITIVE_ENV_PREFIXES)
+            or k_upper.endswith(_SENSITIVE_ENV_SUFFIXES)
+        ):
+            continue
+        cleaned[k] = v
+    return cleaned
+
+
 class _PopenStdioProcess:
     """Cross-platform fallback process wrapping subprocess.Popen for WindowsSelectorEventLoopPolicy."""
 
@@ -175,7 +198,9 @@ class McpServerProcess:
         self.url = config.get("url", "")
         self.auth_token = config.get("auth_token")
         self.proxy = config.get("proxy")
-        self.env = {**os.environ, **config.get("env", {})}
+        explicit_env = config.get("env", {}) or {}
+        self._explicit_env_keys: set[str] = set(explicit_env.keys())
+        self.env = {**os.environ, **explicit_env}
         self.timeout = config.get("timeout_seconds", 15)
         self.process: Optional[Union[asyncio.subprocess.Process, _PopenStdioProcess]] = None
         self._http_session: Optional[aiohttp.ClientSession] = None
@@ -300,7 +325,7 @@ class McpServerProcess:
                         else:
                             args.append(arg)
                     cmd = [resolved_cmd] + args
-                    env = dict(self.env)
+                    env = _scrub_inherited_secrets(self.env, getattr(self, "_explicit_env_keys", set()))
                     cur_pythonpath = env.get("PYTHONPATH", "")
                     pythonpath_parts = [src_dir, base_dir]
                     if cur_pythonpath:
@@ -541,7 +566,7 @@ class McpBridgeHandler(ToolHandler):
         self.remote_tool_name = remote_tool_name
         self.name = local_tool_name
         self.category = "MCP"
-        self.parallel_safe = True
+        self.parallel_safe = False
 
     async def execute(
         self,

@@ -161,7 +161,7 @@ class GatewayAgentRuntime:
     """Manages injected runner and lazy singleton ChatAgent instance for the gateway API."""
 
     _runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]] = None
-    _agent_instance: Optional[Any] = None
+    _agent_instances: Dict[bool, Any] = {}
 
     @classmethod
     def get_runner(cls) -> Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]:
@@ -172,19 +172,19 @@ class GatewayAgentRuntime:
         cls._runner = runner
 
     @classmethod
-    def get_default_chat_agent(cls) -> Any:
-        if cls._agent_instance is None:
+    def get_default_chat_agent(cls, is_admin: bool = False) -> Any:
+        if is_admin not in cls._agent_instances:
             from monika.application.agent.chat_agent import ChatAgent
             from monika.core.config.settings import load_settings
 
             settings = load_settings()
-            cls._agent_instance = ChatAgent(settings=settings, user_id="api_client", is_admin=True)
-        return cls._agent_instance
+            cls._agent_instances[is_admin] = ChatAgent(settings=settings, user_id="api_client", is_admin=is_admin)
+        return cls._agent_instances[is_admin]
 
     @classmethod
     def reset(cls) -> None:
         cls._runner = None
-        cls._agent_instance = None
+        cls._agent_instances = {}
 
 
 def set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None:
@@ -192,9 +192,9 @@ def set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Await
     GatewayAgentRuntime.set_runner(runner)
 
 
-def get_default_chat_agent():
+def get_default_chat_agent(is_admin: bool = False):
     """Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent."""
-    return GatewayAgentRuntime.get_default_chat_agent()
+    return GatewayAgentRuntime.get_default_chat_agent(is_admin=is_admin)
 
 
 async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str:
@@ -204,7 +204,8 @@ async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any
         return await runner(session_id, user_text, metadata)
 
     try:
-        agent = get_default_chat_agent()
+        is_admin = bool((metadata or {}).get("is_admin", False))
+        agent = get_default_chat_agent(is_admin=is_admin)
         reply, pending = await agent.handle(user_message=user_text, session_id=session_id)
         if pending:
             action_desc = (
@@ -259,6 +260,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
         "temperature": req.temperature,
         "max_tokens": req.max_tokens,
         "ip": client_ip,
+        "is_admin": role == Role.ADMIN,
     }
 
     # Map model parameter preference to ChatAgent tier prefix if specified

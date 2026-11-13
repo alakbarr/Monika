@@ -157,14 +157,18 @@ class FilesystemMcpServer:
                 f"Access denied: path '{raw_path}' is outside the allowed workspace root '{self.root_dir}'."
             )
         name_lower = p.name.lower()
+        posix_lower = p.as_posix().lower()
         if (
             name_lower.startswith(".env")
             or "credential" in name_lower
             or "secret" in name_lower
-            or p.suffix.lower() in (".pem", ".key")
+            or name_lower in {"kill_switch.flag", "aiagent_ea.mq5"}
+            or p.suffix.lower() in (".pem", ".key", ".db", ".db-wal", ".db-shm")
+            or "/domain/risk/" in posix_lower
+            or "/application/execution/" in posix_lower
         ):
             raise PermissionError(
-                f"Access denied: access to sensitive/credential file '{p.name}' is strictly prohibited."
+                f"Access denied: access to sensitive/protected file '{p.name}' is strictly prohibited."
             )
         return p
 

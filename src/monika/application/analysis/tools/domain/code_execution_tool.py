@@ -148,6 +148,22 @@ class SaveScriptInput(BaseModel):
     description: Optional[str] = Field(None, description="Brief description of what the script does.")
 
 
+def _resolve_safe_script_path(raw_name: str) -> Path:
+    """Resolve script name strictly inside _SCRIPTS_DIR, rejecting path traversal."""
+    clean_name = (raw_name or "").strip().replace(" ", "_")
+    if not clean_name or "/" in clean_name or "\\" in clean_name or ".." in clean_name:
+        raise ValueError(f"Invalid script name '{raw_name}': path separators and '..' are prohibited.")
+    if not clean_name.endswith(".py"):
+        clean_name += ".py"
+    if Path(clean_name).name != clean_name:
+        raise ValueError(f"Invalid script name '{raw_name}': must be a flat filename.")
+    scripts_root = _SCRIPTS_DIR.resolve()
+    resolved = (scripts_root / clean_name).resolve()
+    if not resolved.is_relative_to(scripts_root):
+        raise ValueError(f"Path traversal blocked: '{raw_name}' escapes scripts directory.")
+    return resolved
+
+
 @unified_tool_registry.register(
     name="save_script",
     category="COMPUTATION",
@@ -165,11 +181,11 @@ async def handle_save_script(params: Any, context: Optional[Any] = None) -> Dict
         p_desc = getattr(params, "description", None)
 
     _SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
-    clean_name = p_name.strip().replace(" ", "_")
-    if not clean_name.endswith(".py"):
-        clean_name += ".py"
-
-    file_path = _SCRIPTS_DIR / clean_name
+    try:
+        file_path = _resolve_safe_script_path(str(p_name))
+    except ValueError as err:
+        return {"status": "error", "message": str(err)}
+    clean_name = file_path.name
     header = f'"""\nDescription: {p_desc or "User custom script"}\n"""\n\n' if p_desc else ""
     full_code = header + p_code
 
@@ -239,11 +255,11 @@ async def handle_run_saved_script(params: Any, context: Optional[Any] = None) ->
         p_timeout = float(getattr(params, "timeout", 60.0))
         p_session_id = str(getattr(params, "session_id", "default"))
 
-    clean_name = p_name.strip().replace(" ", "_")
-    if not clean_name.endswith(".py"):
-        clean_name += ".py"
-
-    file_path = _SCRIPTS_DIR / clean_name
+    try:
+        file_path = _resolve_safe_script_path(str(p_name))
+    except ValueError as err:
+        return {"status": "error", "message": str(err)}
+    clean_name = file_path.name
     if not file_path.exists():
         return {"status": "error", "message": f"Script '{clean_name}' does not exist in data/user_scripts/."}
 

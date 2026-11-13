@@ -176,15 +176,10 @@ def validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str
                     f"Domain '{hostname}' resolved to private/reserved IP {resolved_ip}. SSRF blocked."
                 )
     except socket.gaierror as e:
-        # If hostname is a single-label domain without dots (e.g. 'internal', 'router', 'corp', 'localhost'), reject fail-closed!
-        if "." not in hostname or hostname.endswith((".local", ".internal", ".lan", ".corp", ".home")):
-            logger.warning(f"[SSRFGuard] DNS resolution failed for internal/unqualified host '{hostname}': {e}")
-            raise SSRFViolationError(
-                f"DNS resolution failed for internal/unqualified host '{hostname}': access denied by fail-closed SSRF policy."
-            ) from e
-        # Allow benign external domain DNS failures in offline test environments to pass through to HTTP client
-        logger.debug(f"[SSRFGuard] DNS resolution failed for external domain {hostname}: {e}")
-        pass
+        logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
+        raise SSRFViolationError(
+            f"DNS resolution failed for host '{hostname}': access denied by fail-closed SSRF policy."
+        ) from e
 
     return cleaned_url
 

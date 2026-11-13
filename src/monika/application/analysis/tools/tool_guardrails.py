@@ -789,7 +789,7 @@ class ToolGuardrailController:
 
         # 0. Database Access & Mutation Guard
         if tool_name in ("inspect_database_schema", "read_database_records"):
-            if context and not context.get("is_admin", False):
+            if context is None or not context.get("is_admin", False):
                 return GuardrailVerdict(
                     allowed=False,
                     guard_name="AdminOnlyGuard",
@@ -801,7 +801,7 @@ class ToolGuardrailController:
             action_type = args.get("action_type")
             params = args.get("params") or {}
             if action_type == "db_mutation":
-                if context and not context.get("is_admin", False):
+                if context is None or not context.get("is_admin", False):
                     return GuardrailVerdict(
                         allowed=False,
                         guard_name="AdminOnlyGuard",
