@@ -483,6 +483,28 @@ def _register_builtins():
             **key_kwargs,
         )
 
+    def _create_claude_agent(model_name, settings, role_config, task_role="default", **kwargs):
+        from monika.infrastructure.providers.claude_agent_provider import ClaudeAgentProvider
+
+        max_tokens = role_config.get("max_tokens", 8192)
+        max_tool_turns = role_config.get("max_tool_turns", 15)
+        temperature = float(role_config.get("temperature", 0.0))
+        thinking_level = kwargs.get("thinking_level", "none")
+        provider_config = kwargs.get("provider_config", {})
+        cli_path = provider_config.get("cli_path") or kwargs.get("cli_path")
+        key_kwargs = {"api_key": kwargs.get("api_key")} if kwargs.get("api_key") else {}
+        return ClaudeAgentProvider(
+            model=model_name,
+            max_tokens=max_tokens,
+            max_tool_turns=max_tool_turns,
+            thinking_level=thinking_level,
+            settings=settings,
+            temperature=temperature,
+            cli_path=cli_path,
+            role=task_role,
+            **key_kwargs,
+        )
+
     ProviderRegistry.register("anthropic", _create_anthropic)
     ProviderRegistry.register("gemini", _create_gemini)
     ProviderRegistry.register("openai", _create_openai)
@@ -505,6 +527,9 @@ def _register_builtins():
     ProviderRegistry.register("opencode", _create_opencode)
     ProviderRegistry.register("opencode_go", _create_opencode)
     ProviderRegistry.register("opencode-go", _create_opencode)
+    ProviderRegistry.register("claude_agent", _create_claude_agent)
+    ProviderRegistry.register("claude-agent", _create_claude_agent)
+    ProviderRegistry.register("ca", _create_claude_agent)
 
 
 _register_builtins()

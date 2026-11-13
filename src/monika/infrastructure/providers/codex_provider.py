@@ -229,7 +229,7 @@ class CodexProvider(BaseLLMClient):
             cost_estimate=0.0,
             is_paid=False,
             cost_source="codex_sub",
-            execution_time_ms=elapsed_ms,
+            execution_time_ms=int(elapsed_ms),
         )
         return resp
 
@@ -252,42 +252,6 @@ class CodexProvider(BaseLLMClient):
             messages=[{"role": "user", "content": prompt}],
             system_prompt=system,
             task_name=kwargs.pop("task_name", "generate"),
-            **kwargs,
-        )
-        return self._extract_text_from_response(resp)
-
-    async def generate_content(
-        self,
-        prompt: Any,
-        system: Optional[Any] = None,
-        temperature: Optional[float] = None,
-        max_tokens: Optional[int] = None,
-        **kwargs: Any,
-    ) -> Optional[str]:
-        messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
-        resp = await self._dispatch_responses(
-            messages=messages,
-            system_prompt=system,
-            task_name=kwargs.pop("task_name", "generate_content"),
-            **kwargs,
-        )
-        return self._extract_text_from_response(resp)
-
-    async def generate_content_stream(
-        self,
-        prompt: Any,
-        system: Optional[Any] = None,
-        on_delta: Optional[Any] = None,
-        temperature: Optional[float] = None,
-        max_tokens: Optional[int] = None,
-        **kwargs: Any,
-    ) -> Optional[str]:
-        messages = prompt if isinstance(prompt, list) else [{"role": "user", "content": prompt}]
-        resp = await self._dispatch_responses(
-            messages=messages,
-            system_prompt=system,
-            on_delta=on_delta,
-            task_name=kwargs.pop("task_name", "generate_content_stream"),
             **kwargs,
         )
         return self._extract_text_from_response(resp)

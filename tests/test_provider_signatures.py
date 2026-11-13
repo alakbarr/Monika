@@ -8,6 +8,9 @@ from monika.infrastructure.providers.deepseek_provider import DeepSeekProvider
 from monika.infrastructure.providers.groq_provider import GroqProvider
 
 from monika.infrastructure.providers.ollama_provider import OllamaProvider
+from monika.infrastructure.providers.codex_provider import CodexProvider
+from monika.infrastructure.providers.opencode_provider import OpenCodeProvider
+from monika.infrastructure.providers.claude_agent_provider import ClaudeAgentProvider
 from monika.infrastructure.providers.llm_factory import FallbackClientWrapper
 
 
@@ -23,6 +26,9 @@ def test_all_providers_accept_temperature_kwarg():
         DeepSeekProvider,
         GroqProvider,
         OllamaProvider,
+        CodexProvider,
+        OpenCodeProvider,
+        ClaudeAgentProvider,
         FallbackClientWrapper,
     ]:
         sig = (
@@ -49,6 +55,9 @@ def test_all_providers_classify_json_accepts_kwargs():
         DeepSeekProvider,
         GroqProvider,
         OllamaProvider,
+        CodexProvider,
+        OpenCodeProvider,
+        ClaudeAgentProvider,
         FallbackClientWrapper,
     ]:
         sig = inspect.signature(provider_cls.classify_json)
@@ -67,6 +76,9 @@ def test_all_providers_generate_content_accepts_kwargs():
         DeepSeekProvider,
         GroqProvider,
         OllamaProvider,
+        CodexProvider,
+        OpenCodeProvider,
+        ClaudeAgentProvider,
         FallbackClientWrapper,
     ]:
         sig = (
@@ -89,6 +101,9 @@ def test_all_providers_generate_content_default_parameters():
         DeepSeekProvider,
         GroqProvider,
         OllamaProvider,
+        CodexProvider,
+        OpenCodeProvider,
+        ClaudeAgentProvider,
         FallbackClientWrapper,
     ]:
         sig = (
@@ -117,6 +132,9 @@ def test_all_providers_generate_signature_compatibility():
         DeepSeekProvider,
         GroqProvider,
         OllamaProvider,
+        CodexProvider,
+        OpenCodeProvider,
+        ClaudeAgentProvider,
         FallbackClientWrapper,
     ]:
         sig = (

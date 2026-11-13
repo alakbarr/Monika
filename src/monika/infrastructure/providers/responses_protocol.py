@@ -243,7 +243,8 @@ def messages_to_responses_input(messages: list[Any], *, strip_codex_ids: bool = 
             for tc in msg.get("tool_calls") or []:
                 if not isinstance(tc, dict):
                     continue
-                fn = tc.get("function") if isinstance(tc.get("function"), dict) else tc
+                raw_fn = tc.get("function")
+                fn = raw_fn if isinstance(raw_fn, dict) else tc
                 cid = str(tc.get("id") or tc.get("call_id") or f"call_{uuid.uuid4().hex[:12]}")
                 if strip_codex_ids and _CODEX_ID_PREFIX_RE.match(cid):
                     cid = f"call_{cid}"
@@ -414,7 +415,8 @@ def make_responses_sse_parser(
             _raise_for_sse_error(event.get("error") or event)
 
         if etype == "response.failed":
-            resp_obj = event.get("response") if isinstance(event.get("response"), dict) else {}
+            raw_resp = event.get("response")
+            resp_obj = raw_resp if isinstance(raw_resp, dict) else {}
             _raise_for_sse_error(resp_obj.get("error") or event)
 
         if etype == "response.output_text.delta":
@@ -475,8 +477,10 @@ def make_responses_sse_parser(
             return False
 
         if etype in ("response.completed", "response.done"):
-            resp_obj = event.get("response") if isinstance(event.get("response"), dict) else {}
-            usage = resp_obj.get("usage") if isinstance(resp_obj.get("usage"), dict) else {}
+            raw_resp = event.get("response")
+            resp_obj = raw_resp if isinstance(raw_resp, dict) else {}
+            raw_usage = resp_obj.get("usage")
+            usage = raw_usage if isinstance(raw_usage, dict) else {}
             if usage:
                 input_details = usage.get("input_tokens_details") or {}
                 output_details = usage.get("output_tokens_details") or {}
