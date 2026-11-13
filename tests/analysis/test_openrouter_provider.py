@@ -166,7 +166,7 @@ def test_factory_creates_openrouter_client():
         assert isinstance(client, OpenRouterProvider)
         assert client.model == "anthropic/claude-sonnet-5"
         assert client.raw_model_name == "claude-sonnet-5"
-        assert client.max_tokens == 4096
+        assert client.max_tokens == 14096  # 4096 requested answer + 10000 high thinking budget
         assert client.default_temperature == 0.1
         assert client.thinking_level == "high"
 

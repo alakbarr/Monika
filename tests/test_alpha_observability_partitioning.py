@@ -118,16 +118,19 @@ class TestTimesFMAlphaCalculator:
 class TestDashboardWebSocketLiveFeed:
     def test_websocket_connect_and_ping_pong(self):
         """Verify client connects to /ws/live-feed, receives greeting, and answers ping."""
-        client = TestClient(app)
-        with client.websocket_connect("/ws/live-feed") as websocket:
-            init_msg = websocket.receive_json()
-            assert init_msg["type"] == "connection_established"
-            assert init_msg["status"] == "connected"
+        import os
 
-            # Ping-pong test
-            websocket.send_text("ping")
-            pong = websocket.receive_text()
-            assert pong == "pong"
+        client = TestClient(app)
+        with patch.dict(os.environ, {"DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "true"}):
+            with client.websocket_connect("/ws/live-feed") as websocket:
+                init_msg = websocket.receive_json()
+                assert init_msg["type"] == "connection_established"
+                assert init_msg["status"] == "connected"
+
+                # Ping-pong test
+                websocket.send_text("ping")
+                pong = websocket.receive_text()
+                assert pong == "pong"
 
     @pytest.mark.asyncio
     async def test_broadcast_live_event_pushes_to_clients(self):

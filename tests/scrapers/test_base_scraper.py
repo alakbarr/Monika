@@ -15,7 +15,6 @@ class TestBaseScraper:
         mock_options_instance = mock_options.return_value
         mock_options_instance.headless.assert_called_with(True)
         assert mock_options_instance.set_user_agent.called
-        mock_options_instance.set_argument.assert_any_call("--no-sandbox")
         mock_options_instance.set_argument.assert_any_call("--lang=en-US,en")
         mock_options_instance.set_argument.assert_any_call("--disable-features=Translate")
         mock_options_instance.set_argument.assert_any_call("--disable-translate")

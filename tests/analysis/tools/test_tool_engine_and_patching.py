@@ -23,8 +23,8 @@ from monika.application.analysis.tools.tool_search_engine import ToolSearchEngin
 
 def test_pty_query_responder():
     assert PtyQueryResponder.scan_and_reply("\x1b[6n") == "\x1b[1;1R"
-    assert PtyQueryResponder.scan_and_reply("\x1b[c") == "\x1b[?1;0c"
-    assert PtyQueryResponder.scan_and_reply("\x1b[0c") == "\x1b[?1;0c"
+    assert PtyQueryResponder.scan_and_reply("\x1b[c") == "\x1b[?1;2c"
+    assert PtyQueryResponder.scan_and_reply("\x1b[0c") == "\x1b[?1;2c"
     assert PtyQueryResponder.scan_and_reply("\x1b[5n") == "\x1b[0n"
     assert PtyQueryResponder.scan_and_reply("plain text output") is None
 

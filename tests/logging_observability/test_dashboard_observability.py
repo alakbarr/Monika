@@ -61,12 +61,22 @@ def test_resolve_role_single_key_backward_compat():
 
 
 def test_resolve_role_localhost_fallback():
-    """Verify unconfigured localhost dev access defaults to Role.VIEWER."""
-    env = {
+    """Verify localhost viewer fallback fails closed unless MONIKA_ALLOW_LOCALHOST_VIEWER=true."""
+    env_closed = {
         "DASHBOARD_API_KEYS": "",
         "DASHBOARD_API_KEY": "",
+        "MONIKA_ALLOW_LOCALHOST_VIEWER": "false",
     }
-    with patch.dict(os.environ, env):
+    with patch.dict(os.environ, env_closed):
+        with pytest.raises(PermissionError):
+            resolve_role("", is_localhost=True)
+
+    env_open = {
+        "DASHBOARD_API_KEYS": "",
+        "DASHBOARD_API_KEY": "",
+        "MONIKA_ALLOW_LOCALHOST_VIEWER": "true",
+    }
+    with patch.dict(os.environ, env_open):
         assert resolve_role("", is_localhost=True) == Role.VIEWER
         with pytest.raises(PermissionError):
             resolve_role("", is_localhost=False)

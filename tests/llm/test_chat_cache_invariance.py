@@ -200,8 +200,8 @@ async def test_run_tier_lite_invokes_padded_system_prompt():
 
 
 def test_chat_micro_compactor_append_only():
-    """Verify ChatMicroCompactor does NOT mutate earlier assistant turns in-place (Option A)."""
-    compactor = ChatMicroCompactor(max_history_tokens=100)
+    """Verify ChatMicroCompactor Option A (evict_older_turns=False) does NOT mutate earlier assistant turns."""
+    compactor = ChatMicroCompactor(max_history_tokens=100, evict_older_turns=False)
 
     messages = [
         {"role": "user", "content": "What is the price of EURUSD?"},

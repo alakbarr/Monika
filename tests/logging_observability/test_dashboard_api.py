@@ -258,8 +258,17 @@ class TestDashboardAPI:
         assert _safe_json("invalid json") == "invalid json"
 
     def test_websocket_auth(self):
-        # 1. Without DASHBOARD_API_KEY (localhost allowed)
-        with patch.dict("os.environ", {"DASHBOARD_API_KEY": ""}):
+        # 1a. Without DASHBOARD_API_KEY and default MONIKA_ALLOW_LOCALHOST_VIEWER=false -> fails closed (1008)
+        import starlette.websockets
+
+        with patch.dict("os.environ", {"DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "false"}):
+            with pytest.raises(starlette.websockets.WebSocketDisconnect) as exc:
+                with client.websocket_connect("/ws/live-feed") as ws:
+                    ws.receive_json()
+            assert exc.value.code == 1008
+
+        # 1b. Without DASHBOARD_API_KEY and explicit MONIKA_ALLOW_LOCALHOST_VIEWER=true (localhost allowed)
+        with patch.dict("os.environ", {"DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "true"}):
             with client.websocket_connect("/ws/live-feed") as ws:
                 init_msg = ws.receive_json()
                 assert init_msg["type"] == "connection_established"
@@ -459,11 +468,21 @@ class TestDashboardAPI:
                 resolve_role("bad_key")
 
     def test_resolve_role_localhost_fallback(self):
-        env = {
+        env_closed = {
             "DASHBOARD_API_KEYS": "",
             "DASHBOARD_API_KEY": "",
+            "MONIKA_ALLOW_LOCALHOST_VIEWER": "false",
         }
-        with patch.dict(os.environ, env):
+        with patch.dict(os.environ, env_closed):
+            with pytest.raises(PermissionError):
+                resolve_role("", is_localhost=True)
+
+        env_open = {
+            "DASHBOARD_API_KEYS": "",
+            "DASHBOARD_API_KEY": "",
+            "MONIKA_ALLOW_LOCALHOST_VIEWER": "true",
+        }
+        with patch.dict(os.environ, env_open):
             assert resolve_role("", is_localhost=True) == Role.VIEWER
             with pytest.raises(PermissionError):
                 resolve_role("", is_localhost=False)

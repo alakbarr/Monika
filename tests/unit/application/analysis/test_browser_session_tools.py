@@ -63,17 +63,28 @@ async def test_browser_session_tools_lifecycle(tmp_path: Path):
     assert snap_data["status"] == "ok"
     assert "Apply Risk Limits" in snap_data["snapshot"]["compressed_dom"]
 
-    # 3. Type text
-    type_raw = await handle_browser_session_type(
-        BrowserSessionTypeInput(session_id=session_id, target_name="max_drawdown", text="0.03")
-    )
-    assert json.loads(type_raw)["status"] == "ok"
+    # 3. Type text & 4. Click button (delegate to PlaywrightBrowserController)
+    from unittest.mock import AsyncMock, patch
 
-    # 4. Click button
-    click_raw = await handle_browser_session_click(
-        BrowserSessionClickInput(session_id=session_id, target="Apply Risk Limits")
-    )
-    assert json.loads(click_raw)["status"] == "ok"
+    with (
+        patch(
+            "monika.infrastructure.browser.playwright_controller.PlaywrightBrowserController.type_text",
+            new=AsyncMock(return_value=True),
+        ),
+        patch(
+            "monika.infrastructure.browser.playwright_controller.PlaywrightBrowserController.click",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        type_raw = await handle_browser_session_type(
+            BrowserSessionTypeInput(session_id=session_id, target_name="max_drawdown", text="0.03")
+        )
+        assert json.loads(type_raw)["status"] == "ok"
+
+        click_raw = await handle_browser_session_click(
+            BrowserSessionClickInput(session_id=session_id, target="Apply Risk Limits")
+        )
+        assert json.loads(click_raw)["status"] == "ok"
 
     # 5. Close session
     close_raw = await handle_browser_session_close(BrowserSessionCloseInput(session_id=session_id))

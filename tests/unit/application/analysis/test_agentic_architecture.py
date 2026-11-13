@@ -74,9 +74,9 @@ def test_stage2_agentic_prompt_structure_and_skills():
     assert "smc_ict_playbook" in sys_prompt.lower() or "smart money concepts" in sys_prompt.lower()
     assert "adjudication_framework" in sys_prompt.lower() or "adjudication" in sys_prompt.lower()
 
-    # 4. Bottom anchor contract mapped to target symbol
+    # 4. Bottom anchor contract (cache-invariant across symbols; target lives in user_msg)
     assert "FINAL MANDATORY SUBMISSION CONTRACT & SCHEMA ANCHOR" in sys_prompt
-    assert '`symbol`: "EURUSD"' in sys_prompt
+    assert "`symbol`: Exact target symbol from `[ANALYSIS TARGET]`" in sys_prompt
 
 
 def test_smartguard_boundary_auto_normalization_confluence():

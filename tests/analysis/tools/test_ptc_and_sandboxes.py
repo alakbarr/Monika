@@ -314,12 +314,18 @@ async def test_kanban_tool():
 
 @pytest.mark.asyncio
 async def test_computer_use_safeguards():
-    # Out of bounds coordinates check
+    from unittest.mock import AsyncMock, patch
+
+    # Out of bounds coordinates check (with ApprovalHub approved so bounds guard is exercised)
     params = ComputerUseInput(
         action="mouse_move",
         coordinate=[-100, 999999],
     )
-    resp = await handle_computer_use(params)
+    with patch(
+        "monika.domain.risk.approval_hub.ApprovalHub.await_decision",
+        new=AsyncMock(return_value=(True, "test-approved")),
+    ):
+        resp = await handle_computer_use(params)
     # Either pyautogui missing error or coordinate bounds error
     assert "out of screen bounds" in resp.lower() or "gui automation unavailable" in resp.lower()
 

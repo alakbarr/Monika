@@ -108,6 +108,10 @@ async def test_sub_agent_nodes_modular_execution():
             "monika.application.graph.nodes.debate.bull_advocate_node.generate_bull_advocacy",
             return_value={"thesis": "bull entry at 1.0850 target 1.0950", "strength_score": 9},
         ),
+        patch(
+            "monika.application.graph.team_compiler.TeamCompiler.execute_desk_swarm",
+            return_value={"risk_veto": False, "caution_flag": False, "veto_reasons": []},
+        ),
     ):
         res_bull = await bull_advocate_node(state, config)
         assert "EURUSD" in res_bull["debate_states"]

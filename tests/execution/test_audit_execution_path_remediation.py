@@ -167,20 +167,23 @@ async def test_spread_check_not_bypassed_in_live_execution():
 
 @pytest.mark.asyncio
 async def test_idempotency_guard_db_persistence():
-    """Verify IdempotencyGuard records are persisted and restored from DB SystemConfig."""
-    from monika.infrastructure.database.models import SystemConfig
+    """Verify IdempotencyGuard records are persisted and restored from DB IdempotencyInFlight."""
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock as SyncMock
+    from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
 
     guard = IdempotencyGuard()
     key = "prop_test_EURUSD_BUY"
 
     mock_session = AsyncMock()
-    mock_session.get.return_value = None
+    mock_exec_res = SyncMock()
+    mock_exec_res.scalar_one_or_none.return_value = None
+    mock_session.execute = AsyncMock(return_value=mock_exec_res)
+    mock_session.get = AsyncMock(return_value=None)
+    mock_session.add = SyncMock()
     mock_session.commit = AsyncMock()
 
-    with (
-        patch("monika.infrastructure.database.db.get_session") as mock_db,
-        patch.object(SystemConfig, "upsert", new_callable=AsyncMock) as mock_upsert,
-    ):
+    with patch("monika.infrastructure.database.db.get_session") as mock_db:
         mock_ctx = AsyncMock()
         mock_ctx.__aenter__.return_value = mock_session
         mock_db.return_value = mock_ctx
@@ -192,28 +195,23 @@ async def test_idempotency_guard_db_persistence():
         # Mark completed
         await guard.mark_completed(key, ticket=123456)
 
-        # Upsert to DB should have been called
-        assert mock_upsert.await_count >= 1
+        # Row should have been persisted via session.add + session.commit
+        assert mock_session.add.call_count >= 1
+        assert mock_session.commit.await_count >= 1
 
         # Reset in-memory cache to simulate service restart
         guard._records.clear()
 
-        # Mock DB returning the completed record
-        import json
-
-        mock_cfg = MagicMock()
-        mock_cfg.value = json.dumps(
-            {
-                "key": key,
-                "symbol": "EURUSD",
-                "direction": "BUY",
-                "state": "COMPLETED",
-                "ticket": 123456,
-                "created_at": time.time(),
-                "expires_at": time.time() + 300.0,
-            }
-        )
-        mock_session.get.return_value = mock_cfg
+        # Mock DB returning the completed IdempotencyInFlight record
+        mock_row = SyncMock(spec=IdempotencyInFlight)
+        mock_row.idempotency_key = key
+        mock_row.symbol = "EURUSD"
+        mock_row.action = "BUY"
+        mock_row.status = "COMPLETED"
+        mock_row.ticket = 123456
+        mock_row.created_at = datetime.now(timezone.utc)
+        mock_row.expires_at = datetime.fromtimestamp(time.time() + 300.0, tz=timezone.utc)
+        mock_exec_res.scalar_one_or_none.return_value = mock_row
 
         # New acquisition attempt across restart must be blocked
         reacquired, reason = await guard.acquire_lock(key, "EURUSD", "BUY")

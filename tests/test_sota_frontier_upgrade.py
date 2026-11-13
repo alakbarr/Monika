@@ -289,7 +289,15 @@ class TestGroundingAndSecurity:
             PromptInjectionScanner.assert_safe(hostile_text)
 
     def test_ssrf_guard(self):
-        assert is_url_safe("https://api.cftc.gov/cot/data.json") is True
+        import socket
+        from unittest.mock import patch
+
+        with patch.object(
+            socket,
+            "getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("23.21.148.10", 443))],
+        ):
+            assert is_url_safe("https://api.cftc.gov/cot/data.json") is True
         assert is_url_safe("http://127.0.0.1:8000/admin") is False
         assert is_url_safe("http://169.254.169.254/latest/meta-data") is False
         assert is_url_safe("http://192.168.1.1/router") is False

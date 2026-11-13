@@ -67,10 +67,18 @@ def test_normalize_to_screen_coords_raw_pixel_passthrough():
 @pytest.mark.asyncio
 async def test_handle_computer_use_mouse_move_mocked():
     """Verify handle_computer_use maps normalized coordinates and moves cursor."""
+    from unittest.mock import AsyncMock
+
     mock_pyautogui = MagicMock()
     mock_pyautogui.size.return_value = (1920, 1080)
 
-    with patch.dict("sys.modules", {"pyautogui": mock_pyautogui}):
+    with (
+        patch.dict("sys.modules", {"pyautogui": mock_pyautogui}),
+        patch(
+            "monika.domain.risk.approval_hub.ApprovalHub.await_decision",
+            new=AsyncMock(return_value=(True, "test-approved")),
+        ),
+    ):
         params = ComputerUseInput(
             action="mouse_move",
             coordinate=[500, 500],
@@ -83,10 +91,18 @@ async def test_handle_computer_use_mouse_move_mocked():
 @pytest.mark.asyncio
 async def test_handle_computer_use_key_press_and_type_mocked():
     """Verify typing and keypress hotkey handling."""
+    from unittest.mock import AsyncMock
+
     mock_pyautogui = MagicMock()
     mock_pyautogui.size.return_value = (1920, 1080)
 
-    with patch.dict("sys.modules", {"pyautogui": mock_pyautogui}):
+    with (
+        patch.dict("sys.modules", {"pyautogui": mock_pyautogui}),
+        patch(
+            "monika.domain.risk.approval_hub.ApprovalHub.await_decision",
+            new=AsyncMock(return_value=(True, "test-approved")),
+        ),
+    ):
         # Hotkey press
         p_key = ComputerUseInput(action="key_press", key="ctrl+s")
         res_key = await handle_computer_use(p_key)

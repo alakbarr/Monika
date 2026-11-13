@@ -105,7 +105,11 @@ async def test_debate_parallel_execution():
                     with patch(
                         "monika.application.graph.nodes.debate_node.build_fact_sheet", return_value={"symbol": "TEST"}
                     ):
-                        res = await debate_node(state, config)
+                        with patch(
+                            "monika.application.graph.team_compiler.TeamCompiler.execute_desk_swarm",
+                            return_value={"risk_veto": False, "caution_flag": False, "veto_reasons": []},
+                        ):
+                            res = await debate_node(state, config)
 
     assert len(res["actionable_trades"]) > 0
     # Concurrency must be > 1 because 4 items run through Semaphore(3)

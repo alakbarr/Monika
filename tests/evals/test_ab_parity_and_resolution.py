@@ -138,12 +138,11 @@ async def test_ab_investment_judge_resilience():
         bear_dissent=bear_dissent,
     )
 
-    # In Variant B: Instead of crashing into 'avoid' with risk=0.0,
-    # the algorithmic fallback identifies that bear strength (7) outweighs bull (3) by >= 2,
-    # and safely preserves the trade at 0.40x defensive risk multiplier.
-    assert res.get("final_decision") == "sell"
-    assert res.get("risk_multiplier") == 0.40
-    assert "Algorithmic fallback adjudication" in res.get("reason", "")
+    # Fail-closed contract: upstream TimeoutError / empty LLM output must fail closed
+    # to 'avoid' with risk_multiplier=0.0 rather than failing open to algorithmic fallback.
+    assert res.get("final_decision") == "avoid"
+    assert res.get("fail_closed_triggered") is True
+    assert res.get("risk_multiplier") == 0.0
 
 
 # ==============================================================================

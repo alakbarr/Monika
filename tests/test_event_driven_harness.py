@@ -1090,8 +1090,10 @@ class TestEventDrivenHarnessEdgeCases:
     @pytest.mark.asyncio
     async def test_trailing_stop_manager_on_tick_throttling(self):
         """Verify TrailingStopManager throttles high-frequency ticks to avoid DB thrashing."""
-        settings = {"trading": {"risk": {"trailing_stop": {"enabled": True}}}}
-        manager = TrailingStopManager(settings)
+        settings = {"trading": {"trailing_stop": {"enabled": True}}}
+        mock_cache = MagicMock()
+        mock_cache.is_fresh.return_value = False
+        manager = TrailingStopManager(settings, state_cache=mock_cache)
         manager._check_position = AsyncMock(return_value=None)
 
         now = datetime.now(timezone.utc)

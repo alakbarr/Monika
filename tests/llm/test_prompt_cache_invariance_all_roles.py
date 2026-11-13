@@ -186,6 +186,13 @@ CACHEABLE_ROLE_SPECS: Dict[str, RoleSpec] = {
         256,
     ),
     "chat_interactive_pro": RoleSpec("chat_interactive_pro", "G8_CHAT", "gemini", "gemini-4-argon", 21000),
+    # Subsystem G9: General-Purpose & Coding Harness (6 roles)
+    "coding_agent": RoleSpec("coding_agent", "G9_HARNESS", "anthropic", "claude-sonnet-5", 2000),
+    "code_reviewer": RoleSpec("code_reviewer", "G9_HARNESS", "anthropic", "claude-sonnet-5", 2000),
+    "repo_researcher": RoleSpec("repo_researcher", "G9_HARNESS", "gemini", "gemini-3.5-flash", 21000),
+    "plan_architect": RoleSpec("plan_architect", "G9_HARNESS", "anthropic", "claude-sonnet-5", 2000),
+    "cua_desktop_operator": RoleSpec("cua_desktop_operator", "G9_HARNESS", "anthropic", "claude-sonnet-5", 2000),
+    "deep_research_synthesizer": RoleSpec("deep_research_synthesizer", "G9_HARNESS", "gemini", "gemini-4-argon", 21000),
 }
 
 ALL_45_CACHEABLE_ROLES: List[str] = sorted(list(CACHEABLE_ROLE_SPECS.keys()))
@@ -424,13 +431,13 @@ def simulate_role_prompt_construction(
 
 
 def test_taxonomy_classification_and_completeness():
-    """Verify that all 56 task roles in Monika are partitioned into 45 cacheable and 11 exempt roles."""
+    """Verify that all 62 task roles in Monika are partitioned into 51 cacheable and 11 exempt roles."""
     all_roles_set = set(ALL_TASK_ROLES)
     cacheable_set = set(CACHEABLE_ROLE_SPECS.keys())
 
-    assert len(all_roles_set) == 56, f"Expected 56 roles, got {len(all_roles_set)}"
+    assert len(all_roles_set) == 62, f"Expected 62 roles, got {len(all_roles_set)}"
     assert len(EXEMPT_ROLES) == 11, f"Expected 11 exempt roles, got {len(EXEMPT_ROLES)}"
-    assert len(cacheable_set) == 45, f"Expected 45 cacheable roles, got {len(cacheable_set)}"
+    assert len(cacheable_set) == 51, f"Expected 51 cacheable roles, got {len(cacheable_set)}"
 
     # Partition check: No overlap and exhaustive union
     assert cacheable_set.isdisjoint(EXEMPT_ROLES), "Overlap between cacheable and exempt roles!"
