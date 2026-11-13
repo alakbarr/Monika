@@ -669,6 +669,9 @@ class UnifiedAgentLoop:
                     cache_read_tokens=cached_tok,
                 )
                 step_cost = cost_from_canonical(model_id, step_usage)
+                if step_cost <= 0.0 and (in_tok > 0 or out_tok > 0):
+                    # Fail-closed conservative fallback when model_id is unregistered/empty
+                    step_cost = (in_tok * 1.0 + out_tok * 3.0) / 1_000_000.0
                 turn_cost_usd += step_cost
 
                 if extracted_text:

@@ -691,7 +691,7 @@ class ApprovalHub:
         max_leverage: float = 30.0,
         ttl_days: float = 30.0,
         metadata: dict[str, Any] | None = None,
-        secret: str = "monika_mandate_sec",
+        secret: str | None = None,
     ) -> BoundedMandate:
         """
         Issues a cryptographic Bounded Mandate Contract with a strict 30-day TTL.
@@ -733,7 +733,7 @@ class ApprovalHub:
         leverage: float = 1.0,
         mandate_id: str | None = None,
         as_of: float | None = None,
-        secret: str = "monika_mandate_sec",
+        secret: str | None = None,
     ) -> tuple[bool, str]:
         """
         Validates trade execution against the active Bounded Mandate Contract.

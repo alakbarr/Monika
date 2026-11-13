@@ -1698,7 +1698,7 @@
     },
     "/api/v1/actions/emergency-kill": {
       "post": {
-        "description": "Trigger emergency kill switch and position liquidation safely via daemon with timeout.",
+        "description": "Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation.",
         "operationId": "action_emergency_kill_api_v1_actions_emergency_kill_post",
         "responses": {
           "200": {
@@ -3318,7 +3318,7 @@
     },
     "/api/v1/kill": {
       "post": {
-        "description": "Trigger emergency kill switch and position liquidation safely via daemon with timeout.",
+        "description": "Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation.",
         "operationId": "action_emergency_kill_api_v1_kill_post",
         "responses": {
           "200": {

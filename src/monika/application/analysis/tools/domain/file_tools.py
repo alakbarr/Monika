@@ -69,6 +69,7 @@ class PatchFileInput(BaseModel):
     name="read_file",
     category="FILESYSTEM",
     input_model=ReadFileInput,
+    parallel_safe=True,
 )
 async def handle_read_file(
     params: ReadFileInput,

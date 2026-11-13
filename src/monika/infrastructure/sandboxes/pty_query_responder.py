@@ -26,6 +26,8 @@ logger = logging.getLogger("Monika.Infrastructure.Sandboxes.PtyQueryResponder")
 _QUERY_PATTERNS = [
     # Cursor Position Report query: ESC [ 6 n
     (re.compile(rb"\x1b\[6n"), b"\x1b[1;1R", "Cursor Position Report"),
+    # Device Status Report query: ESC [ 5 n -> Terminal OK (ESC [ 0 n)
+    (re.compile(rb"\x1b\[5n"), b"\x1b[0n", "Device Status Report"),
     # Primary Device Attributes query: ESC [ c or ESC [ 0 c
     (re.compile(rb"\x1b\[0?c"), b"\x1b[?1;2c", "Primary Device Attributes"),
     # Secondary Device Attributes query: ESC [ > c or ESC [ > 0 c
