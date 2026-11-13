@@ -4573,6 +4573,17 @@
     - `async close_position(ticket: int, lots: Optional[float]) -> Dict[str, Any]` - *Close an open position.*
     - `async close_all_positions(comment: str) -> Dict[str, Any]` - *Close all open positions on the broker.*
 
+#### `harness_ports.py` - *Domain-level Protocol ports for cross-layer dependency inversion.*
+- **Path**: [`src/monika/domain/ports/harness_ports.py`](src/monika/domain/ports/harness_ports.py)
+- **Classes**:
+  - `class RiskStateQueryPort(Protocol)`: Port for querying latest persisted portfolio risk state without importing ORM/DB layers.
+    - `async get_latest_risk_state(account_id: str | None) -> dict[str, Any] | None`
+  - `class ApprovalHubPort(Protocol)`: Port for requesting and awaiting human-in-the-loop approval.
+    - `request_approval(action_type: str, level: int, description: str, ...) -> Any`
+    - `async await_decision(token: str, timeout_seconds: float | None) -> tuple[bool, str]`
+  - `class ToolDispatchPort(Protocol)`: Port for dispatching tool calls from orchestrators or adapters.
+    - `async dispatch_tool(tool_name: str, arguments: dict[str, Any], context: dict[str, Any] | None) -> Any`
+
 #### `llm.py` - *Domain LLM Port.*
 - **Path**: [`src/monika/domain/ports/llm.py`](src/monika/domain/ports/llm.py)
 - **Classes**:
@@ -5677,6 +5688,7 @@
   - `class SurfaceEvent`
   - `class SessionSurface`: Append-only session surface with KV-cache-preserving active node list.
     - `__init__() -> None`
+    - `prefix_hash() -> str` - *Cached SHA-256 hash of derived messages, updated on surface edits.*
     - `log() -> list[SurfaceEvent]`
     - `nodes() -> list[int]`
     - `get_event(seq: int) -> SurfaceEvent | None`
@@ -7880,7 +7892,7 @@
   - `class V4APatchParser`: Parses unified multi-file patches with syntax:
     - `parse(patch_text: str) -> List[PatchOperation]`
 - **Top-Level Functions**:
-  - `record_file_observation(path: str) -> None`: Record session file observation tracking (mtime_ns, size).
+  - `record_file_observation(path: str) -> None`: Record session file observation tracking (mtime_ns, size, truncated).
   - `check_file_observation(path: str, require_prior_read: bool) -> Tuple[bool, Optional[str]]`: Check whether a file was previously observed and whether its disk state has changed externally.
   - `apply_search_replace(original_text: str, search_block: str, replace_block: str, ...) -> Dict[str, Any]`: Applies exact or fuzzy search-replace to text and returns a unified diff snippet preview.
 
@@ -7939,8 +7951,6 @@
 #### `terminal_process_engine.py` - *Universal Terminal & Background Process Engine.*
 - **Path**: [`src/monika/application/analysis/tools/terminal_process_engine.py`](src/monika/application/analysis/tools/terminal_process_engine.py)
 - **Classes**:
-  - `class PtyQueryResponder`: Responds to terminal escape sequence queries commonly sent by interactive tools
-    - `scan_and_reply(chunk: str) -> Optional[str]` - *Scans chunk for known ANSI query escape sequences and returns response.*
   - `class ProcessEntry`
   - `class TerminalProcessEngine`: Manages terminal execution, process lifecycle, output buffering, and background notifications.
     - `__init__(checkpoint_path: str)`
@@ -14136,8 +14146,6 @@
     - `async aclose() -> None`
     - `set_api_key(api_key: str) -> None`
     - `async generate(prompt: str, system: Optional[str], temperature: Optional[float], ...) -> Optional[str]`
-    - `async generate_content(prompt: Any, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
-    - `async generate_content_stream(prompt: Any, system: Optional[Any], on_delta: Optional[Any], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
     - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`

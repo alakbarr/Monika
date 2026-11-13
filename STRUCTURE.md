@@ -1599,6 +1599,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── event_publisher.py
 │       │   │   ├── execution.py
+│       │   │   ├── harness_ports.py
 │       │   │   ├── llm.py
 │       │   │   ├── market_data.py
 │       │   │   ├── notifier.py
@@ -2737,6 +2738,7 @@ Monika/
 │   │   ├── test_functional_compatibility.py
 │   │   ├── test_installer_service.py
 │   │   ├── test_message_repair.py
+│   │   ├── test_p1_foundations_and_budgets.py
 │   │   ├── test_plugin_engine.py
 │   │   ├── test_plugin_kernel_namespace.py
 │   │   ├── test_repetition_and_candidate.py
@@ -3411,4 +3413,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3081
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3083
