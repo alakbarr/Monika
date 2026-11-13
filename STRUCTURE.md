@@ -1005,6 +1005,7 @@ Monika/
 │       │   │   ├── reporting/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── docx_report_generator.py
+│       │   │   │   ├── exceptions.py
 │       │   │   │   ├── pdf_report_generator.py
 │       │   │   │   ├── pptx_deck_generator.py
 │       │   │   │   └── tearsheet_generator.py
@@ -2740,6 +2741,7 @@ Monika/
 │   │   ├── test_installer_service.py
 │   │   ├── test_message_repair.py
 │   │   ├── test_p1_foundations_and_budgets.py
+│   │   ├── test_p2_loop_fs_terminal_reporting.py
 │   │   ├── test_plugin_engine.py
 │   │   ├── test_plugin_kernel_namespace.py
 │   │   ├── test_repetition_and_candidate.py
@@ -3416,4 +3418,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3086
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3088

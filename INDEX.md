@@ -1287,6 +1287,11 @@
     - `__init__(output_dir: str)`
     - `generate_report(metrics: dict[str, Any], narrative_synthesis: str | None, recommendations: list[str] | None, ...) -> str` - *Builds and saves a styled Word document.*
 
+#### `exceptions.py` - *Reporting dependency and validation exceptions.*
+- **Path**: [`src/monika/core/telemetry/reporting/exceptions.py`](src/monika/core/telemetry/reporting/exceptions.py)
+- **Classes**:
+  - `class MissingDependencyError(ImportError)`: Raised when an optional document-rendering dependency is not installed.
+
 #### `pdf_report_generator.py` - *Automated Weekly & Monthly Executive PDF Performance Report Generator.*
 - **Path**: [`src/monika/core/telemetry/reporting/pdf_report_generator.py`](src/monika/core/telemetry/reporting/pdf_report_generator.py)
 - **Classes**:
@@ -12047,8 +12052,8 @@
   - `class SessionBrowserController`: Central controller for state-isolated browser automation.
     - `__init__(data_root: Optional[Path])`
     - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Navigates to URL and compresses the returned DOM structure.*
-    - `async click(session_id: str, target: str) -> bool` - *Simulates clicking an interactive link or button.*
-    - `async type_text(session_id: str, target_name: str, text: str) -> bool` - *Simulates entering text into a form input field.*
+    - `async click(session_id: str, target: str) -> bool` - *Click an interactive link (HTTP navigation) or delegate live DOM click to Playwright.*
+    - `async type_text(session_id: str, target_name: str, text: str) -> bool` - *Enter text into a live form input field via Playwright (fail-closed if unavailable).*
     - `async get_snapshot(session_id: str) -> Optional[BrowserPageSnapshot]` - *Returns the current page snapshot for the session.*
     - `async close_session(session_id: str) -> bool` - *Terminates and clears the session.*
 - **Top-Level Functions**:
