@@ -545,7 +545,7 @@
 - **Path**: [`src/monika/core/config/profile_applicator.py`](src/monika/core/config/profile_applicator.py)
 - **Classes**:
   - `class ProfileApplicator`: Generates complete 49-role LLM configuration dictionary based on profile and available keys.
-    - `detect_available_providers(env_dict: dict[str, str] | None) -> dict[str, bool]` - *Detect which providers have valid API keys in environment or supplied dictionary.*
+    - `detect_available_providers(env_dict: dict[str, str] | None) -> dict[str, bool]` - *Detect which providers have valid API keys or subscription credentials (zero subprocesses).*
     - `build_task_roles_config(profile_key: str, available_providers: dict[str, bool] | None) -> dict[str, Any]` - *Build complete task_roles dictionary for all 49 roles deterministically.*
     - `apply_profile_to_settings(settings_path: str, profile_key: str, available_providers: dict[str, bool] | None) -> bool` - *Atomically applies profile to settings.yaml, fully replacing task_roles*
 
@@ -4689,8 +4689,8 @@
     - `rejection_reason(val: str | None) -> None`
     - `is_expired() -> bool`
   - `class BoundedMandate`: Institutional Bounded Mandate Contract.
-    - `compute_signature(secret: str) -> str`
-    - `verify_integrity(secret: str) -> bool`
+    - `compute_signature(secret: str | None) -> str`
+    - `verify_integrity(secret: str | None) -> bool`
     - `is_expired() -> bool`
   - `class ApprovalHub`: Coordinates interactive human approval workflows across Telegram, Web Dashboard, and API.
     - `get_instance() -> ApprovalHub`
@@ -13993,14 +13993,19 @@
     - `blackhole_endpoint(endpoint_or_model: str, ttl_seconds: float) -> None`
     - `reset() -> None`
 
-#### `codex_provider.py` - *OpenAI Codex Provider Client for Monika Trading Agent.*
+#### `codex_provider.py` - *OpenAI Codex Provider Client for ChatGPT Plus/Pro/Team subscriptions.*
 - **Path**: [`src/monika/infrastructure/providers/codex_provider.py`](src/monika/infrastructure/providers/codex_provider.py)
 - **Classes**:
-  - `class CodexProvider(OpenAIProvider)`: Provider for OpenAI Codex / ChatGPT Plus & Pro subscription.
+  - `class CodexProvider(BaseLLMClient)`: Provider for OpenAI Codex / ChatGPT Plus, Pro & Team subscriptions.
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
+    - `provider() -> str`
+    - `set_api_key(api_key: str) -> None`
     - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
+    - `async generate_content(prompt: Any, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
+    - `async generate_content_stream(prompt: Any, system: Optional[Any], on_delta: Optional[Any], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
+    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
 
 #### `deepseek_provider.py`
 - **Path**: [`src/monika/infrastructure/providers/deepseek_provider.py`](src/monika/infrastructure/providers/deepseek_provider.py)
@@ -14112,11 +14117,17 @@
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
 
-#### `opencode_provider.py` - *OpenCode Go / Zen Provider Client for Monika Trading Agent.*
+#### `opencode_provider.py` - *OpenCode Go / Zen Multi-Dialect Provider Client for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/providers/opencode_provider.py`](src/monika/infrastructure/providers/opencode_provider.py)
 - **Classes**:
-  - `class OpenCodeProvider(OpenAIProvider)`: Provider for models accessed through OpenCode Go / Zen subscription.
+  - `class OpenCodeModelSpec`: Wire protocol and capability constraints for an OpenCode model.
+  - `class OpenCodeProvider(BaseLLMClient)`: Multi-dialect provider for OpenCode Go & OpenCode Zen.
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
+    - `provider() -> str`
+    - `async aclose() -> None`
+    - `set_api_key(api_key: str) -> None`
+- **Top-Level Functions**:
+  - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply aliases, and return ``(wire_model, spec)``.
 
 #### `openrouter_provider.py` - *OpenRouterProvider — Provider untuk model OpenRouter via OpenAI-compatible API.*
 - **Path**: [`src/monika/infrastructure/providers/openrouter_provider.py`](src/monika/infrastructure/providers/openrouter_provider.py)
@@ -14171,6 +14182,20 @@
     - `list_providers() -> List[str]` - *List all registered provider keys.*
     - `create_client(provider_name: str, model_name: str, settings: dict, ...) -> Optional[Any]` - *Dynamically instantiate an LLM client through the registered provider.*
     - `reset() -> None` - *Clear all registered providers (primarily for unit tests).*
+
+#### `responses_protocol.py` - *Shared OpenAI Responses API wire-protocol builder and SSE stream parser.*
+- **Path**: [`src/monika/infrastructure/providers/responses_protocol.py`](src/monika/infrastructure/providers/responses_protocol.py)
+- **Top-Level Functions**:
+  - `strip_unicode_property_escapes(schema: Any) -> Any`: Recursively strip Unicode property escapes (\p{...}/\P{...}) from schema regex patterns.
+  - `extract_codex_reasoning_suffix(model: str) -> tuple[str, Optional[str]]`: Strip Codex effort suffix (-none/-minimal/-low/-medium/-high/-xhigh) if present.
+  - `flatten_instructions(system_prompt: Any, fallback: str) -> str`: Flatten string, tuple, or Anthropic-style content blocks into plain text instructions.
+  - `normalize_responses_tools(tools: Optional[list[Any]]) -> list[dict[str, Any]]`: Normalize tool definitions into OpenAI Responses flat function format.
+  - `normalize_responses_tool_choice(tool_choice: Any) -> Any`: Normalize tool_choice for OpenAI Responses API.
+  - `messages_to_responses_input(messages: list[Any]) -> list[dict[str, Any]]`: Transform canonical Monika message list into OpenAI Responses `input` items.
+  - `build_responses_payload() -> dict[str, Any]`: Build a strictly whitelisted OpenAI Responses API payload.
+  - `make_responses_sse_parser(stream_state: dict[str, Any], on_delta: Optional[Callable[[str], Any]]) -> Callable[[dict[str, Any], StreamResult], bool]`: Build SSE event parser compatible with `streaming.streaming_request`.
+  - `stream_result_to_mock_response(stream_result: StreamResult, stream_state: dict[str, Any]) -> MockResponse`: Convert accumulated Responses SSE `StreamResult` into canonical `MockResponse`.
+  - `async execute_responses_request() -> tuple[StreamResult, dict[str, Any]]`: Execute a streaming OpenAI Responses request and fail closed on incomplete SSE EOF.
 
 #### `runtime_model_registry.py` - *Runtime Model Registry for Dynamic Zero-Downtime Hot-Swapping.*
 - **Path**: [`src/monika/infrastructure/providers/runtime_model_registry.py`](src/monika/infrastructure/providers/runtime_model_registry.py)
@@ -14648,7 +14673,7 @@
 - **Top-Level Functions**:
   - `handle_auth_command(args) -> int`: Entrypoint dispatcher for 'monika auth' subcommands.
   - `show_auth_status() -> int`: Display comprehensive status table for all supported subscription & OAuth providers.
-  - `login_provider(provider: Optional[str], tier: Optional[str]) -> int`: Authenticate with a specific subscription provider.
+  - `login_provider(provider: Optional[str], tier: Optional[str], api_key: Optional[str], ...) -> int`: Authenticate with a specific subscription provider.
   - `logout_provider(provider: Optional[str], email: Optional[str], all_accounts: bool) -> int`: Remove OAuth tokens or accounts for a specific provider.
 
 #### `benchmark_ctrl.py` - *Benchmark Suite and Model Evaluation Commands for Monika.*
@@ -15250,13 +15275,13 @@
   - `class GatewayAgentRuntime`: Manages injected runner and lazy singleton ChatAgent instance for the gateway API.
     - `get_runner() -> Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]`
     - `set_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None`
-    - `get_default_chat_agent() -> Any`
+    - `get_default_chat_agent(is_admin: bool) -> Any`
     - `reset() -> None`
 - **Top-Level Functions**:
   - `async health_check()`: Health check endpoint.
   - `async list_models()`: List available models.
   - `set_agent_runner(runner: Optional[Callable[[str, str, Dict[str, Any]], Awaitable[str]]]) -> None`: Inject a custom agent execution pipeline or mock runner.
-  - `get_default_chat_agent()`: Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent.
+  - `get_default_chat_agent(is_admin: bool)`: Lazily load and cache the default ChatAgent instance from monika.application.agent.chat_agent.
   - `async execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str`: Dispatches query to registered runner or ChatAgent, with graceful fallback.
   - `async chat_completions(req: ChatCompletionRequest, request: Request)`: OpenAI-compatible Chat Completions endpoint.
   - `async tradingview_webhook(request: Request)`: Ingress point for TradingView Webhook Alerts.
@@ -15392,12 +15417,12 @@
   - `class WebhookIngressRouter`: High-reliability webhook ingress processor with idempotency cache and async dispatch.
     - `get_instance(verifier: Optional[WebhookSignatureVerifier], enforce_signature: bool, enforce_timestamp: bool) -> 'WebhookIngressRouter'`
     - `reset() -> None`
-    - `__init__(verifier: Optional[WebhookSignatureVerifier], enforce_signature: bool, enforce_timestamp: bool)`
+    - `__init__(verifier: Optional[WebhookSignatureVerifier], enforce_signature: bool, enforce_timestamp: bool, ...)`
     - `register_handler(event_type: str, handler: WebhookHandler) -> None` - *Registers an asynchronous event handler for a given event type.*
     - `async process_event(raw_body: bytes, headers: Dict[str, str], now: Optional[float]) -> WebhookIngressResult` - *Processes an incoming webhook HTTP request:*
 - **Top-Level Functions**:
   - `normalize_tradingview_payload(raw_data: Union[dict, str, bytes]) -> dict`: Normalizes a TradingView Pine Script webhook alert payload into Monika's standard trade_signal structure.
-  - `get_webhook_router() -> WebhookIngressRouter`: Singleton getter for the global WebhookIngressRouter.
+  - `get_webhook_router() -> WebhookIngressRouter`: Singleton getter for the global WebhookIngressRouter (fail-closed).
 
 ### Folder: `src/monika/interfaces/gateway/platforms` <a id="folder-srcmonikainterfacesgatewayplatforms"></a>
 

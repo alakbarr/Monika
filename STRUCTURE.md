@@ -1932,6 +1932,7 @@ Monika/
 │       │   │   ├── provider_failover_classifier.py
 │       │   │   ├── provider_profile.py
 │       │   │   ├── provider_registry.py
+│       │   │   ├── responses_protocol.py
 │       │   │   ├── runtime_model_registry.py
 │       │   │   ├── schema_normalizer.py
 │       │   │   ├── streaming_think_scrubber.py
@@ -2459,6 +2460,7 @@ Monika/
 │   │   ├── test_openai_provider.py
 │   │   ├── test_openrouter_provider.py
 │   │   ├── test_output_verifier.py
+│   │   ├── test_p0c_debate_judge_timesfm.py
 │   │   ├── test_paper_incubation_loop.py
 │   │   ├── test_per_asset_stage.py
 │   │   ├── test_per_asset_stage_recovery.py
@@ -2815,6 +2817,7 @@ Monika/
 │   ├── provider/
 │   │   ├── __init__.py
 │   │   ├── test_codex_provider.py
+│   │   ├── test_codex_responses_loopback.py
 │   │   ├── test_credential_pool.py
 │   │   ├── test_error_taxonomy.py
 │   │   ├── test_multitier_subscription_routing.py
@@ -3312,6 +3315,7 @@ Monika/
 │   │   ├── runtime_performance_and_stability_architecture.md
 │   │   ├── runtime_storage_separation.md
 │   │   ├── SITEMAP.md
+│   │   ├── subscription_providers_overhaul.md
 │   │   └── ui_ux_overhaul_v6.md
 │   ├── images/
 │   │   ├── dashboard/
@@ -3405,4 +3409,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3075
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3079
