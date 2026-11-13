@@ -628,3 +628,23 @@ def isolate_market_data_bus():
         RingBufferHub.reset()
     except Exception:
         pass
+
+
+@pytest.fixture(autouse=True)
+def isolate_prompt_section_registry():
+    """Ensure PromptSectionRegistry singleton does not leak registered sections across tests."""
+
+    def _clear() -> None:
+        try:
+            from monika.application.analysis.prompt.prompt_section_registry import PromptSectionRegistry
+
+            if PromptSectionRegistry._instance is not None:
+                PromptSectionRegistry._instance._static_sections.clear()
+                PromptSectionRegistry._instance._dynamic_contexts.clear()
+                PromptSectionRegistry._instance._sections.clear()
+        except Exception:
+            pass
+
+    _clear()
+    yield
+    _clear()
