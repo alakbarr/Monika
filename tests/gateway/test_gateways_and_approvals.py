@@ -293,8 +293,9 @@ def test_acp_server_protocol_lifecycle():
     sys.stdout = fake_stdout
 
     try:
-        # 1. Initialize
+        # 1. Initialize & authenticate
         server.handle_message(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize"}))
+        server.is_authenticated = True
         # 2. New session
         server.handle_message(
             json.dumps(

@@ -135,8 +135,20 @@ token_budget: 100000
 
 
 def test_rbac_localhost_viewer_default():
-    """Verify unconfigured localhost access defaults safely to Role.VIEWER."""
-    with patch.dict(os.environ, {"DASHBOARD_API_KEYS": "", "DASHBOARD_API_KEY": ""}):
+    """Verify unconfigured localhost access fails closed by default and respects MONIKA_ALLOW_LOCALHOST_VIEWER."""
+    with patch.dict(
+        os.environ,
+        {"DASHBOARD_API_KEYS": "", "DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "false"},
+    ):
+        with pytest.raises(PermissionError):
+            resolve_role("", is_localhost=True)
+        with pytest.raises(PermissionError):
+            resolve_role("", is_localhost=False)
+
+    with patch.dict(
+        os.environ,
+        {"DASHBOARD_API_KEYS": "", "DASHBOARD_API_KEY": "", "MONIKA_ALLOW_LOCALHOST_VIEWER": "true"},
+    ):
         assert resolve_role("", is_localhost=True) == Role.VIEWER
         with pytest.raises(PermissionError):
             resolve_role("", is_localhost=False)

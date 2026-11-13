@@ -118,7 +118,10 @@ async def test_api_server_chat_completions_non_streaming():
     transport = ASGITransport(app=api_server_app)
     mock_agent = MagicMock()
     mock_agent.handle = AsyncMock(return_value=("Monika Trading Intelligence: USDJPY Analisis complete.", None))
-    with patch("monika.interfaces.gateway.api_server.get_default_chat_agent", return_value=mock_agent):
+    with (
+        patch.dict("os.environ", {"DASHBOARD_API_KEY": "test-gw-key"}),
+        patch("monika.interfaces.gateway.api_server.get_default_chat_agent", return_value=mock_agent),
+    ):
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             req_body = {
                 "model": "monika-trader",
@@ -128,7 +131,7 @@ async def test_api_server_chat_completions_non_streaming():
                 ],
                 "stream": False,
             }
-            res = await client.post("/v1/chat/completions", json=req_body)
+            res = await client.post("/v1/chat/completions", json=req_body, headers={"X-API-Key": "test-gw-key"})
             assert res.status_code == 200
             data = res.json()
             assert data["object"] == "chat.completion"
@@ -145,7 +148,10 @@ async def test_api_server_chat_completions_streaming():
     transport = ASGITransport(app=api_server_app)
     mock_agent = MagicMock()
     mock_agent.handle = AsyncMock(return_value=("Monika Trading Intelligence: Streamed market overview.", None))
-    with patch("monika.interfaces.gateway.api_server.get_default_chat_agent", return_value=mock_agent):
+    with (
+        patch.dict("os.environ", {"DASHBOARD_API_KEY": "test-gw-key"}),
+        patch("monika.interfaces.gateway.api_server.get_default_chat_agent", return_value=mock_agent),
+    ):
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             req_body = {
                 "model": "monika-trader",
@@ -154,7 +160,7 @@ async def test_api_server_chat_completions_streaming():
                 ],
                 "stream": True,
             }
-            res = await client.post("/v1/chat/completions", json=req_body)
+            res = await client.post("/v1/chat/completions", json=req_body, headers={"X-API-Key": "test-gw-key"})
             assert res.status_code == 200
             assert "text/event-stream" in res.headers["content-type"]
 
@@ -174,16 +180,17 @@ async def test_api_server_custom_runner_dispatch():
     set_agent_runner(mock_pipeline)
     try:
         transport = ASGITransport(app=api_server_app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            req_body = {
-                "model": "monika-trader",
-                "messages": [{"role": "user", "content": "Hello Monika"}],
-                "stream": False,
-            }
-            res = await client.post("/v1/chat/completions", json=req_body)
-            assert res.status_code == 200
-            data = res.json()
-            assert data["choices"][0]["message"]["content"] == "Custom pipeline answered: Hello Monika"
+        with patch.dict("os.environ", {"DASHBOARD_API_KEY": "test-gw-key"}):
+            async with AsyncClient(transport=transport, base_url="http://test") as client:
+                req_body = {
+                    "model": "monika-trader",
+                    "messages": [{"role": "user", "content": "Hello Monika"}],
+                    "stream": False,
+                }
+                res = await client.post("/v1/chat/completions", json=req_body, headers={"X-API-Key": "test-gw-key"})
+                assert res.status_code == 200
+                data = res.json()
+                assert data["choices"][0]["message"]["content"] == "Custom pipeline answered: Hello Monika"
     finally:
         set_agent_runner(None)
 
