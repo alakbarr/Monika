@@ -243,7 +243,7 @@ class SessionBrowserController:
         return snapshot
 
     async def click(self, session_id: str, target: str) -> bool:
-        """Simulates clicking an interactive link or button."""
+        """Click an interactive link (HTTP navigation) or delegate live DOM click to Playwright."""
         session = self._sessions.get(session_id.strip())
         if not session or not session.compressed_dom:
             return False
@@ -256,26 +256,28 @@ class SessionBrowserController:
             await self.navigate(session_id, next_url)
             return True
 
-        # Check button text matching
-        btn_match = re.search(r'\[button\].*?text=".*?' + re.escape(target), session.compressed_dom, re.IGNORECASE)
-        if btn_match:
-            logger.info(f"[SessionBrowser] Clicked button '{target}' in session '{session_id}'.")
-            return True
+        from monika.infrastructure.browser.playwright_controller import PlaywrightBrowserController
 
-        return False
+        controller = getattr(self, "_playwright_controller", None)
+        if controller is None:
+            controller = PlaywrightBrowserController()
+            self._playwright_controller = controller
+        return await controller.click(session_id.strip(), target)
 
     async def type_text(self, session_id: str, target_name: str, text: str) -> bool:
-        """Simulates entering text into a form input field."""
+        """Enter text into a live form input field via Playwright (fail-closed if unavailable)."""
         session = self._sessions.get(session_id.strip())
         if not session or not session.compressed_dom:
             return False
 
-        # Verify input field existence in compressed DOM
-        pattern = r'\[input:[^\]]+\]\s+name="' + re.escape(target_name) + r'"'
-        if re.search(pattern, session.compressed_dom, re.IGNORECASE):
-            logger.info(f"[SessionBrowser] Typed text into input '{target_name}' in session '{session_id}'.")
-            return True
-        return False
+        from monika.infrastructure.browser.playwright_controller import PlaywrightBrowserController
+
+        controller = getattr(self, "_playwright_controller", None)
+        if controller is None:
+            controller = PlaywrightBrowserController()
+            self._playwright_controller = controller
+        selector = target_name if target_name.startswith(("#", ".", "[")) else f'[name="{target_name}"]'
+        return await controller.type_text(session_id.strip(), selector, text)
 
     async def get_snapshot(self, session_id: str) -> Optional[BrowserPageSnapshot]:
         """Returns the current page snapshot for the session."""

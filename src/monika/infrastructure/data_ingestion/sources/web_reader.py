@@ -447,6 +447,14 @@ class WebReader:
         for tag in soup.find_all(DISALLOWED_TAGS):
             tag.decompose()
 
+        # Strip CSS-hidden prompt-injection elements (display:none, visibility:hidden, opacity:0, font-size:0)
+        hidden_style_re = re.compile(
+            r"(display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)|font-size\s*:\s*0(?:px|pt|em|rem)?\s*(?:;|$))",
+            re.IGNORECASE,
+        )
+        for hidden_tag in list(soup.find_all(style=hidden_style_re)):
+            hidden_tag.decompose()
+
         # Prefer main article container if available
         article = (
             soup.find("article")
@@ -477,13 +485,14 @@ class WebReader:
         from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 
         extracted_text = PromptInjectionScanner.sanitize_or_block(extracted_text, source=url)
+        wrapped_text = f'<untrusted_web_content url="{url}">\n{extracted_text}\n</untrusted_web_content>'
 
         return {
             "success": True,
             "url": url,
             "title": title,
-            "content": extracted_text,
-            "length": len(extracted_text),
+            "content": wrapped_text,
+            "length": len(wrapped_text),
             "truncated": is_truncated,
             "engine": "http",
         }

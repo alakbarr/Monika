@@ -432,18 +432,24 @@ tools = _ToolBridge({rpc_port}, "{auth_token}")
                     tool_name = request.get("tool", "")
                     tool_args = request.get("args", {})
 
-                    is_mutating_or_system = tool_name in FORBIDDEN_PTC_TOOLS or any(
-                        w in tool_name.lower()
-                        for w in (
-                            "order",
-                            "trade",
-                            "position",
-                            "kill",
-                            "submit_asset",
-                            "command",
-                            "cron",
-                            "file",
-                            "sql",
+                    from monika.core.security.tool_classification import is_broker_write_tool
+
+                    is_mutating_or_system = (
+                        tool_name in FORBIDDEN_PTC_TOOLS
+                        or is_broker_write_tool(tool_name)
+                        or any(
+                            w in tool_name.lower()
+                            for w in (
+                                "order",
+                                "trade",
+                                "position",
+                                "kill",
+                                "submit_asset",
+                                "command",
+                                "cron",
+                                "file",
+                                "sql",
+                            )
                         )
                     )
                     if is_mutating_or_system or tool_name not in self.allowed:

@@ -29,6 +29,8 @@ from pydantic import BaseModel, Field
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.ComputerUse")
+_SNAPSHOT_TIMESTAMPS: dict[str, float] = {}
+_SNAPSHOT_TTL_SECONDS: float = 120.0
 
 
 class ComputerUseInput(BaseModel):
@@ -47,6 +49,10 @@ class ComputerUseInput(BaseModel):
     target_window: Optional[str] = Field(
         None,
         description="Substring of window title to target (e.g. 'MetaTrader 5', 'Visual Studio Code', 'Chrome'). If omitted, defaults to MT5 if open, otherwise desktop.",
+    )
+    snapshot_id: Optional[str] = Field(
+        None,
+        description="Optional screenshot snapshot ID from a prior 'screenshot' action to enforce visual grounding.",
     )
 
 
@@ -212,6 +218,11 @@ async def handle_computer_use(
     # Mutating GUI actions (clicks, cursor moves, typing, keystrokes) require Level-2 ApprovalHub gate.
     # Read-only 'screenshot' remains available without blocking.
     if action in {"mouse_move", "left_click", "right_click", "type_text", "key_press"}:
+        if params.snapshot_id:
+            snap_ts = _SNAPSHOT_TIMESTAMPS.get(params.snapshot_id)
+            if snap_ts is None or (time.monotonic() - snap_ts) > _SNAPSHOT_TTL_SECONDS:
+                return f"Error: Stale or unknown snapshot_id '{params.snapshot_id}'. Capture a fresh screenshot first."
+
         from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
 
         hub = ApprovalHub.get_instance()
@@ -272,8 +283,13 @@ async def handle_computer_use(
             tmp_dir.mkdir(parents=True, exist_ok=True)
             file_path = tmp_dir / f"screenshot_{int(time.time())}.png"
             screenshot.save(file_path, "PNG")
+            snap_id = f"snap_{int(time.monotonic() * 1000)}"
+            _SNAPSHOT_TIMESTAMPS[snap_id] = time.monotonic()
             target_desc = f" window '{params.target_window}'" if params.target_window else ""
-            return f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} ({screenshot.width}x{screenshot.height})"
+            return (
+                f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} "
+                f"({screenshot.width}x{screenshot.height}) snapshot_id={snap_id}"
+            )
 
         if action in {"mouse_move", "left_click", "right_click"}:
             if not params.coordinate or len(params.coordinate) != 2:
