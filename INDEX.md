@@ -15308,7 +15308,7 @@
 - **Path**: [`src/monika/interfaces/gateway/acp_server.py`](src/monika/interfaces/gateway/acp_server.py)
 - **Classes**:
   - `class AcpServer`: JSON-RPC stdio protocol server for editor integration.
-    - `__init__(agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]])`
+    - `__init__(agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]], unified_loop: Optional[Any])`
     - `send_response(request_id: Any, result: Any, error: Optional[Dict[str, Any]]) -> None` - *Emits a formatted JSON-RPC response to stdout.*
     - `send_notification(method: str, params: Any) -> None` - *Emits an asynchronous JSON-RPC notification to stdout.*
     - `send_request(method: str, params: Any) -> str` - *Emits an outbound JSON-RPC request to editor client and returns request id.*
