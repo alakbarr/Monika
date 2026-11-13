@@ -9,11 +9,18 @@ Provides the core KV-cache-preserving session surface architecture:
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import hashlib
+import json
+import os
+from pathlib import Path
+import sys
 from typing import Any, Literal, TypedDict
+
+from pydantic import BaseModel, Field
 
 SurfaceEventType = Literal[
     "system/message",
@@ -66,10 +73,226 @@ class SurfaceEvent:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+class SessionEvent(BaseModel):
+    """Durable crash-safe JSONL record for SessionSurface."""
+
+    seq: int
+    epoch: int = 1
+    session_id: str
+    turn_id: str
+    step_id: str
+    kind: Literal[
+        "request_header",
+        "user_delta",
+        "assistant_msg",
+        "tool_call",
+        "tool_result",
+        "compaction_summary",
+        "image_offload",
+        "turn_end",
+    ]
+    surface_op: Literal["append", "compact", "offload", "repair"] = "append"
+    source_event_seqs: list[int] = Field(default_factory=list)
+    created_at_utc: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+def _redact_payload(obj: Any) -> Any:
+    """Recursively redact secrets in payload before flushing to disk."""
+    from monika.core.security.log_redactor import redact_sensitive_text
+
+    if isinstance(obj, str):
+        return redact_sensitive_text(obj)
+    if isinstance(obj, dict):
+        return {k: _redact_payload(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact_payload(v) for v in obj]
+    return obj
+
+
+_SESSION_FILE_LOCKS: dict[str, asyncio.Lock] = {}
+
+
+def _get_session_lock(session_id: str) -> asyncio.Lock:
+    lock = _SESSION_FILE_LOCKS.get(session_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SESSION_FILE_LOCKS[session_id] = lock
+    return lock
+
+
+def _resolve_session_jsonl_path(session_id: str, persist_dir: Path | None = None) -> Path:
+    from monika.core.paths import get_data_dir
+
+    safe_id = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in session_id)
+    base_dir = persist_dir if persist_dir is not None else (get_data_dir() / "sessions")
+    base_dir.mkdir(parents=True, exist_ok=True)
+    return base_dir / f"{safe_id}.events.jsonl"
+
+
+def _append_jsonl_sync(path: Path, lines: list[str]) -> list[int]:
+    """Synchronously append JSONL lines with O_CREAT|O_WRONLY|O_APPEND, 0o600, and fsync."""
+    flags = os.O_CREAT | os.O_WRONLY | os.O_APPEND
+    fd = os.open(str(path), flags, 0o600)
+    offsets: list[int] = []
+    try:
+        if sys.platform != "win32":
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+        for line in lines:
+            offset = os.lseek(fd, 0, os.SEEK_END)
+            offsets.append(offset)
+            data = (line + "\n").encode("utf-8")
+            os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return offsets
+
+
+def read_session_events_since(
+    session_id: str,
+    since_seq: int = 0,
+    start_byte_offset: int = 0,
+    persist_dir: Path | None = None,
+) -> list[SessionEvent]:
+    """Read persisted SessionEvent rows from JSONL starting at byte_offset and filtering seq > since_seq."""
+    path = _resolve_session_jsonl_path(session_id, persist_dir=persist_dir)
+    if not path.is_file():
+        return []
+    events: list[SessionEvent] = []
+    with open(path, "rb") as fh:
+        if start_byte_offset > 0:
+            fh.seek(start_byte_offset)
+        for raw_line in fh:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            try:
+                evt = SessionEvent.model_validate_json(line)
+            except Exception:
+                continue
+            if evt.seq > since_seq:
+                events.append(evt)
+    return events
+
+
+@dataclass(frozen=True, slots=True)
+class CrashRepairAction:
+    """Deterministic startup repair outcome for an interrupted session."""
+
+    session_id: str
+    last_marker: str
+    tool_capability: str
+    outcome_code: str
+    reconciliation_required: bool = False
+    retry_recommended: bool = False
+    halt_turn: bool = False
+    synthetic_tool_result: dict[str, Any] | None = None
+
+
+def recover_session(
+    last_marker: str | None,
+    tool_capability: str = "READ",
+    session_id: str = "",
+    tool_call_id: str = "recovered_call",
+) -> CrashRepairAction:
+    """Apply the Phase 1 crash-repair decision table deterministically."""
+    marker = (last_marker or "").upper().strip()
+    cap = (tool_capability or "READ").upper().strip()
+
+    if marker == "INTENT_LOGGED":
+        return CrashRepairAction(
+            session_id=session_id,
+            last_marker=marker,
+            tool_capability=cap,
+            outcome_code="TOOL_NOT_STARTED",
+            reconciliation_required=False,
+            retry_recommended=False,
+            halt_turn=False,
+            synthetic_tool_result={
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "content": "[RECOVERY: TOOL_NOT_STARTED] Tool execution did not dispatch before interruption (cancelled=True).",
+            },
+        )
+
+    if marker == "ABORTED_BEFORE_DISPATCH":
+        return CrashRepairAction(
+            session_id=session_id,
+            last_marker=marker,
+            tool_capability=cap,
+            outcome_code="ABORTED_BEFORE_DISPATCH",
+            reconciliation_required=False,
+            retry_recommended=False,
+            halt_turn=True,
+            synthetic_tool_result={
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "content": "[RECOVERY: ABORTED_BEFORE_DISPATCH] Turn halted before dispatch without retry.",
+            },
+        )
+
+    if marker == "DISPATCHED":
+        if cap == "BROKER_WRITE":
+            return CrashRepairAction(
+                session_id=session_id,
+                last_marker=marker,
+                tool_capability=cap,
+                outcome_code="BROKER_RECONCILIATION_REQUIRED",
+                reconciliation_required=True,
+                retry_recommended=False,
+                halt_turn=True,
+                synthetic_tool_result={
+                    "role": "tool",
+                    "tool_call_id": tool_call_id,
+                    "content": (
+                        "[RECOVERY: BROKER_RECONCILIATION_REQUIRED] Broker write was dispatched before crash. "
+                        "Further trading is blocked until order_reconciler.reconcile_once() resolves state."
+                    ),
+                },
+            )
+        return CrashRepairAction(
+            session_id=session_id,
+            last_marker=marker,
+            tool_capability=cap,
+            outcome_code="TOOL_OUTCOME_UNKNOWN",
+            reconciliation_required=False,
+            retry_recommended=(cap == "READ"),
+            halt_turn=False,
+            synthetic_tool_result={
+                "role": "tool",
+                "tool_call_id": tool_call_id,
+                "content": (
+                    f"[RECOVERY: TOOL_OUTCOME_UNKNOWN] Tool ({cap}) was dispatched before crash; "
+                    f"retry_recommended={cap == 'READ'}."
+                ),
+            },
+        )
+
+    return CrashRepairAction(
+        session_id=session_id,
+        last_marker=marker or "CLEAN",
+        tool_capability=cap,
+        outcome_code="CLEAN",
+    )
+
+
 class SessionSurface:
     """Append-only session surface with KV-cache-preserving active node list."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        session_id: str | None = None,
+        epoch: int = 1,
+        persist_dir: Path | None = None,
+    ) -> None:
+        self.session_id = session_id
+        self.epoch = epoch
+        self.persist_dir = persist_dir
+        self._pending_disk_events: list[SessionEvent] = []
         self._log: list[SurfaceEvent] = []
         self._nodes: list[int] = []
         self._event_by_seq: dict[int, SurfaceEvent] = {}
@@ -108,6 +331,97 @@ class SessionSurface:
     def nodes(self) -> list[int]:
         return list(self._nodes)
 
+    _EVENT_KIND_MAP: dict[
+        str,
+        Literal[
+            "request_header",
+            "user_delta",
+            "assistant_msg",
+            "tool_call",
+            "tool_result",
+            "compaction_summary",
+            "image_offload",
+            "turn_end",
+        ],
+    ] = {
+        "system/message": "request_header",
+        "developer/message": "request_header",
+        "user/message": "user_delta",
+        "assistant/message": "assistant_msg",
+        "assistant/attempt": "assistant_msg",
+        "tool/call": "tool_call",
+        "tool/result": "tool_result",
+        "compaction/summary": "compaction_summary",
+        "compaction/prune": "compaction_summary",
+        "turn/end": "turn_end",
+    }
+
+    def _record_for_disk(self, event: SurfaceEvent) -> None:
+        if not self.session_id:
+            return
+        kind = self._EVENT_KIND_MAP.get(event.event_type)
+        if kind is None:
+            return
+        turn_id = str(event.metadata.get("turn_id") or event.metadata.get("turn") or "turn_0")
+        step_id = str(event.metadata.get("step_id") or event.metadata.get("step") or "step_0")
+        op: Literal["append", "compact", "offload", "repair"] = "append"
+        if event.event_type.startswith("compaction/"):
+            op = "compact"
+        raw_payload: dict[str, Any] = {
+            "event_type": event.event_type,
+            "message": event.message,
+            "metadata": event.metadata,
+        }
+        redacted = _redact_payload(raw_payload)
+        self._pending_disk_events.append(
+            SessionEvent(
+                seq=event.seq,
+                epoch=self.epoch,
+                session_id=self.session_id,
+                turn_id=turn_id,
+                step_id=step_id,
+                kind=kind,
+                surface_op=op,
+                source_event_seqs=list(event.source_event_seqs),
+                payload=redacted if isinstance(redacted, dict) else {"data": redacted},
+            )
+        )
+
+    async def flush_to_disk(self, index_in_db: bool = False) -> list[tuple[SessionEvent, int]]:
+        """Flush buffered SessionEvents to JSONL atomically via per-session asyncio.Lock + fsync."""
+        if not self.session_id or not self._pending_disk_events:
+            return []
+        batch = list(self._pending_disk_events)
+        self._pending_disk_events.clear()
+        lines = [ev.model_dump_json() for ev in batch]
+        path = _resolve_session_jsonl_path(self.session_id, persist_dir=self.persist_dir)
+        lock = _get_session_lock(self.session_id)
+        async with lock:
+            offsets = await asyncio.to_thread(_append_jsonl_sync, path, lines)
+
+        pairs = list(zip(batch, offsets))
+        if index_in_db and pairs:
+            try:
+                from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.models import SessionStreamIndex
+
+                async with get_session() as db_sess:
+                    for ev, off in pairs:
+                        db_sess.add(
+                            SessionStreamIndex(
+                                session_id=ev.session_id,
+                                seq=ev.seq,
+                                turn_id=ev.turn_id,
+                                byte_offset=off,
+                                epoch=ev.epoch,
+                                kind=ev.kind,
+                            )
+                        )
+                    await db_sess.commit()
+            except Exception:
+                pass
+        return pairs
+
     def get_event(self, seq: int) -> SurfaceEvent | None:
         return self._event_by_seq.get(seq)
 
@@ -135,6 +449,7 @@ class SessionSurface:
             )
             self._log.append(event)
             self._event_by_seq[seq] = event
+            self._record_for_disk(event)
             return event
 
         if surface_op == "append" or surface_op is None:
@@ -149,6 +464,7 @@ class SessionSurface:
             self._log.append(event)
             self._event_by_seq[seq] = event
             self._nodes.append(seq)
+            self._record_for_disk(event)
             return event
 
         if isinstance(surface_op, dict) and surface_op.get("op") == "replace":
@@ -212,6 +528,7 @@ class SessionSurface:
             self._nodes[start_idx : end_idx + 1] = [seq]
             self.replace_generation += 1
             self.content_generation += 1
+            self._record_for_disk(event)
             return event
 
         raise ValueError(f"Unsupported surface_op: {surface_op}")

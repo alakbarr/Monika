@@ -253,7 +253,7 @@ class HarnessConfig(SubscriptableConfig):
     compaction_cooldown_seconds: float | None = Field(default=120.0, ge=0.0)
     max_context_chars: int | None = Field(default=100000, ge=1000)
     retain_recent_turns: int | None = Field(default=2, ge=1)
-    unified_loop_enabled: bool = False
+    unified_loop_enabled: bool = True
     domain_budgets: dict[str, DomainBudgetConfig] = Field(default_factory=_default_domain_budgets)
 
 

@@ -22,9 +22,11 @@ Single execution driver for all agent personas:
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Iterator, Mapping
 import copy
 from dataclasses import dataclass, field
+from decimal import Decimal
 import inspect
 import json
 import logging
@@ -208,42 +210,36 @@ class UnifiedAgentLoop:
             else cfg_wall
         )
         self.max_parallel_tool_calls = max_parallel_tool_calls
+        self._follow_up_queue: deque = deque()
+        self._next_turn_tool_choice: Optional[Any] = None
+
+        from monika.application.agent.harness.physical_deliverable_gate import PhysicalDeliverableGate
+        from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
+
+        self.verification_ledger = VerificationEvidenceLedger()
+        self.physical_deliverable_gate = PhysicalDeliverableGate()
+        self.todo_state: Optional[Any] = None
+
+    def get_mandatory_tool_for_stage(self, stage_name: str) -> Optional[str]:
+        """Return mandatory submission tool for trading analysis stages."""
+        if self.domain_profile != "trading":
+            return None
+        s = (stage_name or "").lower()
+        if s.startswith("per_asset_") or "stage_2" in s or "stage2" in s:
+            return "submit_asset_analysis"
+        return None
 
     def _is_tool_concurrency_safe(self, tool_name: str) -> bool:
         """
-        Determine if a tool call is safe to run concurrently with other read tools.
-        Mutating or protected financial tools are never concurrency-safe.
+        Determine if a tool call is safe to run concurrently via fail-closed ToolBatchPlanner.
         """
-        canonical = tool_name.strip().lower()
-        if is_broker_write_tool(canonical):
-            return False
-
-        mutating_prefixes = (
-            "write_",
-            "modify_",
-            "place_",
-            "close_",
-            "cancel_",
-            "submit_",
-            "patch_",
-            "delete_",
-            "execute_",
-            "kill_",
-            "emergency_",
-        )
-        if any(canonical.startswith(p) for p in mutating_prefixes):
-            return False
+        from monika.application.agent.harness.tool_batch_planner import ToolBatchPlanner
 
         if self.tool_executor is not None:
             reg = getattr(self.tool_executor, "registry", None) or getattr(self.tool_executor, "_registry", None)
-            if reg is not None and hasattr(reg, "is_tool_concurrency_safe"):
-                try:
-                    return bool(reg.is_tool_concurrency_safe(canonical))
-                except Exception:
-                    pass
-
-        read_prefixes = ("read_", "get_", "calculate_", "search_", "retrieve_", "fetch_", "list_", "inspect_")
-        return any(canonical.startswith(p) for p in read_prefixes)
+        else:
+            reg = None
+        return ToolBatchPlanner(registry=reg).is_parallel_safe(tool_name)
 
     @staticmethod
     def _detect_intra_batch_dependencies(planned_calls: List[PlannedToolCall]) -> List[PlannedToolCall]:
@@ -515,8 +511,29 @@ class UnifiedAgentLoop:
         length_truncated = False
         phase_latencies: Dict[str, float] = {}
 
+        turn_cost_dec = Decimal("0.000000")
         turn_cost_usd = 0.0
         slop_retry_done = False
+        called_tools: Set[str] = set()
+        unpersisted_validation_failures: Set[str] = set()
+        stall_reminders_sent = 0
+
+        from monika.application.agent.harness.stall_guard import StallGuard
+        from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
+        from monika.application.agent.turn_phase_machine import TurnState
+
+        stall_guard = StallGuard()
+        last_user_text = ""
+        if messages:
+            last_user_text = str(messages[-1].get("content", "") or "")
+        turn_state = TurnState(
+            turn_id="turn_0",
+            session_id=active_surface.session_id or "default",
+            user_prompt=last_user_text,
+        )
+
+        if state is not None and hasattr(state, "mark_running"):
+            state.mark_running()
 
         try:
             while turns < effective_max_turns and total_steps < effective_max_steps:
@@ -647,7 +664,9 @@ class UnifiedAgentLoop:
                 total_thinking_tokens += think_tok
                 total_cached_tokens += cached_tok
 
-                # Compute turn financial consumption via CanonicalUsage & pricing registry
+                # Compute turn financial consumption via CanonicalUsage & Decimal pricing
+                from monika.core.analytics.pricing import cost_decimal_from_canonical
+
                 model_id = str(
                     getattr(self.llm_client, "model_name", None) or getattr(self.llm_client, "model", "") or ""
                 )
@@ -656,11 +675,14 @@ class UnifiedAgentLoop:
                     output_tokens=out_tok,
                     cache_read_tokens=cached_tok,
                 )
-                step_cost = cost_from_canonical(model_id, step_usage)
-                if step_cost <= 0.0 and (in_tok > 0 or out_tok > 0):
+                step_cost_dec = cost_decimal_from_canonical(model_id, step_usage)
+                if step_cost_dec <= Decimal("0") and (in_tok > 0 or out_tok > 0):
                     # Fail-closed conservative fallback when model_id is unregistered/empty
-                    step_cost = (in_tok * 1.0 + out_tok * 3.0) / 1_000_000.0
-                turn_cost_usd += step_cost
+                    step_cost_dec = (
+                        Decimal(str(in_tok)) * Decimal("1.0") + Decimal(str(out_tok)) * Decimal("3.0")
+                    ) / Decimal("1000000")
+                turn_cost_dec += step_cost_dec
+                turn_cost_usd = float(turn_cost_dec)
 
                 if extracted_text:
                     final_text = extracted_text
@@ -687,37 +709,78 @@ class UnifiedAgentLoop:
                     surface_op="append",
                 )
 
-                # If no tool calls emitted, the assistant concluded its turn
+                # If no tool calls emitted, audit completion via TurnStopAuditor
                 if not tool_calls:
-                    if extracted_text:
-                        from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
+                    derived_msgs = active_surface.derive_messages(include_system=True)
+                    pre_audit_len = len(derived_msgs)
+                    active_tool_names = {str(t.get("name", "")) for t in (tools or []) if isinstance(t, dict)}
+                    mandatory_for_stage = self.get_mandatory_tool_for_stage(stage_name)
+                    audit_stage_name = (
+                        stage_name
+                        if (not mandatory_for_stage or mandatory_for_stage in active_tool_names)
+                        else f"unequipped_{stage_name}"
+                    )
+                    stop_verdict = TurnStopAuditor.audit_completion(
+                        harness=self,
+                        current_messages=derived_msgs,
+                        final_text=extracted_text or "",
+                        stage_name=audit_stage_name,
+                        stage_symbol=None,
+                        turns=turns,
+                        effective_max_turns=effective_max_turns,
+                        called_tools=called_tools,
+                        unpersisted_validation_failures=unpersisted_validation_failures,
+                        turn_state=turn_state,
+                        tool_calls_made=tool_calls_made,
+                        emergency_recovery_turns_used=0,
+                        max_emergency_recovery_turns=1,
+                    )
+                    if not stop_verdict.can_break and turns < effective_max_turns:
+                        for new_msg in derived_msgs[pre_audit_len:]:
+                            role = new_msg.get("role", "user")
+                            evt_type = "user/message" if role == "user" else "assistant/message"
+                            active_surface.append_event(
+                                event_type=evt_type,
+                                message=new_msg,
+                                surface_op="append",
+                            )
+                        active_surface.append_event(
+                            event_type="turn/end",
+                            metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_nudge"},
+                        )
+                        continue
+                    final_text = stop_verdict.final_text or final_text
 
+                    from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
+
+                    if final_text and not slop_retry_done and turns < effective_max_turns:
                         slop_verdict = AntiSlopQualityGate.evaluate(
-                            extracted_text,
+                            final_text,
                             stage_name=stage_name,
                             require_quantitative_grounding=(self.domain_profile == "trading"),
+                            forbid_emojis=(self.domain_profile in ("trading", "coding")),
                         )
                         if not slop_verdict.passed:
-                            if turns < effective_max_turns and not slop_retry_done:
-                                slop_retry_done = True
-                                active_surface.append_event(
-                                    event_type="user/message",
-                                    message={
-                                        "role": "user",
-                                        "content": slop_verdict.remediation_prompt
-                                        or (
-                                            f"[QUALITY GATE REJECTION] {'; '.join(slop_verdict.violations)}. "
-                                            "Please provide concrete, grounded output without placeholders or filler."
-                                        ),
-                                    },
-                                    surface_op="append",
-                                )
-                                active_surface.append_event(
-                                    event_type="turn/end",
-                                    metadata={"turn": turns, "steps": total_steps, "status": "quality_retry"},
-                                )
-                                continue
-                            final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
+                            slop_retry_done = True
+                            active_surface.append_event(
+                                event_type="user/message",
+                                message={
+                                    "role": "user",
+                                    "content": (
+                                        f"<system-reminder type='quality-gate'>"
+                                        f"Output rejected by AntiSlopQualityGate ({'; '.join(slop_verdict.violations)}). "
+                                        "Provide a grounded, concise, complete answer without placeholders or filler."
+                                        "</system-reminder>"
+                                    ),
+                                },
+                                surface_op="append",
+                            )
+                            active_surface.append_event(
+                                event_type="turn/end",
+                                metadata={"turn": turns, "steps": total_steps, "status": "quality_retry"},
+                            )
+                            continue
+                    final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
 
                     active_surface.append_event(
                         event_type="turn/end",
@@ -764,6 +827,13 @@ class UnifiedAgentLoop:
 
                     for outcome in outcomes:
                         tool_calls_made += 1
+                        called_tools.add(outcome.name)
+                        stall_guard.record_call(outcome.name, outcome.content, turn_idx=turns)
+                        self.verification_ledger.record_tool_execution(
+                            outcome.name,
+                            {},
+                            {"content": outcome.content},
+                        )
                         active_surface.append_event(
                             event_type="tool/result",
                             message={
@@ -773,6 +843,28 @@ class UnifiedAgentLoop:
                             },
                             surface_op="append",
                         )
+
+                    is_stalled, should_abort, stall_reason = stall_guard.check_stall()
+                    if should_abort:
+                        error_msg = f"StallGuard aborted loop: {stall_reason}"
+                        break
+                    if is_stalled and stall_reminders_sent < 3:
+                        stall_reminders_sent += 1
+                        active_surface.append_event(
+                            event_type="user/message",
+                            message={
+                                "role": "user",
+                                "content": (
+                                    f"<system-reminder type='repeat-tool-reminder' count='{stall_reminders_sent}/3'>"
+                                    f"{stall_reason or 'Repeated tool calls without progress. Change approach or conclude.'}"
+                                    "</system-reminder>"
+                                ),
+                            },
+                            surface_op="append",
+                        )
+                    elif is_stalled and stall_reminders_sent >= 3:
+                        error_msg = f"StallGuard blocked no-progress loop after 3 reminders: {stall_reason}"
+                        break
                 except asyncio.CancelledError:
                     # Synthesize missing results for any unfinished calls to keep LLM history balanced
                     missing = recovery.synthesize_missing_results(aborted=True)
@@ -827,6 +919,8 @@ class UnifiedAgentLoop:
             error_msg = "Execution cancelled."
             raise
         finally:
+            if state is not None and hasattr(state, "mark_idle"):
+                state.mark_idle()
             # Financial Reconciler Hook: If any protected broker tool was interrupted, invoke reconciliation
             if interrupted_tools and self.order_reconciler is not None:
                 try:
@@ -862,4 +956,34 @@ class UnifiedAgentLoop:
             phase_latencies=phase_latencies,
             interrupted_tools=interrupted_tools,
             surface=active_surface,
+        )
+
+    async def run_agent_from_messages(
+        self,
+        session: Optional[AsyncSession],
+        system_prompt: str,
+        messages: List[Dict[str, Any]],
+        tools: List[Dict[str, Any]],
+        max_turns: Optional[int] = None,
+        max_steps_per_turn: Optional[int] = None,
+        stage_name: str = "general",
+        timeout_seconds: Optional[float] = None,
+        **kwargs: Any,
+    ) -> AgentExecutionResult:
+        """Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop."""
+        return await self.run_loop(
+            session=session,
+            system_prompt=system_prompt,
+            messages=messages,
+            tools=tools,
+            max_turns=max_turns,
+            max_steps_per_turn=max_steps_per_turn,
+            stage_name=stage_name,
+            timeout_seconds=timeout_seconds,
+            surface=kwargs.get("surface"),
+            steering_queue=kwargs.get("steering_queue"),
+            max_turn_cost_usd=kwargs.get("max_turn_cost_usd"),
+            max_turn_wall_clock_seconds=kwargs.get("max_turn_wall_clock_seconds"),
+            max_parallel_tool_calls=kwargs.get("max_parallel_tool_calls"),
+            state=kwargs.get("state"),
         )

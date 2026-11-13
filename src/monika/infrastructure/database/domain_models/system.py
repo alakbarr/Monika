@@ -525,4 +525,25 @@ __all__ = [
     "ScheduledJob",
     "JobDelivery",
     "IdempotencyInFlight",
+    "SessionStreamIndex",
 ]
+
+
+class SessionStreamIndex(Base):
+    """Byte-offset index for crash-safe SessionSurface JSONL event streams."""
+
+    __tablename__ = "session_stream_index"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    turn_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_offset: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("session_id", "seq", "epoch", name="uq_session_stream_idx_seq"),
+        Index("idx_session_stream_idx_sess_seq", "session_id", "seq"),
+    )

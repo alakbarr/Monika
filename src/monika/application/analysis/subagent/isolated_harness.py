@@ -17,7 +17,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
 logger = logging.getLogger("TradingAgent.IsolatedSubagent")
 
@@ -206,9 +206,11 @@ class IsolatedSubagentRunner:
         else:
             active_messages = copy.deepcopy(messages)
 
-        isolated_harness = AgentHarness(
+        isolated_harness = UnifiedAgentLoop(
             llm_client=llm_client,
             settings=self.settings,
+            domain_profile=kwargs.pop("domain_profile", "subagent"),
+            task_role=role_name,
         )
 
         async def _heartbeat():
@@ -223,7 +225,7 @@ class IsolatedSubagentRunner:
 
         try:
             async with TreeBudgetTracker.get_instance().semaphore:
-                result = await asyncio.wait_for(
+                raw_result = await asyncio.wait_for(
                     isolated_harness.run_agent_from_messages(
                         session=session,
                         system_prompt=system_prompt,
@@ -234,6 +236,7 @@ class IsolatedSubagentRunner:
                     ),
                     timeout=timeout,
                 )
+            result: Dict[str, Any] = dict(raw_result)
 
             # Output Schema Validation & 1-Turn Auto-Correction Contract
             if output_schema and result.get("success") and result.get("final_text"):

@@ -5562,6 +5562,7 @@
     - `async summarize_middle(middle_messages: List[dict]) -> str` - *Phase 3: Auxiliary Model Summarization with Iterative Chaining.*
     - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any]) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
     - `async compress(messages: List[dict], max_context_chars: int, tail_turns: int, ...) -> List[dict]` - *Phase 4: Assembly.*
+    - `async recover_from_overflow_4stage(messages: List[dict], max_context_chars: int, primary_client: Optional[Any]) -> Tuple[List[dict], int]` - *Execute deterministic 4-stage context overflow recovery until within `max_context_chars`:*
 - **Top-Level Functions**:
   - `safe_unicode_slice(text: str, max_chars: int) -> str`: Slices string by Unicode code points without corrupting multi-byte characters
   - `safe_unicode_tail(text: str, max_chars: int) -> str`: Slices string tail by Unicode code points without corrupting multi-byte characters
@@ -5615,9 +5616,13 @@
 - **Classes**:
   - `class PhaseAction(Enum)`
   - `class SteeringMessage`: External steering directive or follow-up instruction injected into active harness loop.
+    - `resolved_priority() -> int`
   - `class PhaseVerdict`: Result of executing a single turn phase in the harness loop.
   - `class HarnessState`: Complete mutable state for one execution of the AgentHarness.
-    - `enqueue_steering(message: SteeringMessage) -> None` - *Enqueue an incoming steering or follow-up directive.*
+    - `mark_running() -> None`
+    - `mark_idle() -> None`
+    - `async when_idle(timeout: Optional[float]) -> bool` - *Await until the harness transitions back to idle and queues are idle.*
+    - `enqueue_steering(message: SteeringMessage) -> None` - *Enqueue an incoming steering or follow-up directive in priority order (ESTOP > STEERING > CRON > TEAM).*
     - `drain_steering() -> List[SteeringMessage]` - *Drain and clear all pending immediate steering messages.*
     - `drain_follow_up() -> List[SteeringMessage]` - *Drain and clear all pending follow-up messages.*
     - `record_tokens(input_tokens: int, output_tokens: int, cached_tokens: int, ...) -> None` - *Accumulate token telemetry across loop turns.*
@@ -5692,11 +5697,14 @@
 - **Classes**:
   - `class ReplaceOp(TypedDict)`
   - `class SurfaceEvent`
+  - `class SessionEvent(BaseModel)`: Durable crash-safe JSONL record for SessionSurface.
+  - `class CrashRepairAction`: Deterministic startup repair outcome for an interrupted session.
   - `class SessionSurface`: Append-only session surface with KV-cache-preserving active node list.
-    - `__init__() -> None`
+    - `__init__(session_id: str | None, epoch: int, persist_dir: Path | None) -> None`
     - `prefix_hash() -> str` - *Cached SHA-256 hash of derived messages, updated on surface edits.*
     - `log() -> list[SurfaceEvent]`
     - `nodes() -> list[int]`
+    - `async flush_to_disk(index_in_db: bool) -> list[tuple[SessionEvent, int]]` - *Flush buffered SessionEvents to JSONL atomically via per-session asyncio.Lock + fsync.*
     - `get_event(seq: int) -> SurfaceEvent | None`
     - `append_event(event_type: SurfaceEventType, message: dict[str, Any] | None, surface_op: str | dict[str, Any] | None, ...) -> SurfaceEvent`
     - `derive_messages(include_system: bool) -> list[dict[str, Any]]` - *Incrementally derive model-visible messages in O(new nodes) when content_generation hasn't changed.*
@@ -5712,6 +5720,8 @@
     - `project(now_ts: float | None, as_of_iso: str | None) -> dict[str, Any] | None`
 - **Top-Level Functions**:
   - `deep_freeze_message(msg: dict[str, Any]) -> dict[str, Any]`: Return a deep-copied message dict so caller mutations cannot corrupt stored surface messages.
+  - `read_session_events_since(session_id: str, since_seq: int, start_byte_offset: int, ...) -> list[SessionEvent]`: Read persisted SessionEvent rows from JSONL starting at byte_offset and filtering seq > since_seq.
+  - `recover_session(last_marker: str | None, tool_capability: str, session_id: str, ...) -> CrashRepairAction`: Apply the Phase 1 crash-repair decision table deterministically.
 
 #### `shared_task_board.py` - *Multi-Agent Shared Task Board with CAS Concurrency & Dependency DAG.*
 - **Path**: [`src/monika/application/agent/harness/shared_task_board.py`](src/monika/application/agent/harness/shared_task_board.py)
@@ -5899,7 +5909,9 @@
     - `to_dict() -> Dict[str, Any]` - *Convert result to standard dictionary.*
   - `class UnifiedAgentLoop`: Unified agent turn/step execution loop backed by SessionSurface.
     - `__init__(llm_client: Any, tool_executor: Optional[Any], settings: Optional[Dict[str, Any]], ...) -> None`
+    - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Return mandatory submission tool for trading analysis stages.*
     - `async run_loop(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
+    - `async run_agent_from_messages(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop.*
 - **Top-Level Functions**:
   - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
 
@@ -7156,8 +7168,9 @@
     - `assemble_stage2(symbol: str, data_bundle: str, cot_code: str, ...) -> Tuple[str, str]` - *Returns (system_prompt, user_message) for Stage 2 Per-Asset Analysis.*
     - `assemble_stage1_agentic(core_memory: str, behavioral_alert: str) -> Tuple[str, str]` - *Assembles Agentic prompt pair for Stage 1.*
     - `assemble_stage2_agentic(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Assembles Agentic prompt pair for Stage 2.*
-    - `assemble_3zone_prompt(zone_a_anchor: str, zone_b_context: str, zone_c_volatile_tail: str) -> Dict[str, str]` - *Structured 3-Zone prompt pack:*
+    - `assemble_3zone_prompt(zone_a_anchor: str, zone_b_context: str, zone_c_volatile_tail: str, ...) -> Dict[str, str]` - *Structured 3-Zone prompt pack:*
 - **Top-Level Functions**:
+  - `get_canonical_constitution(domain_profile: str) -> str`: Return the immutable Zone A constitution for the active domain profile.
   - `compare_sections(a: PromptSection, b: PromptSection) -> int`: Sparse numeric order comparison with code-unit name tie-breaking.
   - `compose_ordered_prompt(sections: List[PromptSection], separator: str) -> str`: Sort prompt sections deterministically by order then code-unit name.
   - `build_stage1_agentic_prompt(settings: Optional[Dict[str, Any]], core_memory: str, behavioral_alert: str) -> Tuple[str, str]`: Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 1.
@@ -12887,6 +12900,7 @@
   - `class ScheduledJob(Base)`: Detached scheduler background job registration.
   - `class JobDelivery(Base)`: Detached scheduler execution delivery outcome.
   - `class IdempotencyInFlight(Base)`: Durable transactional idempotency lock table for broker order deduplication.
+  - `class SessionStreamIndex(Base)`: Byte-offset index for crash-safe SessionSurface JSONL event streams.
 
 #### `trading.py` - *Trading, order, position, outcome, execution plan, and backtest models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/trading.py`](src/monika/infrastructure/database/domain_models/trading.py)
@@ -13967,6 +13981,7 @@
 #### `base_provider.py` - *Base LLM Client — interface abstrak yang WAJIB diimplementasikan oleh setiap provider.*
 - **Path**: [`src/monika/infrastructure/providers/base_provider.py`](src/monika/infrastructure/providers/base_provider.py)
 - **Classes**:
+  - `class PreparedCall`: Immutable per-turn provider call configuration resolved before dispatch.
   - `class MockBlock(dict)`: Blok konten respons yang kompatibel dengan format Anthropic.
     - `__init__(type: str, text: Optional[str], name: Optional[str], ...)`
     - `type()`
@@ -14000,6 +14015,7 @@
     - `get_queue() -> asyncio.Queue`
     - `reset() -> None`
 - **Top-Level Functions**:
+  - `prepare_provider_call(provider_name: str, model_name: str, task_role: str, ...) -> PreparedCall`: Build an immutable PreparedCall aligning RoleCapabilityProfile and quantized thinking budget.
   - `extract_and_parse_json(text: str) -> Optional[dict]`: Robust extraction and parsing of JSON from LLM responses.
   - `extract_retry_after(error_or_headers: Any) -> Optional[float]`: Extract upstream Retry-After delay (in seconds) from HTTP headers or exception payloads.
 

@@ -16,7 +16,7 @@ from monika.application.plugins.engine.context import PluginContext
 from monika.application.plugins.engine.engine import PluginEngine
 from monika.core.container import ServiceContainer
 from monika.core.primitives.event_bus import EventBus
-from monika.application.analysis.prompt_sections import prompt_section_registry
+from monika.application.analysis.prompt.prompt_section_registry import prompt_section_registry
 
 
 class MockManifestPlugin(TradingPlugin):

@@ -9,7 +9,7 @@ import pytest
 from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
 from monika.application.analysis.recursive_harness.service import RecursiveHarnessService
 from monika.application.analysis.recursive_harness.tree import HarnessTree
-from monika.application.analysis.prompt_sections import get_prompt_section_registry
+from monika.application.analysis.prompt.prompt_section_registry import get_prompt_section_registry
 from monika.application.orchestrator.agent import TradingAgent
 
 

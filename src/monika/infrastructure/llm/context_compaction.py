@@ -257,6 +257,25 @@ def find_tool_pairing_balanced_cut(
     return min_first_idx
 
 
+def _estimate_image_block_tokens(block: Dict[str, Any]) -> int:
+    """Estimate token footprint for vision/image blocks so charts/screenshots are never 0 tokens."""
+    width = block.get("width")
+    height = block.get("height")
+    if isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0:
+        return max(256, min(4096, (width * height) // 750 + 85))
+    img_url = block.get("image_url")
+    if isinstance(img_url, dict):
+        url_str = str(img_url.get("url") or "")
+        if url_str.startswith("data:image/"):
+            return max(512, min(2048, len(url_str) // 512))
+    source = block.get("source")
+    if isinstance(source, dict):
+        data_str = str(source.get("data") or "")
+        if data_str:
+            return max(512, min(2048, len(data_str) // 512))
+    return 1024
+
+
 class ContextCompactionEngine:
     """Manages context hygiene and compaction across agent execution turns."""
 
@@ -660,6 +679,9 @@ class ContextCompactionEngine:
                         elif b_type in ("thinking", "redacted_thinking") or "thinking" in block:
                             th = block.get("thinking") or block.get("data") or ""
                             total += estimate_tokens(str(th))
+                        # 5. Vision / image blocks (close 0-token blind spot)
+                        elif b_type in ("image", "image_url", "input_image") or "image_url" in block:
+                            total += _estimate_image_block_tokens(block)
                     else:
                         # Non-dict SDK objects
                         txt = getattr(block, "text", None)

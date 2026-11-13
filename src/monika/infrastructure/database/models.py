@@ -72,6 +72,7 @@ from monika.infrastructure.database.domain_models import (
     RepairLedger,
     RiskState,
     ScheduledJob,
+    SessionStreamIndex,
     SessionToolRecord,
     SRZone,
     StructureBreak,
@@ -200,6 +201,7 @@ __all__ = [
     "RepairLedger",
     "ScheduledJob",
     "JobDelivery",
+    "SessionStreamIndex",
 ]
 
 

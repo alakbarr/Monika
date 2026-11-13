@@ -970,5 +970,65 @@ class ContextCompressor:
         )
         return assembled
 
+    async def recover_from_overflow_4stage(
+        self,
+        messages: List[dict],
+        max_context_chars: int = 100000,
+        primary_client: Optional[Any] = None,
+    ) -> Tuple[List[dict], int]:
+        """
+        Execute deterministic 4-stage context overflow recovery until within `max_context_chars`:
+          Stage 1: Offload historical charts/images (retain only most recent turn).
+          Stage 2: Prune oversized & redundant tool outputs.
+          Stage 3: Replay-prefix / auxiliary summarization preserving mechanical anchors.
+          Stage 4: Balanced message halving along tool-call boundaries.
+        Returns `(recovered_messages, stage_reached)` where `stage_reached` is 0..4.
+        """
+
+        def _chars(msgs: List[dict]) -> int:
+            return sum(len(str(m.get("content", ""))) for m in msgs)
+
+        if _chars(messages) <= max_context_chars:
+            return messages, 0
+
+        # Stage 1: Image offload
+        current = offload_historical_charts(messages, retain_recent_turns=1)
+        if _chars(current) <= max_context_chars:
+            return current, 1
+
+        # Stage 2: Prune stale/oversized tool outputs
+        current = prune_oversized_tool_results(current, threshold_chars=4096, head_chars=2048, tail_chars=512)
+        current = self.prune_deterministic_tools(current)
+        if _chars(current) <= max_context_chars:
+            return current, 2
+
+        # Stage 3: Replay-prefix / structured summary preserving mechanical anchors
+        current = await self.compress(
+            current,
+            max_context_chars=max_context_chars,
+            tail_turns=2,
+            primary_client=primary_client,
+        )
+        if _chars(current) <= max_context_chars:
+            return current, 3
+
+        # Stage 4: Balanced message halving on valid tool boundaries
+        system_msgs = [m for m in current if m.get("role") in ("system", "developer")]
+        non_sys = [m for m in current if m.get("role") not in ("system", "developer")]
+        while len(non_sys) > 3 and _chars(system_msgs + non_sys) > max_context_chars:
+            mid = max(1, len(non_sys) // 2)
+            snapped = self._snap_boundary(non_sys, mid)
+            if snapped >= len(non_sys):
+                snapped = max(1, len(non_sys) - 1)
+            dropped = non_sys[:snapped]
+            anchors = self._extract_deterministic_facts(dropped)
+            anchor_note = f" Preserved anchors: {'; '.join(anchors[:8])}" if anchors else ""
+            marker = {
+                "role": "user",
+                "content": f"[OVERFLOW RECOVERY STAGE 4: Balanced halving compacted {len(dropped)} messages.{anchor_note}]",
+            }
+            non_sys = [marker] + non_sys[snapped:]
+        return system_msgs + non_sys, 4
+
 
 is_balanced_tool_boundary = ContextCompressor.is_balanced_tool_boundary

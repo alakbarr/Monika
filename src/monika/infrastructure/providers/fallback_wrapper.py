@@ -554,7 +554,7 @@ class FallbackClientWrapper(BaseLLMClient):
                         import importlib
 
                         psr = importlib.import_module(
-                            "monika.application.analysis.prompt_sections"
+                            "monika.application.analysis.prompt.prompt_section_registry"
                         ).get_prompt_section_registry()
                         ctx_info = {"task_role": self.task_role, "model": model}
 

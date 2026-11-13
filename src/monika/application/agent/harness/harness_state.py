@@ -3,10 +3,22 @@ Typed state machine and phase models for autonomous agent harness loop.
 Enforces loop invariants, phase actions, and structured execution lifecycle.
 """
 
+from __future__ import annotations
+
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional, Set
+
+
+STEERING_PRIORITY_ORDER: Dict[str, int] = {
+    "estop": 0,
+    "steering": 1,
+    "operator": 1,
+    "cron": 2,
+    "team": 3,
+}
 
 
 class PhaseAction(Enum):
@@ -25,6 +37,13 @@ class SteeringMessage:
     sender: str = "operator"
     timestamp: float = field(default_factory=lambda: datetime.now(timezone.utc).timestamp())
     mode: str = "immediate"  # 'immediate' (drains next turn) or 'follow_up' (drains after completion)
+    source_channel: str = "steering"  # 'estop' | 'steering' | 'cron' | 'team'
+    priority: Optional[int] = None
+
+    def resolved_priority(self) -> int:
+        if self.priority is not None:
+            return self.priority
+        return STEERING_PRIORITY_ORDER.get(self.source_channel.lower(), 1)
 
 
 @dataclass
@@ -76,13 +95,44 @@ class HarnessState:
     steering_queue: List[SteeringMessage] = field(default_factory=list)
     follow_up_queue: List[SteeringMessage] = field(default_factory=list)
     length_truncated: bool = False
+    _idle_event: Optional[asyncio.Event] = field(default=None, init=False, repr=False)
+
+    def _ensure_idle_event(self) -> asyncio.Event:
+        if self._idle_event is None:
+            self._idle_event = asyncio.Event()
+            if self.active_phase == "idle":
+                self._idle_event.set()
+        return self._idle_event
+
+    def mark_running(self) -> None:
+        self.active_phase = "running"
+        if self._idle_event is not None:
+            self._idle_event.clear()
+
+    def mark_idle(self) -> None:
+        self.active_phase = "idle"
+        if self._idle_event is not None:
+            self._idle_event.set()
+
+    async def when_idle(self, timeout: Optional[float] = None) -> bool:
+        """Await until the harness transitions back to idle and queues are idle."""
+        if self.active_phase == "idle" and not self.steering_queue and not self.follow_up_queue:
+            return True
+        ev = self._ensure_idle_event()
+        if timeout is not None:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout=timeout)
+                return True
+            except asyncio.TimeoutError:
+                return False
+        await ev.wait()
+        return True
 
     def enqueue_steering(self, message: SteeringMessage) -> None:
-        """Enqueue an incoming steering or follow-up directive."""
-        if message.mode == "follow_up":
-            self.follow_up_queue.append(message)
-        else:
-            self.steering_queue.append(message)
+        """Enqueue an incoming steering or follow-up directive in priority order (ESTOP > STEERING > CRON > TEAM)."""
+        target = self.follow_up_queue if message.mode == "follow_up" else self.steering_queue
+        target.append(message)
+        target.sort(key=lambda m: (m.resolved_priority(), m.timestamp))
 
     def drain_steering(self) -> List[SteeringMessage]:
         """Drain and clear all pending immediate steering messages."""

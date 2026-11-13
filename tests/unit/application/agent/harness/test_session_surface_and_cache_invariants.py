@@ -213,3 +213,92 @@ def test_throttled_time_context() -> None:
     msg2 = time_ctx.project(now_ts=t2, as_of_iso="2026-10-26T00:10:01Z")
     assert msg2 is not None
     assert "2026-10-26T00:10:01Z" in msg2["content"]
+
+
+@pytest.mark.asyncio
+async def test_session_surface_jsonl_flush_redaction_and_incremental_read(tmp_path) -> None:
+    from monika.application.agent.harness.session_surface import read_session_events_since
+
+    surface = SessionSurface(session_id="sess-jsonl-1", epoch=2, persist_dir=tmp_path)
+    surface.append_event(
+        "system/message",
+        message={"role": "system", "content": "sys"},
+        metadata={"turn_id": "t1", "step_id": "s1"},
+    )
+    surface.append_event(
+        "user/message",
+        message={"role": "user", "content": "api_key=sk-secret1234567890abcdef"},
+        metadata={"turn_id": "t1", "step_id": "s2"},
+    )
+    pairs = await surface.flush_to_disk(index_in_db=False)
+    assert len(pairs) == 2
+    assert pairs[0][1] == 0
+    assert pairs[1][1] > 0
+
+    all_events = read_session_events_since("sess-jsonl-1", since_seq=0, persist_dir=tmp_path)
+    assert len(all_events) == 2
+    assert all_events[0].epoch == 2
+    assert "sk-secret1234567890abcdef" not in str(all_events[1].payload)
+
+    tail_events = read_session_events_since(
+        "sess-jsonl-1",
+        since_seq=1,
+        start_byte_offset=pairs[1][1],
+        persist_dir=tmp_path,
+    )
+    assert len(tail_events) == 1
+    assert tail_events[0].seq == 2
+
+
+def test_recover_session_four_case_matrix() -> None:
+    from monika.application.agent.harness.session_surface import recover_session
+
+    r_intent = recover_session("INTENT_LOGGED", "WRITE", session_id="s1", tool_call_id="c1")
+    assert r_intent.outcome_code == "TOOL_NOT_STARTED"
+    assert r_intent.reconciliation_required is False
+    assert r_intent.halt_turn is False
+    assert r_intent.synthetic_tool_result is not None
+
+    r_aborted = recover_session("ABORTED_BEFORE_DISPATCH", "WRITE", session_id="s1", tool_call_id="c2")
+    assert r_aborted.outcome_code == "ABORTED_BEFORE_DISPATCH"
+    assert r_aborted.halt_turn is True
+    assert r_aborted.retry_recommended is False
+
+    r_read_disp = recover_session("DISPATCHED", "READ", session_id="s1", tool_call_id="c3")
+    assert r_read_disp.outcome_code == "TOOL_OUTCOME_UNKNOWN"
+    assert r_read_disp.retry_recommended is True
+    assert r_read_disp.reconciliation_required is False
+
+    r_broker = recover_session("DISPATCHED", "BROKER_WRITE", session_id="s1", tool_call_id="c4")
+    assert r_broker.outcome_code == "BROKER_RECONCILIATION_REQUIRED"
+    assert r_broker.reconciliation_required is True
+    assert r_broker.halt_turn is True
+
+    r_clean = recover_session(None, "READ", session_id="s1")
+    assert r_clean.outcome_code == "CLEAN"
+
+
+@pytest.mark.asyncio
+async def test_harness_state_steering_priority_and_when_idle() -> None:
+    import asyncio
+    from monika.application.agent.harness.harness_state import HarnessState, SteeringMessage
+
+    state = HarnessState()
+    state.enqueue_steering(SteeringMessage(content="team ping", source_channel="team", timestamp=1.0))
+    state.enqueue_steering(SteeringMessage(content="cron tick", source_channel="cron", timestamp=2.0))
+    state.enqueue_steering(SteeringMessage(content="operator steer", source_channel="steering", timestamp=3.0))
+    state.enqueue_steering(SteeringMessage(content="STOP NOW", source_channel="estop", timestamp=4.0))
+
+    drained = state.drain_steering()
+    assert [m.source_channel for m in drained] == ["estop", "steering", "cron", "team"]
+
+    state.mark_running()
+    assert await state.when_idle(timeout=0.02) is False
+
+    async def _finish() -> None:
+        await asyncio.sleep(0.01)
+        state.mark_idle()
+
+    task = asyncio.create_task(_finish())
+    assert await state.when_idle(timeout=1.0) is True
+    await task

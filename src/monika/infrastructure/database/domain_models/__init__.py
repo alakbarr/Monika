@@ -77,6 +77,7 @@ from monika.infrastructure.database.domain_models.system import (
     RepairLedger,
     RiskState,
     ScheduledJob,
+    SessionStreamIndex,
     SessionToolRecord,
     SystemConfig,
     SystemPrompt,
@@ -199,4 +200,5 @@ __all__ = [
     "RepairLedger",
     "ScheduledJob",
     "JobDelivery",
+    "SessionStreamIndex",
 ]

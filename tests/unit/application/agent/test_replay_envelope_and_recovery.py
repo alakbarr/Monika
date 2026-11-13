@@ -559,11 +559,11 @@ async def test_agent_harness_load_tool_category_activation():
     )
 
     assert result["success"] is True
-    # Second turn run_tool_agent call must have received the 2 new loaded tools in sorted order!
+    # Second turn run_tool_agent call must preserve the initial tool prefix and append newly loaded tools!
     call_args_turn2 = mock_client.run_tool_agent.call_args_list[1]
     turn2_tools = call_args_turn2[0][1]
     tool_names = [t["name"] for t in turn2_tools]
-    assert tool_names == ["get_crypto_funding_rates", "get_crypto_orderbook", "inspect_workspace"]
+    assert tool_names == ["inspect_workspace", "get_crypto_funding_rates", "get_crypto_orderbook"]
 
 
 @pytest.mark.asyncio

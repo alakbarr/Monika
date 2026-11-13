@@ -7,11 +7,60 @@ import json
 import logging
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+from monika.core.config.role_profiles import get_role_capability_profile
 from monika.domain.ports import LlmPort
+from monika.infrastructure.llm.adaptive_thinking import QuantizedThinkingAllocator
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedCall:
+    """Immutable per-turn provider call configuration resolved before dispatch."""
+
+    provider_name: str
+    model_name: str
+    task_role: str
+    domain_profile: str
+    thinking_budget: int
+    thinking_enabled: bool
+    temperature: float
+    max_tokens: int
+    cache_breakpoint_budget: int = 4
+    preserve_tool_prefix: bool = True
+
+
+def prepare_provider_call(
+    provider_name: str,
+    model_name: str,
+    task_role: str = "default",
+    requested_budget: Optional[int] = None,
+    temperature: float = 0.0,
+    max_tokens: int = 4096,
+    cache_breakpoint_budget: int = 4,
+) -> PreparedCall:
+    """Build an immutable PreparedCall aligning RoleCapabilityProfile and quantized thinking budget."""
+    profile = get_role_capability_profile(task_role)
+    raw_budget = profile.default_thinking_budget if requested_budget is None else max(0, int(requested_budget))
+    quantized_budget = 0 if raw_budget <= 0 else QuantizedThinkingAllocator.quantize(raw_budget)
+    thinking_enabled = quantized_budget > 0
+    clamped_bp = max(0, min(4, int(cache_breakpoint_budget)))
+    eff_temp = 1.0 if (thinking_enabled and provider_name.lower() == "anthropic") else float(temperature)
+    return PreparedCall(
+        provider_name=provider_name,
+        model_name=model_name,
+        task_role=profile.role_name,
+        domain_profile=profile.domain_profile,
+        thinking_budget=quantized_budget,
+        thinking_enabled=thinking_enabled,
+        temperature=eff_temp,
+        max_tokens=max_tokens,
+        cache_breakpoint_budget=clamped_bp,
+        preserve_tool_prefix=True,
+    )
 
 
 import re

@@ -870,9 +870,10 @@ class TurnToolPipeline:
                 new_schemas = res_obj.get("schemas", [])
                 if isinstance(new_schemas, list):
                     existing_names = {str(t.get("name", "")) for t in active_tools}
+                    harness_cfg = (harness.settings or {}).get("harness", {})
                     preserve_prefix = bool(
-                        (harness.settings or {}).get("harness", {}).get("preserve_tool_prefix", False)
-                        or (harness.settings or {}).get("harness", {}).get("preserve_tool_prefix_order", False)
+                        harness_cfg.get("preserve_tool_prefix", True)
+                        and harness_cfg.get("preserve_tool_prefix_order", True)
                     )
                     if preserve_prefix:
                         newly_added = []

@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type
 import yaml
 
 from monika.application.agent.task_registry import TaskRegistry
-from monika.application.analysis.prompt_sections import get_prompt_section_registry
+from monika.application.analysis.prompt.prompt_section_registry import get_prompt_section_registry
 from monika.application.plugins.engine.context import PluginContext
 from monika.application.plugins.engine.contract import (
     PluginCategory,

@@ -15,8 +15,6 @@ from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.prompt.prompt_section_registry import (
     PromptSectionOrder,
     PromptSectionRegistry,
-)
-from monika.application.analysis.prompt_sections import (
     PromptSectionRegistry as CompatRegistry,
     get_prompt_section_registry,
 )
