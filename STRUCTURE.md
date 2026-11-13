@@ -2745,6 +2745,7 @@ Monika/
 │   │   ├── test_p2_loop_fs_terminal_reporting.py
 │   │   ├── test_p3_sandbox_ptc_cua_web.py
 │   │   ├── test_p4_continuity_memory_subagents.py
+│   │   ├── test_p5_plugins_acp_telemetry.py
 │   │   ├── test_plugin_engine.py
 │   │   ├── test_plugin_kernel_namespace.py
 │   │   ├── test_repetition_and_candidate.py
@@ -3421,4 +3422,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3091
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3092
