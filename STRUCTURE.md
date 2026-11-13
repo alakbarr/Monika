@@ -1915,6 +1915,7 @@ Monika/
 │       │   │   ├── capabilities.py
 │       │   │   ├── capabilities_catalog.py
 │       │   │   ├── circuit_breaker.py
+│       │   │   ├── claude_agent_provider.py
 │       │   │   ├── codex_provider.py
 │       │   │   ├── deepseek_provider.py
 │       │   │   ├── error_classifier.py
@@ -2819,11 +2820,13 @@ Monika/
 │   │   └── test_prompt_eval.py
 │   ├── provider/
 │   │   ├── __init__.py
+│   │   ├── test_claude_agent_provider.py
 │   │   ├── test_codex_provider.py
 │   │   ├── test_codex_responses_loopback.py
 │   │   ├── test_credential_pool.py
 │   │   ├── test_error_taxonomy.py
 │   │   ├── test_multitier_subscription_routing.py
+│   │   ├── test_opencode_4dialect_matrix.py
 │   │   ├── test_opencode_provider.py
 │   │   ├── test_role_fallback_chain.py
 │   │   ├── test_token_resolution_and_headroom.py
@@ -3413,4 +3416,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3083
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3086

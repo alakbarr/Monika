@@ -14012,6 +14012,17 @@
     - `blackhole_endpoint(endpoint_or_model: str, ttl_seconds: float) -> None`
     - `reset() -> None`
 
+#### `claude_agent_provider.py` - *Claude Agent SDK Provider Client for Claude Pro / Max / Ultra subscriptions.*
+- **Path**: [`src/monika/infrastructure/providers/claude_agent_provider.py`](src/monika/infrastructure/providers/claude_agent_provider.py)
+- **Classes**:
+  - `class ClaudeAgentProvider(BaseLLMClient)`: Claude Pro/Max/Ultra subscription provider backed by ``claude-agent-sdk``.
+    - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
+    - `provider() -> str`
+    - `async generate(prompt: str, system: Optional[str], temperature: Optional[float], ...) -> Optional[str]`
+    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
+    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
+    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
+
 #### `codex_provider.py` - *OpenAI Codex Provider Client for ChatGPT Plus/Pro/Team subscriptions.*
 - **Path**: [`src/monika/infrastructure/providers/codex_provider.py`](src/monika/infrastructure/providers/codex_provider.py)
 - **Classes**:
@@ -14020,8 +14031,6 @@
     - `provider() -> str`
     - `set_api_key(api_key: str) -> None`
     - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
-    - `async generate_content(prompt: Any, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
-    - `async generate_content_stream(prompt: Any, system: Optional[Any], on_delta: Optional[Any], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
     - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
@@ -14356,6 +14365,7 @@
     - `__init__()`
     - `process_output(data: Union[bytes, str]) -> List[bytes]` - *Inspects output bytes from subprocess stdout/pty.*
     - `filter_and_respond(data: bytes) -> Tuple[bytes, List[bytes]]` - *Processes stream output, returning (clean_data, stdin_responses).*
+    - `scan_and_reply(chunk: str) -> Optional[str]` - *Stateless helper scanning a single text chunk for ANSI query sequences.*
 
 #### `worktree_manager.py` - *Git Worktree Isolation & Sandboxed Branch Management.*
 - **Path**: [`src/monika/infrastructure/sandboxes/worktree_manager.py`](src/monika/infrastructure/sandboxes/worktree_manager.py)
