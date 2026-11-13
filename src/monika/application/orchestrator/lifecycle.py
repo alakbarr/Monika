@@ -248,6 +248,21 @@ class AgentLifecycleMixin:
         # Start recovery AFTER MT5 connected
         self._recovery_task = asyncio.create_task(self._post_restart_recovery())
 
+        # Non-blocking crash-recovery scan for pending TurnJournals & RepairLedger
+        try:
+            from monika.application.agent.harness.turn_journal import get_turn_journal
+            from monika.infrastructure.database.repair_ledger import RepairLedger
+            from monika.infrastructure.database.session_db_wal import SessionDbWal
+
+            journal_res = await asyncio.to_thread(get_turn_journal().recover_pending_journals)
+            repair_res = await asyncio.to_thread(lambda: RepairLedger(SessionDbWal()).run_all_repairs())
+            logger.info(
+                f"[Recovery] TurnJournal={journal_res.get('broker_reconciliation_required', False)}, "
+                f"RepairLedger={repair_res.get('total_repairs', 0)}"
+            )
+        except Exception as rec_err:
+            logger.warning(f"[Recovery] Startup journal/ledger recovery failed: {rec_err}")
+
         # Write startup event
         await self._activity_log.system(
             f"Agent started. Environment={self.settings.get('environment')} "

@@ -27,6 +27,7 @@ logger = logging.getLogger("TradingAgent.Harness.TurnJournal")
 FINANCIAL_MUTATION_TOOLS: FrozenSet[str] = frozenset(
     {
         "execute_order",
+        "place_order",
         "modify_position",
         "close_position",
         "propose_trade",

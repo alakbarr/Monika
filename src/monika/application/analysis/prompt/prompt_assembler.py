@@ -861,7 +861,7 @@ def build_stage2_agentic_prompt(
     if settings.get("trading", {}).get("caveman_mode", False):
         stage2_skills.append("caveman_mode")
 
-    phased_directive = f"""# ROLE: MONIKA'S QUANTITATIVE & SMART MONEY CONCEPTS (SMC) SPECIALIST FOR {symbol}
+    phased_directive = """# ROLE: MONIKA'S QUANTITATIVE & SMART MONEY CONCEPTS (SMC) SPECIALIST
 
 ## CRITICAL OPERATING DIRECTIVE — SEQUENTIAL PHASED INVESTIGATION (THINKING STEP-BY-STEP)
 You start with ZERO pre-fetched data. No indicator or price bundle has been injected.
@@ -889,7 +889,7 @@ Do NOT skip phases or jump to conclusions prematurely. Reason about each layer b
 - Mandatory Queries: Call `get_institutional_data` (fetches precomputed COT signals, raw COT report, retail sentiment, pair-filtered economic calendar, pair-filtered breaking news, and cross-asset correlations).
 - Reasoning Checkpoint:
   * Measure H4 ATR to establish the minimum structural Stop Loss floor (>= 1.0x ATR).
-  * Inspect ADR boundaries for Take Profit ceiling (TP = min(1.50x ATR, 0.68x ADR), net R:R >= {min_rr:.2f}).
+  * Inspect ADR boundaries for Take Profit ceiling (TP = min(1.50x ATR, 0.68x ADR), net R:R >= configured minimum R:R).
   * Check institutional and retail positioning to identify crowded trades or contrarian squeezes.
 
 ### PHASE 4: Web Research Escalation Gate (Contradiction & Ambiguity Resolution)
@@ -897,13 +897,13 @@ Do NOT skip phases or jump to conclusions prematurely. Reason about each layer b
   * If technical indicators and sentiment conflict with macro direction.
   * If any data tool raises a `[DATA QUALITY WARNING]` or missing fields.
   * If price action displays an unexplained spike or sudden range compression ahead of an unlisted event.
-- Mandatory Action: Call `web_search` with targeted queries (e.g., '{symbol} market analysis', 'central bank policy stance', 'breaking economic news').
+- Mandatory Action: Call `web_search` with targeted queries (e.g., '<SYMBOL> market analysis', 'central bank policy stance', 'breaking economic news').
 - Reasoning Checkpoint: Confirm whether fundamental institutional flow justifies the technical structure or demands standing aside.
 
 ### PHASE 5: Confluence Scorecard, Sizing & Submission
-- Evaluate Confluence Scorecard (0-14/20) from the SMC/ICT Playbook below.
+- Evaluate Confluence Scorecard (0-14) from the SMC/ICT Playbook below.
 - Sizing Protocol:
-  * If setup is actionable (BUY at Discount, SELL at Premium, or confirmed breakout with score >= {eff_thresh}):
+  * If setup is actionable (BUY at Discount, SELL at Premium, or confirmed breakout with score >= configured confluence threshold):
     You MUST call `calculate_position_size` first with `entry_price`, `stop_loss`, and `direction` to register deterministic risk evidence.
   * If regime is `EQUILIBRIUM_DEAD_ZONE_CHOP` or data quality is compromised:
     Decide `WAIT` or `AVOID` to uphold capital preservation (Zero Risk of Ruin).
@@ -914,10 +914,10 @@ Do NOT skip phases or jump to conclusions prematurely. Reason about each layer b
 ## OFFICIAL MONIKA TRADING SKILLS & SMC PLAYBOOKS (CANONICAL SOP)
 """
 
-    bottom_anchor = f"""---
+    bottom_anchor = """---
 ## ⚡ FINAL MANDATORY SUBMISSION CONTRACT & SCHEMA ANCHOR (READ LAST BEFORE SUBMITTING)
 When you complete Phase 5 and call `submit_asset_analysis`, your Confluence Scorecard and dealing range analysis MUST be mapped directly into the tool call parameters as dedicated root fields (do NOT omit them or leave them only in the rationale text!):
-1. `symbol`: "{symbol}"
+1. `symbol`: Exact target symbol from `[ANALYSIS TARGET]` in the user message
 2. `decision`: 'wait', 'buy', 'sell', or 'avoid'
 3. `confidence`: float between 0.0 and 1.0 (e.g. 0.85)
 4. `rationale`: Dense 5-phase rationale citing structure, dealing range pos, liquidity, ATR, and web verification findings.
@@ -935,11 +935,11 @@ When you complete Phase 5 and call `submit_asset_analysis`, your Confluence Scor
     tool_guidance = "Execute your sequential 5-phase investigation SOP step-by-step via your available tools."
     skills = compose_system_prompt(
         *stage2_skills,
-        symbol=symbol,
-        SYMBOL=symbol,
-        cot_code=cot_code or "N/A",
-        effective_threshold=str(eff_thresh),
-        min_rr_ratio=f"{min_rr:.2f}",
+        symbol="<TARGET_SYMBOL>",
+        SYMBOL="<TARGET_SYMBOL>",
+        cot_code="<COT_CODE>",
+        effective_threshold="<THRESHOLD>",
+        min_rr_ratio="<MIN_RR>",
         tool_order_guidance=tool_guidance,
         sandwich_bottom_anchor=bottom_anchor,
     )
@@ -954,23 +954,15 @@ When you complete Phase 5 and call `submit_asset_analysis`, your Confluence Scor
     except Exception:
         pass
 
-    target_info = (
-        f"=== CURRENT ANALYSIS TARGET ===\n"
-        f"Symbol: {symbol}\n"
-        f"COT Code: {cot_code or 'N/A'}\n"
-        f"Effective Confluence Threshold: {eff_thresh}/14\n"
-        f"Minimum R:R Ratio: {min_rr}\n"
-        f"=== END TARGET INFO ==="
-    )
     memory_part = f"\n\n[AGENT MEMORY]\n{core_memory}" if core_memory else ""
 
-    system_prompt = f"{soul_prefix}{phased_directive}\n\n{target_info}\n\n{skills}{memory_part}".strip()
+    system_prompt = f"{soul_prefix}{phased_directive}\n\n{skills}".strip()
     user_message = (
         f"[ANALYSIS TARGET]\n"
         f"Symbol: {symbol} | COT Code: {cot_code or 'N/A'}\n"
         f"Effective Confluence Threshold: {eff_thresh}/14\n"
         f"Minimum R:R Ratio: {min_rr}\n"
-        f"================================\n"
+        f"================================{memory_part}\n"
         f"Please execute full per-asset analysis for {symbol} using your sequential 5-phase investigation workflow and full SMC/macro trading skills.\n"
         f"Gather live quotes and structure step-by-step, evaluate the confluence scorecard, and submit your final trade decision via submit_asset_analysis."
     )

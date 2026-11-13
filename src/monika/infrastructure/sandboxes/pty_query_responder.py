@@ -101,3 +101,13 @@ class PtyQueryResponder:
         """
         responses = self.process_output(data)
         return data, responses
+
+    @classmethod
+    def scan_and_reply(cls, chunk: str) -> Optional[str]:
+        """Stateless helper scanning a single text chunk for ANSI query sequences."""
+        if not chunk:
+            return None
+        replies = cls().process_output(chunk)
+        if not replies:
+            return None
+        return b"".join(replies).decode("utf-8", errors="ignore")

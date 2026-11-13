@@ -58,29 +58,11 @@ class PDFReportGenerator:
         filepath = self.output_dir / filename
 
         if not HAS_REPORTLAB:
-            # Fallback markdown report if reportlab is not installed
-            md_filename = f"monika_report_{timestamp_str}.md"
-            md_path = self.output_dir / md_filename
-            md_content = (
-                f"# Monika Executive Trading Desk Report\n"
-                f"**{report_title}** | {period}\n\n"
-                f"### Core Performance Metrics\n"
-                f"- **Total Closed Trades**: {metrics.get('total_trades', 0)}\n"
-                f"- **Win Rate**: {metrics.get('win_rate_pct', 0.0):.1f}%\n"
-                f"- **Net Profit**: ${metrics.get('net_pnl', 0.0):+,.2f}\n"
-                f"- **Profit Factor**: {metrics.get('profit_factor', 0.0):.2f}\n"
-                f"- **Sharpe Ratio**: {metrics.get('sharpe_ratio', 0.0):.2f}\n"
-                f"- **Max Drawdown**: {metrics.get('max_drawdown_pct', 0.0):.2f}%\n"
-                f"- **Expectancy**: ${metrics.get('expectancy_usd', 0.0):+,.2f}\n\n"
-                f"*(ReportLab not installed; compiled to Markdown tear-sheet)*\n"
+            from monika.core.telemetry.reporting.exceptions import MissingDependencyError
+
+            raise MissingDependencyError(
+                "reportlab is required to generate PDF reports. Install with: pip install reportlab"
             )
-            md_path.write_text(md_content, encoding="utf-8")
-            return {
-                "success": True,
-                "file_path": str(md_path),
-                "format": "markdown",
-                "message": "ReportLab missing; generated markdown tear-sheet fallback.",
-            }
 
         try:
             from reportlab.lib import colors

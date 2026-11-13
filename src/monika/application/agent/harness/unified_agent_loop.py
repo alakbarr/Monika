@@ -528,6 +528,7 @@ class UnifiedAgentLoop:
         phase_latencies: Dict[str, float] = {}
 
         turn_cost_usd = 0.0
+        slop_retry_done = False
 
         try:
             while turns < effective_max_turns and total_steps < effective_max_steps:
@@ -697,6 +698,36 @@ class UnifiedAgentLoop:
 
                 # If no tool calls emitted, the assistant concluded its turn
                 if not tool_calls:
+                    if extracted_text:
+                        from monika.application.agent.harness.anti_slop_gate import AntiSlopQualityGate
+
+                        slop_verdict = AntiSlopQualityGate.evaluate(
+                            extracted_text,
+                            stage_name=stage_name,
+                            require_quantitative_grounding=(self.domain_profile == "trading"),
+                        )
+                        if not slop_verdict.passed:
+                            if turns < effective_max_turns and not slop_retry_done:
+                                slop_retry_done = True
+                                active_surface.append_event(
+                                    event_type="user/message",
+                                    message={
+                                        "role": "user",
+                                        "content": slop_verdict.remediation_prompt
+                                        or (
+                                            f"[QUALITY GATE REJECTION] {'; '.join(slop_verdict.violations)}. "
+                                            "Please provide concrete, grounded output without placeholders or filler."
+                                        ),
+                                    },
+                                    surface_op="append",
+                                )
+                                active_surface.append_event(
+                                    event_type="turn/end",
+                                    metadata={"turn": turns, "steps": total_steps, "status": "quality_retry"},
+                                )
+                                continue
+                            final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
+
                     active_surface.append_event(
                         event_type="turn/end",
                         metadata={"turn": turns, "steps": total_steps, "status": "completed"},

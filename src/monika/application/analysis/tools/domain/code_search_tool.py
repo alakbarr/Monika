@@ -15,6 +15,7 @@ Provides fast regex and keyword pattern search across the codebase with:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import re
@@ -232,7 +233,8 @@ async def handle_search_files(
 ) -> str:
     """Fast regex and keyword code search across codebase files with context windowing."""
     try:
-        results = CodeSearchEngine.search(
+        results = await asyncio.to_thread(
+            CodeSearchEngine.search,
             pattern=params.pattern,
             base_path=params.path,
             file_pattern=params.file_pattern,

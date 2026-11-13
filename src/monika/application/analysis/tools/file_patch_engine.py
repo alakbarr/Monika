@@ -58,7 +58,7 @@ class FileReadRecord:
 
 
 # Session File Observation Tracking (ObservedStateGate pattern)
-_OBSERVED_FILES: Dict[str, Tuple[int, int]] = {}
+_OBSERVED_FILES: Dict[str, Tuple[int, int, bool]] = {}
 _FILE_LOCKS: Dict[str, threading.Lock] = {}
 _GLOBAL_FILE_LOCK = threading.Lock()
 
@@ -70,13 +70,13 @@ def _get_file_lock(canonical_path: str) -> threading.Lock:
         return _FILE_LOCKS[canonical_path]
 
 
-def record_file_observation(path: str) -> None:
-    """Record session file observation tracking (mtime_ns, size)."""
+def record_file_observation(path: str, *, truncated: bool = False) -> None:
+    """Record session file observation tracking (mtime_ns, size, truncated)."""
     norm_path = os.path.normcase(os.path.abspath(str(path)))
     if os.path.exists(norm_path):
         try:
             st = os.stat(norm_path)
-            _OBSERVED_FILES[norm_path] = (st.st_mtime_ns, st.st_size)
+            _OBSERVED_FILES[norm_path] = (st.st_mtime_ns, st.st_size, bool(truncated))
         except OSError:
             pass
 
@@ -101,7 +101,13 @@ def check_file_observation(path: str, require_prior_read: bool = False) -> Tuple
     except OSError as e:
         return False, f"Safety Guard error stating file '{path}': {e}"
 
-    obs_mtime_ns, obs_size = _OBSERVED_FILES[norm_path]
+    obs_mtime_ns, obs_size, obs_truncated = _OBSERVED_FILES[norm_path]
+    if obs_truncated:
+        return (
+            False,
+            f"Safety Guard: File '{path}' was only partially/truncatedly read in this session. "
+            "Re-read the complete target content before modifying.",
+        )
     if st.st_mtime_ns != obs_mtime_ns or st.st_size != obs_size:
         return (
             False,
@@ -769,16 +775,45 @@ class FilePatchEngine:
         if dry_run:
             return True, f"Dry-run passed: all {len(ops)} operations verified with zero syntax errors.", op_summaries
 
-        # Phase 2: Atomic Disk Commit
+        # Phase 2: Atomic Disk Commit with transactional rollback
+        import tempfile
+
+        backups: Dict[str, Optional[bytes]] = {}
+        touched_paths: List[str] = (
+            list(staged_contents.keys())
+            + [src for src, _ in staged_moves]
+            + [dst for _, dst in staged_moves]
+            + list(staged_deletions)
+        )
+        for p in touched_paths:
+            if p not in backups:
+                if os.path.exists(p):
+                    with open(p, "rb") as bf:
+                        backups[p] = bf.read()
+                else:
+                    backups[p] = None
+
         try:
             for file_path, content in staged_contents.items():
-                os.makedirs(os.path.dirname(file_path), exist_ok=True)
-                with open(file_path, "w", encoding="utf-8") as f:
-                    f.write(content)
+                parent = os.path.dirname(file_path) or "."
+                os.makedirs(parent, exist_ok=True)
+                orig_bytes = backups.get(file_path)
+                normalized_out = content.replace("\r\n", "\n")
+                if orig_bytes is not None and b"\r\n" in orig_bytes:
+                    normalized_out = normalized_out.replace("\n", "\r\n")
+                fd, tmp_name = tempfile.mkstemp(dir=parent, prefix=".patch_", suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                        f.write(normalized_out)
+                    os.replace(tmp_name, file_path)
+                except Exception:
+                    if os.path.exists(tmp_name):
+                        os.remove(tmp_name)
+                    raise
                 self.guard.record_read(file_path)
 
             for src, dst in staged_moves:
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
                 os.replace(src, dst)
                 self.guard.record_read(dst)
 
@@ -792,7 +827,18 @@ class FilePatchEngine:
                 op_summaries,
             )
         except Exception as exc:
-            return False, f"Phase 2 Commit failed during disk write: {exc}", op_summaries
+            for path_key, orig_data in backups.items():
+                try:
+                    if orig_data is None:
+                        if os.path.exists(path_key):
+                            os.remove(path_key)
+                    else:
+                        os.makedirs(os.path.dirname(path_key) or ".", exist_ok=True)
+                        with open(path_key, "wb") as rf:
+                            rf.write(orig_data)
+                except Exception:
+                    pass
+            return False, f"Phase 2 Commit failed during disk write (rolled back): {exc}", op_summaries
 
 
 @dataclass

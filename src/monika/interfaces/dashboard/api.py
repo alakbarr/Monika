@@ -117,6 +117,31 @@ logger = logging.getLogger("TradingAgent.DashboardAPI")
 _is_prod = os.getenv("ENVIRONMENT", "").lower() in ("production", "live")
 _disable_docs = _is_prod or (os.getenv("DASHBOARD_DISABLE_DOCS", "false").lower() == "true")
 
+
+async def _run_dashboard_startup_recovery() -> None:
+    """Run non-blocking TurnJournal and RepairLedger recovery on API startup."""
+    import asyncio
+
+    try:
+        from monika.application.agent.harness.turn_journal import get_turn_journal
+        from monika.infrastructure.database.repair_ledger import RepairLedger
+        from monika.infrastructure.database.session_db_wal import SessionDbWal
+
+        await asyncio.to_thread(get_turn_journal().recover_pending_journals)
+        await asyncio.to_thread(lambda: RepairLedger(SessionDbWal()).run_all_repairs())
+    except Exception as err:
+        logger.warning(f"[DashboardAPI] Startup journal/ledger recovery skipped: {err}")
+
+
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def _dashboard_lifespan(_app: FastAPI):
+    await _run_dashboard_startup_recovery()
+    yield
+
+
 app = FastAPI(
     title="AI Trading Agent — Dashboard API",
     description="Real-time observability dashboard for the AI Trading Agent.",
@@ -124,6 +149,7 @@ app = FastAPI(
     docs_url=None if _disable_docs else "/api/docs",
     redoc_url=None if _disable_docs else "/api/redoc",
     openapi_url=None if _disable_docs else "/openapi.json",
+    lifespan=_dashboard_lifespan,
 )
 
 _allowed_origins = [o.strip() for o in os.getenv("DASHBOARD_ALLOWED_ORIGINS", "").split(",") if o.strip()] or [

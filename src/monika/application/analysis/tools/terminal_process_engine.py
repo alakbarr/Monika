@@ -49,26 +49,7 @@ _ACTIVE_PROCESSES: Dict[str, Any] = {}
 _DEFAULT_ENGINE: Optional[TerminalProcessEngine] = None
 
 
-class PtyQueryResponder:
-    """
-    Responds to terminal escape sequence queries commonly sent by interactive tools
-    (e.g., cursor position report, device attributes, device status).
-    """
-
-    QUERY_RESPONSES = {
-        "\x1b[6n": "\x1b[1;1R",  # Cursor position report (row 1, col 1)
-        "\x1b[c": "\x1b[?1;0c",  # Primary device attributes (VT101/VT102)
-        "\x1b[0c": "\x1b[?1;0c",  # Primary device attributes alt
-        "\x1b[5n": "\x1b[0n",  # Device status: Terminal OK
-    }
-
-    @classmethod
-    def scan_and_reply(cls, chunk: str) -> Optional[str]:
-        """Scans chunk for known ANSI query escape sequences and returns response."""
-        for code, resp in cls.QUERY_RESPONSES.items():
-            if code in chunk:
-                return resp
-        return None
+from monika.infrastructure.sandboxes.pty_query_responder import PtyQueryResponder
 
 
 def rewrite_sudo_command(command: str) -> str:

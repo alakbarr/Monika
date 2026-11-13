@@ -293,7 +293,11 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         selected_tools = TIER_LITE_TOOLS
         lean_sys = self._build_lean_system_prompt()
         lean_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-            lean_sys, task_role="chat_telegram", force=True
+            lean_sys,
+            model_name=getattr(self._client_lite, "model_name", None),
+            provider_name=getattr(self._client_lite, "provider_name", None),
+            task_role="chat_telegram",
+            settings=getattr(self, "settings", None),
         )
         payload = self._format_user_message_payload(message, image_bytes)
         response = await self._client_lite.run_chat_loop(

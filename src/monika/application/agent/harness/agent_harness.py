@@ -1047,6 +1047,34 @@ class AgentHarness:
             except Exception as e:
                 logger.debug(f"Failed to attach harness to lease for {stage_symbol}: {e}")
 
+        # Route through UnifiedAgentLoop when harness.unified_loop_enabled is True
+        harness_cfg = (self.settings or {}).get("harness", {}) if isinstance(self.settings, dict) else {}
+        if isinstance(harness_cfg, dict) and harness_cfg.get("unified_loop_enabled", False):
+            res = await self.run_unified_loop(
+                session=session,
+                system_prompt=system_prompt,
+                messages=messages,
+                tools=tools,
+                max_tool_turns=effective_max_turns,
+                stage_name=stage_name,
+                tool_executor=tool_executor,
+                **kwargs,
+            )
+            return {
+                "final_text": res.final_text,
+                "tool_calls_made": res.tool_calls_made,
+                "turns": res.turns,
+                "input_tokens": res.input_tokens,
+                "output_tokens": res.output_tokens,
+                "thinking_tokens": res.thinking_tokens,
+                "cached_tokens": res.cached_tokens,
+                "total_cost_usd": res.total_cost_usd,
+                "error": res.error,
+                "context_messages": res.context_messages,
+                "length_truncated": res.length_truncated,
+                "interrupted_tools": res.interrupted_tools,
+            }
+
         turn_timeout = float(kwargs.get("turn_timeout_seconds") or getattr(self, "per_turn_timeout_seconds", 360.0))
         client_thinking = getattr(self.llm_client, "thinking_level", None)
         if client_thinking and str(client_thinking).lower() not in ("none", "off", ""):
@@ -1248,7 +1276,7 @@ class AgentHarness:
                     from monika.application.agent.harness.context_compressor import ContextCompressor
 
                     current_messages = ContextCompressor.distill_initial_bundle_after_turn_1(
-                        current_messages, turn=turns, preserve_kv_cache=False
+                        current_messages, turn=turns, preserve_kv_cache=True
                     )
                 except Exception as dist_err:
                     logger.debug(f"Prefetch bundle distillation skipped: {dist_err}")

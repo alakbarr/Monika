@@ -78,6 +78,27 @@ class SessionSurface:
         self._cached_messages: list[dict[str, Any]] = []
         self._cached_content_generation: int = -1
         self._cached_derived_count: int = 0
+        self._cached_prefix_hash: str | None = None
+        self._cached_prefix_hash_generation: int = -1
+        self._cached_prefix_hash_node_count: int = -1
+
+    @property
+    def prefix_hash(self) -> str:
+        """Cached SHA-256 hash of derived messages, updated on surface edits."""
+        if (
+            self._cached_prefix_hash is not None
+            and self._cached_prefix_hash_generation == self.content_generation
+            and self._cached_prefix_hash_node_count == len(self._nodes)
+        ):
+            return self._cached_prefix_hash
+        import json
+
+        payload = json.dumps(self.derive_messages(include_system=True), sort_keys=True, default=str)
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        self._cached_prefix_hash = digest
+        self._cached_prefix_hash_generation = self.content_generation
+        self._cached_prefix_hash_node_count = len(self._nodes)
+        return digest
 
     @property
     def log(self) -> list[SurfaceEvent]:
