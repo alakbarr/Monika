@@ -397,7 +397,9 @@ class TestToolExecutor:
                 return mock_swings
             elif "sr_zones" in query:
                 return mock_swings
-            return mock_brief
+            elif "vix_data" in query:
+                return mock_cfg
+            return mock_cfg
 
         mock_session.execute = AsyncMock(side_effect=execute_side_effect)
 

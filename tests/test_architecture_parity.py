@@ -19,7 +19,6 @@ from unittest.mock import AsyncMock, MagicMock
 from monika.application.services import (
     TradingService as CanonicalTradingService,
     MarketIntelService as CanonicalMarketIntelService,
-    GeneralHarnessService as CanonicalGeneralHarnessService,
     PortfolioService as CanonicalPortfolioService,
     OrderPreviewResult,
     TradeExecutionResult,
@@ -29,7 +28,6 @@ from monika.application.services import (
 from monika.application.services import (
     TradingService as ShimTradingService,
     MarketIntelService as ShimMarketIntelService,
-    GeneralHarnessService as ShimGeneralHarnessService,
     PortfolioService as ShimPortfolioService,
 )
 
@@ -38,7 +36,6 @@ def test_service_layer_class_identity_parity():
     """Verify shims export identical class references as canonical implementations."""
     assert ShimTradingService is CanonicalTradingService
     assert ShimMarketIntelService is CanonicalMarketIntelService
-    assert ShimGeneralHarnessService is CanonicalGeneralHarnessService
     assert ShimPortfolioService is CanonicalPortfolioService
 
 
@@ -145,16 +142,18 @@ async def test_trading_service_emergency_kill(db_session):
 
 
 def test_general_harness_service_toolset_queries():
-    """Verify GeneralHarnessService toolset queries and schemas."""
-    trading_tools = CanonicalGeneralHarnessService.get_toolset_names("TRADING")
-    dev_tools = CanonicalGeneralHarnessService.get_toolset_names("DEVELOPER")
-    research_tools = CanonicalGeneralHarnessService.get_toolset_names("RESEARCH")
+    """Verify UnifiedToolRegistry toolset queries and schemas."""
+    from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+    trading_tools = list(unified_tool_registry.get_toolset("TRADING"))
+    dev_tools = list(unified_tool_registry.get_toolset("DEVELOPER"))
+    research_tools = list(unified_tool_registry.get_toolset("RESEARCH"))
 
     assert isinstance(trading_tools, list)
     assert isinstance(dev_tools, list)
     assert isinstance(research_tools, list)
 
-    schemas = CanonicalGeneralHarnessService.get_toolset_schema("TRADING", format="openai")
+    schemas = unified_tool_registry.get_openai_tools()
     assert isinstance(schemas, list)
 
 
@@ -501,10 +500,10 @@ def test_agent_and_graph_layer_identity_and_parity():
 def test_analysis_core_framework_identity_and_parity():
     """Verify PR-6b analysis core framework shims preserve exact object identity and runtime contracts."""
     # 1. Harness & state
-    import monika.application.agent.harness.agent_harness as shim_ah
-    import monika.application.agent.harness.agent_harness as canon_ah
+    import monika.application.agent.harness.unified_agent_loop as shim_ah
+    import monika.application.agent.harness.unified_agent_loop as canon_ah
 
-    assert shim_ah.AgentHarness is canon_ah.AgentHarness
+    assert shim_ah.UnifiedAgentLoop is canon_ah.UnifiedAgentLoop
 
     import monika.application.agent.harness.harness_state as shim_hs
     import monika.application.agent.harness.harness_state as canon_hs

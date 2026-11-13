@@ -859,13 +859,14 @@ class BaseLLMClient(LlmPort, ABC):
         if factory is None:
             import importlib
 
-            factory = importlib.import_module("monika.application.agent.harness.agent_harness").AgentHarness
+            factory = importlib.import_module("monika.application.agent.harness.unified_agent_loop").UnifiedAgentLoop
         harness = factory(
             llm_client=self,
             settings=self.settings,
             max_tool_turns=kwargs.get("max_tool_turns", self.max_tool_turns),
+            tool_executor=kwargs.get("tool_executor"),
         )
-        return await harness.run_agent(
+        res = await harness.run_agent(
             session=session,
             system_prompt=system_prompt,
             user_message=user_message,
@@ -875,6 +876,7 @@ class BaseLLMClient(LlmPort, ABC):
             prefetch_satisfied_tools=prefetch_satisfied_tools,
             **kwargs,
         )
+        return res.to_dict() if hasattr(res, "to_dict") else res
 
     @abstractmethod
     async def run_chat_loop(
@@ -903,13 +905,14 @@ class BaseLLMClient(LlmPort, ABC):
         if factory is None:
             import importlib
 
-            factory = importlib.import_module("monika.application.agent.harness.agent_harness").AgentHarness
+            factory = importlib.import_module("monika.application.agent.harness.unified_agent_loop").UnifiedAgentLoop
         harness = factory(
             llm_client=self,
             settings=self.settings,
             max_tool_turns=max_tool_turns or self.max_tool_turns,
+            tool_executor=kwargs.get("tool_executor"),
         )
-        return await harness.run_agent_from_messages(
+        res = await harness.run_agent_from_messages(
             session=session,
             system_prompt=system_prompt,
             messages=messages,
@@ -919,6 +922,7 @@ class BaseLLMClient(LlmPort, ABC):
             prefetch_satisfied_tools=prefetch_satisfied_tools,
             **kwargs,
         )
+        return res.to_dict() if hasattr(res, "to_dict") else res
 
     def _get_session_affinity_headers(self) -> Dict[str, str]:
         """Generate session affinity headers to pin requests to the same GPU replica.

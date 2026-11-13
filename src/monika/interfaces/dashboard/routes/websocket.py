@@ -522,10 +522,22 @@ async def websocket_agent_chat(websocket: WebSocket):
                 "type": "connection_established",
                 "role": role.value if role else "viewer",
                 "session_id": session_id,
+                "current_seq": get_current_stream_seq(),
                 "tier_models": tier_models,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
         )
+        since_raw = websocket.query_params.get("since_seq") or websocket.query_params.get("last_seq")
+        if since_raw is not None:
+            try:
+                since_seq = int(since_raw)
+                missed_events = get_buffered_events_since(since_seq)
+                for ev in missed_events:
+                    ev_sid = ev.get("session_id")
+                    if ev_sid is None or ev_sid == session_id:
+                        await websocket.send_text(fast_json.dumps(ev))
+            except ValueError, TypeError:
+                pass
         try:
             from monika.domain.risk.approval_hub import ApprovalHub
 

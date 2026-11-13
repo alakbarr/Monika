@@ -440,7 +440,7 @@ def test_prompt_caching_4breakpoint():
 @pytest.mark.asyncio
 async def test_harness_scratchpad_guard_integration():
     """Verify AgentHarness automatically closes dangling <think> tag and extracts reasoning."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = AsyncMock()
     mock_client.provider_name = "anthropic"
@@ -467,7 +467,7 @@ async def test_harness_scratchpad_guard_integration():
 @pytest.mark.asyncio
 async def test_harness_empty_response_guard_integration():
     """Verify EmptyResponseGuard tracks consecutive empty responses in AgentHarness."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = AsyncMock()
     mock_client.provider_name = "openai"

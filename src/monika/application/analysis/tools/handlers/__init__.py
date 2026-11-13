@@ -26,7 +26,6 @@ from monika.application.analysis.tools.handlers import (
     pattern_similarity_tools,
     phase_transition,
     position_mgmt,
-    ptc_handler,
     scratchpad,
     sentiment_data,
     sentiment_tools,

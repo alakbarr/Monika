@@ -64,9 +64,9 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
 
     async def _tool_execute_analysis_code(self, inp: dict) -> dict:
         """Execute sandboxed Python code with tool access (PTC)."""
-        from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+        from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor
 
-        ptc = PTCHandler(tool_executor=self, settings=self.settings)
+        ptc = PTCExecutor(tool_executor=self, settings=self.settings)
         code_str = inp.get("code", "") if isinstance(inp, dict) else str(inp)
         return await ptc.execute(code=code_str)
 

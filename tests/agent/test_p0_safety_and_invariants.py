@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from monika.application.agent.estop import get_estop_candidate_paths, is_estop_active
 from monika.application.analysis.strategies.evidence_store import StrategyEvidenceStore
 from monika.application.analysis.tools.handlers.advanced_quant_tools import handle_simulate_portfolio_drawdown
-from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler
 from monika.application.agent.chat.pending_actions import PendingAction
 from monika.application.agent.chat.action_state import ActionStateMixin
 

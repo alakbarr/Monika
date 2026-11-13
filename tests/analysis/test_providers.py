@@ -434,7 +434,7 @@ async def test_anthropic_run_tool_agent_anti_oscillation_hashlib(mock_anthropic)
     provider._save_token_usage = AsyncMock()
     provider._log_tool_call = AsyncMock()
 
-    with patch("monika.infrastructure.providers.anthropic_provider.ToolExecutor") as mock_executor_cls:
+    with patch("monika.application.analysis.tools.tool_executor.ToolExecutor") as mock_executor_cls:
         mock_executor = AsyncMock()
         mock_executor.execute = AsyncMock(return_value={"bars": [1, 2, 3]})
         mock_executor_cls.return_value = mock_executor

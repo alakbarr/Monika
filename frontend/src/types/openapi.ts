@@ -69,6 +69,11 @@ export interface BenchmarkRunRequest {
   use_fixtures?: boolean | null;
 }
 
+export interface Body_upload_image_api_v1_uploads_post {
+  file: string;
+  session_id?: string;
+}
+
 export interface BulkBreakevenRequest {
   /** Only move positions currently in profit to breakeven */
   only_profit?: boolean;
@@ -310,6 +315,16 @@ export interface TriggerCycleRequest {
   reason?: string;
   /** Optional target symbol for ad-hoc analysis */
   symbol?: string | null;
+}
+
+export interface UploadRefResponse {
+  bytes_total: number;
+  height: number;
+  locator: string;
+  mime_type: string;
+  sha256: string;
+  upload_id: string;
+  width: number;
 }
 
 export interface ValidationError {
@@ -699,6 +714,9 @@ export interface ApiEndpoints {
   };
   'GET /api/v1/triggers': {
     summary: 'Get Trade Triggers';
+  };
+  'POST /api/v1/uploads': {
+    summary: 'Upload Image';
   };
   'GET /api/v1/vix': {
     summary: 'Get Vix';

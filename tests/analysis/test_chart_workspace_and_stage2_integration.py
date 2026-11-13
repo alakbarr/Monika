@@ -28,7 +28,7 @@ import pandas as pd
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.application.analysis.calculators.confluence_calculator import calculate_confluence
 from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
 from monika.application.analysis.validators.in_harness_grounding import extract_verified_anchors

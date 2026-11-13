@@ -4,7 +4,7 @@ Unit tests for Programmatic Tool Calling (PTC) execution (H2).
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler
 from monika.application.analysis.tools.ptc_engine import (
     PTCEngine,
     generate_typed_python_stubs,

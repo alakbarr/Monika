@@ -37,8 +37,8 @@ from monika.interfaces.dashboard.routes import (
 
 
 def test_modular_routers_exported_and_mounted():
-    """Verify all 13 routers are properly populated and included in all_routers."""
-    assert len(all_routers) == 13
+    """Verify all 14 routers are properly populated and included in all_routers."""
+    assert len(all_routers) == 14
     assert system_router in all_routers
     assert tokens_router in all_routers
     assert config_router in all_routers

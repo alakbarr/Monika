@@ -1365,6 +1365,7 @@
     - `__init__(endpoint: str, batch_size: int, flush_interval_s: float, ...)`
     - `is_enabled() -> bool`
     - `export_span(span_dict: dict[str, Any])` - *Queue a span for export. No-op if disabled.*
+    - `async flush_async() -> bool` - *Non-blocking OTLP/HTTP export via aiohttp with 5s timeout.*
 
 #### `spans.py`
 - **Path**: [`src/monika/core/telemetry/tracing/spans.py`](src/monika/core/telemetry/tracing/spans.py)
@@ -5533,20 +5534,6 @@
 - **Top-Level Functions**:
   - `build_filtered_review_history(messages: Sequence[dict[str, Any]], pending_tool_name: str, pending_args: dict[str, Any]) -> str`: Build filtered history and pending action XML for safety review.
 
-#### `agent_harness.py` - *File: src/monika/application/agent/harness/agent_harness.py*
-- **Path**: [`src/monika/application/agent/harness/agent_harness.py`](src/monika/application/agent/harness/agent_harness.py)
-- **Classes**:
-  - `class AgentHarness`: Unified ReAct Agent Execution Harness.
-    - `__init__(llm_client: Any, settings: Optional[dict], max_tool_turns: int, ...)` - *Initialize the Agent Harness.*
-    - `enqueue_steering(content: str, sender: str, mode: str) -> None` - *Enqueue an external steering directive or follow-up task.*
-    - `compute_tool_signature(tool_name: str, tool_input: Any) -> str` - *Generate deterministic hash signature for tool name and argument payload.*
-    - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Determine if a stage has an indispensable conclusion tool.*
-    - `async run_agent(session: Optional[AsyncSession], system_prompt: Any, user_message: Union[str, list[dict[str, Any]]], ...) -> dict` - *Execute full ReAct agent lifecycle starting from single user message.*
-    - `async run_unified_loop(session: Optional[AsyncSession], system_prompt: Any, messages: list, ...) -> Any` - *Execute multi-turn ReAct turns using the event-sourced UnifiedAgentLoop engine.*
-    - `async run_agent_from_messages(session: Optional[AsyncSession], system_prompt: Any, messages: list, ...) -> dict` - *Execute multi-turn tool calling loop continuing from existing message history.*
-- **Top-Level Functions**:
-  - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`
-
 #### `anti_slop_gate.py` - *Deterministic Anti-Slop Quality Gate & Sentence-Boundary Text Distiller.*
 - **Path**: [`src/monika/application/agent/harness/anti_slop_gate.py`](src/monika/application/agent/harness/anti_slop_gate.py)
 - **Classes**:
@@ -5788,6 +5775,18 @@
 - **Top-Level Functions**:
   - `async invoke_structured_or_freetext(llm_client: Any, prompt: str, schema: Type[BaseModel], ...) -> str`: Attempt structured output; fall back to free text on failure.
 
+#### `subagent_coordinator.py`
+- **Path**: [`src/monika/application/agent/harness/subagent_coordinator.py`](src/monika/application/agent/harness/subagent_coordinator.py)
+- **Classes**:
+  - `class SubagentCoordinator`: Container-scoped coordinator for subagent execution:
+    - `__init__(max_concurrent_llm_calls: int, max_depth: int, db_path: Optional[Path]) -> None`
+    - `semaphore() -> asyncio.Semaphore` - *Bind semaphore lazily to the running event loop to avoid cross-loop errors in tests.*
+    - `async llm_slot() -> AsyncIterator[None]` - *Acquire an active LLM execution slot (never held across `wait_subagent`).*
+    - `async wait_subagent(awaitable: Awaitable[T]) -> T` - *Await a child subagent without holding a parent LLM slot.*
+    - `record_run_start(parent_session_id: str, role_name: str, depth: int, ...) -> str` - *Insert a `running` row into `subagent_runs` in SQLite WAL.*
+    - `record_run_finish(run_id: str, status: str, result_summary: Optional[str], ...) -> None` - *Update a `subagent_runs` row to `completed`, `failed`, or `timed_out`.*
+    - `get_run(run_id: str) -> Optional[dict[str, Any]]` - *Fetch a persisted `subagent_runs` row by `run_id`.*
+
 #### `symbol_segment_planner.py` - *Symbol Concurrency Segment Planner for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/symbol_segment_planner.py`](src/monika/application/agent/harness/symbol_segment_planner.py)
 - **Classes**:
@@ -5921,10 +5920,14 @@
     - `to_dict() -> Dict[str, Any]` - *Convert result to standard dictionary.*
   - `class UnifiedAgentLoop`: Unified agent turn/step execution loop backed by SessionSurface.
     - `__init__(llm_client: Any, tool_executor: Optional[Any], settings: Optional[Dict[str, Any]], ...) -> None`
+    - `enqueue_steering(content: str, sender: str, mode: str) -> None` - *Queue an in-flight steering or follow-up directive.*
     - `get_mandatory_tool_for_stage(stage_name: str) -> Optional[str]` - *Return mandatory submission tool for trading analysis stages.*
-    - `async run_loop(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
-    - `async run_agent_from_messages(session: Optional[AsyncSession], system_prompt: str, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop.*
+    - `compute_tool_signature(tool_name: str, arguments: Any) -> str` - *Compute deterministic MD5 signature for a tool call and its arguments.*
+    - `async run_loop(session: Optional[AsyncSession], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).*
+    - `async run_agent(session: Optional[AsyncSession], system_prompt: Any, user_message: Any, ...) -> AgentExecutionResult` - *Compatibility wrapper building initial user message and routing onto run_loop.*
+    - `async run_agent_from_messages(session: Optional[AsyncSession], system_prompt: Any, messages: List[Dict[str, Any]], ...) -> AgentExecutionResult` - *Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop.*
 - **Top-Level Functions**:
+  - `calculate_turn_cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate estimated turn cost in USD via the canonical pricing engine.
   - `resolve_domain_turn_budgets(settings: Optional[Dict[str, Any]], domain_profile: str, task_role: Optional[str]) -> tuple[Optional[float], Optional[float]]`: Resolve (max_turn_cost_usd, max_wall_clock_seconds) from harness.domain_budgets and TaskRoleConfig.
 
 #### `user_approval_service.py` - *Unified Fail-Closed User Approval Service.*
@@ -6083,9 +6086,6 @@
     - `__init__()`
     - `async execute_analysis_cycle(session: AsyncSession, asset_universe: List[str], forced: bool) -> List[TradeProposal]` - *Executes a complete market analysis cycle for the given asset universe.*
     - `get_pipeline_telemetry() -> Dict[str, Any]` - *Returns pipeline-specific telemetry and performance metrics for the dashboard.*
-
-#### `prompt_sections.py` - *Compatibility adapter re-exporting unified PromptSectionRegistry from prompt.prompt_section_registry.*
-- **Path**: [`src/monika/application/analysis/prompt_sections.py`](src/monika/application/analysis/prompt_sections.py)
 
 #### `scenario_tree.py` - *DAG-based Scenario Tree for Multi-Hypothesis Trading Analysis.*
 - **Path**: [`src/monika/application/analysis/scenario_tree.py`](src/monika/application/analysis/scenario_tree.py)
@@ -8446,6 +8446,17 @@
   - `async handle_chart_vision_analyze(params: ChartVisionInput, context: Optional[Any]) -> Dict[str, Any]`: Ingests and analyzes a financial price chart image with 256 KB clamp and repeat guard.
   - `store_validated_upload(raw_bytes: bytes, session_id: str, max_bytes: int, ...) -> Dict[str, Any]`: Validate, orient (EXIF transpose), strip EXIF/metadata, and persist an uploaded
 
+#### `plan_mode_tools.py`
+- **Path**: [`src/monika/application/analysis/tools/domain/plan_mode_tools.py`](src/monika/application/analysis/tools/domain/plan_mode_tools.py)
+- **Classes**:
+  - `class EnterPlanModeInput(BaseModel)`: Input schema for entering read-only plan mode.
+  - `class ProposePlanInput(BaseModel)`: Input schema for proposing a structured execution plan.
+  - `class ExitPlanModeInput(BaseModel)`: Input schema for exiting plan mode after plan approval.
+- **Top-Level Functions**:
+  - `async handle_enter_plan_mode(params: EnterPlanModeInput, context: Optional[Any]) -> Dict[str, Any]`: Activate read-only Plan Mode so mutating tools are blocked until plan approval.
+  - `async handle_propose_plan(params: ProposePlanInput, context: Optional[Any]) -> Dict[str, Any]`: Submit a structured plan for user review before exiting Plan Mode.
+  - `async handle_exit_plan_mode(params: ExitPlanModeInput, context: Optional[Any]) -> Dict[str, Any]`: Exit Plan Mode when approved, restoring full tool execution.
+
 #### `position_handlers.py` - *Position, portfolio, and risk inspection tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/domain/position_handlers.py`](src/monika/application/analysis/tools/domain/position_handlers.py)
 - **Classes**:
@@ -8937,13 +8948,6 @@
   - `async handle_calculate_margin(args: dict, session: Optional[AsyncSession], settings: Optional[dict], ...) -> dict`
   - `async handle_set_trailing_stop(args: dict, session: Optional[AsyncSession], settings: Optional[dict], ...) -> dict`
 
-#### `ptc_handler.py` - *Programmatic Tool Calling (PTC) Handler — Subprocess Sandbox.*
-- **Path**: [`src/monika/application/analysis/tools/handlers/ptc_handler.py`](src/monika/application/analysis/tools/handlers/ptc_handler.py)
-- **Classes**:
-  - `class PTCHandler`: Execute agent-generated Python code in subprocess with tool RPC access.
-    - `__init__(tool_executor: Any, settings: Optional[dict])`
-    - `async execute(code: str, allowed_tools: Optional[list]) -> dict` - *Run Python code in isolated subprocess.*
-
 #### `scratchpad.py` - *Scratchpad tool handlers: working memory anchors for intermediate calculations.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/scratchpad.py`](src/monika/application/analysis/tools/handlers/scratchpad.py)
 - **Classes**:
@@ -9379,8 +9383,14 @@
 - **Classes**:
   - `class CodeExecutionRpcServer`: Host-side Loopback TCP RPC Server for Programmatic Tool Calling.
     - `__init__(allowed_tools: Optional[FrozenSet[str] | Set[str]], max_tool_calls: int, dispatch_fn: Optional[Callable[[str, Dict[str, Any]], str]], ...)`
+    - `token() -> str` - *Alias for rpc_token.*
+    - `close() -> None` - *Synchronous close alias for stop().*
+    - `async wait_closed() -> None` - *Async wait_closed compatibility helper.*
     - `start() -> int` - *Bind to ephemeral loopback port and start background listener thread.*
     - `stop() -> None` - *Stop server, close socket, and clean up active client threads.*
+  - `class PTCExecutor`: Canonical PTC 2.0 executor backed by AST safety validation, CodeExecutionRpcServer, and `-I -B` subprocess.
+    - `__init__(tool_executor: Any, settings: Optional[Dict[str, Any]]) -> None`
+    - `async execute(code: str, allowed_tools: Optional[List[str]]) -> Dict[str, Any]`
 - **Top-Level Functions**:
   - `generate_monika_tools_client_code(port: int, token: str, allowed_tools: Set[str] | FrozenSet[str], ...) -> str`: Generate client stub script to be injected into the execution sandbox environment.
   - `render_tools_sdk_py(tool_schemas: List[Dict[str, Any]]) -> str`: Generate clean Python TypedDict and Tools(Protocol) type stub documentation
@@ -10042,6 +10052,7 @@
     - `load_fixtures() -> List[Dict[str, Any]]` - *Loads all golden scenario fixtures from the fixtures directory.*
     - `evaluate_single_decision(fixture: Dict[str, Any], decision_data: Dict[str, Any]) -> DecisionEvaluation` - *Evaluates a single decision against a scenario fixture using all validation layers:*
     - `run_ab_benchmark(baseline_decisions: Dict[str, Dict[str, Any]], candidate_decisions: Dict[str, Dict[str, Any]], experiment_name: str) -> ABReport` - *Executes an A/B evaluation between baseline and candidate decision sets*
+    - `async run_keyless_multi_turn_corpus() -> Dict[str, Any]` - *Execute a deterministic, keyless multi-turn CI corpus across all golden fixtures*
 
 #### `harness_audit.py` - *Hermetic Agent-Harness Audit Suite.*
 - **Path**: [`src/monika/application/evals/harness_audit.py`](src/monika/application/evals/harness_audit.py)
@@ -11412,16 +11423,6 @@
 #### `__init__.py` - *Monika Application Service Layer.*
 - **Path**: [`src/monika/application/services/__init__.py`](src/monika/application/services/__init__.py)
 
-#### `general_harness_service.py` - *General Harness Application Service.*
-- **Path**: [`src/monika/application/services/general_harness_service.py`](src/monika/application/services/general_harness_service.py)
-- **Classes**:
-  - `class GeneralHarnessService`: Canonical Application Service managing multi-purpose harness and execution environments.
-    - `async create_terminal_session(session_id: Optional[str], cols: int, rows: int) -> PtySession` - *Create or retrieve a safe, TerminalGuard-inspected interactive PTY terminal session.*
-    - `async close_terminal_session(session_id: str) -> bool` - *Terminate and clean up active terminal session.*
-    - `async dispatch_tool(tool_name: str, arguments: Dict[str, Any], context: Any) -> str` - *Execute tool through centralized UnifiedToolRegistry with security interceptors.*
-    - `get_toolset_schema(toolset: str, format: str) -> List[Dict[str, Any]]` - *Return serialized tool schemas for specified toolset ('TRADING', 'DEVELOPER', 'RESEARCH').*
-    - `get_toolset_names(toolset: str) -> List[str]` - *Return list of tool names belonging to toolset.*
-
 #### `market_data_service.py` - *Market Data Application Service.*
 - **Path**: [`src/monika/application/services/market_data_service.py`](src/monika/application/services/market_data_service.py)
 - **Classes**:
@@ -12087,44 +12088,27 @@
 
 ### Folder: `src/monika/infrastructure/browser` <a id="folder-srcmonikainfrastructurebrowser"></a>
 
-#### `__init__.py` - *Session-Attached Browser Automation Package.*
+#### `__init__.py` - *Playwright-backed SSRF-isolated Browser Automation Package.*
 - **Path**: [`src/monika/infrastructure/browser/__init__.py`](src/monika/infrastructure/browser/__init__.py)
 
 #### `playwright_controller.py` - *Playwright-backed live browser automation controller.*
 - **Path**: [`src/monika/infrastructure/browser/playwright_controller.py`](src/monika/infrastructure/browser/playwright_controller.py)
 - **Classes**:
+  - `class BrowserPageSnapshot`: Compressed semantic DOM snapshot of a Playwright page.
+    - `to_dict() -> Dict[str, Any]`
   - `class PlaywrightUnavailableError(RuntimeError)`: Raised fail-closed when Playwright or a live browser session is unavailable.
   - `class PlaywrightBrowserController`: Real Playwright browser session controller for interactive click and type actions.
     - `__init__() -> None`
     - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
     - `async click(session_id: str, selector: str) -> bool`
     - `async type_text(session_id: str, selector: str, text: str) -> bool`
-    - `async close_session(session_id: str) -> None`
+    - `async close_session(session_id: str) -> bool`
     - `async close() -> None` - *Close all pages, Chromium browser, Playwright driver, and SSRF proxy.*
     - `build_aria_refs(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Assign compact sequential ARIA refs (`e1`, `e2`, ...) to interactive elements.*
-
-#### `session_browser.py` - *Session-Attached Browser Automation Engine.*
-- **Path**: [`src/monika/infrastructure/browser/session_browser.py`](src/monika/infrastructure/browser/session_browser.py)
-- **Classes**:
-  - `class BrowserPageSnapshot`: Represents a compressed page state snapshot returned to the agent.
-    - `to_dict() -> Dict[str, Any]`
-  - `class CompactDomExtractor(HTMLParser)`: Strips noise (scripts, styles, tracking pixels) and extracts an indented,
-    - `__init__()`
-    - `title() -> str`
-    - `get_compressed_dom() -> str`
-    - `handle_starttag(tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None`
-    - `handle_endtag(tag: str) -> None`
-    - `handle_data(data: str) -> None`
-  - `class BrowserSession`: Encapsulates state for an individual persistent browser session.
-  - `class SessionBrowserController`: Central controller for state-isolated browser automation.
-    - `__init__(data_root: Optional[Path])`
-    - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Navigates to URL and compresses the returned DOM structure.*
-    - `async click(session_id: str, target: str) -> bool` - *Click an interactive link (HTTP navigation) or delegate live DOM click to Playwright.*
-    - `async type_text(session_id: str, target_name: str, text: str) -> bool` - *Enter text into a live form input field via Playwright (fail-closed if unavailable).*
-    - `async get_snapshot(session_id: str) -> Optional[BrowserPageSnapshot]` - *Returns the current page snapshot for the session.*
-    - `async close_session(session_id: str) -> bool` - *Terminates and clears the session.*
+    - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Navigate session page to `url` and return a semantic snapshot.*
+    - `async get_snapshot(session_id: str) -> Optional[BrowserPageSnapshot]` - *Return semantic snapshot of an active browser session page, or None.*
 - **Top-Level Functions**:
-  - `get_session_browser_controller() -> SessionBrowserController`: Return process singleton SessionBrowserController.
+  - `get_playwright_browser_controller() -> PlaywrightBrowserController`: Return shared PlaywrightBrowserController instance.
 
 #### `ssrf_proxy.py` - *Localhost SSRF-Enforcing HTTP/CONNECT Proxy for Playwright Browser Isolation.*
 - **Path**: [`src/monika/infrastructure/browser/ssrf_proxy.py`](src/monika/infrastructure/browser/ssrf_proxy.py)
@@ -12844,6 +12828,13 @@
     - `import_session_json(data: Dict[str, Any], override_session_id: Optional[str]) -> str` - *Imports a standardized session bundle into the WAL database.*
 - **Top-Level Functions**:
   - `derive_session_title(messages: List[Dict[str, Any]]) -> str`: Derives an informative session title from the first meaningful user message.
+
+#### `sqlite_wal.py`
+- **Path**: [`src/monika/infrastructure/database/sqlite_wal.py`](src/monika/infrastructure/database/sqlite_wal.py)
+- **Top-Level Functions**:
+  - `get_default_harness_db_path() -> Path`: Return canonical SQLite WAL database path for harness runtime state.
+  - `open_wal_connection(db_path: Optional[Path]) -> sqlite3.Connection`: Open a SQLite connection configured with WAL journaling, NORMAL sync,
+  - `ensure_harness_wal_schema(conn: sqlite3.Connection) -> None`: Create subagent_runs, task_board, and cron_deliveries tables idempotently.
 
 ### Folder: `src/monika/infrastructure/database/domain_models` <a id="folder-srcmonikainfrastructuredatabasedomainmodels"></a>
 

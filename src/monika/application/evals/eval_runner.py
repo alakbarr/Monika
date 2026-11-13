@@ -204,3 +204,89 @@ class ABEvalRunner:
             candidate_results=candidate_evals,
             name=experiment_name,
         )
+
+    async def run_keyless_multi_turn_corpus(self) -> Dict[str, Any]:
+        """
+        Execute a deterministic, keyless multi-turn CI corpus across all golden fixtures
+        using UnifiedAgentLoop and a scripted replay client (zero external API keys).
+        """
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+
+        class _ScriptedReplayClient:
+            def __init__(self, expected_decision: str, symbol: str) -> None:
+                self._expected = expected_decision
+                self._symbol = symbol
+                self._step = 0
+
+            async def generate_with_tools(self, **kwargs: Any) -> Any:
+                self._step += 1
+                if self._step == 1:
+                    return {
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": "call_eval_1",
+                                "name": "echo_eval",
+                                "input": {"symbol": self._symbol},
+                            }
+                        ],
+                        "usage": {"input_tokens": 120, "output_tokens": 25},
+                        "stop_reason": "tool_use",
+                    }
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": json.dumps({"decision": self._expected, "symbol": self._symbol}),
+                        }
+                    ],
+                    "usage": {"input_tokens": 140, "output_tokens": 20},
+                    "stop_reason": "end_turn",
+                }
+
+        async def _echo_tool(**kwargs: Any) -> Dict[str, Any]:
+            return {"ok": True, "symbol": kwargs.get("symbol", "EURUSD")}
+
+        fixtures = self.load_fixtures()
+        results: List[Dict[str, Any]] = []
+        for fix in fixtures:
+            scen_id = str(fix.get("scenario_id") or "unknown")
+            symbol = str(fix.get("symbol") or "EURUSD")
+            expected = str(fix.get("expected_decision") or "WAIT")
+            client = _ScriptedReplayClient(expected_decision=expected, symbol=symbol)
+            loop = UnifiedAgentLoop(
+                llm_client=client,
+                domain_profile="eval_ci",
+                task_role="eval_runner",
+            )
+            res = await loop.run_agent_from_messages(
+                session=None,
+                system_prompt="Deterministic CI corpus evaluator.",
+                messages=[{"role": "user", "content": f"Evaluate scenario {scen_id} for {symbol}."}],
+                tools=[
+                    {
+                        "name": "echo_eval",
+                        "description": "Echo evaluation context",
+                        "input_schema": {"type": "object", "properties": {"symbol": {"type": "string"}}},
+                    }
+                ],
+                stage_name=f"ci_corpus_{scen_id}",
+                tool_executor=_echo_tool,
+                max_turns=4,
+            )
+            results.append(
+                {
+                    "scenario_id": scen_id,
+                    "success": bool(res.get("success")),
+                    "turns": int(res.get("turns", 0)),
+                    "final_text": str(res.get("final_text", "")),
+                }
+            )
+
+        passed = sum(1 for r in results if r["success"])
+        return {
+            "total": len(results),
+            "passed": passed,
+            "all_passed": passed == len(results) and len(results) > 0,
+            "results": results,
+        }

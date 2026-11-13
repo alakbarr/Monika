@@ -321,7 +321,7 @@ class _MockResponse:
 
 def test_agent_harness_preserves_thinking_and_redacted_blocks_anthropic():
     """AgentHarness._normalize_response_content preserves ThinkingBlock and RedactedThinkingBlock."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = MagicMock()
     mock_client.provider = "anthropic"
@@ -350,7 +350,7 @@ def test_agent_harness_preserves_thinking_and_redacted_blocks_anthropic():
 
 def test_agent_harness_preserves_openai_and_gemini_signatures():
     """AgentHarness preserves thought_signature, reasoning_details, and extra_content on choice.message."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = MagicMock()
     mock_client.provider = "openai"
@@ -387,7 +387,7 @@ def test_agent_harness_preserves_openai_and_gemini_signatures():
 @pytest.mark.asyncio
 async def test_agent_harness_fallback_swap_and_signature_transformation():
     """Failover swaps client and calls transform_messages_for_target_model to strip foreign signatures."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     primary_client = MagicMock()
     primary_client.provider = "anthropic"
@@ -439,7 +439,7 @@ async def test_agent_harness_fallback_swap_and_signature_transformation():
 @pytest.mark.asyncio
 async def test_agent_harness_outer_follow_up_queue_turn_extension():
     """Follow-up queue message on last turn extends effective_max_turns rather than being dropped."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = MagicMock()
     mock_client.provider = "openai"
@@ -473,7 +473,7 @@ async def test_agent_harness_outer_follow_up_queue_turn_extension():
 @pytest.mark.asyncio
 async def test_agent_harness_populates_stop_gate_context(tmp_path):
     """Tool execution updates turn_state.stop_gate_context (mutated_files and verification_commands_run)."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
     from monika.application.agent.harness.physical_deliverable_gate import PhysicalDeliverableGate
 
     # Ensure hermetic workspace file exists so deliverable gate passes
@@ -519,7 +519,7 @@ async def test_agent_harness_populates_stop_gate_context(tmp_path):
 @pytest.mark.asyncio
 async def test_agent_harness_load_tool_category_activation():
     """Executing load_tool_category appends new tool definitions to active_tools in sorted order."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = MagicMock()
     mock_client.provider = "openai"
@@ -569,7 +569,7 @@ async def test_agent_harness_load_tool_category_activation():
 @pytest.mark.asyncio
 async def test_agent_harness_escalating_repeat_tool_reminder():
     """Repeat call at count 2 gets advisory reminder appended; hard-suppressed at count >= threshold."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = MagicMock()
     mock_client.provider = "openai"

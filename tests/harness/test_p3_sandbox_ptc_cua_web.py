@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from monika.application.analysis.tools.domain.computer_use_tool import ComputerUseInput, handle_computer_use
-from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler
 from monika.infrastructure.data_ingestion.sources.web_reader import WebReader
 from monika.infrastructure.sandboxes.local_backend import LocalTerminalBackend
 

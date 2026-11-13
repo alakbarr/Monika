@@ -6,7 +6,7 @@ import pytest
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse, MockBlock
 
 

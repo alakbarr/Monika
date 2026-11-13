@@ -8,7 +8,7 @@ Memvalidasi:
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler
 from monika.application.analysis.tools.kernel.sandbox_runner import validate_code_ast
 
 

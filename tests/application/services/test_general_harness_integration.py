@@ -5,13 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from monika.application.services.general_harness_service import GeneralHarnessService
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 
 @pytest.mark.asyncio
 async def test_developer_toolset_includes_file_tools():
-    names = GeneralHarnessService.get_toolset_names("DEVELOPER")
+    names = list(unified_tool_registry.list_toolset_names("DEVELOPER"))
     assert "read_file" in names
     assert "write_file" in names
     assert "patch" in names

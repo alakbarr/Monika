@@ -306,6 +306,25 @@
         "title": "BenchmarkRunRequest",
         "type": "object"
       },
+      "Body_upload_image_api_v1_uploads_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "session_id": {
+            "default": "default",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_image_api_v1_uploads_post",
+        "type": "object"
+      },
       "BulkBreakevenRequest": {
         "properties": {
           "only_profit": {
@@ -1484,6 +1503,50 @@
           }
         },
         "title": "TriggerCycleRequest",
+        "type": "object"
+      },
+      "UploadRefResponse": {
+        "description": "Structured reference returned after sanitizing and storing an uploaded image.",
+        "properties": {
+          "bytes_total": {
+            "title": "Bytes Total",
+            "type": "integer"
+          },
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "locator": {
+            "title": "Locator",
+            "type": "string"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "upload_id": {
+            "title": "Upload Id",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "upload_id",
+          "locator",
+          "mime_type",
+          "bytes_total",
+          "width",
+          "height",
+          "sha256"
+        ],
+        "title": "UploadRefResponse",
         "type": "object"
       },
       "ValidationError": {
@@ -6692,6 +6755,48 @@
         ]
       }
     },
+    "/api/v1/uploads": {
+      "post": {
+        "description": "Validate, EXIF-strip, and persist an uploaded PNG/JPEG/WEBP image (max 10 MiB).",
+        "operationId": "upload_image_api_v1_uploads_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_image_api_v1_uploads_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadRefResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Image",
+        "tags": [
+          "Uploads"
+        ]
+      }
+    },
     "/api/v1/vix": {
       "get": {
         "description": "Data historis VIX untuk chart sparkline.",
@@ -6759,7 +6864,7 @@
     },
     "/api/v1/webhooks/tradingview": {
       "post": {
-        "description": "Ingress point for TradingView Webhook Alerts.\nNormalizes Pine Script alerts and routes to the internal event pipeline.",
+        "description": "Ingress point for TradingView Webhook Alerts.\nVerifies raw-body HMAC signature, timestamp, and durable SQLite nonce BEFORE normalization.",
         "operationId": "tradingview_webhook_api_v1_webhooks_tradingview_post",
         "responses": {
           "200": {
@@ -6919,7 +7024,7 @@
     },
     "/webhooks/tradingview": {
       "post": {
-        "description": "Ingress point for TradingView Webhook Alerts.\nNormalizes Pine Script alerts and routes to the internal event pipeline.",
+        "description": "Ingress point for TradingView Webhook Alerts.\nVerifies raw-body HMAC signature, timestamp, and durable SQLite nonce BEFORE normalization.",
         "operationId": "tradingview_webhook_webhooks_tradingview_post",
         "responses": {
           "200": {

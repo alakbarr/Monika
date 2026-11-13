@@ -146,11 +146,12 @@ def test_skills_guard_detects_inline_shell_in_markdown(tmp_path):
 
 
 def test_skills_hub_evaluates_inline_shells_as_safe_noop():
-    """Verify SkillsHub._evaluate_inline_shells does not execute commands and preserves text."""
+    """Verify SkillsHub._evaluate_inline_shells blocks inline shell execution safely."""
     hub = SkillsHub()
     unsafe_text = "Before !`echo pwned` After"
     safe_result = hub._evaluate_inline_shells(unsafe_text, cwd=".")
-    assert safe_result == unsafe_text
+    assert "[blocked_inline_shell_command]" in safe_result
+    assert "echo pwned" not in safe_result
 
 
 def test_turn_tool_round_mutation_classification():

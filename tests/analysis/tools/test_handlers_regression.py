@@ -20,7 +20,7 @@ from monika.application.analysis.tools.handlers.sentiment_data import (
     GetFxssiSentimentHandler,
 )
 from monika.application.analysis.tools.handlers.timesfm import handle_get_timesfm_forecast
-from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler
 
 
 @pytest.mark.asyncio

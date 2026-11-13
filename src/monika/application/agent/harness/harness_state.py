@@ -6,6 +6,8 @@ Enforces loop invariants, phase actions, and structured execution lifecycle.
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -176,6 +178,116 @@ class HarnessState:
         return self.turn_count >= self.max_turns
 
 
+def _enforce_role_alternation(messages: List[dict]) -> List[dict]:
+    """Repair message sequences to maintain strict role alternation."""
+    if not messages:
+        return messages
+
+    repaired: List[dict] = []
+    if messages[0].get("role") == "assistant":
+        repaired.append({"role": "user", "content": "[System: Begin analysis.]"})
+    repaired.append(dict(messages[0]))
+
+    for i in range(1, len(messages)):
+        curr = dict(messages[i])
+        prev = repaired[-1]
+        curr_role = curr.get("role")
+        prev_role = prev.get("role")
+
+        if curr_role == "assistant" and prev_role == "assistant":
+            repaired.append({"role": "user", "content": "[System: Continue with your analysis.]"})
+            repaired.append(curr)
+        elif curr_role == "user" and prev_role == "user":
+            prev_content = prev.get("content", "")
+            curr_content = curr.get("content", "")
+            if isinstance(prev_content, str) and isinstance(curr_content, str):
+                prev["content"] = f"{prev_content}\n\n{curr_content}"
+            elif isinstance(prev_content, list) and isinstance(curr_content, list):
+                prev["content"] = list(prev_content) + list(curr_content)
+            elif isinstance(prev_content, list) and isinstance(curr_content, str):
+                prev["content"] = list(prev_content) + [{"type": "text", "text": curr_content}]
+            elif isinstance(prev_content, str) and isinstance(curr_content, list):
+                prev["content"] = [{"type": "text", "text": prev_content}] + list(curr_content)
+            else:
+                prev["content"] = f"{str(prev_content)}\n\n{str(curr_content)}"
+        else:
+            repaired.append(curr)
+
+    return repaired
+
+
+def _check_truncation(response: Any, stop_reason: str = "", content: Optional[str] = None) -> bool:
+    """Detect if LLM response was truncated (stop_reason == 'length' or 'max_tokens' or premature cut)."""
+    reasons = [stop_reason]
+    for attr in ("stop_reason", "finish_reason"):
+        if hasattr(response, attr):
+            reasons.append(getattr(response, attr, ""))
+    if hasattr(response, "choices") and response.choices:
+        choice = response.choices[0]
+        reasons.append(
+            choice.get("finish_reason", "") if isinstance(choice, dict) else getattr(choice, "finish_reason", "")
+        )
+    if isinstance(response, dict):
+        reasons.append(response.get("stop_reason", ""))
+        reasons.append(response.get("finish_reason", ""))
+        choices = response.get("choices")
+        if isinstance(choices, list) and choices:
+            fc = choices[0]
+            reasons.append(fc.get("finish_reason", "") if isinstance(fc, dict) else getattr(fc, "finish_reason", ""))
+
+    if any(str(r).lower() in ("length", "max_tokens") for r in reasons if r):
+        return True
+
+    if content and isinstance(content, str) and len(content.strip()) > 80:
+        clean = content.strip()
+        if not re.search(r'[.!?。！？}\]"\'`]\s*$', clean):
+            raw_reasons = [str(r).lower() for r in reasons if r]
+            if "stop" in raw_reasons or "end_turn" in raw_reasons:
+                return True
+    return False
+
+
+def _fail_truncated_tool_calls(tool_use_blocks: list) -> list:
+    """Return error results for all tool calls from a truncated response."""
+    results = []
+    for i, b in enumerate(tool_use_blocks):
+        t_id = b.get("id") if isinstance(b, dict) else getattr(b, "id", None)
+        if not t_id and isinstance(b, dict):
+            t_id = b.get("tool_call_id") or b.get("tool_use_id")
+        if not t_id:
+            t_id = f"truncated_{i}"
+
+        t_name = b.get("name") if isinstance(b, dict) else getattr(b, "name", None)
+        if not t_name and isinstance(b, dict) and "function" in b:
+            fn = b["function"]
+            t_name = fn.get("name") if isinstance(fn, dict) else getattr(fn, "name", "tool")
+        elif not t_name and hasattr(b, "function"):
+            fn = getattr(b, "function")
+            t_name = getattr(fn, "name", "tool")
+        t_name = str(t_name or "tool")
+
+        results.append(
+            {
+                "type": "tool_result",
+                "tool_use_id": str(t_id),
+                "name": t_name,
+                "content": json.dumps(
+                    {
+                        "status": "refused_truncated_response",
+                        "error": (
+                            "[SYSTEM ERROR] Your previous response was truncated by the output token limit. "
+                            "Tool call arguments are likely incomplete/corrupted and were NOT executed. "
+                            "Reduce your reasoning length and re-issue the tool call with complete arguments. "
+                            "Do NOT repeat the same call verbatim."
+                        ),
+                    }
+                ),
+                "is_error": True,
+            }
+        )
+    return results
+
+
 def prepare_turn_phase(state: HarnessState, current_messages: List[dict]) -> PhaseVerdict:
     """Pre-LLM phase: Validate turn bounds and enforce role alternation."""
     if state.is_turn_limit_reached():
@@ -185,9 +297,7 @@ def prepare_turn_phase(state: HarnessState, current_messages: List[dict]) -> Pha
         )
 
     state.turn_count += 1
-    from monika.application.agent.harness.agent_harness import AgentHarness
-
-    role_safe = AgentHarness._enforce_role_alternation(current_messages)
+    role_safe = _enforce_role_alternation(current_messages)
     return PhaseVerdict(
         action=PhaseAction.CONTINUE,
         messages=role_safe,
@@ -203,18 +313,17 @@ def evaluate_response_phase(
     reasoning_content: Optional[str] = None,
 ) -> PhaseVerdict:
     """Post-LLM phase: Check truncation, safety refusals, and response quality."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
     from monika.application.agent.harness.error_classifier import ErrorClassifier, RecoveryAction
 
     # 1. Truncation guard
-    if AgentHarness._check_truncation(response, stop_reason):
+    if _check_truncation(response, stop_reason):
         tool_blocks = [
             b
             for b in (assistant_content or [])
             if (b.get("type") if isinstance(b, dict) else getattr(b, "type", None)) == "tool_use"
         ]
         if tool_blocks:
-            tool_results = AgentHarness._fail_truncated_tool_calls(tool_blocks)
+            tool_results = _fail_truncated_tool_calls(tool_blocks)
             return PhaseVerdict(
                 action=PhaseAction.CONTINUE,
                 tool_results=tool_results,

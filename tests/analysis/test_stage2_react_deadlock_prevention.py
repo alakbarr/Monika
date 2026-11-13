@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.application.analysis.tools.executor import ToolExecutor
 from monika.application.analysis.tools.tool_guardrails import ReadBeforeActGuard
 from monika.domain.risk.risk_gate import RiskGate
@@ -226,7 +226,9 @@ async def test_submit_asset_analysis_auto_sizing_fallback(mock_calc_conf):
             return mock_swings
         elif "sr_zones" in query:
             return mock_swings
-        return mock_brief
+        elif "vix_data" in query:
+            return mock_cfg
+        return mock_cfg
 
     mock_session.execute = AsyncMock(side_effect=execute_side_effect)
 

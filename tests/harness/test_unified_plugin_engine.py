@@ -131,12 +131,15 @@ async def test_hook_timeout_isolation(test_container):
     engine = PluginEngine(container=test_container, event_bus=test_container.get("event_bus"))
     plugin = SlowHookPlugin()
 
-    engine.register_plugin(plugin)
-    assert len(engine.manager.get_handlers("pre_tool_call")) >= 1
+    try:
+        engine.register_plugin(plugin)
+        assert len(engine.manager.get_handlers("pre_tool_call")) >= 1
 
-    # Emitting pre_tool_call should not hang or crash when handler exceeds timeout
-    # Handler will be cancelled/timed out, but emit should complete without raising
-    await engine.manager.emit("pre_tool_call", timeout_seconds=0.05, tool_name="test_tool")
+        # Emitting pre_tool_call should not hang or crash when handler exceeds timeout
+        # Handler will be cancelled/timed out, but emit should complete without raising
+        await engine.manager.emit("pre_tool_call", timeout_seconds=0.05, tool_name="test_tool")
+    finally:
+        engine.manager.clear()
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,6 @@ Encapsulates domain operations and isolates presentation layers (CLI, TUI, Teleg
 from direct database and internal broker coupling.
 """
 
-from monika.application.services.general_harness_service import GeneralHarnessService
 from monika.application.services.market_data_service import MarketDataService
 from monika.application.services.market_intel_service import MarketIntelService
 from monika.application.services.portfolio_service import PortfolioService
@@ -27,5 +26,4 @@ __all__ = [
     "MarketDataService",
     "MarketIntelService",
     "SystemStatusService",
-    "GeneralHarnessService",
 ]

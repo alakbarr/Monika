@@ -205,7 +205,7 @@ async def test_typesafe_provider_explicit_task_role_and_latency():
 @pytest.mark.asyncio
 async def test_agent_harness_explicit_task_role_attribution():
     """AgentHarness must explicitly pass task_role to _save_token_usage."""
-    from monika.application.agent.harness.agent_harness import AgentHarness
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
     mock_client = MagicMock()
     mock_client.role = "stage1_fundamental"

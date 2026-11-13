@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from monika.application.agent.harness.stall_guard import StallGuard
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
 
 def test_stall_guard_read_only_classification():

@@ -31,6 +31,7 @@ export function useAgentChatWs() {
   const [tierModels, setTierModels] = useState<Record<string, string>>({});
 
   const socketRef = useRef<WebSocket | null>(null);
+  const lastSeqRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
   const reconnectAttemptsRef = useRef<number>(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -62,7 +63,11 @@ export function useAgentChatWs() {
 
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const host = location.host;
-    const url = `${protocol}//${host}/ws/agent-chat${authParam}`;
+    const queryParts: string[] = [];
+    if (lastSeqRef.current > 0) queryParts.push(`since_seq=${lastSeqRef.current}`);
+    if (authParam) queryParts.push(authParam.replace(/^\?/, ''));
+    const queryString = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
+    const url = `${protocol}//${host}/ws/agent-chat${queryString}`;
 
     const ws = new WebSocket(url);
 
@@ -95,6 +100,9 @@ export function useAgentChatWs() {
       try {
         if (event.data === 'pong') return;
         const data = JSON.parse(event.data);
+        if (typeof data.seq === 'number') {
+          lastSeqRef.current = Math.max(lastSeqRef.current, data.seq);
+        }
 
         switch (data.type) {
           case 'connection_established':

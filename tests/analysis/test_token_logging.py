@@ -63,7 +63,7 @@ async def test_save_token_usage_records_comprehensive_fields():
 
     with (
         patch("monika.infrastructure.database.models.TokenUsageLog") as MockTokenUsageLog,
-        patch("monika.core.analytics.pricing.cost_usd", return_value=0.005) as mock_cost,
+        patch("monika.core.analytics.pricing.cost_usd_decimal", return_value=0.005) as mock_cost,
     ):
         await client._save_token_usage(
             model_name="claude-sonnet-5",
@@ -101,4 +101,11 @@ async def test_save_token_usage_records_comprehensive_fields():
             slot_name="primary",
         )
         mock_session.add.assert_called_once()
-        mock_cost.assert_called_once_with("claude-sonnet-5", 1000, 200, cached_tokens=400, provider="dummy")
+        mock_cost.assert_called_once_with(
+            "claude-sonnet-5",
+            1000,
+            200,
+            cached_tokens=400,
+            cache_creation_tokens=100,
+            provider="dummy",
+        )

@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+from pathlib import Path
 import secrets
 import socket
 import threading
@@ -327,6 +329,24 @@ class CodeExecutionRpcServer:
         self._client_threads: List[threading.Thread] = []
         self._threads_lock = threading.Lock()
 
+    @property
+    def token(self) -> str:
+        """Alias for rpc_token."""
+        return self.rpc_token
+
+    @property
+    def _server(self) -> Optional[socket.socket]:
+        """Alias for underlying listening socket."""
+        return self.server_sock
+
+    def close(self) -> None:
+        """Synchronous close alias for stop()."""
+        self.stop()
+
+    async def wait_closed(self) -> None:
+        """Async wait_closed compatibility helper."""
+        return None
+
     def start(self) -> int:
         """Bind to ephemeral loopback port and start background listener thread."""
         self.server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -399,10 +419,17 @@ class CodeExecutionRpcServer:
         tool_name = request.get("tool", "")
         tool_args = request.get("args", {}) or {}
 
+        from monika.core.security.tool_classification import is_broker_write_tool
+
+        if is_broker_write_tool(str(tool_name)):
+            return json.dumps(
+                {"error": f"PTC_CAPABILITY_DENIED: Broker-write tool '{tool_name}' is forbidden in PTC / execute_code."}
+            )
+
         if tool_name not in self.allowed_tools:
             return json.dumps(
                 {
-                    "error": f"Tool '{tool_name}' is not allowed in execute_code. "
+                    "error": f"Tool '{tool_name}' is not allowed (forbidden in PTC / execute_code). "
                     f"Allowed: {', '.join(sorted(self.allowed_tools))}"
                 }
             )
@@ -611,3 +638,176 @@ def render_tools_sdk_py(tool_schemas: List[Dict[str, Any]]) -> str:
         lines.extend(protocol_methods)
 
     return "\n".join(lines) + "\n"
+
+
+_BLOCKED_PTC_MODULES = frozenset(
+    {
+        "os",
+        "subprocess",
+        "sys",
+        "socket",
+        "http",
+        "urllib",
+        "requests",
+        "aiohttp",
+        "httpx",
+        "ctypes",
+        "importlib",
+        "shutil",
+        "pathlib",
+        "MetaTrader5",
+        "mt5",
+        "execution",
+    }
+)
+_BLOCKED_PTC_CALLS = frozenset({"eval", "exec", "compile", "__import__", "open", "system", "popen"})
+_BLOCKED_PTC_ATTRS = frozenset(
+    {"__class__", "__subclasses__", "__bases__", "__mro__", "__globals__", "__builtins__", "system", "popen"}
+)
+
+
+class PTCExecutor:
+    """Canonical PTC 2.0 executor backed by AST safety validation, CodeExecutionRpcServer, and `-I -B` subprocess."""
+
+    def __init__(self, tool_executor: Any, settings: Optional[Dict[str, Any]] = None) -> None:
+        self.tool_executor = tool_executor
+        self.settings = settings or {}
+
+    @staticmethod
+    def _validate_code_ast(code: str) -> tuple[bool, str]:
+        import ast
+
+        try:
+            tree = ast.parse(code)
+        except SyntaxError as exc:
+            return False, f"SyntaxError in PTC code: {exc.msg}"
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_mod = alias.name.split(".")[0]
+                    if root_mod in _BLOCKED_PTC_MODULES or "execution" in alias.name or "mt5" in alias.name.lower():
+                        return (
+                            False,
+                            f"SecurityViolation: Blocked restricted module '{root_mod.lower()}' in PTC sandbox",
+                        )
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                root_mod = mod.split(".")[0]
+                if root_mod in _BLOCKED_PTC_MODULES or "execution" in mod or "mt5" in mod.lower():
+                    return False, f"SecurityViolation: Blocked restricted module '{root_mod.lower()}' in PTC sandbox"
+            elif isinstance(node, ast.Attribute):
+                if node.attr in _BLOCKED_PTC_ATTRS:
+                    return False, f"SecurityViolation: Blocked dangerous attribute '{node.attr}' in PTC sandbox"
+            elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in _BLOCKED_PTC_CALLS:
+                    return False, f"SecurityViolation: Blocked builtin call '{node.func.id}' in PTC sandbox"
+                if isinstance(node.func, ast.Attribute) and node.func.attr in _BLOCKED_PTC_CALLS:
+                    return False, f"SecurityViolation: Blocked dangerous attribute '{node.func.attr}' in PTC sandbox"
+        return True, ""
+
+    async def _start_tool_rpc_server(
+        self, allowed_tools: Optional[List[str]] = None
+    ) -> tuple[CodeExecutionRpcServer, int]:
+        """Start a loopback CodeExecutionRpcServer bound to this executor."""
+        import asyncio
+
+        def _sync_dispatch(tool_name: str, tool_args: Dict[str, Any]) -> str:
+            if allowed_tools is not None and tool_name not in allowed_tools:
+                return json.dumps({"error": f"Tool '{tool_name}' is not in allowed_tools for this PTC call."})
+            if self.tool_executor is None:
+                return json.dumps({"error": "No tool_executor configured."})
+            res = self.tool_executor.execute(tool_name, tool_args)
+            if asyncio.iscoroutine(res):
+                try:
+                    running = asyncio.get_running_loop()
+                    fut = asyncio.run_coroutine_threadsafe(res, running)
+                    res = fut.result(timeout=30.0)
+                except RuntimeError:
+                    res = asyncio.run(res)
+            return res if isinstance(res, str) else json.dumps(res, default=str)
+
+        rpc_server = CodeExecutionRpcServer(
+            allowed_tools=frozenset(allowed_tools) if allowed_tools is not None else None,
+            dispatch_fn=_sync_dispatch,
+        )
+        port = rpc_server.start()
+        return rpc_server, port
+
+    async def execute(self, code: str, allowed_tools: Optional[List[str]] = None) -> Dict[str, Any]:
+        import asyncio
+        import subprocess
+        import sys
+        import tempfile
+
+        from monika.core.security.env_sanitizer import get_sanitized_environment
+
+        is_safe, err = self._validate_code_ast(code)
+        if not is_safe:
+            return {"status": "error", "error": err, "stdout": "", "stderr": err}
+
+        rpc_server, port = await self._start_tool_rpc_server(allowed_tools=allowed_tools)
+        try:
+            script_body = (
+                "import json, math, statistics, datetime, os as _rpc_os, socket as _rpc_socket\n"
+                "def _rpc_call_tool(name, **kwargs):\n"
+                "    port = int(_rpc_os.environ['MONIKA_RPC_PORT'])\n"
+                "    token = _rpc_os.environ['MONIKA_RPC_TOKEN']\n"
+                "    payload = (json.dumps({'token': token, 'tool': name, 'args': kwargs}) + '\\n').encode('utf-8')\n"
+                "    with _rpc_socket.create_connection(('127.0.0.1', port), timeout=30.0) as sock:\n"
+                "        sock.sendall(payload)\n"
+                "        buf = bytearray()\n"
+                "        while True:\n"
+                "            chunk = sock.recv(65536)\n"
+                "            if not chunk:\n"
+                "                break\n"
+                "            buf.extend(chunk)\n"
+                "            if b'\\n' in chunk:\n"
+                "                break\n"
+                "    raw = buf.decode('utf-8').strip()\n"
+                "    try:\n"
+                "        return json.loads(raw)\n"
+                "    except Exception:\n"
+                "        return raw\n"
+                "class _ToolsProxy:\n"
+                "    def call_tool(self, name, **kwargs):\n"
+                "        return _rpc_call_tool(name, **kwargs)\n"
+                "    def __getattr__(self, name):\n"
+                "        return lambda **kw: _rpc_call_tool(name, **kw)\n"
+                "tools = _ToolsProxy()\n" + code + "\n"
+            )
+            with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
+                tmp.write(script_body)
+                tmp_path = tmp.name
+
+            env = get_sanitized_environment()
+            env["MONIKA_RPC_PORT"] = str(port)
+            env["MONIKA_RPC_TOKEN"] = rpc_server.rpc_token
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parents[4])
+
+            def _run() -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [sys.executable, "-I", "-B", tmp_path],
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    env=env,
+                )
+
+            try:
+                proc = await asyncio.to_thread(_run)
+            finally:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+
+            return {
+                "status": "success" if proc.returncode == 0 else "error",
+                "returncode": proc.returncode,
+                "stdout": proc.stdout,
+                "stderr": proc.stderr,
+                "tool_calls_made": rpc_server.tool_call_counter[0],
+            }
+        finally:
+            rpc_server.stop()

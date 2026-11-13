@@ -1,6 +1,6 @@
 import pytest
 from unittest.mock import MagicMock
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.infrastructure.providers.openai_provider import _canonicalize_schema
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 

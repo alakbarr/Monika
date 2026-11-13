@@ -61,6 +61,10 @@ AUDITED_PARALLEL_SAFE_READ_TOOLS: FrozenSet[str] = frozenset(
         "get_open_positions",
         "get_symbol_info",
         "get_market_regime",
+        "get_price_data",
+        "get_technical_analysis",
+        "get_news_items",
+        "get_bond_yield_spreads",
     }
 )
 

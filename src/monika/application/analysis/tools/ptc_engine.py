@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Set
 
-from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor
 from monika.application.analysis.tools.registry import ToolRegistry
 
 logger = logging.getLogger("Monika.Application.Analysis.PTCEngine")
@@ -100,7 +100,7 @@ class PTCEngine:
     def __init__(self, tool_executor: Any, registry: Optional[ToolRegistry] = None, settings: Optional[dict] = None):
         self.registry = registry or ToolRegistry.get_instance()
         self.settings = settings or {}
-        self.handler = PTCHandler(tool_executor=tool_executor, settings=self.settings)
+        self.handler = PTCExecutor(tool_executor=tool_executor, settings=self.settings)
 
     def get_prompt_stubs(self) -> str:
         """Returns typed Python SDK stubs for system prompt injection."""

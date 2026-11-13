@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict, dataclass, field
 import importlib
 import logging
 from typing import Any, Dict, List, Optional
@@ -10,6 +11,23 @@ from typing import Any, Dict, List, Optional
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
 
 logger = logging.getLogger("TradingAgent.Infrastructure.Browser.Playwright")
+
+
+@dataclass
+class BrowserPageSnapshot:
+    """Compressed semantic DOM snapshot of a Playwright page."""
+
+    url: str
+    title: str = ""
+    status_code: int = 200
+    text_excerpt: str = ""
+    interactive_elements_count: int = 0
+    aria_refs: List[Dict[str, Any]] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        d = asdict(self)
+        d["compressed_dom"] = self.text_excerpt
+        return d
 
 
 class PlaywrightUnavailableError(RuntimeError):
@@ -80,13 +98,15 @@ class PlaywrightBrowserController:
         await page.fill(selector, text, timeout=10000)
         return True
 
-    async def close_session(self, session_id: str) -> None:
+    async def close_session(self, session_id: str) -> bool:
         page = self._pages.pop(session_id, None)
-        if page is not None:
-            try:
-                await page.context.close()
-            except Exception as exc:
-                logger.debug(f"[Playwright] Failed to close page context for '{session_id}': {exc}")
+        if page is None:
+            return False
+        try:
+            await page.context.close()
+        except Exception as exc:
+            logger.debug(f"[Playwright] Failed to close page context for '{session_id}': {exc}")
+        return True
 
     async def close(self) -> None:
         """Close all pages, Chromium browser, Playwright driver, and SSRF proxy."""
@@ -117,3 +137,44 @@ class PlaywrightBrowserController:
             item["ref"] = f"e{idx}"
             out.append(item)
         return out
+
+    async def navigate(self, session_id: str, url: str) -> BrowserPageSnapshot:
+        """Navigate session page to `url` and return a semantic snapshot."""
+        page = await self.get_or_open_page(session_id, url=url)
+        title = await page.title() if hasattr(page, "title") else ""
+        text = await page.inner_text("body") if hasattr(page, "inner_text") else ""
+        return BrowserPageSnapshot(
+            url=getattr(page, "url", url),
+            title=str(title or ""),
+            status_code=200,
+            text_excerpt=str(text or "")[:4000],
+            interactive_elements_count=0,
+            aria_refs=[],
+        )
+
+    async def get_snapshot(self, session_id: str) -> Optional[BrowserPageSnapshot]:
+        """Return semantic snapshot of an active browser session page, or None."""
+        page = self._pages.get(session_id)
+        if page is None:
+            return None
+        title = await page.title() if hasattr(page, "title") else ""
+        text = await page.inner_text("body") if hasattr(page, "inner_text") else ""
+        return BrowserPageSnapshot(
+            url=getattr(page, "url", ""),
+            title=str(title or ""),
+            status_code=200,
+            text_excerpt=str(text or "")[:4000],
+            interactive_elements_count=0,
+            aria_refs=[],
+        )
+
+
+_GLOBAL_PLAYWRIGHT_CONTROLLER: Optional[PlaywrightBrowserController] = None
+
+
+def get_playwright_browser_controller() -> PlaywrightBrowserController:
+    """Return shared PlaywrightBrowserController instance."""
+    global _GLOBAL_PLAYWRIGHT_CONTROLLER
+    if _GLOBAL_PLAYWRIGHT_CONTROLLER is None:
+        _GLOBAL_PLAYWRIGHT_CONTROLLER = PlaywrightBrowserController()
+    return _GLOBAL_PLAYWRIGHT_CONTROLLER

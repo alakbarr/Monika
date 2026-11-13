@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.application.agent.harness.context_compressor import ContextCompressor
 from monika.application.agent.harness.general_tool_pruner import (
     GeneralToolPruner,

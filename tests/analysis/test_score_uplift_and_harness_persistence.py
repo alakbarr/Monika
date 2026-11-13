@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
 from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.infrastructure.database.models import TechnicalIndicator, SystemConfig, AssetAnalysis
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 
 
 @pytest.mark.asyncio

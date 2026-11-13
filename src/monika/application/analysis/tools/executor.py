@@ -514,9 +514,9 @@ class ToolExecutor(
 
         # H2: Programmatic Tool Calling (PTC) execution
         if normalized_name == "execute_analysis_code":
-            from monika.application.analysis.tools.handlers.ptc_handler import PTCHandler
+            from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor
 
-            ptc = PTCHandler(tool_executor=self, settings=self.settings)
+            ptc = PTCExecutor(tool_executor=self, settings=self.settings)
             code_str = tool_input.get("code", "") if isinstance(tool_input, dict) else str(tool_input)
             return await ptc.execute(code=code_str)
 

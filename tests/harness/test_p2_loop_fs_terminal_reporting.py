@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.application.agent.harness.session_surface import SessionSurface
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.prompt.prompt_assembler import build_stage2_agentic_prompt

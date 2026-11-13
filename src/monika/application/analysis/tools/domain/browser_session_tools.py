@@ -22,7 +22,7 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.infrastructure.browser.session_browser import get_session_browser_controller
+from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller
 
 logger = logging.getLogger("TradingAgent.Tools.BrowserSession")
 
@@ -61,7 +61,7 @@ async def handle_browser_session_navigate(
     context: Optional[Any] = None,
 ) -> str:
     """Navigate to a web page or file URI and return a token-compressed semantic DOM snapshot."""
-    controller = get_session_browser_controller()
+    controller = get_playwright_browser_controller()
     snapshot = await controller.navigate(params.session_id, params.url)
     return json.dumps(
         {
@@ -83,7 +83,7 @@ async def handle_browser_session_click(
     context: Optional[Any] = None,
 ) -> str:
     """Click an interactive link or button within the active browser session."""
-    controller = get_session_browser_controller()
+    controller = get_playwright_browser_controller()
     success = await controller.click(params.session_id, params.target)
     return json.dumps(
         {
@@ -109,7 +109,7 @@ async def handle_browser_session_type(
     context: Optional[Any] = None,
 ) -> str:
     """Enter text into a form input field within the active browser session."""
-    controller = get_session_browser_controller()
+    controller = get_playwright_browser_controller()
     success = await controller.type_text(params.session_id, params.target_name, params.text)
     return json.dumps(
         {
@@ -135,7 +135,7 @@ async def handle_browser_session_snapshot(
     context: Optional[Any] = None,
 ) -> str:
     """Inspect the current compressed DOM and page state of an active browser session."""
-    controller = get_session_browser_controller()
+    controller = get_playwright_browser_controller()
     snapshot = await controller.get_snapshot(params.session_id)
     if not snapshot:
         return json.dumps(
@@ -165,7 +165,7 @@ async def handle_browser_session_close(
     context: Optional[Any] = None,
 ) -> str:
     """Terminate and clear an active browser session."""
-    controller = get_session_browser_controller()
+    controller = get_playwright_browser_controller()
     closed = await controller.close_session(params.session_id)
     return json.dumps(
         {

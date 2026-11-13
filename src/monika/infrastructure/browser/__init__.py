@@ -4,18 +4,19 @@
 # ==============================================================================
 
 """
-Session-Attached Browser Automation Package.
-Provides multi-tab, state-isolated browser automation with compressed DOM representation.
+Playwright-backed SSRF-isolated Browser Automation Package.
 """
 
-from monika.infrastructure.browser.session_browser import (
+from monika.infrastructure.browser.playwright_controller import (
     BrowserPageSnapshot,
-    SessionBrowserController,
-    get_session_browser_controller,
+    PlaywrightBrowserController,
+    PlaywrightUnavailableError,
+    get_playwright_browser_controller,
 )
 
 __all__ = [
     "BrowserPageSnapshot",
-    "SessionBrowserController",
-    "get_session_browser_controller",
+    "PlaywrightBrowserController",
+    "PlaywrightUnavailableError",
+    "get_playwright_browser_controller",
 ]

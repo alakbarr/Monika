@@ -2,7 +2,7 @@ import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_tool_calls
 from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 from monika.application.agent.turn_phase_machine import TurnPhase, TurnState
@@ -231,7 +231,7 @@ class TestMandatoryToolEnforcement:
             session=None,
             system_prompt="sys",
             user_message="Analyze EURUSD",
-            tools=[],
+            tools=[{"name": "submit_asset_analysis"}],
             stage_name="per_asset_EURUSD",
         )
 

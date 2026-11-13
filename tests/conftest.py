@@ -221,16 +221,17 @@ def protect_live_db_from_test_activity_logs(monkeypatch):
     Jika test membutuhkan pengujian save ActivityLog, test tersebut harus menyediakan db_session / mock_session.
     """
     try:
-        from monika.application.agent.harness.agent_harness import AgentHarness
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
-        orig_log = AgentHarness._log_tool_call
+        if hasattr(UnifiedAgentLoop, "_log_tool_call"):
+            orig_log = UnifiedAgentLoop._log_tool_call
 
-        async def guarded_log(self, session, *args, **kwargs):
-            if session is None:
-                return None
-            return await orig_log(self, session, *args, **kwargs)
+            async def guarded_log(self, session, *args, **kwargs):
+                if session is None:
+                    return None
+                return await orig_log(self, session, *args, **kwargs)
 
-        monkeypatch.setattr(AgentHarness, "_log_tool_call", guarded_log)
+            monkeypatch.setattr(UnifiedAgentLoop, "_log_tool_call", guarded_log)
     except Exception:
         pass
 

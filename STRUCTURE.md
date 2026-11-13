@@ -23,7 +23,6 @@ Monika/
 │       │   │   ├── harness/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── action_reviewer.py
-│       │   │   │   ├── agent_harness.py
 │       │   │   │   ├── anti_slop_gate.py
 │       │   │   │   ├── context_compressor.py
 │       │   │   │   ├── error_classifier.py
@@ -42,6 +41,7 @@ Monika/
 │       │   │   │   ├── spill_store.py
 │       │   │   │   ├── stall_guard.py
 │       │   │   │   ├── structured_output.py
+│       │   │   │   ├── subagent_coordinator.py
 │       │   │   │   ├── symbol_segment_planner.py
 │       │   │   │   ├── tool_batch_planner.py
 │       │   │   │   ├── tool_repair.py
@@ -355,6 +355,7 @@ Monika/
 │       │   │   │   │   ├── lsp_tool.py
 │       │   │   │   │   ├── macro_handlers.py
 │       │   │   │   │   ├── multimodal_tools.py
+│       │   │   │   │   ├── plan_mode_tools.py
 │       │   │   │   │   ├── position_handlers.py
 │       │   │   │   │   ├── sentiment_handlers.py
 │       │   │   │   │   ├── skill_tools.py
@@ -421,7 +422,6 @@ Monika/
 │       │   │   │   │   ├── pattern_similarity_tools.py
 │       │   │   │   │   ├── phase_transition.py
 │       │   │   │   │   ├── position_mgmt.py
-│       │   │   │   │   ├── ptc_handler.py
 │       │   │   │   │   ├── scratchpad.py
 │       │   │   │   │   ├── sentiment_data.py
 │       │   │   │   │   ├── sentiment_tools.py
@@ -489,7 +489,6 @@ Monika/
 │       │   │   ├── event_broadcaster.py
 │       │   │   ├── macro_pipeline_plugin.py
 │       │   │   ├── pipeline_plugin.py
-│       │   │   ├── prompt_sections.py
 │       │   │   ├── scenario_tree.py
 │       │   │   ├── subagent_blackboard.py
 │       │   │   └── subagent_spawner.py
@@ -836,7 +835,6 @@ Monika/
 │       │   │   └── wall_clock.py
 │       │   ├── services/
 │       │   │   ├── __init__.py
-│       │   │   ├── general_harness_service.py
 │       │   │   ├── market_data_service.py
 │       │   │   ├── market_intel_service.py
 │       │   │   ├── market_snapshot_service.py
@@ -1689,7 +1687,6 @@ Monika/
 │       │   ├── browser/
 │       │   │   ├── __init__.py
 │       │   │   ├── playwright_controller.py
-│       │   │   ├── session_browser.py
 │       │   │   └── ssrf_proxy.py
 │       │   ├── credentials/
 │       │   │   ├── __init__.py
@@ -1834,7 +1831,8 @@ Monika/
 │       │   │   ├── repair_ledger.py
 │       │   │   ├── safe_ops.py
 │       │   │   ├── session_db_wal.py
-│       │   │   └── session_lifecycle.py
+│       │   │   ├── session_lifecycle.py
+│       │   │   └── sqlite_wal.py
 │       │   ├── graph/
 │       │   │   ├── checkpointers/
 │       │   │   │   ├── __init__.py
@@ -3017,6 +3015,7 @@ Monika/
 │   │   │   │   ├── harness/
 │   │   │   │   │   ├── test_batch_planner_file_barriers.py
 │   │   │   │   │   ├── test_phase1_cache_and_overflow.py
+│   │   │   │   │   ├── test_phase3_subagents_taskboard_plan_cron_skills.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
 │   │   │   │   │   ├── test_session_surface_and_cache_invariants.py
 │   │   │   │   │   ├── test_shared_task_board_cas.py
@@ -3433,4 +3432,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3102
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3101

@@ -19,7 +19,7 @@ from monika.domain.execution.order_emulator import ClientOrderEmulator, TrackedP
 from monika.infrastructure.database.models import SystemConfig, PriceOHLCV
 from monika.infrastructure.database.safe_ops import safe_db_op, safe_commit
 from monika.infrastructure.api.claude_rate_limiter import ClaudeRateLimiter
-from monika.application.agent.harness.agent_harness import calculate_turn_cost_usd
+from monika.application.agent.harness.unified_agent_loop import calculate_turn_cost_usd
 from monika.application.analysis.validators.market_snapshot import VerifiedMarketSnapshot
 
 

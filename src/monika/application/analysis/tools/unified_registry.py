@@ -240,7 +240,7 @@ class ToolEntry:
         """Return base JSON schema parameters dictionary with inlined references."""
         from monika.application.analysis.schemas import _inline_refs
 
-        if self.input_model is not None:
+        if self.input_model is not None and self.input_model is not BaseModel:
             schema = self.input_model.model_json_schema()
             schema.pop("title", None)
             return _inline_refs(schema)

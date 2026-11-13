@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, AsyncMock
 
 from monika.infrastructure.database.models import DXYData
 from monika.application.analysis.tools.executor import ToolExecutor
-from monika.application.agent.harness.agent_harness import AgentHarness
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop as AgentHarness
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse, MockBlock
 
 
