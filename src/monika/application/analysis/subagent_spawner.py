@@ -52,6 +52,7 @@ class SubagentResult:
     output_tokens: int = 0
     tool_calls_made: int = 0
     elapsed_seconds: float = 0.0
+    cost_usd: float = 0.0
     error: Optional[str] = None
     raw_result: Optional[Dict[str, Any]] = None
 
@@ -260,13 +261,24 @@ class DynamicSubagentPool:
         settings: Optional[dict] = None,
         max_concurrency: int = 4,
         default_timeout: float = 360.0,
-        max_spawn_depth: int = 2,
+        max_spawn_depth: int = 3,
+        max_cost_usd: Optional[float] = None,
     ):
         self.settings = settings or {}
         self.max_concurrency = max_concurrency
         self.default_timeout = default_timeout
         self.max_spawn_depth = max_spawn_depth
+        self.max_cost_usd = max_cost_usd
+        self._total_cost_usd: float = 0.0
         self._semaphore = asyncio.Semaphore(max_concurrency)
+        self._depth_semaphores: Dict[int, asyncio.Semaphore] = {}
+
+    def _get_depth_semaphore(self, depth: int) -> asyncio.Semaphore:
+        sem = self._depth_semaphores.get(depth)
+        if sem is None:
+            sem = asyncio.Semaphore(self.max_concurrency)
+            self._depth_semaphores[depth] = sem
+        return sem
 
     async def spawn_worker(
         self,
@@ -274,7 +286,16 @@ class DynamicSubagentPool:
         client: Optional[Any] = None,
         progress_callback: Optional[Callable[[str], Any]] = None,
     ) -> SubagentResult:
-        """Runs a single worker within semaphore throttling and depth control."""
+        """Runs a single worker within per-depth semaphore throttling, depth control, and USD ceiling."""
+        if self.max_cost_usd is not None and self.max_cost_usd > 0 and self._total_cost_usd >= self.max_cost_usd:
+            return SubagentResult(
+                worker_id=spec.worker_id,
+                role=spec.role,
+                success=False,
+                content="",
+                error=f"Subagent pool cost ceiling reached (${self._total_cost_usd:.4f} >= ${self.max_cost_usd:.4f})",
+            )
+
         if spec.spawn_depth >= self.max_spawn_depth:
             logger.warning(
                 f"[SubagentPool] Blocked worker {spec.worker_id} ({spec.role}): "
@@ -300,7 +321,8 @@ class DynamicSubagentPool:
                 error="Role is restricted from spawning further subagents",
             )
 
-        async with self._semaphore:
+        sem = self._get_depth_semaphore(spec.spawn_depth)
+        async with sem:
             if progress_callback:
                 try:
                     cb = progress_callback(f"[PROSES] Subagent aktif: {spec.role}...")
@@ -311,6 +333,7 @@ class DynamicSubagentPool:
 
             worker = SubagentWorker(spec=spec, client=client, settings=self.settings)
             res = await worker.run()
+            self._total_cost_usd += float(getattr(res, "cost_usd", 0.0) or 0.0)
 
             if progress_callback:
                 status_icon = "[OK]" if res.success else "[PERINGATAN]"

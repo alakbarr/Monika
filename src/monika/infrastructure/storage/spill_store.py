@@ -66,6 +66,9 @@ class SpillStore:
             serialized = str(content)
             is_json = False
 
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        serialized = redact_sensitive_text(serialized)
         size_bytes = len(serialized.encode("utf-8"))
         if not artifact_id:
             digest = hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:16]

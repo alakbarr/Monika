@@ -55,9 +55,11 @@ class VisionImageProcessor:
         Returns (clamped_bytes, mime_type).
         """
         try:
-            from PIL import Image
+            from PIL import Image, ImageOps
 
             img = Image.open(io.BytesIO(raw_bytes))
+            img = ImageOps.exif_transpose(img)
+            img.info.pop("exif", None)
 
             # Convert RGBA/P to RGB for JPEG compression
             if img.mode in ("RGBA", "P"):
@@ -73,12 +75,12 @@ class VisionImageProcessor:
             # Progressive quality downgrade if byte size exceeds 256 KB
             quality = 85
             out_buf = io.BytesIO()
-            img.save(out_buf, format="JPEG", quality=quality)
+            img.save(out_buf, format="JPEG", quality=quality, exif=b"")
 
             while out_buf.tell() > MAX_IMAGE_BYTES and quality > 30:
                 quality -= 15
                 out_buf = io.BytesIO()
-                img.save(out_buf, format="JPEG", quality=quality)
+                img.save(out_buf, format="JPEG", quality=quality, exif=b"")
 
             return out_buf.getvalue(), "image/jpeg"
         except Exception as exc:
