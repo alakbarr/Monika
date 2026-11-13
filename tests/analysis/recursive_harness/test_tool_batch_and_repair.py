@@ -14,7 +14,7 @@ from monika.application.agent.harness.tool_repair import (
 
 def test_tool_name_auto_repair():
     """Verify repair of hallucinated, namespaced, and prefixed tool names."""
-    assert repair_tool_name("run_shell") == "web_search"
+    assert repair_tool_name("run_shell") == "terminal"
     assert repair_tool_name("tools.get_price_data") == "get_price_data"
     assert repair_tool_name("functions.get_bond_yield_spreads()") == "get_bond_yield_spreads"
     assert repair_tool_name("submit_submit_asset_analysis") == "submit_asset_analysis"

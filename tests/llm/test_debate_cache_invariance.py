@@ -247,7 +247,7 @@ async def test_bear_dissent_node_does_not_mutate_original_context():
 
 @pytest.mark.asyncio
 async def test_adjudication_verifier_padded_and_passes_task_role():
-    """verify_adjudication must pad system_prompt with anchor and pass task_role='stage2_adjudicator'."""
+    """verify_adjudication must pad system_prompt with anchor and pass task_role='adjudication_verifier'."""
     settings = {"llm": {"small_roles_anchor": {"enabled": True}}}
     mock_client = MagicMock()
     mock_client.model = "gemini-2.5-flash"
@@ -275,7 +275,7 @@ async def test_adjudication_verifier_padded_and_passes_task_role():
 
     assert mock_client.classify_json.called
     call_kwargs = mock_client.classify_json.call_args[1]
-    assert call_kwargs.get("task_role") == "stage2_adjudicator", "task_role was not passed to classify_json"
+    assert call_kwargs.get("task_role") == "adjudication_verifier", "task_role was not passed to classify_json"
     assert call_kwargs.get("symbol") == "EURUSD", "symbol was not passed to classify_json"
     assert call_kwargs.get("subsystem") == "stage2", "subsystem was not passed to classify_json"
     system_prompt = call_kwargs.get("system_prompt", "")
