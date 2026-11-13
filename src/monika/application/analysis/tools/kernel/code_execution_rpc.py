@@ -27,6 +27,19 @@ logger = logging.getLogger("TradingAgent.Tools.CodeExecutionRpc")
 BLOCKED_TOOL_PARAMS = frozenset({"background", "is_daemon", "interactive", "wait_for_input"})
 
 DEFAULT_MAX_TOOL_CALLS = 50
+PTC_ALLOWED_CAPABILITIES = frozenset({"READ", "PURE_COMPUTE"})
+
+
+def _reject_invalid_json_number(token: str) -> Any:
+    raise ValueError(f"PTC_INVALID_NUMBER: non-finite JSON constant '{token}' is forbidden")
+
+
+def _parse_rpc_json_strict(raw_text: str) -> Dict[str, Any]:
+    parsed = json.loads(raw_text, parse_constant=_reject_invalid_json_number)
+    if not isinstance(parsed, dict):
+        raise ValueError("RPC request payload must be a JSON object")
+    return parsed
+
 
 # Default tools accessible within the sandbox environment
 DEFAULT_SANDBOX_TOOLS = frozenset(
@@ -394,6 +407,29 @@ class CodeExecutionRpcServer:
                 }
             )
 
+        if self.dispatch_fn is None:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+            from monika.core.security.tool_classification import (
+                PTC_ALLOWED_CAPABILITIES,
+                ToolCapability,
+                is_broker_write_tool,
+            )
+
+            if is_broker_write_tool(str(tool_name)):
+                return json.dumps(
+                    {"error": f"PTC_CAPABILITY_DENIED: Broker-write tool '{tool_name}' is forbidden in execute_code."}
+                )
+            entry = unified_tool_registry.get_tool(str(tool_name))
+            if entry is not None:
+                cap = getattr(entry, "capability", ToolCapability.READ)
+                if cap not in PTC_ALLOWED_CAPABILITIES:
+                    return json.dumps(
+                        {
+                            "error": f"PTC_CAPABILITY_DENIED: Tool '{tool_name}' capability "
+                            f"'{cap.value}' is not in {sorted(c.value for c in PTC_ALLOWED_CAPABILITIES)}."
+                        }
+                    )
+
         if self.tool_call_counter[0] >= self.max_tool_calls:
             return json.dumps(
                 {"error": f"Tool call budget exceeded ({self.max_tool_calls}). No more tool calls permitted."}
@@ -475,7 +511,7 @@ class CodeExecutionRpcServer:
                     if not line:
                         continue
                     try:
-                        req_data = json.loads(line)
+                        req_data = _parse_rpc_json_strict(line)
                         resp_str = self._handle_request(req_data)
                     except Exception as e:
                         resp_str = json.dumps({"error": f"Invalid RPC payload: {e}"})

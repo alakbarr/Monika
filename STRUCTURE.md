@@ -850,6 +850,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── continuous_learning.py
 │       │   │   ├── curator.py
+│       │   │   ├── instruction_loader.py
 │       │   │   ├── loader.py
 │       │   │   ├── skill_manager.py
 │       │   │   ├── skills_guard.py
@@ -901,6 +902,7 @@ Monika/
 │       │   │   ├── profile_applicator.py
 │       │   │   ├── protocols.py
 │       │   │   ├── risk_defaults.py
+│       │   │   ├── role_profiles.py
 │       │   │   ├── schemas.py
 │       │   │   ├── security.py
 │       │   │   └── settings.py
@@ -1801,6 +1803,7 @@ Monika/
 │       │   │   │   │   ├── 0017_add_activity_log_composite_index.py
 │       │   │   │   │   ├── 0018_add_technical_indicators_unique_constraint.py
 │       │   │   │   │   ├── 0019_add_idempotency_in_flight.py
+│       │   │   │   │   ├── 0020_add_session_stream_index.py
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   └── c83c5e451412_sync_schema_indexes_types_and_.py
 │       │   │   │   ├── __init__.py
@@ -3011,6 +3014,7 @@ Monika/
 │   │   │   ├── agent/
 │   │   │   │   ├── harness/
 │   │   │   │   │   ├── test_batch_planner_file_barriers.py
+│   │   │   │   │   ├── test_phase1_cache_and_overflow.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
 │   │   │   │   │   ├── test_session_surface_and_cache_invariants.py
 │   │   │   │   │   ├── test_shared_task_board_cas.py
@@ -3423,4 +3427,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3093
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3097

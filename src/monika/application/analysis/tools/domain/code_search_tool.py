@@ -222,6 +222,81 @@ class CodeSearchEngine:
         return matches
 
 
+async def _search_with_ripgrep(
+    pattern: str,
+    base_path: str,
+    file_pattern: Optional[str],
+    max_results: int,
+    context_lines: int,
+    is_regex: bool,
+) -> Optional[List[Dict[str, Any]]]:
+    """Prefer local `rg` binary when available; return None to trigger pure-Python fallback."""
+    import shutil
+    import json
+
+    rg_bin = shutil.which("rg")
+    if not rg_bin:
+        return None
+
+    cmd = [
+        rg_bin,
+        "--json",
+        "--max-count",
+        str(max_results * 2),
+        "--context",
+        str(context_lines),
+    ]
+    if not is_regex:
+        cmd.append("--fixed-strings")
+    if file_pattern:
+        cmd.extend(["--glob", file_pattern])
+    cmd.extend([pattern, base_path])
+
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=30.0)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return None
+
+    if proc.returncode not in (0, 1):
+        return None
+
+    matches: List[Dict[str, Any]] = []
+    for raw_line in stdout_bytes.decode("utf-8", errors="replace").splitlines():
+        if not raw_line.strip():
+            continue
+        try:
+            evt = json.loads(raw_line)
+        except Exception:
+            continue
+        if evt.get("type") != "match":
+            continue
+        data = evt.get("data") or {}
+        path_text = str((data.get("path") or {}).get("text") or "")
+        line_num = int(data.get("line_number") or 0)
+        line_text = str((data.get("lines") or {}).get("text") or "").rstrip("\r\n")
+        matches.append(
+            {
+                "file": path_text,
+                "line_number": line_num,
+                "line_content": line_text,
+                "snippet": line_text,
+            }
+        )
+        if len(matches) >= max_results * 5:
+            break
+
+    if len(matches) > max_results:
+        matches = sample_across_top_level(matches, max_results)
+    return matches
+
+
 @unified_tool_registry.register(
     name="search_files",
     category="FILESYSTEM",
@@ -233,8 +308,7 @@ async def handle_search_files(
 ) -> str:
     """Fast regex and keyword code search across codebase files with context windowing."""
     try:
-        results = await asyncio.to_thread(
-            CodeSearchEngine.search,
+        results = await _search_with_ripgrep(
             pattern=params.pattern,
             base_path=params.path,
             file_pattern=params.file_pattern,
@@ -242,6 +316,16 @@ async def handle_search_files(
             context_lines=params.context_lines,
             is_regex=params.is_regex,
         )
+        if results is None:
+            results = await asyncio.to_thread(
+                CodeSearchEngine.search,
+                pattern=params.pattern,
+                base_path=params.path,
+                file_pattern=params.file_pattern,
+                max_results=params.max_results,
+                context_lines=params.context_lines,
+                is_regex=params.is_regex,
+            )
     except Exception as exc:
         return f"[ERROR] Code search failed: {exc}"
 

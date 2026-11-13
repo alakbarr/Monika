@@ -124,3 +124,29 @@ async def handle_patch(
     )
     status_tag = "[SUCCESS]" if success else "[REJECTED/ERROR]"
     return f"{status_tag} {result}"
+
+
+class ApplyFilePatchInput(BaseModel):
+    """Input parameters for V4A multi-file atomic patch application."""
+
+    patch_text: str = Field(..., description="Structured multi-file V4A patch payload.")
+    dry_run: bool = Field(False, description="If True, validates patch and syntax without writing to disk.")
+
+
+@unified_tool_registry.register(
+    name="apply_file_patch",
+    category="FILESYSTEM",
+    input_model=ApplyFilePatchInput,
+)
+async def handle_apply_file_patch(
+    params: ApplyFilePatchInput,
+    context: Optional[Any] = None,
+) -> str:
+    """Apply multi-file V4A patch atomically with CRLF/Unicode fuzzy matching and syntax linting."""
+    success, message, summaries = await asyncio.to_thread(
+        _FILE_PATCH_ENGINE.apply_multi_patch,
+        patch_text=params.patch_text,
+        dry_run=params.dry_run,
+    )
+    status_tag = "[SUCCESS]" if success else "[REJECTED/ERROR]"
+    return f"{status_tag} {message} (ops={len(summaries)})"

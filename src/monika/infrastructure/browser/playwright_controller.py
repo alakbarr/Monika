@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+
+from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
 
 logger = logging.getLogger("TradingAgent.Infrastructure.Browser.Playwright")
 
@@ -20,19 +23,33 @@ class PlaywrightBrowserController:
         self._pages: Dict[str, Any] = {}
         self._playwright: Any = None
         self._browser: Any = None
+        self._proxy: Optional[SSRFEnforcingProxy] = None
+        self._browser_lock = asyncio.Lock()
 
     async def _ensure_browser(self) -> Any:
-        if self._browser is not None:
+        async with self._browser_lock:
+            if self._browser is not None:
+                return self._browser
+            try:
+                pw_async = importlib.import_module("playwright.async_api")
+            except ImportError as exc:
+                raise PlaywrightUnavailableError(
+                    "Playwright is required for live browser interaction (pip install playwright)."
+                ) from exc
+            if self._proxy is None:
+                self._proxy = SSRFEnforcingProxy(require_auth=True)
+                await self._proxy.start()
+            self._playwright = await pw_async.async_playwright().start()
+            self._browser = await self._playwright.chromium.launch(
+                headless=True,
+                args=["--disable-webrtc", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+                proxy={
+                    "server": self._proxy.proxy_url,
+                    "username": self._proxy.username,
+                    "password": self._proxy.password,
+                },
+            )
             return self._browser
-        try:
-            pw_async = importlib.import_module("playwright.async_api")
-        except ImportError as exc:
-            raise PlaywrightUnavailableError(
-                "Playwright is required for live browser interaction (pip install playwright)."
-            ) from exc
-        self._playwright = await pw_async.async_playwright().start()
-        self._browser = await self._playwright.chromium.launch(headless=True)
-        return self._browser
 
     async def get_or_open_page(self, session_id: str, url: Optional[str] = None) -> Any:
         page = self._pages.get(session_id)
@@ -70,3 +87,33 @@ class PlaywrightBrowserController:
                 await page.context.close()
             except Exception as exc:
                 logger.debug(f"[Playwright] Failed to close page context for '{session_id}': {exc}")
+
+    async def close(self) -> None:
+        """Close all pages, Chromium browser, Playwright driver, and SSRF proxy."""
+        for sid in list(self._pages.keys()):
+            await self.close_session(sid)
+        if self._browser is not None:
+            try:
+                await self._browser.close()
+            except Exception:
+                pass
+            self._browser = None
+        if self._playwright is not None:
+            try:
+                await self._playwright.stop()
+            except Exception:
+                pass
+            self._playwright = None
+        if self._proxy is not None:
+            await self._proxy.stop()
+            self._proxy = None
+
+    @staticmethod
+    def build_aria_refs(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Assign compact sequential ARIA refs (`e1`, `e2`, ...) to interactive elements."""
+        out: List[Dict[str, Any]] = []
+        for idx, el in enumerate(elements, start=1):
+            item = dict(el)
+            item["ref"] = f"e{idx}"
+            out.append(item)
+        return out

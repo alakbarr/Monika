@@ -26,10 +26,16 @@ _DEFAULT_SPILL_TTL_SECONDS = 48 * 3600.0  # 48 hours
 
 
 def get_default_spill_dir() -> Path:
-    """Resolve OS-appropriate default spill directory."""
+    """Resolve OS-appropriate default spill directory respecting MONIKA_DATA_DIR/MONIKA_HOME."""
+    if os.environ.get("MONIKA_DATA_DIR") or os.environ.get("MONIKA_HOME"):
+        from monika.core.paths import get_data_dir
+
+        return get_data_dir() / "tool_spill"
     if sys.platform == "win32" and "LOCALAPPDATA" in os.environ:
         return Path(os.environ["LOCALAPPDATA"]) / "monika" / "tool_spill"
-    return Path("data/tool_spill")
+    from monika.core.paths import get_data_dir
+
+    return get_data_dir() / "tool_spill"
 
 
 def encode_safe_segment(name: str) -> str:
@@ -179,13 +185,15 @@ class SpillPolicy:
         return math.ceil(len(content) / 4) + 4
 
     def apply(self, session_id: str, tool_name: str, content: str) -> tuple[str, SpillRef | None]:
-        est_tokens = self.estimate_tokens(content)
+        redacted = redact_sensitive_text(content)
+        est_tokens = self.estimate_tokens(redacted)
         if est_tokens <= self.max_inline_tokens or tool_name in self.exempt_tools:
-            return content, None
+            return redacted, None
 
-        spill_ref = self.store.save_text(session_id, tool_name, content)
-        content_bytes = content.encode("utf-8")
+        spill_ref = self.store.save_text(session_id, tool_name, redacted)
+        content_bytes = redacted.encode("utf-8")
         bytes_total = len(content_bytes)
+        content = redacted
 
         # Budget calculation: approx 4 chars per token
         total_char_budget = self.max_inline_tokens * 4

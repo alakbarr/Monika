@@ -49,6 +49,24 @@ class PtySession:
     _input_line_buffer: str = field(default="")
     is_closed: bool = False
     _h_pc: Any = None
+    _pyte_screen: Any = field(default=None, init=False, repr=False)
+    _pyte_stream: Any = field(default=None, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        try:
+            import pyte
+
+            self._pyte_screen = pyte.Screen(self.cols, self.rows)
+            self._pyte_stream = pyte.Stream(self._pyte_screen)
+        except Exception:
+            self._pyte_screen = None
+            self._pyte_stream = None
+
+    def render_screen(self) -> List[str]:
+        """Return rendered terminal lines from pyte screen buffer (or fallback line split)."""
+        if self._pyte_screen is not None:
+            return [line.rstrip() for line in self._pyte_screen.display]
+        return "".join(self._output_buffer).splitlines()[-self.rows :]
 
     def append_output(self, data: str) -> List[bytes]:
         """
@@ -62,6 +80,11 @@ class PtySession:
         self._output_buffer.append(data)
         if len(self._output_buffer) > self._max_buffer_lines:
             self._output_buffer = self._output_buffer[-self._max_buffer_lines :]
+        if self._pyte_stream is not None:
+            try:
+                self._pyte_stream.feed(data)
+            except Exception:
+                pass
 
         # Process ANSI query sequences
         responses = self.query_responder.process_output(data)
@@ -83,6 +106,11 @@ class PtySession:
         self.cols = max(10, min(cols, 500))
         self.rows = max(5, min(rows, 200))
         self.last_active = time.time()
+        if self._pyte_screen is not None:
+            try:
+                self._pyte_screen.resize(self.rows, self.cols)
+            except Exception:
+                pass
 
         if self._h_pc is not None and sys.platform == "win32":
             try:
@@ -244,27 +272,9 @@ class PtyBridgeManager:
         shell_cmd = "powershell.exe -NoLogo" if sys.platform == "win32" else "/bin/bash"
         proc = None
         try:
-            # Whitelist safe system environment variables to prevent secret leakage
-            safe_vars = {
-                "PATH",
-                "PATHEXT",
-                "SYSTEMROOT",
-                "WINDIR",
-                "COMSPEC",
-                "TEMP",
-                "TMP",
-                "USERPROFILE",
-                "HOMEPATH",
-                "HOMEDRIVE",
-                "PSMODULEPATH",
-                "LANG",
-                "LC_ALL",
-                "SHELL",
-                "HOME",
-                "USER",
-                "LOGNAME",
-            }
-            env = {k: v for k, v in os.environ.items() if k.upper() in safe_vars}
+            from monika.core.security.env_sanitizer import get_sanitized_environment
+
+            env = get_sanitized_environment()
             env["TERM"] = "xterm-256color"
             env["COLORTERM"] = "truecolor"
             env["PYTHONIOENCODING"] = "utf-8"

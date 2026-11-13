@@ -283,10 +283,18 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             return user_msg
         import base64
 
+        media_type = "image/jpeg"
+        if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+            media_type = "image/png"
+        elif image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+            media_type = "image/webp"
+        elif image_bytes[:6] in (b"GIF87a", b"GIF89a"):
+            media_type = "image/gif"
+
         b64 = base64.b64encode(image_bytes).decode("utf-8")
         return [
             {"type": "text", "text": user_msg},
-            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
+            {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": b64}},
         ]
 
     async def _build_system_prompt(self, session: AsyncSession) -> str | tuple[str, str]:

@@ -55,6 +55,19 @@ class VoiceSafetyGate:
     def extract_trade_intent(transcript: str, strict: bool = False) -> VoiceTradeProposal:
         text = transcript.lower().strip()
 
+        # Analytical questions must NEVER be misclassified as imperative execution commands
+        if (
+            text.endswith("?")
+            or re.search(
+                r"^\s*(?:should|would|could|can|do|does|is|are|apa|apakah|bagaimana|gimana|sebaiknya|menurutmu)\b",
+                text,
+            )
+            or re.search(
+                r"\b(should\s+i|sebaiknya\s+(?:saya|aku)|haruskah)\s+(?:buy|beli|sell|jual|close|tutup)\b", text
+            )
+        ):
+            return VoiceTradeProposal(is_trade_command=False, raw_transcript=transcript)
+
         # Check action
         action = None
         if re.search(r"\b(buy|beli|long)\b", text):

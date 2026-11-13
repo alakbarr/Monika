@@ -108,8 +108,11 @@ DEVELOPER_TOOLSET: Set[str] = {
     "write_file",
     "patch",
     "patch_file",
+    "apply_file_patch",
     "list_directory",
     "search_files",
+    "lsp_query",
+    "present_deliverables",
     # Workspace & Tasks
     "todo_write",
     "manage_todo",

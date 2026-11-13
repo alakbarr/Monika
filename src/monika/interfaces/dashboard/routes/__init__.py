@@ -35,6 +35,7 @@ from monika.interfaces.dashboard.routes.system import system_router
 from monika.interfaces.dashboard.routes.tokens import tokens_router
 from monika.interfaces.dashboard.routes.trace_search import trace_search_router
 from monika.interfaces.dashboard.routes.trading import trading_router
+from monika.interfaces.dashboard.routes.uploads import uploads_router
 from monika.interfaces.dashboard.routes.websocket import websocket_router
 
 all_routers = [
@@ -51,6 +52,7 @@ all_routers = [
     plugins_router,
     benchmark_router,
     mcp_router,
+    uploads_router,
 ]
 
 __all__ = [
@@ -67,6 +69,7 @@ __all__ = [
     "plugins_router",
     "benchmark_router",
     "mcp_router",
+    "uploads_router",
     "backtest_router",
     "memory_router",
     "intelligence_router",

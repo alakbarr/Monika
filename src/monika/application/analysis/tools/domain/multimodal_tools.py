@@ -15,16 +15,21 @@ import hashlib
 import io
 import logging
 import os
+import time
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
+from monika.application.agent.harness.spill_store import SpillStore, encode_safe_segment
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.Multimodal")
 
 MAX_IMAGE_BYTES = 256 * 1024  # 256 KB token clamp
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MiB dashboard upload cap
 MAX_DIMENSION = 1024
+ALLOWED_UPLOAD_FORMATS = {"PNG": ("image/png", "png"), "JPEG": ("image/jpeg", "jpg"), "WEBP": ("image/webp", "webp")}
 
 
 class ChartVisionInput(BaseModel):
@@ -167,6 +172,20 @@ async def handle_chart_vision_analyze(
         "clamped_bytes": len(clamped_bytes),
         "mime_type": mime_type,
         "image_data_uri": f"data:{mime_type};base64,{b64_clamped}",
+        "content_blocks": [
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": mime_type,
+                    "data": b64_clamped,
+                },
+            },
+            {
+                "type": "text",
+                "text": f"Chart image ({symbol_str} {tf_str}, {len(clamped_bytes)} bytes) ready for visual inference.",
+            },
+        ],
         "focus_areas": params.focus_areas,
         "status": "ready_for_multimodal_llm",
         "message": f"Chart image successfully clamped to {len(clamped_bytes)} bytes. Ready for visual inference.",
@@ -175,3 +194,68 @@ async def handle_chart_vision_analyze(
     # Cache for repeat refusal guard
     VisionImageProcessor.record_processed_image(raw_bytes, result)
     return result
+
+
+def store_validated_upload(
+    raw_bytes: bytes,
+    session_id: str = "default",
+    max_bytes: int = MAX_UPLOAD_BYTES,
+    store: Optional[SpillStore] = None,
+) -> Dict[str, Any]:
+    """
+    Validate, orient (EXIF transpose), strip EXIF/metadata, and persist an uploaded
+    PNG/JPEG/WEBP image into the bounded SpillStore.
+    """
+    if not raw_bytes:
+        raise ValueError("Uploaded image payload is empty.")
+    if len(raw_bytes) > max_bytes:
+        raise ValueError(f"Uploaded image exceeds maximum allowed size of {max_bytes} bytes.")
+
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(raw_bytes)) as opened:
+        fmt = (opened.format or "").upper()
+        if fmt not in ALLOWED_UPLOAD_FORMATS:
+            raise ValueError(f"Unsupported image format '{fmt}'. Allowed formats: PNG, JPEG, WEBP.")
+        mime_type, ext = ALLOWED_UPLOAD_FORMATS[fmt]
+
+        transposed = ImageOps.exif_transpose(opened)
+        target_mode = "RGB" if fmt == "JPEG" and transposed.mode not in {"RGB", "L"} else transposed.mode
+        if transposed.mode != target_mode:
+            transposed = transposed.convert(target_mode)
+
+        # Copy raw pixel bytes into a fresh Image to strip all EXIF/ICC/metadata chunks
+        stripped = Image.frombytes(transposed.mode, transposed.size, transposed.tobytes())
+
+        out_buf = io.BytesIO()
+        save_kwargs: Dict[str, Any] = {"format": fmt}
+        if fmt in {"JPEG", "WEBP"}:
+            save_kwargs["quality"] = 90
+        stripped.save(out_buf, **save_kwargs)
+        sanitized_bytes = out_buf.getvalue()
+        width, height = stripped.size
+
+    spill_store = store or SpillStore()
+    session_dir = spill_store.get_session_dir(encode_safe_segment(session_id or "default"))
+    session_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    spill_store.reap_expired()
+
+    upload_id = f"upl_{uuid.uuid4().hex[:12]}"
+    filename = f"upload_{time.time_ns()}_{upload_id}.{ext}"
+    file_path = session_dir / filename
+
+    fd = os.open(str(file_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, sanitized_bytes)
+    finally:
+        os.close(fd)
+
+    return {
+        "upload_id": upload_id,
+        "locator": str(file_path),
+        "mime_type": mime_type,
+        "bytes_total": len(sanitized_bytes),
+        "width": width,
+        "height": height,
+        "sha256": hashlib.sha256(sanitized_bytes).hexdigest(),
+    }

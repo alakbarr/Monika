@@ -59,6 +59,10 @@ import traceback
 _SENTINEL = os.environ["MONIKA_KERNEL_SENTINEL"]
 _CAPTURE_LIMIT = 500000
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 GLOBALS = {"__name__": "__main__", "__builtins__": __builtins__}
 
 def _clip(text):
@@ -302,7 +306,7 @@ class PersistentSessionKernel:
             pass_fds.append(r_fd)
             self._death_w_fd = w_fd
 
-        cmd = [sys.executable, str(runner_path)]
+        cmd = [sys.executable, "-I", "-B", str(runner_path)]
         self.proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -313,6 +317,19 @@ class PersistentSessionKernel:
             pass_fds=pass_fds if pass_fds else (),
             bufsize=0,
         )
+        if _IS_WINDOWS:
+            try:
+                from monika.infrastructure.sandboxes.local_backend import (
+                    _assign_process_to_job,
+                    _create_confined_job_object,
+                )
+
+                h_job = _create_confined_job_object()
+                if h_job:
+                    _assign_process_to_job(h_job, self.proc)
+                    self._h_job = h_job
+            except Exception:
+                pass
         self._is_alive = True
 
         def _drain_stderr():

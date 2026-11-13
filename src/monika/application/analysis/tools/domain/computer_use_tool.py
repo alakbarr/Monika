@@ -29,8 +29,80 @@ from pydantic import BaseModel, Field
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.Tools.ComputerUse")
-_SNAPSHOT_TIMESTAMPS: dict[str, float] = {}
+_SNAPSHOT_METADATA: dict[
+    str,
+    tuple[float, Optional[int], Optional[Tuple[int, int, int, int]], Tuple[float, float]],
+] = {}
 _SNAPSHOT_TTL_SECONDS: float = 120.0
+
+
+def _get_foreground_hwnd() -> Optional[int]:
+    """Return the active foreground window handle on Windows, or None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        user32 = getattr(getattr(ctypes, "windll", None), "user32", None)
+        if user32:
+            hwnd = int(user32.GetForegroundWindow())
+            return hwnd if hwnd else None
+    except Exception:
+        return None
+    return None
+
+
+def _get_window_dpi_scale(hwnd: Optional[int]) -> Tuple[float, float]:
+    """Return (dpi_x, dpi_y) scale factor for a window handle (1.0 = 96 DPI)."""
+    if sys.platform != "win32" or not hwnd:
+        return (1.0, 1.0)
+    try:
+        import ctypes
+
+        user32 = getattr(getattr(ctypes, "windll", None), "user32", None)
+        if user32 and hasattr(user32, "GetDpiForWindow"):
+            dpi = int(user32.GetDpiForWindow(hwnd))
+            if dpi > 0:
+                scale = round(dpi / 96.0, 4)
+                return (scale, scale)
+    except Exception:
+        pass
+    return (1.0, 1.0)
+
+
+def record_snapshot_metadata(
+    snapshot_id: str,
+    hwnd: Optional[int],
+    rect: Optional[Tuple[int, int, int, int]],
+    dpi: Tuple[float, float] = (1.0, 1.0),
+) -> None:
+    """Bind a screenshot snapshot_id to its captured (hwnd, rect, dpi) metadata."""
+    _SNAPSHOT_METADATA[snapshot_id] = (time.monotonic(), hwnd, rect, dpi)
+
+
+def validate_snapshot_metadata(
+    snapshot_id: str,
+    current_hwnd: Optional[int],
+    current_rect: Optional[Tuple[int, int, int, int]],
+    current_dpi: Tuple[float, float] = (1.0, 1.0),
+) -> Optional[str]:
+    """
+    Validate snapshot freshness and (hwnd, rect, dpi) binding before GUI mutation.
+    Returns None when valid, or an error message string when stale/mismatched.
+    """
+    entry = _SNAPSHOT_METADATA.get(snapshot_id)
+    if entry is None:
+        return f"Error: Stale or unknown snapshot_id '{snapshot_id}'. Capture a fresh screenshot first."
+    snap_ts, snap_hwnd, snap_rect, snap_dpi = entry
+    if (time.monotonic() - snap_ts) > _SNAPSHOT_TTL_SECONDS:
+        return f"Error: Stale or unknown snapshot_id '{snapshot_id}'. Capture a fresh screenshot first."
+    if snap_hwnd != current_hwnd or snap_rect != current_rect or snap_dpi != current_dpi:
+        return (
+            f"Error: Snapshot '{snapshot_id}' geometry/window mismatch "
+            f"(captured hwnd={snap_hwnd} rect={snap_rect} dpi={snap_dpi}, "
+            f"current hwnd={current_hwnd} rect={current_rect} dpi={current_dpi}). Capture a fresh screenshot."
+        )
+    return None
 
 
 class ComputerUseInput(BaseModel):
@@ -276,9 +348,12 @@ async def handle_computer_use(
     # Read-only 'screenshot' remains available without blocking.
     if action in {"mouse_move", "left_click", "right_click", "type_text", "key_press"}:
         if params.snapshot_id:
-            snap_ts = _SNAPSHOT_TIMESTAMPS.get(params.snapshot_id)
-            if snap_ts is None or (time.monotonic() - snap_ts) > _SNAPSHOT_TTL_SECONDS:
-                return f"Error: Stale or unknown snapshot_id '{params.snapshot_id}'. Capture a fresh screenshot first."
+            cur_hwnd = _get_foreground_hwnd()
+            cur_rect = get_window_visual_rect(cur_hwnd) if cur_hwnd else None
+            cur_dpi = _get_window_dpi_scale(cur_hwnd)
+            snap_err = validate_snapshot_metadata(params.snapshot_id, cur_hwnd, cur_rect, cur_dpi)
+            if snap_err is not None:
+                return snap_err
 
         from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
 
@@ -353,7 +428,9 @@ async def handle_computer_use(
 
             file_path, cap_w, cap_h = await asyncio.to_thread(_capture_screenshot)
             snap_id = f"snap_{int(time.monotonic() * 1000)}"
-            _SNAPSHOT_TIMESTAMPS[snap_id] = time.monotonic()
+            cap_hwnd = _get_foreground_hwnd()
+            cap_dpi = _get_window_dpi_scale(cap_hwnd)
+            record_snapshot_metadata(snap_id, cap_hwnd, window_rect, cap_dpi)
             target_desc = f" window '{params.target_window}'" if params.target_window else ""
             return f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} ({cap_w}x{cap_h}) snapshot_id={snap_id}"
 

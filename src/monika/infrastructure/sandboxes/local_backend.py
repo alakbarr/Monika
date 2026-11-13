@@ -77,7 +77,8 @@ if _IS_WINDOWS:
             if not h_job:
                 return None
             info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | 0x00000008
+            info.BasicLimitInformation.ActiveProcessLimit = 4
             ctypes.windll.kernel32.SetInformationJobObject(
                 h_job,
                 _JobObjectExtendedLimitInformation,

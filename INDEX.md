@@ -561,6 +561,14 @@
 #### `risk_defaults.py` - *Canonical risk-contract defaults shared by code and ``settings.example.yaml``.*
 - **Path**: [`src/monika/core/config/risk_defaults.py`](src/monika/core/config/risk_defaults.py)
 
+#### `role_profiles.py` - *Role Capability Profiles covering all 62 Monika task roles across 6 domain profiles:*
+- **Path**: [`src/monika/core/config/role_profiles.py`](src/monika/core/config/role_profiles.py)
+- **Classes**:
+  - `class RoleCapabilityProfile`: Immutable capability, budget, and safety policy for a task role.
+- **Top-Level Functions**:
+  - `get_role_capability_profile(role_name: str) -> RoleCapabilityProfile`: Resolve the immutable capability profile for `role_name`, falling back to fail-closed read-only trading.
+  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Verify all 62 canonical task roles have an explicit RoleCapabilityProfile.
+
 #### `schemas.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4).*
 - **Path**: [`src/monika/core/config/schemas.py`](src/monika/core/config/schemas.py)
 - **Classes**:
@@ -5577,11 +5585,12 @@
 - **Path**: [`src/monika/application/agent/harness/fs_observation_policy.py`](src/monika/application/agent/harness/fs_observation_policy.py)
 - **Classes**:
   - `class FsVersion`: Exact filesystem version snapshot.
-  - `class ObservedStateGate`: Gate verifying files have been observed prior to mutation.
-    - `__init__() -> None`
-    - `record_read(path: str | Path, truncated: bool) -> FsVersion | None` - *Record file version upon reading. Ignored if content was truncated.*
-    - `check_write_allowed(path: str | Path) -> tuple[bool, str | None, str | None]` - *Verify whether an edit or overwrite is allowed for path.*
-    - `record_write(path: str | Path) -> FsVersion | None` - *Update observed version after a successful write/edit.*
+  - `class ObservedStateGate`: Bounded session-scoped gate verifying files have been observed in full prior to mutation.
+    - `__init__(max_sessions: int) -> None`
+    - `close_session(session_id: str) -> None` - *Explicitly release observed-file state when a session closes.*
+    - `record_read(path: str | Path, truncated: bool, session_id: str | None) -> FsVersion | None` - *Record file version upon reading. Ignored if content was truncated.*
+    - `check_write_allowed(path: str | Path, session_id: str | None) -> tuple[bool, str | None, str | None]` - *Verify whether an edit or overwrite is allowed for path.*
+    - `record_write(path: str | Path, session_id: str | None) -> FsVersion | None` - *Update observed version after a successful write/edit.*
 
 #### `general_tool_pruner.py` - *Model-Free Deterministic Tool Result Pruner.*
 - **Path**: [`src/monika/application/agent/harness/general_tool_pruner.py`](src/monika/application/agent/harness/general_tool_pruner.py)
@@ -5761,7 +5770,7 @@
     - `estimate_tokens(content: str) -> int`
     - `apply(session_id: str, tool_name: str, content: str) -> tuple[str, SpillRef | None]`
 - **Top-Level Functions**:
-  - `get_default_spill_dir() -> Path`: Resolve OS-appropriate default spill directory.
+  - `get_default_spill_dir() -> Path`: Resolve OS-appropriate default spill directory respecting MONIKA_DATA_DIR/MONIKA_HOME.
   - `encode_safe_segment(name: str) -> str`: Encode string for safe filesystem usage.
 
 #### `stall_guard.py`
@@ -5808,6 +5817,7 @@
 - **Path**: [`src/monika/application/agent/harness/tool_scheduler.py`](src/monika/application/agent/harness/tool_scheduler.py)
 - **Classes**:
   - `class PlannedToolCall`: A planned tool call emitted by the assistant.
+  - `class ToolOutcome`: Unified tool handler output contract (Phase 2.1).
   - `class ToolCallOutcome`: Outcome of a tool execution ready for the session surface.
   - `class ToolCallRecovery`: Tracks tool call dispatch lifecycle and synthesizes results for dangling calls.
     - `__init__() -> None`
@@ -5818,6 +5828,8 @@
   - `class OrderedToolScheduler`: Coordinates tool execution with ordered preparation, bounded concurrency, and Head-of-Line commits.
     - `__init__(max_parallel_tool_calls: int) -> None`
     - `async execute_batch(calls: Sequence[PlannedToolCall], prepare_fn: Callable[[PlannedToolCall], Awaitable[None] | None] | None, execute_fn: Callable[[PlannedToolCall], Awaitable[ToolCallOutcome]] | None, ...) -> list[ToolCallOutcome]`
+- **Top-Level Functions**:
+  - `normalize_tool_outcome(raw: Any) -> ToolOutcome`: Normalize legacy string/dict tool returns into a structured ToolOutcome.
 
 #### `trade_stop_gates.py` - *Trade Stop Gates for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/trade_stop_gates.py`](src/monika/application/agent/harness/trade_stop_gates.py)
@@ -8333,6 +8345,8 @@
 - **Classes**:
   - `class ComputerUseInput(BaseModel)`: Schema for OS-level GUI automation actions.
 - **Top-Level Functions**:
+  - `record_snapshot_metadata(snapshot_id: str, hwnd: Optional[int], rect: Optional[Tuple[int, int, int, int]], ...) -> None`: Bind a screenshot snapshot_id to its captured (hwnd, rect, dpi) metadata.
+  - `validate_snapshot_metadata(snapshot_id: str, current_hwnd: Optional[int], current_rect: Optional[Tuple[int, int, int, int]], ...) -> Optional[str]`: Validate snapshot freshness and (hwnd, rect, dpi) binding before GUI mutation.
   - `ensure_dpi_awareness() -> None`: Set process DPI awareness context to Per-Monitor v2 on Windows to avoid scaling drift.
   - `get_window_visual_rect(hwnd: int) -> Optional[Tuple[int, int, int, int]]`: Extract accurate visual bounding rect (left, top, right, bottom) of window,
   - `find_and_focus_window(target_name: Optional[str]) -> Optional[Tuple[int, int, int, int]]`: Find window matching target_name (case-insensitive substring), bring to foreground,
@@ -8378,11 +8392,13 @@
   - `class ReadFileInput(BaseModel)`: Input parameters for reading file content.
   - `class WriteFileInput(BaseModel)`: Input parameters for writing or creating a file.
   - `class PatchFileInput(BaseModel)`: Input parameters for fuzzy patching a file.
+  - `class ApplyFilePatchInput(BaseModel)`: Input parameters for V4A multi-file atomic patch application.
 - **Top-Level Functions**:
   - `get_file_patch_engine() -> FilePatchEngine`: Return the global FilePatchEngine singleton.
   - `async handle_read_file(params: ReadFileInput, context: Optional[Any]) -> str`: Read file content with line numbers under stale-overwrite tracking.
   - `async handle_write_file(params: WriteFileInput, context: Optional[Any]) -> str`: Write file under stale-overwrite protection and post-write syntax linting.
   - `async handle_patch(params: PatchFileInput, context: Optional[Any]) -> str`: Apply targeted replacement via 9-stage fuzzy matching with automatic syntax validation.
+  - `async handle_apply_file_patch(params: ApplyFilePatchInput, context: Optional[Any]) -> str`: Apply multi-file V4A patch atomically with CRLF/Unicode fuzzy matching and syntax linting.
 
 #### `kanban_tools.py` - *Autonomous Kanban Task Board Management Tool.*
 - **Path**: [`src/monika/application/analysis/tools/domain/kanban_tools.py`](src/monika/application/analysis/tools/domain/kanban_tools.py)
@@ -8428,6 +8444,7 @@
     - `record_processed_image(image_bytes: bytes, analysis_result: Dict[str, Any]) -> None` - *Records processed image digest in session cache.*
 - **Top-Level Functions**:
   - `async handle_chart_vision_analyze(params: ChartVisionInput, context: Optional[Any]) -> Dict[str, Any]`: Ingests and analyzes a financial price chart image with 256 KB clamp and repeat guard.
+  - `store_validated_upload(raw_bytes: bytes, session_id: str, max_bytes: int, ...) -> Dict[str, Any]`: Validate, orient (EXIF transpose), strip EXIF/metadata, and persist an uploaded
 
 #### `position_handlers.py` - *Position, portfolio, and risk inspection tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/domain/position_handlers.py`](src/monika/application/analysis/tools/domain/position_handlers.py)
@@ -11515,6 +11532,16 @@
     - `__init__(skills_dir: Optional[Union[str, Path]], stale_days: Optional[int], archive_days: Optional[int])`
     - `apply_lifecycle_transitions(reference_time: Optional[datetime]) -> Dict[str, List[str]]` - *Evaluates skills against age ladders:*
 
+#### `instruction_loader.py` - *Hierarchical Workspace Instruction Loader (`AGENTS.md` & `.monika/instructions.md`).*
+- **Path**: [`src/monika/application/skills/instruction_loader.py`](src/monika/application/skills/instruction_loader.py)
+- **Classes**:
+  - `class LoadedInstructionFile`: Immutable record of a loaded workspace instruction file.
+- **Top-Level Functions**:
+  - `find_git_root(start_dir: Path) -> Optional[Path]`: Walk upward from `start_dir` to find the nearest directory containing `.git`.
+  - `load_workspace_instructions(cwd: Optional[Path], stop_at_root: Optional[Path]) -> List[LoadedInstructionFile]`: Collect `AGENTS.md` and `.monika/instructions.md` from repo root down to `cwd`.
+  - `build_instruction_reminder(cwd: Optional[Path], stop_at_root: Optional[Path]) -> Tuple[str, str]`: Render loaded workspace instructions into a tail `<system-reminder>` block
+  - `clear_instruction_cache() -> None`: Clear the module-level `(mtime_ns, sha256)` cache (intended for tests).
+
 #### `loader.py` - *Skills Loader: Sistem manajemen prompt modular.*
 - **Path**: [`src/monika/application/skills/loader.py`](src/monika/application/skills/loader.py)
 - **Classes**:
@@ -12063,6 +12090,8 @@
     - `async click(session_id: str, selector: str) -> bool`
     - `async type_text(session_id: str, selector: str, text: str) -> bool`
     - `async close_session(session_id: str) -> None`
+    - `async close() -> None` - *Close all pages, Chromium browser, Playwright driver, and SSRF proxy.*
+    - `build_aria_refs(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Assign compact sequential ARIA refs (`e1`, `e2`, ...) to interactive elements.*
 
 #### `session_browser.py` - *Session-Attached Browser Automation Engine.*
 - **Path**: [`src/monika/infrastructure/browser/session_browser.py`](src/monika/infrastructure/browser/session_browser.py)
@@ -13068,6 +13097,12 @@
   - `upgrade() -> None`: Create idempotency_in_flight table and expiration index if absent.
   - `downgrade() -> None`: Drop idempotency_in_flight table and index if present.
 
+#### `0020_add_session_stream_index.py` - *add session_stream_index table*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0020_add_session_stream_index.py`](src/monika/infrastructure/database/migrations/versions/0020_add_session_stream_index.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create session_stream_index table and indexes if absent.
+  - `downgrade() -> None`: Drop session_stream_index table and indexes if present.
+
 #### `c83c5e451412_sync_schema_indexes_types_and_.py` - *sync_schema_indexes_types_and_constraints*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py`](src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py)
 - **Top-Level Functions**:
@@ -13691,6 +13726,7 @@
     - `__init__(name: str, command: List[str], root_dir: Path)`
     - `async start() -> bool` - *Launches the server subprocess and performs the initialize handshake.*
     - `async sync_file(file_path: Path) -> str` - *Ensures the document is opened in the language server.*
+    - `async close_file(file_path: Path) -> None` - *Send textDocument/didClose and release server document tracking.*
     - `async query(operation: str, file_path: Path, line: int, ...) -> Optional[Dict[str, Any]]` - *Executes an LSP query operation against the active document position.*
     - `async stop() -> None` - *Terminates the language server cleanly.*
   - `class LspService`: Central Language Server Protocol Coordinator.
@@ -14377,6 +14413,7 @@
 - **Path**: [`src/monika/infrastructure/sandboxes/pty_bridge.py`](src/monika/infrastructure/sandboxes/pty_bridge.py)
 - **Classes**:
   - `class PtySession`: Represents an active interactive terminal session connected via WebSocket.
+    - `render_screen() -> List[str]` - *Return rendered terminal lines from pyte screen buffer (or fallback line split).*
     - `append_output(data: str) -> List[bytes]` - *Appends stdout/stderr stream text to session buffer,*
     - `get_history() -> str` - *Returns the full accumulated terminal history buffer without clearing it.*
     - `drain_output() -> str` - *Drains and returns accumulated output buffer.*

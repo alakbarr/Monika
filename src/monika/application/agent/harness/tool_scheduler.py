@@ -28,6 +28,45 @@ class PlannedToolCall:
 
 
 @dataclass(frozen=True, slots=True)
+class ToolOutcome:
+    """Unified tool handler output contract (Phase 2.1)."""
+
+    output: str
+    is_error: bool = False
+    concludes_turn: bool = False
+    deferred_contexts: list[str] = field(default_factory=list)
+    attachments: list[dict[str, Any]] = field(default_factory=list)
+    truncated: bool = False
+
+
+def normalize_tool_outcome(raw: Any) -> ToolOutcome:
+    """Normalize legacy string/dict tool returns into a structured ToolOutcome."""
+    if isinstance(raw, ToolOutcome):
+        return raw
+    if isinstance(raw, dict):
+        if "output" in raw:
+            return ToolOutcome(
+                output=str(raw.get("output", "")),
+                is_error=bool(raw.get("is_error", False)),
+                concludes_turn=bool(raw.get("concludes_turn", False)),
+                deferred_contexts=list(raw.get("deferred_contexts") or []),
+                attachments=list(raw.get("attachments") or []),
+                truncated=bool(raw.get("truncated", False)),
+            )
+        is_err = raw.get("status") == "error" or bool(raw.get("error"))
+        return ToolOutcome(
+            output=json.dumps(raw, default=str),
+            is_error=is_err,
+            concludes_turn=bool(raw.get("concludes_turn", False)),
+            deferred_contexts=list(raw.get("deferred_contexts") or []),
+            attachments=list(raw.get("attachments") or []),
+            truncated=bool(raw.get("truncated", False)),
+        )
+    text = "" if raw is None else str(raw)
+    return ToolOutcome(output=text, is_error=text.lstrip().startswith("[ERROR]"))
+
+
+@dataclass(frozen=True, slots=True)
 class ToolCallOutcome:
     """Outcome of a tool execution ready for the session surface."""
 

@@ -301,6 +301,45 @@ class StaleOverwriteGuard:
         return True, None
 
 
+def _lf_index_map(content: str) -> List[int]:
+    """Map each index in `content.replace('\\r\\n', '\\n')` (plus sentinel len) back to `content`."""
+    mapping: List[int] = []
+    i = 0
+    n = len(content)
+    while i < n:
+        if content[i] == "\r" and i + 1 < n and content[i + 1] == "\n":
+            mapping.append(i)
+            i += 2
+        else:
+            mapping.append(i)
+            i += 1
+    mapping.append(n)
+    return mapping
+
+
+_WIN32_REPLACE_BACKOFFS = (0.01, 0.025, 0.05, 0.1, 0.2)
+
+
+def _replace_with_win32_backoff(src: str, dst: str) -> None:
+    """Atomically replace `dst` with `src`, retrying transient Windows WinError 5 / 32 sharing locks."""
+    import time
+
+    for idx, delay in enumerate(_WIN32_REPLACE_BACKOFFS):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) and idx == len(_WIN32_REPLACE_BACKOFFS) - 1:
+                raise
+            time.sleep(delay)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) in (5, 32) and idx < len(_WIN32_REPLACE_BACKOFFS) - 1:
+                time.sleep(delay)
+            else:
+                raise
+    os.replace(src, dst)
+
+
 class FuzzyMatcher:
     """
     9-Stage progressive fuzzy matcher for resilient search-and-replace.
@@ -320,12 +359,22 @@ class FuzzyMatcher:
         if idx != -1:
             return (idx, idx + len(target)), "exact"
 
-        # Normalize line endings
+        # Normalize line endings and map LF-normalized spans back to original offsets
         content_lf = content.replace("\r\n", "\n")
         target_lf = target.replace("\r\n", "\n")
+        lf_map = _lf_index_map(content) if "\r\n" in content else None
+
+        def _remap(span: Optional[Tuple[int, int]]) -> Optional[Tuple[int, int]]:
+            if span is None or lf_map is None:
+                return span
+            s_lf, e_lf = span
+            s_clamped = max(0, min(s_lf, len(lf_map) - 1))
+            e_clamped = max(s_clamped, min(e_lf, len(lf_map) - 1))
+            return lf_map[s_clamped], lf_map[e_clamped]
+
         idx_lf = content_lf.find(target_lf)
         if idx_lf != -1:
-            return (idx_lf, idx_lf + len(target_lf)), "exact_lf"
+            return _remap((idx_lf, idx_lf + len(target_lf))), "exact_lf"
 
         content_lines = content_lf.splitlines(keepends=True)
         target_lines = target_lf.splitlines(keepends=True)
@@ -333,42 +382,42 @@ class FuzzyMatcher:
         # Stage 2: Line trimmed (trailing whitespace ignored)
         match = cls._match_line_trimmed(content_lines, target_lines)
         if match:
-            return match, "line_trimmed"
+            return _remap(match), "line_trimmed"
 
         # Stage 3: Whitespace normalized
         match = cls._match_whitespace_normalized(content_lf, target_lf)
         if match:
-            return match, "whitespace_normalized"
+            return _remap(match), "whitespace_normalized"
 
         # Stage 4: Indentation flexible
         match = cls._match_indentation_flexible(content_lines, target_lines)
         if match:
-            return match, "indentation_flexible"
+            return _remap(match), "indentation_flexible"
 
         # Stage 5: Escape normalized
         match = cls._match_escape_normalized(content_lf, target_lf)
         if match:
-            return match, "escape_normalized"
+            return _remap(match), "escape_normalized"
 
         # Stage 6: Trimmed boundary
         match = cls._match_trimmed_boundary(content_lf, target_lf)
         if match:
-            return match, "trimmed_boundary"
+            return _remap(match), "trimmed_boundary"
 
         # Stage 7: Unicode normalized
         match = cls._match_unicode_normalized(content_lf, target_lf)
         if match:
-            return match, "unicode_normalized"
+            return _remap(match), "unicode_normalized"
 
         # Stage 8: Block anchor
         match = cls._match_block_anchor(content_lines, target_lines)
         if match:
-            return match, "block_anchor"
+            return _remap(match), "block_anchor"
 
         # Stage 9: Context-aware similarity (threshold >= 0.80)
         match = cls._match_context_aware(content_lines, target_lines, threshold=0.80)
         if match:
-            return match, "context_aware"
+            return _remap(match), "context_aware"
 
         return None, "no_match"
 
@@ -805,7 +854,13 @@ class FilePatchEngine:
                 try:
                     with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
                         f.write(normalized_out)
-                    os.replace(tmp_name, file_path)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    try:
+                        os.chmod(tmp_name, 0o600)
+                    except OSError:
+                        pass
+                    _replace_with_win32_backoff(tmp_name, file_path)
                 except Exception:
                     if os.path.exists(tmp_name):
                         os.remove(tmp_name)

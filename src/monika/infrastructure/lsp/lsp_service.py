@@ -28,6 +28,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 logger = logging.getLogger("TradingAgent.Infrastructure.LSP")
 
+_MAX_CONTENT_LENGTH_BYTES = 16 * 1024 * 1024  # 16 MiB safety cap
+_MAX_RESTART_BACKOFF_SECONDS = 30.0
+
 
 @dataclass
 class LspPosition:
@@ -98,6 +101,7 @@ class LspClientProcess:
         self._reader_task: Optional[asyncio.Task[None]] = None
         self._opened_files: Dict[str, int] = {}  # uri -> version
         self._initialized: bool = False
+        self.position_encoding: str = "utf-16"
         self._lock = asyncio.Lock()
 
     async def start(self) -> bool:
@@ -123,13 +127,16 @@ class LspClientProcess:
                     "rootUri": root_uri,
                     "rootPath": str(self.root_dir),
                     "capabilities": {
+                        "general": {
+                            "positionEncodings": ["utf-16", "utf-8", "utf-32"],
+                        },
                         "textDocument": {
                             "definition": {"dynamicRegistration": True},
                             "references": {"dynamicRegistration": True},
                             "implementation": {"dynamicRegistration": True},
                             "hover": {"contentFormat": ["markdown", "plaintext"]},
                             "synchronization": {"didSave": True, "dynamicRegistration": True},
-                        }
+                        },
                     },
                     "workspaceFolders": [{"uri": root_uri, "name": self.root_dir.name}],
                 }
@@ -140,7 +147,10 @@ class LspClientProcess:
                     await self.stop()
                     return False
 
-                # Step 2: Handshake initialized notification
+                # Step 2: Negotiate positionEncoding and send initialized notification
+                caps = (resp.get("result") or {}).get("capabilities") or {}
+                enc = str(caps.get("positionEncoding") or "utf-16").lower()
+                self.position_encoding = enc if enc in ("utf-16", "utf-8", "utf-32") else "utf-16"
                 await self._send_notification("initialized", {})
                 self._initialized = True
                 logger.info(f"[LSP:{self.name}] Server initialized successfully (PID: {self.process.pid}).")
@@ -174,6 +184,11 @@ class LspClientProcess:
 
                 if content_length is None:
                     continue
+                if content_length <= 0 or content_length > _MAX_CONTENT_LENGTH_BYTES:
+                    logger.warning(
+                        f"[LSP:{self.name}] Invalid/oversized Content-Length={content_length}; closing stream."
+                    )
+                    break
 
                 body_bytes = await reader.readexactly(content_length)
                 try:
@@ -194,6 +209,12 @@ class LspClientProcess:
             pass
         except Exception as e:
             logger.debug(f"[LSP:{self.name}] Reader loop error: {e}")
+        finally:
+            self._initialized = False
+            for req_id, fut in list(self._pending_requests.items()):
+                self._pending_requests.pop(req_id, None)
+                if not fut.done():
+                    fut.set_exception(ConnectionError(f"LSP server '{self.name}' closed stream"))
 
     async def _send_request(self, method: str, params: Any, timeout_seconds: float = 10.0) -> Optional[Dict[str, Any]]:
         """Sends a JSON-RPC request and awaits the matching response."""
@@ -247,7 +268,16 @@ class LspClientProcess:
 
         text = file_path.read_text(encoding="utf-8", errors="replace")
         ext = file_path.suffix.lower()
-        language_id = "python" if ext in (".py", ".pyi") else ("rust" if ext == ".rs" else "plaintext")
+        lang_map = {
+            ".py": "python",
+            ".pyi": "python",
+            ".rs": "rust",
+            ".ts": "typescript",
+            ".tsx": "typescriptreact",
+            ".js": "javascript",
+            ".jsx": "javascriptreact",
+        }
+        language_id = lang_map.get(ext, "plaintext")
 
         if uri not in self._opened_files:
             self._opened_files[uri] = 1
@@ -273,6 +303,13 @@ class LspClientProcess:
                 },
             )
         return uri
+
+    async def close_file(self, file_path: Path) -> None:
+        """Send textDocument/didClose and release server document tracking."""
+        uri = path_to_uri(file_path)
+        if uri in self._opened_files:
+            self._opened_files.pop(uri, None)
+            await self._send_notification("textDocument/didClose", {"textDocument": {"uri": uri}})
 
     async def query(self, operation: str, file_path: Path, line: int, character: int) -> Optional[Dict[str, Any]]:
         """Executes an LSP query operation against the active document position."""
@@ -335,35 +372,55 @@ class LspService:
     def __init__(self, workspace_root: Optional[Path] = None):
         self.workspace_root = workspace_root or Path(os.getcwd()).resolve()
         self._servers: Dict[str, LspClientProcess] = {}
+        self._restart_failures: Dict[str, int] = {}
+        self._restart_backoff_until: Dict[str, float] = {}
         self._lock = asyncio.Lock()
+
+    def _find_local_bin(self, name: str) -> Optional[str]:
+        """Resolve binary strictly from local node_modules/.bin, venv Scripts/bin, or OS PATH (NEVER npx)."""
+        candidates = [name, f"{name}.cmd", f"{name}.exe"] if sys.platform == "win32" else [name]
+        for sub in ("node_modules/.bin", "frontend/node_modules/.bin", "venv/Scripts", ".venv/Scripts", "venv/bin"):
+            base = self.workspace_root / sub
+            if base.is_dir():
+                for c in candidates:
+                    p = base / c
+                    if p.is_file():
+                        return str(p)
+        for c in candidates:
+            found = shutil.which(c)
+            if found:
+                return found
+        return None
 
     def _resolve_server_command(self, ext: str) -> Optional[Tuple[str, List[str]]]:
         """Resolves the executable command for the language server corresponding to file extension."""
         if ext in (".py", ".pyi"):
-            # Check for pyright-langserver on Windows/Linux
-            pyright_cmd = shutil.which("pyright-langserver") or shutil.which("pyright-langserver.cmd")
+            pyright_cmd = self._find_local_bin("pyright-langserver")
             if pyright_cmd:
                 if sys.platform == "win32" and pyright_cmd.lower().endswith((".cmd", ".bat")):
                     comspec = os.environ.get("COMSPEC", "cmd.exe")
                     return "pyright", [comspec, "/c", pyright_cmd, "--stdio"]
                 return "pyright", [pyright_cmd, "--stdio"]
-            # Fallback to npx package runner
-            npx_cmd = shutil.which("npx") or shutil.which("npx.cmd")
-            if npx_cmd:
-                if sys.platform == "win32" and npx_cmd.lower().endswith((".cmd", ".bat")):
-                    comspec = os.environ.get("COMSPEC", "cmd.exe")
-                    return "pyright", [comspec, "/c", npx_cmd, "--package", "pyright", "pyright-langserver", "--stdio"]
-                return "pyright", [npx_cmd, "--package", "pyright", "pyright-langserver", "--stdio"]
 
         elif ext == ".rs":
-            rust_cmd = shutil.which("rust-analyzer") or shutil.which("rust-analyzer.exe")
+            rust_cmd = self._find_local_bin("rust-analyzer")
             if rust_cmd:
                 return "rust-analyzer", [rust_cmd]
+
+        elif ext in (".ts", ".tsx", ".js", ".jsx"):
+            ts_cmd = self._find_local_bin("typescript-language-server")
+            if ts_cmd:
+                if sys.platform == "win32" and ts_cmd.lower().endswith((".cmd", ".bat")):
+                    comspec = os.environ.get("COMSPEC", "cmd.exe")
+                    return "typescript", [comspec, "/c", ts_cmd, "--stdio"]
+                return "typescript", [ts_cmd, "--stdio"]
 
         return None
 
     async def _get_or_create_server(self, ext: str) -> Optional[LspClientProcess]:
-        """Retrieves or launches the language server process for the target file extension."""
+        """Retrieves or launches the language server process with bounded restart backoff."""
+        import time
+
         spec = self._resolve_server_command(ext)
         if not spec:
             return None
@@ -374,11 +431,22 @@ class LspService:
             if existing and existing.process and existing.process.returncode is None:
                 return existing
 
+            now = time.monotonic()
+            backoff_until = self._restart_backoff_until.get(server_name, 0.0)
+            if now < backoff_until:
+                return None
+
             client = LspClientProcess(name=server_name, command=command, root_dir=self.workspace_root)
             started = await client.start()
             if started:
                 self._servers[server_name] = client
+                self._restart_failures[server_name] = 0
+                self._restart_backoff_until.pop(server_name, None)
                 return client
+            fails = self._restart_failures.get(server_name, 0) + 1
+            self._restart_failures[server_name] = fails
+            delay = min(_MAX_RESTART_BACKOFF_SECONDS, 1.0 * (2 ** (fails - 1)))
+            self._restart_backoff_until[server_name] = now + delay
             return None
 
     async def query(
