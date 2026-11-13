@@ -162,7 +162,8 @@ def classify_error(error: Exception) -> Tuple[FailoverReason, str]:
     # "You exceeded your current quota, please check your plan and billing details"
     # alongside RetryInfo (e.g. retryDelay: "14s") or quotaId (GenerateRequestsPerMinute).
     # If a delay hint or per-minute indicator is present, this is a transient burst limit.
-    body = getattr(error, "body", "") or ""
+    raw_body = getattr(error, "body", "") or ""
+    body = raw_body if isinstance(raw_body, str) else str(raw_body)
     full_text = f"{msg} {body}" if (body and body not in msg) else msg
     has_delay_hint = bool(
         re.search(r'"retrydelay":\s*"[\d\.]+s"', full_text, re.IGNORECASE)

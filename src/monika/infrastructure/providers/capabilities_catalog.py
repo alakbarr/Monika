@@ -1342,6 +1342,79 @@ MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
         max_output_tokens=8192,
         context_window=128000,
     ),
+    # OpenCode Go models without native structured_output JSON-schema support
+    "hy3": ModelCapabilities(
+        supports_tool_choice=False,
+        supports_structured_output=False,
+        max_output_tokens=128000,
+        context_window=256000,
+        supports_native_thinking=True,
+    ),
+    "hy4-preview": ModelCapabilities(
+        supports_tool_choice=False,
+        supports_structured_output=False,
+        max_output_tokens=64000,
+        context_window=1024000,
+        supports_native_thinking=True,
+    ),
+    "hy4": ModelCapabilities(
+        supports_tool_choice=False,
+        supports_structured_output=False,
+        max_output_tokens=65536,
+        context_window=1048576,
+        supports_native_thinking=True,
+    ),
+    "mimo-v2.6-flash": ModelCapabilities(
+        supports_structured_output=False,
+        max_output_tokens=131072,
+        context_window=1048576,
+        supports_native_thinking=True,
+    ),
+    "mimo-v2.6-pro": ModelCapabilities(
+        supports_structured_output=False,
+        max_output_tokens=131072,
+        context_window=1048576,
+        supports_native_thinking=True,
+    ),
+    "minimax-m3": ModelCapabilities(
+        supports_structured_output=False,
+        max_output_tokens=131072,
+        context_window=1000000,
+        supports_native_thinking=True,
+    ),
+    "minimax-m3.1-flash": ModelCapabilities(
+        supports_structured_output=False,
+        max_output_tokens=512000,
+        context_window=1000000,
+        supports_native_thinking=True,
+    ),
+    "longcat-2.0": ModelCapabilities(
+        supports_tool_choice=False,
+        supports_structured_output=False,
+        max_output_tokens=131072,
+        context_window=1000000,
+        supports_native_thinking=True,
+    ),
+    "longcat-2.5-free": ModelCapabilities(
+        supports_tool_choice=False,
+        supports_structured_output=False,
+        max_output_tokens=262144,
+        context_window=1000000,
+        supports_native_thinking=True,
+    ),
+    "qwen3.7-plus": ModelCapabilities(
+        supports_structured_output=False,
+        max_output_tokens=65536,
+        context_window=1000000,
+        supports_native_thinking=True,
+    ),
+    "iceman-contributor-free": ModelCapabilities(
+        supports_tool_choice=False,
+        supports_structured_output=False,
+        max_output_tokens=131072,
+        context_window=262144,
+        supports_native_thinking=True,
+    ),
 }
 
 DEFAULT_CAPABILITIES = ModelCapabilities()

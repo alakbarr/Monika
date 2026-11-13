@@ -83,7 +83,8 @@ def test_model_catalog_alias_mapping():
     # Test OpenCode alias mapping
     client_oc = factory._create_client_instance("gemini-4-argon-opencode", role_config)
     assert isinstance(client_oc, OpenCodeProvider)
-    assert client_oc.model == "gemini-4-argon-contributor"
+    assert client_oc.model == "gemini-4-argon"
+    assert client_oc.raw_model_name == "gemini-4-argon-contributor"
     assert client_oc.provider_name == "opencode"
 
     # Test OpenRouter alias mapping
