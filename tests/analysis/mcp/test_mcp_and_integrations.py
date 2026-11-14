@@ -3,8 +3,10 @@
 # ==============================================================================
 
 import asyncio
+import atexit
 import base64
 import os
+import signal
 import tempfile
 import pytest
 
@@ -21,12 +23,29 @@ from monika.application.analysis.tools.domain.multimodal_tools import (
 
 
 def test_mcp_death_supervisor_registration():
-    # Register dummy pid
-    McpDeathSupervisor.register_process(999999)
-    assert 999999 in McpDeathSupervisor._tracked_pids
+    prev_installed = McpDeathSupervisor._installed
+    prev_tracked_pids = McpDeathSupervisor._tracked_pids.copy()
+    prev_sigint_state = McpDeathSupervisor._previous_sigint
+    prev_sigterm_state = McpDeathSupervisor._previous_sigterm
+    orig_sigint = signal.getsignal(signal.SIGINT)
+    orig_sigterm = signal.getsignal(signal.SIGTERM) if hasattr(signal, "SIGTERM") else None
+    try:
+        # Register dummy pid
+        McpDeathSupervisor.register_process(999999)
+        assert 999999 in McpDeathSupervisor._tracked_pids
 
-    McpDeathSupervisor.unregister_process(999999)
-    assert 999999 not in McpDeathSupervisor._tracked_pids
+        McpDeathSupervisor.unregister_process(999999)
+        assert 999999 not in McpDeathSupervisor._tracked_pids
+    finally:
+        signal.signal(signal.SIGINT, orig_sigint)
+        if orig_sigterm is not None and hasattr(signal, "SIGTERM"):
+            signal.signal(signal.SIGTERM, orig_sigterm)
+        if not prev_installed:
+            atexit.unregister(McpDeathSupervisor.kill_all_orphans)
+        McpDeathSupervisor._installed = prev_installed
+        McpDeathSupervisor._tracked_pids = prev_tracked_pids
+        McpDeathSupervisor._previous_sigint = prev_sigint_state
+        McpDeathSupervisor._previous_sigterm = prev_sigterm_state
 
 
 def test_mcp_schema_cache_fingerprint_and_invalidation():
