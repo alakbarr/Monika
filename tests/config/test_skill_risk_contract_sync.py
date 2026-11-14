@@ -22,7 +22,7 @@ SKILLS_DIR = REPO_ROOT / "skills"
 PROMPT_FACING_SKILLS = (
     "trading/risk-management-principles/SKILL.md",
     "trading/lessons-learned/SKILL.md",
-    "general/intent-resolution/SKILL.md",
+    "trading/intent-resolution/SKILL.md",
     "operator/USER.md",
 )
 
