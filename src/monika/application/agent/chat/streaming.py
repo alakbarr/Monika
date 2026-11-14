@@ -318,7 +318,44 @@ class StreamingMixin(_ChatAgentMixinBase):
             elif preference == "auto":
                 preference = "tier_deep"
 
-            selected_tools = self._tool_router.route_tools_for_query(clean_message, domain=domain_profile)
+            stream_client = (
+                self.get_domain_client(domain_task_role or domain_profile)
+                if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+                else (
+                    getattr(self, "_client_research", None) or getattr(self, "_client_deep", None)
+                    if domain_profile == "research"
+                    else (
+                        getattr(self, "_client_lite", None)
+                        if preference == "tier_lite"
+                        else (
+                            getattr(self, "_client_medium", None)
+                            if preference == "tier_medium"
+                            else getattr(self, "_client_deep", None)
+                        )
+                    )
+                )
+            )
+            safe_str_fn = getattr(self, "_safe_client_str", None)
+            raw_stream_model = (
+                safe_str_fn(stream_client, "model_name", "model")
+                if callable(safe_str_fn) and stream_client is not None
+                else None
+            )
+            stream_model = raw_stream_model if isinstance(raw_stream_model, str) and raw_stream_model else None
+            raw_stream_provider = (
+                safe_str_fn(stream_client, "provider_name", "provider")
+                if callable(safe_str_fn) and stream_client is not None
+                else None
+            )
+            stream_provider = (
+                raw_stream_provider if isinstance(raw_stream_provider, str) and raw_stream_provider else None
+            )
+            selected_tools = self._tool_router.route_tools_for_query(
+                clean_message,
+                domain=domain_profile,
+                model_name=stream_model,
+                provider_name=stream_provider,
+            )
             needs_tools = bool(selected_tools) or bool(
                 re.search(
                     r"\b(posisi|order|orders|harga|price|chart|saldo|equity|balance|pnl|profit|loss|close|buy|sell|debat|analisis|analisa|setup|market|vix|dxy|cot|fedwatch|alpha|factor|factors)\b",

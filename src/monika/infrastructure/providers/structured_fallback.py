@@ -8,11 +8,12 @@ Attempts native structured JSON generation first; gracefully falls back to
 free-text generation + resilient JSON extraction when schema constraints fail.
 """
 
+import inspect
 import json
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Type, Union, cast
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Type, Union
 
 from pydantic import BaseModel, ValidationError
 
@@ -227,6 +228,239 @@ def parse_structured_output(
     )
 
 
+def _extract_raw_text(raw_output: Any) -> str:
+    if raw_output is None:
+        return ""
+    if hasattr(raw_output, "text") and isinstance(raw_output.text, str):
+        return raw_output.text
+    if hasattr(raw_output, "content") and isinstance(raw_output.content, str):
+        return raw_output.content
+    if isinstance(raw_output, dict):
+        return str(raw_output.get("text", "") or raw_output.get("content", "") or "")
+    return str(raw_output)
+
+
+def _find_json_validation_error(
+    data: Any,
+    *,
+    required_fields: Optional[Sequence[str]] = None,
+    schema: Optional[Dict[str, Any]] = None,
+    pydantic_model: Optional[Type[BaseModel]] = None,
+) -> Optional[str]:
+    if not isinstance(data, dict) or not data:
+        return "Output was empty or not a JSON object."
+
+    req_keys: List[str] = []
+    if required_fields:
+        for k in required_fields:
+            ks = str(k).strip()
+            if ks and ks not in req_keys:
+                req_keys.append(ks)
+    if isinstance(schema, dict) and isinstance(schema.get("required"), list):
+        for k in schema["required"]:
+            ks = str(k).strip()
+            if ks and ks not in req_keys:
+                req_keys.append(ks)
+
+    missing = [k for k in req_keys if k not in data or data.get(k) is None]
+    if missing:
+        return f"Missing required fields: {missing}. Provided keys: {sorted(data.keys())}"
+
+    if pydantic_model is not None:
+        try:
+            pydantic_model.model_validate(data)
+        except ValidationError as ve:
+            return f"Pydantic validation failed: {ve}"
+    return None
+
+
+def _build_diagnostic_repair_prompt(base_prompt: str, error_reason: str) -> str:
+    return (
+        f"{base_prompt}\n\n"
+        f"[SELF-CORRECTION REQUIRED]: Your previous response failed JSON/schema validation ({error_reason}). "
+        f"Respond ONLY with a valid JSON object containing all required fields matching the schema (no markdown or commentary)."
+    )
+
+
+def _has_client_method(client: Any, name: str) -> Any:
+    """Return callable method on client, avoiding auto-created unconfigured MagicMock attributes."""
+    fn = getattr(client, name, None)
+    if not callable(fn):
+        return None
+    if hasattr(client, "_mock_children"):
+        inst_dict = getattr(client, "__dict__", {})
+        mock_children = getattr(client, "_mock_children", {})
+        if name not in inst_dict and name not in mock_children:
+            return None
+        if name in mock_children:
+            child = mock_children[name]
+            # Auto-created child MagicMock with default Async/Mock has no return_value/side_effect configured
+            is_unconfigured_mock = (
+                getattr(child, "_mock_return_value", None).__class__.__name__ == "_SentinelObject"
+                and getattr(child, "side_effect", None) is None
+                and name not in inst_dict
+            )
+            if is_unconfigured_mock:
+                return None
+    return fn
+
+
+async def invoke_validated_json_with_repair(
+    client: Any,
+    prompt: str,
+    system_prompt: str = "",
+    *,
+    schema: Optional[Dict[str, Any]] = None,
+    pydantic_model: Optional[Type[BaseModel]] = None,
+    required_fields: Optional[Sequence[str]] = None,
+    defaults: Optional[Dict[str, Any]] = None,
+    task_role: str = "",
+    temperature: float = 0.0,
+    max_tokens: Optional[int] = None,
+    prefer_generate_content: bool = False,
+    validate_schema_required: bool = True,
+) -> Dict[str, Any]:
+    """
+    Invoke structured or free-text LLM generation with unified JSON extraction
+    (`extract_and_parse_json`) and at most 1x targeted diagnostic `[SELF-CORRECTION REQUIRED]` repair retry.
+    """
+    req_list = [str(f) for f in required_fields] if required_fields else None
+    schema_for_validation = schema if validate_schema_required else None
+    last_err = "unknown error"
+
+    # 1. Native structured classify_json path (when available & not explicitly bypassing to generate_content)
+    classify_fn: Any = None if prefer_generate_content else _has_client_method(client, "classify_json")
+    if classify_fn is not None:
+        for attempt in range(2):
+            cur_prompt = prompt if attempt == 0 else _build_diagnostic_repair_prompt(prompt, last_err)
+            try:
+                classify_kwargs: Dict[str, Any] = {"schema": schema}
+                if task_role:
+                    classify_kwargs["task_role"] = task_role
+                if max_tokens is not None:
+                    classify_kwargs["max_tokens"] = max_tokens
+                result = await classify_fn(cur_prompt, system_prompt=system_prompt, **classify_kwargs)
+            except TypeError:
+                result = await classify_fn(cur_prompt, system_prompt=system_prompt, schema=schema)
+            except Exception as struct_err:
+                last_err = str(struct_err)
+                logger.warning(
+                    f"[StructuredFallback] classify_json failed for role '{task_role}' (attempt {attempt + 1}/2): {struct_err}"
+                )
+                break
+
+            val_err = _find_json_validation_error(
+                result,
+                required_fields=req_list,
+                schema=schema_for_validation,
+                pydantic_model=pydantic_model,
+            )
+            if val_err is None and isinstance(result, dict):
+                return result
+            last_err = val_err or "classify_json returned empty/invalid output"
+            logger.warning(
+                f"[StructuredFallback] classify_json validation failed for role '{task_role}' (attempt {attempt + 1}/2): {last_err}"
+            )
+
+    # 2. generate_json / generate_content / generate with unified extractor + 1x diagnostic repair
+    gen_content_fn: Any = _has_client_method(client, "generate_content")
+    gen_json_fn: Any = None if prefer_generate_content else _has_client_method(client, "generate_json")
+    generate_fn: Any = None if prefer_generate_content else _has_client_method(client, "generate")
+
+    for attempt in range(2):
+        cur_prompt = prompt if attempt == 0 else _build_diagnostic_repair_prompt(prompt, last_err)
+        try:
+            raw_output: Any = None
+            if gen_content_fn is not None and (
+                prefer_generate_content or (generate_fn is None and gen_json_fn is None)
+            ):
+                gc_kwargs: Dict[str, Any] = {
+                    "system_prompt": system_prompt,
+                    "user_message": cur_prompt,
+                    "temperature": temperature,
+                    "response_schema": schema,
+                }
+                if max_tokens is not None:
+                    gc_kwargs["max_tokens"] = max_tokens
+                raw_output = await gen_content_fn(**gc_kwargs)
+            elif gen_json_fn is not None:
+                try:
+                    sig = inspect.signature(gen_json_fn)
+                except ValueError, TypeError:
+                    sig = None
+                if sig is not None and "system" in sig.parameters:
+                    raw_output = await gen_json_fn(prompt=cur_prompt, system=system_prompt, schema=schema)
+                elif sig is not None and "system_prompt" in sig.parameters:
+                    raw_output = await gen_json_fn(prompt=cur_prompt, system_prompt=system_prompt, schema=schema)
+                else:
+                    raw_output = await gen_json_fn(cur_prompt, system_prompt, schema=schema)
+            elif generate_fn is not None:
+                combined_prompt = (
+                    f"{system_prompt}\n\n{cur_prompt}\n\nIMPORTANT: Respond ONLY with a valid JSON object."
+                    if system_prompt
+                    else f"{cur_prompt}\n\nIMPORTANT: Respond ONLY with a valid JSON object."
+                )
+                raw_output = await generate_fn(combined_prompt)
+            else:
+                break
+
+            if isinstance(raw_output, dict):
+                parsed_dict: Optional[Dict[str, Any]] = raw_output
+                parse_res = StructuredOutputResult(
+                    data=raw_output,
+                    success=True,
+                    degradation_stage="native",
+                    extracted_fields=list(raw_output.keys()),
+                )
+            else:
+                raw_text = _extract_raw_text(raw_output)
+                if not raw_text:
+                    last_err = "Empty response from LLM"
+                    logger.warning(
+                        f"[StructuredFallback] Empty output for role '{task_role}' (attempt {attempt + 1}/2)"
+                    )
+                    continue
+                parsed_obj = extract_and_parse_json(raw_text)
+                if isinstance(parsed_obj, dict):
+                    parsed_dict = parsed_obj
+                    parse_res = StructuredOutputResult(
+                        data=parsed_obj,
+                        success=True,
+                        degradation_stage="repaired_json",
+                        extracted_fields=list(parsed_obj.keys()),
+                    )
+                else:
+                    parse_res = parse_structured_output(
+                        raw_text,
+                        pydantic_model=pydantic_model,
+                        required_fields=req_list,
+                        defaults=defaults,
+                    )
+                    parsed_dict = parse_res.data if parse_res.success else None
+
+            val_err = _find_json_validation_error(
+                parsed_dict,
+                required_fields=req_list,
+                schema=schema_for_validation,
+                pydantic_model=pydantic_model,
+            )
+            if val_err is None and isinstance(parsed_dict, dict):
+                return parsed_dict
+            last_err = val_err or parse_res.error or "JSON parsing failed"
+            logger.warning(
+                f"[StructuredFallback] Attempt {attempt + 1}/2 validation failed for '{task_role}': {last_err}"
+            )
+        except Exception as gen_err:
+            last_err = str(gen_err)
+            logger.warning(f"[StructuredFallback] Attempt {attempt + 1}/2 error for '{task_role}': {gen_err}")
+
+    if defaults:
+        fb = dict(defaults)
+        fb.setdefault("_repair_error", last_err)
+        return fb
+    return {"error": last_err}
+
+
 async def invoke_structured_or_freetext(
     client: Any,
     prompt: str,
@@ -238,47 +472,25 @@ async def invoke_structured_or_freetext(
     task_role: str = "",
 ) -> Dict[str, Any]:
     """
-    Attempts structured output generation via client.classify_json first.
-    If that fails or client does not support structured output, falls back to
-    client.generate() and two-pass resilient extraction.
+    Attempts structured output generation via client.classify_json first with 1x diagnostic
+    repair retry, then falls back to free-text generation + unified extraction & 1x repair retry.
     """
-    # 1. Try structured output if method exists
-    classify_fn: Any = getattr(client, "classify_json", None)
-    if callable(classify_fn):
-        try:
-            result = await cast(Any, classify_fn)(prompt, system_prompt, schema=schema)
-            if isinstance(result, dict) and result:
-                return result
-        except Exception as struct_err:
-            logger.warning(
-                f"[StructuredFallback] classify_json failed for role '{task_role}': {struct_err}. "
-                f"Gracefully degrading to free-text generation..."
-            )
-
-    # 2. Fallback to free-text generation + resilient parser
-    try:
-        generate_fn: Any = getattr(client, "generate", None)
-        if callable(generate_fn):
-            combined_prompt = f"{system_prompt}\n\n{prompt}\n\nIMPORTANT: Respond ONLY with a valid JSON object."
-            raw_output = await cast(Any, generate_fn)(combined_prompt)
-            if hasattr(raw_output, "text"):
-                raw_text = raw_output.text
-            elif isinstance(raw_output, dict):
-                raw_text = raw_output.get("text", "")
-            else:
-                raw_text = str(raw_output)
-
-            res = parse_structured_output(
-                raw_text,
-                pydantic_model=pydantic_model,
-                required_fields=required_fields,
-                defaults=defaults,
-            )
-            return res.data
-    except Exception as gen_err:
-        logger.error(f"[StructuredFallback] Free-text fallback failed for role '{task_role}': {gen_err}")
+    has_viable_method = any(
+        _has_client_method(client, name) is not None
+        for name in ("classify_json", "generate_content", "generate_json", "generate")
+    )
+    if not has_viable_method:
         if defaults:
             return dict(defaults)
-        return {"error": str(gen_err)}
+        return {"error": "No viable generation method found on client"}
 
-    return {"error": "No viable generation method found on client"}
+    return await invoke_validated_json_with_repair(
+        client=client,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        schema=schema,
+        pydantic_model=pydantic_model,
+        required_fields=required_fields,
+        defaults=defaults,
+        task_role=task_role,
+    )

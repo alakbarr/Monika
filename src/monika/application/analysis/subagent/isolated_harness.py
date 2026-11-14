@@ -22,7 +22,6 @@ from monika.application.agent.harness.subagent_coordinator import (
     MAX_SUBAGENT_DEPTH,
     SubagentCoordinator,
 )
-from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
 logger = logging.getLogger("TradingAgent.IsolatedSubagent")
 
@@ -223,6 +222,8 @@ class IsolatedSubagentRunner:
             active_messages = prefix + [tail_msg]
         else:
             active_messages = copy.deepcopy(messages)
+
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
         merged_guard_context = dict(kwargs.pop("guard_context", {}) or {})
         merged_guard_context["allow_broker_write"] = False

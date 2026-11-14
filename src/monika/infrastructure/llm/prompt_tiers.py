@@ -158,7 +158,11 @@ class PromptCapacityTier(str, Enum):
 _COMPACT_CHAR_LIMIT = 10000  # ~2,500-3,200 tokens (P1.1 compact upper ceiling)
 _STANDARD_CHAR_LIMIT = 24000  # ~6,000 tokens (P1.1 standard upper ceiling)
 _COMPACT_PARAM_TAG_RE = re.compile(
-    r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|tiny|micro|nano)(?:$|[:/\-_])",
+    r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|20b|22b|24b|27b|30b|32b|tiny|micro|nano)(?:$|[:/\-_])",
+    re.IGNORECASE,
+)
+_STRICT_EIGHT_TOOL_TAG_RE = re.compile(
+    r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|tiny|micro|nano|flash[-_]lite)(?:$|[:/\-_])",
     re.IGNORECASE,
 )
 _ESSENTIAL_TOOL_PREFIXES = (
@@ -439,13 +443,51 @@ def compile_system_prompt_for_capacity(
     return text
 
 
+def resolve_adaptive_compact_tool_budget(
+    model_name: str,
+    provider_name: str = "",
+    settings: Optional[Dict[str, Any]] = None,
+    explicit_cap: Optional[int] = None,
+) -> int:
+    """Return adaptive compact tool budget (8 for <=14B/local/Ollama/:free/flash-lite, 12 for 20B-32B hosted)."""
+    if explicit_cap is not None and not isinstance(explicit_cap, bool):
+        return max(1, int(explicit_cap))
+
+    clean_model = str(model_name or "").strip().lower()
+    clean_prov = str(provider_name or "").strip().lower()
+    if (
+        clean_prov == "ollama"
+        or clean_model in ("openrouter/free", "free")
+        or ":free" in clean_model
+        or clean_model.endswith("-free")
+        or _STRICT_EIGHT_TOOL_TAG_RE.search(clean_model)
+    ):
+        return 8
+
+    from monika.infrastructure.providers.capabilities import get_model_capabilities
+
+    caps = get_model_capabilities(clean_model)
+    ctx_win = int(getattr(caps, "context_window", 200000) or 200000)
+    if isinstance(settings, dict):
+        llm_cfg = settings.get("llm", {})
+        if isinstance(llm_cfg, dict):
+            models_cfg = llm_cfg.get("models", {})
+            if isinstance(models_cfg, dict) and clean_model in models_cfg and isinstance(models_cfg[clean_model], dict):
+                cfg_ctx = models_cfg[clean_model].get("context_window")
+                if isinstance(cfg_ctx, int) and cfg_ctx > 0:
+                    ctx_win = cfg_ctx
+    if ctx_win <= 16384:
+        return 8
+    return 12
+
+
 def filter_tool_schemas_for_capacity(
     tools: Optional[Sequence[Dict[str, Any]]],
     model_name: str,
     provider_name: str = "",
     settings: Optional[Dict[str, Any]] = None,
     priority_names: Optional[Sequence[str]] = None,
-    max_compact_tools: int = 14,
+    max_compact_tools: Optional[int] = None,
     *,
     task_role: Optional[str] = None,
     domain_profile: Optional[str] = None,
@@ -460,7 +502,17 @@ def filter_tool_schemas_for_capacity(
         provider_name=provider_name,
         settings=settings,
     )
-    if tier != PromptCapacityTier.COMPACT or len(tool_list) <= max_compact_tools:
+    effective_cap = resolve_adaptive_compact_tool_budget(
+        model_name=model_name,
+        provider_name=provider_name,
+        settings=settings,
+        explicit_cap=max_compact_tools,
+    )
+    clean_model_for_tools = str(model_name or "").strip().lower()
+    needs_lightweight_tool_cap = tier == PromptCapacityTier.COMPACT or bool(
+        _STRICT_EIGHT_TOOL_TAG_RE.search(clean_model_for_tools)
+    )
+    if not needs_lightweight_tool_cap or len(tool_list) <= effective_cap:
         return tool_list
 
     priority_order = [str(n).strip() for n in (priority_names or ()) if n]
@@ -513,8 +565,8 @@ def filter_tool_schemas_for_capacity(
 
     selected: List[Dict[str, Any]] = []
     for bucket in (caller_priority, domain_essential, prefix_essential, remaining):
-        if len(selected) >= max_compact_tools:
+        if len(selected) >= effective_cap:
             break
-        slots_left = max_compact_tools - len(selected)
+        slots_left = effective_cap - len(selected)
         selected.extend(bucket[:slots_left])
     return selected

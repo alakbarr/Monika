@@ -912,6 +912,8 @@ class UnifiedAgentLoop:
         try:
             from monika.infrastructure.llm.prompt_tiers import (
                 PromptCapacityTier,
+                _STRICT_EIGHT_TOOL_TAG_RE,
+                resolve_adaptive_compact_tool_budget,
                 resolve_prompt_capacity_tier,
             )
 
@@ -922,8 +924,16 @@ class UnifiedAgentLoop:
                 provider_name=provider_name_cap,
                 settings=self.settings,
             )
-            if tier == PromptCapacityTier.COMPACT:
-                max_compact = int((self.settings or {}).get("max_compact_tools", 14))
+            if tier == PromptCapacityTier.COMPACT or bool(_STRICT_EIGHT_TOOL_TAG_RE.search(model_name_cap.lower())):
+                explicit_cfg = (
+                    (self.settings or {}).get("max_compact_tools") if isinstance(self.settings, dict) else None
+                )
+                max_compact = resolve_adaptive_compact_tool_budget(
+                    model_name=model_name_cap,
+                    provider_name=provider_name_cap,
+                    settings=self.settings,
+                    explicit_cap=int(explicit_cfg) if explicit_cfg is not None else None,
+                )
                 slots_left = max(0, max_compact - current_active_count)
                 return candidates[:slots_left]
         except Exception as exc:

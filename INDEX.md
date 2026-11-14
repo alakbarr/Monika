@@ -5149,7 +5149,7 @@
     - `__init__(all_tools: List[Dict[str, Any]])`
     - `update_tools(tools: List[Dict[str, Any]]) -> None` - *Update or add new tools (e.g. dynamically loaded MCP tools) to the router.*
     - `find_missing_referenced_tools() -> List[str]` - *Audit static tool name lists on this router and return any unmapped names.*
-    - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation and hard <=16 schema cap:*
+    - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation and adaptive tool budget*
 
 #### `deadline.py` - *Unified Execution Deadlines & Suspectable Backend Lifecycle.*
 - **Path**: [`src/monika/application/agent/deadline.py`](src/monika/application/agent/deadline.py)
@@ -7197,6 +7197,7 @@
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `resolve_params(symbol: str) -> PromptSSoTParameters`
     - `compile() -> FourBlockCompiledPrompt`
+    - `ensure_verification_self_check(prompt: str) -> str` - *Append the single-slot 3-point self-check checklist for non-zero-thinking coding/devops/research roles.*
     - `compile_role_system_prompt(base_prompt: str) -> str` - *Compile a role system prompt adapted to the runtime client's capacity & caching tier.*
 - **Top-Level Functions**:
   - `resolve_prompt_ssot_params(settings: Optional[Dict[str, Any]], symbol: str) -> PromptSSoTParameters`: Resolve authoritative numerical parameters from risk_defaults, RiskContract, and runtime settings.
@@ -13329,6 +13330,7 @@
     - `build_shared_debate_user_message(fact_sheet: Any, original_context: Any, append_ledger: Optional[Dict[str, Any]], ...) -> str` - *Constructs a three-segment debate user message designed for prefix-cache sharing:*
     - `compute_disjoint_cache_metrics(uncached_input_tokens: int, cache_read_tokens: int, cache_write_tokens: int, ...) -> Dict[str, float | int]` - *Computes accurate disjoint KV prompt cache metrics:*
     - `get_min_cacheable_chars(model_name: Optional[str]) -> int` - *Returns required minimum characters for Anthropic / Gemini / provider prompt caching.*
+    - `is_small_roles_anchor_enabled(settings: Optional[Dict[str, Any]], task_role: Optional[str]) -> bool` - *Check whether small_roles_anchor padding is enabled for task_role under settings.*
     - `should_inject_anchor(model_name: Optional[str], provider_name: Optional[str], current_prompt_chars: int, ...) -> bool` - *Determines whether CANONICAL_TIER0_ANCHOR should be injected.*
     - `pad_system_prompt_to_threshold(system_prompt: str, model_name: Optional[str], provider_name: Optional[str], ...) -> str` - *Pads system prompts with canonical invariant rules or shared model anchor for small roles.*
     - `wrap_system_tiers(tier1_immutable: str, tier2_session_stable: str, tier3_cycle_stable: str, ...) -> List[Dict[str, Any]]` - *Wraps system prompt tiers into structured Anthropic content blocks with cache_control.*
@@ -13587,6 +13589,7 @@
   - `strip_cache_anchor_padding(prompt_text: str) -> str`: Remove Gemini/Anthropic minimum-token cache padding while preserving core role instructions.
   - `resolve_prompt_capacity_tier(model_name: str, provider_name: str, settings: Optional[Dict[str, Any]], ...) -> PromptCapacityTier`: Resolve COMPACT / STANDARD / FULL tier from model capabilities, provider, and context window.
   - `compile_system_prompt_for_capacity(system_prompt: str, model_name: str, provider_name: str, ...) -> str`: Compile system prompt for COMPACT / STANDARD / FULL model capacity tiers.
+  - `resolve_adaptive_compact_tool_budget(model_name: str, provider_name: str, settings: Optional[Dict[str, Any]], ...) -> int`: Return adaptive compact tool budget (8 for <=14B/local/Ollama/:free/flash-lite, 12 for 20B-32B hosted).
   - `filter_tool_schemas_for_capacity(tools: Optional[Sequence[Dict[str, Any]]], model_name: str, provider_name: str, ...) -> List[Dict[str, Any]]`: Bound initial injected tool schemas for COMPACT models using task/domain-aware prioritization.
 
 #### `semantic_cache.py` - *Semantic Caching Subsystem for Repeated Financial / Macro LLM Queries.*
@@ -14354,7 +14357,8 @@
 - **Top-Level Functions**:
   - `extract_key_values_by_regex(text: str, fields: List[str]) -> Dict[str, Any]`: Pass 2 fallback: Extract key-value pairs from free-text LLM responses when JSON decoding fails.
   - `parse_structured_output(text: str, pydantic_model: Optional[Type[BaseModel]], required_fields: Optional[List[str]], ...) -> StructuredOutputResult`: Two-pass resilient structured output parser with telemetry.
-  - `async invoke_structured_or_freetext(client: Any, prompt: str, system_prompt: str, ...) -> Dict[str, Any]`: Attempts structured output generation via client.classify_json first.
+  - `async invoke_validated_json_with_repair(client: Any, prompt: str, system_prompt: str) -> Dict[str, Any]`: Invoke structured or free-text LLM generation with unified JSON extraction
+  - `async invoke_structured_or_freetext(client: Any, prompt: str, system_prompt: str, ...) -> Dict[str, Any]`: Attempts structured output generation via client.classify_json first with 1x diagnostic
 
 #### `trajectory_compressor.py` - *Trajectory Compressor & Boundary Snapping Context Compactor.*
 - **Path**: [`src/monika/infrastructure/providers/trajectory_compressor.py`](src/monika/infrastructure/providers/trajectory_compressor.py)

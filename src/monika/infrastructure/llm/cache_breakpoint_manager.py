@@ -261,18 +261,58 @@ This constitution establishes immutable operating standards for all participants
         return cls.MIN_CACHEABLE_CHARS  # ~1,050 tokens default (Sonnet 3.5/3.7 / OpenAI 1,024 threshold)
 
     @classmethod
+    def is_small_roles_anchor_enabled(
+        cls,
+        settings: Optional[Dict[str, Any]] = None,
+        task_role: Optional[str] = None,
+    ) -> bool:
+        """Check whether small_roles_anchor padding is enabled for task_role under settings."""
+        anchor_enabled = True
+        opt_out_roles: List[str] = []
+        if settings is not None:
+            llm_cfg = (
+                settings.get("llm")
+                if (isinstance(settings, dict) or hasattr(settings, "get"))
+                else getattr(settings, "llm", None)
+            )
+            if llm_cfg is not None:
+                sra = (
+                    llm_cfg.get("small_roles_anchor")
+                    if (isinstance(llm_cfg, dict) or hasattr(llm_cfg, "get"))
+                    else getattr(llm_cfg, "small_roles_anchor", None)
+                )
+                if sra is not None:
+                    if isinstance(sra, bool):
+                        anchor_enabled = sra
+                    elif isinstance(sra, dict) or hasattr(sra, "get"):
+                        anchor_enabled = bool(sra.get("enabled", True))
+                        opt_out_roles = [str(r) for r in (sra.get("opt_out_roles") or [])]
+                    else:
+                        anchor_enabled = bool(getattr(sra, "enabled", True))
+                        opt_out_roles = [str(r) for r in (getattr(sra, "opt_out_roles", None) or [])]
+
+        if not anchor_enabled:
+            return False
+        if task_role and task_role in opt_out_roles:
+            return False
+        return True
+
+    @classmethod
     def should_inject_anchor(
         cls,
         model_name: Optional[str] = None,
         provider_name: Optional[str] = None,
         current_prompt_chars: int = 0,
         force: bool = False,
+        settings: Optional[Dict[str, Any]] = None,
+        task_role: Optional[str] = None,
     ) -> bool:
         """
         Determines whether CANONICAL_TIER0_ANCHOR should be injected.
         Eliminates 4,125 token padding waste when:
         1. Target provider does not support prompt caching (Groq, Ollama, etc.).
-        2. Prompt naturally exceeds the provider's minimum cache threshold.
+        2. small_roles_anchor is disabled or task_role opted out.
+        3. Prompt naturally exceeds the provider's minimum cache threshold.
         """
         prov = provider_name.lower() if isinstance(provider_name, str) else ""
         mod = model_name.lower() if isinstance(model_name, str) else ""
@@ -283,6 +323,9 @@ This constitution establishes immutable operating standards for all participants
 
         # Non-caching router models (e.g. openrouter/free, :free): never inject padding anchor
         if mod in ("openrouter/free", "free") or mod.endswith(":free") or ":free" in mod:
+            return False
+
+        if not cls.is_small_roles_anchor_enabled(settings=settings, task_role=task_role):
             return False
 
         min_chars = cls.get_min_cacheable_chars(mod)
@@ -328,32 +371,8 @@ This constitution establishes immutable operating standards for all participants
             return raw
 
         # 4. Extract small_roles_anchor settings
-        anchor_enabled = True
-        opt_out_roles: List[str] = []
-        if settings is not None:
-            llm_cfg = (
-                settings.get("llm")
-                if (isinstance(settings, dict) or hasattr(settings, "get"))
-                else getattr(settings, "llm", None)
-            )
-            if llm_cfg is not None:
-                sra = (
-                    llm_cfg.get("small_roles_anchor")
-                    if (isinstance(llm_cfg, dict) or hasattr(llm_cfg, "get"))
-                    else getattr(llm_cfg, "small_roles_anchor", None)
-                )
-                if sra is not None:
-                    if isinstance(sra, dict) or hasattr(sra, "get"):
-                        anchor_enabled = bool(sra.get("enabled", True))
-                        opt_out_roles = list(sra.get("opt_out_roles", []))
-                    else:
-                        anchor_enabled = bool(getattr(sra, "enabled", True))
-                        opt_out_roles = list(getattr(sra, "opt_out_roles", []))
-
+        anchor_enabled = cls.is_small_roles_anchor_enabled(settings=settings, task_role=task_role)
         if not anchor_enabled:
-            return raw
-
-        if task_role and task_role in opt_out_roles:
             return raw
 
         min_chars = cls.get_min_cacheable_chars(mod)
@@ -368,7 +387,12 @@ This constitution establishes immutable operating standards for all participants
 
         # 6. Generic padding discipline for prompt without task_role
         if not cls.should_inject_anchor(
-            model_name=model_name, provider_name=provider_name, current_prompt_chars=len(raw), force=force
+            model_name=model_name,
+            provider_name=provider_name,
+            current_prompt_chars=len(raw),
+            force=force,
+            settings=settings,
+            task_role=task_role,
         ):
             return raw
 

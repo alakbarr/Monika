@@ -55,17 +55,19 @@ ADVERSARIAL_SCHEMA = {
 def _safe_parse(val: Any) -> dict:
     if isinstance(val, dict):
         return val
-    if not isinstance(val, str):
+    text = ""
+    if hasattr(val, "text") and isinstance(val.text, str):
+        text = val.text
+    elif hasattr(val, "content") and isinstance(val.content, str):
+        text = val.content
+    elif isinstance(val, str):
+        text = val
+    if not text.strip():
         return {}
-    c = val.strip()
-    if "```json" in c:
-        c = c.split("```json")[1].split("```")[0].strip()
-    elif "```" in c:
-        c = c.split("```")[1].split("```")[0].strip()
-    try:
-        return json.loads(c)
-    except Exception:
-        return {}
+    from monika.infrastructure.providers.base_provider import extract_and_parse_json
+
+    parsed = extract_and_parse_json(text)
+    return parsed if isinstance(parsed, dict) else {}
 
 
 async def run_adversarial_check(session: AsyncSession, analysis: AssetAnalysis, settings: dict) -> dict:
@@ -246,6 +248,30 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             result = result_str
         else:
             result = _safe_parse(result_str)
+        if not result:
+            repair_prompt = (
+                f"{prompt}\n\n[SELF-CORRECTION REQUIRED]: Your previous response could not be parsed as valid JSON. "
+                f"Respond ONLY with a valid JSON object matching the ADVERSARIAL_SCHEMA (no markdown fences or commentary)."
+            )
+            if hasattr(client, "generate_content"):
+                retry_str = await client.generate_content(
+                    system_prompt=padded_sys,
+                    user_message=repair_prompt,
+                    response_schema=ADVERSARIAL_SCHEMA,
+                    jev_questions=adv_jev_q,
+                    temperature=0.0,
+                    task_role="adversarial_check",
+                )
+            else:
+                retry_str = await client.classify_json(
+                    prompt=repair_prompt,
+                    system_prompt=padded_sys,
+                    schema=ADVERSARIAL_SCHEMA,
+                    jev_questions=adv_jev_q,
+                    temperature=0.0,
+                    task_role="adversarial_check",
+                )
+            result = retry_str if isinstance(retry_str, dict) else _safe_parse(retry_str)
         if not result:
             raise RuntimeError("Unparseable response received from adversarial check LLM")
         # Synthesize meaningful explanations from Jev category if free-text is empty or YES/NO

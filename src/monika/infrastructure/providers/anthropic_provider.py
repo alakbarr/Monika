@@ -445,6 +445,8 @@ class AnthropicProvider(BaseLLMClient):
         """Menghasilkan output JSON valid."""
         if not self.client:
             return None
+        from monika.infrastructure.providers.base_provider import extract_and_parse_json
+
         eff_tokens = max_tokens if max_tokens is not None else self.max_tokens
         eff_temp = temperature if temperature is not None else self.default_temperature
         if schema:
@@ -553,33 +555,65 @@ class AnthropicProvider(BaseLLMClient):
                     thinking_tokens=thinking,
                 )
 
-            for block in response.content:
-                if block.type == "tool_use":
-                    return block.input
-            if use_thinking:
-                logger.warning(
-                    f"[{self.model}] classify_json+thinking produced no tool_use; retrying with forced tool_choice."
-                )
-                retry_kwargs = {
-                    "model": self.model,
-                    "max_tokens": eff_tokens,
-                    "temperature": eff_temp,
-                    "system": system_prompt or "",
-                    "tools": [tool_def],
-                    "tool_choice": {"type": "tool", "name": "emit_structured_response"},
-                    "messages": [{"role": "user", "content": prompt}],
-                }
-                try:
-                    if use_streaming:
-                        response = await self._consume_anthropic_stream(retry_kwargs)
-                    else:
-                        response = await self.client.messages.create(**retry_kwargs)
-                    for block in response.content:
-                        if block.type == "tool_use":
-                            return block.input
-                except Exception as re_err:
-                    logger.warning(f"Anthropic classify_json forced retry failed with {self.model}: {re_err}")
-            return None
+            def _extract_structured_payload(resp_obj: Any) -> Optional[dict]:
+                text_parts: list[str] = []
+                for blk in getattr(resp_obj, "content", None) or []:
+                    if getattr(blk, "type", None) == "tool_use":
+                        blk_in = getattr(blk, "input", None)
+                        if isinstance(blk_in, dict):
+                            return blk_in
+                        if blk_in:
+                            parsed_blk = extract_and_parse_json(str(blk_in))
+                            if isinstance(parsed_blk, dict):
+                                return parsed_blk
+                    elif getattr(blk, "type", None) == "text" and getattr(blk, "text", None):
+                        text_parts.append(str(blk.text))
+                if text_parts:
+                    parsed_txt = extract_and_parse_json("\n".join(text_parts))
+                    if isinstance(parsed_txt, dict):
+                        return parsed_txt
+                return None
+
+            req_keys = [str(k) for k in (schema.get("required") or []) if isinstance(k, str)]
+            parsed = _extract_structured_payload(response)
+            missing_keys = [
+                k for k in req_keys if not isinstance(parsed, dict) or k not in parsed or parsed.get(k) is None
+            ]
+            if isinstance(parsed, dict) and not missing_keys:
+                return parsed
+
+            diag = (
+                f"missing required keys {missing_keys}"
+                if isinstance(parsed, dict) and missing_keys
+                else "missing tool_use or invalid JSON"
+            )
+            logger.warning(
+                f"[{self.model}] classify_json structured validation failed ({diag}); retrying once with forced tool_choice."
+            )
+            repair_prompt = (
+                f"{prompt}\n\n[SELF-CORRECTION REQUIRED]: Your previous response failed schema validation ({diag}). "
+                f"Call `emit_structured_response` once with a valid JSON object containing every required field."
+            )
+            retry_kwargs = {
+                "model": self.model,
+                "max_tokens": eff_tokens,
+                "temperature": eff_temp,
+                "system": sys_blocks if not use_thinking else (system_prompt or ""),
+                "tools": cached_tools if not use_thinking else [tool_def],
+                "tool_choice": {"type": "tool", "name": "emit_structured_response"},
+                "messages": [{"role": "user", "content": repair_prompt}],
+            }
+            try:
+                if use_streaming:
+                    retry_response = await self._consume_anthropic_stream(retry_kwargs)
+                else:
+                    retry_response = await self.client.messages.create(**retry_kwargs)
+                repaired = _extract_structured_payload(retry_response)
+                if isinstance(repaired, dict):
+                    return repaired
+            except Exception as re_err:
+                logger.warning(f"Anthropic classify_json diagnostic retry failed with {self.model}: {re_err}")
+            return parsed if isinstance(parsed, dict) else None
 
         try:
             res = await self.generate_text(
@@ -591,12 +625,39 @@ class AnthropicProvider(BaseLLMClient):
             return None
         if not res or res.startswith("ERROR:"):
             return None
-        from monika.infrastructure.providers.base_provider import extract_and_parse_json
-
         parsed = extract_and_parse_json(res)
-        if parsed is not None:
+        req_keys = (
+            [str(k) for k in schema.get("required", [])]
+            if isinstance(schema, dict) and isinstance(schema.get("required"), list)
+            else []
+        )
+        missing_keys = [k for k in req_keys if not isinstance(parsed, dict) or k not in parsed or parsed.get(k) is None]
+        if parsed is not None and not missing_keys:
             return parsed
-        logger.warning(f"JSON decode failed in Anthropic classify_json: {res[:200]}")
+
+        diag = (
+            f"missing required keys {missing_keys}"
+            if parsed is not None and missing_keys
+            else "invalid or unparseable JSON"
+        )
+        logger.warning(f"JSON decode/validation failed in Anthropic classify_json ({diag}): {res[:200]}")
+        # 1x targeted diagnostic repair retry
+        repair_prompt = (
+            f"{prompt}\n\n[SELF-CORRECTION REQUIRED]: Your previous response failed JSON validation ({diag}). "
+            f"Respond with ONLY a valid JSON object matching the schema (no markdown, no explanation)."
+        )
+        try:
+            retry_res = await self.generate_text(
+                repair_prompt,
+                system_prompt=system_prompt or "",
+                temperature=eff_temp,
+            )
+        except RuntimeError:
+            return parsed if isinstance(parsed, dict) else None
+        if retry_res and not retry_res.startswith("ERROR:"):
+            repaired = extract_and_parse_json(retry_res)
+            if repaired is not None:
+                return repaired
         return None
 
     def _sanitize_messages(self, messages: list[dict], preserve_historical_thinking: bool = True) -> list[dict]:

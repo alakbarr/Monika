@@ -153,31 +153,27 @@ async def generate_bear_dissent(
         task_directive=task_directive,
     )
 
-    temp = getattr(client, "default_temperature", 0.2)
-    last_err = None
-    for attempt in range(2):
-        try:
-            user_msg = (
-                base_user_msg
-                if attempt == 0
-                else f"{base_user_msg}\n\nYour previous response was not valid JSON ({last_err}). Return ONLY valid JSON matching the schema."
-            )
-            raw_tok = getattr(client, "max_tokens", None)
-            call_max_tokens = max(int(raw_tok), 8192) if isinstance(raw_tok, (int, float)) else 8192
-            resp = await client.generate_content(
-                system_prompt=system_prompt,
-                user_message=user_msg,
-                temperature=temp,
-                response_schema=schema,
-                max_tokens=call_max_tokens,
-            )
-            if not resp:
-                raise ValueError("Empty response from LLM")
-            return json.loads(_clean_json_str(resp))
-        except Exception as e:
-            last_err = e
-            logger.warning(f"Bear Analyst parse attempt {attempt + 1}/2 failed: {e}")
+    from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
 
+    temp = getattr(client, "default_temperature", 0.2)
+    raw_tok = getattr(client, "max_tokens", None)
+    call_max_tokens = max(int(raw_tok), 8192) if isinstance(raw_tok, (int, float)) else 8192
+    res = await invoke_validated_json_with_repair(
+        client=client,
+        prompt=base_user_msg,
+        system_prompt=system_prompt,
+        schema=schema,
+        required_fields=None,
+        task_role="debate_bear",
+        temperature=temp,
+        max_tokens=call_max_tokens,
+        prefer_generate_content=True,
+        validate_schema_required=False,
+    )
+    if isinstance(res, dict) and res and not (set(res.keys()) == {"error"}):
+        return res
+
+    last_err = res.get("error", "unparseable JSON") if isinstance(res, dict) else "empty response"
     logger.error(f"Failed to parse Bear Analyst JSON after 2 attempts: {last_err}")
     return {
         "bear_dissent": f"Fallback: Bearish counter-thesis evaluation incomplete ({last_err}); evaluating standard structural risk.",
@@ -256,31 +252,27 @@ async def generate_bear_rebuttal(
         append_ledger=append_ledger,
         task_directive=task_directive,
     )
-    temp = getattr(client, "default_temperature", 0.2)
-    last_err = None
-    for attempt in range(2):
-        try:
-            user_msg = (
-                base_user_msg
-                if attempt == 0
-                else f"{base_user_msg}\n\nYour previous response was not valid JSON ({last_err}). Return ONLY valid JSON matching the schema."
-            )
-            raw_tok = getattr(client, "max_tokens", None)
-            call_max_tokens = max(int(raw_tok), 8192) if isinstance(raw_tok, (int, float)) else 8192
-            resp = await client.generate_content(
-                system_prompt=system_prompt,
-                user_message=user_msg,
-                temperature=temp,
-                response_schema=schema,
-                max_tokens=call_max_tokens,
-            )
-            if not resp:
-                raise ValueError("Empty response from LLM")
-            return json.loads(_clean_json_str(resp))
-        except Exception as e:
-            last_err = e
-            logger.warning(f"Bear Analyst rebuttal parse attempt {attempt + 1}/2 failed: {e}")
+    from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
 
+    temp = getattr(client, "default_temperature", 0.2)
+    raw_tok = getattr(client, "max_tokens", None)
+    call_max_tokens = max(int(raw_tok), 8192) if isinstance(raw_tok, (int, float)) else 8192
+    res = await invoke_validated_json_with_repair(
+        client=client,
+        prompt=base_user_msg,
+        system_prompt=system_prompt,
+        schema=schema,
+        required_fields=None,
+        task_role="debate_bear",
+        temperature=temp,
+        max_tokens=call_max_tokens,
+        prefer_generate_content=True,
+        validate_schema_required=False,
+    )
+    if isinstance(res, dict) and res and not (set(res.keys()) == {"error"}):
+        return res
+
+    last_err = res.get("error", "unparseable JSON") if isinstance(res, dict) else "empty response"
     logger.error(f"Failed to parse Bear Analyst Rebuttal JSON after 2 attempts: {last_err}")
     return {
         "rebuttal_thesis": f"Failed to generate rebuttal due to parse error: {last_err}",

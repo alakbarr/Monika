@@ -139,13 +139,32 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         *,
         domain_profile: str = "trading",
         fallback_tools: Optional[List[Dict[str, Any]]] = None,
+        client: Any = None,
     ) -> List[Dict[str, Any]]:
-        """Route turn tools via ChatToolRouter (`<= 16` cap, domain-isolated), falling back only without router."""
+        """Route turn tools via ChatToolRouter (`<= 16` default, adaptive `<= 8` for compact models)."""
+        model_name = self._safe_client_str(client, "model_name", "model") if client is not None else None
+        provider_name = self._safe_client_str(client, "provider_name", "provider") if client is not None else None
         router = getattr(self, "_tool_router", None)
         if router is not None:
-            routed = router.route_tools_for_query(message, domain=domain_profile)
+            routed = router.route_tools_for_query(
+                message,
+                domain=domain_profile,
+                model_name=model_name,
+                provider_name=provider_name,
+            )
             return list(routed)[:16]
-        return list(fallback_tools or TIER_LITE_TOOLS)[:16]
+        raw_fb = list(fallback_tools or TIER_LITE_TOOLS)[:16]
+        if model_name or provider_name:
+            from monika.infrastructure.llm.prompt_tiers import filter_tool_schemas_for_capacity
+
+            return filter_tool_schemas_for_capacity(
+                raw_fb,
+                model_name=model_name or "",
+                provider_name=provider_name or "",
+                settings=getattr(self, "settings", None),
+                domain_profile=domain_profile,
+            )
+        return raw_fb
 
     async def _execute_tier_via_harness(
         self,
@@ -452,7 +471,10 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         client = self._client_lite
         resolved_role = task_role or "chat_telegram"
         selected_tools = self._select_tools_for_turn(
-            str(message), domain_profile=domain_profile, fallback_tools=TIER_LITE_TOOLS
+            str(message),
+            domain_profile=domain_profile,
+            fallback_tools=TIER_LITE_TOOLS,
+            client=client,
         )
         if domain_profile == "trading":
             from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier, resolve_prompt_capacity_tier
@@ -516,16 +538,19 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
     ) -> dict:
         """Medium tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
         resolved_role = task_role or "chat_telegram_medium"
-        selected_tools = self._select_tools_for_turn(
-            str(message), domain_profile=domain_profile, fallback_tools=TIER_MEDIUM_TOOLS
-        )
-        sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
-        payload = self._format_user_message_payload(user_msg, image_bytes)
         client = (
             self.get_domain_client(resolved_role)
             if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
             else self._client_medium
         )
+        selected_tools = self._select_tools_for_turn(
+            str(message),
+            domain_profile=domain_profile,
+            fallback_tools=TIER_MEDIUM_TOOLS,
+            client=client,
+        )
+        sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
+        payload = self._format_user_message_payload(user_msg, image_bytes)
         return await self._execute_tier_via_harness(
             client=client,
             system_prompt=sys_prompt,
@@ -556,16 +581,19 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         resolved_role = task_role or "chat_telegram_complex"
         if domain_profile == "trading":
             system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
-        selected_tools = self._select_tools_for_turn(
-            str(message), domain_profile=domain_profile, fallback_tools=TIER_DEEP_TOOLS
-        )
-        sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
-        payload = self._format_user_message_payload(user_msg, image_bytes)
         client = (
             self.get_domain_client(resolved_role)
             if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
             else (self._client_research if domain_profile == "research" else self._client_deep)
         )
+        selected_tools = self._select_tools_for_turn(
+            str(message),
+            domain_profile=domain_profile,
+            fallback_tools=TIER_DEEP_TOOLS,
+            client=client,
+        )
+        sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
+        payload = self._format_user_message_payload(user_msg, image_bytes)
         max_turns = 14 if domain_profile in ("coding", "cua") else 12
         return await self._execute_tier_via_harness(
             client=client,
@@ -605,6 +633,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
                 str(message),
                 domain_profile=domain_profile,
                 fallback_tools=fallback_tools if fallback_tools is not None else TIER_LITE_TOOLS,
+                client=client,
             )
             if tool_executor is not None
             else []

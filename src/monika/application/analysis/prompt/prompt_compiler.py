@@ -32,6 +32,12 @@ from monika.core.config.risk_defaults import (
     DEFAULT_MIN_RR_RATIO,
     DEFAULT_MIN_VERIFIABLE_CONFLUENCE,
 )
+from monika.core.config.role_profiles import (
+    ROLE_CAPABILITY_PROFILES,
+    get_role_capability_profile,
+    resolve_canonical_task_role,
+)
+from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.infrastructure.llm.instruction_budgeter import InstructionBudgeter
 from monika.infrastructure.llm.model_discipline import get_model_discipline
@@ -467,6 +473,8 @@ def compile_four_block_prompt(
                 model_name=model_name or None,
                 provider_name=provider_name or None,
                 current_prompt_chars=len(raw_block1),
+                settings=settings,
+                task_role=task_role,
             )
         )
     if use_anchor:
@@ -651,6 +659,43 @@ class PromptCompiler:
                 pass
         return (raw_mod if isinstance(raw_mod, str) else "", raw_prov if isinstance(raw_prov, str) else "")
 
+    _SELF_CHECK_DOMAINS = frozenset({"coding", "devops", "research"})
+
+    @classmethod
+    def ensure_verification_self_check(
+        cls,
+        prompt: str,
+        *,
+        task_role: str = "",
+        domain_profile: str = "",
+        settings: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Append the single-slot 3-point self-check checklist for non-zero-thinking coding/devops/research roles."""
+        if "=== PRE-ANSWER 3-POINT SELF-CHECK ===" in prompt:
+            return prompt
+
+        canonical_role = resolve_canonical_task_role(task_role, warn=False) if task_role else ""
+        profile = get_role_capability_profile(canonical_role) if canonical_role in ROLE_CAPABILITY_PROFILES else None
+        if canonical_role and canonical_role in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:
+            return prompt
+        if profile is not None and profile.default_thinking_budget <= 0:
+            return prompt
+
+        norm_caller = _normalize_domain_profile(domain_profile) if domain_profile else ""
+        norm_profile = _normalize_domain_profile(profile.domain_profile) if profile is not None else ""
+
+        if norm_caller in cls._SELF_CHECK_DOMAINS:
+            target_domain = norm_caller
+        elif norm_profile in cls._SELF_CHECK_DOMAINS:
+            target_domain = norm_profile
+        else:
+            return prompt
+
+        safe_settings = settings if isinstance(settings, dict) else None
+        check_block = _build_self_check(target_domain, resolve_prompt_ssot_params(safe_settings))
+        stripped_prompt = prompt.rstrip()
+        return f"{stripped_prompt}\n\n{check_block}".strip() if stripped_prompt else check_block
+
     @classmethod
     def compile_role_system_prompt(
         cls,
@@ -684,8 +729,14 @@ class PromptCompiler:
         )
         if resolved_tier == PromptCapacityTier.COMPACT or is_free or is_non_anchor:
             stripped = strip_cache_anchor_padding(base_prompt)
-            return compile_system_prompt_for_capacity(
+            stripped_with_check = cls.ensure_verification_self_check(
                 stripped,
+                task_role=task_role,
+                domain_profile=domain_profile,
+                settings=safe_settings,
+            )
+            return compile_system_prompt_for_capacity(
+                stripped_with_check,
                 model_name=model_name,
                 provider_name=provider_name,
                 settings=safe_settings,
@@ -696,8 +747,14 @@ class PromptCompiler:
             return fallback_padded_prompt
 
         if force_anchor_for_capable:
-            return CacheBreakpointManager.pad_system_prompt_to_threshold(
+            prepared_base = cls.ensure_verification_self_check(
                 base_prompt,
+                task_role=task_role,
+                domain_profile=domain_profile,
+                settings=safe_settings,
+            )
+            return CacheBreakpointManager.pad_system_prompt_to_threshold(
+                prepared_base,
                 model_name=model_name or None,
                 provider_name=provider_name or None,
                 force=True,
@@ -715,7 +772,12 @@ class PromptCompiler:
             include_skills_index=False,
             include_workspace_instructions=False,
         )
-        return compiled.system_prompt
+        return cls.ensure_verification_self_check(
+            compiled.system_prompt,
+            task_role=task_role,
+            domain_profile=domain_profile,
+            settings=safe_settings,
+        )
 
 
 __all__ = [

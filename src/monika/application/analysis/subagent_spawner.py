@@ -127,7 +127,7 @@ class SubagentWorker:
         governed by SubagentCoordinator (depth limits, deadlock-free slot handoff, WAL persistence).
         """
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-        from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+        from monika.application.analysis.prompt.prompt_compiler import PromptCompiler, compile_four_block_prompt
         from monika.application.analysis.subagent.isolated_harness import TreeBudgetTracker, _subagent_depth
         from monika.application.analysis.tools.session_scope import bind_workspace_cwd, reset_workspace_cwd
 
@@ -210,16 +210,22 @@ class SubagentWorker:
                 or any(p in low_prov for p in ("ollama", "groq", "vllm", "local", "deepseek"))
                 or "deepseek" in low_mod
             )
+            raw_sys_for_slot = PromptCompiler.ensure_verification_self_check(
+                raw_sys,
+                task_role=canonical_role,
+                domain_profile=resolved_domain,
+                settings=self.settings,
+            )
             compiled_system_prompt: Any = (
                 compile_system_prompt_for_capacity(
-                    raw_sys,
+                    raw_sys_for_slot,
                     model_name=model_name,
                     provider_name=provider_name,
                     settings=self.settings,
                     tier=slot_tier,
                 )
                 if is_compact_target
-                else raw_sys
+                else raw_sys_for_slot
             )
         else:
             compiled_system_prompt = compile_four_block_prompt(

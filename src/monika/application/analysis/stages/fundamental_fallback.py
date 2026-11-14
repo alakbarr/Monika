@@ -266,20 +266,17 @@ async def patch_brief(
             f"[EXECUTION_METADATA]: Current time is {now_utc.strftime('%Y-%m-%d %H:%M UTC')}"
         )
 
-        res = None
-        if hasattr(client, "classify_json"):
-            res = await client.classify_json(prompt=user_prompt, system_prompt=system_prompt, schema=delta_schema)
-        elif hasattr(client, "generate_json"):
-            res = await client.generate_json(prompt=user_prompt, system_prompt=system_prompt, schema=delta_schema)
-        elif hasattr(client, "generate"):
-            raw_text = await client.generate(prompt=f"{system_prompt}\n\n{user_prompt}")
-            try:
-                clean = re.sub(r"^```json\s*|\s*```$", "", str(raw_text).strip(), flags=re.MULTILINE)
-                res = json.loads(clean)
-            except Exception:
-                res = None
+        from monika.infrastructure.providers.structured_fallback import invoke_validated_json_with_repair
 
-        if not isinstance(res, dict):
+        res = await invoke_validated_json_with_repair(
+            client=client,
+            prompt=user_prompt,
+            system_prompt=system_prompt,
+            schema=delta_schema,
+            task_role="stage1_delta_revision",
+        )
+
+        if not isinstance(res, dict) or ("error" in res and "has_thesis_changed" not in res):
             logger.warning(f"[MacroDeltaPatch] LLM response invalid ({res}), keeping existing brief intact.")
             return current_brief
 

@@ -714,7 +714,64 @@ class ChatToolRouter:
         primary_budget = max(0, cap - len(baseline_present))
         return (non_baseline[:primary_budget] + baseline_present)[:cap]
 
-    def route_tools_for_query(self, query: str, *, domain: Optional[str] = None) -> List[Dict[str, Any]]:
+    def _infer_intent_domain(self, tools: List[Dict[str, Any]], explicit_domain: Optional[str] = None) -> str:
+        if explicit_domain and explicit_domain.strip():
+            return explicit_domain.strip().lower()
+        names = {t.get("name") for t in tools if isinstance(t, dict) and t.get("name")}
+        if names & set(self.CODING_TOOL_NAMES):
+            return "coding"
+        if names & set(self.CUA_TOOL_NAMES):
+            return "cua"
+        if names & set(self.GENERAL_RESEARCH_TOOL_NAMES):
+            return "research"
+        return "trading"
+
+    def route_tools_for_query(
+        self,
+        query: str,
+        *,
+        domain: Optional[str] = None,
+        model_name: Optional[str] = None,
+        provider_name: Optional[str] = None,
+        max_tools: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Hybrid Semantic Router with strict domain isolation and adaptive tool budget
+        (<=16 default; <=8 for small/local/Ollama/:free/flash-lite COMPACT models).
+        """
+        selected = self._route_tools_core(query, domain=domain)
+        if not selected:
+            return selected
+
+        adaptive_cap: Optional[int] = max(1, int(max_tools)) if max_tools is not None else None
+        if adaptive_cap is None and (model_name or provider_name):
+            from monika.infrastructure.llm.prompt_tiers import (
+                PromptCapacityTier,
+                _STRICT_EIGHT_TOOL_TAG_RE,
+                resolve_adaptive_compact_tool_budget,
+                resolve_prompt_capacity_tier,
+            )
+
+            settings_obj = getattr(self, "settings", None)
+            clean_mod = str(model_name or "").strip().lower()
+            tier = resolve_prompt_capacity_tier(
+                model_name=model_name or "",
+                provider_name=provider_name or "",
+                settings=settings_obj,
+            )
+            if tier == PromptCapacityTier.COMPACT or bool(_STRICT_EIGHT_TOOL_TAG_RE.search(clean_mod)):
+                adaptive_cap = resolve_adaptive_compact_tool_budget(
+                    model_name=model_name or "",
+                    provider_name=provider_name or "",
+                    settings=settings_obj,
+                )
+
+        if adaptive_cap is not None and len(selected) > adaptive_cap:
+            eff_domain = self._infer_intent_domain(selected, explicit_domain=domain)
+            return self._finalize_selected(selected, intent_domain=eff_domain, max_tools=adaptive_cap)
+        return selected
+
+    def _route_tools_core(self, query: str, *, domain: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Hybrid Semantic Router with strict domain isolation and hard <=16 schema cap:
         1. Explicit domain overrides (`coding`, `cua`, `research`, `trading`).
