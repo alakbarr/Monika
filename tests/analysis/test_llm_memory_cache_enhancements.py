@@ -299,10 +299,14 @@ class TestLLMMemoryCacheEnhancements(unittest.IsolatedAsyncioTestCase):
         res2 = await agent._build_system_prompt(mock_session)
         static2, dynamic2 = res2
 
-        # 1. Static prefix harus 100% identik (invarian byte-for-byte)
+        # 1. Static prefix harus 100% identik (invarian byte-for-byte) dan diawali Frozen Constitution / Anchor
         self.assertEqual(static1, static2)
         self.assertGreater(len(static1), 1024)
-        self.assertTrue(static1.startswith(CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()))
+        self.assertTrue(
+            static1.startswith("MONIKA TRADING CONSTITUTION (FROZEN ZONE A)")
+            or static1.startswith(CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()),
+            f"Unexpected static prefix header: {static1[:100]!r}",
+        )
 
         # 2. Uji preparasi prompt cache invariance
         sys_p1, user_msg1 = agent._prepare_cache_invariant_prompt(res1, "Bagaimana kondisi XAUUSD?")

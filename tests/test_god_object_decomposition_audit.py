@@ -84,14 +84,21 @@ def test_headless_callers_do_not_import_telegram_bot_chat_agent():
     import monika.application.scheduler.unified_cron_engine as cron_mod
     import monika.interfaces.cli.main as cli_main_mod
 
-    # Check source code of key functions for direct core chat_agent imports
+    # Check source code of key functions for direct core chat_agent / UnifiedAgentLoop imports (never telegram)
     api_src = inspect.getsource(api_mod.get_default_chat_agent)
+    assert "monika.interfaces.telegram.chat_agent" not in api_src
     assert "monika.application.agent.chat_agent" in api_src or "from agent.chat_agent import ChatAgent" in api_src
 
     cron_src = inspect.getsource(cron_mod.UnifiedCronEngine._dispatch_job)
-    assert "monika.application.agent.chat_agent" in cron_src or "from agent.chat_agent import ChatAgent" in cron_src
+    assert "monika.interfaces.telegram.chat_agent" not in cron_src
+    assert (
+        "monika.application.agent.chat_agent" in cron_src
+        or "from agent.chat_agent import ChatAgent" in cron_src
+        or "monika.application.agent.harness.unified_agent_loop" in cron_src
+    )
 
     cli_src = inspect.getsource(cli_main_mod._cmd_ask)
+    assert "monika.interfaces.telegram.chat_agent" not in cli_src
     assert "monika.application.agent.chat_agent" in cli_src or "from agent.chat_agent import ChatAgent" in cli_src
 
 
