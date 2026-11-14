@@ -136,6 +136,184 @@ class ToolPipelineResult:
     repeated_tool_count: int
 
 
+MUTATION_FILE_TOOLS = frozenset(
+    {
+        "patch_source_file",
+        "write_source_file",
+        "edit_file",
+        "apply_file_patch",
+        "create_file",
+        "write_file",
+        "patch",
+    }
+)
+
+
+def _extract_mutation_target_paths(
+    tool_name: str, tool_args: Dict[str, Any]
+) -> Tuple[List[str], Optional[Dict[str, Any]]]:
+    """Parse target file paths for mutation tools; returns `(paths, blocked_error_dict)`."""
+    if tool_name == "apply_file_patch":
+        patch_text = str(tool_args.get("patch_text") or "")
+        if not patch_text.strip():
+            return [], {
+                "error": "Tool 'apply_file_patch' requires a non-empty 'patch_text' parameter.",
+                "code": "FS_INVALID_PATCH",
+                "status": "blocked",
+            }
+        from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+        try:
+            parsed_ops = V4APatchParser.parse(patch_text)
+            target_paths = [op.path for op in parsed_ops if op.path]
+            if not target_paths:
+                return [], {
+                    "error": "No valid target file paths found in patch_text.",
+                    "code": "FS_INVALID_PATCH",
+                    "status": "blocked",
+                }
+            return target_paths, None
+        except Exception as parse_err:
+            return [], {
+                "error": f"Invalid patch format: {parse_err}",
+                "code": "FS_INVALID_PATCH",
+                "status": "blocked",
+            }
+
+    raw_target = (
+        tool_args.get("filepath") or tool_args.get("path") or tool_args.get("filename") or tool_args.get("file")
+    )
+    if not raw_target or not str(raw_target).strip():
+        return [], {
+            "error": f"Mechanical Invariant Rejection: Tool '{tool_name}' requires a valid target file path parameter.",
+            "code": "FS_INVALID_PATH",
+            "status": "blocked",
+        }
+    return [str(raw_target).strip()], None
+
+
+def check_observed_state_write(
+    obs_gate: Any,
+    tool_name: str,
+    tool_args: Dict[str, Any],
+    stage_name: str = "general",
+    session_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Verify via ObservedStateGate that any existing file being mutated was previously read in full."""
+    if tool_name not in MUTATION_FILE_TOOLS:
+        return None
+    target_paths, parse_block = _extract_mutation_target_paths(tool_name, tool_args)
+    if parse_block is not None:
+        return parse_block
+    if obs_gate and hasattr(obs_gate, "check_write_allowed"):
+        for tp in target_paths:
+            allowed, err_code, err_msg = obs_gate.check_write_allowed(tp, session_id=session_id)
+            if not allowed and err_code == "FS_UNREAD" and session_id:
+                allowed_def, err_code_def, err_msg_def = obs_gate.check_write_allowed(tp, session_id=None)
+                if allowed_def or (err_code_def and err_code_def != "FS_UNREAD"):
+                    allowed, err_code, err_msg = allowed_def, err_code_def, err_msg_def
+            if not allowed:
+                logger.warning(f"[{stage_name}][AgentHarness] Blocked mutation on '{tp}': {err_code} - {err_msg}")
+                return {
+                    "error": f"Mechanical Invariant Rejection: {err_msg}",
+                    "code": err_code or "FS_UNREAD",
+                    "status": "blocked",
+                    "recovery_hint": f"You must call 'read_file' on '{tp}' first before attempting modifications.",
+                }
+    return None
+
+
+def record_observed_state_side_effect(
+    obs_gate: Any,
+    tool_name: str,
+    tool_args: Dict[str, Any],
+    res_obj: Any,
+    is_tool_err: bool,
+    session_id: Optional[str] = None,
+) -> List[str]:
+    """Record file writes and reads in ObservedStateGate; returns successfully mutated file paths."""
+    mutated: List[str] = []
+    if tool_name in MUTATION_FILE_TOOLS and not is_tool_err:
+        target_paths, _ = _extract_mutation_target_paths(tool_name, tool_args)
+        for tf in target_paths:
+            mutated.append(str(tf))
+            if obs_gate and hasattr(obs_gate, "record_write"):
+                obs_gate.record_write(str(tf), session_id=session_id)
+        return mutated
+
+    is_read_file_tool = (
+        tool_name in ("read_file", "view_file", "inspect_file", "spill_reader", "read_spill")
+        or (tool_name.lower().startswith(("read_", "view_", "inspect_")))
+        or (
+            tool_name == "file_tools"
+            and str((tool_args or {}).get("action") or "").lower() in ("read", "view", "inspect")
+        )
+    )
+    if is_read_file_tool and not is_tool_err and obs_gate and hasattr(obs_gate, "record_read"):
+        target_file = (
+            tool_args.get("filepath") or tool_args.get("path") or tool_args.get("filename") or tool_args.get("file")
+        )
+        if target_file:
+            is_trunc = False
+            if isinstance(res_obj, dict):
+                is_trunc = bool(res_obj.get("truncated") or res_obj.get("is_truncated"))
+            obs_gate.record_read(str(target_file), truncated=is_trunc, session_id=session_id)
+    return mutated
+
+
+def check_broker_reconciliation_lock(
+    journal: Any,
+    tool_name: str,
+    session_id: str,
+    stage_name: str = "general",
+) -> Optional[Dict[str, Any]]:
+    """Fail-closed block when a financial mutation is attempted while broker reconciliation is pending."""
+    from monika.application.agent.harness.turn_journal import FINANCIAL_MUTATION_TOOLS
+
+    if tool_name in FINANCIAL_MUTATION_TOOLS and journal and journal.is_broker_reconciliation_required(session_id):
+        logger.critical(
+            f"[{stage_name}][AgentHarness] FAIL-CLOSED: Tool '{tool_name}' blocked by active broker reconciliation lock."
+        )
+        return {
+            "error": (
+                "Mechanical Invariant Rejection: Financial mutation blocked because a previous session terminated "
+                "unexpectedly with unconfirmed financial action. Reconcile broker state before retrying."
+            ),
+            "code": "BROKER_RECONCILIATION_REQUIRED",
+            "status": "blocked",
+        }
+    return None
+
+
+async def emit_pre_tool_call_hook(
+    tool_name: str,
+    tool_args: Dict[str, Any],
+    stage_name: str = "general",
+) -> Optional[Dict[str, Any]]:
+    """Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts."""
+    plugin_mgr = get_plugin_manager()
+    hook_results = await plugin_mgr.emit(
+        PluginHook.PRE_TOOL_CALL, tool_name=tool_name, args=tool_args, stage_name=stage_name
+    )
+    abort_reason = None
+    for hr in hook_results or []:
+        if isinstance(hr, dict) and hr.get("abort") is True:
+            abort_reason = str(hr.get("reason") or "Blocked by pre_tool_call hook")
+            break
+        if hr is False:
+            abort_reason = "Blocked by pre_tool_call hook"
+            break
+    if abort_reason is not None:
+        logger.warning(f"[{stage_name}][AgentHarness] PRE_TOOL_CALL aborted '{tool_name}': {abort_reason}")
+        return {
+            "error": abort_reason,
+            "status": "blocked",
+            "code": "PRE_TOOL_CALL_ABORT",
+            "tool": tool_name,
+        }
+    return None
+
+
 class TurnToolPipeline:
     """Executes tool calls while strictly adhering to safety invariants and guardrails."""
 
@@ -695,89 +873,20 @@ class TurnToolPipeline:
                     logger.info(f"[{stage_name}][AgentHarness] ReadOnlyReplayCache HIT for '{c_name}'")
                     res_obj = cached_val
 
-            MUTATION_FILE_TOOLS = frozenset(
-                {
-                    "patch_source_file",
-                    "write_source_file",
-                    "edit_file",
-                    "apply_file_patch",
-                    "create_file",
-                    "write_file",
-                    "patch",
-                }
-            )
-
-            if c_name in MUTATION_FILE_TOOLS and res_obj is None:
-                target_paths: List[str] = []
-                if c_name == "apply_file_patch":
-                    patch_text = str(c_input.get("patch_text") or "")
-                    if not patch_text.strip():
-                        res_obj = {
-                            "error": "Tool 'apply_file_patch' requires a non-empty 'patch_text' parameter.",
-                            "code": "FS_INVALID_PATCH",
-                            "status": "blocked",
-                        }
-                    else:
-                        from monika.application.analysis.tools.file_patch_engine import V4APatchParser
-
-                        try:
-                            parsed_ops = V4APatchParser.parse(patch_text)
-                            target_paths = [op.path for op in parsed_ops if op.path]
-                            if not target_paths:
-                                res_obj = {
-                                    "error": "No valid target file paths found in patch_text.",
-                                    "code": "FS_INVALID_PATCH",
-                                    "status": "blocked",
-                                }
-                        except Exception as parse_err:
-                            res_obj = {
-                                "error": f"Invalid patch format: {parse_err}",
-                                "code": "FS_INVALID_PATCH",
-                                "status": "blocked",
-                            }
-                else:
-                    raw_target = (
-                        c_input.get("filepath") or c_input.get("path") or c_input.get("filename") or c_input.get("file")
-                    )
-                    if not raw_target or not str(raw_target).strip():
-                        res_obj = {
-                            "error": f"Mechanical Invariant Rejection: Tool '{c_name}' requires a valid target file path parameter.",
-                            "code": "FS_INVALID_PATH",
-                            "status": "blocked",
-                        }
-                    else:
-                        target_paths = [str(raw_target).strip()]
-
-                if res_obj is None and target_paths:
-                    obs_gate = getattr(harness, "fs_observation_gate", None)
-                    if obs_gate and hasattr(obs_gate, "check_write_allowed"):
-                        for tp in target_paths:
-                            allowed, err_code, err_msg = obs_gate.check_write_allowed(tp)
-                            if not allowed:
-                                logger.warning(
-                                    f"[{stage_name}][AgentHarness] Blocked mutation on '{tp}': {err_code} - {err_msg}"
-                                )
-                                res_obj = {
-                                    "error": f"Mechanical Invariant Rejection: {err_msg}",
-                                    "code": err_code or "FS_UNREAD",
-                                    "status": "blocked",
-                                    "recovery_hint": f"You must call 'read_file' on '{tp}' first before attempting modifications.",
-                                }
-                                break
-
-            from monika.application.agent.harness.turn_journal import FINANCIAL_MUTATION_TOOLS
+            if res_obj is None:
+                res_obj = check_observed_state_write(
+                    getattr(harness, "fs_observation_gate", None),
+                    c_name,
+                    c_input,
+                    stage_name=stage_name,
+                    session_id=turn_state.session_id,
+                )
 
             journal = getattr(harness, "journal", None)
-            if res_obj is None and c_name in FINANCIAL_MUTATION_TOOLS:
-                if journal and journal.is_broker_reconciliation_required(turn_state.session_id):
-                    logger.critical(
-                        f"[{stage_name}][AgentHarness] FAIL-CLOSED: Tool '{c_name}' blocked by active broker reconciliation lock."
-                    )
-                    res_obj = {
-                        "error": "Mechanical Invariant Rejection: Financial mutation blocked because a previous session terminated unexpectedly with unconfirmed financial action. Reconcile broker state before retrying.",
-                        "code": "BROKER_RECONCILIATION_REQUIRED",
-                        "status": "blocked",
-                    }
+            if res_obj is None:
+                res_obj = check_broker_reconciliation_lock(
+                    journal, c_name, turn_state.session_id, stage_name=stage_name
+                )
 
             if res_obj is None:
                 try:
@@ -790,27 +899,9 @@ class TurnToolPipeline:
                             c_input,
                         )
 
-                    plugin_mgr = get_plugin_manager()
-                    hook_results = await plugin_mgr.emit(
-                        PluginHook.PRE_TOOL_CALL, tool_name=c_name, args=c_input, stage_name=stage_name
-                    )
-                    abort_reason = None
-                    for hr in hook_results or []:
-                        if isinstance(hr, dict) and hr.get("abort") is True:
-                            abort_reason = str(hr.get("reason") or "Blocked by pre_tool_call hook")
-                            break
-                        if hr is False:
-                            abort_reason = "Blocked by pre_tool_call hook"
-                            break
-
-                    if abort_reason is not None:
-                        logger.warning(f"[{stage_name}][AgentHarness] PRE_TOOL_CALL aborted '{c_name}': {abort_reason}")
-                        res_obj = {
-                            "error": abort_reason,
-                            "status": "blocked",
-                            "code": "PRE_TOOL_CALL_ABORT",
-                            "tool": c_name,
-                        }
+                    hook_block = await emit_pre_tool_call_hook(c_name, c_input, stage_name=stage_name)
+                    if hook_block is not None:
+                        res_obj = hook_block
                     else:
                         with tool_span(c_name, symbol=stage_symbol):
                             res_obj = await executor.execute(c_name, c_input)
@@ -822,7 +913,7 @@ class TurnToolPipeline:
                         if hasattr(executor, "called_tools"):
                             tracking.called_tools.update(executor.called_tools)
 
-                        await plugin_mgr.emit(
+                        await get_plugin_manager().emit(
                             PluginHook.POST_TOOL_CALL,
                             tool_name=c_name,
                             args=c_input,
@@ -910,65 +1001,28 @@ class TurnToolPipeline:
                                 existing_names.add(str(sch.get("name", "")))
                         active_tools.sort(key=lambda t: str(t.get("name", "")))
 
-            if c_name in (
-                "patch_source_file",
-                "write_source_file",
-                "edit_file",
-                "apply_file_patch",
-                "create_file",
-                "write_file",
-                "patch",
-            ):
-                target_files: List[str] = []
-                if c_name == "apply_file_patch":
-                    patch_text = str(c_input.get("patch_text") or "")
-                    from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+            obs_gate = getattr(harness, "fs_observation_gate", None)
+            mutated_targets = record_observed_state_side_effect(
+                obs_gate,
+                c_name,
+                c_input,
+                res_obj,
+                is_tool_err,
+                session_id=turn_state.session_id,
+            )
+            if mutated_targets:
+                for tf in mutated_targets:
+                    turn_state.stop_gate_context.mutated_files.append(tf)
+                turn_state.stop_gate_context.has_unverified_file_edits = True
 
-                    try:
-                        parsed_ops = V4APatchParser.parse(patch_text)
-                        target_files = [op.path for op in parsed_ops if op.path]
-                    except Exception:
-                        target_files = []
-                else:
-                    raw_tf = (
-                        c_input.get("filepath") or c_input.get("path") or c_input.get("filename") or c_input.get("file")
-                    )
-                    if raw_tf:
-                        target_files = [str(raw_tf)]
+            from monika.application.agent.harness.physical_deliverable_gate import is_substantive_verification_command
 
-                if not is_tool_err and target_files:
-                    for tf in target_files:
-                        turn_state.stop_gate_context.mutated_files.append(str(tf))
-                        if hasattr(harness, "fs_observation_gate") and harness.fs_observation_gate:
-                            harness.fs_observation_gate.record_write(str(tf))
-                    turn_state.stop_gate_context.has_unverified_file_edits = True
-
-            if c_name in ("read_file", "view_file", "inspect_file", "spill_reader", "read_spill") or (
-                c_name.lower().startswith(("read_", "view_", "inspect_"))
-            ):
-                target_file = (
-                    c_input.get("filepath") or c_input.get("path") or c_input.get("filename") or c_input.get("file")
-                )
-                if target_file and not is_tool_err:
-                    if hasattr(harness, "fs_observation_gate") and harness.fs_observation_gate:
-                        harness.fs_observation_gate.record_read(str(target_file))
-
-            if c_name in (
-                "run_verification_gate",
-                "verify_syntax",
-                "run_terminal_command",
-                "execute_code",
-                "run_command",
-            ):
-                cmd_str = str(c_input.get("command") or c_input.get("cmd") or "").strip().lower()
-                is_trivial_echo = c_name in ("run_terminal_command", "run_command") and (
-                    cmd_str in ("true", "echo", "echo ok", "rem") or cmd_str.startswith("echo ")
-                )
+            if is_substantive_verification_command(c_name, c_input):
                 rc_ok = not is_tool_err and (
                     not isinstance(res_obj, dict)
                     or (res_obj.get("returncode", 0) == 0 and res_obj.get("exit_code", 0) == 0)
                 )
-                if rc_ok and not is_trivial_echo:
+                if rc_ok:
                     turn_state.stop_gate_context.verification_commands_run.append(c_name)
                     turn_state.stop_gate_context.has_unverified_file_edits = False
 

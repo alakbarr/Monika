@@ -623,6 +623,29 @@ class UnifiedToolRegistry:
                 return entry
         except Exception:
             pass
+        # Fallback bridge to static ALL_TOOLS schema definitions
+        try:
+            from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
+
+            target_names = {n for n in (name, canonical_req) if n}
+            for schema in ALL_TOOLS:
+                if isinstance(schema, dict) and schema.get("name") in target_names:
+                    sname = str(schema["name"])
+                    entry = ToolEntry(
+                        name=sname,
+                        category="TRADING",
+                        description=str(schema.get("description") or ""),
+                        handler=lambda **kw: None,
+                        parameters_schema=schema.get("input_schema") or {"type": "object", "properties": {}},
+                        is_async=False,
+                    )
+                    with self._lock:
+                        self._tools[sname] = entry
+                        if sname != name:
+                            self._aliases.setdefault(name, sname)
+                    return entry
+        except Exception:
+            pass
         return None
 
     def list_tools(self, category: Optional[str] = None, only_available: bool = True) -> List[ToolEntry]:

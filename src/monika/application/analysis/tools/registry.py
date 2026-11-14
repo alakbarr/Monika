@@ -389,8 +389,10 @@ class ToolRegistry:
         handler = self.get(canonical)
         if handler is None:
             return canonical in AUDITED_PARALLEL_SAFE_READ_TOOLS
-        if hasattr(handler, "parallel_safe"):
+        if getattr(handler, "parallel_safe", None) is not None:
             return bool(getattr(handler, "parallel_safe"))
+        if getattr(handler, "is_concurrency_safe", None) is not None:
+            return bool(getattr(handler, "is_concurrency_safe"))
         capability = getattr(handler, "capability", None)
         if capability is not None:
             return is_parallel_safe_capability(capability)

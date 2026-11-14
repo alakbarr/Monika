@@ -129,24 +129,29 @@ def test_debate_blackboard():
     assert "2650" in summary
 
 
-# 7. Retrieval-Augmented Tool Selection (RATS) Tests
-def test_rat_tool_selector():
-    from monika.application.analysis.tools.tool_selector import RAToolSelector
+# 7. Asset-Class & Capacity Tool Filtering (SSoT) Tests
+def test_progressive_and_capacity_tool_filtering():
+    from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
+    from monika.infrastructure.llm.prompt_tiers import filter_tool_schemas_for_capacity
 
-    tools = [
-        {"name": "calculate_position_size", "description": "Calculates lot size."},
-        {"name": "submit_asset_analysis", "description": "Submits final decision."},
-        {"name": "get_funding_rate", "description": "Fetches crypto perpetual funding rate."},
-        {"name": "get_technical_indicators", "description": "Calculates RSI, MACD, EMA."},
-        {"name": "get_forex_sentiment", "description": "Fetches retail forex sentiment."},
-    ]
-    selector = RAToolSelector(tools)
-    selected = selector.select_tools(context_text="Analyze technical RSI for EURUSD", symbol="EURUSD", top_k=3)
-    names = {t["name"] for t in selected}
-    assert "calculate_position_size" in names
-    assert "submit_asset_analysis" in names
+    prog = ProgressiveToolRegistry()
+    eur_schemas = prog.get_schemas_for_asset("EURUSD", stage="stage2")
+    eur_names = {s["name"] for s in eur_schemas}
+    assert "calculate_position_size" in eur_names
+    assert "submit_asset_analysis" in eur_names
     # Crypto tool should be pruned for forex symbol
-    assert "get_funding_rate" not in names
+    assert "get_funding_rate" not in eur_names
+
+    compact = filter_tool_schemas_for_capacity(
+        eur_schemas,
+        model_name="qwen2.5:7b",
+        priority_names=("submit_asset_analysis", "calculate_position_size"),
+        max_compact_tools=4,
+    )
+    assert len(compact) <= 4
+    compact_names = {s["name"] for s in compact}
+    assert "submit_asset_analysis" in compact_names
+    assert "calculate_position_size" in compact_names
 
 
 # 8. Semantic Cache Guardrail Tests

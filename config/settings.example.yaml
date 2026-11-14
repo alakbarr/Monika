@@ -3519,7 +3519,6 @@ harness:
   compaction_cooldown_seconds: 120.0
   max_context_chars: 100000
   retain_recent_turns: 2
-  unified_loop_enabled: false
   enable_legacy_turn6_tool_stubbing: false  # When false, maintains 100% byte-stable tool schemas across turns to preserve KV-cache
   preserve_tool_prefix: true                # Appends dynamically loaded tools after baseline tools to prevent shifting indices at token 0
   enable_prefetch_distillation: false       # When false, avoids rewriting token 0 prefetch data to maintain full KV-cache hit rate

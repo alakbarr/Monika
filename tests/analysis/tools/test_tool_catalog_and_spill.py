@@ -1,59 +1,33 @@
 """
-Test suite for HybridToolCatalog, ToolSpillStorage, and CSV Market Data.
+Test suite for ProgressiveToolRegistry discovery, ToolSpillStorage, and CSV Market Data.
 """
 
 import os
 import pytest
 from pathlib import Path
-from monika.application.analysis.tools.tool_catalog import HybridToolCatalog
+from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
 from monika.application.analysis.tools.tool_spill import ToolSpillStorage, truncate_head_tail
 
 
-def test_hybrid_tool_catalog():
-    catalog = HybridToolCatalog()
-    # Register pinned core tool
-    catalog.register_tool(
-        name="submit_asset_analysis",
-        category="core",
-        description="Submit final trading decision for asset",
-        parameters_schema={"type": "object", "properties": {"symbol": {"type": "string"}}},
-        is_pinned=True,
-    )
-    # Register deferred specialized tool
-    catalog.register_tool(
-        name="get_cot_report",
-        category="sentiment",
-        description="Fetch CFTC Commitments of Traders institutional positioning",
-        parameters_schema={"type": "object", "properties": {"symbol": {"type": "string"}}},
-        is_pinned=False,
-    )
-    catalog.register_tool(
-        name="get_funding_rate",
-        category="sentiment",
-        description="Fetch crypto perpetual futures funding rates and open interest",
-        parameters_schema={"type": "object", "properties": {"symbol": {"type": "string"}}},
-        is_pinned=False,
-    )
+def test_progressive_tool_registry_discovery_and_describe():
+    registry = ProgressiveToolRegistry()
 
-    # 1. Check pinned tools
-    pinned = catalog.get_pinned_tools()
-    assert len(pinned) == 1
-    assert pinned[0]["name"] == "submit_asset_analysis"
+    core = registry.get_core_schemas(stage="stage2")
+    core_names = {t["name"] for t in core}
+    assert "submit_asset_analysis" in core_names
+    assert "calculate_position_size" in core_names
 
-    # 2. Search deferred tools
-    results = catalog.search_tools("institutional commitments of traders")
+    results = registry.search_tools("institutional commitments of traders")
     assert len(results) > 0
-    assert results[0]["name"] == "get_cot_report"
+    assert any(r["name"] == "get_cot_report" for r in results)
 
-    crypto_results = catalog.search_tools("crypto perpetual funding")
+    crypto_results = registry.search_tools("funding rate")
     assert len(crypto_results) > 0
-    assert crypto_results[0]["name"] == "get_funding_rate"
 
-    # 3. Describe tool
-    desc = catalog.describe_tool("get_cot_report")
+    desc = registry.describe_tool("get_cot_report")
     assert desc is not None
     assert desc["name"] == "get_cot_report"
-    assert "parameters" in desc
+    assert "input_schema" in desc
 
 
 def test_tool_spill_storage(tmp_path):

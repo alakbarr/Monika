@@ -151,12 +151,10 @@ def test_scoped_tool_registry_hierarchy_and_shadowing():
 
 
 @pytest.mark.asyncio
-async def test_tool_pipeline_engine_3_stage_batch_execution():
-    """Verify ToolPipelineEngine executes pre/execute/post stages with barrier concurrency."""
-    from monika.application.analysis.tools.tool_pipeline_engine import (
-        ToolPipelineContext,
-        ToolPipelineEngine,
-    )
+async def test_tool_batch_planner_and_scheduler_3_stage_execution():
+    """Verify canonical ToolBatchPlanner + OrderedToolScheduler partitions parallel reads & sequential barriers."""
+    from monika.application.agent.harness.tool_batch_planner import ToolBatchPlanner
+    from monika.application.agent.harness.tool_scheduler import OrderedToolScheduler, PlannedToolCall, ToolCallOutcome
 
     registry = ToolRegistry()
     registry.register(
@@ -178,21 +176,37 @@ async def test_tool_pipeline_engine_3_stage_batch_execution():
         )
     )
 
-    engine = ToolPipelineEngine(registry=registry)
+    planner = ToolBatchPlanner(registry=registry)
+    segments = planner.plan_segments(
+        [
+            {"id": "call_1", "name": "read_quote", "arguments": {"symbol": "EURUSD"}},
+            {"id": "call_2", "name": "mutate_position", "arguments": {"order_id": "ord_123"}},
+        ]
+    )
+    assert segments[0][0] == "parallel"
+    assert segments[1][0] == "sequential"
 
-    calls = [
-        {"id": "call_1", "name": "read_quote", "arguments": {"symbol": "EURUSD"}},
-        {"id": "call_2", "name": "mutate_position", "arguments": {"order_id": "ord_123"}},
+    scheduler = OrderedToolScheduler(max_parallel_tool_calls=4)
+    planned = [
+        PlannedToolCall(
+            "call_1", "read_quote", {"symbol": "EURUSD"}, is_concurrency_safe=planner.is_parallel_safe("read_quote")
+        ),
+        PlannedToolCall(
+            "call_2",
+            "mutate_position",
+            {"order_id": "ord_123"},
+            is_concurrency_safe=planner.is_parallel_safe("mutate_position"),
+        ),
     ]
 
-    ctx = ToolPipelineContext(session_id="test_sess", turn=1)
-    results = await engine.execute_batch(calls, context=ctx)
+    async def _exec(c: PlannedToolCall) -> ToolCallOutcome:
+        tdef = registry.get(c.name)
+        out = tdef.handler(c.arguments)
+        return ToolCallOutcome(call_id=c.call_id, name=c.name, content=str(out), is_error=False)
 
-    assert len(results) == 2
-    assert results[0]["tool_call_id"] == "call_1"
-    assert results[0]["is_error"] is False
-    assert "1.085" in results[0]["content"]
-
-    assert results[1]["tool_call_id"] == "call_2"
-    assert results[1]["is_error"] is False
-    assert "mutated" in results[1]["content"]
+    outcomes = await scheduler.execute_batch(planned, execute_fn=_exec)
+    assert len(outcomes) == 2
+    assert outcomes[0].call_id == "call_1"
+    assert "1.085" in outcomes[0].content
+    assert outcomes[1].call_id == "call_2"
+    assert "True" in outcomes[1].content

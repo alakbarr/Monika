@@ -70,7 +70,6 @@
 - [`src/monika/application/analysis/strategies`](#folder-srcmonikaapplicationanalysisstrategies)
 - [`src/monika/application/analysis/subagent`](#folder-srcmonikaapplicationanalysissubagent)
 - [`src/monika/application/analysis/tools`](#folder-srcmonikaapplicationanalysistools)
-- [`src/monika/application/analysis/tools/core`](#folder-srcmonikaapplicationanalysistoolscore)
 - [`src/monika/application/analysis/tools/definitions`](#folder-srcmonikaapplicationanalysistoolsdefinitions)
 - [`src/monika/application/analysis/tools/domain`](#folder-srcmonikaapplicationanalysistoolsdomain)
 - [`src/monika/application/analysis/tools/environments`](#folder-srcmonikaapplicationanalysistoolsenvironments)
@@ -921,7 +920,7 @@
   - `class SubagentWorktree`: Context manager for creating and automatically cleaning up an isolated
     - `__init__(subagent_id: str | None, base_dir: Path | None, use_git: bool, ...)`
     - `setup() -> Path` - *Create the worktree directory and branch.*
-    - `get_diff() -> str` - *Return the git diff of changes made inside the worktree against HEAD.*
+    - `get_diff() -> str` - *Return git diff plus untracked/created file summary inside the worktree.*
     - `cleanup() -> None` - *Prune and safely delete the worktree and temporary branch.*
 
 ### Folder: `src/monika/core/risk` <a id="folder-srcmonikacorerisk"></a>
@@ -5124,21 +5123,6 @@
     - `normalize_symbol(symbol: str) -> str` - *Normalisasi format simbol (kapital, tanpa garis miring).*
     - `async execute_ad_hoc_analysis(symbol: Union[str, Sequence[str]], progress_callback: Optional[Callable[[str], Awaitable[None]]], custom_context: Optional[str]) -> Dict[str, Any]` - *Mengeksekusi siklus analisis LangGraph ad-hoc terisolasi untuk satu atau beberapa simbol.*
 
-#### `auxiliary_model_router.py` - *Auxiliary Model Router, Parameter Rejection Ladder & Reasoning Floor Stepper.*
-- **Path**: [`src/monika/application/agent/auxiliary_model_router.py`](src/monika/application/agent/auxiliary_model_router.py)
-- **Classes**:
-  - `class AuxiliaryTaskType(str, enum.Enum)`: Supported specialized auxiliary tasks.
-  - `class ParameterRejectionLadder`: Sequentially removes optional LLM parameters upon HTTP 400 errors.
-    - `apply_rung(rung: int, params: Dict[str, Any]) -> Dict[str, Any]` - *Returns a sanitized copy of params for the given ladder rung.*
-  - `class ReasoningFloorManager`: Manages models that require explicit reasoning effort settings.
-    - `is_floored(provider: Any, model: Any) -> bool` - *Returns True if this route is known to require non-zero reasoning effort.*
-    - `record_floored_route(provider: Any, model: Any) -> None` - *Records a route as requiring a minimum reasoning floor ('low').*
-    - `adapt_request(provider: str, model: str, params: Dict[str, Any]) -> Dict[str, Any]` - *Proactively applies reasoning floor if route is floored.*
-  - `class AuxiliaryModelRouter`: Central coordinator for auxiliary LLM calls across the agent framework.
-    - `__init__(default_caller: Optional[Callable[[str, str, Dict[str, Any]], Any]], task_role_mapping: Optional[Dict[AuxiliaryTaskType, Tuple[str, str]]], settings: Optional[Dict[str, Any]])`
-    - `register_task_route(task: AuxiliaryTaskType, provider: str, model: str) -> None` - *Overrides the provider and model mapping for a specific auxiliary task.*
-    - `call_auxiliary(task: AuxiliaryTaskType, messages: List[Dict[str, Any]], system_prompt: Optional[str], ...) -> str` - *Executes an auxiliary task through the parameter ladder and reasoning floor stepper.*
-
 #### `bounded_response.py` - *Bounded Response Reader & Payload Clamping.*
 - **Path**: [`src/monika/application/agent/bounded_response.py`](src/monika/application/agent/bounded_response.py)
 - **Top-Level Functions**:
@@ -5674,6 +5658,8 @@
     - `verify_deliverables_batch(paths: List[str], min_bytes: int) -> DeliverableVerdict` - *Probes multiple deliverables, collecting verified and missing paths.*
     - `async audit_claimed_completion_async(response_text: str, touched_files: Optional[List[str]], ledger: Optional[Any]) -> DeliverableVerdict` - *Non-blocking completion audit that offloads git status/path verification to a worker thread.*
     - `audit_claimed_completion(response_text: str, touched_files: Optional[List[str]], ledger: Optional[Any]) -> DeliverableVerdict` - *Audits model response text for claimed file operations.*
+- **Top-Level Functions**:
+  - `is_substantive_verification_command(tool_name: str, tool_args: Optional[Dict[str, Any]]) -> bool`: Return True only when the verification tool ran a substantive check rather than a read-only/no-op command.
 
 #### `pseudo_tool_parser.py` - *File: src/monika/application/agent/harness/pseudo_tool_parser.py*
 - **Path**: [`src/monika/application/agent/harness/pseudo_tool_parser.py`](src/monika/application/agent/harness/pseudo_tool_parser.py)
@@ -5892,20 +5878,6 @@
 - **Top-Level Functions**:
   - `get_turn_journal(db_path: Optional[str | Path]) -> TurnJournal`: Get or initialize process singleton TurnJournal.
 
-#### `turn_llm_runner.py` - *File: src/monika/application/agent/harness/turn_llm_runner.py*
-- **Path**: [`src/monika/application/agent/harness/turn_llm_runner.py`](src/monika/application/agent/harness/turn_llm_runner.py)
-- **Classes**:
-  - `class LLMTurnExecutionResult`: Outcome of one turn LLM invocation.
-  - `class TurnLLMRunner`: Encapsulates LLM invocation, retry ladders, prompt assembly, and fallback swapping.
-    - `async execute_turn_llm(harness: Any, session: Any, current_messages: List[dict], ...) -> LLMTurnExecutionResult`
-
-#### `turn_response_evaluator.py` - *File: src/monika/application/agent/harness/turn_response_evaluator.py*
-- **Path**: [`src/monika/application/agent/harness/turn_response_evaluator.py`](src/monika/application/agent/harness/turn_response_evaluator.py)
-- **Classes**:
-  - `class ResponseEvaluationResult`: Outcome of evaluating a raw provider response.
-  - `class TurnResponseEvaluator`: Validates raw LLM responses and produces safe, normalized turn artifacts.
-    - `evaluate_response(harness: Any, session: Any, response: Any, ...) -> ResponseEvaluationResult`
-
 #### `turn_stop_auditor.py` - *File: src/monika/application/agent/harness/turn_stop_auditor.py*
 - **Path**: [`src/monika/application/agent/harness/turn_stop_auditor.py`](src/monika/application/agent/harness/turn_stop_auditor.py)
 - **Classes**:
@@ -5921,6 +5893,11 @@
   - `class ToolPipelineResult`: Outcome of executing a batch of tool use blocks.
   - `class TurnToolPipeline`: Executes tool calls while strictly adhering to safety invariants and guardrails.
     - `async execute_tools(harness: Any, session: Any, executor: Any, ...) -> ToolPipelineResult`
+- **Top-Level Functions**:
+  - `check_observed_state_write(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> Optional[Dict[str, Any]]`: Verify via ObservedStateGate that any existing file being mutated was previously read in full.
+  - `record_observed_state_side_effect(obs_gate: Any, tool_name: str, tool_args: Dict[str, Any], ...) -> List[str]`: Record file writes and reads in ObservedStateGate; returns successfully mutated file paths.
+  - `check_broker_reconciliation_lock(journal: Any, tool_name: str, session_id: str, ...) -> Optional[Dict[str, Any]]`: Fail-closed block when a financial mutation is attempted while broker reconciliation is pending.
+  - `async emit_pre_tool_call_hook(tool_name: str, tool_args: Dict[str, Any], stage_name: str) -> Optional[Dict[str, Any]]`: Emit PluginHook.PRE_TOOL_CALL and return a fail-closed blocked dict if any plugin aborts.
 
 #### `unified_agent_loop.py` - *Unified Multi-Turn ReAct Agent Loop (Next-Generation).*
 - **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)
@@ -6124,6 +6101,7 @@
   - `class SubagentResult`: Standardized result returned by a SubagentWorker.
   - `class SubagentWorker`: Dedicated worker executing a single specialized subtask in an isolated sandbox.
     - `__init__(spec: SubagentSpec, client: Optional[Any], settings: Optional[dict])`
+    - `steer(message: str) -> bool` - *Inject live steering guidance into the running subagent harness or queue it before start.*
     - `async run() -> SubagentResult` - *Executes the subagent task within an isolated UnifiedAgentLoop sandbox,*
   - `class DynamicSubagentPool`: Dynamic Subagent Pool.
     - `__init__(settings: Optional[dict], max_concurrency: int, default_timeout: float, ...)`
@@ -7922,7 +7900,7 @@
     - `add_pending_file(file_path: str, filename: Optional[str], data: Optional[Any], ...) -> None` - *Queue a file (document/excel/pdf) to be delivered to the user interface.*
     - `pop_pending_files() -> list[tuple[str, Any]]` - *Menguras dan mengembalikan antrean file dokumen sebagai tuple (filename, BytesIO) untuk Telegram delivery.*
     - `effective_called_tools() -> set` - *Union of tools genuinely called this turn AND tools satisfied via prefetch bundle.*
-    - `get_tool_schema(tool_name: str) -> Optional[dict]` - *Return tool definition schema for validation (M5).*
+    - `get_tool_schema(tool_name: str) -> Optional[dict]` - *Return tool definition schema from UnifiedToolRegistry, ALL_TOOLS, or default registry.*
     - `async execute(tool_name: str, tool_input: dict) -> Any` - *Mendelegasikan nama tool ke fungsi handler spesifik dan mengembalikan dictionary JSON.*
 - **Top-Level Functions**:
   - `get_default_registry() -> ToolRegistry`
@@ -7963,18 +7941,6 @@
 - **Top-Level Functions**:
   - `canonical_tool_hash(tool_name: str, args: Any) -> str`: Generate SHA-256 hash from canonicalized tool name and JSON argument payload.
 
-#### `ptc_engine.py` - *Native Programmatic Tool Calling (PTC) Engine.*
-- **Path**: [`src/monika/application/analysis/tools/ptc_engine.py`](src/monika/application/analysis/tools/ptc_engine.py)
-- **Classes**:
-  - `class PTCEngine`: Programmatic Tool Calling Engine coordinating schema-hidden prompt assembly and out-of-process execution.
-    - `__init__(tool_executor: Any, registry: Optional[ToolRegistry], settings: Optional[dict])`
-    - `get_prompt_stubs() -> str` - *Returns typed Python SDK stubs for system prompt injection.*
-    - `get_tool_schema() -> Dict[str, Any]` - *Returns the single `run_code` tool schema.*
-    - `async execute_code(code: str, allowed_tools: Optional[List[str]]) -> Dict[str, Any]` - *Executes code in isolated subprocess with Win32 Job Object confinement*
-- **Top-Level Functions**:
-  - `get_ptc_tool_schema() -> Dict[str, Any]`: Single OpenAI-compatible tool schema exposed when PTC mode is active.
-  - `generate_typed_python_stubs(registry: Optional[ToolRegistry], exempt_tools: Optional[Set[str]]) -> str`: Renders registered tools into a lightweight Typed Python SDK stub
-
 #### `registry.py` - *Self-registering tool registry with availability gating and bounded output (Phase 5).*
 - **Path**: [`src/monika/application/analysis/tools/registry.py`](src/monika/application/analysis/tools/registry.py)
 - **Classes**:
@@ -8008,6 +7974,10 @@
 #### `session_scope.py` - *Per-session ContextVar scope and bounded store lookup for stateful domain tools.*
 - **Path**: [`src/monika/application/analysis/tools/session_scope.py`](src/monika/application/analysis/tools/session_scope.py)
 - **Top-Level Functions**:
+  - `get_active_workspace_cwd(context: Any) -> Optional[str]`: Return explicit context workspace_cwd or active ContextVar workspace path.
+  - `bind_workspace_cwd(workspace_cwd: Optional[str | Path]) -> contextvars.Token[Optional[str]]`: Bind the active ContextVar to workspace_cwd and return a reset token.
+  - `reset_workspace_cwd(token: contextvars.Token[Optional[str]]) -> None`: Reset the active workspace_cwd ContextVar using the captured token.
+  - `resolve_workspace_path(path: str, context: Any) -> str`: Resolve relative paths against active workspace_cwd when present.
   - `get_active_tool_session_id() -> str`: Return the active async/thread tool session identifier.
   - `resolve_tool_session_id(context: Any, session_id: Optional[str]) -> str`: Resolve explicit session_id, context.session_id, or active ContextVar session.
   - `bind_tool_session_id(session_id: Optional[str]) -> contextvars.Token[str]`: Bind the active ContextVar to session_id and return a reset token.
@@ -8030,17 +8000,6 @@
   - `rewrite_sudo_command(command: str) -> str`: Sanitizes or rewrites 'sudo' commands for environments without sudo or running as root/Windows.
   - `get_terminal_engine() -> TerminalProcessEngine`: Return or initialize the default TerminalProcessEngine singleton.
   - `run_terminal_command(command: str, background: bool, timeout: int, ...) -> Dict[str, Any]`: Execute shell command with auto-promotion on timeout.
-
-#### `tool_catalog.py` - *File: analysis/tools/tool_catalog.py*
-- **Path**: [`src/monika/application/analysis/tools/tool_catalog.py`](src/monika/application/analysis/tools/tool_catalog.py)
-- **Classes**:
-  - `class ToolCatalogEntry`
-  - `class HybridToolCatalog`: Combines pinned core tools for prompt caching with BM25 on-demand tool discovery.
-    - `__init__()`
-    - `register_tool(name: str, category: str, description: str, ...) -> None` - *Registers a tool into the catalog.*
-    - `get_pinned_tools() -> List[Dict[str, Any]]` - *Returns the minimal set of pinned core tools for KV-cache preservation.*
-    - `search_tools(query: str, top_k: int) -> List[Dict[str, Any]]` - *Searches deferred specialized tools using BM25 scoring.*
-    - `describe_tool(tool_name: str) -> Optional[Dict[str, Any]]` - *Returns complete parameter schema for a specific deferred tool.*
 
 #### `tool_executor.py` - *Tool Executor Facade: Backward-compatibility entry point for AI Agent tool execution.*
 - **Path**: [`src/monika/application/analysis/tools/tool_executor.py`](src/monika/application/analysis/tools/tool_executor.py)
@@ -8100,17 +8059,6 @@
     - `record_tool_call(tool_name: str, args: Dict[str, Any], result: Any) -> None` - *Catat eksekusi tool untuk memperbarui state pembacaan dan penghitungan kuota.*
     - `reset_turn() -> None` - *Reset per-turn counters.*
     - `reset_all() -> None` - *Reset seluruh guard (misal: siklus baru dimulai).*
-
-#### `tool_pipeline_engine.py` - *Decoupled 3-Stage Tool Pipeline Interceptor Engine.*
-- **Path**: [`src/monika/application/analysis/tools/tool_pipeline_engine.py`](src/monika/application/analysis/tools/tool_pipeline_engine.py)
-- **Classes**:
-  - `class ToolPipelineContext`: Carries session, turn, execution tracking, and metadata across pipeline stages.
-  - `class ToolExecutionBlock`: Normalized specification for a single tool call.
-  - `class ToolPipelineEngine`: Decoupled 3-Stage Tool Execution Engine.
-    - `__init__(registry: Optional[ToolRegistry])`
-    - `add_pre_interceptor(interceptor: PreExecuteInterceptor) -> None`
-    - `add_post_interceptor(interceptor: PostExecuteInterceptor) -> None`
-    - `async execute_batch(raw_tool_calls: Sequence[Dict[str, Any]], context: Optional[ToolPipelineContext]) -> List[Dict[str, Any]]` - *Executes a batch of tool calls through the full 3-stage pipeline.*
 
 #### `tool_plugin.py` - *Pluggable LLM Tool Plugin Interface (Phase 3e).*
 - **Path**: [`src/monika/application/analysis/tools/tool_plugin.py`](src/monika/application/analysis/tools/tool_plugin.py)
@@ -8176,13 +8124,6 @@
     - `execute_progressive_tool(tool_name: str, arguments: Dict[str, Any], executor: Optional[Any]) -> Any` - *Executes a tool discovered progressively. If the tool is not active,*
     - `from_unified_registry(registry: Optional[Any]) -> 'ToolSearchEngine'` - *Instantiate and populate ToolSearchEngine from UnifiedToolRegistry.*
 
-#### `tool_selector.py` - *Retrieval-Augmented Tool Selection (RATS) for AI Trading Agent.*
-- **Path**: [`src/monika/application/analysis/tools/tool_selector.py`](src/monika/application/analysis/tools/tool_selector.py)
-- **Classes**:
-  - `class RAToolSelector`: Dynamically prunes tool definitions to the most contextually relevant subset.
-    - `__init__(all_tools: List[Dict[str, Any]])`
-    - `select_tools(context_text: str, symbol: Optional[str], top_k: int) -> List[Dict[str, Any]]` - *Selects top_k tools relevant to context_text and symbol asset class.*
-
 #### `tool_spill.py` - *File: analysis/tools/tool_spill.py*
 - **Path**: [`src/monika/application/analysis/tools/tool_spill.py`](src/monika/application/analysis/tools/tool_spill.py)
 - **Classes**:
@@ -8228,56 +8169,6 @@
     - `async tool_call(name: str, arguments: Dict[str, Any]) -> str` - *Direct bridge method for agent loop tool calling.*
 - **Top-Level Functions**:
   - `run_security_interceptors(name: str, arguments: Dict[str, Any]) -> None`: Centralized Security Interceptor Pipeline:
-
-### Folder: `src/monika/application/analysis/tools/core` <a id="folder-srcmonikaapplicationanalysistoolscore"></a>
-
-#### `__init__.py` - *Core Unified Tooling Subsystem.*
-- **Path**: [`src/monika/application/analysis/tools/core/__init__.py`](src/monika/application/analysis/tools/core/__init__.py)
-
-#### `coercion.py` - *Robust Parameter Coercion for LLM Function Calling.*
-- **Path**: [`src/monika/application/analysis/tools/core/coercion.py`](src/monika/application/analysis/tools/core/coercion.py)
-- **Top-Level Functions**:
-  - `coerce_value(val: Any, param: ToolParameter) -> Any`: Coerces a single parameter value according to its ToolParameter specification.
-  - `coerce_arguments(params_spec: Dict[str, ToolParameter], raw_args: Dict[str, Any]) -> Dict[str, Any]`: Coerces raw arguments dictionary according to the ToolParameters specifications.
-
-#### `decorator.py` - *Declarative Tool Decorator (@monika_tool).*
-- **Path**: [`src/monika/application/analysis/tools/core/decorator.py`](src/monika/application/analysis/tools/core/decorator.py)
-- **Top-Level Functions**:
-  - `monika_tool(name: Optional[str], description: Optional[str], category: ToolCategory, ...) -> Callable[[Callable[..., Any]], Callable[..., Any]]`: Decorator for registering functions as first-class Monika tools.
-
-#### `definition.py` - *Core Tool and Parameter Definitions with Multi-Tier Sandboxing Metadata.*
-- **Path**: [`src/monika/application/analysis/tools/core/definition.py`](src/monika/application/analysis/tools/core/definition.py)
-- **Classes**:
-  - `class ToolCategory(str, Enum)`
-  - `class ExecutionTier(int, Enum)`
-  - `class ToolParameter`
-    - `to_json_schema() -> Dict[str, Any]` - *Convert parameter to standard JSON Schema attribute format.*
-  - `class ToolDefinition`
-    - `to_openai_schema() -> Dict[str, Any]` - *Export tool definition to standard OpenAI/Anthropic/Gemini function calling schema.*
-
-#### `dispatcher.py` - *Asynchronous Tool Dispatcher Engine with Timeout Enforcement and Audit Logging.*
-- **Path**: [`src/monika/application/analysis/tools/core/dispatcher.py`](src/monika/application/analysis/tools/core/dispatcher.py)
-- **Classes**:
-  - `class ToolExecutionResult`
-    - `__init__(tool_name: str, output: Any, is_error: bool, ...)`
-    - `to_dict() -> Dict[str, Any]`
-  - `class ToolDispatcher`: Asynchronous execution dispatcher for registered tools.
-    - `__init__(registry: Optional[ToolsetRegistry], db: Optional[SessionDbWal])`
-    - `async execute(tool_name: str, arguments: Dict[str, Any], session_id: Optional[str], ...) -> ToolExecutionResult` - *Executes a registered tool by name with parameter coercion,*
-
-#### `toolset_registry.py` - *Unified Modular Toolset Registry.*
-- **Path**: [`src/monika/application/analysis/tools/core/toolset_registry.py`](src/monika/application/analysis/tools/core/toolset_registry.py)
-- **Classes**:
-  - `class ToolsetRegistry`: Thread-safe registry for modular tools with role and tier filtering.
-    - `__init__()`
-    - `register(tool_def_or_fn: Any) -> ToolDefinition` - *Register a ToolDefinition or a @monika_tool decorated function.*
-    - `unregister(name: str) -> Optional[ToolDefinition]`
-    - `get_tool(name: str) -> Optional[ToolDefinition]`
-    - `list_all_tools() -> List[ToolDefinition]`
-    - `filter_tools(categories: Optional[List[ToolCategory]], max_tier: Optional[ExecutionTier], is_model_tool: Optional[bool]) -> List[ToolDefinition]` - *Filter registered tools by categories, maximum sandbox tier, and model availability.*
-    - `export_openai_schemas(categories: Optional[List[ToolCategory]], max_tier: Optional[ExecutionTier]) -> List[Dict[str, Any]]` - *Exports JSON schemas matching the specified criteria.*
-- **Top-Level Functions**:
-  - `get_toolset_registry() -> ToolsetRegistry`
 
 ### Folder: `src/monika/application/analysis/tools/definitions` <a id="folder-srcmonikaapplicationanalysistoolsdefinitions"></a>
 

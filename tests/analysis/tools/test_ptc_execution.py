@@ -5,12 +5,8 @@ Unit tests for Programmatic Tool Calling (PTC) execution (H2).
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 from monika.application.analysis.tools.kernel.code_execution_rpc import PTCExecutor as PTCHandler
-from monika.application.analysis.tools.ptc_engine import (
-    PTCEngine,
-    generate_typed_python_stubs,
-    get_ptc_tool_schema,
-)
-from monika.application.analysis.tools.registry import ToolDefinition, ToolRegistry
+from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
+from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 
 @pytest.mark.asyncio
@@ -106,48 +102,26 @@ async def test_ptc_ast_security_blocks_forbidden_modules():
     assert "eval" in res2["stderr"]
 
 
-def test_ptc_schema_and_typed_stubs_generation():
-    """Verify single run_code schema generation and typed Python SDK stubs."""
-    schema = get_ptc_tool_schema()
+def test_ptc_schema_and_progressive_registry_lookup():
+    """Verify canonical execute_code schema and ProgressiveToolRegistry stub lookup."""
+    entry = unified_tool_registry.get_tool("execute_code")
+    assert entry is not None
+    schema = entry.get_openai_schema()
     assert schema["type"] == "function"
-    assert schema["function"]["name"] == "run_code"
+    assert schema["function"]["name"] == "execute_code"
     assert "code" in schema["function"]["parameters"]["required"]
 
-    registry = ToolRegistry()
-    registry.register(
-        ToolDefinition(
-            name="query_market_depth",
-            description="Query live L2 order book depth for a symbol.",
-            handler=lambda **kwargs: {},
-            parameters={
-                "type": "object",
-                "properties": {
-                    "symbol": {"type": "string"},
-                    "depth": {"type": "integer"},
-                },
-                "required": ["symbol"],
-            },
-        )
-    )
-
-    stubs = generate_typed_python_stubs(registry=registry)
-    assert "class ToolsSDK:" in stubs
-    assert "def query_market_depth(self, symbol: Any = ..., depth: Any = ...) -> dict:" in stubs
-    assert "Query live L2 order book depth" in stubs
-    assert "tools = ToolsSDK()" in stubs
+    prog = ProgressiveToolRegistry()
+    stub = prog.get_stub_summary()
+    assert "AVAILABLE TOOL CATEGORIES" in stub
 
 
 @pytest.mark.asyncio
-async def test_ptc_engine_execution_lifecycle():
-    """Verify PTCEngine coordinates schema, stubs, and subprocess code execution."""
+async def test_ptc_executor_execution_lifecycle():
+    """Verify canonical PTCExecutor coordinates RPC server and subprocess execution."""
     mock_executor = MagicMock()
-    registry = ToolRegistry()
-    engine = PTCEngine(tool_executor=mock_executor, registry=registry)
+    executor = PTCHandler(tool_executor=mock_executor)
 
-    assert engine.get_tool_schema()["function"]["name"] == "run_code"
-    stubs = engine.get_prompt_stubs()
-    assert "class ToolsSDK:" in stubs
-
-    res = await engine.execute_code("print('engine execution verified')")
+    res = await executor.execute("print('engine execution verified')")
     assert res["status"] == "success"
     assert "engine execution verified" in res["stdout"]

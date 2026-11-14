@@ -1,32 +1,22 @@
 # ==============================================================================
-# File: tests/tools/test_unified_tooling.py
+# File: tests/analysis/tools/test_unified_tooling.py
 # ==============================================================================
 
 """
 Unit Test Suite for Stage 4:
-Unified Modular Tooling, Parameter Coercion, ToolDispatcher,
+Canonical Parameter Coercion, UnifiedToolRegistry Decorator & Dispatch,
 and 3-Tier Execution Sandboxing.
 """
 
 import asyncio
-import tempfile
-from pathlib import Path
 import pytest
+from pydantic import BaseModel, Field
 
-from monika.application.analysis.tools.core.definition import (
-    ExecutionTier,
-    ToolCategory,
-    ToolDefinition,
-    ToolParameter,
-)
-from monika.application.analysis.tools.core.coercion import coerce_arguments, coerce_value
-from monika.application.analysis.tools.core.decorator import monika_tool
-from monika.application.analysis.tools.core.toolset_registry import ToolsetRegistry
-from monika.application.analysis.tools.core.dispatcher import ToolDispatcher
+from monika.application.agent.harness.tool_repair import coerce_tool_arguments
 from monika.application.analysis.tools.environments.tier1_inprocess import Tier1InProcessEnvironment
 from monika.application.analysis.tools.environments.tier2_kernel import Tier2HostKernelEnvironment
 from monika.application.analysis.tools.environments.tier3_docker import Tier3DockerEnvironment
-from monika.infrastructure.database.session_db_wal import SessionDbWal
+from monika.application.analysis.tools.unified_registry import UnifiedToolRegistry
 
 
 # ==============================================================================
@@ -35,26 +25,24 @@ from monika.infrastructure.database.session_db_wal import SessionDbWal
 
 
 def test_coercion_types():
-    param_int = ToolParameter(name="period", type_name="int", default=14)
-    param_bool = ToolParameter(name="use_filter", type_name="bool", default=False)
-    param_dict = ToolParameter(name="config", type_name="dict", default={})
-    param_list = ToolParameter(name="symbols", type_name="list", default=[])
-
-    spec = {
-        "period": param_int,
-        "use_filter": param_bool,
-        "config": param_dict,
-        "symbols": param_list,
+    schema = {
+        "type": "object",
+        "properties": {
+            "period": {"type": "integer", "default": 14},
+            "use_filter": {"type": "boolean", "default": False},
+            "config": {"type": "object"},
+            "symbols": {"type": "array", "items": {"type": "string"}},
+        },
     }
 
     raw = {
         "period": "20.0",
         "use_filter": "true",
         "config": '{"ema_len": 50}',
-        "symbols": "EURUSD,GBPUSD,XAUUSD",
+        "symbols": '["EURUSD", "GBPUSD", "XAUUSD"]',
     }
 
-    coerced = coerce_arguments(spec, raw)
+    coerced = coerce_tool_arguments(raw, schema)
     assert coerced["period"] == 20
     assert coerced["use_filter"] is True
     assert coerced["config"] == {"ema_len": 50}
@@ -66,104 +54,91 @@ def test_coercion_types():
 # ==============================================================================
 
 
-@monika_tool(
-    name="compute_atr",
-    description="Calculate Average True Range for symbol.",
-    category=ToolCategory.QUANT_TRADING,
-    tier=ExecutionTier.TIER_1_INPROCESS,
-)
-def compute_atr_sample(symbol: str, period: int = 14) -> float:
-    """
-    Calculate Average True Range for symbol.
+class _ComputeAtrArgs(BaseModel):
+    """Calculate Average True Range for symbol."""
 
-    symbol: The trading ticker symbol.
-    period: The lookback periods for smoothing.
-    """
-    return 0.0025
+    symbol: str = Field(..., description="The trading ticker symbol.")
+    period: int = Field(14, description="The lookback periods for smoothing.")
 
 
-def test_monika_tool_decorator_and_registry():
-    registry = ToolsetRegistry()
-    tool_def = registry.register(compute_atr_sample)
+def test_unified_registry_decorator_and_schema():
+    registry = UnifiedToolRegistry(load_builtins_on_demand=False)
 
-    assert tool_def.name == "compute_atr"
-    assert tool_def.category == ToolCategory.QUANT_TRADING
-    assert tool_def.tier == ExecutionTier.TIER_1_INPROCESS
-    assert "symbol" in tool_def.parameters
-    assert tool_def.parameters["period"].default == 14
+    @registry.register(
+        name="compute_atr",
+        category="QUANT_TRADING",
+        input_model=_ComputeAtrArgs,
+    )
+    def compute_atr_sample(args: _ComputeAtrArgs) -> float:
+        return 0.0025
+
+    entry = registry.get_tool("compute_atr")
+    assert entry is not None
+    assert entry.name == "compute_atr"
+    assert entry.category == "QUANT_TRADING"
 
     # OpenAI schema test
-    schema = tool_def.to_openai_schema()
+    schema = entry.get_openai_schema()
     assert schema["type"] == "function"
     assert schema["function"]["name"] == "compute_atr"
-    assert "symbol" in schema["function"]["parameters"]["properties"]
+    props = schema["function"]["parameters"]["properties"]
+    assert "symbol" in props
+    assert props["period"]["default"] == 14
 
     # Filter test
-    filtered = registry.filter_tools(categories=[ToolCategory.QUANT_TRADING])
-    assert len(filtered) == 1
-    assert filtered[0].name == "compute_atr"
+    filtered = registry.list_tools(category="QUANT_TRADING")
+    assert [t.name for t in filtered] == ["compute_atr"]
 
 
 # ==============================================================================
-# 3. Tool Dispatcher Tests
+# 3. UnifiedToolRegistry Dispatch & Timeout Tests
 # ==============================================================================
 
 
-@pytest.mark.asyncio
-async def test_tool_dispatcher_async_and_sync():
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        db_path = Path(tmp_dir) / "test_dispatch.sqlite"
-        wal_db = SessionDbWal(db_path)
-        registry = ToolsetRegistry()
+class _AsyncFetchArgs(BaseModel):
+    val: int
 
-        @monika_tool(category=ToolCategory.CORE)
-        async def async_fetch(val: int) -> int:
-            await asyncio.sleep(0.01)
-            return val * 2
 
-        @monika_tool(category=ToolCategory.CORE)
-        def sync_calc(a: int, b: int) -> int:
-            return a + b
+class _SyncCalcArgs(BaseModel):
+    a: int
+    b: int
 
-        registry.register(async_fetch)
-        registry.register(sync_calc)
 
-        dispatcher = ToolDispatcher(registry=registry, db=wal_db)
-
-        # Execute async
-        res1 = await dispatcher.execute("async_fetch", {"val": "10"}, session_id="s_disp", turn_ordinal=1)
-        assert not res1.is_error
-        assert res1.output == 20
-
-        # Execute sync
-        res2 = await dispatcher.execute("sync_calc", {"a": "5", "b": 15}, session_id="s_disp", turn_ordinal=1)
-        assert not res2.is_error
-        assert res2.output == 20
-
-        # Check DB audit records
-        tools = wal_db.get_tool_records("s_disp")
-        assert len(tools) == 2
-        assert tools[0]["tool_name"] == "async_fetch"
-        assert tools[1]["tool_name"] == "sync_calc"
-
-        wal_db.close()
+class _SlowArgs(BaseModel):
+    pass
 
 
 @pytest.mark.asyncio
-async def test_tool_dispatcher_timeout():
-    registry = ToolsetRegistry()
+async def test_unified_registry_dispatch_async_and_sync():
+    registry = UnifiedToolRegistry(load_builtins_on_demand=False)
 
-    @monika_tool(timeout_seconds=0.1)
-    async def slow_tool():
+    @registry.register(name="async_fetch", category="CORE", input_model=_AsyncFetchArgs)
+    async def async_fetch(args: _AsyncFetchArgs) -> int:
+        await asyncio.sleep(0.01)
+        return args.val * 2
+
+    @registry.register(name="sync_calc", category="CORE", input_model=_SyncCalcArgs)
+    def sync_calc(args: _SyncCalcArgs) -> int:
+        return args.a + args.b
+
+    res1 = await registry.dispatch("async_fetch", {"val": 10})
+    assert "20" in res1
+
+    res2 = await registry.dispatch("sync_calc", {"a": 5, "b": 15})
+    assert "20" in res2
+
+
+@pytest.mark.asyncio
+async def test_unified_registry_timeout():
+    registry = UnifiedToolRegistry(load_builtins_on_demand=False)
+
+    @registry.register(name="slow_tool", category="CORE", input_model=_SlowArgs, timeout_seconds=0.1)
+    async def slow_tool(args: _SlowArgs) -> str:
         await asyncio.sleep(0.5)
         return "done"
 
-    registry.register(slow_tool)
-    dispatcher = ToolDispatcher(registry=registry)
-
-    res = await dispatcher.execute("slow_tool", {})
-    assert res.is_error
-    assert "timed out" in res.output.lower()
+    res = await registry.dispatch("slow_tool", {})
+    assert "timed out" in res.lower()
 
 
 # ==============================================================================

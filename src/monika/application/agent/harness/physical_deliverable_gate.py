@@ -10,9 +10,102 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
 logger = logging.getLogger("TradingAgent.Harness.PhysicalDeliverableGate")
+
+_DIRECT_VERIFICATION_TOOLS = frozenset(
+    {"run_verification_gate", "verify_syntax", "execute_code", "run_pytest", "run_tests", "pytest"}
+)
+_SHELL_VERIFICATION_TOOLS = frozenset(
+    {"run_terminal_command", "run_command", "terminal", "execute_terminal", "bash", "exec", "shell"}
+)
+_READ_ONLY_INSPECTION_VERBS = frozenset(
+    {
+        "",
+        "echo",
+        "true",
+        "false",
+        "rem",
+        ":",
+        "pwd",
+        "ls",
+        "ll",
+        "la",
+        "dir",
+        "cd",
+        "pushd",
+        "popd",
+        "cat",
+        "head",
+        "tail",
+        "less",
+        "more",
+        "type",
+        "which",
+        "where",
+        "whereis",
+        "whoami",
+        "hostname",
+        "date",
+        "time",
+        "env",
+        "printenv",
+        "set",
+        "stat",
+        "file",
+        "wc",
+        "find",
+        "fd",
+        "rg",
+        "grep",
+        "tree",
+        "get-childitem",
+        "gci",
+        "get-content",
+        "gc",
+        "get-location",
+        "gl",
+        "test-path",
+        "select-string",
+        "sls",
+    }
+)
+_READ_ONLY_GIT_SUBCOMMANDS = frozenset({"status", "diff", "log", "show", "branch", "ls-files", "rev-parse", "tag"})
+
+
+def is_substantive_verification_command(tool_name: str, tool_args: Optional[Dict[str, Any]] = None) -> bool:
+    """Return True only when the verification tool ran a substantive check rather than a read-only/no-op command."""
+    clean_tool = (tool_name or "").strip().lower()
+    if clean_tool in _DIRECT_VERIFICATION_TOOLS:
+        return True
+    if clean_tool not in _SHELL_VERIFICATION_TOOLS:
+        return False
+
+    args = tool_args if isinstance(tool_args, dict) else {}
+    raw_cmd = str(args.get("command") or args.get("cmd") or args.get("CommandLine") or "").strip()
+    if not raw_cmd:
+        return False
+
+    segments = [seg.strip() for seg in re.split(r"(?:\|\||&&|;)", raw_cmd) if seg.strip()]
+    for seg in segments:
+        parts = seg.lower().split()
+        if not parts:
+            continue
+        verb = parts[0]
+        if verb == "rtk" and len(parts) > 1:
+            parts = parts[1:]
+            verb = parts[0]
+        if verb in _READ_ONLY_INSPECTION_VERBS:
+            continue
+        if verb == "git":
+            subcmd = next((p for p in parts[1:] if not p.startswith("-")), "")
+            if subcmd in _READ_ONLY_GIT_SUBCOMMANDS or not subcmd:
+                continue
+        if len(parts) == 2 and parts[1] in ("--version", "-v", "--help", "-h"):
+            continue
+        return True
+    return False
 
 
 @dataclass

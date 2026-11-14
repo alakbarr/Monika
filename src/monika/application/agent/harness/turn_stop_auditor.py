@@ -36,6 +36,7 @@ class StopAuditVerdict:
     final_text: str
     unverified_stop_gate_error: Optional[str] = None
     emergency_recovery_turns_added: int = 0
+    slop_retried: bool = False
 
 
 class TurnStopAuditor:
@@ -217,6 +218,7 @@ class TurnStopAuditor:
         turns_added: int,
         can_stop_modular: bool,
         deliverable_verdict: Any,
+        slop_retry_done: bool = False,
     ) -> StopAuditVerdict:
         """Evaluate deliverable verdict and stop gates 5-7."""
         if not deliverable_verdict.is_valid and deliverable_verdict.message:
@@ -291,14 +293,17 @@ class TurnStopAuditor:
                     )
 
         # ── 6. Anti-Slop Quality Gate (Enforce Professional Zero-Slop Output) ──
-        if final_text and len(final_text.strip()) >= 80:
+        if final_text:
+            has_schema = getattr(harness, "_active_response_schema", None) is not None
+            domain_profile = str(getattr(harness, "domain_profile", "") or "").lower()
             slop_verdict = AntiSlopQualityGate.evaluate(
                 final_text,
                 stage_name=stage_name,
-                require_quantitative_grounding=False,
+                require_quantitative_grounding=(domain_profile == "trading" and not has_schema),
+                forbid_emojis=(domain_profile in ("trading", "coding")),
             )
             if not slop_verdict.passed:
-                if turns < effective_max_turns + turns_added:
+                if not slop_retry_done and turns < effective_max_turns + turns_added:
                     diag = TurnFailureDiagnosticBuilder.from_slop_rejection(
                         turn_number=turns,
                         violations=slop_verdict.violations,
@@ -314,9 +319,11 @@ class TurnStopAuditor:
                         final_text=final_text,
                         unverified_stop_gate_error=unverified_stop_gate_error,
                         emergency_recovery_turns_added=turns_added,
+                        slop_retried=True,
                     )
-                else:
-                    final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
+                final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
+            else:
+                final_text = AntiSlopQualityGate.sanitize_surface_slop(final_text)
 
         if (
             can_stop_modular
@@ -375,6 +382,7 @@ class TurnStopAuditor:
         emergency_recovery_turns_used: int,
         max_emergency_recovery_turns: int,
         current_unverified_error: Optional[str] = None,
+        slop_retry_done: bool = False,
     ) -> StopAuditVerdict:
         early, upd_text, upd_err, turns_added, can_stop_modular = TurnStopAuditor._audit_pre_deliverable(
             harness=harness,
@@ -415,6 +423,7 @@ class TurnStopAuditor:
             turns_added=turns_added,
             can_stop_modular=can_stop_modular,
             deliverable_verdict=deliverable_verdict,
+            slop_retry_done=slop_retry_done,
         )
 
     @staticmethod
@@ -433,6 +442,7 @@ class TurnStopAuditor:
         emergency_recovery_turns_used: int,
         max_emergency_recovery_turns: int,
         current_unverified_error: Optional[str] = None,
+        slop_retry_done: bool = False,
     ) -> StopAuditVerdict:
         """Async variant executing PhysicalDeliverableGate off the event loop."""
         early, upd_text, upd_err, turns_added, can_stop_modular = TurnStopAuditor._audit_pre_deliverable(
@@ -482,4 +492,5 @@ class TurnStopAuditor:
             turns_added=turns_added,
             can_stop_modular=can_stop_modular,
             deliverable_verdict=deliverable_verdict,
+            slop_retry_done=slop_retry_done,
         )

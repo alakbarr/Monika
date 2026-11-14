@@ -499,13 +499,43 @@ class ToolExecutor(
         return clean
 
     def get_tool_schema(self, tool_name: str) -> Optional[dict]:
-        """Return tool definition schema for validation (M5)."""
+        """Return tool definition schema from UnifiedToolRegistry, ALL_TOOLS, or default registry."""
+        normalized = self._normalize_tool_name(tool_name) or tool_name
+        try:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            entry = unified_tool_registry.get_tool(normalized) or unified_tool_registry.get_tool(tool_name)
+            if entry is not None:
+                return entry.get_anthropic_schema()
+        except Exception as exc:
+            logger.debug(f"[ToolExecutor] Unified registry schema lookup skipped for '{tool_name}': {exc}")
+
         from monika.application.analysis.tools.tools_definitions import ALL_TOOLS
 
-        normalized = self._normalize_tool_name(tool_name) or tool_name
         for tool in ALL_TOOLS:
             if tool.get("name") in (tool_name, normalized):
                 return tool
+
+        try:
+            from monika.application.analysis.tools.registry import default_tool_registry
+
+            canonical = default_tool_registry.resolve_name(normalized)
+            tool_def = default_tool_registry.get(canonical) or default_tool_registry.get(tool_name)
+            if tool_def is not None:
+                to_schema = getattr(tool_def, "to_anthropic_schema", None)
+                if callable(to_schema):
+                    res_schema = to_schema()
+                    if isinstance(res_schema, dict):
+                        return res_schema
+                params = getattr(tool_def, "parameters", None)
+                if isinstance(params, dict):
+                    return {
+                        "name": getattr(tool_def, "name", canonical),
+                        "description": getattr(tool_def, "description", "") or "",
+                        "input_schema": params,
+                    }
+        except Exception as exc:
+            logger.debug(f"[ToolExecutor] Fallback registry schema lookup skipped for '{tool_name}': {exc}")
         return None
 
     async def execute(self, tool_name: str, tool_input: dict) -> Any:

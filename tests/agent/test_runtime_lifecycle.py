@@ -16,11 +16,15 @@ from monika.application.agent.turn_phase_machine import (
     TurnPhase,
     IterationBudget,
 )
-from monika.application.agent.auxiliary_model_router import (
-    AuxiliaryModelRouter,
-    AuxiliaryTaskType,
-    ParameterRejectionLadder,
-    ReasoningFloorManager,
+from monika.core.config.role_profiles import get_role_capability_profile
+from monika.infrastructure.llm.adaptive_thinking import (
+    clamp_thinking_budget_to_answer_room,
+    resolve_turn_thinking_budget,
+)
+from monika.infrastructure.providers.capabilities import (
+    clamp_reasoning_effort,
+    get_model_capabilities,
+    resolve_effective_max_tokens,
 )
 from monika.application.agent.three_part_context_compressor import ThreePartContextCompressor
 
@@ -102,35 +106,27 @@ def test_turn_phase_machine():
     assert TurnPhase.FINALIZE in phases_visited
 
 
-def test_auxiliary_model_router():
-    # Test ladder
-    params = {
-        "messages": [{"role": "user", "content": "hi"}],
-        "temperature": 0.7,
-        "top_p": 0.9,
-        "presence_penalty": 0.5,
-        "max_tokens": 100,
-    }
-    rung1 = ParameterRejectionLadder.apply_rung(ParameterRejectionLadder.RUNG_DROP_PENALTIES, params)
-    assert "presence_penalty" not in rung1
-    assert "temperature" in rung1
+def test_canonical_adaptive_thinking_and_sanitizer():
+    profile = get_role_capability_profile("macro_judge")
+    assert profile.allow_broker_write is False
+    assert profile.default_thinking_budget == 2048
+    assert get_role_capability_profile("stage1_fundamental").default_thinking_budget >= 4096
 
-    rung2 = ParameterRejectionLadder.apply_rung(ParameterRejectionLadder.RUNG_DROP_TEMPERATURE, params)
-    assert "temperature" not in rung2
+    budget = resolve_turn_thinking_budget(turn=2, called_tools={"get_macro_rates", "get_vix"}, domain_profile="trading")
+    assert budget >= 1024
+    clamped = clamp_thinking_budget_to_answer_room(budget=8000, max_tokens=4096, min_answer_tokens=2048)
+    assert clamped == 2048
 
-    # Test reasoning floor
-    ReasoningFloorManager.record_floored_route("openai", "o3-mini")
-    assert ReasoningFloorManager.is_floored("openai", "o3-mini") is True
-    adapted = ReasoningFloorManager.adapt_request("openai", "o3-mini", {"messages": []})
-    assert adapted.get("reasoning_effort") == "low"
-
-    # Test router dispatch with caller
-    def mock_caller(provider, model, p):
-        return "Generated Title"
-
-    router = AuxiliaryModelRouter(default_caller=mock_caller)
-    res = router.call_auxiliary(AuxiliaryTaskType.TITLE_GENERATION, [{"role": "user", "content": "test"}])
-    assert res == "Generated Title"
+    caps = get_model_capabilities("claude-opus-5.5")
+    assert caps.supports_structured_output is True
+    assert clamp_reasoning_effort("o3-mini", "high") == "high"
+    assert clamp_reasoning_effort("o1-mini", "high") == "medium"
+    eff_max = resolve_effective_max_tokens(
+        "gemini-2.5-flash",
+        thinking_budget=4096,
+        min_answer_headroom=2048,
+    )
+    assert eff_max >= 6144
 
 
 def test_three_part_context_compressor():

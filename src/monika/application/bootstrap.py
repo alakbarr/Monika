@@ -472,6 +472,11 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
         from monika.domain.risk.ports import register_data_freshness_validator
 
         register_data_freshness_validator(validate_data_freshness)
+
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+        from monika.infrastructure.providers.base_provider import BaseLLMClient
+
+        BaseLLMClient.register_agent_harness_factory(UnifiedAgentLoop)
     except Exception as e:
         logger.warning(f"Error wiring domain risk ports at bootstrap: {e}")
 

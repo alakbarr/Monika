@@ -50,8 +50,6 @@ Monika/
 │       │   │   │   ├── turn_deliverables.py
 │       │   │   │   ├── turn_failure_diagnostics.py
 │       │   │   │   ├── turn_journal.py
-│       │   │   │   ├── turn_llm_runner.py
-│       │   │   │   ├── turn_response_evaluator.py
 │       │   │   │   ├── turn_stop_auditor.py
 │       │   │   │   ├── turn_tool_pipeline.py
 │       │   │   │   ├── unified_agent_loop.py
@@ -72,7 +70,6 @@ Monika/
 │       │   │   │   └── team_messaging.py
 │       │   │   ├── __init__.py
 │       │   │   ├── agent_loop.py
-│       │   │   ├── auxiliary_model_router.py
 │       │   │   ├── bounded_response.py
 │       │   │   ├── chat_agent.py
 │       │   │   ├── chat_compaction.py
@@ -321,13 +318,6 @@ Monika/
 │       │   │   │   ├── adhoc_manager.py
 │       │   │   │   └── isolated_harness.py
 │       │   │   ├── tools/
-│       │   │   │   ├── core/
-│       │   │   │   │   ├── __init__.py
-│       │   │   │   │   ├── coercion.py
-│       │   │   │   │   ├── decorator.py
-│       │   │   │   │   ├── definition.py
-│       │   │   │   │   ├── dispatcher.py
-│       │   │   │   │   └── toolset_registry.py
 │       │   │   │   ├── definitions/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── base.py
@@ -457,20 +447,16 @@ Monika/
 │       │   │   │   ├── executor.py
 │       │   │   │   ├── file_patch_engine.py
 │       │   │   │   ├── loop_guard.py
-│       │   │   │   ├── ptc_engine.py
 │       │   │   │   ├── registry.py
 │       │   │   │   ├── session_scope.py
 │       │   │   │   ├── terminal_process_engine.py
-│       │   │   │   ├── tool_catalog.py
 │       │   │   │   ├── tool_executor.py
 │       │   │   │   ├── tool_guardrails.py
-│       │   │   │   ├── tool_pipeline_engine.py
 │       │   │   │   ├── tool_plugin.py
 │       │   │   │   ├── tool_presentation.py
 │       │   │   │   ├── tool_registry.py
 │       │   │   │   ├── tool_result_storage.py
 │       │   │   │   ├── tool_search_engine.py
-│       │   │   │   ├── tool_selector.py
 │       │   │   │   ├── tool_spill.py
 │       │   │   │   ├── tools_definitions.py
 │       │   │   │   └── unified_registry.py
@@ -2255,6 +2241,7 @@ Monika/
 │   └── vite.config.ts
 │   ├── agent/
 │   │   ├── test_agent_loop.py
+│   │   ├── test_agentic_architecture_and_prompt_audit_fixes.py
 │   │   ├── test_cache_reaper_nonblocking.py
 │   │   ├── test_chat_grounding_and_causal_inquiry.py
 │   │   ├── test_chat_memory_budget.py
@@ -2287,7 +2274,8 @@ Monika/
 │   │   ├── test_turn_hardening_and_guards.py
 │   │   ├── test_turn_lease_manager.py
 │   │   ├── test_turn_liveness_and_recovery.py
-│   │   └── test_unified_agent_loop.py
+│   │   ├── test_unified_agent_loop.py
+│   │   └── test_wave1_safety_delegation_and_omnichannel.py
 │   ├── analysis/
 │   │   ├── arbitration/
 │   │   │   ├── test_degridlock_and_portfolio_invariants.py
@@ -3442,4 +3430,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3111
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3100

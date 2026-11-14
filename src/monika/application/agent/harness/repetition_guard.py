@@ -12,14 +12,31 @@ Detects when a model becomes stuck repeating identical sentence or paragraph fra
 import logging
 from typing import Optional, Tuple
 
-from monika.application.agent.repetition_guard import (  # noqa: F401
+from monika.application.agent.repetition_guard import (
     REPETITION_LOOP_INTERRUPTED,
+    _line_repetition_dominated,
     is_repetition_dominated,
     is_runaway_repetition,
     sanitize_repetition_in_transcript,
 )
 
+__all__ = [
+    "REPETITION_LOOP_INTERRUPTED",
+    "detect_text_repetition",
+    "is_repetition_dominated",
+    "is_runaway_repetition",
+    "sanitize_repetition_in_transcript",
+]
+
 logger = logging.getLogger("TradingAgent.Harness.RepetitionGuard")
+
+
+def _is_structural_markdown_line(fragment: str) -> bool:
+    stripped = fragment.strip()
+    if not stripped:
+        return True
+    # Ignore pure table dividers or horizontal rules (e.g., |---|---|)
+    return bool(set(stripped) <= {"|", "-", ":", " ", "+", "=", "_"})
 
 
 def detect_text_repetition(
@@ -30,30 +47,28 @@ def detect_text_repetition(
 ) -> Tuple[bool, Optional[str]]:
     """
     Detect degenerate repeating phrases in model output.
-
-    Args:
-        text: Raw text string from model assistant turn.
-        min_phrase_len: Minimum substring length in characters to consider a repeating block.
-        min_repeats: Minimum number of times the phrase must repeat.
-        dominance_ratio: Fraction of total text occupied by repeating instances.
-
-    Returns:
-        (is_degenerate, repeated_snippet_or_none)
+    Delegates structural/multi-line runaway checks to `agent.repetition_guard` to prevent
+    false positives on formatted Markdown/SQL tables while catching custom short loops.
     """
     if not text or len(text) < min_phrase_len * min_repeats:
         return False, None
 
+    if min_phrase_len >= 60:
+        if is_runaway_repetition(text):
+            first_sample = next((ln.strip()[:80] for ln in text.splitlines() if ln.strip()), text[:80])
+            logger.warning(f"[RepetitionGuard] Runaway repetition detected by canonical guard: '{first_sample}'")
+            return True, first_sample
+        if "\n" in text and text.count("\n") >= 4 and not _line_repetition_dominated(text, len(text)):
+            return False, None
+
     text_len = len(text)
-    # Check candidate slice windows
     max_scan_len = min(300, text_len // min_repeats)
 
     for win_len in range(min_phrase_len, max_scan_len + 1, 20):
-        # Sample substrings across the text
         for start_idx in range(0, min(text_len - win_len, 500), 40):
             candidate = text[start_idx : start_idx + win_len]
-            # Strip whitespace to avoid matching empty indentation blocks
             clean_cand = candidate.strip()
-            if len(clean_cand) < min_phrase_len:
+            if len(clean_cand) < min_phrase_len or _is_structural_markdown_line(clean_cand):
                 continue
 
             count = text.count(clean_cand)
