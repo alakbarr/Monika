@@ -142,7 +142,9 @@ async def bull_advocate_node(state: TradingState, config: Optional[RunnableConfi
                             or f"Stage 2 verified {decision.upper()} thesis",
                             "strength_score": 6,
                             "evidence_cited": ["Stage 2 validated technical structure"],
+                            "parse_error": True,
                             "degraded_fallback": True,
+                            "is_fallback": True,
                         }
 
                     curr_p = float(ana.price_at_analysis or 0.0)

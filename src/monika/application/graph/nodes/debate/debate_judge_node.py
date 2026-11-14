@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from langchain_core.runnables.config import RunnableConfig
 
 from monika.application.analysis.debate.adjustment_validator import validate_and_apply_judge_adjustments
-from monika.application.analysis.debate.investment_judge import evaluate_debate
+from monika.application.analysis.debate.investment_judge import evaluate_debate, has_degraded_or_parse_error
 from monika.application.analysis.memory.decision_log import DecisionLogger
 from monika.application.graph.nodes.debate.helpers import (
     resolve_debate_timeout,
@@ -80,6 +80,24 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                     "decision": "wait",
                     "reason": missing_reason,
                     "risk_multiplier": 0.0,
+                    "fail_closed_triggered": True,
+                },
+            )
+
+        bull_degraded = has_degraded_or_parse_error(verified_bull_claim)
+        bear_degraded = has_degraded_or_parse_error(bear_dissent)
+        if bull_degraded or bear_degraded:
+            degraded_reason = "degraded_bull_advocacy" if bull_degraded else "degraded_bear_dissent"
+            logger.warning(f"[{sym}] {degraded_reason} — failing closed.")
+            return (
+                sym,
+                None,
+                {
+                    "final_decision": "avoid",
+                    "decision": "wait",
+                    "reason": degraded_reason,
+                    "risk_multiplier": 0.0,
+                    "fail_closed_triggered": True,
                 },
             )
 

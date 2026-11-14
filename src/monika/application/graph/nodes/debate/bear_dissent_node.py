@@ -98,7 +98,9 @@ async def bear_dissent_node(state: TradingState, config: Optional[RunnableConfig
                         "bear_dissent": "Fallback: Evaluating standard structural counter-risks from Fact Sheet.",
                         "risk_severity": 5,
                         "evidence_cited": ["Standard structural risk parameters"],
+                        "parse_error": True,
                         "degraded_fallback": True,
+                        "is_fallback": True,
                     }
 
                 if not _is_grounded(

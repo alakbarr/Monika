@@ -93,6 +93,13 @@ def compress_debate_trajectory(data: Any, max_text_len: int = 800) -> Any:
     return data
 
 
+def has_degraded_or_parse_error(payload: Any) -> bool:
+    """Return True if a debate participant payload represents a fallback or parse failure."""
+    return isinstance(payload, dict) and bool(
+        payload.get("parse_error") or payload.get("degraded_fallback") or payload.get("is_fallback")
+    )
+
+
 async def evaluate_debate(
     client: BaseLLMClient,
     symbol: str,
@@ -114,6 +121,23 @@ async def evaluate_debate(
             "risk_multiplier": 0.0,
             "reason": f"CRITICAL: Missing debate input ({missing_name}). Trade avoided.",
             "fail_closed_triggered": True,
+            "regime_weights_used": resolve_regime_weights(original_context or {}),
+        }
+
+    if has_degraded_or_parse_error(bull_claim) or has_degraded_or_parse_error(bear_dissent):
+        logger.warning(
+            f"[{symbol}] Corrupted or degraded debate inputs detected pre-judge. Enforcing fail-closed capital protection."
+        )
+        return {
+            "final_decision": "avoid",
+            "decision": "wait",
+            "risk_multiplier": 0.0,
+            "reason": "CRITICAL: Debate inputs contained parse errors or degraded fallback arguments. Trade avoided.",
+            "fail_closed_triggered": True,
+            "parse_error": bool(
+                (isinstance(bull_claim, dict) and bull_claim.get("parse_error"))
+                or (isinstance(bear_dissent, dict) and bear_dissent.get("parse_error"))
+            ),
             "regime_weights_used": resolve_regime_weights(original_context or {}),
         }
 
@@ -431,7 +455,7 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             raise ValueError(f"Empty or invalid response from Investment Judge LLM: {parsed}")
 
         # Enforce fail-closed safety if either debate participant experienced a parse or upstream failure
-        if (bull_claim or {}).get("parse_error") or (bear_dissent or {}).get("parse_error"):
+        if has_degraded_or_parse_error(bull_claim) or has_degraded_or_parse_error(bear_dissent):
             logger.warning(
                 f"[{symbol}] Corrupted or failed debate inputs detected. Enforcing fail-closed capital protection."
             )

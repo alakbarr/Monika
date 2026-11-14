@@ -10,6 +10,7 @@ import pytest
 
 from monika.application.analysis.debate.investment_judge import evaluate_debate
 from monika.application.graph.nodes.debate.bear_dissent_node import bear_dissent_node
+from monika.application.graph.nodes.debate.bull_advocate_node import bull_advocate_node
 from monika.application.graph.nodes.debate.debate_judge_node import debate_judge_node
 from monika.application.graph.nodes.debate.helpers import resolve_debate_timeout
 
@@ -164,3 +165,169 @@ async def test_investment_judge_safeguard_against_none_bear_dissent():
     )
     assert res.get("final_decision") == "avoid"
     assert res.get("risk_multiplier") == 0.0
+
+
+@pytest.mark.asyncio
+async def test_bull_advocate_node_preserves_parse_error_on_degraded_fallback():
+    """Verify bull_advocate_node never strips parse_error when synthesizing degraded_fallback."""
+    state = {"actionable_trades": [("EURUSD", {"analysis_id": 101, "decision": "buy"})], "debate_states": {}}
+    config = {"configurable": {"scheduler": MagicMock(settings={"agent_architecture": {"enable_debate": True}})}}
+
+    mock_analysis = MagicMock()
+    mock_analysis.rationale = "Valid Stage 2 setup at 1.0850"
+    mock_analysis.decision = "BUY"
+    mock_analysis.confluence_score = 9
+    mock_analysis.confluence_factors_json = '["ob"]'
+    mock_analysis.entry_zone = '{"price": 1.0850}'
+    mock_analysis.stop_loss = 1.0800
+    mock_analysis.take_profit = 1.0950
+    mock_analysis.invalidation = "1.0790"
+    mock_analysis.market_regime_at_analysis = "trending"
+
+    class _MockSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def get(self, *a):
+            return mock_analysis
+
+        async def execute(self, *a, **kw):
+            m = MagicMock()
+            m.scalars.return_value.all.return_value = []
+            m.scalar_one_or_none.return_value = None
+            return m
+
+        async def commit(self):
+            pass
+
+    mock_client = MagicMock(model="gpt-4o-mini", thinking_level=None, thinking_budget=None, capabilities=None)
+    with (
+        patch("monika.application.graph.nodes.debate.bull_advocate_node.get_session", side_effect=_MockSession),
+        patch(
+            "monika.application.graph.nodes.debate.bull_advocate_node.get_client_for_task",
+            return_value=mock_client,
+        ),
+        patch(
+            "monika.application.graph.nodes.debate.bull_advocate_node.build_fact_sheet",
+            new_callable=AsyncMock,
+            return_value={"symbol": "EURUSD", "atr": 0.0050},
+        ),
+        patch(
+            "monika.application.graph.team_compiler.TeamCompiler.execute_desk_swarm",
+            new_callable=AsyncMock,
+            return_value={"risk_veto": False, "caution_flag": False, "veto_reasons": []},
+        ),
+        patch(
+            "monika.application.graph.nodes.debate.bull_advocate_node.generate_bull_advocacy",
+            new_callable=AsyncMock,
+            return_value={"parse_error": True, "degraded_fallback": True},
+        ),
+    ):
+        res = await bull_advocate_node(state, config)
+
+    claim = res["debate_states"]["EURUSD"]["verified_bull_claim"]
+    assert claim.get("degraded_fallback") is True
+    assert claim.get("parse_error") is True
+
+
+@pytest.mark.asyncio
+async def test_bear_dissent_node_preserves_parse_error_on_degraded_fallback():
+    """Verify bear_dissent_node never strips parse_error when synthesizing degraded_fallback."""
+    state = {
+        "actionable_trades": [("EURUSD", {"analysis_id": 101, "decision": "buy"})],
+        "debate_states": {
+            "EURUSD": {
+                "verified_bull_claim": {"strength_score": 8, "thesis": "valid breakout at 1.0850"},
+                "original_context": {"decision": "buy", "entry_price": 1.0850},
+                "fact_sheet": {"symbol": "EURUSD"},
+                "curr_p": 1.0850,
+            }
+        },
+    }
+    config = {"configurable": {"scheduler": MagicMock(settings={"agent_architecture": {"enable_debate": True}})}}
+    mock_client = MagicMock(model="gpt-4o-mini", thinking_level=None, thinking_budget=None, capabilities=None)
+
+    with (
+        patch(
+            "monika.application.graph.nodes.debate.bear_dissent_node.get_client_for_task",
+            return_value=mock_client,
+        ),
+        patch(
+            "monika.application.graph.nodes.debate.bear_dissent_node.generate_bear_dissent",
+            new_callable=AsyncMock,
+            return_value={"parse_error": True, "degraded_fallback": True},
+        ),
+    ):
+        res = await bear_dissent_node(state, config)
+
+    dissent = res["debate_states"]["EURUSD"]["bear_dissent"]
+    assert dissent.get("degraded_fallback") is True
+    assert dissent.get("parse_error") is True
+
+
+@pytest.mark.asyncio
+async def test_investment_judge_fails_closed_on_degraded_fallback_without_parse_error():
+    """Verify evaluate_debate fails closed when degraded_fallback/is_fallback is present even without parse_error."""
+    mock_client = MagicMock()
+    mock_client.classify_json = AsyncMock(
+        return_value={
+            "final_decision": "buy",
+            "reason": "Strong breakout",
+            "risk_multiplier": 0.9,
+        }
+    )
+
+    verdict = await evaluate_debate(
+        client=mock_client,
+        symbol="EURUSD",
+        original_context={"decision": "buy", "entry_price": 1.0850, "market_regime": "trending"},
+        bull_claim={"strength_score": 6, "degraded_fallback": True},
+        bear_dissent={"risk_severity": 4},
+    )
+    assert verdict.get("final_decision") == "avoid"
+    assert verdict.get("risk_multiplier") == 0.0
+    assert verdict.get("fail_closed_triggered") is True
+
+    verdict_bear = await evaluate_debate(
+        client=mock_client,
+        symbol="EURUSD",
+        original_context={"decision": "buy", "entry_price": 1.0850, "market_regime": "trending"},
+        bull_claim={"strength_score": 8},
+        bear_dissent={"risk_severity": 5, "is_fallback": True},
+    )
+    assert verdict_bear.get("final_decision") == "avoid"
+    assert verdict_bear.get("risk_multiplier") == 0.0
+    assert verdict_bear.get("fail_closed_triggered") is True
+
+
+@pytest.mark.asyncio
+async def test_debate_judge_node_fails_closed_on_degraded_fallback():
+    """Verify debate_judge_node rejects degraded fallback bull/bear payloads fail-closed."""
+    state = {
+        "actionable_trades": [("EURUSD", {"analysis_id": 101, "decision": "buy"})],
+        "debate_states": {
+            "EURUSD": {
+                "verified_bull_claim": {"strength_score": 6, "degraded_fallback": True},
+                "bear_dissent": {"risk_severity": 4},
+                "original_context": {"decision": "buy", "entry_price": 1.0850},
+                "fact_sheet": {"symbol": "EURUSD"},
+            }
+        },
+    }
+    config = {"configurable": {"scheduler": MagicMock(settings={"agent_architecture": {"enable_debate": True}})}}
+    mock_client = MagicMock(model="gpt-4o-mini", thinking_level=None, thinking_budget=None, capabilities=None)
+    mock_client.classify_json = AsyncMock(
+        return_value={"final_decision": "buy", "reason": "Should never pass", "risk_multiplier": 0.8}
+    )
+
+    with patch("monika.application.graph.nodes.debate.debate_judge_node.get_client_for_task", return_value=mock_client):
+        res = await debate_judge_node(state, config)
+
+    assert res.get("actionable_trades") == []
+    verdict = res.get("investment_verdicts", {}).get("EURUSD", {})
+    assert verdict.get("final_decision") == "avoid"
+    assert verdict.get("risk_multiplier") == 0.0
+    assert verdict.get("fail_closed_triggered") is True
