@@ -277,8 +277,9 @@ async def _execute_gateway_unified_agent(
     if not conversation_msgs:
         conversation_msgs = [{"role": "user", "content": user_text}]
 
-    domain_profile, resolved_role = agent._resolve_domain_intent(user_text)
-    client = agent.get_domain_client(resolved_role)
+    plan_mode = bool((metadata or {}).get("plan_mode", False))
+    domain_profile, resolved_role = agent._resolve_domain_intent(user_text, plan_mode=plan_mode)
+    client = agent.get_domain_client(resolved_role, plan_mode=plan_mode)
     model_str = str(metadata.get("model") or getattr(client, "model", "") or "")
     prov_str = str(getattr(client, "provider_name", "") or "")
 
@@ -325,8 +326,11 @@ async def _execute_gateway_unified_agent(
             guard_context={
                 "allow_broker_write": False,
                 "gateway_api": True,
+                "interactive_chat": True,
+                "plan_mode": plan_mode,
                 "domain_profile": domain_profile,
                 "task_role": resolved_role,
+                "is_admin": is_admin,
             },
         )
         loop_res = await harness.run_loop(

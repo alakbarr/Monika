@@ -613,7 +613,6 @@ class ToolExecutor(
             decision = str(tool_input.get("decision", "")).lower() if isinstance(tool_input, dict) else ""
             if decision in ("buy", "sell"):
                 has_adopted_bracket = False
-                has_sl = False
                 if isinstance(tool_input, dict):
                     bracket_val = str(
                         tool_input.get("adopted_bracket")
@@ -626,13 +625,8 @@ class ToolExecutor(
                         or ""
                     ).upper()
                     has_adopted_bracket = bracket_val in ("LONG_OPTION_A", "SHORT_OPTION_B", "OPTION_A", "OPTION_B")
-                    has_sl = tool_input.get("stop_loss") is not None or tool_input.get("sl") is not None
 
-                if (
-                    "calculate_position_size" not in self.effective_called_tools
-                    and not has_adopted_bracket
-                    and not has_sl
-                ):
+                if "calculate_position_size" not in self.effective_called_tools and not has_adopted_bracket:
                     return {
                         "error": (
                             "MANDATORY TOOL ENFORCEMENT (<mandatory_tool_use>): Mental calculation of lot size/risk is strictly forbidden. "

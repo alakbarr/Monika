@@ -232,7 +232,12 @@ class ChatReplSession:
             mode_str = "PAPER" if settings.get("paper_trading", {}).get("enabled", True) else "LIVE"
             self.prompt_manager.update_telemetry(mode=mode_str)
 
-            self.local_agent = ChatAgent(settings=settings, user_id=self.session_id, is_admin=True)
+            self.local_agent = ChatAgent(
+                settings=settings,
+                user_id=self.session_id,
+                is_admin=True,
+                interface="cli",
+            )
 
             # Instrument tool listener
             async def _local_tool_hook(event_type: str, data: dict):

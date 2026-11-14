@@ -307,10 +307,13 @@ async def handle_search_files(
     context: Optional[Any] = None,
 ) -> str:
     """Fast regex and keyword code search across codebase files with context windowing."""
+    from monika.application.analysis.tools.session_scope import resolve_workspace_path
+
+    effective_base_path = resolve_workspace_path(params.path, context=context)
     try:
         results = await _search_with_ripgrep(
             pattern=params.pattern,
-            base_path=params.path,
+            base_path=effective_base_path,
             file_pattern=params.file_pattern,
             max_results=params.max_results,
             context_lines=params.context_lines,
@@ -320,7 +323,7 @@ async def handle_search_files(
             results = await asyncio.to_thread(
                 CodeSearchEngine.search,
                 pattern=params.pattern,
-                base_path=params.path,
+                base_path=effective_base_path,
                 file_pattern=params.file_pattern,
                 max_results=params.max_results,
                 context_lines=params.context_lines,

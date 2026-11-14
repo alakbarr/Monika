@@ -914,6 +914,48 @@ class UnifiedAgentLoop:
             return await run_tool_fn(messages, tools, system_prompt, **extra_kw)
 
         response_schema = getattr(self, "_active_response_schema", None)
+        delta_cb = getattr(self, "_active_on_text_delta", None)
+        if (
+            getattr(self, "_prefer_native_stream", False)
+            and delta_cb is not None
+            and not tools
+            and response_schema is None
+        ):
+            stream_content_fn = self._get_real_client_method(self.llm_client, "generate_content_stream")
+            stream_fn = self._get_real_client_method(self.llm_client, "generate_stream")
+            sys_str = system_prompt if isinstance(system_prompt, str) else str(system_prompt or "")
+            hist_msgs = [dict(m) for m in messages[:-1]] if len(messages) > 1 else []
+            last_user_msg = self._build_user_message_for_generate_content([messages[-1]]) if messages else ""
+            if stream_content_fn is not None:
+                chunks: List[str] = []
+                async for raw_chunk in stream_content_fn(
+                    system_prompt=sys_str,
+                    user_message=last_user_msg,
+                    conversation_history=hist_msgs or None,
+                ):
+                    text_chunk = raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
+                    if text_chunk:
+                        chunks.append(text_chunk)
+                        self._active_streamed_deltas = True
+                        cb_res = delta_cb(text_chunk)
+                        if inspect.isawaitable(cb_res):
+                            await cb_res
+                return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
+            if stream_fn is not None:
+                chunks = []
+                async for raw_chunk in stream_fn(
+                    self._build_user_message_for_generate_content(messages),
+                    system=sys_str,
+                ):
+                    text_chunk = raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
+                    if text_chunk:
+                        chunks.append(text_chunk)
+                        self._active_streamed_deltas = True
+                        cb_res = delta_cb(text_chunk)
+                        if inspect.isawaitable(cb_res):
+                            await cb_res
+                return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
+
         gen_tools_fn = self._get_real_client_method(self.llm_client, "generate_with_tools")
         gen_content_fn = self._get_real_client_method(self.llm_client, "generate_content")
         gen_fn = self._get_real_client_method(self.llm_client, "generate")
@@ -981,12 +1023,16 @@ class UnifiedAgentLoop:
         effective_approval_cb: Optional[Callable[[str, str, Dict[str, Any]], Any]],
         effective_require_approval: Optional[bool],
         session_id: str,
+        guard_context: Optional[Dict[str, Any]] = None,
     ) -> Optional[ToolCallOutcome]:
         """Enforce hardline security blocklist, path safety, and fail-closed operator approval."""
         from monika.application.agent.harness.user_approval_service import (
             ApprovalOutcome,
             get_user_approval_service,
         )
+
+        effective_guard_ctx = guard_context if guard_context is not None else self.guard_context
+        t_lower = (tool_name or "").strip().lower()
 
         # RoleCapabilityProfile fail-closed gate for configured task roles
         if self.task_role:
@@ -999,7 +1045,6 @@ class UnifiedAgentLoop:
             canonical_role = resolve_canonical_task_role(self.task_role, warn=False)
             if canonical_role in ROLE_CAPABILITY_PROFILES:
                 cap_profile = get_role_capability_profile(canonical_role)
-                t_lower = (tool_name or "").strip().lower()
                 if t_lower == "computer_use" and not cap_profile.allow_cua:
                     return ToolCallOutcome(
                         call_id=call_id,
@@ -1028,11 +1073,7 @@ class UnifiedAgentLoop:
                         is_error=True,
                         error_code="ROLE_CAPABILITY_DENIED",
                     )
-                if (
-                    t_lower in MUTATING_ACTIONS_MAP
-                    and t_lower not in ("update_config_parameter", "restart_mt5_service")
-                    and not cap_profile.allow_broker_write
-                ):
+                if t_lower in MUTATING_ACTIONS_MAP and not cap_profile.allow_broker_write:
                     return ToolCallOutcome(
                         call_id=call_id,
                         name=tool_name,
@@ -1040,7 +1081,7 @@ class UnifiedAgentLoop:
                             {
                                 "status": "blocked_by_role_capability",
                                 "role": canonical_role,
-                                "error": f"LLM role '{canonical_role}' cannot execute direct broker mutations (allow_broker_write=False).",
+                                "error": f"LLM role '{canonical_role}' cannot execute direct broker or config/service mutations (allow_broker_write=False).",
                             }
                         ),
                         is_error=True,
@@ -1049,11 +1090,11 @@ class UnifiedAgentLoop:
 
         is_interactive_proposal = (
             tool_name == "propose_action"
-            and self.guard_context.get("interactive_chat") is True
-            and not bool(self.guard_context.get("plan_mode"))
+            and effective_guard_ctx.get("interactive_chat") is True
+            and not bool(effective_guard_ctx.get("plan_mode"))
         )
         if (
-            self.guard_context.get("allow_broker_write") is False
+            effective_guard_ctx.get("allow_broker_write") is False
             and is_broker_write_tool(tool_name)
             and not is_interactive_proposal
         ):
@@ -2015,6 +2056,7 @@ class UnifiedAgentLoop:
             effective_approval_cb=effective_approval_cb,
             effective_require_approval=effective_require_approval,
             session_id=raw_sess_id,
+            guard_context=merged_guard_ctx,
         )
         if safety_block is not None:
             recovery.mark_dispatched(call.call_id)
@@ -2134,8 +2176,13 @@ class UnifiedAgentLoop:
             schema = dynamic_tool_schemas.get(call.name)
         if isinstance(schema, dict):
             raw_inner = schema.get("input_schema")
+            if not isinstance(raw_inner, dict):
+                fn_block = schema.get("function")
+                raw_inner = fn_block.get("parameters") if isinstance(fn_block, dict) else None
+            if not isinstance(raw_inner, dict):
+                params_block = schema.get("parameters")
+                raw_inner = params_block if isinstance(params_block, dict) else None
             input_schema: Dict[str, Any] = raw_inner if isinstance(raw_inner, dict) else schema
-            args_dict = call.arguments if isinstance(call.arguments, dict) else {}
             coerce_tool_arguments(args_dict, input_schema, default_symbol=target_symbol)
             schema_err: Optional[str] = None
             try:
@@ -2196,7 +2243,7 @@ class UnifiedAgentLoop:
         outcome = await self._execute_tool_with_financial_shield(
             call_id=call.call_id,
             tool_name=call.name,
-            arguments=call.arguments,
+            arguments=args_dict,
             session=session,
             interrupted_tracker=interrupted_tools,
         )
@@ -2278,6 +2325,9 @@ class UnifiedAgentLoop:
         self._active_response_schema = response_schema
         self._active_temperature = temperature
         self._active_max_tokens = max_tokens
+        self._active_on_text_delta = on_text_delta
+        self._active_streamed_deltas = False
+        streamed_already = False
         is_fresh_surface = not active_surface.nodes
         interrupted_tools: List[Dict[str, Any]] = []
 
@@ -3002,9 +3052,12 @@ class UnifiedAgentLoop:
             error_msg = "Execution cancelled."
             raise
         finally:
+            streamed_already = bool(getattr(self, "_active_streamed_deltas", False))
             self._active_response_schema = None
             self._active_temperature = None
             self._active_max_tokens = None
+            self._active_on_text_delta = None
+            self._active_streamed_deltas = False
             for cl_obj, snap in touched_thinking_snapshots.values():
                 self._restore_client_thinking_state(cl_obj, snap)
             reset_tool_session_id(tool_session_token)
@@ -3070,7 +3123,11 @@ class UnifiedAgentLoop:
             k in err_lower for k in ("402", "billing", "insufficient credits", "credit balance", "quota exceeded")
         )
 
-        if on_text_delta is not None and final_text:
+        streamed_already = streamed_already or bool(getattr(self, "_active_streamed_deltas", False))
+        self._active_on_text_delta = None
+        self._active_streamed_deltas = False
+
+        if on_text_delta is not None and final_text and not streamed_already:
             try:
                 delta_res = on_text_delta(final_text)
                 if inspect.isawaitable(delta_res):

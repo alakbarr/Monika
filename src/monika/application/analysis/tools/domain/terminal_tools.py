@@ -25,8 +25,10 @@ from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.session_scope import (
     DEFAULT_TOOL_SESSION_ID,
+    get_active_workspace_cwd,
     get_or_create_session_slot,
     resolve_tool_session_id,
+    resolve_workspace_path,
 )
 from monika.application.analysis.tools.terminal_process_engine import TerminalProcessEngine
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
@@ -99,10 +101,15 @@ async def handle_terminal(
 ) -> str:
     """Execute shell command with auto-demotion to background if long-running."""
     engine = get_terminal_process_engine(context=context)
+    effective_workdir = (
+        resolve_workspace_path(params.workdir, context=context)
+        if params.workdir
+        else get_active_workspace_cwd(context=context)
+    )
     result = await asyncio.to_thread(
         engine.execute,
         command=params.command,
-        workdir=params.workdir,
+        workdir=effective_workdir,
         timeout=int(params.timeout),
         background=params.background,
         notify=params.notify_patterns,

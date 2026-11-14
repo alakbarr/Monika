@@ -37,29 +37,49 @@ _ACTIVE_SUBAGENTS: Dict[str, Dict[str, Any]] = {}
 
 
 def _resolve_delegate_role_profile(role_name: str) -> tuple[str, str, str]:
-    """Map user-facing subagent role label to `(task_role, domain_profile, toolset_name)`."""
+    """Map user-facing subagent role label to `(canonical_task_role, domain_profile, toolset_name)`."""
     raw = (role_name or "general_assistant").strip().lower()
-    if any(k in raw for k in ("code", "dev", "audit", "test", "refactor", "debug")):
-        return "coding", "coding", "DEVELOPER"
-    if any(k in raw for k in ("quant", "research", "macro", "literature", "web")):
-        return "research", "research", "RESEARCH"
     canonical = resolve_canonical_task_role(raw, warn=False)
     if canonical in ROLE_CAPABILITY_PROFILES:
         prof = get_role_capability_profile(canonical)
-        ts = (
-            "DEVELOPER"
-            if prof.domain_profile == "coding"
-            else ("RESEARCH" if prof.domain_profile == "research" else "TRADING")
-        )
-        return canonical, prof.domain_profile, ts
+        if prof.domain_profile == "coding":
+            return canonical, "coding", "DEVELOPER"
+        if prof.domain_profile == "cua":
+            return canonical, "cua", "DEVELOPER"
+        if prof.domain_profile == "research":
+            return canonical, "research", "RESEARCH"
+        return canonical, prof.domain_profile, "TRADING"
+
+    if any(k in raw for k in ("audit", "review")):
+        return "code_reviewer", "coding", "DEVELOPER"
+    if any(k in raw for k in ("plan", "architect")):
+        return "plan_architect", "coding", "DEVELOPER"
+    if any(k in raw for k in ("repo", "explore", "codebase")):
+        return "repo_researcher", "coding", "DEVELOPER"
+    if any(k in raw for k in ("code", "dev", "test", "refactor", "debug")):
+        return "coding_agent", "coding", "DEVELOPER"
+    if any(k in raw for k in ("cua", "desktop", "browser", "gui")):
+        return "cua_desktop_operator", "cua", "DEVELOPER"
+    if any(k in raw for k in ("macro", "geopolit")):
+        return "specialist_macro", "trading", "TRADING"
+    if any(k in raw for k in ("quant", "research", "literature", "web")):
+        return "deep_research", "research", "RESEARCH"
     return "deep_research", "research", "RESEARCH"
 
 
 class _RegistrySubagentToolExecutor:
     """Minimal safe ToolExecutor backed by UnifiedToolRegistry (broker writes always disabled)."""
 
-    def __init__(self, context: Optional[Any] = None) -> None:
+    def __init__(
+        self,
+        context: Optional[Any] = None,
+        *,
+        workspace_cwd: Optional[str | Path] = None,
+        session_id: Optional[str] = None,
+    ) -> None:
         self._context = context
+        self._workspace_cwd = str(workspace_cwd) if workspace_cwd else None
+        self._session_id = session_id
 
     def get_tool_schema(self, tool_name: str) -> Optional[Dict[str, Any]]:
         entry = unified_tool_registry.get_tool(tool_name)
@@ -68,10 +88,20 @@ class _RegistrySubagentToolExecutor:
     async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> str:
         if is_broker_write_tool(tool_name):
             return f"[BLOCKED] Broker-write tool '{tool_name}' is forbidden in delegated subagents."
+        exec_ctx: Any = self._context
+        if self._workspace_cwd or self._session_id:
+            base = dict(self._context) if isinstance(self._context, dict) else {}
+            if self._context is not None and not isinstance(self._context, dict):
+                base["parent_context"] = self._context
+            if self._workspace_cwd:
+                base.setdefault("workspace_cwd", self._workspace_cwd)
+            if self._session_id:
+                base.setdefault("session_id", self._session_id)
+            exec_ctx = base
         return await unified_tool_registry.dispatch(
             tool_name,
             arguments,
-            context=self._context,
+            context=exec_ctx,
             session=session,
         )
 
@@ -170,10 +200,15 @@ async def handle_delegate_task(
         rec = _ACTIVE_SUBAGENTS[params.subagent_id]
         steer_text = params.steer_message or params.task
         rec.setdefault("steer_notes", []).append(steer_text)
+        worker_ref = rec.get("worker")
+        delivered_live = bool(worker_ref is not None and hasattr(worker_ref, "steer") and worker_ref.steer(steer_text))
         live_w = rec.get("live_writer")
         if live_w:
             live_w.emit_event("steer", f"Mid-flight steer guidance received: {steer_text}")
-        return f"[SUBAGENT STEERED]\nInjected guidance into subagent '{params.subagent_id}': {steer_text}"
+        delivery_tag = "live_harness" if delivered_live else "queued"
+        return (
+            f"[SUBAGENT STEERED]\nInjected guidance ({delivery_tag}) into subagent '{params.subagent_id}': {steer_text}"
+        )
 
     # 5. Action: SPAWN
     from monika.application.analysis.subagent.isolated_harness import TreeBudgetTracker
@@ -238,9 +273,16 @@ async def handle_delegate_task(
             and (current_depth + 1 < coordinator.max_depth or (t.get("function") or {}).get("name") != "delegate_task")
         ]
         injected_executor = getattr(context, "tool_executor", None) if context is not None else None
-        effective_executor = injected_executor or _RegistrySubagentToolExecutor(context=context)
+        effective_executor = injected_executor or _RegistrySubagentToolExecutor(
+            context=context,
+            workspace_cwd=worktree_path,
+            session_id=subagent_id,
+        )
 
         # Execute using unified SubagentWorker -> UnifiedAgentLoop + SubagentCoordinator
+        spec_metadata: Dict[str, Any] = {}
+        if worktree_path is not None:
+            spec_metadata["workspace_cwd"] = str(worktree_path)
         spec = SubagentSpec(
             worker_id=subagent_id,
             role=params.role,
@@ -250,6 +292,7 @@ async def handle_delegate_task(
             task_role=resolved_task_role,
             timeout_seconds=params.timeout_seconds,
             tool_executor=effective_executor,
+            metadata=spec_metadata,
             spawn_depth=current_depth,
             coordinator=coordinator,
             parent_session_id=params.session_id,
@@ -257,15 +300,21 @@ async def handle_delegate_task(
             domain_profile=resolved_domain,
         )
         worker = SubagentWorker(spec)
+        _ACTIVE_SUBAGENTS[subagent_id]["worker"] = worker
 
         is_success = True
         try:
-            worker_res: SubagentResult = await coordinator.wait_subagent(worker.run())
+            task_fut = asyncio.create_task(coordinator.wait_subagent(worker.run()))
+            _ACTIVE_SUBAGENTS[subagent_id]["async_task"] = task_fut
+            worker_res: SubagentResult = await task_fut
             is_success = worker_res.success
             if worker_res.success:
                 output_content = worker_res.content
             else:
                 output_content = worker_res.error or worker_res.content or "Executed with errors."
+        except asyncio.CancelledError:
+            is_success = False
+            output_content = f"Subagent '{subagent_id}' was cancelled."
         except Exception as w_exc:
             logger.warning(f"[DelegateTool] SubagentWorker execution failed: {w_exc}")
             is_success = False

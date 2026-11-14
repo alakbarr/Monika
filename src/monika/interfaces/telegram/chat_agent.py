@@ -112,7 +112,11 @@ class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
                     r"^/(analyze|analisis|deep|reasoning|complex|tier3)\s+", "", user_message, flags=re.IGNORECASE
                 )
 
-            domain_profile, domain_task_role = self._resolve_domain_intent(clean_message)
+            explicit_domain = "research" if re.match(r"^\s*/research\b", user_message, re.IGNORECASE) else None
+            domain_profile, domain_task_role = self._resolve_domain_intent(
+                clean_message,
+                explicit_domain=explicit_domain,
+            )
             if domain_profile == "trading":
                 preference = await self._resolve_tier_with_sticky(clean_message, preference)
             elif preference == "auto":
@@ -153,6 +157,7 @@ class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
                             session_id=session_id,
                             typing_callback=typing_callback,
                             status_callback=status_callback,
+                            explicit_preference=preference,
                         )
                     finally:
                         self._active_stream_delta_cb = prev_cb
@@ -184,11 +189,29 @@ class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
                 system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)
 
             if preference in ("tier_deep", "claude_sonnet"):
-                generator = self._run_tier_deep_stream(system_prompt, history, effective_message)
+                generator = self._run_tier_deep_stream(
+                    system_prompt,
+                    history,
+                    effective_message,
+                    domain_profile=domain_profile,
+                    task_role=domain_task_role,
+                )
             elif preference in ("tier_medium", "groq_medium"):
-                generator = self._run_tier_medium_stream(system_prompt, history, effective_message)
+                generator = self._run_tier_medium_stream(
+                    system_prompt,
+                    history,
+                    effective_message,
+                    domain_profile=domain_profile,
+                    task_role=domain_task_role,
+                )
             else:
-                generator = self._run_tier_lite_stream(system_prompt, history, effective_message)
+                generator = self._run_tier_lite_stream(
+                    system_prompt,
+                    history,
+                    effective_message,
+                    domain_profile=domain_profile,
+                    task_role=domain_task_role,
+                )
 
             final_text = await self._stream_response(update, context, generator)
             await self._save_message(session, "assistant", final_text, session_id=session_id)

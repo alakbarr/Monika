@@ -544,7 +544,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         client = (
             self.get_domain_client(resolved_role)
             if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
-            else self._client_deep
+            else (self._client_research if domain_profile == "research" else self._client_deep)
         )
         max_turns = 14 if domain_profile in ("coding", "cua") else 12
         return await self._execute_tier_via_harness(
@@ -569,49 +569,181 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         history: Any,
         message: Any,
         tool_executor: Any = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
-        """Shared streaming adapter for lite/medium/deep tiers."""
+        """Shared streaming adapter routing through UnifiedAgentLoop with progressive delta emission."""
+        has_unified = client is not None and any(
+            UnifiedAgentLoop._get_real_client_method(client, m) is not None
+            for m in (
+                "run_tool_agent",
+                "generate_with_tools",
+                "generate_with_tools_messages",
+                "generate_content",
+                "generate",
+            )
+        )
+        if has_unified:
+            delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+
+            async def _push_delta(chunk: str) -> None:
+                if chunk:
+                    await delta_queue.put(chunk)
+
+            async def _run_loop_turn() -> None:
+                try:
+                    normalized_domain = (domain_profile or "trading").strip().lower()
+                    loop = UnifiedAgentLoop(
+                        llm_client=client,
+                        tool_executor=tool_executor,
+                        settings=getattr(self, "settings", None) or {},
+                        execution_service=getattr(self, "execution_service", None),
+                        guardrail_controller=getattr(self, "guardrail_controller", None),
+                        max_tool_turns=1,
+                        domain_profile=normalized_domain,
+                        task_role=task_role,
+                        guard_context={
+                            "allow_broker_write": False,
+                            "domain_profile": normalized_domain,
+                            "task_role": task_role or "",
+                            "interactive_chat": True,
+                            "is_admin": bool(getattr(self, "is_admin", False)),
+                        },
+                    )
+                    setattr(loop, "_prefer_native_stream", True)
+                    messages: List[Dict[str, Any]] = [
+                        *(history or []),
+                        {"role": "user", "content": str(message)},
+                    ]
+                    res = await loop.run_loop(
+                        session=None,
+                        system_prompt=system_prompt,
+                        messages=messages,
+                        tools=[],
+                        stage_name="tier_stream",
+                        on_text_delta=_push_delta,
+                    )
+                    if not res.success and res.error:
+                        await delta_queue.put(f"[PERINGATAN] {res.error}")
+                finally:
+                    await delta_queue.put(None)
+
+            runner_task = asyncio.create_task(_run_loop_turn())
+            try:
+                while True:
+                    chunk = await delta_queue.get()
+                    if chunk is None:
+                        break
+                    yield chunk
+                await runner_task
+            finally:
+                if not runner_task.done():
+                    runner_task.cancel()
+                    await asyncio.gather(runner_task, return_exceptions=True)
+            return
+
         sys_str, user_msg = self._prepare_cache_invariant_prompt(system_prompt, str(message))
-        gen_stream = getattr(client, "generate_stream", None)
-        if callable(getattr(client, "generate_content_stream", None)):
+        if client is not None and callable(getattr(client, "generate_content_stream", None)):
             async for chunk in client.generate_content_stream(
                 system_prompt=sys_str, user_message=user_msg, conversation_history=history
             ):
                 yield chunk if isinstance(chunk, str) else getattr(chunk, "text", str(chunk))
-        elif callable(gen_stream):
-            stream_call: Any = gen_stream
-            async for chunk in stream_call(user_msg, system=sys_str):
+        elif client is not None and callable(getattr(client, "generate_stream", None)):
+            async for chunk in client.generate_stream(user_msg, system=sys_str):
                 yield chunk
         else:
-            resp = await fallback_runner(system_prompt, history, message, tool_executor=tool_executor)
+            resp = await fallback_runner(
+                system_prompt,
+                history,
+                message,
+                tool_executor=tool_executor,
+                domain_profile=domain_profile,
+                task_role=task_role,
+            )
             reply = resp.get("reply", "") if isinstance(resp, dict) else str(resp or "")
             if reply:
                 yield reply
 
     async def _run_tier_lite_stream(
-        self, system_prompt: Any, history: Any, message: Any, tool_executor: Any = None
+        self,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
-        """Run tier_lite; yields streaming tokens."""
+        """Run tier_lite through UnifiedAgentLoop; yields streaming tokens."""
+        resolved_role = task_role or "chat_telegram"
         async for chunk in self._run_client_stream(
-            self._client_lite, self._run_tier_lite, system_prompt, history, message, tool_executor=tool_executor
+            self._client_lite,
+            self._run_tier_lite,
+            system_prompt,
+            history,
+            message,
+            tool_executor=tool_executor,
+            domain_profile=domain_profile,
+            task_role=resolved_role,
         ):
             yield chunk
 
     async def _run_tier_medium_stream(
-        self, system_prompt: Any, history: Any, message: Any, tool_executor: Any = None
+        self,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
-        """Run tier_medium; yields streaming tokens."""
+        """Run tier_medium through UnifiedAgentLoop; yields streaming tokens."""
+        resolved_role = task_role or "chat_telegram_medium"
+        client = (
+            self.get_domain_client(resolved_role)
+            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            else self._client_medium
+        )
         async for chunk in self._run_client_stream(
-            self._client_medium, self._run_tier_medium, system_prompt, history, message, tool_executor=tool_executor
+            client,
+            self._run_tier_medium,
+            system_prompt,
+            history,
+            message,
+            tool_executor=tool_executor,
+            domain_profile=domain_profile,
+            task_role=resolved_role,
         ):
             yield chunk
 
     async def _run_tier_deep_stream(
-        self, system_prompt: Any, history: Any, message: Any, tool_executor: Any = None
+        self,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
-        """Run tier_deep; yields streaming tokens."""
+        """Run tier_deep through UnifiedAgentLoop; yields streaming tokens."""
+        resolved_role = task_role or "chat_telegram_complex"
+        client = (
+            self.get_domain_client(resolved_role)
+            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            else (self._client_research if domain_profile == "research" else self._client_deep)
+        )
         async for chunk in self._run_client_stream(
-            self._client_deep, self._run_tier_deep, system_prompt, history, message, tool_executor=tool_executor
+            client,
+            self._run_tier_deep,
+            system_prompt,
+            history,
+            message,
+            tool_executor=tool_executor,
+            domain_profile=domain_profile,
+            task_role=resolved_role,
         ):
             yield chunk
 

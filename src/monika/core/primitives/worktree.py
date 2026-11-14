@@ -114,21 +114,48 @@ class SubagentWorktree:
         return self.worktree_dir
 
     def get_diff(self) -> str:
-        """Return the git diff of changes made inside the worktree against HEAD."""
-        if not self._is_git_worktree or not self.worktree_dir.exists():
+        """Return git diff plus untracked/created file summary inside the worktree."""
+        if not self.worktree_dir.exists():
             return ""
+        chunks: list[str] = []
+        if self._is_git_worktree:
+            try:
+                res = subprocess.run(
+                    ["git", "diff", "HEAD"],
+                    cwd=str(self.worktree_dir),
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    chunks.append(res.stdout.strip())
+                untracked = subprocess.run(
+                    ["git", "ls-files", "--others", "--exclude-standard"],
+                    cwd=str(self.worktree_dir),
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+                if untracked.returncode == 0 and untracked.stdout.strip():
+                    files = [ln.strip() for ln in untracked.stdout.splitlines() if ln.strip()]
+                    chunks.append("Untracked files created:\n" + "\n".join(f"- {f}" for f in files))
+            except Exception:
+                return "\n\n".join(chunks)
+            return "\n\n".join(chunks)
+
+        # Fallback scratch workspace: list created files relative to worktree_dir
+        created: list[str] = []
         try:
-            res = subprocess.run(
-                ["git", "diff", "HEAD"],
-                cwd=str(self.worktree_dir),
-                capture_output=True,
-                text=True,
-                timeout=30.0,
-                check=False,
-            )
-            return res.stdout if res.returncode == 0 else ""
+            for p in sorted(self.worktree_dir.rglob("*")):
+                if p.is_file():
+                    created.append(p.relative_to(self.worktree_dir).as_posix())
         except Exception:
             return ""
+        if created:
+            return "Created files in isolated workspace:\n" + "\n".join(f"- {f}" for f in created)
+        return ""
 
     def cleanup(self) -> None:
         """Prune and safely delete the worktree and temporary branch."""

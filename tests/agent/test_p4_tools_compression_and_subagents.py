@@ -490,7 +490,11 @@ async def test_p4_3_legacy_mock_deprecation_and_delegate_tool_guards(tmp_path: P
 
     # Delegate tool role profile + broker-write fail-closed check
     task_role, domain, toolset = _resolve_delegate_role_profile("code_auditor")
-    assert (task_role, domain, toolset) == ("coding", "coding", "DEVELOPER")
+    assert (task_role, domain, toolset) == ("code_reviewer", "coding", "DEVELOPER")
+    dev_role, dev_domain, dev_toolset = _resolve_delegate_role_profile("python_developer")
+    assert (dev_role, dev_domain, dev_toolset) == ("coding_agent", "coding", "DEVELOPER")
+    quant_role, quant_domain, quant_toolset = _resolve_delegate_role_profile("quant_researcher")
+    assert (quant_role, quant_domain, quant_toolset) == ("deep_research", "research", "RESEARCH")
     safe_exec = _RegistrySubagentToolExecutor()
     blocked_msg = await safe_exec.execute("propose_action", {"symbol": "EURUSD"})
     assert "BLOCKED" in blocked_msg

@@ -31,6 +31,9 @@ _NON_TRADING_PROFILES = frozenset(
         "research",
         "research_web",
         "general",
+        "chat",
+        "cua",
+        "desktop",
         "os_cua",
     }
 )
@@ -67,9 +70,9 @@ class UnifiedSkillsRuntime:
             return cls._CORE_DEVOPS_SKILLS
         if profile in {"research", "research_web"}:
             return cls._CORE_RESEARCH_SKILLS
-        if profile == "os_cua":
+        if profile in {"cua", "os_cua", "desktop"}:
             return cls._CORE_CUA_SKILLS
-        if profile == "general":
+        if profile in {"general", "chat"}:
             return cls._CORE_GENERAL_SKILLS
         return cls._CORE_SKILL_NAMES
 

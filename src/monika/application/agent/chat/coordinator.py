@@ -180,8 +180,19 @@ class ChatAgent(
             "os_cua": "cua_desktop_operator",
             "desktop": "cua_desktop_operator",
             "cua_desktop_operator": "cua_desktop_operator",
+            "research": "deep_research",
+            "deep_research": "deep_research",
             "deep_research_synthesis": "deep_research_synthesizer",
             "deep_research_synthesizer": "deep_research_synthesizer",
+            "trading": "chat_interactive_balanced",
+            "chat": "chat_interactive_balanced",
+            "chat_interactive_fast": "chat_interactive_fast",
+            "chat_interactive_balanced": "chat_interactive_balanced",
+            "chat_interactive_reasoning": "chat_interactive_reasoning",
+            "chat_interactive_pro": "chat_interactive_pro",
+            "chat_telegram": "chat_telegram",
+            "chat_telegram_medium": "chat_telegram_medium",
+            "chat_telegram_complex": "chat_telegram_complex",
         }
         return mapping.get(key, "chat_interactive_balanced")
 
@@ -369,6 +380,7 @@ class ChatAgent(
         status_callback: Optional[Any] = None,
         session_id: Optional[str] = None,
         image_bytes: Optional[bytes] = None,
+        explicit_preference: Optional[str] = None,
     ) -> tuple[str, Optional[PendingAction]]:
         """Logika internal pemrosesan pesan dari user."""
         self._last_turn_streamed = False
@@ -380,23 +392,25 @@ class ChatAgent(
         await self._ensure_mcp_tools_synced()
 
         # Tentukan model
-        preference = self._detect_model_preference(user_message)
-
-        # Strip prefix jika ada manual override
         clean_message = user_message
-        if preference == "deep_research":
-            clean_message = re.sub(r"^/(research|pro)\s*", "", user_message, flags=re.IGNORECASE)
-        elif preference in ("tier_lite", "gemini_lite"):
-            preference = "tier_lite"
-            clean_message = re.sub(r"^/(fast|quick|lite|tier1)\s+", "", user_message, flags=re.IGNORECASE)
-        elif preference in ("tier_medium", "groq_medium"):
-            preference = "tier_medium"
-            clean_message = re.sub(r"^/(medium|mid|balanced|tier2)\s+", "", user_message, flags=re.IGNORECASE)
-        elif preference in ("tier_deep", "claude_sonnet"):
-            preference = "tier_deep"
-            clean_message = re.sub(
-                r"^/(analyze|analisis|deep|reasoning|complex|tier3)\s+", "", user_message, flags=re.IGNORECASE
-            )
+        if explicit_preference:
+            preference = explicit_preference
+        else:
+            preference = self._detect_model_preference(user_message)
+            # Strip prefix jika ada manual override
+            if preference == "deep_research":
+                clean_message = re.sub(r"^/(research|pro)\s*", "", user_message, flags=re.IGNORECASE)
+            elif preference in ("tier_lite", "gemini_lite"):
+                preference = "tier_lite"
+                clean_message = re.sub(r"^/(fast|quick|lite|tier1)\s+", "", user_message, flags=re.IGNORECASE)
+            elif preference in ("tier_medium", "groq_medium"):
+                preference = "tier_medium"
+                clean_message = re.sub(r"^/(medium|mid|balanced|tier2)\s+", "", user_message, flags=re.IGNORECASE)
+            elif preference in ("tier_deep", "claude_sonnet"):
+                preference = "tier_deep"
+                clean_message = re.sub(
+                    r"^/(analyze|analisis|deep|reasoning|complex|tier3)\s+", "", user_message, flags=re.IGNORECASE
+                )
 
         if preference != "auto":
             self._active_session_tier = preference
@@ -430,7 +444,15 @@ class ChatAgent(
         except Exception as scan_err:
             logger.debug(f"[ChatAgent] Prompt injection pre-flight non-fatal error: {scan_err}")
 
-        domain_profile, domain_task_role = self._resolve_domain_intent(clean_message)
+        explicit_domain = (
+            "research"
+            if (explicit_preference == "deep_research" or re.match(r"^\s*/research\b", user_message, re.IGNORECASE))
+            else None
+        )
+        domain_profile, domain_task_role = self._resolve_domain_intent(
+            clean_message,
+            explicit_domain=explicit_domain,
+        )
 
         # Trading interceptors (pause/resume/ad-hoc LangGraph rerun) apply strictly in trading domain
         if preference == "auto" and domain_profile == "trading":
@@ -543,11 +565,11 @@ class ChatAgent(
                         logger.debug(f"[ChatAgent] Failed to save ad-hoc message to DB: {save_err}")
                     return f"{reply_text}\n\n_[SystemAgentLoop | LangGraph Isolated Pipeline]_", None
 
-            self._last_intercepted_pending = None
-            if domain_profile == "trading":
-                preference = await self._resolve_tier_with_sticky(clean_message, preference)
-            elif preference == "auto":
-                preference = "tier_deep"
+        self._last_intercepted_pending = None
+        if domain_profile == "trading":
+            preference = await self._resolve_tier_with_sticky(clean_message, preference)
+        elif preference == "auto":
+            preference = "tier_deep"
 
         is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
             isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")
@@ -557,7 +579,12 @@ class ChatAgent(
             client = self.get_domain_client(resolved_task_role)
         elif domain_profile == "research":
             resolved_task_role = "deep_research_synthesizer" if preference == "deep_research" else "deep_research"
-            client = self._client_research if preference == "deep_research" else self._client_deep
+            if preference == "tier_lite":
+                client = self._client_lite
+            elif preference == "tier_medium":
+                client = self._client_medium
+            else:
+                client = self._client_research
         elif preference == "deep_research":
             resolved_task_role = "deep_research"
             client = self._client_research
@@ -625,7 +652,7 @@ class ChatAgent(
                 executor.is_admin = getattr(self, "is_admin", False)
                 self._instrument_executor(executor)
 
-                if preference == "deep_research" and domain_profile == "trading":
+                if preference == "deep_research":
                     response = await self._run_tier_deep_research(
                         system_prompt,
                         history,
@@ -762,6 +789,20 @@ class ChatAgent(
         )
 
         if is_unfounded_price or is_unfounded_driver:
+            is_english_query = bool(
+                re.search(
+                    r"\b(what|why|how|when|where|which|explain|price|balance|position|orders?|today|yesterday)\b",
+                    clean_message,
+                    re.I,
+                )
+            ) and not bool(
+                re.search(
+                    r"\b(apa|kenapa|mengapa|bagaimana|kapan|harga|posisi|saldo|tolong|cek|hari ini|kemarin)\b",
+                    clean_message,
+                    re.I,
+                )
+            )
+            lang_directive = "in English" if is_english_query else "in Bahasa Indonesia"
             if is_unfounded_driver:
                 logger.warning(
                     "[ChatAgent] Unfounded market driver/catalyst claim terdeteksi dengan 0 tool calls — memaksa retry grounded."
@@ -772,7 +813,7 @@ class ChatAgent(
                     "or trade rejection reasons WITHOUT calling any data tools. You are STRICTLY REQUIRED to call data tools "
                     "(e.g. get_news_items, get_news_digest, get_price_history, get_rejection_history, get_debate_statistics, "
                     "or search_historical_memories) before asserting any causal driver, catalyst, or rejection reason. "
-                    "Re-answer completely grounded in verified database tool data, in Bahasa Indonesia. "
+                    f"Re-answer completely grounded in verified database tool data, {lang_directive}. "
                     "Do NOT speculate, guess, or attribute movements to unrelated old chronicle news."
                 )
             else:
@@ -785,7 +826,7 @@ class ChatAgent(
                     "or account balances WITHOUT calling any data tools. You are STRICTLY REQUIRED to call the appropriate tool "
                     "(e.g. get_paper_trading_performance, get_open_positions, get_trade_history, get_active_triggers, "
                     "get_system_health, get_price_history, get_smc_zones, get_account_info, get_edge_tracker_status, get_chart, etc.) "
-                    "before citing any numbers. Re-answer completely grounded in fresh tool data, in Bahasa Indonesia. "
+                    f"before citing any numbers. Re-answer completely grounded in fresh tool data, {lang_directive}. "
                     "Do NOT include previous unrelated topics. Answer ONLY the specific question asked."
                 )
             async with get_session() as retry_session:
@@ -794,19 +835,43 @@ class ChatAgent(
                 self._instrument_executor(retry_executor)
                 if preference == "deep_research":
                     retry_response = await self._run_tier_deep_research(
-                        system_prompt, history, forced_prompt, tool_executor=retry_executor
+                        system_prompt,
+                        history,
+                        forced_prompt,
+                        tool_executor=retry_executor,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=retry_session,
                     )
                 elif preference == "tier_lite":
                     retry_response = await self._run_tier_lite(
-                        system_prompt, history, forced_prompt, tool_executor=retry_executor
+                        system_prompt,
+                        history,
+                        forced_prompt,
+                        tool_executor=retry_executor,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=retry_session,
                     )
                 elif preference == "tier_medium":
                     retry_response = await self._run_tier_medium(
-                        system_prompt, history, forced_prompt, tool_executor=retry_executor
+                        system_prompt,
+                        history,
+                        forced_prompt,
+                        tool_executor=retry_executor,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=retry_session,
                     )
                 else:
                     retry_response = await self._run_tier_deep(
-                        system_prompt, history, forced_prompt, tool_executor=retry_executor
+                        system_prompt,
+                        history,
+                        forced_prompt,
+                        tool_executor=retry_executor,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=retry_session,
                     )
 
                 if getattr(retry_executor, "_pending_charts", None):

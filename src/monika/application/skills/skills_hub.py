@@ -118,7 +118,9 @@ class SkillsHub:
             frontmatter, body = self._parse_frontmatter(content)
             name = frontmatter.get("name", path.parent.name if path.name == "SKILL.md" else path.stem)
             desc = frontmatter.get("description", "Domain procedural skill guidance.")
-            cat = path.parent.parent.name if path.name == "SKILL.md" else path.parent.name
+            folder_cat = path.parent.parent.name if path.name == "SKILL.md" else path.parent.name
+            raw_cat = frontmatter.get("category")
+            cat = raw_cat.strip() if isinstance(raw_cat, str) and raw_cat.strip() else folder_cat
 
             # Discover linked files in subdirectories
             skill_folder = path.parent if path.name == "SKILL.md" else path.parent / path.stem

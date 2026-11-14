@@ -27,6 +27,7 @@ from monika.application.analysis.tools.session_scope import (
     DEFAULT_TOOL_SESSION_ID,
     get_or_create_session_slot,
     resolve_tool_session_id,
+    resolve_workspace_path,
 )
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
@@ -95,9 +96,10 @@ async def handle_read_file(
 ) -> str:
     """Read file content with line numbers under stale-overwrite tracking."""
     engine = get_file_patch_engine(context=context)
+    target_path = resolve_workspace_path(params.path, context=context)
     success, result = await asyncio.to_thread(
         engine.read_file,
-        path=params.path,
+        path=target_path,
         offset=params.offset,
         limit=params.limit,
     )
@@ -115,9 +117,10 @@ async def handle_write_file(
 ) -> str:
     """Write file under stale-overwrite protection and post-write syntax linting."""
     engine = get_file_patch_engine(context=context)
+    target_path = resolve_workspace_path(params.path, context=context)
     success, result = await asyncio.to_thread(
         engine.write_file,
-        path=params.path,
+        path=target_path,
         content=params.content,
         allow_overwrite=params.allow_overwrite,
     )
@@ -136,9 +139,10 @@ async def handle_patch(
 ) -> str:
     """Apply targeted replacement via 9-stage fuzzy matching with automatic syntax validation."""
     engine = get_file_patch_engine(context=context)
+    target_path = resolve_workspace_path(params.path, context=context)
     success, result = await asyncio.to_thread(
         engine.patch_file,
-        path=params.path,
+        path=target_path,
         old_string=params.old_string,
         new_string=params.new_string,
         replace_all=params.replace_all,

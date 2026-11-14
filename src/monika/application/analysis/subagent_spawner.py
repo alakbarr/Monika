@@ -92,6 +92,19 @@ class SubagentWorker:
         self.spec = spec
         self.settings = settings or {}
         self._client = client
+        self._active_harness: Optional[Any] = None
+        self._pending_steer_notes: List[str] = []
+
+    def steer(self, message: str, *, sender: str = "parent_agent") -> bool:
+        """Inject live steering guidance into the running subagent harness or queue it before start."""
+        clean = (message or "").strip()
+        if not clean:
+            return False
+        if self._active_harness is not None and hasattr(self._active_harness, "enqueue_steering"):
+            self._active_harness.enqueue_steering(clean, sender=sender, mode="immediate")
+            return True
+        self._pending_steer_notes.append(clean)
+        return True
 
     def _get_client(self) -> Any:
         if self._client is not None:
@@ -116,6 +129,7 @@ class SubagentWorker:
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
         from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
         from monika.application.analysis.subagent.isolated_harness import TreeBudgetTracker, _subagent_depth
+        from monika.application.analysis.tools.session_scope import bind_workspace_cwd, reset_workspace_cwd
 
         start_t = time.monotonic()
         coordinator = self.spec.coordinator or TreeBudgetTracker.get_instance().coordinator
@@ -203,7 +217,11 @@ class SubagentWorker:
             depth=current_depth + 1,
             run_id=self.spec.worker_id,
         )
+        workspace_cwd_val = (
+            (self.spec.metadata or {}).get("workspace_cwd") if isinstance(self.spec.metadata, dict) else None
+        )
         depth_token = _subagent_depth.set(current_depth + 1)
+        ws_token = bind_workspace_cwd(workspace_cwd_val) if workspace_cwd_val else None
 
         try:
 
@@ -215,6 +233,14 @@ class SubagentWorker:
                             "(run_tool_agent/generate_with_tools/generate_content/generate)."
                         )
 
+                    sub_guard_ctx: Dict[str, Any] = {
+                        "allow_broker_write": bool(self.spec.allow_broker_write),
+                        "domain_profile": resolved_domain,
+                        "subagent_worker_id": self.spec.worker_id,
+                    }
+                    if workspace_cwd_val:
+                        sub_guard_ctx["workspace_cwd"] = str(workspace_cwd_val)
+
                     harness = UnifiedAgentLoop(
                         llm_client=client,
                         tool_executor=self.spec.tool_executor,
@@ -222,20 +248,22 @@ class SubagentWorker:
                         max_tool_turns=max(1, int(self.spec.max_turns or 8)),
                         domain_profile=resolved_domain,
                         task_role=canonical_role or self.spec.task_role,
-                        guard_context={
-                            "allow_broker_write": bool(self.spec.allow_broker_write),
-                            "domain_profile": resolved_domain,
-                            "subagent_worker_id": self.spec.worker_id,
-                        },
+                        guard_context=sub_guard_ctx,
                     )
-                    loop_res = await harness.run_loop(
-                        session=None,
-                        system_prompt=compiled_system_prompt,
-                        messages=[{"role": "user", "content": self.spec.query}],
-                        tools=scoped_tools,
-                        stage_name=f"subagent_{self.spec.role.lower().replace(' ', '_')}",
-                        timeout_seconds=float(self.spec.timeout_seconds),
-                    )
+                    self._active_harness = harness
+                    while self._pending_steer_notes:
+                        harness.enqueue_steering(self._pending_steer_notes.pop(0), sender="parent_agent")
+                    try:
+                        loop_res = await harness.run_loop(
+                            session=None,
+                            system_prompt=compiled_system_prompt,
+                            messages=[{"role": "user", "content": self.spec.query}],
+                            tools=scoped_tools,
+                            stage_name=f"subagent_{self.spec.role.lower().replace(' ', '_')}",
+                            timeout_seconds=float(self.spec.timeout_seconds),
+                        )
+                    finally:
+                        self._active_harness = None
                     return {
                         "success": bool(loop_res.get("success", False)),
                         "reply": str(loop_res.get("final_text") or ""),
@@ -391,6 +419,9 @@ class SubagentWorker:
                 error=str(e),
             )
         finally:
+            self._active_harness = None
+            if ws_token is not None:
+                reset_workspace_cwd(ws_token)
             _subagent_depth.reset(depth_token)
 
 

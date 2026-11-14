@@ -9,7 +9,9 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable
 import contextvars
+import os
 import threading
+from pathlib import Path
 from typing import Any, Optional, TypeVar
 
 T = TypeVar("T")
@@ -18,6 +20,46 @@ DEFAULT_TOOL_SESSION_ID: str = "default"
 _ACTIVE_TOOL_SESSION_ID: contextvars.ContextVar[str] = contextvars.ContextVar(
     "monika_tool_session_id", default=DEFAULT_TOOL_SESSION_ID
 )
+_ACTIVE_WORKSPACE_CWD: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "monika_workspace_cwd", default=None
+)
+
+
+def get_active_workspace_cwd(context: Any = None) -> Optional[str]:
+    """Return explicit context workspace_cwd or active ContextVar workspace path."""
+    raw: Any = None
+    if isinstance(context, dict):
+        raw = context.get("workspace_cwd") or context.get("cwd")
+    elif context is not None:
+        raw = getattr(context, "workspace_cwd", None) or getattr(context, "cwd", None)
+    if isinstance(raw, (str, Path)) and str(raw).strip():
+        return str(raw).strip()
+    ctx_val = _ACTIVE_WORKSPACE_CWD.get()
+    return ctx_val if isinstance(ctx_val, str) and ctx_val.strip() else None
+
+
+def bind_workspace_cwd(workspace_cwd: Optional[str | Path]) -> contextvars.Token[Optional[str]]:
+    """Bind the active ContextVar to workspace_cwd and return a reset token."""
+    normalized = str(workspace_cwd).strip() if workspace_cwd is not None and str(workspace_cwd).strip() else None
+    return _ACTIVE_WORKSPACE_CWD.set(normalized)
+
+
+def reset_workspace_cwd(token: contextvars.Token[Optional[str]]) -> None:
+    """Reset the active workspace_cwd ContextVar using the captured token."""
+    _ACTIVE_WORKSPACE_CWD.reset(token)
+
+
+def resolve_workspace_path(path: str, context: Any = None) -> str:
+    """Resolve relative paths against active workspace_cwd when present."""
+    if not path:
+        return path
+    p = Path(path)
+    if p.is_absolute():
+        return path
+    cwd = get_active_workspace_cwd(context=context)
+    if not cwd:
+        return path
+    return os.path.normpath(str(Path(cwd) / p))
 
 
 def get_active_tool_session_id() -> str:

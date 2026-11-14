@@ -148,6 +148,8 @@ class _ChatAgentMixinBase:
             typing_callback: Optional[Any] = None,
             status_callback: Optional[Any] = None,
             session_id: Optional[str] = None,
+            image_bytes: Optional[bytes] = None,
+            explicit_preference: Optional[str] = None,
         ) -> tuple[str, Optional[PendingAction]]: ...
         async def handle(
             self,
@@ -215,6 +217,9 @@ class _ChatAgentMixinBase:
             history: Any,
             message: Any,
             tool_executor: Any = None,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
         ) -> AsyncGenerator[str, None]: ...
         def _run_tier_medium_stream(
             self,
@@ -222,6 +227,9 @@ class _ChatAgentMixinBase:
             history: Any,
             message: Any,
             tool_executor: Any = None,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
         ) -> AsyncGenerator[str, None]: ...
         def _run_tier_deep_stream(
             self,
@@ -229,6 +237,9 @@ class _ChatAgentMixinBase:
             history: Any,
             message: Any,
             tool_executor: Any = None,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
         ) -> AsyncGenerator[str, None]: ...
         async def _run_with_gemini(
             self,
