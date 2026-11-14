@@ -586,17 +586,11 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         task_role: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """Shared streaming adapter routing through UnifiedAgentLoop with progressive delta emission."""
-        has_unified = client is not None and any(
+        has_native_stream = client is not None and any(
             UnifiedAgentLoop._get_real_client_method(client, m) is not None
-            for m in (
-                "run_tool_agent",
-                "generate_with_tools",
-                "generate_with_tools_messages",
-                "generate_content",
-                "generate",
-            )
+            for m in ("generate_content_stream", "generate_stream")
         )
-        if has_unified:
+        if has_native_stream:
             delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
 
             async def _push_delta(chunk: str) -> None:
@@ -655,27 +649,17 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
                     await asyncio.gather(runner_task, return_exceptions=True)
             return
 
-        sys_str, user_msg = self._prepare_cache_invariant_prompt(system_prompt, str(message))
-        if client is not None and callable(getattr(client, "generate_content_stream", None)):
-            async for chunk in client.generate_content_stream(
-                system_prompt=sys_str, user_message=user_msg, conversation_history=history
-            ):
-                yield chunk if isinstance(chunk, str) else getattr(chunk, "text", str(chunk))
-        elif client is not None and callable(getattr(client, "generate_stream", None)):
-            async for chunk in client.generate_stream(user_msg, system=sys_str):
-                yield chunk
-        else:
-            resp = await fallback_runner(
-                system_prompt,
-                history,
-                message,
-                tool_executor=tool_executor,
-                domain_profile=domain_profile,
-                task_role=task_role,
-            )
-            reply = resp.get("reply", "") if isinstance(resp, dict) else str(resp or "")
-            if reply:
-                yield reply
+        resp = await fallback_runner(
+            system_prompt,
+            history,
+            message,
+            tool_executor=tool_executor,
+            domain_profile=domain_profile,
+            task_role=task_role,
+        )
+        reply = resp.get("reply", "") if isinstance(resp, dict) else str(resp or "")
+        if reply:
+            yield reply
 
     async def _run_tier_lite_stream(
         self,

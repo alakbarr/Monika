@@ -1012,11 +1012,6 @@ class UnifiedAgentLoop:
             except ValueError, TypeError:
                 return {}
 
-        run_tool_fn = self._get_real_client_method(self.llm_client, "run_tool_agent")
-        if run_tool_fn is not None:
-            extra_kw = _optional_llm_kwargs(run_tool_fn)
-            return await run_tool_fn(messages, tools, system_prompt, **extra_kw)
-
         response_schema = getattr(self, "_active_response_schema", None)
         delta_cb = getattr(self, "_active_on_text_delta", None)
         if (
@@ -1027,38 +1022,61 @@ class UnifiedAgentLoop:
         ):
             stream_content_fn = self._get_real_client_method(self.llm_client, "generate_content_stream")
             stream_fn = self._get_real_client_method(self.llm_client, "generate_stream")
-            sys_str = system_prompt if isinstance(system_prompt, str) else str(system_prompt or "")
-            hist_msgs = [dict(m) for m in messages[:-1]] if len(messages) > 1 else []
-            last_user_msg = self._build_user_message_for_generate_content([messages[-1]]) if messages else ""
-            if stream_content_fn is not None:
-                chunks: List[str] = []
-                async for raw_chunk in stream_content_fn(
-                    system_prompt=sys_str,
-                    user_message=last_user_msg,
-                    conversation_history=hist_msgs or None,
-                ):
-                    text_chunk = raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
-                    if text_chunk:
-                        chunks.append(text_chunk)
-                        self._active_streamed_deltas = True
-                        cb_res = delta_cb(text_chunk)
-                        if inspect.isawaitable(cb_res):
-                            await cb_res
-                return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
-            if stream_fn is not None:
-                chunks = []
-                async for raw_chunk in stream_fn(
-                    self._build_user_message_for_generate_content(messages),
-                    system=sys_str,
-                ):
-                    text_chunk = raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
-                    if text_chunk:
-                        chunks.append(text_chunk)
-                        self._active_streamed_deltas = True
-                        cb_res = delta_cb(text_chunk)
-                        if inspect.isawaitable(cb_res):
-                            await cb_res
-                return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
+            if stream_content_fn is not None or stream_fn is not None:
+                sys_str = (
+                    system_prompt
+                    if isinstance(system_prompt, str)
+                    else str(getattr(system_prompt, "system_prompt", system_prompt) or "")
+                )
+                # Preserve caller's original conversation_history split before consecutive-user repair merging
+                surface_msgs = (
+                    self._active_surface.derive_messages(include_system=False)
+                    if self._active_surface is not None
+                    else []
+                )
+                stream_source = surface_msgs or messages
+                hist_msgs = [dict(m) for m in stream_source[:-1]] if len(stream_source) > 1 else []
+                last_user_msg = (
+                    self._build_user_message_for_generate_content([stream_source[-1]]) if stream_source else ""
+                )
+                if stream_content_fn is not None:
+                    chunks: List[str] = []
+                    async for raw_chunk in stream_content_fn(
+                        system_prompt=sys_str,
+                        user_message=last_user_msg,
+                        conversation_history=hist_msgs or None,
+                    ):
+                        text_chunk = (
+                            raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
+                        )
+                        if text_chunk:
+                            chunks.append(text_chunk)
+                            self._active_streamed_deltas = True
+                            cb_res = delta_cb(text_chunk)
+                            if inspect.isawaitable(cb_res):
+                                await cb_res
+                    return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
+                if stream_fn is not None:
+                    chunks = []
+                    async for raw_chunk in stream_fn(
+                        self._build_user_message_for_generate_content(stream_source),
+                        system=sys_str,
+                    ):
+                        text_chunk = (
+                            raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
+                        )
+                        if text_chunk:
+                            chunks.append(text_chunk)
+                            self._active_streamed_deltas = True
+                            cb_res = delta_cb(text_chunk)
+                            if inspect.isawaitable(cb_res):
+                                await cb_res
+                    return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
+
+        run_tool_fn = self._get_real_client_method(self.llm_client, "run_tool_agent")
+        if run_tool_fn is not None:
+            extra_kw = _optional_llm_kwargs(run_tool_fn)
+            return await run_tool_fn(messages, tools, system_prompt, **extra_kw)
 
         gen_tools_fn = self._get_real_client_method(self.llm_client, "generate_with_tools")
         gen_content_fn = self._get_real_client_method(self.llm_client, "generate_content")
