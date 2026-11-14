@@ -13,7 +13,10 @@ Tier 4 (VOLATILE): Real-time market quotes, volatile data bundle, dynamic timest
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+
+if TYPE_CHECKING:
+    from monika.application.analysis.prompt.prompt_compiler import FourBlockCompiledPrompt
 
 from monika.application.skills.loader import compose_system_prompt, get_dynamic_micro_skills, load_skill
 from monika.core.config.risk_defaults import (
@@ -733,6 +736,49 @@ class PromptAssembler:
             "assembled_user_message": f"{zone_b_context.strip()}\n\n[VOLATILE TAIL]\n{combined_tail}".strip(),
         }
 
+    def compile_four_block(
+        self,
+        *,
+        task_role: str = "general",
+        domain_profile: str = "trading",
+        role_directive: str = "",
+        negative_constraints: Sequence[str] = (),
+        output_contract: str = "",
+        task_prompt: str = "",
+        dynamic_context: str = "",
+        core_memory: str = "",
+        extra_static_sections: Sequence[str] = (),
+        extra_volatile: Optional[Sequence[str]] = None,
+        symbol: str = "DEFAULT",
+        model_name: str = "",
+        provider_name: str = "",
+        max_tokens: Optional[int] = None,
+        include_skills_index: bool = True,
+        include_workspace_instructions: bool = True,
+    ) -> "FourBlockCompiledPrompt":
+        """Compile a 4-block cache-invariant prompt using SSoT settings on this assembler."""
+        from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+
+        return compile_four_block_prompt(
+            task_role=task_role,
+            domain_profile=domain_profile,
+            role_directive=role_directive,
+            negative_constraints=negative_constraints,
+            output_contract=output_contract,
+            task_prompt=task_prompt,
+            dynamic_context=dynamic_context,
+            core_memory=core_memory,
+            extra_static_sections=extra_static_sections,
+            extra_volatile=extra_volatile,
+            settings=self.settings,
+            symbol=symbol,
+            model_name=model_name,
+            provider_name=provider_name,
+            max_tokens=max_tokens,
+            include_skills_index=include_skills_index,
+            include_workspace_instructions=include_workspace_instructions,
+        )
+
 
 # ==============================================================================
 # AGENTIC PROMPT BUILDERS (5-PHASE SEQUENTIAL INVESTIGATION + SANDWICH)
@@ -920,9 +966,9 @@ Do NOT skip phases or jump to conclusions prematurely. Reason about each layer b
 - Reasoning Checkpoint:
   * Calculate Dealing Range Position: pos = (Close - Low_20) / (High_20 - Low_20).
   * Classify Regime:
-    - DISCOUNT (pos <= 0.38): Institutional accumulation zone.
-    - PREMIUM (pos >= 0.65): Institutional distribution zone.
-    - EQUILIBRIUM CHOP (0.40 <= pos <= 0.60 with low displacement): Default to WAIT / AVOID to preserve capital.
+    - DISCOUNT (pos <= 0.38; Deep Discount <= 0.35): Institutional accumulation zone.
+    - PREMIUM (pos >= 0.62; Deep Premium >= 0.65): Institutional distribution zone.
+    - EQUILIBRIUM CHOP (0.38 < pos < 0.62 with low displacement): Default to WAIT / AVOID to preserve capital.
   * Locate unmitigated order blocks, fair value gaps (FVG), and resting buy-side/sell-side liquidity pools.
 
 ### PHASE 3: Institutional Positioning & Catalysts

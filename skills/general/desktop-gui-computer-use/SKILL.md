@@ -14,7 +14,7 @@ Enables Monika to act as an autonomous computer operator interacting directly wi
 
 Core Capabilities:
 1. **Visual State Inspection**: High-resolution screen capture via `pyautogui` / `PIL.ImageGrab` to verify visual chart state, open orders on chart, and broker dialogue boxes.
-2. **Deterministic Window Focusing**: Uses native Windows `user32.dll` API via `focus_mt5_window()` to bring the target application to the foreground before dispatching mouse or keyboard events.
+2. **Window Identity Inspection**: Queries active window handle via `src/monika/application/analysis/tools/domain/computer_use_tool.py` (`_get_foreground_hwnd()` using `user32.dll`) to verify foreground target before dispatching mouse or keyboard events via `handle_computer_use`.
 3. **Cursor Navigation & Clicks**: Controlled coordinate positioning with boundary validation to prevent clicking outside valid screen dimensions.
 4. **Keystroke Dispatching**: Sending single keys (e.g. `F9` for New Order dialog, `Enter`, `Escape`) or multi-key combos (`ctrl+s`, `alt+f4`).
 
@@ -42,7 +42,7 @@ Returns path to saved PNG screenshot in temporary directory for multimodal visio
   "coordinate": [450, 320]
 }
 ```
-*Note: Automatically invokes `focus_mt5_window()` before clicking.*
+*Note: Verify the active foreground window (`_get_foreground_hwnd` / screenshot) before dispatching coordinates.*
 
 ### Pressing Hotkeys
 ```json

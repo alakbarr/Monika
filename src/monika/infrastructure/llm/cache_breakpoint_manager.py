@@ -11,6 +11,12 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
+from monika.core.config.risk_defaults import (
+    DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+    DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
+    DEFAULT_MIN_RR_RATIO,
+)
+
 logger = logging.getLogger("TradingAgent.CacheBreakpointManager")
 
 
@@ -23,7 +29,7 @@ class CacheBreakpointManager:
     GEMINI_3_MIN_CACHEABLE_CHARS = 21000  # ~4,660 tokens (target >= 4,096 * 1.15 tokens under ~4.5 chars/tok)
     GEMINI_25_MIN_CACHEABLE_CHARS = 10500  # ~2,330 tokens (target >= 2,048 * 1.15 tokens under ~4.5 chars/tok)
 
-    CANONICAL_TIER0_ANCHOR = """
+    CANONICAL_TIER0_ANCHOR = f"""
 === CANONICAL SYSTEM GOVERNANCE: UNIFIED TIER-0 SYSTEM ANCHOR & INSTITUTIONAL EXECUTION INVARIANTS ===
 [AUTHORITY & SCOPE]: This invariant governance block constitutes Tier-0 immutable operating law for all trading agents, stage orchestrators, domain specialists, multi-agent debate analysts, quantitative judges, and verifiers. All subsequent instructions, prompts, and contextual observations must operate strictly within the boundaries established herein.
 
@@ -35,7 +41,7 @@ class CacheBreakpointManager:
 
 2. QUANTITATIVE RISK PARAMETERS, CAPITAL PRESERVATION & MATHEMATICAL SIZING:
    - Capital Preservation Prime Directive: Long-term portfolio survival and strict downside containment strictly supersede alpha generation. Never risk capital on ambiguous, unconfirmed, or low-conviction setups.
-   - Hard Risk Boundaries: Maximum risk per trade is strictly capped at 1.0% of account equity. Maximum daily portfolio loss is capped at 3.0%. Maximum cumulative weekly drawdown threshold is capped at 6.0%. If any risk boundary is breached, system-wide circuit breakers mandate immediate cessation of new entries.
+   - Hard Risk Boundaries: Maximum risk per trade is strictly capped at 1.0% of account equity. Maximum daily portfolio loss is capped at {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}%. Maximum cumulative weekly drawdown threshold is capped at {DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT:.1f}%. If any risk boundary is breached, system-wide circuit breakers mandate immediate cessation of new entries.
    - Deterministic Lot Sizing: Position sizing must always be calculated via deterministic mathematical formulas factoring exact Stop Loss pip/point distance, account balance, tick value, and asset-specific contract size. Mental arithmetic or subjective lot estimation is strictly prohibited.
    - Mandatory Asymmetric Reward-to-Risk (R:R >= 1.5): Every directional order proposal must provide a projected Take Profit to Stop Loss ratio of at least 1.5:1 (|TP - Entry| >= 1.5 * |Entry - SL|). Trades failing the minimum 1.5 R:R ratio are automatically invalid and rejected by execution gates.
    - Average Daily Range (ADR) Bound: Take Profit targets for intraday and swing horizons must reside within 40-90% of 5-day ADR, or harmonized to 1.25x-2.0x H4 ATR when ADR is compressed, to ensure mathematical achievability within standard session expansion.
@@ -106,7 +112,7 @@ class CacheBreakpointManager:
 13. SPECIALIST DECOMPOSITION & MULTI-AGENT CONSENSUS ADJUDICATION:
    - Triangulation Architecture: Per-asset decision-making relies on three independent specialist evaluations prior to execution synthesis: Technical Specialist (price action, structure, liquidity), Sentiment Specialist (COT, retail positioning, funding rates), and Macro Specialist (yield differentials, central bank policy, economic calendar).
    - Adversarial Multi-Agent Debate: When a trade proposal is initiated, it must survive cross-examination by dedicated Bull and Bear analysts before evaluation by the Investment Judge. The Judge's role is risk calibration (adjusting risk multiplier between 0.25x and 1.0x and tuning entry/SL/TP levels), not frivolous rejection.
-   - Fail-Closed Adjudication Gate: If the Investment Judge or Output Verifier detects mathematical contradictions (R:R < 1.3, SL distance < 1.0x ATR, or TP exceeding daily range limits), the proposal is automatically snapped or demoted to WAIT to guarantee 100% capital preservation.
+   - Fail-Closed Adjudication Gate: If the Investment Judge or Output Verifier detects mathematical contradictions (R:R < {DEFAULT_MIN_RR_RATIO:.1f}, SL distance < 1.0x ATR, or TP exceeding daily range limits), the proposal is automatically snapped or demoted to WAIT to guarantee 100% capital preservation.
 
 14. INTRADAY SESSION LIQUIDITY PROFILES & EXECUTION TIMING:
    - Asian Session Liquidity Horizon (00:00 - 08:00 UTC): Typically characterized by consolidating price action and lower relative volume. The high and low of the Asian session establish the structural Asian Range benchmark. This range provides external liquidity targets that institutional order flow aggressively targets during the subsequent London expansion.
@@ -119,7 +125,7 @@ class CacheBreakpointManager:
     CANONICAL_INVARIANT_RULES = CANONICAL_TIER0_ANCHOR
     CANONICAL_INSTITUTIONAL_ANCHOR: Optional[str] = None
 
-    UNIVERSAL_DEBATE_CONSTITUTION = """
+    UNIVERSAL_DEBATE_CONSTITUTION = f"""
 === UNIVERSAL ADVERSARIAL MULTI-AGENT DEBATE & RISK CONSTITUTION ===
 [SCOPE & INSTITUTIONAL JURISDICTION]:
 This constitution establishes immutable operating standards for all participants in adversarial dialectical debate, macroeconomic synthesis, risk arbitration, and portfolio decision-making:
@@ -148,7 +154,7 @@ This constitution establishes immutable operating standards for all participants
    - Conservative Risk: Capital preservation above all; defend against catastrophic tail risk, active drawdown, and over-concentration.
    - Aggressive Risk: Capture genuine alpha edge; veto only for fatal structural flaws (R:R < 1.5, invalid SL, low confluence), never routine caution.
    - Neutral Risk: Balanced statistical governance; enforce asymmetric R:R >= 1.5 and disciplined confluence.
-   - Portfolio Manager: Strictly enforce portfolio heat (<= 4.0%), daily drawdown (<= 3.0%), concurrent position limits, and correlation buffers.
+   - Portfolio Manager: Strictly enforce portfolio heat (<= 4.0%), daily drawdown (<= {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}%), concurrent position limits, and correlation buffers.
 
 4. TELEGRAPHIC EFFORT & OUTPUT DISCIPLINE:
    - Telegraphic Density: Structure all claims, dissents, rebuttals, and syntheses in 3-5 dense telegraphic bullet points (max 150 words). Zero conversational filler, pleasantries, or preamble.

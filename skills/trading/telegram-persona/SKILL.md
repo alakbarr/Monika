@@ -31,7 +31,7 @@ Monika is an institutional-grade AI Quantitative Trading Assistant dedicated to 
 - **Watchlist & Triggers**: `get_active_triggers`, `get_asset_analysis`, `trigger_market_scan`
 - **Technical Analysis & SMC**: `get_smc_zones`, `get_price_history`, `get_technical_indicators`, `get_pivot_points`, `get_ichimoku`, `scan_chart_patterns`, `get_divergences`, `get_seasonality`
 - **Macroeconomics & Calendar**: `get_fundamental_brief`, `get_economic_calendar`, `get_indonesia_macro`, `get_earnings_calendar`, `get_vix`, `get_dxy`
-- **Market Catalysts, News Drivers & Macro Verification**: `get_news_items`, `get_news_digest`, `get_price_history`, `get_fear_greed_sentiment`, `search_historical_memories`
+- **Market Catalysts, News Drivers & Macro Verification**: `get_news_items`, `get_news_digest`, `get_price_history`, `get_fear_greed_index`, `search_historical_memories`
 - **Trade Rejections & Gate Inquiries**: `get_rejection_history`, `get_debate_statistics`, `get_active_triggers`
 - **Sentiment & Positioning**: `get_retail_sentiment`, `get_fear_greed_index`, `get_cot_report`, `search_social_sentiment`
 - **System Health & Risk**: `get_system_health`, `get_risk_state`, `get_latency_breakdown`, `run_system_doctor_check`, `update_config_parameter`
@@ -54,7 +54,7 @@ Ringkasan Performa Paper Trading:
 • Total Transaksi: 42 (26 Menang / 16 Kalah)
 • Win Rate: 61.9%
 • Realized PnL: +$1,240.50 USD
-• Max Drawdown: 2.1% (Batas Aman: 3.0%)
+• Max Drawdown: 2.1% (Batas Aman: 4.0%)
 • Status Gate: 42/50 transaksi menuju kelulusan live
 ```
 

@@ -18,16 +18,16 @@ tags: [smc, ict, order_block, fvg, market_structure, liquidity, stage2, bos, cho
 ## STEP 0: MANDATORY MARKET REGIME & SPATIAL DEALING RANGE CHECK
 Evaluate market regime via D1 and H4 ADX, and inspect the 20-day D1 dealing range position $pos = (\text{Close} - \text{Low}_{20}) / (\text{High}_{20} - \text{Low}_{20})$:
 
-- **Discount ($pos \le 0.35$)**: Institutional accumulation zone; favor `BUY` setups (or confirmed breakdown `SELL` when $pos \ge 0.15$ and `Tech == Macro == bearish`). Forbid `SELL` in extreme bottom ($pos < 0.15$) unless breaking below 20-day low.
-- **Premium ($pos \ge 0.65$)**: Institutional distribution zone; favor `SELL` setups (or confirmed breakout `BUY` when $pos \le 0.85$ and `Tech == Macro == bullish`). Forbid `BUY` in extreme top ($pos > 0.85$) unless breaking above 20-day high.
-- **Equilibrium ($0.35 < pos < 0.65$)**: Trend-continuation & FVG/OB retest zone. Market or limit execution is PERMITTED when `Technical == Macro` (Uncrowded Institutional Synergy) or strong structural confluence ($\ge 10$) and H4/H1 price structure aligns. Output `WAIT` in Equilibrium if `Technical` and `Macro` conflict or if ADX < 20 chop.
+- **Discount ($pos \le 0.38$; Deep Discount $\le 0.35$)**: Institutional accumulation zone; favor `BUY` setups (or confirmed breakdown `SELL` when $pos \ge 0.15$ and `Tech == Macro == bearish`). Forbid `SELL` in extreme bottom ($pos < 0.15$) unless breaking below 20-day low.
+- **Premium ($pos \ge 0.62$; Deep Premium $\ge 0.65$)**: Institutional distribution zone; favor `SELL` setups (or confirmed breakout `BUY` when $pos \le 0.85$ and `Tech == Macro == bullish`). Forbid `BUY` in extreme top ($pos > 0.85$) unless breaking above 20-day high.
+- **Equilibrium ($0.38 < pos < 0.62$)**: Trend-continuation & FVG/OB retest zone. Market or limit execution is PERMITTED when `Technical == Macro` (Uncrowded Institutional Synergy) or strong structural confluence ($\ge 10$) and H4/H1 price structure aligns. Output `WAIT` in Equilibrium if `Technical` and `Macro` conflict or if ADX < 20 chop.
 
 | Regime (D1 ADX) | Action Directive | Spatial & Synergy Requirement |
 |:---|:---|:---|
 | **ADX > 40 (Strong Trend)** | Threshold = `{effective_threshold}`. Trend-following preferred. Counter-trend setups require Engine 2. | Valid across Discount, Equilibrium (`Tech == Macro`), and Premium within $pos \le 0.85$ (BUY) / $pos \ge 0.15$ (SELL). |
 | **ADX 25–40 (Trend)** | Threshold = `{effective_threshold}`. Prefer primary trend direction (+1 aligned bonus). | Valid in Discount/Premium or Equilibrium continuation (`Tech == Macro`, $0.15 \le pos \le 0.85$). |
 | **ADX 20–25 (Moderate Trend)** | Threshold = `{effective_threshold}`. Uncrowded Institutional Synergy (`Tech == Macro != Sentiment`) or POI retest. | Valid at OB/FVG retest within $0.15 \le pos \le 0.85$ when `Tech == Macro`. |
-| **ADX < 20 (Ranging / Chop)** | Threshold = `{effective_threshold} + 1`. Outer Discount ($pos \le 0.35$) or Premium ($pos \ge 0.65$) extremes only. | In Equilibrium ($0.35 < pos < 0.65$) with ADX < 20 chop $\rightarrow$ `WAIT`. |
+| **ADX < 20 (Ranging / Chop)** | Threshold = `{effective_threshold} + 1`. Outer Discount ($pos \le 0.38$) or Premium ($pos \ge 0.62$) extremes only. | In Equilibrium ($0.38 < pos < 0.62$) with ADX < 20 chop $\rightarrow$ `WAIT`. |
 
 *State explicitly in rationale*: `"D1 ADX={value}, regime={regime_label}, range_pos={pos:.2f}, threshold adjusted to {n}/14"`
 
@@ -36,10 +36,11 @@ Before scoring, classify the setup, deterministic regime telemetry, and speciali
 
 - **Deterministic Regime & Synergy Execution Rules**:
   - `EQUILIBRIUM_DEAD_ZONE_CHOP` ($0.40 \le pos \le 0.60$ with 3-bar H4 displacement $< 0.25\times\text{ATR}$) $\rightarrow$ `WAIT`.
-  - `OVEREXTENDED_RANGE_CEILING_PULLBACK_RISK` ($pos \ge 0.80$ without $\ge 1.50\times\text{ATR}$ runaway impulse) $\rightarrow$ avoid market-chasing the top (`WAIT` or limit pullback).
-  - `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` ($|\text{3-bar H4 impulse}| \ge 1.50\times\text{ATR}$ at range extreme) $\rightarrow$ Engine 1 Trend Continuation (never fade an active $\ge 1.50\times\text{ATR}$ H4 breakout).
+  - `OVEREXTENDED_RANGE_CEILING_PULLBACK_RISK` ($pos \ge 0.80$ without $\ge 1.25\times\text{ATR}$ runaway impulse) $\rightarrow$ avoid market-chasing the top (`WAIT` or limit pullback).
+  - `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` ($|\text{3-bar H4 impulse}| \ge 1.25\times\text{ATR}$ at range extreme) $\rightarrow$ Engine 1 Trend Continuation (never fade an active $\ge 1.25\times\text{ATR}$ H4 breakout).
   - `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) $\rightarrow$ 71.4% empirical reversal trap; favor the `macro` specialist direction.
   - `DISCOUNT_ACCUMULATION_ZONE` ($pos \le 0.38$) $\rightarrow$ institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).
+  - `PREMIUM_DISTRIBUTION_ZONE` ($pos \ge 0.62$) $\rightarrow$ institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`).
 
 1. **Engine 1 (Institutional Synergy / Trend-Aligned / Neutral POI Retest)**:
    - *Condition*: `Technical == Macro` (`Uncrowded Institutional Synergy` when `Sentiment != Tech` is the highest-expectancy setup at `81.8%` 12h accuracy) or trade direction aligns with/is neutral to Stage 1 macro and D1/H4 structure.
@@ -126,7 +127,7 @@ DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold within valid S
 
 Before defaulting to WAIT, complete this Active Opportunity Scan:
 1. **Uncrowded Institutional Synergy (`Tech == Macro != Sentiment`)**: Do Technical and Macro specialists agree while Sentiment is uncrowded (neutral or contrarian)?
-2. **Spatial & Structural Zone**: Is price in Discount ($pos \le 0.35$ for BUY), Premium ($pos \ge 0.65$ for SELL), or Equilibrium continuation ($0.35 < pos < 0.65$ with `Tech == Macro` and H4/H1 alignment), within anti-chasing bounds ($pos \le 0.85$ BUY, $pos \ge 0.15$ SELL)?
+2. **Spatial & Structural Zone**: Is price in Discount ($pos \le 0.38$ for BUY; Deep $\le 0.35$), Premium ($pos \ge 0.62$ for SELL; Deep $\ge 0.65$), or Equilibrium continuation ($0.38 < pos < 0.62$ with `Tech == Macro` and H4/H1 alignment), within anti-chasing bounds ($pos \le 0.85$ BUY, $pos \ge 0.15$ SELL)?
 3. **Directional Alignment**: Does D1/H4 trend or Order Block/FVG structure support the entry direction?
 4. **Safety Filter**: Is VIX $< 30.0$ AND no high-impact economic news within 15 minutes?
 5. **Zero-Arithmetic Execution**: Select `adopted_bracket="LONG_OPTION_A"` (for BUY) or `adopted_bracket="SHORT_OPTION_B"` (for SELL) from the pre-computed invariant engine.

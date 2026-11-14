@@ -14,8 +14,8 @@
 
 ## 2. Prinsip Rekayasa Perangkat Lunak & Invariants
 - **Kerahasiaan Kredensial**: DILARANG KERAS membaca, mencetak, atau mengekstrak isi file `.env` ke dalam percakapan.
-- **Integritas Index**: Selalu baca `INDEX.md` terlebih dahulu. Setelah modifikasi kode, perbarui manual konten `INDEX.md` dan `STRUCTURE.md`, lalu jalankan skrip sinkronisasi jika tersedia.
-- **Pengujian Ketat**: Setiap perubahan kode wajib lulus unit test (`pytest tests/ -x -q`).
+- **Integritas Index**: Selalu cari simbol di `INDEX.md` terlebih dahulu (auto-generated — JANGAN edit manual `INDEX.md` / `STRUCTURE.md`; regenerasi dengan `venv\Scripts\python.exe scripts/generate_ast_docs.py` lalu cek `--check`).
+- **Pengujian Ketat**: Setiap perubahan kode wajib lulus unit test (`venv\Scripts\python.exe -m pytest tests -q -m "not live and not network"`).
 - **Zero Data Loss**: Dilarang menimpa file dengan file kosong atau menghapus data produksi tanpa persetujuan eksplisit.
 - **Versi**: Monika berada pada rilis pertama (`v1.0.0`). Jangan menyebut perbaikan internal sebagai "v2".
 

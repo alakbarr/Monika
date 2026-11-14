@@ -6,6 +6,11 @@
 import os
 from typing import List, Tuple
 
+from monika.core.config.risk_defaults import (
+    DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
+    DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
+)
+
 DEFAULT_API_URL: str = (
     os.environ.get("MONIKA_API_URL")
     or os.environ.get("TRADEAGENT_API_URL")
@@ -40,8 +45,8 @@ DETERMINISTIC_RISK_CHECKS: List[Tuple[str, str, str, str]] = [
     ("Flash Crash Cooldown", "Normal", "15m Post-Spike Lockout", "PASS"),
     ("Sizing Valid", "0.01 - 5.0 lots", "Non-Zero Valid Lots", "PASS"),
     ("Lot Size Limit", "1.0 lot max", "Account Tier Capped", "PASS"),
-    ("Daily Drawdown", "0.00%", "≤ 3.0% Max Daily Loss", "PASS"),
-    ("Weekly Drawdown", "0.00%", "≤ 6.0% Max Weekly Loss", "PASS"),
+    ("Daily Drawdown", "0.00%", f"≤ {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}% Max Daily Loss", "PASS"),
+    ("Weekly Drawdown", "0.00%", f"≤ {DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT:.1f}% Max Weekly Loss", "PASS"),
     ("Max Concurrent Positions", "0 open", "≤ 5 Simultaneous Positions", "PASS"),
     ("No Duplicate Symbol", "None", "1 Position / Pair Max", "PASS"),
     ("Portfolio Heat", "0.00%", "≤ 6.0% Total Equity at Risk", "PASS"),

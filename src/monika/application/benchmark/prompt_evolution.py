@@ -12,6 +12,7 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
 from monika.infrastructure.llm.prompt_compressor import estimate_tokens
 
 logger = logging.getLogger("TradingAgent.GEPA")
@@ -138,7 +139,7 @@ class GEPAFullEvolver:
     # Trigger threshold rules
     SCHEDULED_INTERVAL_DAYS = 14
     TRADE_COUNT_THRESHOLD = 40
-    DRAWDOWN_BREAKER_PCT = 5.0
+    DRAWDOWN_BREAKER_PCT = float(DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT)
     MIN_COOLDOWN_DAYS = 7
 
     def __init__(self, settings: Optional[dict] = None):

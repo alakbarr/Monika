@@ -33,7 +33,7 @@ Monika operates as a 24/7 mission-critical trading harness. Maintaining infrastr
 - **Table Retention**: Prune expired tick buffers and historical logs past configured retention limits (default: 30 days for tick logs, 90 days for chronicle entries).
 
 ## 4. Configuration Updates & Hot-Reloading
-- Use `update_config_parameter(key, value)` with strict parameter validation:
-  - Risk parameters must never exceed hard limits (risk per trade <= 3%, max daily drawdown <= 10%).
-  - Non-critical parameters reload instantly via `config/hot_reload.py` without requiring terminal restart.
+- Use `update_config_parameter(key, value)` with strict SSoT parameter validation:
+  - Risk parameters must never exceed SSoT limits (`risk per trade <= 1.0%`, `max daily drawdown <= 4.0%`, `max weekly drawdown <= 15.0%`, `min R:R >= 1.50`).
+  - Non-critical parameters reload via `src/monika/core/config/hot_reload.py` without requiring terminal restart.
   - If a service restart is strictly necessary, ensure pending orders and open position stops are registered in MT5 server-side before terminating processes.

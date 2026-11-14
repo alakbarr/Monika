@@ -11,7 +11,7 @@ tags: [codebase, navigation, architecture, invariants, index, structure]
 # Monika Codebase Inspection & Navigation Playbook
 
 ## 1. Authoritative Repository Orientation
-- **Exhaustive Codebase Index**: `INDEX.md` is the primary single source of truth for all modules, classes, and exported functions. Always inspect `INDEX.md` before making architectural assumptions.
+- **Exhaustive Codebase Index**: `INDEX.md` is the auto-generated symbol map. Locate symbols via `Select-String -Path INDEX.md -Pattern "<Symbol>"` or `git grep -n "<Symbol>"` (`rg` is not installed; never hand-edit `INDEX.md` or `STRUCTURE.md`, regenerate via `venv\Scripts\python.exe scripts/generate_ast_docs.py`).
 - **Directory Hierarchy**: `STRUCTURE.md` provides the complete file system tree.
 
 ## 2. Core Architectural Subsystems
@@ -31,6 +31,6 @@ src/monika/
   3. Verify registration in tool executor and registry.
 
 ## 4. Invariant Verification & Health Checks
-- **Automated Health Check**: Run `python -m monika.interfaces.cli.main doctor --offline` to verify database connectivity, IPC status, and configuration validity.
-- **Test Suite Verification**: Run `pytest tests/ -q -m "not live and not network"` to verify zero regression across all core subsystems.
-- **Skill Linting**: Run `python -m monika.application.skills.trading_skill_linter` before committing modifications to `skills/`.
+- **Automated Health Check**: Run `venv\Scripts\python.exe -m monika.interfaces.cli.main doctor --offline` to verify configuration, database wiring, and tool registries.
+- **Test Suite Verification**: Run `venv\Scripts\python.exe -m pytest tests -q -m "not live and not network"` to verify zero regression across all core subsystems.
+- **Skill Linting**: Run `venv\Scripts\python.exe -m monika.application.skills.trading_skill_linter` before committing modifications to `skills/`.

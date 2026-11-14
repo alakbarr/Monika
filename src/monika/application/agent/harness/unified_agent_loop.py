@@ -469,10 +469,8 @@ class UnifiedAgentLoop:
             )
         except ValueError as err:
             if "choices" in str(err).lower():
-                prov = str(getattr(self.llm_client, "provider_name", None) or "unknown")
-                mdl = str(
-                    getattr(self.llm_client, "model", None) or getattr(self.llm_client, "model_name", None) or "unknown"
-                )
+                prov = self._get_client_str_attr(self.llm_client, "provider_name", "provider", default="unknown")
+                mdl = self._get_client_str_attr(self.llm_client, "model", "model_name", default="unknown")
                 self.empty_response_guard.record_empty_response(prov, mdl, "empty_choices")
             raise
 
@@ -631,8 +629,8 @@ class UnifiedAgentLoop:
 
         self._fallback_used = True
         self.llm_client = self.fallback_client
-        tgt_prov = str(getattr(self.llm_client, "provider", "") or getattr(self.llm_client, "provider_name", "") or "")
-        tgt_model = str(getattr(self.llm_client, "model", "") or getattr(self.llm_client, "model_name", "") or "")
+        tgt_prov = self._get_client_str_attr(self.llm_client, "provider", "provider_name", default="")
+        tgt_model = self._get_client_str_attr(self.llm_client, "model", "model_name", default="")
         if self._active_surface is not None:
             for evt in self._active_surface._event_by_seq.values():
                 if evt.message and evt.message.get("role") in ("assistant", "model"):
@@ -674,6 +672,100 @@ class UnifiedAgentLoop:
         if snapshot.get("has_resolved"):
             client.resolved_thinking_level = snapshot["resolved_thinking_level"]
 
+    @staticmethod
+    def _is_auto_sync_mock(value: Any) -> bool:
+        """Return True when value is a plain sync MagicMock (not AsyncMock)."""
+        from unittest.mock import AsyncMock, MagicMock
+
+        return isinstance(value, MagicMock) and not isinstance(value, AsyncMock)
+
+    @classmethod
+    def _get_real_client_method(cls, client: Any, name: str) -> Optional[Any]:
+        """Return callable client method while skipping unconfigured auto-created sync MagicMock attributes."""
+        if client is None:
+            return None
+        fn = getattr(client, name, None)
+        if fn is None or not callable(fn):
+            return None
+        if cls._is_auto_sync_mock(fn) and name not in getattr(client, "__dict__", {}):
+            return None
+        return fn
+
+    @classmethod
+    def _get_client_str_attr(cls, client: Any, *names: str, default: str = "") -> str:
+        """Read a string attribute from client without stringifying MagicMock placeholders."""
+        if client is None:
+            return default
+        for name in names:
+            val = getattr(client, name, None)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return default
+
+    @staticmethod
+    def _build_user_message_for_generate_content(messages: List[Dict[str, Any]]) -> str:
+        """Serialize message history cleanly for string-based generate/generate_content calls."""
+        if not messages:
+            return ""
+        non_system = [m for m in messages if str(m.get("role", "")).lower() != "system"]
+        target_msgs = non_system or messages
+        if len(target_msgs) == 1:
+            raw_content = target_msgs[0].get("content", "")
+            if isinstance(raw_content, str):
+                return raw_content
+        rendered_parts: List[str] = []
+        for msg in target_msgs:
+            role = str(msg.get("role", "user")).upper()
+            content = msg.get("content", "")
+            if isinstance(content, list):
+                chunk_texts: List[str] = []
+                for block in content:
+                    if isinstance(block, dict):
+                        if block.get("type") == "text":
+                            chunk_texts.append(str(block.get("text", "")))
+                        elif block.get("type") == "tool_result":
+                            chunk_texts.append(f"[TOOL_RESULT]: {block.get('content', '')}")
+                        else:
+                            chunk_texts.append(str(block))
+                    else:
+                        chunk_texts.append(str(block))
+                text_body = "\n".join(t for t in chunk_texts if t)
+            else:
+                text_body = str(content or "")
+            if text_body:
+                rendered_parts.append(f"[{role}]: {text_body}" if len(target_msgs) > 1 else text_body)
+        return "\n\n".join(rendered_parts)
+
+    async def _invoke_generate_content(
+        self,
+        gen_content_fn: Any,
+        messages: List[Dict[str, Any]],
+        system_prompt: Any,
+        response_schema: Optional[Dict[str, Any]],
+    ) -> Any:
+        """Invoke schema-capable generate_content with signature-safe optional parameters."""
+        user_msg = self._build_user_message_for_generate_content(messages)
+        sys_str = system_prompt if isinstance(system_prompt, str) else str(system_prompt or "")
+        kw: Dict[str, Any] = {}
+        temp_val = getattr(self, "_active_temperature", None)
+        max_tok_val = getattr(self, "_active_max_tokens", None)
+        try:
+            params = inspect.signature(gen_content_fn).parameters
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        except ValueError, TypeError:
+            params = {}
+            has_var_kw = False
+        if response_schema is not None and ("response_schema" in params or has_var_kw):
+            kw["response_schema"] = response_schema
+        if temp_val is not None and ("temperature" in params or has_var_kw):
+            kw["temperature"] = temp_val
+        if max_tok_val is not None and ("max_tokens" in params or has_var_kw):
+            kw["max_tokens"] = max_tok_val
+        txt = await gen_content_fn(system_prompt=sys_str, user_message=user_msg, **kw)
+        if isinstance(txt, str) or txt is None:
+            return type("TextResponse", (), {"content": txt or "", "usage": None})()
+        return txt
+
     def _apply_turn_thinking_budget(
         self,
         *,
@@ -685,8 +777,8 @@ class UnifiedAgentLoop:
     ) -> Optional[int]:
         """Compute and apply turn-phase adaptive thinking budget with answer-headroom clamping."""
         client = self.llm_client
-        set_fn = getattr(client, "set_thinking_budget", None)
-        if client is None or not callable(set_fn):
+        set_fn = self._get_real_client_method(client, "set_thinking_budget")
+        if client is None or set_fn is None:
             return None
 
         lvl_clean = (base_thinking_level or "none").strip().lower()
@@ -723,13 +815,15 @@ class UnifiedAgentLoop:
             idx = min(len(ladder) - 1, next((i for i, v in enumerate(ladder) if v >= raw_budget), 0) + escalation_steps)
             raw_budget = max(raw_budget, ladder[idx])
 
-        prov_name = str(getattr(client, "provider_name", None) or getattr(client, "provider", None) or "")
-        model_name = str(getattr(client, "model_name", None) or getattr(client, "model", None) or "")
+        prov_name = self._get_client_str_attr(client, "provider_name", "provider", default="")
+        model_name = self._get_client_str_attr(client, "model_name", "model", default="")
         min_reserve = 2048 if self.domain_profile in ("coding", "research", "cua") else 1024
+        raw_req_max = getattr(client, "max_tokens", None)
+        req_max_tok = raw_req_max if isinstance(raw_req_max, int) and not isinstance(raw_req_max, bool) else None
         max_tok = resolve_effective_max_tokens(
             model_name=model_name,
             provider_name=prov_name,
-            requested_max_tokens=getattr(client, "max_tokens", None),
+            requested_max_tokens=req_max_tok,
             thinking_budget=raw_budget,
             thinking_level=eff_base,
             settings=self.settings,
@@ -747,7 +841,7 @@ class UnifiedAgentLoop:
         tools: List[Dict[str, Any]],
         system_prompt: Any,
     ) -> Any:
-        """Invoke the active LLM client while forwarding next-turn tool_choice only if accepted."""
+        """Invoke the active LLM client while forwarding next-turn tool_choice and schema when supported."""
         tool_choice = self._next_turn_tool_choice
         self._next_turn_tool_choice = None
 
@@ -763,23 +857,43 @@ class UnifiedAgentLoop:
             except ValueError, TypeError:
                 return {}
 
-        if hasattr(self.llm_client, "run_tool_agent"):
-            extra_kw = _optional_tool_choice_kwargs(self.llm_client.run_tool_agent)
-            return await self.llm_client.run_tool_agent(messages, tools, system_prompt, **extra_kw)
-        if hasattr(self.llm_client, "generate_with_tools"):
-            extra_kw = _optional_tool_choice_kwargs(self.llm_client.generate_with_tools)
-            return await self.llm_client.generate_with_tools(
+        run_tool_fn = self._get_real_client_method(self.llm_client, "run_tool_agent")
+        if run_tool_fn is not None:
+            extra_kw = _optional_tool_choice_kwargs(run_tool_fn)
+            return await run_tool_fn(messages, tools, system_prompt, **extra_kw)
+
+        response_schema = getattr(self, "_active_response_schema", None)
+        gen_tools_fn = self._get_real_client_method(self.llm_client, "generate_with_tools")
+        gen_content_fn = self._get_real_client_method(self.llm_client, "generate_content")
+        gen_fn = self._get_real_client_method(self.llm_client, "generate")
+
+        if response_schema is not None and not tools and gen_content_fn is not None:
+            return await self._invoke_generate_content(gen_content_fn, messages, system_prompt, response_schema)
+
+        if gen_tools_fn is not None:
+            extra_kw = _optional_tool_choice_kwargs(gen_tools_fn)
+            return await gen_tools_fn(
                 messages=messages,
                 tools=tools,
                 system_prompt=system_prompt,
                 **extra_kw,
             )
-        if hasattr(self.llm_client, "generate"):
-            txt = await self.llm_client.generate(
-                prompt=messages[-1].get("content", "") if messages else "",
+
+        if response_schema is not None and gen_content_fn is not None:
+            return await self._invoke_generate_content(gen_content_fn, messages, system_prompt, response_schema)
+
+        if gen_fn is not None:
+            txt = await gen_fn(
+                prompt=self._build_user_message_for_generate_content(messages),
                 system=system_prompt,
             )
-            return type("TextResponse", (), {"content": txt, "usage": None})()
+            if isinstance(txt, str) or txt is None:
+                return type("TextResponse", (), {"content": txt or "", "usage": None})()
+            return txt
+
+        if gen_content_fn is not None:
+            return await self._invoke_generate_content(gen_content_fn, messages, system_prompt, response_schema)
+
         raise RuntimeError("Configured LLM client has no compatible generation interface")
 
     @staticmethod
@@ -1309,9 +1423,16 @@ class UnifiedAgentLoop:
         else:
             assemble_fn = getattr(system_prompt, "assemble", None)
             if callable(assemble_fn):
-                provider_name = str(getattr(self.llm_client, "provider_name", "default") or "default").lower()
+                provider_name = self._get_client_str_attr(
+                    self.llm_client, "provider_name", "provider", default="default"
+                ).lower()
                 resolved_sys = assemble_fn(provider=provider_name, quarantine_volatile=True)
                 volatile_overlay = str(getattr(system_prompt, "tier3_volatile", "") or "")
+            else:
+                compiled_sys = getattr(system_prompt, "system_prompt", None)
+                if isinstance(compiled_sys, str) and hasattr(system_prompt, "cache_prefix_sha256"):
+                    resolved_sys = compiled_sys
+                    volatile_overlay = str(getattr(system_prompt, "block3_volatile_user", "") or "")
 
         system_update_note = ""
         if self._surface_node_0 is None and resolved_sys:
@@ -1520,10 +1641,11 @@ class UnifiedAgentLoop:
 
         meets_len = bool(final_text) and len(final_text.strip()) >= min_chars
         if meets_len and not slop_retry_done and turns < effective_max_turns:
+            has_schema = getattr(self, "_active_response_schema", None) is not None
             slop_verdict = AntiSlopQualityGate.evaluate(
                 final_text,
                 stage_name=stage_name,
-                require_quantitative_grounding=(self.domain_profile == "trading"),
+                require_quantitative_grounding=(self.domain_profile == "trading" and not has_schema),
                 forbid_emojis=(self.domain_profile in ("trading", "coding")),
             )
             if not slop_verdict.passed:
@@ -2036,6 +2158,9 @@ class UnifiedAgentLoop:
         guard_context: Optional[Dict[str, Any]] = None,
         approval_callback: Optional[Callable[[str, str, Dict[str, Any]], Any]] = None,
         require_approval: Optional[bool] = None,
+        response_schema: Optional[Dict[str, Any]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> AgentExecutionResult:
         """
         Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).
@@ -2066,6 +2191,9 @@ class UnifiedAgentLoop:
         self._active_surface = active_surface
         self._fallback_used = False
         self._next_turn_tool_choice = None
+        self._active_response_schema = response_schema
+        self._active_temperature = temperature
+        self._active_max_tokens = max_tokens
         is_fresh_surface = not active_surface.nodes
         interrupted_tools: List[Dict[str, Any]] = []
 
@@ -2118,7 +2246,7 @@ class UnifiedAgentLoop:
         escalation_steps = 0
         dynamic_tool_schemas: Dict[str, Dict[str, Any]] = {}
         touched_thinking_snapshots: Dict[int, Tuple[Any, Dict[str, Any]]] = {}
-        base_thinking_level = str(getattr(self.llm_client, "thinking_level", "none") or "none").lower()
+        base_thinking_level = self._get_client_str_attr(self.llm_client, "thinking_level", default="none").lower()
         max_tool_result_chars = int((self.settings or {}).get("max_tool_result_chars", 8000))
 
         merged_guard_ctx: Dict[str, Any] = dict(self.guard_context)
@@ -2264,9 +2392,7 @@ class UnifiedAgentLoop:
                 # Compute turn financial consumption via CanonicalUsage & Decimal pricing
                 from monika.core.analytics.pricing import cost_decimal_from_canonical
 
-                model_id = str(
-                    getattr(self.llm_client, "model_name", None) or getattr(self.llm_client, "model", "") or ""
-                )
+                model_id = self._get_client_str_attr(self.llm_client, "model_name", "model", default="")
                 step_usage = CanonicalUsage(
                     input_tokens=in_tok,
                     output_tokens=out_tok,
@@ -2299,11 +2425,7 @@ class UnifiedAgentLoop:
                             for idx, pc in enumerate(pseudo_calls)
                         ]
 
-                prov_name = str(
-                    getattr(self.llm_client, "provider_name", None)
-                    or getattr(self.llm_client, "provider", None)
-                    or "unknown"
-                )
+                prov_name = self._get_client_str_attr(self.llm_client, "provider_name", "provider", default="unknown")
                 model_str = model_id or "unknown"
                 if not tool_calls and extracted_text:
                     is_rep, rep_snippet = detect_text_repetition(extracted_text)
@@ -2768,6 +2890,9 @@ class UnifiedAgentLoop:
             error_msg = "Execution cancelled."
             raise
         finally:
+            self._active_response_schema = None
+            self._active_temperature = None
+            self._active_max_tokens = None
             for cl_obj, snap in touched_thinking_snapshots.values():
                 self._restore_client_thinking_state(cl_obj, snap)
             reset_tool_session_id(tool_session_token)
@@ -2782,12 +2907,11 @@ class UnifiedAgentLoop:
                 except Exception as rec_err:
                     logger.critical(f"[UnifiedAgentLoop] Emergency broker reconciliation failed: {rec_err}")
 
-        if (total_input_tokens > 0 or total_output_tokens > 0) and hasattr(self.llm_client, "_save_token_usage"):
+        save_usage_fn = self._get_real_client_method(self.llm_client, "_save_token_usage")
+        if (total_input_tokens > 0 or total_output_tokens > 0) and save_usage_fn is not None:
             try:
-                model_name_telemetry = str(
-                    getattr(self.llm_client, "model_name", None) or getattr(self.llm_client, "model", "") or ""
-                )
-                save_res = self.llm_client._save_token_usage(
+                model_name_telemetry = self._get_client_str_attr(self.llm_client, "model_name", "model", default="")
+                save_res = save_usage_fn(
                     model_name=model_name_telemetry,
                     task_name=stage_name,
                     input_tokens=total_input_tokens,
@@ -2943,6 +3067,9 @@ class UnifiedAgentLoop:
             guard_context=kwargs.get("guard_context"),
             approval_callback=kwargs.get("approval_callback"),
             require_approval=kwargs.get("require_approval"),
+            response_schema=kwargs.get("response_schema"),
+            temperature=kwargs.get("temperature"),
+            max_tokens=kwargs.get("max_tokens"),
         )
 
     @staticmethod

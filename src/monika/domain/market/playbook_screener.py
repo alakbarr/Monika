@@ -59,6 +59,8 @@ class PlaybookSpec:
     description: str = ""
     status: str = "active"
     file_path: Optional[Path] = None
+    legacy_unvalidated: bool = False
+    legacy_t_statistic: Optional[float] = None
 
 
 @dataclass
@@ -82,6 +84,7 @@ class PlaybookTriggerSignal:
     trigger_reasons: List[str]
     macro_alignment: str = "NEUTRAL"  # "ALIGNED", "NEUTRAL", or "OPPOSED"
     confidence: float = 0.75
+    legacy_unvalidated: bool = False
 
 
 @dataclass
@@ -94,6 +97,7 @@ class PlaybookScreeningReport:
     monitoring_playbooks: List[Dict[str, str]] = field(default_factory=list)
     cooldown_playbooks: List[str] = field(default_factory=list)
     total_evaluated: int = 0
+    legacy_unvalidated_count: int = 0
 
     def format_for_prompt(self) -> str:
         """Format screening result as a concise, high-confluence prompt card for LLM."""
@@ -102,6 +106,12 @@ class PlaybookScreeningReport:
             f"Evaluated: {self.total_evaluated} Empirical Playbooks | UTC Time: {self.evaluated_at.strftime('%Y-%m-%d %H:%M UTC')}",
             "",
         ]
+        if self.legacy_unvalidated_count > 0:
+            lines.append(
+                f"[LEGACY UNVALIDATED STATISTICAL PRIOR] {self.legacy_unvalidated_count}/{self.total_evaluated} "
+                "catalog playbooks carry unvalidated in-sample priors (do NOT treat historical PF/WR as live certainty)."
+            )
+            lines.append("")
 
         if self.cooldown_playbooks:
             lines.append(f"[COOLDOWN / CIRCUIT-BREAKER] {', '.join(self.cooldown_playbooks)}")
@@ -114,9 +124,20 @@ class PlaybookScreeningReport:
                 lines.append(
                     f"  * Direction: {sig.direction} | Macro Alignment: {sig.macro_alignment} | Confidence: {sig.confidence:.2f}"
                 )
-                lines.append(
-                    f"  * Empirical Edge: PF {sig.historical_pf:.2f} | WinRate {sig.historical_win_rate:.1%} | Sharpe {sig.historical_sharpe:.2f} | Max DD {sig.historical_max_dd:.1f}%"
+                sharpe_label = (
+                    f"Sharpe {sig.historical_sharpe:.2f}"
+                    if sig.historical_sharpe > 0.0 and not sig.legacy_unvalidated
+                    else "Sharpe N/A (legacy in-sample prior)"
                 )
+                lines.append(
+                    f"  * Empirical Prior: PF {sig.historical_pf:.2f} | WinRate {sig.historical_win_rate:.1%} | "
+                    f"{sharpe_label} | Max DD {sig.historical_max_dd:.1f}%"
+                )
+                if sig.legacy_unvalidated:
+                    lines.append(
+                        "  * [LEGACY UNVALIDATED STATISTICAL PRIOR] Historical in-sample stats ONLY (not walk-forward / "
+                        "live-validated); require independent current SMC & RiskGate confirmation."
+                    )
                 lines.append("  * Trigger Conditions Met:")
                 for r in sig.trigger_reasons:
                     lines.append(f"    - {r}")
@@ -376,10 +397,12 @@ class PlaybookScreener:
         cooldowns = cooldown_playbooks or set()
 
         resolved_specs = list(specs) if specs is not None else PlaybookRegistry.load_playbooks_for_symbol(sym_clean)
+        legacy_count = sum(1 for s in resolved_specs if getattr(s, "legacy_unvalidated", False))
         report = PlaybookScreeningReport(
             symbol=sym_clean,
             evaluated_at=now,
             total_evaluated=len(resolved_specs),
+            legacy_unvalidated_count=legacy_count,
         )
 
         if len(bars) < 10:
@@ -1225,4 +1248,5 @@ class PlaybookScreener:
             trigger_reasons=reasons,
             macro_alignment=macro_align,
             confidence=round(base_conf, 2),
+            legacy_unvalidated=spec.legacy_unvalidated,
         )

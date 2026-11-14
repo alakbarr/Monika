@@ -14,6 +14,7 @@ from rich.text import Text
 from textual.coordinate import Coordinate
 from textual.widgets import DataTable, RichLog, Static
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
 from monika.core.config.settings import load_settings
 from monika.interfaces.cli.formatters import (
     fmt_lots,
@@ -516,7 +517,11 @@ class DataSyncMixin(_TuiMixinBase):
                     ("Total Trades", Text(str(total_trades), justify="right"), "≥ 50 (Protocol Minimum)"),
                     ("Win Rate", Text(f"{win_rate:.1f}%", justify="right"), "≥ 55.0%"),
                     ("Profit Factor", Text(f"{pf:.2f}", justify="right"), "≥ 1.50"),
-                    ("Max Daily Drawdown", Text(f"{dd_pct:.1f}%", justify="right"), "≤ 3.0%"),
+                    (
+                        "Max Daily Drawdown",
+                        Text(f"{dd_pct:.1f}%", justify="right"),
+                        f"≤ {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}%",
+                    ),
                     ("Max Consecutive Losses", Text(f"{consec_losses} / 3", justify="right"), "≤ 3 (Circuit Breaker)"),
                 ]
                 perf_table.clear()

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
+from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import AssetAnalysis, Position, RiskState, SystemConfig
 from monika.infrastructure.providers.llm_factory import get_client_for_task
@@ -260,10 +261,11 @@ def _apply_deterministic_risk_clamp(pm_decision: dict, risk_stances: dict, actua
         approval = False
         reasons.append(f"deterministic_veto_consensus({veto_count}/3)")
     elif veto_count >= 2:
-        if actual_risk_state and (actual_risk_state.get("daily_pnl_pct", 0.0) or 0.0) < -3.0:
+        daily_dd_limit = float(DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT)
+        if actual_risk_state and (actual_risk_state.get("daily_pnl_pct", 0.0) or 0.0) < -daily_dd_limit:
             multiplier = 0.0
             approval = False
-            reasons.append(f"deterministic_veto_severe_drawdown({veto_count}/3, daily_pnl < -3%)")
+            reasons.append(f"deterministic_veto_severe_drawdown({veto_count}/3, daily_pnl < -{daily_dd_limit:.1f}%)")
         else:
             multiplier = min(multiplier, 0.50)
             reasons.append(f"persona_veto_dampened({veto_count}/3, 0.50 cap)")

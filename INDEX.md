@@ -7188,6 +7188,7 @@
     - `assemble_stage1_agentic(core_memory: str, behavioral_alert: str) -> Tuple[str, str]` - *Assembles Agentic prompt pair for Stage 1.*
     - `assemble_stage2_agentic(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Assembles Agentic prompt pair for Stage 2.*
     - `assemble_3zone_prompt(zone_a_anchor: str, zone_b_context: str, zone_c_volatile_tail: str, ...) -> Dict[str, str]` - *Structured 3-Zone prompt pack:*
+    - `compile_four_block() -> 'FourBlockCompiledPrompt'` - *Compile a 4-block cache-invariant prompt using SSoT settings on this assembler.*
 - **Top-Level Functions**:
   - `get_canonical_constitution(domain_profile: str) -> str`: Return the immutable Zone A constitution for the active domain profile.
   - `compare_sections(a: PromptSection, b: PromptSection) -> int`: Sparse numeric order comparison with code-unit name tie-breaking.
@@ -10460,7 +10461,7 @@
     - `list_available_desks() -> List[str]` - *Returns list of available desk IDs in the presets catalog.*
     - `validate_role_tools(required_tools: List[str], strict: bool) -> List[str]` - *Validate YAML required_tools against unified_tool_registry while preserving valid tools.*
     - `load_desk_config(desk_id: str) -> Optional[DeskConfig]` - *Loads and validates desk configuration from YAML.*
-    - `async execute_role_analysis(role: DeskRole, symbol: str, fact_sheet: Dict[str, Any], ...) -> Dict[str, Any]` - *Executes a specialized desk analyst role against live market fact sheet and grounding context.*
+    - `async execute_role_analysis(role: DeskRole, symbol: str, fact_sheet: Dict[str, Any], ...) -> Dict[str, Any]` - *Executes a specialized desk analyst role via PromptCompiler + UnifiedAgentLoop*
     - `async execute_desk_swarm(desk_id: str, symbol: str, fact_sheet: Dict[str, Any], ...) -> Dict[str, Any]` - *Executes all roles within a specialized desk concurrently via asyncio.gather.*
     - `compile_desk_subgraph(desk_id: str, state_cls: Any, node_executor_factory: Optional[Callable[[DeskRole], Any]]) -> Any` - *Compiles the desk into a LangGraph StateGraph executable.*
 - **Top-Level Functions**:
@@ -11639,10 +11640,13 @@
   - `class UnifiedSkillsRuntime`: Central runtime coordinator for discovering, indexing, matching,
     - `__init__(search_directories: Optional[List[str]])`
     - `reload() -> int`
-    - `get_compact_prompt_index(max_skills: Optional[int]) -> str` - *Tier 1 Progressive Disclosure:*
-    - `match_skills_for_prompt(prompt: str) -> List[str]` - *Scans incoming prompt text for matches against skill names, categories, and tags.*
-    - `load_skill_instructions(skill_name: str, context_vars: Optional[Dict[str, str]]) -> str` - *Tier 2 Progressive Disclosure:*
-    - `list_skills() -> List[Dict[str, Any]]`
+    - `get_skill_catalog(domain_profile: Optional[str], category: Optional[str]) -> List[Dict[str, Any]]` - *Return ordered skill metadata filtered by domain_profile and/or category.*
+    - `get_compact_prompt_index(max_skills: Optional[int], domain_profile: Optional[str], category: Optional[str]) -> str` - *Tier 1 Progressive Disclosure:*
+    - `match_skills_for_prompt(prompt: str, domain_profile: Optional[str]) -> List[str]` - *Scans incoming prompt text for matches against skill names, categories, and tags.*
+    - `view_skill_with_usage(skill_name: str, file_path: Optional[str], session_id: str, ...) -> Tuple[bool, str]` - *Load full skill instructions with dedup, usage tracking, and variable substitution.*
+    - `load_skill_instructions(skill_name: str, context_vars: Optional[Dict[str, str]], file_path: Optional[str], ...) -> str` - *Tier 2 Progressive Disclosure:*
+    - `get_usage_stats() -> Dict[str, int]` - *Return per-skill load counts observed during this runtime lifecycle.*
+    - `list_skills(category: Optional[str], domain_profile: Optional[str]) -> List[Dict[str, Any]]`
     - `get_instance() -> 'UnifiedSkillsRuntime'`
     - `reset() -> None`
 - **Top-Level Functions**:

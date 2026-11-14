@@ -23,6 +23,7 @@ from textual.widgets import (
     TabPane,
 )
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
 from monika.core.config.settings import load_settings
 from monika.interfaces.cli.analysis_tree import AnalysisCycleTree
 from monika.interfaces.cli.busy_input import BusyInputBuffer, InputDelivery
@@ -273,7 +274,7 @@ class TradingDashboard(
                 ("Total Trades", "0", "≥ 50 (Protocol Minimum)"),
                 ("Win Rate", "0.0%", "≥ 55.0%"),
                 ("Profit Factor", "0.00", "≥ 1.50"),
-                ("Max Daily Drawdown", "0.0%", "≤ 3.0%"),
+                ("Max Daily Drawdown", "0.0%", f"≤ {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}%"),
                 ("Max Consecutive Losses", "0", "≤ 3 (Circuit Breaker)"),
             ]
         )

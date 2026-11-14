@@ -10,14 +10,19 @@ tags: [terminal, process, devops, shell, powershell, supervision, operator]
 # OS Terminal Automation & Process Supervision Playbook
 
 ## 1. Overview & Operational Principles
-Enables Monika to execute command-line diagnostics, software maintenance, and background tasks safely within the host environment (Windows PowerShell / CMD / Bash).
+Enables Monika to execute command-line diagnostics, software maintenance, and background tasks safely within the host environment (Windows PowerShell 5.1 / CMD / Bash).
 
 Safety Fortress Axiom:
-- **Read-Only Non-Destructive Commands**: Allowed directly for rapid diagnostics (e.g. `git status`, `git log`, `tasklist`, `uptime`, `dir`, `ps`, `cat`, `date`, `whoami`).
-- **Mutating & System Operations**: Strictly intercepted into a `PendingAction("execute_terminal_command")` requiring explicit operator confirmation via Telegram inline button before shell execution.
+- **Read-Only Non-Destructive Commands**: Allowed directly for rapid diagnostics (Windows PowerShell: `git status`, `git grep`, `Get-Content`, `Select-String`, `Get-ChildItem`, `Get-Process`; Linux: `ls`, `ps`, `cat`, `date`, `whoami`).
+- **Windows PowerShell 5.1 Rules**:
+  - Chain commands with `;` (NEVER `&&` or `||`).
+  - Use `venv\Scripts\python.exe` and `venv\Scripts\python.exe -m pytest ...`.
+  - Write temporary Python logic to `scratch/<script>.py` and execute `venv\Scripts\python.exe scratch/<script>.py` (NEVER pass multi-quote inline `python -c "..."` in PowerShell 5.1).
+  - Use `read_file` instead of spawning terminal commands just to inspect files.
+- **Mutating & System Operations**: Strictly intercepted into a `PendingAction("execute_terminal_command")` requiring explicit operator confirmation before shell execution.
 
 ## 2. Terminal Engine Architecture
-Implemented in `analysis/tools/terminal_process_engine.py` and exposed via `analysis/tools/domain/terminal_tools.py`:
+Implemented in `src/monika/application/analysis/tools/terminal_process_engine.py` and exposed via `src/monika/application/analysis/tools/domain/terminal_tools.py`:
 - **Foreground Execution**: Runs short commands with a strict timeout (default 60s, max 600s).
 - **Automatic Demotion**: Commands exceeding foreground threshold or flagged with `background=True` are demoted to background process sessions with an assigned `session_id`.
 - **Output Ring Buffer**: Retains stdout and stderr in rolling memory buffers for inspection via `process_manage(action='log', session_id=...)`.

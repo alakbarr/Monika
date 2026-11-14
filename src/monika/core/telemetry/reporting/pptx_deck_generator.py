@@ -16,6 +16,8 @@ import os
 from datetime import datetime, timezone, UTC
 from typing import Any, Dict, List, Optional
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT
+
 logger = logging.getLogger("TradingAgent.PptxDeckGenerator")
 
 
@@ -192,7 +194,7 @@ class PptxDeckGenerator:
         risk_rules = [
             (
                 "1. Max Daily Drawdown",
-                "Hard circuit breaker halts intake if daily floating/realized loss hits 3.0% limit.",
+                f"Hard circuit breaker halts intake if daily floating/realized loss hits {DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}% limit.",
             ),
             (
                 "2. High-Impact News Window",

@@ -12,13 +12,32 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import register_tool
-from monika.application.skills.loader import _SKILLS_DIR, list_skills, load_skill
+from monika.application.skills.loader import _SKILLS_DIR, get_skill_metadata, list_skills, load_skill
+from monika.application.skills.unified_runtime import get_skills_runtime
+from monika.application.skills.usage_tracker import SkillUsageTracker
 
 logger = logging.getLogger("TradingAgent.Tools.Skills")
 
 
+def _resolve_skill_dir(skill_name: str) -> Path:
+    runtime = get_skills_runtime()
+    meta = runtime.hub.get_skill(skill_name)
+    if meta is not None and meta.path:
+        return Path(meta.path).parent
+    kebab = skill_name.replace("_", "-")
+    for subdir in ("trading", "general", "crystallized"):
+        candidate = _SKILLS_DIR / subdir / kebab
+        if candidate.exists():
+            return candidate
+    return _SKILLS_DIR / skill_name
+
+
 def _extract_summary(skill_name: str) -> str:
     """Extract a 1-sentence summary or title from the skill markdown file."""
+    runtime = get_skills_runtime()
+    meta = runtime.hub.get_skill(skill_name)
+    if meta is not None and meta.description:
+        return str(meta.description)[:120]
     try:
         content = load_skill(skill_name)
         lines = [l.strip() for l in content.splitlines() if l.strip()]
@@ -33,14 +52,18 @@ def _extract_summary(skill_name: str) -> str:
     return f"Playbook for {skill_name.replace('_', ' ').title()}"
 
 
-from monika.application.skills.loader import get_skill_metadata
-from monika.application.skills.usage_tracker import SkillUsageTracker
-
-
 async def handle_skills_list(args: Optional[Dict[str, Any]] = None, **kwargs) -> Dict[str, Any]:
     """Return an index of all available institutional skills, versions, and usage statistics."""
+    domain_profile = args.get("domain_profile") if isinstance(args, dict) else None
+    runtime = get_skills_runtime()
     all_names = list_skills()
+    if domain_profile:
+        catalog = runtime.get_skill_catalog(domain_profile=domain_profile)
+        allowed = {str(s["name"]).replace("-", "_") for s in catalog} | {str(s["name"]) for s in catalog}
+        all_names = [n for n in all_names if n in allowed or n.replace("_", "-") in allowed]
+
     skills_meta: List[Dict[str, Any]] = []
+    usage_stats = runtime.get_usage_stats()
 
     for name in all_names:
         category = "tactical"
@@ -55,9 +78,10 @@ async def handle_skills_list(args: Optional[Dict[str, Any]] = None, **kwargs) ->
         meta = get_skill_metadata(name) or {}
         version = meta.get("version", "1.0")
 
-        # Load usage telemetry
-        target_dir = _SKILLS_DIR / name
+        target_dir = _resolve_skill_dir(name)
         usage = SkillUsageTracker.load(target_dir if target_dir.exists() else _SKILLS_DIR)
+        hub_meta = runtime.hub.get_skill(name)
+        runtime_views = usage_stats.get(hub_meta.name, 0) if hub_meta else 0
 
         skills_meta.append(
             {
@@ -66,7 +90,7 @@ async def handle_skills_list(args: Optional[Dict[str, Any]] = None, **kwargs) ->
                 "version": version,
                 "summary": summary,
                 "use_count": usage.get("use_count", 0),
-                "view_count": usage.get("view_count", 0),
+                "view_count": max(int(usage.get("view_count", 0) or 0), runtime_views),
                 "last_used_at": usage.get("last_used_at"),
             }
         )
@@ -89,8 +113,12 @@ async def handle_skill_view(args: Dict[str, Any], **kwargs) -> Dict[str, Any]:
         }
 
     try:
+        runtime = get_skills_runtime()
+        session_id = str(args.get("session_id") or kwargs.get("session_id") or "default")
         content = load_skill(skill_name)
-        target_dir = _SKILLS_DIR / skill_name
+        if runtime.hub.get_skill(skill_name) is not None:
+            runtime.view_skill_with_usage(skill_name=skill_name, session_id=session_id)
+        target_dir = _resolve_skill_dir(skill_name)
         if target_dir.exists():
             SkillUsageTracker.record_view(target_dir)
         meta = get_skill_metadata(skill_name) or {}
@@ -163,7 +191,7 @@ async def handle_create_skill(args: Dict[str, Any], **kwargs) -> Dict[str, Any]:
     try:
         from monika.application.skills.skill_manager import SkillManager
 
-        manager = SkillManager()
+        manager = SkillManager(skills_hub=get_skills_runtime().hub)
         success, message = manager.create_skill(
             name=skill_name,
             content=content,

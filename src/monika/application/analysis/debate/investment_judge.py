@@ -170,15 +170,15 @@ DIRECTIONAL ADJUDICATION RULES:
 If original_context decision is CONFLICT_ADJUDICATION or WAIT or NEUTRAL (Two-Sided Dialectical Debate):
 - Symmetrical Evaluation: Bull Analyst proposes Long setup; Bear Analyst proposes Short/Downside setup.
 - 3-Zone Spatial Dealing Range & Dual-Engine Rules:
-  * DEEP DISCOUNT (dealing range pos <= 0.35) / DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38): Institutional accumulation territory. APPROVE BUY if either:
+  * DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) / DEEP DISCOUNT (dealing range pos <= 0.35): Institutional accumulation territory. APPROVE BUY if either:
     1) Engine 1 (Macro-Aligned/Neutral): Unmitigated Demand OB/FVG retest with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrated risk multiplier 0.75 - 1.0.
     2) Engine 2 (Contra-Macro): DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) or Confirmed Liquidity Sweep of swing low (Turtle Soup) + MSS displacement with net R:R >= 1.50. Downscale risk multiplier to 0.65 - 0.85.
     If contra-macro outside Discount Accumulation and NO confirmed sweep (untethered falling knife), declare final_decision = 'avoid' with risk_multiplier = 0.0.
-  * DEEP PREMIUM (dealing range pos >= 0.65): Institutional distribution territory. APPROVE SELL if either:
+  * PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) / DEEP PREMIUM (dealing range pos >= 0.65): Institutional distribution territory. APPROVE SELL if either:
     1) Engine 1 (Macro-Aligned/Neutral): Unmitigated Supply OB/FVG retest with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrated risk multiplier 0.75 - 1.0.
-    2) Engine 2 (Contra-Macro): Confirmed Liquidity Sweep of swing high + MSS displacement with net R:R >= 1.50. Downscale risk multiplier to 0.65 - 0.85.
-    If contra-macro and NO confirmed sweep (untethered parabolic rally), declare final_decision = 'avoid' with risk_multiplier = 0.0.
-  * EQUILIBRIUM REGIME (0.35 < pos < 0.65): Mid-range environment. Reject ('avoid') if regime_classification is EQUILIBRIUM_DEAD_ZONE_CHOP. Otherwise APPROVE either Long (Option A) or Short (Option B) if backed by verified structural POI (unmitigated FVG, Order Block, or clean breakout beyond local swing high/low) with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrate risk multiplier to 0.70 - 0.85. Only declare 'avoid' if price action is completely directionless with no identifiable structural anchor.
+    2) Engine 2 (Contra-Macro): PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) or Confirmed Liquidity Sweep of swing high + MSS displacement with net R:R >= 1.50. Downscale risk multiplier to 0.65 - 0.85.
+    If contra-macro outside Premium Distribution and NO confirmed sweep (untethered parabolic rally), declare final_decision = 'avoid' with risk_multiplier = 0.0.
+  * EQUILIBRIUM REGIME (0.35 < pos < 0.65) [neutral core band 0.38 < pos < 0.62]: Mid-range environment. Reject ('avoid') if regime_classification is EQUILIBRIUM_DEAD_ZONE_CHOP. Otherwise APPROVE either Long (Option A) or Short (Option B) if backed by verified structural POI (unmitigated FVG, Order Block, or clean breakout beyond local swing high/low) with net R:R >= 1.50 and SL >= 1.0x H4 ATR (or >= 0.95x ATR / <= 0.50x ADR). Calibrate risk multiplier to 0.70 - 0.85. Only declare 'avoid' if price action is completely directionless with no identifiable structural anchor.
 - Trend Climax & Anti-Exhaustion Guard: If ADX > 50 or regime_classification is OVEREXTENDED_RANGE_CEILING_PULLBACK_RISK without a structure breakout, evaluate as potential climax exhaustion rather than fresh breakout. Require retest of structural POI.
 - Minimum Asymmetry: Approve the side that demonstrates verified structural edge, Stop Loss distance >= 1.0x H4 ATR (or ADR-harmonized floor >= 0.95x ATR / <= 0.50x ADR), and net R:R >= 1.50. If both sides lack structural edge, rule 'avoid' with risk_multiplier = 0.0.
 If original_context decision is SELL:

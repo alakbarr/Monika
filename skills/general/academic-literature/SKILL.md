@@ -12,7 +12,7 @@ tags: [arxiv, papers, literature, quantitative_finance, machine_learning, equati
 
 ## 1. Literature Discovery & Retrieval SOP
 - **Target Channels**: arXiv (`q-fin.ST`, `q-fin.TR`, `stat.ML`), SSRN, Journal of Portfolio Management, Journal of Financial Economics.
-- **Search Tooling Chain**: Call `academic_search` or `web_search` with targeted boolean operators (e.g. `"VPIN" AND "order flow toxicity"`, `"TimesFM" AND "time series foundation model"`).
+- **Search Tooling Chain**: Call `search_academic` or `web_search` with targeted boolean operators (e.g. `"VPIN" AND "order flow toxicity"`, `"TimesFM" AND "time series foundation model"`).
 
 ## 2. 5-Point Quantitative Paper Evaluation Rubric
 Rate candidate papers on a 1–5 scale across:
@@ -41,6 +41,6 @@ Rate candidate papers on a 1–5 scale across:
   def calculate_alpha_signal(df: pd.DataFrame) -> pd.Series:
       ...
   ```
-- **Monika Integration Path**: [Target module: e.g. `indicators/timesfm_engine.py` or `analysis/calculators/`]
+- **Monika Integration Path**: [Target module: e.g. `src/monika/infrastructure/ml/timesfm_engine.py` or `src/monika/application/analysis/calculators/`]
 - **Risk Assessment**: [Failure modes and regime vulnerabilities]
 ```

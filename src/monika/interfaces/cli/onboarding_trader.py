@@ -65,7 +65,7 @@ class TraderOnboarding:
 
         console.print(f"\n[bold {BRASS}]Risk Tolerance & Drawdown:[/] ")
         console.print("  1. Conservative (Risk 0.5% / trade, Max Daily DD 2.0%)")
-        console.print("  2. Moderate (Risk 1.0% / trade, Max Daily DD 3.0%)")
+        console.print("  2. Moderate (Risk 1.0% / trade, Max Daily DD 4.0%)")
         console.print("  3. Aggressive (Risk 1.5% / trade, Max Daily DD 5.0%)")
         risk_choice = Prompt.ask("Select risk profile (1/2/3)", choices=["1", "2", "3"], default="2")
 
@@ -80,7 +80,7 @@ class TraderOnboarding:
         else:
             risk_appetite = "moderate"
             risk_pct = 1.0
-            daily_dd = 3.0
+            daily_dd = 4.0
 
         syms_input = Prompt.ask("Primary Symbol Watchlist (comma-separated)", default="XAUUSD, EURUSD, GBPUSD")
         primary_symbols = [s.strip().upper() for s in syms_input.split(",") if s.strip()]

@@ -54,12 +54,12 @@ Produce a structured, high-confidence trading decision following the loaded play
 WORKFLOW:
 PREFETCHED: Review preloaded D1/H4/H1 structure, tick volumes, ADR/ATR, and sentiment.
 OPTIONAL TOOLS (call only if deeper context required):
-- GET_PRICE_DATA: get granular OHLCV or tick data
-- GET_TECHNICAL_ANALYSIS: get multi-timeframe indicators & structure breaks
-- GET_INSTITUTIONAL_DATA: get COT reports and institutional positioning
-- GET_OPTIMAL_INTRADAY_LEVELS: calculate ADR-bounded entry, SL, and TP
-- CALCULATE_POSITION_SIZE: mandatory risk & position size verification for BUY/SELL
-- SUBMIT_ASSET_ANALYSIS: finalize decision
+- get_price_data: get granular OHLCV or tick data
+- get_technical_analysis: get multi-timeframe indicators & structure breaks
+- get_institutional_data: get COT reports and institutional positioning
+- get_optimal_intraday_levels: calculate ADR-bounded entry, SL, and TP
+- calculate_position_size: mandatory risk & position size verification for BUY/SELL
+- submit_asset_analysis: finalize decision
 
 CONFLUENCE SCORING & DETERMINISTIC GROUNDING:
 + Fundamental bias aligns: +2 | Contra-Macro Adjustment: -1 for direct market chase in consolidation; 0 for high-confluence structural limit orders at unmitigated OB/FVG or extreme Discount (<0.35) / Premium (>0.65) dealing range with MSS confirmation.
@@ -741,15 +741,15 @@ class ContextBuilderMixin:
                     h4_impulse_atr = h4_3bar_disp / max(1e-7, h4_atr_est)
 
                     regime_telemetry_tag = "STANDARD_INTRADAY_STRUCTURE"
-                    if abs(h4_impulse_atr) >= 1.50 and (range_pos >= 0.65 or range_pos <= 0.35):
+                    if abs(h4_impulse_atr) >= 1.25 and (range_pos >= 0.65 or range_pos <= 0.35):
                         regime_telemetry_tag = (
-                            "BULLISH_IMPULSE_BREAKOUT -> Engine 1 Trend Continuation (never fade an active >= 1.50x ATR H4 breakout)"
+                            "BULLISH_IMPULSE_BREAKOUT -> Engine 1 Trend Continuation (never fade an active >= 1.25x ATR H4 breakout)"
                             if h4_impulse_atr > 0
-                            else "BEARISH_IMPULSE_BREAKOUT -> Engine 1 Trend Continuation (never fade an active >= 1.50x ATR H4 breakout)"
+                            else "BEARISH_IMPULSE_BREAKOUT -> Engine 1 Trend Continuation (never fade an active >= 1.25x ATR H4 breakout)"
                         )
                     elif 0.40 <= range_pos <= 0.60 and abs(h4_impulse_atr) < 0.25:
                         regime_telemetry_tag = "EQUILIBRIUM_DEAD_ZONE_CHOP (0.40 <= pos <= 0.60 with 3-bar H4 displacement < 0.25x ATR) -> WAIT"
-                    elif range_pos >= 0.62 and h4_impulse_atr < 1.50:
+                    elif range_pos >= 0.62 and h4_impulse_atr < 1.25:
                         regime_telemetry_tag = "PREMIUM_DISTRIBUTION_ZONE (pos >= 0.62) -> institutional Premium value zone favoring SELL ([SHORT_OPTION_B]); DO NOT market-chase BUY at the range ceiling"
                     elif range_pos <= 0.38:
                         regime_telemetry_tag = "DISCOUNT_ACCUMULATION_ZONE (pos <= 0.38) -> institutional Discount value zone favoring BUY ([LONG_OPTION_A]); DO NOT market-chase SELL at the range floor"
@@ -1354,8 +1354,8 @@ Read STEP 0 in your SMC/ICT playbook. You MUST adjust your confluence threshold 
             f'- ZERO-ARITHMETIC BRACKET ADOPTION (`adopted_bracket`): When proposing `BUY` or `SELL`, pass `adopted_bracket="LONG_OPTION_A"` (for `BUY`) or `adopted_bracket="SHORT_OPTION_B"` (for `SELL`) from the pre-computed `DETERMINISTIC INVARIANT ENGINE` block so verified `entry_condition`, `stop_loss`, and `take_profit` are populated automatically without mental floating-point arithmetic errors.\n'
             f"- DETERMINISTIC REGIME & SYNERGY EXECUTION RULES:\n"
             f"  * `EQUILIBRIUM_DEAD_ZONE_CHOP` (`0.40 <= pos <= 0.60` with 3-bar H4 displacement `< 0.25x ATR`) -> `WAIT`.\n"
-            f"  * `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.50x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.\n"
-            f"  * `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.50x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.50x ATR` H4 breakout).\n"
+            f"  * `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.25x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.\n"
+            f"  * `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.25x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.25x ATR` H4 breakout).\n"
             f"  * `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) -> 71.4% empirical reversal trap; favor the `macro` specialist direction.\n"
             f"  * `DISCOUNT_ACCUMULATION_ZONE` (`pos <= 0.38`) -> institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).\n"
             f"- SPECIALIST SYNERGY & CROWDING STATE:\n"
@@ -1390,8 +1390,8 @@ HYPOTHESIS-DRIVEN REASONING DIRECTIVE (Max 2-3 Iterative Turns):
 1. Review the baseline H4 trend, ATR, Dealing Range position, H4 displacement impulse, and macro context in the pre-loaded bundle above.
 2. Apply the DETERMINISTIC REGIME & SYNERGY EXECUTION RULES:
    - `EQUILIBRIUM_DEAD_ZONE_CHOP` (`0.40 <= pos <= 0.60` with 3-bar H4 displacement `< 0.25x ATR`) -> `WAIT`.
-   - `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.50x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.
-   - `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.50x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.50x ATR` H4 breakout).
+   - `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.25x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.
+   - `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.25x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.25x ATR` H4 breakout).
    - `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) -> 71.4% empirical reversal trap; favor the `macro` specialist direction.
    - `DISCOUNT_ACCUMULATION_ZONE` (`pos <= 0.38`) -> institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).
    - Prioritize execution when `Technical` and `Macro` specialists agree (`Tech == Macro`) while `Sentiment` is uncrowded (`Sentiment != Tech`) within valid spatial bounds (`pos <= 0.85` for BUY, `pos >= 0.15` for SELL).

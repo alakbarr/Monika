@@ -17,7 +17,7 @@ tags: [data_science, machine_learning, timesfm, feature_engineering, timeseries,
   $$\Delta P_{\text{norm}} = \frac{P_t - P_{t-1}}{\text{ATR}(14, t)}$$
 
 ## 2. TimesFM Foundation Model Forecasting
-- Integrates with Google TimesFM engine via `indicators/timesfm_engine.py`.
+- Integrates with Google TimesFM engine via `src/monika/infrastructure/ml/timesfm_engine.py`.
 - **Quantile Forecasting**: Generates multi-horizon probabilistic price cones (10th, 50th, 90th quantiles).
 - **Expectancy Gating**: When 90th quantile forecast contradicts technical entry direction $\rightarrow$ downscale risk multiplier to $0.70\times$.
 

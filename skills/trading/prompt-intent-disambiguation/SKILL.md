@@ -1,8 +1,8 @@
 ---
 name: prompt-intent-disambiguation
 description: "Autonomous expansion of brief user queries into institutional analyses."
-category: GENERAL
-version: 1.1.0
+category: TRADING
+version: 1.0.0
 platforms: [windows, linux, macos]
 tags: [prompt_expansion, intent_disambiguation, autonomous_execution, user_interaction, anti_ai_slop, cognitive_anatomy, prompt_anatomy, role, task, context, reasoning, stop_conditions, output]
 ---
@@ -24,9 +24,9 @@ When receiving a brief or open-ended user prompt:
    - **Layer 4: Concrete Trade Plan & Levels** (Specific bias, entry zones, invalidation SL, structural TP, and R:R).
 2. **Execute Supporting Tools Proactively**: Don't just talk about the chart—query the actual data:
    - `get_verified_market_snapshot` or `get_market_quote` for current prices.
-   - `get_nearest_fair_value_gaps` and `get_active_order_blocks` for SMC zones.
+   - `get_fvg_zones` and `get_order_blocks` for SMC zones.
    - `get_optimal_intraday_levels` for structural SL/TP and ADR usage.
-   - `get_bond_yield_spreads` and `get_dxy_trend` for macro backing.
+   - `get_bond_yield_spreads` and `get_dxy` for macro backing.
 3. **Format Answers for High-Density Value**: Use concise headings, bold price levels, and risk-managed execution parameters.
 
 ---

@@ -21,11 +21,12 @@ from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.skills.skills_hub import SkillsHub
+from monika.application.skills.unified_runtime import get_skills_runtime
 
 logger = logging.getLogger("TradingAgent.Tools.SkillTools")
 
-# Global singleton SkillsHub instance
-_SKILLS_HUB = SkillsHub()
+# Global singleton SkillsHub backed by UnifiedSkillsRuntime (SSoT)
+_SKILLS_HUB = get_skills_runtime().hub
 
 
 def get_skills_hub() -> SkillsHub:
@@ -79,11 +80,19 @@ async def handle_skill_view(
     context: Optional[Any] = None,
 ) -> str:
     """Fetch complete instructions and templates for a specific skill."""
-    success, content = _SKILLS_HUB.view_skill(
-        name=params.skill_name,
-        file_path=params.file_path,
-        session_id=params.session_id,
-    )
+    runtime = get_skills_runtime()
+    if _SKILLS_HUB is runtime.hub:
+        _success, content = runtime.view_skill_with_usage(
+            skill_name=params.skill_name,
+            file_path=params.file_path,
+            session_id=params.session_id,
+        )
+    else:
+        _success, content = _SKILLS_HUB.view_skill(
+            name=params.skill_name,
+            file_path=params.file_path,
+            session_id=params.session_id,
+        )
     return content
 
 

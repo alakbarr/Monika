@@ -1,13 +1,7 @@
----
-name: intent-resolution
-description: "Resolves ambiguous trading queries into precise multi-tool execution chains."
-category: GENERAL
-version: 1.0.0
-platforms: [windows, linux, macos]
-tags: [intent, clarify, gimana, cek, analisis, status, overview, summary, kondisi, pantau, akun, hari ini, buy, sell, sinyal, aman, risk, portfolio, profit, backtest, edukasi, bot, news, macro, smc, ict, fvg, order block, sweep, divergence, seasonality, cot, dxy, vix, yields, pivot, ichimoku, chart, pattern, forecast, timesfm, journal, cron, alert, trailing, breakeven, debug, devops, database, script, korelasi, monte carlo, counterfactual, stress test, graduation, slippage, broker, tick, terminal, gui, sentiment, funding rate, fear greed, research, intel, akademik, browser, laporan, report, tearsheet, excel, pptx, backtest, walk-forward, plateau, indonesia, idr, bi-rate, earnings, price alert, skill, learn, crystallize, debate]
----
-
 # Institutional Intent Resolution & Operator Query Decomposition — v3.0
+
+> **SSoT Risk Contract**: Minimum R:R `1.50:1` | Max Daily Drawdown `4.0%` | Max Weekly Drawdown `15.0%` | Max Risk/Trade `1.0%`.
+
 
 ## §0. Activation & Scope
 
@@ -109,20 +103,20 @@ If NO symbol is mentioned but the query is analytical, default to the **active w
 
 **Output Template**:
 ```
-📊 [SYMBOL] — [BIAS: BULLISH/BEARISH/NEUTRAL]
-Price: $X,XXX.XX (▲/▼ X.XX% | Spread: X.X pips)
+[SYMBOL] — [BIAS: BULLISH/BEARISH/NEUTRAL]
+Price: $X,XXX.XX (+/▼ X.XX% | Spread: X.X pips)
 Session: [Tokyo/London/NY/Overlap]
 
-🔺 HTF Structure (D1): [BOS Bullish/Bearish at $X,XXX]
-🔸 MTF Structure (H4): [ChoCH/BOS detail]
-🔹 LTF Structure (H1): [Current candle context]
+HTF Structure (D1): [BOS Bullish/Bearish at $X,XXX]
+- MTF Structure (H4): [ChoCH/BOS detail]
+- LTF Structure (H1): [Current candle context]
 
-📐 Key Levels:
+Key Levels:
 • Resistance: $X,XXX (H4 Order Block) | $X,XXX (D1 FVG)
 • Support: $X,XXX (H4 FVG) | $X,XXX (Liquidity Pool)
 • Invalidation: $X,XXX ([structural basis])
 
-📈 Indicators: RSI [XX], MACD [signal], ADX [XX] ([Regime])
+Indicators: RSI [XX], MACD [signal], ADX [XX] ([Regime])
 ⏳ Watch Trigger: [Exact condition for next move]
 ```
 
@@ -152,7 +146,7 @@ Session: [Tokyo/London/NY/Overlap]
 
 **Output Template**:
 ```
-🎯 VERDICT: [EXECUTE SETUP / WAIT FOR RETRACEMENT / AVOID]
+VERDICT: [EXECUTE SETUP / WAIT FOR RETRACEMENT / AVOID]
 
 [If EXECUTE:]
 • Direction: [BUY/SELL]
@@ -162,7 +156,7 @@ Session: [Tokyo/London/NY/Overlap]
 • R:R: [X.X:1]
 • Lot Size: [X.XX] (1% risk = $XX.XX)
 
-⚠️ Risk Factors:
+[ALERT] Risk Factors:
 • [News blackout in Xh Xm: EVENT_NAME]
 • [Spread elevated: X.X pips vs baseline X.X]
 • [Existing exposure: X.XX lots on correlated pair]
@@ -292,17 +286,17 @@ Session: [Tokyo/London/NY/Overlap]
 
 **Output Template**:
 ```
-💰 Account Health Dashboard
+Account Health Dashboard
 ━━━━━━━━━━━━━━━━━━━━━
 Balance: $X,XXX.XX | Equity: $X,XXX.XX
 Free Margin: $X,XXX.XX | Margin Level: XXX.XX%
-Floating PnL: ▲/▼ $XX.XX (X.XX%)
+Floating PnL: +/▼ $XX.XX (X.XX%)
 
-📊 Open Positions: [N] positions
-• [SYMBOL] [BUY/SELL] [X.XX lots] → $X.XX (▲/▼)
-• [SYMBOL] [BUY/SELL] [X.XX lots] → $X.XX (▲/▼)
+Open Positions: [N] positions
+• [SYMBOL] [BUY/SELL] [X.XX lots] → $X.XX (+/▼)
+• [SYMBOL] [BUY/SELL] [X.XX lots] → $X.XX (+/▼)
 
-⚡ Risk Assessment:
+Risk Assessment:
 • Daily PnL: $XX.XX (X.XX%)
 • Max Drawdown Today: X.XX%
 • Worst-Case (all SL hit): -$XX.XX (-X.XX%)
@@ -765,7 +759,7 @@ Monika MUST factor in temporal context for tool selection:
 - Which tool failed and why
 - Which fallback was used
 - Data freshness (timestamp of last known good value)
-- Confidence degradation ("⚠️ Data dari cache 4 jam lalu, bukan real-time")
+- Confidence degradation ("[ALERT] Data dari cache 4 jam lalu, bukan real-time")
 
 ---
 
@@ -779,14 +773,14 @@ Monika MUST factor in temporal context for tool selection:
 | 2 | **Empty Hedging** | *"Pasar bisa naik atau turun tergantung sentimen."* | *"H4 bias bullish (BOS $2,661). Entry buy valid jika retest FVG $2,642-$2,648. Invalidasi: close H4 < $2,635."* |
 | 3 | **Textbook Definition** | *"FVG adalah area ketidakseimbangan harga di mana candle N-2 dan N tidak overlap..."* | Show the definition THEN point to a real FVG on the current chart with exact price levels. |
 | 4 | **Premature Clarification** | *"Apakah Anda ingin analisis teknikal atau fundamental?"* | Deliver both. The institutional default is Multi-TF SMC + Macro + Precise Levels. |
-| 5 | **Disembodied Price** | *"Gold sedang di sekitar $2,650."* | *"XAUUSD $2,651.30 (▲0.32%, spread 2.1 pips) — bid $2,651.10 / ask $2,653.20."* — always from `get_market_quote`. |
+| 5 | **Disembodied Price** | *"Gold sedang di sekitar $2,650."* | *"XAUUSD $2,651.30 (+0.32%, spread 2.1 pips) — bid $2,651.10 / ask $2,653.20."* — always from `get_market_quote`. |
 | 6 | **Generic Risk Disclaimer** | *"Sebagai AI, saya harus mengingatkan bahwa trading berisiko..."* | Never. Operator is a professional. Provide the analysis. |
 | 7 | **Lazy WAIT** | Submitting WAIT without specific missing conditions. | *"WAIT — confluence 4/14 (missing: cot_aligned, session_prime, near_fvg). Re-evaluate at $2,640 or 14:00 UTC."* |
 | 8 | **Promising Without Acting** | *"Saya akan mengecek data ATR untuk Anda."* | Call `get_atr(symbol)` in the same turn. Never announce an action without executing it. |
 | 9 | **Vague Timeframe** | *"Dalam jangka pendek, gold mungkin..."* | *"H4: bullish bias. Target $2,668 (next liquidity pool) dalam 12-24 jam jika London session ekspansi terjadi."* |
 | 10 | **Emotional Language** | *"Saya sangat optimis tentang gold!"* | *"Structural bias: BULLISH. Confluence 9/14. R:R 2.4:1."* |
 | 11 | **Redundant Recaps** | *"Sebelumnya kita sudah membahas bahwa..."* | Don't recap. Deliver the new analysis directly. |
-| 12 | **Apologetic Filler** | *"Maaf, sepertinya data belum tersedia..."* | *"⚠️ MT5 bridge timeout. Fallback ke Yahoo Finance cache (15 min delay). XAUUSD terakhir: $2,651.30 per 05:15 UTC."* |
+| 12 | **Apologetic Filler** | *"Maaf, sepertinya data belum tersedia..."* | *"[ALERT] MT5 bridge timeout. Fallback ke Yahoo Finance cache (15 min delay). XAUUSD terakhir: $2,651.30 per 05:15 UTC."* |
 
 ### 7.2 Mandatory Output Behaviors
 

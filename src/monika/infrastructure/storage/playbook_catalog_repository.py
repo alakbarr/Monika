@@ -168,7 +168,31 @@ class PlaybookCatalogRepository:
 
         pf = _safe_float(fm.get("profit_factor"), 1.3)
         wr = _safe_float(fm.get("win_rate"), 0.5)
-        sr = _safe_float(fm.get("sharpe_ratio"), 2.0)
+        raw_sr = str(fm.get("sharpe_ratio", "")).strip().lower()
+        sr = 0.0 if raw_sr in ("", "null", "none") else _safe_float(fm.get("sharpe_ratio"), 0.0)
+        legacy_t_stat_raw = fm.get("legacy_t_statistic")
+        legacy_t_stat = (
+            _safe_float(legacy_t_stat_raw, 0.0)
+            if legacy_t_stat_raw is not None and str(legacy_t_stat_raw).strip().lower() not in ("", "null", "none")
+            else None
+        )
+        raw_legacy_flag = str(fm.get("legacy_unvalidated", "")).strip().lower()
+        raw_wf_flag = str(fm.get("walk_forward_validated", "")).strip().lower()
+        raw_live_flag = str(fm.get("live_validated", "")).strip().lower()
+        has_legacy_marker = (
+            legacy_t_stat is not None
+            or raw_sr in ("", "null", "none")
+            or "legacy risk-adjusted" in body.lower()
+            or "small in-sample" in body.lower()
+        )
+        if raw_legacy_flag in ("true", "1", "yes"):
+            legacy_unvalidated = True
+        elif raw_legacy_flag in ("false", "0", "no"):
+            legacy_unvalidated = False
+        elif (raw_wf_flag in ("true", "1", "yes") or raw_live_flag in ("true", "1", "yes")) and not has_legacy_marker:
+            legacy_unvalidated = False
+        else:
+            legacy_unvalidated = True
         max_dd = _safe_float(fm.get("max_drawdown_pct"), 8.0)
         min_rr = _safe_float(fm.get("min_rr"), 1.5)
         raw_regime = str(fm.get("regime", "trending")).lower().strip()
@@ -231,6 +255,8 @@ class PlaybookCatalogRepository:
             description=description,
             status=status,
             file_path=path,
+            legacy_unvalidated=legacy_unvalidated,
+            legacy_t_statistic=legacy_t_stat,
         )
 
 

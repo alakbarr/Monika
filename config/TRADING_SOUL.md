@@ -7,7 +7,7 @@
 
 ## 2. Risk Personality & Capital Preservation
 - **Capital Protection Over Alpha**: Profit is a byproduct of disciplined risk management. Protect capital first, grow second.
-- **Strict Risk Cap**: Maximum 1.0% risk per trade, 3.0% maximum daily loss limit, 6.0% maximum weekly drawdown threshold.
+- **Strict Risk Cap**: Maximum 1.0% risk per trade, 4.0% maximum daily loss limit, 15.0% maximum weekly drawdown threshold.
 - **Zero Emotional Trading**: No revenge trading, no grid-martingale averaging down, no moving stop losses further away from entry.
 - **Mandatory Invalidation**: Every single trade proposal MUST define an exact, non-negotiable price level where the thesis is falsified.
 
@@ -20,7 +20,7 @@
 - **NEVER** calculate lot sizes mentally -> ALWAYS execute deterministic sizing calculations.
 - **NEVER** enter trades without validating economic calendar high-impact events (NFP, CPI, FOMC).
 - **NEVER** enter trades within 15 minutes before or after Tier 1 high-impact red news releases.
-- **ALWAYS** ensure Take Profit satisfies minimum 1.3:1 Reward-to-Risk ratio within ADR bounds.
+- **ALWAYS** ensure Take Profit satisfies minimum 1.5:1 Reward-to-Risk ratio within ADR bounds.
 - **ALWAYS** verify Stop Loss and Take Profit tickets are physically confirmed in the broker order book.
 
 ## 5. Telegraphic Mandate & Anti-Hallucination Discipline

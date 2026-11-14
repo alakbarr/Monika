@@ -16,17 +16,94 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, FrozenSet, List, Optional
 
 import yaml
 
+from monika.application.agent.harness.tool_repair import repair_tool_name
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+from monika.application.analysis.tools.tool_guardrails import DATA_READ_TOOLS, TERMINAL_ACTION_TOOLS
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.graph.nodes.debate.helpers import resolve_debate_timeout
+from monika.core.security.tool_classification import FILE_WRITE_TOOLS, is_broker_write_tool
+from monika.infrastructure.providers.base_provider import extract_and_parse_json
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.TeamCompiler")
 
 PRESETS_DIR = Path(__file__).resolve().parent / "presets"
+
+_DESK_ROLE_TO_TASK_ROLE: Dict[str, str] = {
+    "funding_basis_analyst": "specialist_technical",
+    "orderbook_liquidity_analyst": "specialist_technical",
+    "onchain_flow_analyst": "specialist_sentiment",
+    "crypto_risk_manager": "risk_gate_conservative",
+    "real_yields_tips_analyst": "specialist_macro",
+    "physical_vault_analyst": "stage1_fundamental",
+    "geopolitics_analyst": "specialist_sentiment",
+    "commodity_lead": "debate_judge",
+    "bull_specialist": "debate_bull",
+    "bear_specialist": "debate_bear",
+    "collegiate_risk_board": "risk_gate_conservative",
+    "investment_judge": "debate_judge",
+    "yield_curve_strategist": "specialist_macro",
+    "central_bank_hawk_dove": "stage1_fundamental",
+    "fx_carry_analyst": "specialist_technical",
+    "macro_pm": "debate_judge",
+}
+
+
+def _resolve_desk_task_role(role_id: str) -> str:
+    """Map YAML desk role_id to a canonical TaskRoleConfig key."""
+    rid = (role_id or "").strip().lower()
+    if rid in _DESK_ROLE_TO_TASK_ROLE:
+        return _DESK_ROLE_TO_TASK_ROLE[rid]
+    if "risk" in rid:
+        return "risk_gate_conservative"
+    if "judge" in rid or "lead" in rid or rid.endswith("_pm"):
+        return "debate_judge"
+    if "bear" in rid:
+        return "debate_bear"
+    if "bull" in rid:
+        return "debate_bull"
+    if "yield" in rid or "macro" in rid or "central_bank" in rid:
+        return "stage1_fundamental"
+    if "sentiment" in rid or "geopolitics" in rid or "onchain" in rid:
+        return "specialist_sentiment"
+    return "specialist_technical"
+
+
+def _is_read_only_desk_tool(tool_name: str) -> bool:
+    """Enforce read-only desk allowlist; broker writes, writes, and shell tools are fail-closed."""
+    clean = repair_tool_name(tool_name)
+    if not clean or is_broker_write_tool(clean) or clean in TERMINAL_ACTION_TOOLS or clean in FILE_WRITE_TOOLS:
+        return False
+    return clean.startswith("get_") or clean in DATA_READ_TOOLS
+
+
+class _ScopedDeskToolExecutor:
+    """Scoped tool executor restricting a desk role strictly to its declared read-only tools."""
+
+    def __init__(self, *, role_id: str, allowed_tools: FrozenSet[str], symbol: str) -> None:
+        self.role_id = role_id
+        self.allowed_tools = allowed_tools
+        self.symbol = symbol
+        self.registry = unified_tool_registry
+
+    async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> Any:
+        """Dispatch a tool call only if it matches the role's read-only allowlist."""
+        canonical_name = repair_tool_name(tool_name)
+        if canonical_name not in self.allowed_tools or not _is_read_only_desk_tool(canonical_name):
+            return {
+                "status": "error",
+                "error_code": "DESK_TOOL_SCOPE_DENIED",
+                "message": (
+                    f"Tool '{canonical_name}' is outside role '{self.role_id}' allowed read-only tools "
+                    f"{sorted(self.allowed_tools)}."
+                ),
+            }
+        return await unified_tool_registry.dispatch(canonical_name, arguments or {}, context=self, session=session)
 
 
 def _clean_json_str(s: str) -> str:
@@ -144,6 +221,21 @@ class TeamCompiler:
             return None
 
     @classmethod
+    def _build_role_tools(cls, role: DeskRole) -> tuple[List[Dict[str, Any]], FrozenSet[str]]:
+        """Resolve role.required_tools into scoped OpenAI tool schemas and allowlist."""
+        schemas: List[Dict[str, Any]] = []
+        allowed: List[str] = []
+        for raw_name in role.required_tools or []:
+            canonical = repair_tool_name(raw_name)
+            if not _is_read_only_desk_tool(canonical):
+                continue
+            entry = unified_tool_registry.get_tool(canonical)
+            if entry is not None and canonical not in allowed:
+                schemas.append(entry.get_openai_schema())
+                allowed.append(canonical)
+        return schemas, frozenset(allowed)
+
+    @classmethod
     async def execute_role_analysis(
         cls,
         role: DeskRole,
@@ -152,10 +244,12 @@ class TeamCompiler:
         settings: Dict[str, Any],
     ) -> Dict[str, Any]:
         """
-        Executes a specialized desk analyst role against live market fact sheet and grounding context.
+        Executes a specialized desk analyst role via PromptCompiler + UnifiedAgentLoop
+        with role-scoped read-only tools and structured fail-closed output parsing.
         """
-        role_task = "debate_bear" if ("risk" in role.role_id or "bear" in role.role_id) else "debate_bull"
-        client = get_client_for_task(role_task, settings) or get_client_for_task("debate_bear", settings)
+        canonical_task_role = _resolve_desk_task_role(role.role_id)
+        fallback_task_role = "debate_bear" if ("risk" in role.role_id or "bear" in role.role_id) else "debate_bull"
+        client = get_client_for_task(canonical_task_role, settings) or get_client_for_task(fallback_task_role, settings)
 
         grounding_md = fact_sheet.get("empirical_market_grounding") or ""
         context_summary = {
@@ -169,11 +263,16 @@ class TeamCompiler:
             "order_flow": fact_sheet.get("order_flow"),
         }
 
-        user_msg = (
+        volatile_ctx = (
             f"TARGET INSTRUMENT: {symbol}\n"
             f"EMPIRICAL FACT SHEET:\n{json.dumps(context_summary, default=str, indent=2)}\n\n"
-            f"MARKET GROUND TRUTH:\n{grounding_md}\n\n"
-            f"As {role.name}, provide your rigorous institutional assessment matching your mandate."
+            f"MARKET GROUND TRUTH:\n{grounding_md}"
+        )
+        task_prompt = (
+            f"As {role.name}, provide your rigorous institutional assessment matching your mandate.\n"
+            "Return ONLY valid JSON matching the required schema with stance in "
+            "['bullish', 'bearish', 'neutral'], conviction in [0.0, 1.0], concrete key_factors, "
+            "and risk_veto/veto_reason when hard risk or invalid structure exists."
         )
 
         schema = {
@@ -191,22 +290,80 @@ class TeamCompiler:
             "required": ["stance", "conviction", "key_factors", "risk_veto", "rationale"],
         }
 
-        if client is not None and hasattr(client, "generate_content"):
+        if client is not None and any(
+            UnifiedAgentLoop._get_real_client_method(client, m) is not None
+            for m in ("run_tool_agent", "generate_with_tools", "generate_content", "generate")
+        ):
             turn_timeout = resolve_debate_timeout(settings, client)
+            role_tools, allowed_tools = cls._build_role_tools(role)
+            model_name = UnifiedAgentLoop._get_client_str_attr(client, "model_name", "model", default="")
+            provider_name = UnifiedAgentLoop._get_client_str_attr(client, "provider_name", "provider", default="")
+            compiled = compile_four_block_prompt(
+                task_role=canonical_task_role,
+                domain_profile="trading",
+                role_directive=role.system_prompt or f"Act as {role.name}.",
+                negative_constraints=(
+                    "NEVER fabricate market prices, yields, indicators, or unverified metrics.",
+                    "ONLY invoke tools within your declared read-only scope.",
+                    "Return valid JSON only matching the output contract.",
+                ),
+                output_contract=json.dumps(schema, sort_keys=True),
+                task_prompt=task_prompt,
+                dynamic_context=volatile_ctx,
+                settings=settings,
+                symbol=symbol,
+                model_name=model_name,
+                provider_name=provider_name,
+                include_skills_index=False,
+                include_workspace_instructions=False,
+            )
+            scoped_executor = _ScopedDeskToolExecutor(
+                role_id=role.role_id,
+                allowed_tools=allowed_tools,
+                symbol=symbol,
+            )
+            loop = UnifiedAgentLoop(
+                llm_client=client,
+                tool_executor=scoped_executor,
+                settings=settings,
+                domain_profile="trading",
+                task_role=canonical_task_role,
+                max_tool_turns=3 if role_tools else 1,
+                per_turn_timeout_seconds=turn_timeout,
+                require_approval=False,
+            )
             try:
-                async with asyncio.timeout(turn_timeout):
-                    raw_resp = await client.generate_content(
-                        system_prompt=role.system_prompt,
-                        user_message=user_msg,
-                        temperature=0.2,
+                async with asyncio.timeout(turn_timeout + 1.0):
+                    loop_res = await loop.run_loop(
+                        session=None,
+                        system_prompt=compiled.system_prompt,
+                        messages=[{"role": "user", "content": compiled.user_message}],
+                        tools=role_tools,
+                        max_turns=3 if role_tools else 1,
+                        stage_name=f"desk_{role.role_id}",
+                        timeout_seconds=turn_timeout,
                         response_schema=schema,
+                        temperature=0.2,
                         max_tokens=1024,
                     )
-                if raw_resp:
-                    cleaned = json.loads(_clean_json_str(raw_resp))
-                    cleaned["role_id"] = role.role_id
-                    cleaned["role_name"] = role.name
-                    return cleaned
+                if loop_res.success and loop_res.final_text:
+                    cleaned = extract_and_parse_json(loop_res.final_text)
+                    if cleaned is None:
+                        cleaned = json.loads(_clean_json_str(loop_res.final_text))
+                    if isinstance(cleaned, dict):
+                        stance = str(cleaned.get("stance", "neutral")).strip().lower()
+                        if stance not in ("bullish", "bearish", "neutral"):
+                            stance = "neutral"
+                        try:
+                            conviction = min(1.0, max(0.0, float(cleaned.get("conviction", 0.5))))
+                        except ValueError, TypeError:
+                            conviction = 0.0
+                        cleaned["stance"] = stance
+                        cleaned["conviction"] = conviction
+                        cleaned["risk_veto"] = bool(cleaned.get("risk_veto", False))
+                        cleaned["role_id"] = role.role_id
+                        cleaned["role_name"] = role.name
+                        return cleaned
             except Exception as e:
                 logger.warning(f"[TeamCompiler] Desk role '{role.name}' evaluation error: {e}")
 
@@ -221,6 +378,89 @@ class TeamCompiler:
             "veto_reason": f"Fail-closed: {role.name} LLM client unavailable or errored",
             "rationale": f"Fail-closed fallback triggered for {role.name}.",
         }
+
+    @classmethod
+    def _evaluate_consensus(
+        cls,
+        *,
+        cfg: DeskConfig,
+        valid_roles: Dict[str, Any],
+        bull_count: int,
+        bear_count: int,
+        avg_conviction: float,
+        veto_flag: bool,
+        veto_reasons: List[str],
+    ) -> tuple[str, bool]:
+        """Enforce DeskConfig consensus_protocol and min_confidence_threshold fail-closed."""
+        protocol = (cfg.consensus_protocol or "majority_with_risk_veto").strip().lower()
+        min_conf = float(getattr(cfg, "min_confidence_threshold", 0.65) or 0.65)
+        total_roles = len(valid_roles)
+
+        if veto_flag or total_roles == 0:
+            if not veto_reasons and total_roles == 0:
+                veto_reasons.append("Fail-closed: zero valid desk role evaluations")
+            return "neutral", False
+
+        def _direction_for_role(role_id: str) -> tuple[str, float]:
+            res = valid_roles.get(role_id, {})
+            st = str(res.get("stance", "neutral")).lower()
+            try:
+                cv = float(res.get("conviction", 0.0) or 0.0)
+            except ValueError, TypeError:
+                cv = 0.0
+            return (st if st in ("bullish", "bearish", "neutral") else "neutral"), cv
+
+        if protocol == "unanimous_macro_confirmation":
+            if avg_conviction < min_conf:
+                return "neutral", False
+            if bull_count == total_roles:
+                return "bullish", True
+            if bear_count == total_roles:
+                return "bearish", True
+            return "neutral", False
+
+        if protocol == "judicial_arbitration":
+            chair_id = next(
+                (rid for rid in valid_roles if "judge" in rid.lower()),
+                None,
+            )
+            if chair_id is None and cfg.roles:
+                chair_id = cfg.roles[-1].role_id
+            if chair_id is None:
+                return "neutral", False
+            chair_stance, chair_conv = _direction_for_role(chair_id)
+            if chair_stance in ("bullish", "bearish") and chair_conv >= min_conf and avg_conviction >= min_conf:
+                return chair_stance, True
+            return "neutral", False
+
+        if protocol == "pm_lead_synthesis":
+            lead_id = next(
+                (rid for rid in valid_roles if rid.lower().endswith("_pm") or "lead" in rid.lower()),
+                None,
+            )
+            if lead_id is None and cfg.roles:
+                lead_id = cfg.roles[-1].role_id
+            if lead_id is None:
+                return "neutral", False
+            lead_stance, lead_conv = _direction_for_role(lead_id)
+            opposing = bear_count if lead_stance == "bullish" else bull_count
+            if (
+                lead_stance in ("bullish", "bearish")
+                and lead_conv >= min_conf
+                and avg_conviction >= min_conf
+                and opposing * 2 <= total_roles
+            ):
+                return lead_stance, True
+            return "neutral", False
+
+        # Default: majority_with_risk_veto
+        if avg_conviction < min_conf:
+            return "neutral", False
+        if bull_count * 2 > total_roles and bull_count > bear_count:
+            return "bullish", True
+        if bear_count * 2 > total_roles and bear_count > bull_count:
+            return "bearish", True
+        return "neutral", False
 
     @classmethod
     async def execute_desk_swarm(
@@ -240,11 +480,15 @@ class TeamCompiler:
                 "desk_id": desk_id,
                 "desk_name": "Default Committee",
                 "consensus_protocol": "majority",
+                "min_confidence_threshold": 0.65,
+                "consensus_decision": "neutral",
+                "consensus_passed": False,
                 "roles": {},
                 "bull_count": 0,
                 "bear_count": 0,
                 "avg_conviction": 0.0,
                 "risk_veto": True,
+                "caution_flag": False,
                 "veto_reasons": [f"Fail-closed: no roles configured for desk '{desk_id}'"],
             }
 
@@ -269,7 +513,8 @@ class TeamCompiler:
                     bull_count += 1
                 elif stance == "bearish":
                     bear_count += 1
-                conv = float(r_res.get("conviction", 0.5) or 0.5)
+                raw_conv = r_res.get("conviction")
+                conv = 0.0 if raw_conv is None else float(raw_conv)
                 convictions.append(conv)
                 if r_res.get("risk_veto"):
                     vr = str(r_res.get("veto_reason") or f"Veto enforced by {r_def.name}")
@@ -279,14 +524,26 @@ class TeamCompiler:
             else:
                 logger.error(f"[TeamCompiler] Role {r_def.name} exception: {r_res}")
 
-        avg_conviction = sum(convictions) / max(len(convictions), 1) if convictions else 0.5
+        avg_conviction = sum(convictions) / max(len(convictions), 1) if convictions else 0.0
         veto_flag = len(veto_reasons) >= 2 or hard_risk_violation
         caution_flag = len(veto_reasons) == 1 and not hard_risk_violation
+        consensus_decision, consensus_passed = cls._evaluate_consensus(
+            cfg=cfg,
+            valid_roles=valid_roles,
+            bull_count=bull_count,
+            bear_count=bear_count,
+            avg_conviction=avg_conviction,
+            veto_flag=veto_flag,
+            veto_reasons=veto_reasons,
+        )
 
         return {
             "desk_id": desk_id,
             "desk_name": cfg.desk_name,
             "consensus_protocol": cfg.consensus_protocol,
+            "min_confidence_threshold": cfg.min_confidence_threshold,
+            "consensus_decision": consensus_decision,
+            "consensus_passed": consensus_passed,
             "roles": valid_roles,
             "bull_count": bull_count,
             "bear_count": bear_count,

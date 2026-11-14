@@ -10,7 +10,7 @@ tags: [risk, lot, drawdown, sl, invalidation, margin, risk_management, position_
 # Risk Management Principles & Capital Preservation Fortress
 
 ## 1. Mathematical Position Sizing & Formulas
-Position sizing is deterministically computed by `execution/service/sizing_calculator.py` using fixed fractional risk:
+Position sizing is deterministically computed by `src/monika/domain/execution/sizing_calculator.py` and `src/monika/domain/risk/position_sizing.py` (`calculate_position_size` tool) using fixed fractional risk:
 
 $$\text{Risk Amount (\$) } = \text{Account Equity} \times \text{Risk Percentage (e.g. 1.0\%)}$$
 $$\text{Lot Size} = \frac{\text{Risk Amount (\$) }}{\text{SL Distance (Points)} \times \text{Tick Value per Point}}$$
@@ -24,9 +24,9 @@ $$\text{Lot Size} = \frac{\text{Risk Amount (\$) }}{\text{SL Distance (Points)} 
 
 ## 2. Mandatory Stop Loss & Take Profit Invariants
 - **Structural Placement**: SL MUST be placed strictly beyond a verified swing high/low, Order Block boundary, or FVG invalidation (with a 0.15–0.25x ATR buffer).
-- **ATR Distance Floor**: SL distance MUST be $\ge 0.5\times\text{ ATR}(14, \text{H4})$ to ensure the position is not stopped out by spread or micro-noise.
-- **ADR Distance Ceiling**: SL distance should generally be $\le 40\%$ of 5-day ADR, or up to $1.25\times\text{ ATR}(14, \text{H4})$ during contracting or volatile ADR regimes.
-- **Take Profit Target Band**: TP must land inside $40\%\text{--}85\%$ of ADR at a verified structural level.
+- **ATR Distance Floor**: SL distance MUST be $\ge 1.0\times\text{ ATR}(14, \text{H4})$ (or ADR-harmonized floor $\ge 0.95\times\text{ATR}$ / $\le 50\%$ ADR) to ensure the position is not stopped out by spread or micro-noise.
+- **ADR Distance Ceiling**: Intraday SL distance MUST stay $\le 35\%$ of Daily ADR (or adaptive volatile ceiling $\le \max(50\%\text{ ADR}, 1.35\times\text{ATR}(14, \text{H4}))$).
+- **Take Profit Target Band**: TP must land inside $50\%\text{--}80\%$ of Daily ADR at a verified structural level.
 - **Reward-to-Risk (R:R)**: Minimum $1.50:1$ (hard floor for intraday execution); preferred target $1:2.00$ or higher.
 - **SL Tampering Prohibition**: NEVER widen or remove a stop loss post-execution.
 
