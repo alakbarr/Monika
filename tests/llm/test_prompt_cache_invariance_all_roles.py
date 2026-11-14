@@ -46,7 +46,7 @@ from monika.infrastructure.providers.openai_provider import OpenAIProvider
 # ------------------------------------------------------------------------------
 
 EXEMPT_ROLES = {
-    # System 1 / JEV Reflex Models (10 roles) — Sub-100ms non-caching by design
+    # System 1 / JEV Reflex Models (11 roles) — Sub-100ms non-caching by design
     "stage1_shadow_check",
     "pattern_context_verifier",
     "jev_debate_evaluator",
@@ -57,6 +57,7 @@ EXEMPT_ROLES = {
     "jev_confluence_gate",
     "jev_session_timing_gate",
     "jev_telegram_intent",
+    "jev_thinking_router",
     # Audio Role (1 role) — Audio ingestion via Whisper Large v3
     "voice_transcription",
 }
@@ -124,11 +125,12 @@ CACHEABLE_ROLE_SPECS: Dict[str, RoleSpec] = {
     ),
     "specialist_macro": RoleSpec("specialist_macro", "G3_SPECIALIST", "gemini", "gemini-3.5-flash-lite", 21000),
     "sentiment_analyst": RoleSpec("sentiment_analyst", "G3_SPECIALIST", "gemini", "gemini-3.5-flash-lite", 21000),
-    # Subsystem G4: Debate (4 roles)
+    # Subsystem G4: Debate (5 roles)
     "debate_bull": RoleSpec("debate_bull", "G4_DEBATE", "glm", "glm-5.3-flash", 2000),
     "debate_bear": RoleSpec("debate_bear", "G4_DEBATE", "glm", "glm-5.3-flash", 2000),
     "debate_judge": RoleSpec("debate_judge", "G4_DEBATE", "gemini", "gemini-3.8-flash", 21000),
     "stage2_adjudicator": RoleSpec("stage2_adjudicator", "G4_DEBATE", "minimax", "minimax-m3.1-flash", 2000),
+    "adjudication_verifier": RoleSpec("adjudication_verifier", "G4_DEBATE", "gemini", "gemini-3.5-flash-lite", 21000),
     # Subsystem G5: Risk (8 roles)
     "risk_gate_conservative": RoleSpec(
         "risk_gate_conservative",
@@ -431,13 +433,13 @@ def simulate_role_prompt_construction(
 
 
 def test_taxonomy_classification_and_completeness():
-    """Verify that all 62 task roles in Monika are partitioned into 51 cacheable and 11 exempt roles."""
+    """Verify that all 64 task roles in Monika are partitioned into 52 cacheable and 12 exempt roles."""
     all_roles_set = set(ALL_TASK_ROLES)
     cacheable_set = set(CACHEABLE_ROLE_SPECS.keys())
 
-    assert len(all_roles_set) == 62, f"Expected 62 roles, got {len(all_roles_set)}"
-    assert len(EXEMPT_ROLES) == 11, f"Expected 11 exempt roles, got {len(EXEMPT_ROLES)}"
-    assert len(cacheable_set) == 51, f"Expected 51 cacheable roles, got {len(cacheable_set)}"
+    assert len(all_roles_set) == 64, f"Expected 64 roles, got {len(all_roles_set)}"
+    assert len(EXEMPT_ROLES) == 12, f"Expected 12 exempt roles, got {len(EXEMPT_ROLES)}"
+    assert len(cacheable_set) == 52, f"Expected 52 cacheable roles, got {len(cacheable_set)}"
 
     # Partition check: No overlap and exhaustive union
     assert cacheable_set.isdisjoint(EXEMPT_ROLES), "Overlap between cacheable and exempt roles!"
@@ -697,10 +699,10 @@ async def test_subsystem_g8_chat_turn_0_invariance_and_snapshot_placement():
 
 
 def test_exempt_roles_explicitly_documented_and_non_caching():
-    """Verify that all 11 exempt roles are documented and confirmed non-caching by architectural design."""
-    assert len(EXEMPT_ROLES) == 11
-    # 10 JEV System 1 reflex roles
+    """Verify that all 12 exempt roles are documented and confirmed non-caching by architectural design."""
+    assert len(EXEMPT_ROLES) == 12
+    # 11 JEV System 1 reflex roles
     jev_roles = [r for r in EXEMPT_ROLES if r.startswith("jev_") or "shadow" in r or "pattern" in r]
-    assert len(jev_roles) == 10
+    assert len(jev_roles) == 11
     # 1 Audio role
     assert "voice_transcription" in EXEMPT_ROLES

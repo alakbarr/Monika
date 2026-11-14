@@ -28,13 +28,15 @@ from monika.core.security.tool_classification import ToolCapability
 from monika.domain.ports import ApprovalHubPort, RiskStateQueryPort, ToolDispatchPort
 
 
-def test_domain_ports_and_62_task_roles() -> None:
+def test_domain_ports_and_64_task_roles() -> None:
     assert RiskStateQueryPort is not None
     assert ApprovalHubPort is not None
     assert ToolDispatchPort is not None
-    assert len(ALL_TASK_ROLES) == 62
+    assert len(ALL_TASK_ROLES) == 64
     assert ALL_49_ROLES is ALL_TASK_ROLES
     for role in (
+        "adjudication_verifier",
+        "jev_thinking_router",
         "coding_agent",
         "code_reviewer",
         "repo_researcher",

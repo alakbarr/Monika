@@ -42,6 +42,8 @@ from monika.application.analysis.validators.adjudication_verifier import (
     verify_adjudication,
 )
 from monika.application.graph.team_compiler import TeamCompiler
+from monika.core.config.profile_applicator import ALL_TASK_ROLES
+from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES
 from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
@@ -710,7 +712,9 @@ async def test_session_scoped_tool_state_isolation(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_adjudication_verifier_role_and_deterministic_fail_closed(monkeypatch: pytest.MonkeyPatch):
-    assert ROLE_ALIASES.get("adjudication_verifier") == "fundamental_verifier"
+    assert "adjudication_verifier" in ALL_TASK_ROLES
+    assert "adjudication_verifier" not in ROLE_ALIASES
+    assert "adjudication_verifier" in ROLE_CAPABILITY_PROFILES
 
     det_fail = _deterministic_adjudication_audit(
         specialist_biases={"macro": "BEARISH", "technical": "BEARISH", "sentiment": "BEARISH"},
