@@ -941,6 +941,7 @@ class DynamicSubagentPool:
             "get_spread_snapshot",
             "web_search",
             "get_fedwatch_probabilities",
+            "get_central_bank_expectations",
             "get_treasury_yields",
             "get_interest_rates",
             "get_eia_oil_inventory",

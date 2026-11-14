@@ -93,3 +93,25 @@ def test_research_intent_includes_macro_tools(router):
     assert "get_treasury_yields" in tool_names
     assert "get_interest_rates" in tool_names
     assert "get_eia_oil_inventory" in tool_names
+
+
+def test_macro_analysis_query_does_not_steal_slots_for_chart_tools(router):
+    """Verify pure macro queries with generic 'analisis' retain macro tools including central bank expectations."""
+    from monika.application.analysis.subagent_spawner import DynamicSubagentPool
+
+    query = (
+        "Analisis peluang kemungkinan keputusan suku bunga The Fed September 2026 yang akan "
+        "diumumkan dalam beberapa jam ke depan. Di CME Fedwatch proyeksinya 89% menaikkan suku bunga."
+    )
+    routed = router.route_tools_for_query(query)
+    routed_names = {t["name"] for t in routed}
+    assert "get_central_bank_expectations" in routed_names
+    assert "get_chart" not in routed_names
+    assert "get_smc_zones" not in routed_names
+
+    pool = DynamicSubagentPool()
+    specs = pool.decompose_research_query(query=query, base_system_prompt="Base", available_tools=routed)
+    macro_spec = next(s for s in specs if s.worker_id == "worker_macro")
+    macro_names = {t["name"] for t in macro_spec.tools}
+    assert "get_central_bank_expectations" in macro_names
+    assert 7 <= len(macro_names) <= 12

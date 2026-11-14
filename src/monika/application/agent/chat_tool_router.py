@@ -151,7 +151,7 @@ class ChatToolRouter:
     )
 
     TECHNICAL_PATTERNS = re.compile(
-        r"\b(chart|grafik|teknikal|technical|indikator|indicator|rsi|macd|ema|sma|smc|ict|fvg|order\s*block|ob|swing|support|resistance|bos|choch|fibonacci|fibo|adr|range|level|regime|trend|trending|ranging|momentum|harga|price|quote|(?:exchange\s*rate|rate\s*of\s*change|roc)|spread|candle|analisis|setup|sinyal|signal|sweep|liquidity\s*sweep|pattern|pattern\s*similarity|pola|smt|smt\s*divergence|divergence|divergensi|pivot|camarilla|woodie|ichimoku|tenkan|kijun|cloud|awan|harmoni|harmonic|gartley|bat|butterfly|crab|double\s*top|double\s*bottom|head\s*and\s*shoulders|h&s|ih&s|stochastic|seasonality|musiman)\b",
+        r"\b(chart|grafik|teknikal|technical|indikator|indicator|rsi|macd|ema|sma|smc|ict|fvg|order\s*block|ob|swing|support|resistance|bos|choch|fibonacci|fibo|adr|range|level|regime|trend|trending|ranging|momentum|harga|price|quote|(?:exchange\s*rate|rate\s*of\s*change|roc)|spread|candle|setup|sinyal|signal|sweep|liquidity\s*sweep|pattern|pattern\s*similarity|pola|smt|smt\s*divergence|divergence|divergensi|pivot|camarilla|woodie|ichimoku|tenkan|kijun|cloud|awan|harmoni|harmonic|gartley|bat|butterfly|crab|double\s*top|double\s*bottom|head\s*and\s*shoulders|h&s|ih&s|stochastic|seasonality|musiman)\b",
         re.IGNORECASE,
     )
 
@@ -1019,26 +1019,56 @@ class ChatToolRouter:
                     logger.info(f"ChatToolRouter: Selected GENERAL RESEARCH intent ({len(selected)} tools)")
                     return self._finalize_selected(selected, intent_domain="research")
 
-            research_tool_names = [
-                "web_search",
-                "read_url",
-                "browser",
-                "search_academic",
-                "search_social_sentiment",
-                "get_fedwatch_probabilities",
-                "get_central_bank_expectations",
-                "get_treasury_yields",
-                "get_interest_rates",
-                "get_eia_oil_inventory",
-                "diff_central_bank_documents",
-                "get_economic_calendar",
-                "get_earnings_calendar",
-                "get_indonesia_macro",
-                "get_news_digest",
-                "get_cot_report",
-                "save_market_intelligence",
-                "propose_action",
-            ]
+            is_academic_or_social = bool(
+                re.search(
+                    r"\b(paper|jurnal|akademik|academic|arxiv|ssrn|reddit|social|sentimen|sentiment|url|link|website)\b",
+                    q_lower,
+                )
+            )
+            if is_academic_or_social:
+                research_tool_names = [
+                    "search_academic",
+                    "search_social_sentiment",
+                    "read_url",
+                    "browser",
+                    "web_search",
+                    "get_fedwatch_probabilities",
+                    "get_central_bank_expectations",
+                    "get_treasury_yields",
+                    "get_interest_rates",
+                    "get_eia_oil_inventory",
+                    "get_economic_calendar",
+                    "get_news_digest",
+                    "get_cot_report",
+                    "diff_central_bank_documents",
+                    "get_earnings_calendar",
+                    "get_indonesia_macro",
+                    "save_market_intelligence",
+                    "propose_action",
+                ]
+            else:
+                research_tool_names = [
+                    "get_fedwatch_probabilities",
+                    "get_central_bank_expectations",
+                    "get_treasury_yields",
+                    "get_interest_rates",
+                    "get_eia_oil_inventory",
+                    "get_economic_calendar",
+                    "get_news_digest",
+                    "get_cot_report",
+                    "diff_central_bank_documents",
+                    "get_vix",
+                    "get_dxy",
+                    "save_market_intelligence",
+                    "read_url",
+                    "search_social_sentiment",
+                    "get_earnings_calendar",
+                    "get_indonesia_macro",
+                    "browser",
+                    "search_academic",
+                    "web_search",
+                    "propose_action",
+                ]
             selected = self._get_tools_by_names(research_tool_names)
             logger.info(f"ChatToolRouter: Selected MARKET RESEARCH intent ({len(selected)} tools)")
             return self._finalize_selected(selected, intent_domain="trading")
@@ -1236,12 +1266,26 @@ class ChatToolRouter:
         has_portfolio = bool(self.PORTFOLIO_PATTERNS.search(q_clean))
         has_macro = bool(self.MACRO_PATTERNS.search(q_clean))
         has_symbol = bool(self.SYMBOL_PATTERNS.search(q_clean))
-        has_tech = bool(self.TECHNICAL_PATTERNS.search(q_clean)) or (
-            has_symbol and not (has_sentiment or has_report or has_macro or has_portfolio)
-        )
         has_system = bool(self.SYSTEM_PATTERNS.search(q_clean))
         has_database = bool(self.DATABASE_PATTERNS.search(q_clean))
         has_workspace = bool(self.WORKSPACE_PATTERNS.search(q_clean))
+        has_generic_analysis = bool(re.search(r"\banalisis\b", q_clean, re.IGNORECASE))
+        has_tech = (
+            bool(self.TECHNICAL_PATTERNS.search(q_clean))
+            or (has_symbol and not (has_sentiment or has_report or has_macro or has_portfolio))
+            or (
+                has_generic_analysis
+                and not (
+                    has_sentiment
+                    or has_report
+                    or has_macro
+                    or has_portfolio
+                    or has_system
+                    or has_database
+                    or has_workspace
+                )
+            )
+        )
 
         domain_count = sum(
             [has_sentiment, has_report, has_portfolio, has_macro, has_tech, has_system, has_database, has_workspace]
