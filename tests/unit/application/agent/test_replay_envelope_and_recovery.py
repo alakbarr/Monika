@@ -253,10 +253,13 @@ def test_adaptive_thinking_max_bucket_and_headroom_clamping():
         "regime": "CRISIS_EVENT",  # regime_mult = 1.3
     }
     # BTCUSD asset_mult = 1.4
-    # computed = 4000 * 1.4 * 1.6 * 1.3 * 1.3 = 15142 >= 13000 -> MAX bucket (16000)
+    # computed = 4000 * 1.4 * 1.6 * 1.3 * 1.3 = 15142 >= 13000 -> XHIGH bucket (16000); base > 16000 -> MAX (32000)
     budget = PerSymbolAdaptiveThinkingAllocator.compute_symbol_budget("BTCUSD", context=ctx, base_budget=4000)
-    assert budget == QuantizedThinkingAllocator.BUCKETS["MAX"]
+    assert budget == QuantizedThinkingAllocator.BUCKETS["XHIGH"]
     assert budget == 16000
+    max_budget = PerSymbolAdaptiveThinkingAllocator.compute_symbol_budget("BTCUSD", context=ctx, base_budget=20000)
+    assert max_budget == QuantizedThinkingAllocator.BUCKETS["MAX"]
+    assert max_budget == 32000
 
     # 2. clamp_thinking_budget_to_answer_room
     # max_tokens = 8192, min_answer_tokens = 1024 -> max thinking allowed = 7168

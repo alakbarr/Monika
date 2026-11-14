@@ -33,7 +33,7 @@ def test_openrouter_provider_init():
 def test_openrouter_reasoning_params():
     """Format reasoning effort OpenRouter harus masuk ke extra_body['reasoning']['effort'] secara aman beserta token floor."""
     provider = OpenRouterProvider(model="claude-sonnet-5", api_key="test-key")
-    expected_efforts = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
+    expected_efforts = {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
     expected_floors = {"low": 2048, "medium": 4096, "high": 8192, "xhigh": 16384, "max": 32768}
     for level, exp_effort in expected_efforts.items():
         provider.thinking_level = level

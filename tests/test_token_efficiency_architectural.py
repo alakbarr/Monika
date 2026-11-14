@@ -83,8 +83,10 @@ def test_adaptive_thinking_caps():
         PerSymbolAdaptiveThinkingAllocator,
     )
 
-    assert QuantizedThinkingAllocator.BUCKETS["MAX"] == 16000
+    assert QuantizedThinkingAllocator.BUCKETS["XHIGH"] == 16000
+    assert QuantizedThinkingAllocator.BUCKETS["MAX"] == 32000
     assert QuantizedThinkingAllocator.quantize(16000) == 16000
+    assert QuantizedThinkingAllocator.quantize(32000) == 32000
 
     # Low confluence exit test
     budget_low_conf = PerSymbolAdaptiveThinkingAllocator.compute_symbol_budget(

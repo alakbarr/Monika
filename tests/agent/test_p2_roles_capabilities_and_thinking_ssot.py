@@ -164,12 +164,22 @@ def test_p2_zero_thinking_and_prepared_call_enforced_across_stack() -> None:
     prep_zero = prepare_provider_call(
         "anthropic",
         "claude-sonnet-4-6",
-        task_role="adjudication_verifier",
+        task_role="summarizer",
         requested_budget=8192,
         max_tokens=2048,
     )
     assert prep_zero.thinking_budget == 0
     assert prep_zero.thinking_enabled is False
+
+    prep_verifier = prepare_provider_call(
+        "anthropic",
+        "claude-sonnet-4-6",
+        task_role="adjudication_verifier",
+        requested_budget=1024,
+        max_tokens=4096,
+    )
+    assert prep_verifier.thinking_budget == 1024
+    assert prep_verifier.thinking_enabled is True
     assert prep_zero.allow_broker_write is False
 
     prep_code = prepare_provider_call(
@@ -206,9 +216,12 @@ def test_p2_llm_factory_zero_thinking_and_startup_checker() -> None:
     assert warnings_list == []
 
     factory = LLMFactory(cfg)
-    for role in ("adjudication_verifier", "chat_interactive_fast", "summarizer", "news_digest_verifier"):
+    for role in ("chat_interactive_fast", "summarizer"):
         client = factory.get_client_for_task(role)
         assert getattr(client, "thinking_budget", 0) == 0
+    for role in ("adjudication_verifier", "news_digest_verifier"):
+        client = factory.get_client_for_task(role)
+        assert getattr(client, "thinking_budget", 0) == 1024
 
 
 @pytest.mark.asyncio
