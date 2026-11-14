@@ -16,7 +16,11 @@ import argparse
 import sys
 from pathlib import Path
 
-from monika.application.evals.harness_audit import report_to_json, run_harness_audit_sync
+from monika.application.evals.harness_audit import (
+    report_to_json,
+    run_full_harness_audit_sync,
+    run_harness_audit_sync,
+)
 from monika.interfaces.cli.platform_compat import ensure_utf8_streams
 
 
@@ -24,11 +28,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Hermetic agent-harness invariant audit")
     parser.add_argument("--json", action="store_true", help="Print the full report as JSON")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero when any invariant fails")
+    parser.add_argument(
+        "--include-wiring",
+        action="store_true",
+        help="Also run extended Wave 1-4 runtime wiring and capability probes",
+    )
     parser.add_argument("--output", default=None, help="Write the JSON report to this path")
     args = parser.parse_args(argv)
 
     ensure_utf8_streams()
-    report = run_harness_audit_sync()
+    report = run_full_harness_audit_sync() if args.include_wiring else run_harness_audit_sync()
     payload = report_to_json(report)
 
     if args.output:

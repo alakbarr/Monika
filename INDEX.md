@@ -6508,6 +6508,11 @@
   - `compress_debate_trajectory(data: Any, max_text_len: int) -> Any`: Recursively compresses long narrative fields in debate payload while preserving numeric and key thesis fields.
   - `async evaluate_debate(client: BaseLLMClient, symbol: str, original_context: dict, ...) -> dict`
 
+#### `judge_harness.py` - *Shared two-phase dialectical judge execution helper.*
+- **Path**: [`src/monika/application/analysis/debate/judge_harness.py`](src/monika/application/analysis/debate/judge_harness.py)
+- **Top-Level Functions**:
+  - `async execute_two_phase_judge() -> Optional[Dict[str, Any]]`: Execute tool-grounded verification followed by schema-forced JSON extraction.
+
 #### `macro_bear_analyst.py`
 - **Path**: [`src/monika/application/analysis/debate/macro_bear_analyst.py`](src/monika/application/analysis/debate/macro_bear_analyst.py)
 - **Top-Level Functions**:
@@ -10018,9 +10023,13 @@
 - **Top-Level Functions**:
   - `count_macro_duplicate_headers(text: str) -> Dict[str, int]`: Counts macro skill headers that must appear at most once in a prompt.
   - `has_macro_duplication(text: str) -> bool`: True when a macro playbook is injected more than once in the same prompt.
-  - `async run_harness_audit() -> AuditReport`: Runs every invariant probe and returns a deterministic, serializable report.
+  - `async run_harness_audit() -> AuditReport`: Runs every core invariant probe and returns a deterministic, serializable report.
+  - `async run_wiring_audit() -> AuditReport`: Run all non-stub Wave 1-4 runtime wiring and capability probes.
+  - `async run_full_harness_audit() -> AuditReport`: Run all 18 core invariant probes together with all runtime wiring probes.
   - `report_to_json(report: AuditReport) -> str`: Serializes an audit report for CI artifacts without leaking non-JSON values.
   - `run_harness_audit_sync() -> AuditReport`: Convenience entry point for CLI scripts and synchronous callers.
+  - `run_wiring_audit_sync() -> AuditReport`: Synchronous entry point for Wave 1-4 non-stub wiring probes.
+  - `run_full_harness_audit_sync() -> AuditReport`: Synchronous entry point combining core 18 checks and extended wiring checks.
 
 #### `hostile_market_probe.py` - *Hostile Market Feed Wire Probes & Adversarial Stress Testing Battery.*
 - **Path**: [`src/monika/application/evals/hostile_market_probe.py`](src/monika/application/evals/hostile_market_probe.py)
@@ -13072,6 +13081,12 @@
   - `upgrade() -> None`: Create session_stream_index table and indexes if absent.
   - `downgrade() -> None`: Drop session_stream_index table and indexes if present.
 
+#### `0021_add_harness_experience_records.py` - *add harness_experience_records table*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0021_add_harness_experience_records.py`](src/monika/infrastructure/database/migrations/versions/0021_add_harness_experience_records.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Create harness_experience_records table and indexes if absent.
+  - `downgrade() -> None`: Drop harness_experience_records table and indexes if present.
+
 #### `c83c5e451412_sync_schema_indexes_types_and_.py` - *sync_schema_indexes_types_and_constraints*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py`](src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py)
 - **Top-Level Functions**:
@@ -13100,6 +13115,17 @@
     - `async get_by_id(analysis_id: int) -> Optional[AssetAnalysis]` - *Fetch an AssetAnalysis record by primary key ID.*
     - `async get_recent_executed_analysis_ids(limit: int) -> Sequence[int]` - *Fetch distinct analysis IDs that resulted in real positions (deduplication).*
     - `async get_latest_by_symbol(symbol: str) -> Optional[AssetAnalysis]` - *Fetch most recent asset analysis evaluation for a symbol.*
+
+#### `harness_experience_repository.py` - *Harness Experience Repository.*
+- **Path**: [`src/monika/infrastructure/database/repositories/harness_experience_repository.py`](src/monika/infrastructure/database/repositories/harness_experience_repository.py)
+- **Classes**:
+  - `class HarnessExperienceRepository`: Repository managing HarnessExperienceRecord persistence and lookup.
+    - `__init__(session: AsyncSession) -> None`
+    - `async upsert_record() -> HarnessExperienceRecord` - *Insert or update a harness experience record keyed by (domain_slug, run_id).*
+    - `async list_domains() -> list[str]` - *List all distinct domain slugs stored in the database, sorted ascending.*
+    - `async list_entries(domain_slug: str) -> list[HarnessExperienceRecord]` - *List all experience records for a domain ordered chronologically.*
+    - `async get_latest_entry(domain_slug: str) -> Optional[HarnessExperienceRecord]` - *Return the most recently persisted experience record for a domain.*
+    - `async get_recent_lessons(domain_slug: str, max_lessons: int) -> list[HarnessExperienceRecord]` - *Return the latest N lessons for a domain ordered oldest-to-newest.*
 
 #### `market_data_repository.py` - *Concrete SQLAlchemy implementation of MarketDataRepositoryPort.*
 - **Path**: [`src/monika/infrastructure/database/repositories/market_data_repository.py`](src/monika/infrastructure/database/repositories/market_data_repository.py)

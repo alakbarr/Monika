@@ -153,6 +153,7 @@ Monika/
 │       │   │   │   ├── exact_decimal_math.py
 │       │   │   │   ├── fact_sheet.py
 │       │   │   │   ├── investment_judge.py
+│       │   │   │   ├── judge_harness.py
 │       │   │   │   ├── macro_bear_analyst.py
 │       │   │   │   ├── macro_bull_analyst.py
 │       │   │   │   ├── macro_debate_validator.py
@@ -1790,6 +1791,7 @@ Monika/
 │       │   │   │   │   ├── 0018_add_technical_indicators_unique_constraint.py
 │       │   │   │   │   ├── 0019_add_idempotency_in_flight.py
 │       │   │   │   │   ├── 0020_add_session_stream_index.py
+│       │   │   │   │   ├── 0021_add_harness_experience_records.py
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   └── c83c5e451412_sync_schema_indexes_types_and_.py
 │       │   │   │   ├── __init__.py
@@ -1800,6 +1802,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── activity_log_repository.py
 │       │   │   │   ├── asset_analysis_repository.py
+│       │   │   │   ├── harness_experience_repository.py
 │       │   │   │   ├── market_data_repository.py
 │       │   │   │   ├── paper_trade_repository.py
 │       │   │   │   ├── position_repository.py
@@ -2277,7 +2280,8 @@ Monika/
 │   │   ├── test_unified_agent_loop.py
 │   │   ├── test_wave1_safety_delegation_and_omnichannel.py
 │   │   ├── test_wave2_harness_and_registry_consolidation.py
-│   │   └── test_wave3_prompt_ssot_and_compact_models.py
+│   │   ├── test_wave3_prompt_ssot_and_compact_models.py
+│   │   └── test_wave4_roles_convergence_and_harness_db.py
 │   ├── analysis/
 │   │   ├── arbitration/
 │   │   │   ├── test_degridlock_and_portfolio_invariants.py
@@ -3432,4 +3436,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3102
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3106
