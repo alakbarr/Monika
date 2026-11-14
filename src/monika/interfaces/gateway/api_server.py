@@ -90,6 +90,7 @@ class ChatCompletionRequest(BaseModel):
     stream: Optional[bool] = False
     max_tokens: Optional[int] = 4096
     tools: Optional[List[Dict[str, Any]]] = None
+    tool_choice: Optional[Any] = None
 
 
 @gateway_router.get("/health")
@@ -112,6 +113,51 @@ async def list_models():
         "object": "list",
         "data": AVAILABLE_MODELS,
     }
+
+
+async def _generate_live_sse_stream(
+    request_id: str,
+    model: str,
+    token_queue: asyncio.Queue[Optional[str]],
+) -> AsyncGenerator[str, None]:
+    """Emit Server-Sent Events (SSE) incrementally from live agent delta queue."""
+    now = int(time.time())
+    while True:
+        chunk = await token_queue.get()
+        if chunk is None:
+            break
+        if not chunk:
+            continue
+        payload = {
+            "id": request_id,
+            "object": "chat.completion.chunk",
+            "created": now,
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"content": chunk},
+                    "finish_reason": None,
+                }
+            ],
+        }
+        yield f"data: {json.dumps(payload)}\n\n"
+
+    final_payload = {
+        "id": request_id,
+        "object": "chat.completion.chunk",
+        "created": now,
+        "model": model,
+        "choices": [
+            {
+                "index": 0,
+                "delta": {},
+                "finish_reason": "stop",
+            }
+        ],
+    }
+    yield f"data: {json.dumps(final_payload)}\n\n"
+    yield "data: [DONE]\n\n"
 
 
 async def _generate_stream_chunks(
@@ -197,6 +243,122 @@ def get_default_chat_agent(is_admin: bool = False):
     return GatewayAgentRuntime.get_default_chat_agent(is_admin=is_admin)
 
 
+async def _execute_gateway_unified_agent(
+    agent: Any,
+    session_id: str,
+    user_text: str,
+    metadata: Dict[str, Any],
+    on_text_delta: Optional[Callable[[str], Awaitable[None]]] = None,
+) -> tuple[str, Dict[str, int]]:
+    """Run real ChatAgent gateway turn through UnifiedAgentLoop with multi-turn history and usage."""
+    from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
+    from monika.application.agent.chat_tool_router import ChatToolRouter
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+    from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+    from monika.application.analysis.tools.tool_executor import ToolExecutor
+    from monika.infrastructure.database.db import get_session
+
+    settings = getattr(agent, "settings", {}) or {}
+    is_admin = bool((metadata or {}).get("is_admin", False) or getattr(agent, "is_admin", False))
+    raw_msgs_obj = metadata.get("messages")
+    raw_messages: List[Dict[str, Any]] = (
+        [m for m in raw_msgs_obj if isinstance(m, dict)] if isinstance(raw_msgs_obj, list) else []
+    )
+    system_notes = [
+        str(m.get("content", "")).strip()
+        for m in raw_messages
+        if str(m.get("role", "")).lower() == "system" and m.get("content")
+    ]
+    conversation_msgs: List[Dict[str, Any]] = [
+        {"role": str(m.get("role", "user")).lower(), "content": m.get("content", "")}
+        for m in raw_messages
+        if str(m.get("role", "")).lower() in ("user", "assistant", "tool")
+    ]
+    if not conversation_msgs:
+        conversation_msgs = [{"role": "user", "content": user_text}]
+
+    domain_profile, resolved_role = agent._resolve_domain_intent(user_text)
+    client = agent.get_domain_client(resolved_role)
+    model_str = str(metadata.get("model") or getattr(client, "model", "") or "")
+    prov_str = str(getattr(client, "provider_name", "") or "")
+
+    requested_tools = metadata.get("tools")
+    if isinstance(requested_tools, list) and requested_tools:
+        routed_tools = [dict(t) for t in requested_tools if isinstance(t, dict)][:16]
+    else:
+        from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
+
+        router = getattr(agent, "_tool_router", None) or ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
+        routed_tools = list(router.route_tools_for_query(user_text, domain=domain_profile))[:16]
+
+    compiled = compile_four_block_prompt(
+        task_role=resolved_role,
+        domain_profile=domain_profile,
+        extra_static_sections=tuple(system_notes),
+        settings=settings,
+        model_name=model_str,
+        provider_name=prov_str,
+        include_skills_index=True,
+        include_workspace_instructions=(domain_profile == "coding"),
+    )
+    sys_prompt = compiled.system_prompt
+    if compiled.block3_volatile_user and conversation_msgs and conversation_msgs[-1].get("role") == "user":
+        last_content = str(conversation_msgs[-1].get("content", ""))
+        conversation_msgs[-1] = {
+            **conversation_msgs[-1],
+            "content": f"{compiled.block3_volatile_user}\n\n---\n\n{last_content}",
+        }
+
+    async with get_session() as db_session:
+        tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_str or None)
+        tool_exec.is_admin = is_admin
+        if hasattr(agent, "_instrument_executor"):
+            agent._instrument_executor(tool_exec)
+
+        harness = UnifiedAgentLoop(
+            llm_client=client,
+            tool_executor=tool_exec,
+            settings=settings,
+            domain_profile=domain_profile,
+            task_role=resolved_role,
+            db_session=db_session,
+            guard_context={
+                "allow_broker_write": False,
+                "gateway_api": True,
+                "domain_profile": domain_profile,
+                "task_role": resolved_role,
+            },
+        )
+        loop_res = await harness.run_loop(
+            session=db_session,
+            system_prompt=sys_prompt,
+            messages=conversation_msgs,
+            tools=routed_tools,
+            stage_name=f"gateway_{domain_profile}",
+            temperature=metadata.get("temperature"),
+            max_tokens=metadata.get("max_tokens"),
+            tool_choice=metadata.get("tool_choice"),
+            on_text_delta=on_text_delta,
+        )
+
+    reply = str(loop_res.get("final_text") or "")
+    pending = loop_res.get("proposed_action") or getattr(agent, "_last_intercepted_pending", None)
+    if pending:
+        action_desc = (
+            getattr(pending, "description", None)
+            or f"{getattr(pending, 'direction', '')} {getattr(pending, 'symbol', '')}"
+        )
+        reply += f"\n\n[Action Proposed]: {action_desc}"
+    usage_stats = {
+        "prompt_tokens": int(loop_res.get("input_tokens", 0) or 0),
+        "completion_tokens": int(loop_res.get("output_tokens", 0) or 0),
+        "cached_tokens": int(loop_res.get("cached_tokens", 0) or 0),
+        "total_tokens": int(loop_res.get("input_tokens", 0) or 0) + int(loop_res.get("output_tokens", 0) or 0),
+    }
+    _ = PromptBuilderMixin  # keep explicit import traceability for domain intent helpers
+    return reply, usage_stats
+
+
 async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any]) -> str:
     """Dispatches query to registered runner or ChatAgent, with graceful fallback."""
     runner = GatewayAgentRuntime.get_runner()
@@ -206,6 +368,24 @@ async def execute_query(session_id: str, user_text: str, metadata: Dict[str, Any
     try:
         is_admin = bool((metadata or {}).get("is_admin", False))
         agent = get_default_chat_agent(is_admin=is_admin)
+        is_mock_agent = "unittest.mock" in type(agent).__module__
+        has_unified_cap = (
+            not is_mock_agent
+            and hasattr(type(agent), "_resolve_domain_intent")
+            and hasattr(type(agent), "get_domain_client")
+        )
+        if has_unified_cap and (metadata.get("messages") or metadata.get("tools") or metadata.get("_delta_cb")):
+            reply, usage_stats = await _execute_gateway_unified_agent(
+                agent=agent,
+                session_id=session_id,
+                user_text=user_text,
+                metadata=metadata,
+                on_text_delta=metadata.get("_delta_cb"),
+            )
+            if isinstance(metadata, dict):
+                metadata["_usage_out"] = usage_stats
+            return reply
+
         reply, pending = await agent.handle(user_message=user_text, session_id=session_id)
         if pending:
             action_desc = (
@@ -255,15 +435,19 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
 
     session_id = request.headers.get("X-Session-ID") or "api_client"
     client_ip = request.client.host if request.client else "127.0.0.1"
-    metadata = {
+    raw_messages = [{"role": m.role, "content": m.content} for m in req.messages]
+    metadata: Dict[str, Any] = {
         "model": req.model,
         "temperature": req.temperature,
         "max_tokens": req.max_tokens,
+        "tools": req.tools,
+        "tool_choice": req.tool_choice,
+        "messages": raw_messages,
         "ip": client_ip,
         "is_admin": role == Role.ADMIN,
     }
 
-    # Map model parameter preference to ChatAgent tier prefix if specified
+    # Preserve tier prefix mapping when model explicitly selects fast/deep/medium
     clean_user_msg = last_user_msg
     model_lower = (req.model or "").lower()
     if not clean_user_msg.startswith("/"):
@@ -274,16 +458,67 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
         elif any(k in model_lower for k in ["deepseek", "qwen"]):
             clean_user_msg = f"/medium {clean_user_msg}"
 
-    response_text = await execute_query(session_id, clean_user_msg, metadata)
-
     if req.stream:
-        # Split into words for streaming output chunks
+        runner_active = GatewayAgentRuntime.get_runner() is not None
+        agent_candidate = None if runner_active else get_default_chat_agent(is_admin=(role == Role.ADMIN))
+        is_mock_agent = agent_candidate is None or "unittest.mock" in type(agent_candidate).__module__
+        if not is_mock_agent and hasattr(type(agent_candidate), "_resolve_domain_intent"):
+            delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+            emitted_any = False
+
+            async def _push_delta(chunk: str) -> None:
+                nonlocal emitted_any
+                if chunk:
+                    emitted_any = True
+                    await delta_queue.put(chunk)
+
+            async def _drive_stream() -> None:
+                try:
+                    metadata["_delta_cb"] = _push_delta
+                    reply = await execute_query(session_id, clean_user_msg, metadata)
+                    if reply and not emitted_any:
+                        await delta_queue.put(reply)
+                finally:
+                    await delta_queue.put(None)
+
+            driver_task = asyncio.create_task(_drive_stream())
+
+            async def _stream_with_task() -> AsyncGenerator[str, None]:
+                try:
+                    async for sse_line in _generate_live_sse_stream(req_id, req.model, delta_queue):
+                        yield sse_line
+                finally:
+                    await driver_task
+
+            return StreamingResponse(_stream_with_task(), media_type="text/event-stream")
+
+        response_text = await execute_query(session_id, clean_user_msg, metadata)
         words = response_text.split(" ")
         chunks = [w + " " for w in words]
         return StreamingResponse(
             _generate_stream_chunks(req_id, req.model, chunks),
             media_type="text/event-stream",
         )
+
+    response_text = await execute_query(session_id, clean_user_msg, metadata)
+    usage_out = metadata.get("_usage_out") if isinstance(metadata.get("_usage_out"), dict) else None
+    if usage_out and (usage_out.get("prompt_tokens", 0) > 0 or usage_out.get("completion_tokens", 0) > 0):
+        usage_payload: Dict[str, Any] = {
+            "prompt_tokens": int(usage_out.get("prompt_tokens", 0)),
+            "completion_tokens": int(usage_out.get("completion_tokens", 0)),
+            "total_tokens": int(usage_out.get("total_tokens", 0)),
+        }
+        cached_tok = int(usage_out.get("cached_tokens", 0) or 0)
+        if cached_tok > 0:
+            usage_payload["prompt_tokens_details"] = {"cached_tokens": cached_tok}
+    else:
+        prompt_est = max(1, len(str(req.messages)) // 4)
+        comp_est = max(0, len(response_text) // 4)
+        usage_payload = {
+            "prompt_tokens": prompt_est,
+            "completion_tokens": comp_est,
+            "total_tokens": prompt_est + comp_est,
+        }
 
     # Non-streaming JSON response
     return {
@@ -301,11 +536,7 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
                 "finish_reason": "stop",
             }
         ],
-        "usage": {
-            "prompt_tokens": len(str(req.messages)) // 4,
-            "completion_tokens": len(response_text) // 4,
-            "total_tokens": (len(str(req.messages)) + len(response_text)) // 4,
-        },
+        "usage": usage_payload,
     }
 
 

@@ -429,6 +429,15 @@
             "default": 0.7,
             "title": "Temperature"
           },
+          "tool_choice": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Choice"
+          },
           "tools": {
             "anyOf": [
               {

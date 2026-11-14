@@ -48,9 +48,12 @@ class AcpServer:
         self,
         agent_runner: Optional[Callable[[str, str, Callable[..., Any]], Any]] = None,
         unified_loop: Optional[Any] = None,
+        settings: Optional[Dict[str, Any]] = None,
     ):
         self.agent_runner = agent_runner
         self.unified_loop = unified_loop
+        self.settings: Dict[str, Any] = dict(settings) if isinstance(settings, dict) else {}
+        self.enable_permission_prompts: bool = False
         self.is_authenticated: bool = False
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._lock = threading.Lock()
@@ -254,34 +257,134 @@ class AcpServer:
                 self.agent_runner(session_id, prompt, self.send_notification)
             elif self.unified_loop is not None:
                 import asyncio
+                from pathlib import Path
+
+                from monika.application.agent.chat_tool_router import ChatToolRouter
+                from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+                from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
+                from monika.application.analysis.tools.unified_registry import unified_tool_registry
+                from monika.core.security.tool_classification import is_broker_write_tool
 
                 acp_role = "plan_architect" if getattr(self, "plan_mode", False) else "coding_agent"
+                settings = dict(self.settings or getattr(self.unified_loop, "settings", {}) or {})
+                with self._lock:
+                    sess = self._sessions.setdefault(
+                        session_id,
+                        {"session_id": session_id, "cwd": os.getcwd(), "history": []},
+                    )
+                    sess_cwd = str(sess.get("cwd") or os.getcwd())
+                    prior_history = list(sess.get("history", []))
+
                 if hasattr(self.unified_loop, "task_role") and not getattr(self.unified_loop, "task_role", None):
                     self.unified_loop.task_role = acp_role
                 if not getattr(self.unified_loop, "llm_client", None):
                     try:
                         from monika.infrastructure.providers.llm_factory import get_client_for_task
 
-                        self.unified_loop.llm_client = get_client_for_task(
-                            acp_role, getattr(self, "settings", {}) or {}
-                        )
-                    except Exception:
-                        pass
+                        self.unified_loop.llm_client = get_client_for_task(acp_role, settings)
+                    except Exception as cli_err:
+                        logger.warning(f"[ACPServer] Failed to resolve LLM client for '{acp_role}': {cli_err}")
+                if not getattr(self.unified_loop, "tool_executor", None):
 
-                res = asyncio.run(
-                    self.unified_loop.run_loop(
-                        session=None,
-                        system_prompt="Monika ACP IDE Assistant",
-                        messages=[{"role": "user", "content": prompt}],
-                        tools=[],
-                        stage_name="acp_ide",
-                        guard_context={"task_role": acp_role},
+                    class _AcpRegistryExecutor:
+                        """Workspace-scoped registry tool executor for ACP IDE sessions (no broker writes)."""
+
+                        def __init__(self, cwd: str) -> None:
+                            self._ctx = {"workspace_cwd": cwd, "allow_broker_write": False}
+
+                        def get_tool_schema(self, tool_name: str) -> Optional[Dict[str, Any]]:
+                            entry = unified_tool_registry.get_tool(tool_name)
+                            return entry.get_openai_schema() if entry is not None else None
+
+                        async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> str:
+                            if is_broker_write_tool(tool_name):
+                                return f"[BLOCKED] Broker-write tool '{tool_name}' is forbidden in ACP IDE sessions."
+                            return await unified_tool_registry.dispatch(
+                                tool_name,
+                                arguments,
+                                context=self._ctx,
+                                session=session,
+                            )
+
+                    self.unified_loop.tool_executor = _AcpRegistryExecutor(sess_cwd)
+
+                llm_client = getattr(self.unified_loop, "llm_client", None)
+                raw_model = getattr(llm_client, "model_name", None) or getattr(llm_client, "model", None)
+                raw_prov = getattr(llm_client, "provider_name", None)
+                compiled = compile_four_block_prompt(
+                    task_role=acp_role,
+                    domain_profile="coding",
+                    extra_volatile=[f"Workspace CWD: {sess_cwd}"],
+                    settings=settings,
+                    model_name=raw_model if isinstance(raw_model, str) else "",
+                    provider_name=raw_prov if isinstance(raw_prov, str) else "",
+                    include_skills_index=True,
+                    include_workspace_instructions=True,
+                    workspace_cwd=Path(sess_cwd),
+                )
+                acp_tools = list(
+                    ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(prompt, domain="coding")
+                )[:16]
+
+                user_turn_text = (
+                    f"{compiled.block3_volatile_user}\n\n---\n\n{prompt}" if compiled.block3_volatile_user else prompt
+                )
+                messages_payload = prior_history + [{"role": "user", "content": user_turn_text}]
+
+                emitted_deltas = False
+
+                def _emit_delta(chunk: str) -> None:
+                    nonlocal emitted_deltas
+                    if chunk:
+                        emitted_deltas = True
+                        self.send_notification("text_delta", {"session_id": session_id, "delta": chunk})
+
+                def _acp_approval_cb(action_type: str, action_desc: str, details: Dict[str, Any]) -> bool:
+                    if not getattr(self, "enable_permission_prompts", False):
+                        return False
+                    t_name = str((details or {}).get("tool_name") or action_type)
+                    raw_args = (details or {}).get("args")
+                    t_args: Dict[str, Any] = raw_args if isinstance(raw_args, dict) else {}
+                    return self.request_permission(
+                        session_id=session_id,
+                        tool_name=t_name,
+                        tool_args=t_args,
+                        risk_level=3,
                     )
-                )
-                self.send_notification(
-                    "text_delta",
-                    {"session_id": session_id, "delta": getattr(res, "final_text", "") or ""},
-                )
+
+                run_kwargs: Dict[str, Any] = {
+                    "session": None,
+                    "system_prompt": compiled.system_prompt,
+                    "messages": messages_payload,
+                    "tools": acp_tools,
+                    "stage_name": "acp_ide",
+                    "guard_context": {
+                        "allow_broker_write": False,
+                        "task_role": acp_role,
+                        "domain_profile": "coding",
+                        "plan_mode": bool(acp_role == "plan_architect"),
+                        "workspace_cwd": sess_cwd,
+                    },
+                    "on_text_delta": _emit_delta,
+                }
+                if getattr(self, "enable_permission_prompts", False):
+                    run_kwargs["require_approval"] = True
+                    run_kwargs["approval_callback"] = _acp_approval_cb
+
+                res = asyncio.run(self.unified_loop.run_loop(**run_kwargs))
+                final_reply = str(getattr(res, "final_text", "") or "")
+                if not emitted_deltas:
+                    self.send_notification("text_delta", {"session_id": session_id, "delta": final_reply})
+                with self._lock:
+                    sess = self._sessions.setdefault(
+                        session_id,
+                        {"session_id": session_id, "cwd": sess_cwd, "history": []},
+                    )
+                    updated_hist = list(sess.get("history", []))
+                    updated_hist.append({"role": "user", "content": prompt})
+                    if final_reply:
+                        updated_hist.append({"role": "assistant", "content": final_reply})
+                    sess["history"] = updated_hist[-40:]
             else:
                 # Fallback simulated response
                 self.send_notification(
@@ -375,11 +478,23 @@ class AcpServer:
 
     def run_stdio_loop(self) -> None:
         """Main blocking stdio event loop reading from stdin."""
+        self.enable_permission_prompts = True
         logger.info("[ACPServer] Listening on stdin for JSON-RPC 2.0 messages...")
         for line in sys.stdin:
             self.handle_message(line)
 
 
 if __name__ == "__main__":
-    server = AcpServer()
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+    from monika.core.config.settings import load_settings
+
+    loaded_settings = load_settings()
+    acp_loop = UnifiedAgentLoop(
+        llm_client=None,
+        settings=loaded_settings,
+        domain_profile="coding",
+        task_role="coding_agent",
+        guard_context={"allow_broker_write": False, "domain_profile": "coding"},
+    )
+    server = AcpServer(unified_loop=acp_loop, settings=loaded_settings)
     server.run_stdio_loop()

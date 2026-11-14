@@ -93,6 +93,7 @@ export interface ChatCompletionRequest {
   model?: string;
   stream?: boolean | null;
   temperature?: number | null;
+  tool_choice?: unknown | null;
   tools?: Record<string, unknown>[] | null;
   top_p?: number | null;
 }

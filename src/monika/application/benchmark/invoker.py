@@ -193,13 +193,92 @@ async def invoke_agent(
 
 
 async def invoke_chat(model_name, settings, system_prompt, history, message, tools, **role_kwargs) -> InvokeResult:
+    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+    from monika.application.analysis.tools.tool_executor import ToolExecutor
+
     client = make_client(model_name, settings, **role_kwargs)
     usage = _attach_usage_capture(client)
     t0 = time.monotonic()
     try:
-        result = await client.run_chat_loop(
-            system_prompt=system_prompt, conversation_history=history, new_user_message=message, tools=tools
+        normalized_messages = []
+        for item in history or []:
+            if isinstance(item, dict):
+                role = str(item.get("role") or "user")
+                if role == "model":
+                    role = "assistant"
+                content = item.get("content")
+                if content is None and isinstance(item.get("parts"), list):
+                    content = " ".join(str(p) for p in item["parts"])
+                normalized_messages.append({"role": role, "content": content or ""})
+        normalized_messages.append({"role": "user", "content": message})
+
+        has_unified = any(
+            UnifiedAgentLoop._get_real_client_method(client, m) is not None
+            for m in ("run_tool_agent", "generate_with_tools", "generate_content", "generate")
         )
+        if has_unified or not hasattr(client, "run_chat_loop"):
+            from monika.infrastructure.database.db import get_session
+
+            if tools:
+                async with get_session() as db_session:
+                    tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_name)
+                    harness = UnifiedAgentLoop(
+                        llm_client=client,
+                        tool_executor=tool_exec,
+                        settings=settings if isinstance(settings, dict) else {},
+                        max_tool_turns=max(1, int(role_kwargs.get("max_turns", 6) or 6)),
+                        domain_profile=str(role_kwargs.get("domain_profile") or "trading"),
+                        task_role=str(role_kwargs.get("task_role") or "chat_telegram"),
+                        guard_context={"allow_broker_write": False, "benchmark": True},
+                    )
+                    loop_res = await harness.run_loop(
+                        session=db_session,
+                        system_prompt=system_prompt,
+                        messages=normalized_messages,
+                        tools=list(tools),
+                        stage_name=str(role_kwargs.get("stage_name") or "benchmark_chat"),
+                    )
+            else:
+                harness = UnifiedAgentLoop(
+                    llm_client=client,
+                    tool_executor=None,
+                    settings=settings if isinstance(settings, dict) else {},
+                    max_tool_turns=max(1, int(role_kwargs.get("max_turns", 6) or 6)),
+                    domain_profile=str(role_kwargs.get("domain_profile") or "trading"),
+                    task_role=str(role_kwargs.get("task_role") or "chat_telegram"),
+                    guard_context={"allow_broker_write": False, "benchmark": True},
+                )
+                loop_res = await harness.run_loop(
+                    session=None,
+                    system_prompt=system_prompt,
+                    messages=normalized_messages,
+                    tools=[],
+                    stage_name=str(role_kwargs.get("stage_name") or "benchmark_chat"),
+                )
+            result: Any = {
+                "success": bool(loop_res.get("success", False)),
+                "reply": str(loop_res.get("final_text") or ""),
+                "content": str(loop_res.get("final_text") or ""),
+                "error": loop_res.get("error"),
+                "input_tokens": int(loop_res.get("input_tokens", 0) or 0),
+                "output_tokens": int(loop_res.get("output_tokens", 0) or 0),
+                "cached_tokens": int(loop_res.get("cached_tokens", 0) or 0),
+                "thinking_tokens": int(loop_res.get("thinking_tokens", 0) or 0),
+                "tool_calls_made": int(loop_res.get("tool_calls_made", 0) or 0),
+                "turns": int(loop_res.get("turns", 0) or 0),
+            }
+        else:
+            import warnings
+
+            warnings.warn(
+                "benchmark invoke_chat legacy run_chat_loop client is deprecated; migrate to UnifiedAgentLoop.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            result = await client.run_chat_loop(
+                system_prompt=system_prompt, conversation_history=history, new_user_message=message, tools=tools
+            )
+
         elapsed = time.monotonic() - t0
         in_tok = (result.get("input_tokens") if isinstance(result, dict) else None) or usage.get("input_tokens", 0)
         out_tok = (result.get("output_tokens") if isinstance(result, dict) else None) or usage.get("output_tokens", 0)

@@ -316,8 +316,8 @@ async def _check_delegation_success_truth() -> AuditResult:
     from monika.application.analysis.subagent_spawner import SubagentSpec, SubagentWorker
 
     class _FailingClient:
-        async def run_chat_loop(self, **kwargs: Any) -> Dict[str, Any]:
-            return {"success": False, "reply": "provider quota exhausted", "error": "quota"}
+        async def run_tool_agent(self, messages: Any, tools: Any, system_prompt: str, **kwargs: Any) -> Any:
+            raise RuntimeError("quota: provider quota exhausted")
 
     spec = SubagentSpec(
         worker_id="audit-worker",

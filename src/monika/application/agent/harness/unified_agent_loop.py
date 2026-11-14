@@ -2208,6 +2208,7 @@ class UnifiedAgentLoop:
         response_schema: Optional[Dict[str, Any]] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        tool_choice: Optional[Any] = None,
         on_text_delta: Optional[Callable[[str], Any]] = None,
     ) -> AgentExecutionResult:
         """
@@ -2238,7 +2239,7 @@ class UnifiedAgentLoop:
         active_surface = surface or SessionSurface()
         self._active_surface = active_surface
         self._fallback_used = False
-        self._next_turn_tool_choice = None
+        self._next_turn_tool_choice = tool_choice
         self._active_response_schema = response_schema
         self._active_temperature = temperature
         self._active_max_tokens = max_tokens

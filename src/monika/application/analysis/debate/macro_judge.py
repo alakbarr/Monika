@@ -1,7 +1,10 @@
 import json
 import logging
+import warnings
 from typing import Any, Optional
 
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.MacroJudge")
@@ -66,8 +69,8 @@ async def run_macro_judge(
 ) -> dict:
     """
     Executes Chief Macro Judge to evaluate Risk-On/Dollar-Bear vs Risk-Off/Dollar-Bull debate.
-    When agentic mode is enabled and client supports run_chat_loop, Judge performs an active
-    fact-checking turn using macro verification tools to resolve factual disputes between analysts.
+    When agentic mode is enabled with tool_executor, Judge performs an active verification
+    turn through UnifiedAgentLoop to resolve factual disputes between analysts.
     """
     try:
         client = get_client_for_task("debate_judge", settings)
@@ -76,10 +79,6 @@ async def run_macro_judge(
 
     bull_str = json.dumps(bull_thesis, indent=2) if isinstance(bull_thesis, dict) else str(bull_thesis)
     bear_str = json.dumps(bear_thesis, indent=2) if isinstance(bear_thesis, dict) else str(bear_thesis)
-
-    from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-
-    anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
 
     adj_skill_text = ""
     try:
@@ -91,8 +90,8 @@ async def run_macro_judge(
     except Exception:
         pass
 
-    system_prompt = (
-        f"{anchor}{adj_skill_text}\n\n---\n\n"
+    judge_directive = (
+        f"{adj_skill_text}\n"
         "You are the CHIEF MACRO JUDGE.\n"
         "Your responsibility is to objectively adjudicate a macroeconomic debate between two opposing analysts:\n"
         "1. Analyst 1: Risk-On / Dollar-Bear Thesis (Bullish Risk Assets, Bearish USD)\n"
@@ -109,6 +108,19 @@ async def run_macro_judge(
         "3. Active Fact-Checking: If Analyst 1 and Analyst 2 present contradictory assertions regarding yields, rate cut odds, or spreads, call verification tools to obtain ground truth.\n"
         "4. Penalize Fabrication: Any analyst claiming fabricated, inverted, or hallucinated figures must be awarded <= 2 points.\n"
     )
+    raw_model = getattr(client, "model", None) or getattr(client, "model_name", None)
+    raw_prov = getattr(client, "provider_name", None)
+    compiled = compile_four_block_prompt(
+        task_role="debate_judge",
+        domain_profile="trading",
+        role_directive=judge_directive,
+        settings=settings if isinstance(settings, dict) else {},
+        model_name=raw_model if isinstance(raw_model, str) else "",
+        provider_name=raw_prov if isinstance(raw_prov, str) else "",
+        include_skills_index=False,
+        include_workspace_instructions=False,
+    )
+    system_prompt = compiled.system_prompt
 
     prompt = f"""DATA CONTEXT:
 {context}
@@ -129,7 +141,12 @@ Evaluate the merits, assign scores (1-10), declare the winner ('RISK_ON_USD_BEAR
 
     try:
         res: Optional[dict] = None
-        if is_agentic and hasattr(client, "run_chat_loop") and tool_executor is not None:
+        has_unified = any(
+            UnifiedAgentLoop._get_real_client_method(client, m) is not None
+            for m in ("run_tool_agent", "generate_with_tools", "generate_content", "generate")
+        )
+        has_legacy = UnifiedAgentLoop._get_real_client_method(client, "run_chat_loop") is not None
+        if is_agentic and tool_executor is not None and (has_unified or has_legacy):
             from monika.application.analysis.tools.tools_definitions import (
                 MACRO_ANALYSIS_TOOLS,
                 minify_tool_definitions,
@@ -171,16 +188,44 @@ Evaluate the merits, assign scores (1-10), declare the winner ('RISK_ON_USD_BEAR
                 f"================================================================================\n"
                 f"Begin by identifying disputes and calling verification tools."
             )
-            chat_res = await client.run_chat_loop(
-                system_prompt=system_prompt,
-                conversation_history=[],
-                new_user_message=agentic_user_prompt,
-                tools=judge_tools,
-                tool_executor=tool_executor,
-            )
-            content = (
-                chat_res.get("reply") or chat_res.get("content") or (chat_res if isinstance(chat_res, str) else "")
-            )
+            if not has_unified and has_legacy:
+                warnings.warn(
+                    "MacroJudge legacy run_chat_loop client mock is deprecated; migrate to UnifiedAgentLoop.",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+                chat_res = await client.run_chat_loop(
+                    system_prompt=system_prompt,
+                    conversation_history=[],
+                    new_user_message=agentic_user_prompt,
+                    tools=judge_tools,
+                    tool_executor=tool_executor,
+                )
+                content = (
+                    chat_res.get("reply") or chat_res.get("content") or (chat_res if isinstance(chat_res, str) else "")
+                )
+            else:
+                harness = UnifiedAgentLoop(
+                    llm_client=client,
+                    tool_executor=tool_executor,
+                    settings=settings if isinstance(settings, dict) else {},
+                    max_tool_turns=5,
+                    domain_profile="trading",
+                    task_role="debate_judge",
+                    guard_context={
+                        "allow_broker_write": False,
+                        "task_role": "debate_judge",
+                        "domain_profile": "trading",
+                    },
+                )
+                loop_res = await harness.run_loop(
+                    session=None,
+                    system_prompt=system_prompt,
+                    messages=[{"role": "user", "content": agentic_user_prompt}],
+                    tools=judge_tools,
+                    stage_name="macro_judge",
+                )
+                content = str(loop_res.get("final_text") or "")
             if content:
                 import re
 

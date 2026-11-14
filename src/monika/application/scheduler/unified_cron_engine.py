@@ -103,6 +103,9 @@ _ANTI_SUICIDE_PATTERNS = [
 ]
 
 
+ALLOWED_CRON_CAPABILITY_SCOPES = frozenset({"read_only", "analysis_only", "coding_readonly"})
+
+
 @dataclass
 class UnifiedCronJob:
     """Unified schema for scheduled background recurring tasks and one-shots."""
@@ -124,6 +127,8 @@ class UnifiedCronJob:
     no_agent: bool = False
     pending_slot: bool = False
     timeout_seconds: float = 300.0
+    task_role: str = "cron_assistant"
+    capability_scope: str = "read_only"
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -376,6 +381,8 @@ class UnifiedCronEngine:
         metadata: Optional[Dict[str, Any]] = None,
         tzid: str = "UTC",
         caller_is_subagent: bool = False,
+        task_role: str = "cron_assistant",
+        capability_scope: str = "read_only",
     ) -> UnifiedCronJob:
         """
         Registers a new background job with safety checks and at-most-once semantics.
@@ -401,6 +408,13 @@ class UnifiedCronEngine:
                 )
                 raise ValueError("prohibited destructive pattern detected in monitor script.")
 
+        normalized_scope = str(capability_scope or "read_only").strip().lower()
+        if normalized_scope not in ALLOWED_CRON_CAPABILITY_SCOPES:
+            raise ValueError(
+                f"Invalid cron capability_scope '{capability_scope}'. Allowed: {sorted(ALLOWED_CRON_CAPABILITY_SCOPES)}"
+            )
+        normalized_role = str(task_role or "cron_assistant").strip() or "cron_assistant"
+
         next_run, desc = self.parse_schedule_expression(
             schedule_expression,
             tzid=tzid,
@@ -408,6 +422,8 @@ class UnifiedCronEngine:
         )
         merged_meta = dict(metadata or {})
         merged_meta["tzid"] = tzid
+        merged_meta["task_role"] = normalized_role
+        merged_meta["capability_scope"] = normalized_scope
 
         job = UnifiedCronJob(
             job_id=job_id,
@@ -422,6 +438,8 @@ class UnifiedCronEngine:
             is_active=True,
             no_agent=no_agent,
             timeout_seconds=timeout_seconds,
+            task_role=normalized_role,
+            capability_scope=normalized_scope,
             metadata=merged_meta,
         )
 
@@ -736,17 +754,122 @@ class UnifiedCronEngine:
                         exit_code = 1
                         execution_output = str(cb_exc)
             elif not job.no_agent and job.prompt:
-                # Default headless ChatAgent execution for conversational / analytical tasks
+                # Scoped autonomous execution via UnifiedAgentLoop (fail-closed read-only & no broker writes)
                 try:
-                    from monika.application.agent.chat_agent import ChatAgent
+                    from monika.application.agent.chat_tool_router import ChatToolRouter
+                    from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+                    from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+                    from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
+                    from monika.application.analysis.tools.tool_executor import ToolExecutor
                     from monika.core.config.settings import load_settings
+                    from monika.core.security.tool_classification import (
+                        FILE_WRITE_TOOLS,
+                        MUTATING_ACTIONS_MAP,
+                        is_broker_write_tool,
+                        is_mutating_mcp_tool,
+                    )
+                    from monika.infrastructure.providers.llm_factory import get_client_for_task
+
+                    job_meta = job.metadata if isinstance(job.metadata, dict) else {}
+                    scope = str(job.capability_scope or job_meta.get("capability_scope") or "read_only").strip().lower()
+                    role = (
+                        str(job.task_role or job_meta.get("task_role") or "cron_assistant").strip() or "cron_assistant"
+                    )
+                    if scope not in ALLOWED_CRON_CAPABILITY_SCOPES:
+                        raise PermissionError(
+                            f"Autonomous cron job '{job.job_id}' rejected: unsupported capability_scope '{scope}'."
+                        )
+
+                    if role in ("coding_agent", "plan_architect", "devops_agent") or scope == "coding_readonly":
+                        domain_profile = "coding"
+                    elif "research" in role:
+                        domain_profile = "research"
+                    else:
+                        domain_profile = "trading"
 
                     settings = load_settings()
-                    agent = ChatAgent(settings, user_id=job.target_destination or "cron_scheduler", is_admin=False)
+                    try:
+                        client = get_client_for_task(role, settings)
+                    except Exception:
+                        client = get_client_for_task("chat_telegram", settings)
 
-                    async def _run_agent():
-                        r, _ = await agent.handle(job.prompt)
-                        return r
+                    model_str = getattr(client, "model_name", None) or getattr(client, "model", None) or ""
+                    prov_str = getattr(client, "provider_name", None) or ""
+                    compiled = compile_four_block_prompt(
+                        task_role=role,
+                        domain_profile=domain_profile,
+                        extra_volatile=[
+                            f"Autonomous Cron Job: {job.name or job.job_id} (scope={scope}; broker/file mutations forbidden)"
+                        ],
+                        settings=settings,
+                        model_name=model_str if isinstance(model_str, str) else "",
+                        provider_name=prov_str if isinstance(prov_str, str) else "",
+                        include_skills_index=False,
+                        include_workspace_instructions=(domain_profile == "coding"),
+                    )
+
+                    routed = list(
+                        ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(
+                            job.prompt, domain=domain_profile
+                        )
+                    )[:16]
+                    blocked_shell_tools = {
+                        "terminal",
+                        "terminal_interactive_open",
+                        "terminal_interactive_send",
+                        "execute_code",
+                    }
+                    safe_tools = []
+                    for t_def in routed:
+                        t_name = str(t_def.get("name") or (t_def.get("function") or {}).get("name") or "")
+                        if (
+                            not t_name
+                            or is_broker_write_tool(t_name)
+                            or is_mutating_mcp_tool(t_name)
+                            or t_name in FILE_WRITE_TOOLS
+                            or t_name in MUTATING_ACTIONS_MAP
+                            or t_name in blocked_shell_tools
+                        ):
+                            continue
+                        safe_tools.append(t_def)
+
+                    user_payload = (
+                        f"{compiled.block3_volatile_user}\n\n---\n\n{job.prompt}"
+                        if compiled.block3_volatile_user
+                        else job.prompt
+                    )
+
+                    async def _run_agent() -> str:
+                        from monika.infrastructure.database.db import get_session
+
+                        async with get_session() as db_session:
+                            tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_str or None)
+                            harness = UnifiedAgentLoop(
+                                llm_client=client,
+                                tool_executor=tool_exec,
+                                settings=settings,
+                                max_tool_turns=6,
+                                domain_profile=domain_profile,
+                                task_role=role,
+                                db_session=db_session,
+                                guard_context={
+                                    "allow_broker_write": False,
+                                    "autonomous_cron": True,
+                                    "capability_scope": scope,
+                                    "task_role": role,
+                                    "domain_profile": domain_profile,
+                                },
+                            )
+                            loop_res = await harness.run_loop(
+                                session=db_session,
+                                system_prompt=compiled.system_prompt,
+                                messages=[{"role": "user", "content": user_payload}],
+                                tools=safe_tools,
+                                stage_name=f"cron_{domain_profile}",
+                            )
+                        if not loop_res.get("success", False):
+                            raise RuntimeError(str(loop_res.get("error") or "cron agent execution failed"))
+                        return str(loop_res.get("final_text") or "")
 
                     target_loop = self._loop
                     if target_loop is not None and target_loop.is_running():
@@ -1179,6 +1302,11 @@ class UnifiedCronEngine:
         """Converts raw SQLite row (tuple or sqlite3.Row) into UnifiedCronJob dataclass instance."""
         if isinstance(row, (sqlite3.Row, dict)):
             d = dict(row)
+            meta = (
+                json.loads(d.get("metadata_json") or "{}")
+                if isinstance(d.get("metadata_json"), str)
+                else (d.get("metadata") or {})
+            )
             return UnifiedCronJob(
                 job_id=str(d.get("job_id", "")),
                 name=str(d.get("name") or d.get("job_id", "")),
@@ -1197,10 +1325,11 @@ class UnifiedCronEngine:
                 no_agent=bool(d.get("no_agent", 0)),
                 pending_slot=bool(d.get("pending_slot", 0)),
                 timeout_seconds=float(d.get("timeout_seconds", 300.0)) if d.get("timeout_seconds") else 300.0,
-                metadata=json.loads(d.get("metadata_json") or "{}")
-                if isinstance(d.get("metadata_json"), str)
-                else (d.get("metadata") or {}),
+                task_role=str(meta.get("task_role") or "cron_assistant"),
+                capability_scope=str(meta.get("capability_scope") or "read_only"),
+                metadata=meta,
             )
+        meta_tuple = json.loads(row[17]) if row[17] else {}
         return UnifiedCronJob(
             job_id=row[0],
             name=row[1] or row[0],
@@ -1219,7 +1348,9 @@ class UnifiedCronEngine:
             no_agent=bool(row[14]),
             pending_slot=bool(row[15]),
             timeout_seconds=float(row[16]) if row[16] else 300.0,
-            metadata=json.loads(row[17]) if row[17] else {},
+            task_role=str(meta_tuple.get("task_role") or "cron_assistant"),
+            capability_scope=str(meta_tuple.get("capability_scope") or "read_only"),
+            metadata=meta_tuple,
         )
 
     _instance: Optional["UnifiedCronEngine"] = None
