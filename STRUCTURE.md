@@ -2479,6 +2479,7 @@ Monika/
 │   │   ├── test_paper_incubation_loop.py
 │   │   ├── test_per_asset_stage.py
 │   │   ├── test_per_asset_stage_recovery.py
+│   │   ├── test_phase4_trading_pipeline_consistency.py
 │   │   ├── test_pipeline_defensive_bias_fixes.py
 │   │   ├── test_pipeline_plugins.py
 │   │   ├── test_playbook_rule_attribution.py
@@ -3443,4 +3444,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3113
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3114
