@@ -43,11 +43,9 @@ async def run_bull_analyst(context: str, settings: dict) -> dict:
     except Exception:
         client = get_client_for_task("stage1_fundamental", settings)
 
-    from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
-    anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
-    system_prompt = (
-        f"{anchor}\n\n---\n\n"
+    role_directive = (
         "You are the Macro Risk-On / Dollar-Bear Analyst.\n"
         "Your role is to build the strongest evidence-based macro thesis advocating for either broad RISK-ON conditions (weak USD, global growth) OR US Exceptionalism (resilient US productivity & earnings supporting equities alongside firm USD).\n"
         "Core thesis pillars: Easing financial conditions, dovish expectations, disinflation, or technological/economic productivity favoring risk-assets (equities, crypto, pro-cyclical currencies, commodities).\n\n"
@@ -63,6 +61,13 @@ async def run_bull_analyst(context: str, settings: dict) -> dict:
         "- The Chief Macro Judge has active live market verification tools.\n"
         "- All numbers, yield rates, spread values, and FedWatch probabilities you cite MUST strictly derive from the provided DATA CONTEXT.\n"
         "- Any fabricated, assumed, or exaggerated figures will be actively checked by the Judge, resulting in an immediate penalty and loss of the debate."
+    )
+    system_prompt = PromptCompiler.compile_role_system_prompt(
+        role_directive,
+        task_role="debate_bull",
+        client=client,
+        settings=settings,
+        domain_profile="trading",
     )
 
     prompt = f"""DATA CONTEXT:

@@ -798,6 +798,7 @@ class UnifiedCronEngine:
                     compiled = compile_four_block_prompt(
                         task_role=role,
                         domain_profile=domain_profile,
+                        task_prompt=job.prompt,
                         extra_volatile=[
                             f"Autonomous Cron Job: {job.name or job.job_id} (scope={scope}; broker/file mutations forbidden)"
                         ],
@@ -833,11 +834,7 @@ class UnifiedCronEngine:
                             continue
                         safe_tools.append(t_def)
 
-                    user_payload = (
-                        f"{compiled.block3_volatile_user}\n\n---\n\n{job.prompt}"
-                        if compiled.block3_volatile_user
-                        else job.prompt
-                    )
+                    cron_messages = compiled.apply_to_messages([], task_text=job.prompt)
 
                     async def _run_agent() -> str:
                         from monika.infrastructure.database.db import get_session
@@ -863,7 +860,7 @@ class UnifiedCronEngine:
                             loop_res = await harness.run_loop(
                                 session=db_session,
                                 system_prompt=compiled.system_prompt,
-                                messages=[{"role": "user", "content": user_payload}],
+                                messages=cron_messages,
                                 tools=safe_tools,
                                 stage_name=f"cron_{domain_profile}",
                             )

@@ -169,11 +169,84 @@ _ESSENTIAL_TOOL_PREFIXES = (
     "execute_analysis_code",
     "inspect_workspace",
     "read_file",
+    "write_file",
+    "apply_file_patch",
+    "edit_file",
+    "run_terminal_command",
     "terminal",
     "search_",
+    "web_search",
+    "fetch_url",
     "get_asset_bundle",
     "get_macro_rates",
     "get_price_history",
+)
+_ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
+    "coding": (
+        "inspect_workspace",
+        "read_file",
+        "apply_file_patch",
+        "edit_file",
+        "write_file",
+        "run_terminal_command",
+        "terminal",
+        "execute_analysis_code",
+        "search_files",
+        "git_status",
+        "git_diff",
+        "load_tool_category",
+    ),
+    "devops": (
+        "inspect_workspace",
+        "read_file",
+        "run_terminal_command",
+        "terminal",
+        "apply_file_patch",
+        "write_file",
+        "search_files",
+        "load_tool_category",
+    ),
+    "research": (
+        "web_search",
+        "fetch_url",
+        "read_file",
+        "retrieve_spilled_context",
+        "search_memory",
+        "get_fundamental_brief",
+        "get_macro_rates",
+        "load_tool_category",
+    ),
+    "os_cua": (
+        "computer_use",
+        "screenshot",
+        "click",
+        "type_text",
+        "press_key",
+        "inspect_workspace",
+        "read_file",
+        "load_tool_category",
+    ),
+    "trading": (
+        "load_tool_category",
+        "calculate_position_size",
+        "validate_trade_risk",
+        "get_asset_bundle",
+        "get_macro_rates",
+        "get_price_history",
+        "get_technical_indicators",
+        "get_smc_zones",
+        "submit_asset_analysis",
+        "submit_fundamental_brief",
+    ),
+}
+_MUST_KEEP_SECTION_HEADERS = (
+    "=== ROLE DIRECTIVE ===",
+    "=== SSoT RISK",
+    "=== SSoT EXECUTION INVARIANTS",
+    "=== NEGATIVE CONSTRAINTS ===",
+    "=== OUTPUT CONTRACT ===",
+    "=== PRE-ANSWER 3-POINT SELF-CHECK ===",
+    "MONIKA TRADING CONSTITUTION",
 )
 _CRITICAL_LINE_RE = re.compile(
     r"(riskgate|calculate_position_size|execute_analysis_code|outputverifier|read_file|fail[- ]closed|"
@@ -188,24 +261,29 @@ def strip_cache_anchor_padding(prompt_text: str) -> str:
         return prompt_text
 
     cleaned = prompt_text
+    if "\n\n[CACHE_ANCHOR_RULES]:\n" in cleaned:
+        cleaned = cleaned.split("\n\n[CACHE_ANCHOR_RULES]:\n", 1)[0]
+
+    start_marker = "=== CANONICAL SYSTEM GOVERNANCE:"
+    end_marker = "=== END UNIFIED CANONICAL TIER-0 SYSTEM ANCHOR ==="
+    while start_marker in cleaned and end_marker in cleaned:
+        start_idx = cleaned.find(start_marker)
+        end_idx = cleaned.find(end_marker, start_idx)
+        if end_idx == -1:
+            break
+        before = cleaned[:start_idx].rstrip()
+        after = cleaned[end_idx + len(end_marker) :].lstrip()
+        if not before and "=== ROLE DIRECTIVE ===\n\n" in after:
+            after = after.split("=== ROLE DIRECTIVE ===\n\n", 1)[1].lstrip()
+        cleaned = f"{before}\n\n{after}".strip() if (before and after) else (before or after)
+
     if cleaned.lstrip().startswith("=== CANONICAL SYSTEM GOVERNANCE"):
         if "=== ROLE DIRECTIVE ===\n\n" in cleaned:
             cleaned = cleaned.split("=== ROLE DIRECTIVE ===\n\n", 1)[1]
         elif "\n\n---\n\n" in cleaned:
             cleaned = cleaned.split("\n\n---\n\n", 1)[1]
 
-    if "\n\n[CACHE_ANCHOR_RULES]:\n" in cleaned:
-        cleaned = cleaned.split("\n\n[CACHE_ANCHOR_RULES]:\n", 1)[0]
-
-    anchor_marker = "\n\n=== CANONICAL SYSTEM GOVERNANCE:"
-    end_marker = "=== END UNIFIED CANONICAL TIER-0 SYSTEM ANCHOR ==="
-    if anchor_marker in cleaned and end_marker in cleaned:
-        before, remainder = cleaned.split(anchor_marker, 1)
-        if end_marker in remainder:
-            after = remainder.split(end_marker, 1)[1].lstrip()
-            cleaned = f"{before.rstrip()}\n\n{after}" if after else before.rstrip()
-
-    return cleaned
+    return cleaned.strip()
 
 
 def resolve_prompt_capacity_tier(
@@ -280,12 +358,32 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
 
     critical_lines: List[str] = []
     used = len(head) + len(tail) + 64
+    in_must_keep_section = False
+    in_must_keep_tag = False
     for raw_line in middle.splitlines():
         line = raw_line.strip()
-        if not line or line.startswith(("---", "===")):
+        if not line:
+            in_must_keep_section = False
             continue
-        if _CRITICAL_LINE_RE.search(line):
-            compact_line = line if len(line) <= 220 else line[:217] + "..."
+        if "[MUST_KEEP]" in line:
+            in_must_keep_tag = True
+        if "[/MUST_KEEP]" in line:
+            in_must_keep_tag = False
+            continue
+        if line.startswith(_MUST_KEEP_SECTION_HEADERS):
+            in_must_keep_section = True
+        elif line.startswith("==="):
+            in_must_keep_section = False
+        if line.startswith("---"):
+            continue
+        is_structural = in_must_keep_tag or in_must_keep_section or "[MUST_KEEP]" in line
+        if is_structural or _CRITICAL_LINE_RE.search(line):
+            clean_line = line.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", "").strip()
+            if not clean_line:
+                continue
+            compact_line = clean_line if len(clean_line) <= 240 else clean_line[:237] + "..."
+            if compact_line in head or compact_line in tail:
+                continue
             if used + len(compact_line) + 1 >= char_limit:
                 break
             critical_lines.append(compact_line)
@@ -348,8 +446,11 @@ def filter_tool_schemas_for_capacity(
     settings: Optional[Dict[str, Any]] = None,
     priority_names: Optional[Sequence[str]] = None,
     max_compact_tools: int = 14,
+    *,
+    task_role: Optional[str] = None,
+    domain_profile: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Bound initial injected tool schemas for COMPACT models to prevent tool-choice confusion."""
+    """Bound initial injected tool schemas for COMPACT models using task/domain-aware prioritization."""
     if not tools:
         return []
 
@@ -362,7 +463,26 @@ def filter_tool_schemas_for_capacity(
     if tier != PromptCapacityTier.COMPACT or len(tool_list) <= max_compact_tools:
         return tool_list
 
-    priority_set = {str(n).strip() for n in (priority_names or ()) if n}
+    priority_order = [str(n).strip() for n in (priority_names or ()) if n]
+    priority_set = set(priority_order)
+
+    resolved_domain = str(domain_profile or "").strip().lower()
+    if not resolved_domain and task_role:
+        try:
+            from monika.core.config.role_profiles import get_role_capability_profile
+
+            resolved_domain = str(get_role_capability_profile(task_role).domain_profile or "").lower()
+        except Exception:
+            resolved_domain = ""
+    if resolved_domain in ("cua",):
+        resolved_domain = "os_cua"
+    elif resolved_domain in ("code", "coding_dev", "developer"):
+        resolved_domain = "coding"
+    elif resolved_domain in ("research_web",):
+        resolved_domain = "research"
+
+    domain_priority = _ROLE_DOMAIN_PRIORITY_TOOLS.get(resolved_domain, _ROLE_DOMAIN_PRIORITY_TOOLS["trading"])
+    domain_priority_set = set(domain_priority)
 
     def _tool_name(tool_def: Dict[str, Any]) -> str:
         fn = tool_def.get("function")
@@ -370,17 +490,31 @@ def filter_tool_schemas_for_capacity(
             return str(fn["name"])
         return str(tool_def.get("name", ""))
 
-    essential: List[Dict[str, Any]] = []
+    caller_priority: List[Dict[str, Any]] = []
+    domain_essential: List[Dict[str, Any]] = []
+    prefix_essential: List[Dict[str, Any]] = []
     remaining: List[Dict[str, Any]] = []
     for t in tool_list:
         t_name = _tool_name(t)
-        if t_name in priority_set or t_name.startswith(_ESSENTIAL_TOOL_PREFIXES):
-            essential.append(t)
+        if t_name in priority_set:
+            caller_priority.append(t)
+        elif t_name in domain_priority_set:
+            domain_essential.append(t)
+        elif t_name.startswith(_ESSENTIAL_TOOL_PREFIXES):
+            prefix_essential.append(t)
         else:
             remaining.append(t)
 
-    selected = essential[:max_compact_tools]
-    slots_left = max_compact_tools - len(selected)
-    if slots_left > 0:
-        selected.extend(remaining[:slots_left])
+    # Sort caller-priority by explicit priority_order and domain_essential by domain order.
+    order_map = {name: idx for idx, name in enumerate(priority_order)}
+    dom_order_map = {name: idx for idx, name in enumerate(domain_priority)}
+    caller_priority.sort(key=lambda t: order_map.get(_tool_name(t), 999))
+    domain_essential.sort(key=lambda t: dom_order_map.get(_tool_name(t), 999))
+
+    selected: List[Dict[str, Any]] = []
+    for bucket in (caller_priority, domain_essential, prefix_essential, remaining):
+        if len(selected) >= max_compact_tools:
+            break
+        slots_left = max_compact_tools - len(selected)
+        selected.extend(bucket[:slots_left])
     return selected

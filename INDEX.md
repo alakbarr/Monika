@@ -7182,10 +7182,12 @@
 - **Classes**:
   - `class PromptSSoTParameters`: Single Source of Truth numerical parameters resolved from RiskDefaults, RiskContract, and config.
   - `class FourBlockCompiledPrompt`: Compiled 4-block prompt bundle with deterministic cache invariance hashes.
+    - `apply_to_messages(messages: Optional[Sequence[Dict[str, Any]]]) -> List[Dict[str, Any]]` - *Inject Block 3 (volatile prefix) and Block 4 (scaffold/self-check tail) into messages.*
   - `class PromptCompiler`: Object-oriented facade wrapping SSoT resolution and 4-block compilation.
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `resolve_params(symbol: str) -> PromptSSoTParameters`
     - `compile() -> FourBlockCompiledPrompt`
+    - `compile_role_system_prompt(base_prompt: str) -> str` - *Compile a role system prompt adapted to the runtime client's capacity & caching tier.*
 - **Top-Level Functions**:
   - `resolve_prompt_ssot_params(settings: Optional[Dict[str, Any]], symbol: str) -> PromptSSoTParameters`: Resolve authoritative numerical parameters from risk_defaults, RiskContract, and runtime settings.
   - `render_ssot_parameter_block(params: PromptSSoTParameters, domain_profile: str) -> str`: Render immutable SSoT parameter block tailored to the active domain profile.
@@ -13531,7 +13533,7 @@
   - `strip_cache_anchor_padding(prompt_text: str) -> str`: Remove Gemini/Anthropic minimum-token cache padding while preserving core role instructions.
   - `resolve_prompt_capacity_tier(model_name: str, provider_name: str, settings: Optional[Dict[str, Any]], ...) -> PromptCapacityTier`: Resolve COMPACT / STANDARD / FULL tier from model capabilities, provider, and context window.
   - `compile_system_prompt_for_capacity(system_prompt: str, model_name: str, provider_name: str, ...) -> str`: Compile system prompt for COMPACT / STANDARD / FULL model capacity tiers.
-  - `filter_tool_schemas_for_capacity(tools: Optional[Sequence[Dict[str, Any]]], model_name: str, provider_name: str, ...) -> List[Dict[str, Any]]`: Bound initial injected tool schemas for COMPACT models to prevent tool-choice confusion.
+  - `filter_tool_schemas_for_capacity(tools: Optional[Sequence[Dict[str, Any]]], model_name: str, provider_name: str, ...) -> List[Dict[str, Any]]`: Bound initial injected tool schemas for COMPACT models using task/domain-aware prioritization.
 
 #### `semantic_cache.py` - *Semantic Caching Subsystem for Repeated Financial / Macro LLM Queries.*
 - **Path**: [`src/monika/infrastructure/llm/semantic_cache.py`](src/monika/infrastructure/llm/semantic_cache.py)

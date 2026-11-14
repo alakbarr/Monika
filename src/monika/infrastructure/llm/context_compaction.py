@@ -1331,15 +1331,16 @@ class ContextCompactionEngine:
                         if resolved_profile == "general_coding_research"
                         else COMPACTION_SYSTEM_PROMPT
                     )
-                    model_name = getattr(client, "model", "")
-                    provider_name = getattr(client, "provider", "")
-                    compaction_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+                    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+                    comp_domain = "coding" if resolved_profile == "general_coding_research" else "trading"
+                    compaction_sys = PromptCompiler.compile_role_system_prompt(
                         base_compaction_prompt,
-                        model_name=model_name,
-                        provider_name=provider_name,
                         task_role="context_compaction",
-                        force=True,
+                        client=client,
                         settings=cfg,
+                        domain_profile=comp_domain,
+                        force_anchor_for_capable=True,
                     )
                     effective_system_prompt = system_prompt if system_prompt is not None else compaction_sys
 

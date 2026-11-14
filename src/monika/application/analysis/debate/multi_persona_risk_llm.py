@@ -2,7 +2,7 @@ import json
 import logging
 from typing import Any, Dict, Tuple
 
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.infrastructure.providers.base_provider import BaseLLMClient, extract_and_parse_json
 
 logger = logging.getLogger("TradingAgent.MultiPersonaRisk")
@@ -41,11 +41,7 @@ MULTI_PERSONA_RISK_SCHEMA = {
     "required": ["conservative", "aggressive", "neutral"],
 }
 
-MULTI_PERSONA_SYS_PROMPT = f"""{CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()}
-
----
-
-You are a collegiate Risk Evaluation Board analyzing a proposed trade setup from 3 distinct risk perspectives simultaneously.
+MULTI_PERSONA_SYS_PROMPT = """You are a collegiate Risk Evaluation Board analyzing a proposed trade setup from 3 distinct risk perspectives simultaneously.
 
 1. CONSERVATIVE RISK PERSONA (Mandate: Capital protection above all):
    - If actual_risk_state.daily_pnl_pct <= -1.5%: veto_trade=true.
@@ -73,10 +69,17 @@ async def analyze_risk_multi_persona_llm(
     Evaluates Conservative, Aggressive, and Neutral risk personas in a single batch LLM call.
     Reduces 3 separate LLM calls to 1, saving 66% token overhead while maintaining identical fidelity.
     """
+    sys_prompt = PromptCompiler.compile_role_system_prompt(
+        MULTI_PERSONA_SYS_PROMPT,
+        task_role="risk_gate",
+        client=client,
+        settings=getattr(client, "settings", None),
+        domain_profile="trading",
+    )
     user_msg = f"Symbol: {symbol}\nContext: {json.dumps(strict_context)}"
     try:
         resp = await client.generate_content(
-            system_prompt=MULTI_PERSONA_SYS_PROMPT, user_message=user_msg, response_schema=MULTI_PERSONA_RISK_SCHEMA
+            system_prompt=sys_prompt, user_message=user_msg, response_schema=MULTI_PERSONA_RISK_SCHEMA
         )
         if not resp:
             raise ValueError("Empty response from LLM")

@@ -455,14 +455,26 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             str(message), domain_profile=domain_profile, fallback_tools=TIER_LITE_TOOLS
         )
         if domain_profile == "trading":
-            lean_sys = self._build_lean_system_prompt(task_role=resolved_role, domain_profile="trading", client=client)
-            sys_prompt: Any = CacheBreakpointManager.pad_system_prompt_to_threshold(
-                lean_sys,
-                model_name=self._safe_client_str(client, "model_name", "model") or None,
-                provider_name=self._safe_client_str(client, "provider_name", "provider") or None,
-                task_role=resolved_role,
+            from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier, resolve_prompt_capacity_tier
+
+            lite_model = self._safe_client_str(client, "model_name", "model") or ""
+            lite_prov = self._safe_client_str(client, "provider_name", "provider") or ""
+            lite_tier = resolve_prompt_capacity_tier(
+                model_name=lite_model,
+                provider_name=lite_prov,
                 settings=getattr(self, "settings", None),
             )
+            lean_sys = self._build_lean_system_prompt(task_role=resolved_role, domain_profile="trading", client=client)
+            if lite_tier == PromptCapacityTier.COMPACT:
+                sys_prompt: Any = lean_sys
+            else:
+                sys_prompt = CacheBreakpointManager.pad_system_prompt_to_threshold(
+                    lean_sys,
+                    model_name=lite_model or None,
+                    provider_name=lite_prov or None,
+                    task_role=resolved_role,
+                    settings=getattr(self, "settings", None),
+                )
             payload = self._format_user_message_payload(message, image_bytes)
         else:
             sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)

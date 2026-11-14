@@ -187,11 +187,41 @@ class SubagentWorker:
 
         # Preserve caller-compiled prompt when already 4-block compiled; otherwise compile cleanly
         raw_sys = str(self.spec.system_prompt or "").strip()
+        model_name = UnifiedAgentLoop._get_client_str_attr(client, "model_name", "model")
+        provider_name = UnifiedAgentLoop._get_client_str_attr(client, "provider_name", "provider")
         if "=== ROLE DIRECTIVE ===" in raw_sys or "SYSTEM CONSTITUTION" in raw_sys:
-            compiled_system_prompt: Any = raw_sys
+            from monika.infrastructure.llm.prompt_tiers import (
+                PromptCapacityTier,
+                compile_system_prompt_for_capacity,
+                resolve_prompt_capacity_tier,
+            )
+
+            low_mod = model_name.lower()
+            low_prov = provider_name.lower()
+            slot_tier = resolve_prompt_capacity_tier(
+                model_name=model_name,
+                provider_name=provider_name,
+                settings=self.settings,
+            )
+            is_compact_target = (
+                slot_tier == PromptCapacityTier.COMPACT
+                or ":free" in low_mod
+                or low_mod in ("openrouter/free", "free")
+                or any(p in low_prov for p in ("ollama", "groq", "vllm", "local", "deepseek"))
+                or "deepseek" in low_mod
+            )
+            compiled_system_prompt: Any = (
+                compile_system_prompt_for_capacity(
+                    raw_sys,
+                    model_name=model_name,
+                    provider_name=provider_name,
+                    settings=self.settings,
+                    tier=slot_tier,
+                )
+                if is_compact_target
+                else raw_sys
+            )
         else:
-            model_name = UnifiedAgentLoop._get_client_str_attr(client, "model_name", "model")
-            provider_name = UnifiedAgentLoop._get_client_str_attr(client, "provider_name", "provider")
             compiled_system_prompt = compile_four_block_prompt(
                 task_role=canonical_role or self.spec.task_role or "deep_research",
                 domain_profile=resolved_domain,
@@ -253,11 +283,16 @@ class SubagentWorker:
                     self._active_harness = harness
                     while self._pending_steer_notes:
                         harness.enqueue_steering(self._pending_steer_notes.pop(0), sender="parent_agent")
+                    sub_messages = (
+                        compiled_system_prompt.apply_to_messages(task_text=self.spec.query)
+                        if hasattr(compiled_system_prompt, "apply_to_messages")
+                        else [{"role": "user", "content": self.spec.query}]
+                    )
                     try:
                         loop_res = await harness.run_loop(
                             session=None,
                             system_prompt=compiled_system_prompt,
-                            messages=[{"role": "user", "content": self.spec.query}],
+                            messages=sub_messages,
                             tools=scoped_tools,
                             stage_name=f"subagent_{self.spec.role.lower().replace(' ', '_')}",
                             timeout_seconds=float(self.spec.timeout_seconds),

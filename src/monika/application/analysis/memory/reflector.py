@@ -454,14 +454,15 @@ class TradeReflector:
             f"Enrichment Data: {json.dumps(enrichment)}"
         )
 
-        client_model = getattr(client, "model", None)
-        client_prov = getattr(client, "provider_name", None)
-        padded_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-            TRADE_REFLECTION_SYSTEM_PROMPT,
-            model_name=client_model,
-            provider_name=client_prov,
+        from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+        padded_sys = PromptCompiler.compile_role_system_prompt(
+            TRADE_REFLECTION_BASE_SYSTEM_PROMPT,
             task_role="trade_reflection",
-            force=True,
+            client=client,
+            settings=getattr(self, "settings", None),
+            domain_profile="trading",
+            force_anchor_for_capable=True,
         )
 
         if hasattr(client, "generate_content"):

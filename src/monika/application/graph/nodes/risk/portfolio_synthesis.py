@@ -156,15 +156,16 @@ Respond in JSON:
         "required": ["recommendation", "keep", "reasoning"],
     }
 
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
     client = get_client_for_task("portfolio_synthesis", settings)
-    client_model = getattr(client, "model", None)
-    client_prov = getattr(client, "provider_name", None)
-    padded_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-        PORTFOLIO_SYNTHESIS_SYSTEM_PROMPT,
-        model_name=client_model,
-        provider_name=client_prov,
+    padded_sys = PromptCompiler.compile_role_system_prompt(
+        PORTFOLIO_SYNTHESIS_BASE_SYSTEM_PROMPT,
         task_role="portfolio_synthesis",
-        force=True,
+        client=client,
+        settings=settings,
+        domain_profile="trading",
+        force_anchor_for_capable=True,
     )
     result = await client.classify_json(
         prompt=prompt,

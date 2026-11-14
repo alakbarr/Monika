@@ -23,8 +23,8 @@ import monika.core.primitives.clock as clock
 from monika.infrastructure.database.models import COTReport, EconomicCalendar, SystemConfig, TechnicalIndicator
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.domain.market.instrument_identity import COT_CODE_TO_SYMBOL_MAP
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
 logger = logging.getLogger(__name__)
 
@@ -247,14 +247,12 @@ class MacroPreprocessor:
             if cached and isinstance(cached, str):
                 return cached
 
-            client_model = getattr(self.client, "model", None)
-            client_prov = getattr(self.client, "provider_name", None)
-            padded_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+            padded_sys = PromptCompiler.compile_role_system_prompt(
                 COT_PRECOMPUTE_SYSTEM_PROMPT,
-                model_name=client_model,
-                provider_name=client_prov,
                 task_role="cot_precompute",
-                force=True,
+                client=self.client,
+                settings=getattr(self, "settings", None),
+                force_anchor_for_capable=True,
             )
             narrative = await self.client.generate_content(
                 system_prompt=padded_sys,

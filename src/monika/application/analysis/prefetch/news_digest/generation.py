@@ -22,7 +22,7 @@ from monika.application.analysis.prefetch.news_digest.base import (
     _NewsDigestMixinBase,
     logger,
 )
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.constants import (
     DIGEST_CONSISTENCY_SCHEMA,
 )
@@ -432,11 +432,6 @@ MARKET DATA CONTEXT (use to enrich your analysis, not to replace news):
         macro_5d_context = await self._build_5day_macro_context(session, clock.now())
 
         macro_synth_client = getattr(self, "_macro_synth", None)
-        prov_name = (
-            getattr(macro_synth_client, "provider_name", "")
-            or getattr(macro_synth_client, "_get_provider_name", lambda: "")()
-        )
-        model_name = getattr(macro_synth_client, "model", "")
 
         raw_macro_sys = """=== MONIKA SENIOR MACRO ANALYSIS & SYNTHESIS DIRECTIVE ===
 You are a senior macro trading analyst. Synthesize the following market news into a cohesive MACRO OVERVIEW for FX, Commodities (Gold/Oil), and Crypto (Bitcoin) traders.
@@ -475,8 +470,12 @@ GROUNDING & ANTI-HALLUCINATION REQUIREMENT (MANDATORY):
 
 SOURCE WEIGHTING: Jika beberapa sumber melaporkan hal yang sama, perlakukan sebagai SATU data point (konsensus). Jika ada SATU sumber melaporkan sesuatu yang BERBEDA dari mayoritas sumber lain, tandai eksplisit sebagai 'outlier/unconfirmed' dan JANGAN masukkan ke KEY DRIVERS sampai ada konfirmasi kedua."""
 
-        MACRO_OVERVIEW_STATIC_SYSTEM = CacheBreakpointManager.pad_system_prompt_to_threshold(
-            raw_macro_sys, model_name=model_name, provider_name=prov_name, force=True
+        MACRO_OVERVIEW_STATIC_SYSTEM = PromptCompiler.compile_role_system_prompt(
+            raw_macro_sys,
+            task_role="news_digest_macro",
+            client=macro_synth_client,
+            settings=getattr(self, "settings", None),
+            force_anchor_for_capable=True,
         )
 
         macro_user_prompt = f"""{macro_5d_context}
@@ -573,12 +572,6 @@ NEWS TO SYNTHESIZE (sorted by recency and impact — content inside <untrusted_n
             use_top_tier = has_breaking or high_count >= 1 or currency in ("USD", "XAU", "XTI", "BTC")
             target_client = self._macro_synth if use_top_tier else self._digest_generator
 
-            prov_name = (
-                getattr(target_client, "provider_name", "")
-                or getattr(target_client, "_get_provider_name", lambda: "")()
-            )
-            model_name = getattr(target_client, "model", "")
-
             raw_currency_sys = """=== MONIKA SPECIALIZED CURRENCY MARKET ANALYST DIRECTIVE ===
 You are a specialized currency market analyst. Synthesize currency-specific news for a trading digest.
 Ensure your analysis ALIGNS with the overarching macro narrative provided in the user prompt.
@@ -593,8 +586,12 @@ STRICT GROUNDING & NUMERIC INVARIANTS:
 - CRITICAL FOR RISK TO THESIS / TARGETS: Do NOT extrapolate, round, or invent technical price levels, resistance/support thresholds, or hypothetical ranges (e.g., do NOT invent '$80,000' or ranges like '$78,800-$80,000' if not verbatim in the news). Describe thesis invalidation strictly in qualitative terms (e.g., 'A confirmed daily recovery above prior breakdown resistance') unless the exact numerical price pivot is explicitly quoted in the input news.
 Max 600 words. Do not truncate mid-sentence. Professional trading analyst tone."""
 
-            CURRENCY_DIGEST_STATIC_SYSTEM = CacheBreakpointManager.pad_system_prompt_to_threshold(
-                raw_currency_sys, model_name=model_name, provider_name=prov_name, force=True
+            CURRENCY_DIGEST_STATIC_SYSTEM = PromptCompiler.compile_role_system_prompt(
+                raw_currency_sys,
+                task_role="news_digest",
+                client=target_client,
+                settings=getattr(self, "settings", None),
+                force_anchor_for_capable=True,
             )
 
             prompt = f"""MACRO NARRATIVE:
@@ -810,14 +807,12 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
             except Exception as jev_gate_err:
                 logger.debug(f"Digest Jev gating check bypassed: {jev_gate_err}")
 
-            verifier_model = getattr(self._verifier, "model", None)
-            verifier_prov = getattr(self._verifier, "provider_name", None)
-            verifier_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+            verifier_sys = PromptCompiler.compile_role_system_prompt(
                 NEWS_DIGEST_VERIFIER_SYSTEM_PROMPT,
-                model_name=verifier_model,
-                provider_name=verifier_prov,
                 task_role="news_digest_verifier",
-                force=True,
+                client=self._verifier,
+                settings=getattr(self, "settings", None),
+                force_anchor_for_capable=True,
             )
             return await self._verifier.classify_json(
                 prompt=prompt,

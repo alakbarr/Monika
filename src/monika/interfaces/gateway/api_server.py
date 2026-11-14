@@ -295,6 +295,7 @@ async def _execute_gateway_unified_agent(
     compiled = compile_four_block_prompt(
         task_role=resolved_role,
         domain_profile=domain_profile,
+        task_prompt=user_text,
         extra_static_sections=tuple(system_notes),
         settings=settings,
         model_name=model_str,
@@ -303,12 +304,7 @@ async def _execute_gateway_unified_agent(
         include_workspace_instructions=(domain_profile == "coding"),
     )
     sys_prompt = compiled.system_prompt
-    if compiled.block3_volatile_user and conversation_msgs and conversation_msgs[-1].get("role") == "user":
-        last_content = str(conversation_msgs[-1].get("content", ""))
-        conversation_msgs[-1] = {
-            **conversation_msgs[-1],
-            "content": f"{compiled.block3_volatile_user}\n\n---\n\n{last_content}",
-        }
+    conversation_msgs = compiled.apply_to_messages(conversation_msgs, task_text=user_text)
 
     async with get_session() as db_session:
         tool_exec = ToolExecutor(db_session, settings=settings, model_name=model_str or None)

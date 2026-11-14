@@ -19,6 +19,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
 
 
+class _CompiledPromptPair(tuple):
+    """2-tuple `(system_prompt, volatile_overlay)` carrying optional Block-4 self-check suffix."""
+
+    self_check_suffix: str
+
+    def __new__(
+        cls, system_prompt: str, volatile_overlay: str, *, self_check_suffix: str = ""
+    ) -> "_CompiledPromptPair":
+        instance = super().__new__(cls, (system_prompt, volatile_overlay))
+        instance.self_check_suffix = self_check_suffix
+        return instance
+
+
 class PromptBuilderMixin(_ChatAgentMixinBase):
     """Mixin handling system prompt construction, playbooks, and intent heuristics."""
 
@@ -237,10 +250,11 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
 
         if isinstance(system_prompt, tuple):
             static_prompt, dynamic_snapshot = system_prompt
+            self_check = str(getattr(system_prompt, "self_check_suffix", "") or "")
             if _already_injected(static_prompt) or _already_injected(dynamic_snapshot or ""):
                 return system_prompt
             dynamic_tail = f"{dynamic_snapshot}{injected_block}" if dynamic_snapshot else injected_block
-            return (static_prompt, dynamic_tail)
+            return _CompiledPromptPair(static_prompt, dynamic_tail, self_check_suffix=self_check)
 
         if _already_injected(system_prompt):
             return system_prompt
@@ -355,13 +369,20 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         return "medium"
 
     def _prepare_cache_invariant_prompt(self, system_prompt: Any, message: str) -> tuple[str, str]:
-        """Separate static prefix system prompt from volatile session data, injecting volatile snapshot to user message."""
+        """Separate static prefix system prompt from volatile session data and append Block-4 self-check."""
         if isinstance(system_prompt, tuple):
             static_sys, dynamic_sys = system_prompt
+            self_check = str(getattr(system_prompt, "self_check_suffix", "") or "").strip()
             user_msg = (
                 f"<volatile_overlay>\n{dynamic_sys}\n</volatile_overlay>\n\n{message}" if dynamic_sys else message
             )
+            if self_check and self_check[:40] not in user_msg:
+                user_msg = f"{user_msg}\n\n{self_check}"
             return static_sys, user_msg
+        if hasattr(system_prompt, "apply_to_messages") and hasattr(system_prompt, "system_prompt"):
+            applied = system_prompt.apply_to_messages(task_text=message)
+            user_msg = str(applied[-1].get("content", message)) if applied else message
+            return str(system_prompt.system_prompt), user_msg
         return system_prompt, message
 
     def _format_user_message_payload(self, user_msg: str, image_bytes: Optional[bytes] = None) -> Any:
@@ -432,6 +453,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             compiled = compile_four_block_prompt(
                 task_role=resolved_role,
                 domain_profile=normalized_domain,
+                task_prompt=task_prompt,
                 extra_volatile=[host_ctx],
                 settings=getattr(self, "settings", {}),
                 model_name=model_name,
@@ -440,8 +462,12 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
                 include_workspace_instructions=(normalized_domain == "coding"),
             )
             return (
-                (compiled.system_prompt, compiled.block3_volatile_user)
-                if compiled.block3_volatile_user
+                _CompiledPromptPair(
+                    compiled.system_prompt,
+                    compiled.block3_volatile_user,
+                    self_check_suffix=compiled.self_check_suffix,
+                )
+                if (compiled.block3_volatile_user or compiled.self_check_suffix)
                 else compiled.system_prompt
             )
 
@@ -639,6 +665,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             task_role=resolved_role,
             domain_profile="trading",
             role_directive=static_prompt,
+            task_prompt=task_prompt,
             extra_volatile=[dynamic_snapshot] if dynamic_snapshot else None,
             settings=getattr(self, "settings", {}),
             model_name=model_name,
@@ -647,8 +674,12 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             include_workspace_instructions=False,
         )
         return (
-            (compiled.system_prompt, compiled.block3_volatile_user)
-            if compiled.block3_volatile_user
+            _CompiledPromptPair(
+                compiled.system_prompt,
+                compiled.block3_volatile_user,
+                self_check_suffix=compiled.self_check_suffix,
+            )
+            if (compiled.block3_volatile_user or compiled.self_check_suffix)
             else compiled.system_prompt
         )
 

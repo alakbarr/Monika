@@ -100,15 +100,33 @@ def schema_to_jev_questions(schema: dict, base_prompt: str = "") -> dict[str, Un
 from collections.abc import Mapping
 
 
-def jev_questions_to_schema(questions: Mapping[str, Any]) -> dict:
+def jev_questions_to_schema(
+    questions: Mapping[str, Any],
+    *,
+    include_reasoning_trace: bool = False,
+) -> dict:
     """
     Reverse schema synthesis: transforms a dictionary of TypeSafe Jev Questions (Choice, Score, Noul)
     into a strictly validated JSON Schema suitable for fallback LLMs (Gemini, Groq, Anthropic).
+
+    When include_reasoning_trace=True (used for non-TypeSafe thinking=0 / COMPACT fallbacks),
+    prepends an `evidence_trace` array field before boolean/enum decision fields so models cite
+    verified observations before committing to a verdict.
     """
     properties: dict[str, Any] = {}
     required: list[str] = []
     if not isinstance(questions, dict):
         return {"type": "object", "properties": properties, "required": required}
+
+    if include_reasoning_trace and "evidence_trace" not in questions:
+        properties["evidence_trace"] = {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "Cite concise step-by-step factual observations from the input evidence BEFORE "
+                "deciding any boolean, score, or choice fields below."
+            ),
+        }
 
     for q_name, q_obj in questions.items():
         required.append(q_name)

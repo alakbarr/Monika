@@ -3,6 +3,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.infrastructure.database.models import FundamentalBrief
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
@@ -11,6 +12,14 @@ logger = logging.getLogger("TradingAgent.FundamentalVerifier")
 VERIFIER_SCHEMA = {
     "type": "object",
     "properties": {
+        "evidence_trace": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "Populate step-by-step factual checks comparing narrative vs currency_bias, risk_sentiment, "
+                "confidence, and counter-thesis specificity BEFORE deciding boolean/verdict fields."
+            ),
+        },
         "internally_consistent": {"type": "boolean"},
         "contradictions_found": {"type": "array", "items": {"type": "string"}},
         "unjustified_confidence": {
@@ -35,6 +44,8 @@ VERIFIER_SCHEMA = {
 }
 
 FUNDAMENTAL_VERIFIER_SYSTEM_PROMPT = """Review the provided macro trading brief for INTERNAL LOGICAL CONSISTENCY ONLY.
+
+Reasoning Order: Populate `evidence_trace` with cited facts from the brief FIRST before judging booleans or `verdict`.
 
 Evaluation Checkpoints:
 1. Does the narrative tone match currency_bias (e.g. narrative describes hawkish Fed/USD strength but USD bias is listed 'bearish' = contradiction)?
@@ -75,10 +86,17 @@ Strongest Counter Thesis: {structured.get("strongest_counter_thesis")}"""
         from monika.core.primitives.jev_primitives import build_fundamental_verifier_questions
 
         jev_q = build_fundamental_verifier_questions()
+        sys_prompt = PromptCompiler.compile_role_system_prompt(
+            FUNDAMENTAL_VERIFIER_SYSTEM_PROMPT,
+            task_role="fundamental_verifier",
+            client=client,
+            settings=settings,
+            domain_profile="trading",
+        )
 
         result = await client.classify_json(
             prompt=user_prompt,
-            system_prompt=FUNDAMENTAL_VERIFIER_SYSTEM_PROMPT,
+            system_prompt=sys_prompt,
             schema=VERIFIER_SCHEMA,
             jev_questions=jev_q,
             temperature=0.0,

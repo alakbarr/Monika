@@ -205,18 +205,18 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             logger.info(f"[AdversarialCheck] {analysis.symbol}: Using cached result")
             return {**default_result, **json.loads(cached_result.value)}
 
+        from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
         from monika.core.primitives.jev_primitives import build_adversarial_check_questions
 
         adv_jev_q = build_adversarial_check_questions(analysis.symbol)
 
-        client_model = getattr(client, "model", None)
-        client_prov = getattr(client, "provider_name", None)
-        padded_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-            ADVERSARIAL_SYSTEM_PROMPT,
-            model_name=client_model,
-            provider_name=client_prov,
+        padded_sys = PromptCompiler.compile_role_system_prompt(
+            ADVERSARIAL_BASE_SYSTEM_PROMPT,
             task_role="adversarial_check",
-            force=True,
+            client=client,
+            settings=settings,
+            domain_profile="trading",
+            force_anchor_for_capable=True,
         )
 
         if hasattr(client, "generate_content"):
@@ -317,17 +317,17 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
                 or f"Symbol: {analysis.symbol}\nDirection: {analysis.decision}\nRationale: {analysis.rationale or ''}"
             )
             client = get_client_for_task("adversarial_check", settings)
+            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
             from monika.core.primitives.jev_primitives import build_adversarial_check_questions
 
             retry_jev_q = build_adversarial_check_questions(analysis.symbol)
-            client_model = getattr(client, "model", None)
-            client_prov = getattr(client, "provider_name", None)
-            padded_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-                ADVERSARIAL_SYSTEM_PROMPT,
-                model_name=client_model,
-                provider_name=client_prov,
+            padded_sys = PromptCompiler.compile_role_system_prompt(
+                ADVERSARIAL_BASE_SYSTEM_PROMPT,
                 task_role="adversarial_check",
-                force=True,
+                client=client,
+                settings=settings,
+                domain_profile="trading",
+                force_anchor_for_capable=True,
             )
 
             if hasattr(client, "generate_content"):

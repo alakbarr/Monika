@@ -314,6 +314,7 @@ class AcpServer:
                 compiled = compile_four_block_prompt(
                     task_role=acp_role,
                     domain_profile="coding",
+                    task_prompt=prompt,
                     extra_volatile=[f"Workspace CWD: {sess_cwd}"],
                     settings=settings,
                     model_name=raw_model if isinstance(raw_model, str) else "",
@@ -326,10 +327,7 @@ class AcpServer:
                     ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(prompt, domain="coding")
                 )[:16]
 
-                user_turn_text = (
-                    f"{compiled.block3_volatile_user}\n\n---\n\n{prompt}" if compiled.block3_volatile_user else prompt
-                )
-                messages_payload = prior_history + [{"role": "user", "content": user_turn_text}]
+                messages_payload = compiled.apply_to_messages(prior_history, task_text=prompt)
 
                 emitted_deltas = False
 
@@ -371,7 +369,19 @@ class AcpServer:
                     run_kwargs["require_approval"] = True
                     run_kwargs["approval_callback"] = _acp_approval_cb
 
-                res = asyncio.run(self.unified_loop.run_loop(**run_kwargs))
+                try:
+                    asyncio.get_running_loop()
+                    has_running_loop = True
+                except RuntimeError:
+                    has_running_loop = False
+
+                if has_running_loop:
+                    import concurrent.futures
+
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _acp_pool:
+                        res = _acp_pool.submit(asyncio.run, self.unified_loop.run_loop(**run_kwargs)).result()
+                else:
+                    res = asyncio.run(self.unified_loop.run_loop(**run_kwargs))
                 final_reply = str(getattr(res, "final_text", "") or "")
                 if not emitted_deltas:
                     self.send_notification("text_delta", {"session_id": session_id, "delta": final_reply})

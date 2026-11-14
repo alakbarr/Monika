@@ -55,10 +55,7 @@ class OutputVerifier:
                     f"self-correcting attempt {attempt + 1}/{max_retries}"
                 )
                 correction_prompt = self._build_correction_prompt(symbol, output, failures)
-                from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
-
-                prov_name = getattr(client, "provider_name", "") or getattr(client, "_get_provider_name", lambda: "")()
-                model_name = getattr(client, "model", "")
+                from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
                 raw_verifier_sys = (
                     "=== CLOSED-LOOP QUANTITATIVE RISK & VERIFICATION AUDITOR ===\n"
@@ -66,13 +63,13 @@ class OutputVerifier:
                     "Review the trading decision, fix all detected verification failures, "
                     "and emit a strictly compliant JSON trading decision conforming to the schema."
                 )
-                static_verifier_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+                static_verifier_sys = PromptCompiler.compile_role_system_prompt(
                     raw_verifier_sys,
-                    model_name=model_name,
-                    provider_name=prov_name,
-                    force=True,
                     task_role="adjudication_verifier",
+                    client=client,
                     settings=getattr(self, "settings", None),
+                    domain_profile="trading",
+                    force_anchor_for_capable=False,
                 )
                 error_context = f"[TARGET SYMBOL]: {symbol}\n[VERIFICATION FAILURES]:\n" + "\n".join(
                     f"- {f}" for f in failures

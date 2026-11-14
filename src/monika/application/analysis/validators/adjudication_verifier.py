@@ -2,7 +2,7 @@ import json
 import logging
 from typing import Optional
 
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.AdjudicationVerifier")
@@ -10,6 +10,14 @@ logger = logging.getLogger("TradingAgent.AdjudicationVerifier")
 ADJUDICATION_VERIFY_SCHEMA = {
     "type": "object",
     "properties": {
+        "evidence_trace": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": (
+                "Verify specialist biases, confluence vs threshold, dealing-range extreme, and rationale "
+                "consistency step-by-step BEFORE setting booleans or verdict."
+            ),
+        },
         "adjudication_rule_correctly_applied": {"type": "boolean"},
         "expected_outcome_per_rules": {"type": "string", "enum": ["buy", "sell", "wait", "avoid", "ambiguous"]},
         "is_conditional_wait": {"type": "boolean"},
@@ -20,6 +28,8 @@ ADJUDICATION_VERIFY_SCHEMA = {
 }
 
 ADJUDICATION_SYSTEM_PROMPT = """Synthesis Adjudication Framework Rules & Execution Principles:
+
+Reasoning Order: Populate `evidence_trace` with cited specialist alignments, confluence, and dealing-range facts BEFORE choosing `adjudication_rule_correctly_applied` or `verdict`.
 
 1. DIRECTIONAL SYNTHESIS, INSTITUTIONAL SYNERGY & CROWDING RULES:
    - Uncrowded Institutional Synergy (UNCROWDED_INSTITUTIONAL_SYNERGY, Technical == Macro != Sentiment):
@@ -173,12 +183,13 @@ Rationale: {rationale[:1500]}"""
         from monika.core.primitives.jev_primitives import build_adjudication_questions
 
         adjudication_jev_q = build_adjudication_questions()
-        padded_system_prompt = CacheBreakpointManager.pad_system_prompt_to_threshold(
+        padded_system_prompt = PromptCompiler.compile_role_system_prompt(
             ADJUDICATION_SYSTEM_PROMPT,
             task_role="adjudication_verifier",
-            model_name=getattr(client, "model", ""),
-            force=True,
+            client=client,
             settings=settings,
+            domain_profile="trading",
+            force_anchor_for_capable=True,
         )
         result = await client.classify_json(
             prompt=user_prompt,

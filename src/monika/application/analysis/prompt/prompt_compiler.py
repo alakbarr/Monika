@@ -40,6 +40,7 @@ from monika.infrastructure.llm.prompt_tiers import (
     PromptCapacityTier,
     compile_system_prompt_for_capacity,
     resolve_prompt_capacity_tier,
+    strip_cache_anchor_padding,
 )
 
 _VOLATILE_CONTEXT_LINE_RE = re.compile(
@@ -162,6 +163,79 @@ class FourBlockCompiledPrompt:
     ssot_params: PromptSSoTParameters
     included_workspace_instructions: bool
     skills_index_included: bool
+    self_check_suffix: str = ""
+
+    def apply_to_messages(
+        self,
+        messages: Optional[Sequence[Dict[str, Any]]] = None,
+        *,
+        task_text: str = "",
+        include_block3: bool = True,
+        include_block4: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """Inject Block 3 (volatile prefix) and Block 4 (scaffold/self-check tail) into messages.
+
+        Preserves Block 1+2 system_prompt invariance while placing volatile runtime context before
+        the current task and the recency self-check scaffold at the user tail.
+        """
+        b3 = self.block3_volatile_user.strip() if (include_block3 and self.block3_volatile_user) else ""
+        check_tail = self.self_check_suffix.strip() if (include_block4 and self.self_check_suffix) else ""
+        b4_full = self.block4_scaffold.strip() if (include_block4 and self.block4_scaffold) else ""
+        clean_task = task_text.strip() if task_text else ""
+
+        def _build_user_content(existing_text: str = "") -> str:
+            parts: List[str] = []
+            body = existing_text.strip() or clean_task
+            if b3 and b3 not in body:
+                parts.append(b3)
+            if body:
+                parts.append(body)
+            elif b4_full:
+                parts.append(b4_full)
+            merged = "\n\n---\n\n".join(parts) if parts else ""
+            if check_tail and check_tail not in merged:
+                merged = f"{merged}\n\n{check_tail}".strip() if merged else check_tail
+            elif not body and not b4_full and not merged and b3:
+                merged = b3
+            return merged
+
+        cloned: List[Dict[str, Any]] = [dict(m) for m in (messages or ()) if isinstance(m, dict)]
+        if not cloned:
+            initial = _build_user_content("")
+            return [{"role": "user", "content": initial}] if initial else []
+
+        last_msg = cloned[-1]
+        if clean_task and (
+            last_msg.get("role") != "user"
+            or (isinstance(last_msg.get("content"), str) and last_msg["content"].strip() != clean_task)
+        ):
+            cloned.append({"role": "user", "content": _build_user_content("")})
+            return cloned
+
+        for idx in range(len(cloned) - 1, -1, -1):
+            msg = cloned[idx]
+            if msg.get("role") != "user":
+                continue
+            content = msg.get("content")
+            if isinstance(content, str):
+                cloned[idx] = {**msg, "content": _build_user_content(content)}
+                return cloned
+            if isinstance(content, list):
+                new_blocks = [dict(b) if isinstance(b, dict) else b for b in content]
+                text_idx = next(
+                    (bi for bi, blk in enumerate(new_blocks) if isinstance(blk, dict) and blk.get("type") == "text"),
+                    None,
+                )
+                if text_idx is not None:
+                    orig_txt = str(new_blocks[text_idx].get("text", "") or "")
+                    new_blocks[text_idx]["text"] = _build_user_content(orig_txt)
+                else:
+                    new_blocks.insert(0, {"type": "text", "text": _build_user_content("")})
+                cloned[idx] = {**msg, "content": new_blocks}
+                return cloned
+
+        cloned.append({"role": "user", "content": _build_user_content("")})
+        return cloned
 
 
 def _safe_positive_float(value: Any, fallback: float) -> float:
@@ -499,6 +573,7 @@ def compile_four_block_prompt(
         ssot_params=params,
         included_workspace_instructions=included_workspace,
         skills_index_included=included_skills,
+        self_check_suffix=self_check.strip(),
     )
 
 
@@ -556,6 +631,91 @@ class PromptCompiler:
             workspace_cwd=workspace_cwd,
             inject_cache_anchor=inject_cache_anchor,
         )
+
+    @staticmethod
+    def _safe_client_model_provider(client: Any) -> tuple[str, str]:
+        if client is None:
+            return ("", "")
+        raw_mod = getattr(client, "model_name", None)
+        if not isinstance(raw_mod, str):
+            raw_mod = getattr(client, "model", "")
+        raw_prov = getattr(client, "provider_name", None)
+        if not isinstance(raw_prov, str):
+            raw_prov = getattr(client, "provider", "")
+        if not raw_prov and hasattr(client, "_get_provider_name"):
+            try:
+                cand_prov = client._get_provider_name()
+                if isinstance(cand_prov, str):
+                    raw_prov = cand_prov
+            except Exception:
+                pass
+        return (raw_mod if isinstance(raw_mod, str) else "", raw_prov if isinstance(raw_prov, str) else "")
+
+    @classmethod
+    def compile_role_system_prompt(
+        cls,
+        base_prompt: str,
+        *,
+        task_role: str,
+        client: Any = None,
+        settings: Optional[Dict[str, Any]] = None,
+        domain_profile: str = "trading",
+        force_anchor_for_capable: bool = False,
+        fallback_padded_prompt: Optional[str] = None,
+    ) -> str:
+        """Compile a role system prompt adapted to the runtime client's capacity & caching tier.
+
+        COMPACT / :free / Ollama / Groq / DeepSeek slots receive stripped, high-signal instructions
+        with zero cache-anchor token bloat; capable Gemini/Anthropic/Standard slots retain
+        prefix cache optimization while honoring settings opt-outs.
+        """
+        safe_settings = settings if isinstance(settings, dict) else None
+        model_name, provider_name = cls._safe_client_model_provider(client)
+        low_mod = model_name.lower()
+        low_prov = provider_name.lower()
+        resolved_tier = resolve_prompt_capacity_tier(
+            model_name=model_name,
+            provider_name=provider_name,
+            settings=safe_settings,
+        )
+        is_free = low_mod in ("openrouter/free", "free") or ":free" in low_mod or low_mod.endswith("-free")
+        is_non_anchor = any(p in low_prov for p in ("ollama", "groq", "vllm", "local", "deepseek")) or (
+            "deepseek" in low_mod
+        )
+        if resolved_tier == PromptCapacityTier.COMPACT or is_free or is_non_anchor:
+            stripped = strip_cache_anchor_padding(base_prompt)
+            return compile_system_prompt_for_capacity(
+                stripped,
+                model_name=model_name,
+                provider_name=provider_name,
+                settings=safe_settings,
+                tier=resolved_tier,
+            )
+
+        if fallback_padded_prompt and not model_name and not provider_name and not safe_settings:
+            return fallback_padded_prompt
+
+        if force_anchor_for_capable:
+            return CacheBreakpointManager.pad_system_prompt_to_threshold(
+                base_prompt,
+                model_name=model_name or None,
+                provider_name=provider_name or None,
+                force=True,
+                task_role=task_role,
+                settings=safe_settings,
+            )
+
+        compiled = compile_four_block_prompt(
+            task_role=task_role,
+            domain_profile=domain_profile,
+            role_directive=strip_cache_anchor_padding(base_prompt),
+            settings=safe_settings,
+            model_name=model_name,
+            provider_name=provider_name,
+            include_skills_index=False,
+            include_workspace_instructions=False,
+        )
+        return compiled.system_prompt
 
 
 __all__ = [

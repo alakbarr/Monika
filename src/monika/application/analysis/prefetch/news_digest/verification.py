@@ -19,7 +19,7 @@ import monika.core.primitives.clock as clock
 from monika.core.primitives.clock import ensure_utc
 from monika.domain.market.news_impact_keywords import SHOCK_KEYWORDS
 from monika.infrastructure.database.models import NewsItem
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.base import (
     _NewsDigestMixinBase,
     logger,
@@ -123,14 +123,12 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
             f'"confidence":0.8,"surprise_magnitude":"none","currencies":["USD"],'
             f'"sentiments":[],"key_data_point":""}}]'
         )
-        escalation_model = getattr(self._classification_escalation, "model", None)
-        escalation_prov = getattr(self._classification_escalation, "provider_name", None)
-        padded_escalation_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+        padded_escalation_sys = PromptCompiler.compile_role_system_prompt(
             NEWS_ESCALATION_SYSTEM_PROMPT,
-            model_name=escalation_model,
-            provider_name=escalation_prov,
             task_role="news_classification_escalation",
-            force=True,
+            client=self._classification_escalation,
+            settings=getattr(self, "settings", None),
+            force_anchor_for_capable=True,
         )
         try:
             result = await self._classification_escalation.classify_json(
@@ -200,14 +198,12 @@ class NewsClassificationVerificationMixin(_NewsDigestMixinBase):
             'Respond JSON array: [{"index":1,"news_id":123,"reasoning":"...","impact":"HIGH","confidence":0.8,'
             '"surprise_magnitude":"none","currencies":["USD"],"sentiments":[],"key_data_point":""}]'
         )
-        escalation_model = getattr(self._classification_escalation, "model", None)
-        escalation_prov = getattr(self._classification_escalation, "provider_name", None)
-        padded_escalation_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+        padded_escalation_sys = PromptCompiler.compile_role_system_prompt(
             NEWS_ESCALATION_SYSTEM_PROMPT,
-            model_name=escalation_model,
-            provider_name=escalation_prov,
             task_role="news_classification_escalation",
-            force=True,
+            client=self._classification_escalation,
+            settings=getattr(self, "settings", None),
+            force_anchor_for_capable=True,
         )
         try:
             result = await self._classification_escalation.classify_json(
@@ -305,14 +301,12 @@ ITEMS:
 
 Respond JSON array of objects:
 [{{"index": 1, "target_impact": "MEDIUM", "reason": "Structural economic analysis without immediate catalyst"}}]"""
-            verifier_model = getattr(self._classification_verifier, "model", None)
-            verifier_prov = getattr(self._classification_verifier, "provider_name", None)
-            padded_verifier_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+            padded_verifier_sys = PromptCompiler.compile_role_system_prompt(
                 NEWS_BOUNDARY_CALIBRATION_SYSTEM_PROMPT,
-                model_name=verifier_model,
-                provider_name=verifier_prov,
                 task_role="news_classification_verifier",
-                force=True,
+                client=self._classification_verifier,
+                settings=getattr(self, "settings", None),
+                force_anchor_for_capable=True,
             )
             try:
                 is_typesafe = getattr(self._classification_verifier, "provider_name", None) == "typesafe"

@@ -348,7 +348,7 @@ class SpecialistPipelineMixin:
             }
 
             async def run_specialist_with_schema(client, role_desc, data_view):
-                from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+                from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
                 from monika.infrastructure.providers.base_provider import extract_and_parse_json
 
                 target_header = f"[TARGET ASSET]: {symbol} (Base: {base_currency}, Quote: {quote_currency})\n\n"
@@ -357,8 +357,16 @@ class SpecialistPipelineMixin:
                     "Output valid JSON strictly matching the schema. Analysis field must be rigorous, dense, and anchored by exact prices, levels, and indicators. "
                     "Zero conversational pleasantries, zero fluff."
                 )
-                anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
-                anchored_sys = f"{anchor}\n\n---\n\n{role_desc}{telegraphic_specialist_directive}"
+                spec_role = (
+                    getattr(client, "role", None) or getattr(client, "task_role", None) or "specialist_technical"
+                )
+                anchored_sys = PromptCompiler.compile_role_system_prompt(
+                    f"{role_desc}{telegraphic_specialist_directive}",
+                    task_role=spec_role if isinstance(spec_role, str) and spec_role else "specialist_technical",
+                    client=client,
+                    settings=self.settings,
+                    domain_profile="trading",
+                )
                 raw_tok = getattr(client, "max_tokens", None)
                 # Specialist JSON schema output typically requires <= 4096 tokens (target 500-600 words);
                 # cap ceiling to 8192 to allow ample room while preventing 32k runaway degradation.
@@ -834,7 +842,7 @@ class SpecialistPipelineMixin:
                 },
                 "required": ["agree", "disagreement_category", "reason"],
             }
-            from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
             min_rr = float(self.settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5))
             base_sys = (
@@ -843,14 +851,12 @@ class SpecialistPipelineMixin:
                 "confluence_score seems unsupported by listed factors, priced_in_score >= 7 without "
                 "clear justification in rationale, or rationale contradicts SL/TP direction."
             )
-            sec_mod = getattr(secondary, "model", "")
-            sec_prov = getattr(secondary, "provider_name", "") or getattr(secondary, "_get_provider_name", lambda: "")()
-            anchored_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+            anchored_sys = PromptCompiler.compile_role_system_prompt(
                 base_sys,
-                model_name=sec_mod,
-                provider_name=sec_prov,
                 task_role="stage2_per_asset_secondary",
+                client=secondary,
                 settings=self.settings,
+                domain_profile="trading",
             )
             result = await secondary.classify_json(
                 prompt=f"Trade proposal:\n{json.dumps(structured_summary, indent=2)}",

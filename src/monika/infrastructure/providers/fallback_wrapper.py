@@ -100,6 +100,7 @@ class FallbackClientWrapper(BaseLLMClient):
         self._primary_cooldown_until = self._slot_cooldowns.get("primary")
         self._active_slot: str = "primary"
         self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._slot_clients: dict[tuple[str, str], tuple[Any, Any]] = {}
 
         try:
             primary_provider = factory._resolve_provider(primary, role_config=role_config, slot_name="primary")
@@ -426,14 +427,22 @@ class FallbackClientWrapper(BaseLLMClient):
         return provider, None
 
     async def _create_and_configure_slot_client(self, slot_name: str, model: str) -> tuple[Optional[Any], str, bool]:
-        try:
-            client = self.factory._create_client_instance(
-                model, self.role_config, slot_name=slot_name, task_role=self.task_role
-            )
-        except TypeError:
-            client = self.factory._create_client_instance(model, self.role_config, slot_name=slot_name)
-        if not client:
-            return None, "", False
+        cache_key = (str(slot_name), str(model))
+        factory_fn = getattr(self.factory, "_create_client_instance", None)
+        cached_entry = self._slot_clients.get(cache_key)
+        client: Optional[Any] = None
+        if cached_entry is not None and cached_entry[0] == factory_fn:
+            client = cached_entry[1]
+        if client is None:
+            try:
+                client = self.factory._create_client_instance(
+                    model, self.role_config, slot_name=slot_name, task_role=self.task_role
+                )
+            except TypeError:
+                client = self.factory._create_client_instance(model, self.role_config, slot_name=slot_name)
+            if not client:
+                return None, "", False
+            self._slot_clients[cache_key] = (factory_fn, client)
 
         client.role = self.task_role
         client.task_role = self.task_role
@@ -483,9 +492,35 @@ class FallbackClientWrapper(BaseLLMClient):
             if isinstance(jev_q, list):
                 jev_q = list_to_jev_questions(jev_q)
             if method_name == "classify_json" and not safe_kwargs.get("schema"):
-                safe_kwargs["schema"] = jev_questions_to_schema(jev_q)
+                safe_kwargs["schema"] = jev_questions_to_schema(jev_q, include_reasoning_trace=True)
             elif method_name == "generate_content" and not safe_kwargs.get("response_schema"):
-                safe_kwargs["response_schema"] = jev_questions_to_schema(jev_q)
+                safe_kwargs["response_schema"] = jev_questions_to_schema(jev_q, include_reasoning_trace=True)
+
+            criteria_bullets = []
+            for q_name, q_obj in list(jev_q.items())[:8]:
+                q_desc = str(getattr(q_obj, "instructions", "") or "").strip()
+                if q_desc:
+                    criteria_bullets.append(f"- {q_name}: {q_desc}")
+            if criteria_bullets:
+                rubric_block = (
+                    "=== SYSTEM-1 STRUCTURED EVALUATION RUBRIC ===\n"
+                    "Cite factual evidence in `evidence_trace` FIRST, then evaluate every criterion strictly:\n"
+                    + "\n".join(criteria_bullets)
+                )
+                sys_key = "system" if "system" in safe_kwargs else "system_prompt"
+                cur_sys = safe_kwargs.get(sys_key)
+                if not cur_sys or not str(cur_sys).strip():
+                    safe_kwargs[sys_key] = rubric_block
+                elif (
+                    isinstance(cur_sys, str)
+                    and "evidence_trace" not in cur_sys
+                    and "STRUCTURED EVALUATION RUBRIC" not in cur_sys
+                ):
+                    safe_kwargs[sys_key] = (
+                        f"{cur_sys.rstrip()}\n\n"
+                        "[EVIDENCE ORDER]: Populate `evidence_trace` with concise factual observations BEFORE "
+                        "deciding any boolean, score, or choice fields."
+                    )
 
         if "state" in safe_kwargs:
             st_val = safe_kwargs.get("state")
@@ -588,13 +623,89 @@ class FallbackClientWrapper(BaseLLMClient):
             prepared.thinking_enabled and provider.lower() == "anthropic"
         ):
             safe_kwargs["temperature"] = prepared.temperature
-        if (
-            prepared.thinking_budget == 0
+        from monika.infrastructure.providers.capabilities import DEFAULT_CAPABILITIES, get_model_capabilities
+
+        model_caps = get_model_capabilities(model)
+        clean_mod_tb = str(model or "").strip().lower()
+        is_free_tb = (
+            clean_mod_tb in ("openrouter/free", "free") or ":free" in clean_mod_tb or clean_mod_tb.endswith("-free")
+        )
+        native_thinking_supported = model_caps.supports_native_thinking or (
+            model_caps is DEFAULT_CAPABILITIES and not is_free_tb
+        )
+        if prepared.thinking_enabled and prepared.thinking_budget > 0 and native_thinking_supported:
+            safe_kwargs.setdefault("thinking_budget", prepared.thinking_budget)
+        elif (
+            (prepared.thinking_budget == 0 or not native_thinking_supported)
             and isinstance(client_tb, int)
             and not isinstance(client_tb, bool)
             and client_tb != 0
         ):
             safe_kwargs.setdefault("thinking_budget", 0)
+
+        from monika.infrastructure.llm.prompt_tiers import (
+            PromptCapacityTier,
+            compile_system_prompt_for_capacity,
+            filter_tool_schemas_for_capacity,
+            resolve_prompt_capacity_tier,
+        )
+
+        clean_prov = str(provider or "").strip().lower()
+        clean_mod = str(model or "").strip().lower()
+        slot_tier = resolve_prompt_capacity_tier(
+            model_name=model,
+            provider_name=provider,
+            settings=wrapper_settings,
+            max_tokens=prepared.max_tokens,
+        )
+        is_free_model = clean_mod in ("openrouter/free", "free") or ":free" in clean_mod or clean_mod.endswith("-free")
+        is_non_anchor_slot = (
+            any(p in clean_prov for p in ("ollama", "groq", "vllm", "local", "deepseek")) or "deepseek" in clean_mod
+        )
+        if slot_tier == PromptCapacityTier.COMPACT or is_free_model or is_non_anchor_slot:
+            for sys_k in ("system", "system_prompt"):
+                sys_v = safe_kwargs.get(sys_k)
+                if isinstance(sys_v, str) and sys_v.strip():
+                    safe_kwargs[sys_k] = compile_system_prompt_for_capacity(
+                        sys_v,
+                        model_name=model,
+                        provider_name=provider,
+                        settings=wrapper_settings,
+                        max_tokens=prepared.max_tokens,
+                        tier=slot_tier,
+                    )
+            if (
+                method_name == "run_tool_agent"
+                and len(safe_args) >= 3
+                and isinstance(safe_args[2], str)
+                and safe_args[2].strip()
+            ):
+                safe_args[2] = compile_system_prompt_for_capacity(
+                    safe_args[2],
+                    model_name=model,
+                    provider_name=provider,
+                    settings=wrapper_settings,
+                    max_tokens=prepared.max_tokens,
+                    tier=slot_tier,
+                )
+        if slot_tier == PromptCapacityTier.COMPACT:
+            eff_role = canonical_slot_role or self.task_role
+            if isinstance(safe_kwargs.get("tools"), list):
+                safe_kwargs["tools"] = filter_tool_schemas_for_capacity(
+                    safe_kwargs["tools"],
+                    model_name=model,
+                    provider_name=provider,
+                    settings=wrapper_settings,
+                    task_role=eff_role,
+                )
+            elif method_name == "run_tool_agent" and len(safe_args) >= 2 and isinstance(safe_args[1], list):
+                safe_args[1] = filter_tool_schemas_for_capacity(
+                    safe_args[1],
+                    model_name=model,
+                    provider_name=provider,
+                    settings=wrapper_settings,
+                    task_role=eff_role,
+                )
 
         if (provider, model) in _UNSUPPORTED_SCHEMA_ROUTES and "response_format" in safe_kwargs:
             safe_kwargs.pop("response_format", None)
@@ -1203,12 +1314,20 @@ class FallbackClientWrapper(BaseLLMClient):
                 model = self.fallbacks[0] if self.fallbacks else self.primary
         else:
             model = self.fallbacks[0] if self.fallbacks else self.primary
+        cache_key = (str(slot_name), str(model))
+        factory_fn = getattr(self.factory, "_create_client_instance", None)
+        cached_entry = self._slot_clients.get(cache_key)
+        if cached_entry is not None and cached_entry[0] == factory_fn:
+            return cached_entry[1]
         try:
-            return self.factory._create_client_instance(
+            client = self.factory._create_client_instance(
                 model, self.role_config, slot_name=slot_name, task_role=self.task_role
             )
         except TypeError:
-            return self.factory._create_client_instance(model, self.role_config, slot_name=slot_name)
+            client = self.factory._create_client_instance(model, self.role_config, slot_name=slot_name)
+        if client is not None:
+            self._slot_clients[cache_key] = (factory_fn, client)
+        return client
 
     async def generate(
         self,

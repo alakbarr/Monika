@@ -24,7 +24,7 @@ from monika.application.analysis.prefetch.news_digest.base import (
     _NewsDigestMixinBase,
     logger,
 )
-from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.application.analysis.prefetch.news_digest.constants import (
     NEWS_CLASSIFICATION_SCHEMA,
     SENTIMENT_TAXONOMY,
@@ -243,12 +243,6 @@ STRICT RULE: BREAKING is ONLY valid if ALL C1-C5 = YES.
 If EVEN ONE is NO or UNCERTAIN → classify as HIGH, MEDIUM, or LOW (NOT BREAKING).
 """
 
-            prov_name = (
-                getattr(self._classifier, "provider_name", "")
-                or getattr(self._classifier, "_get_provider_name", lambda: "")()
-            )
-            model_name = getattr(self._classifier, "model", "")
-
             raw_system_prompt = f"""=== MONIKA FINANCIAL TAXONOMY & NEWS IMPACT CLASSIFICATION ONTOLOGY ===
 Classify each news item's market impact for FX, Commodities (Gold/Oil), and Crypto (Bitcoin) trading.
 
@@ -302,8 +296,12 @@ DISAMBIGUATION GUIDE — Edge cases:
 
 Respond with JSON array conforming strictly to the schema."""
 
-            system_prompt = CacheBreakpointManager.pad_system_prompt_to_threshold(
-                raw_system_prompt, model_name=model_name, provider_name=prov_name, force=True
+            system_prompt = PromptCompiler.compile_role_system_prompt(
+                raw_system_prompt,
+                task_role="news_classification",
+                client=self._classifier,
+                settings=getattr(self, "settings", None),
+                force_anchor_for_capable=True,
             )
 
             prompt = f"""{macro_grounding_context}
@@ -630,14 +628,12 @@ ITEMS TO RE-VERIFY:
 For each number, return CONFIRM (keep BREAKING), DOWNGRADE_TO_HIGH, or DOWNGRADE_TO_MEDIUM.
 Respond JSON: [{{"index":1,"verdict":"CONFIRM"}}, ...]"""
 
-                verifier_model = getattr(self._classification_verifier, "model", None)
-                verifier_prov = getattr(self._classification_verifier, "provider_name", None)
-                verifier_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
+                verifier_sys = PromptCompiler.compile_role_system_prompt(
                     NEWS_CLASSIFICATION_VERIFIER_SYSTEM_PROMPT,
-                    model_name=verifier_model,
-                    provider_name=verifier_prov,
                     task_role="news_classification_verifier",
-                    force=True,
+                    client=self._classification_verifier,
+                    settings=getattr(self, "settings", None),
+                    force_anchor_for_capable=True,
                 )
                 try:
                     verify_result = await self._classification_verifier.classify_json(

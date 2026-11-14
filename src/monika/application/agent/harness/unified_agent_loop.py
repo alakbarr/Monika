@@ -1643,10 +1643,12 @@ class UnifiedAgentLoop:
     ) -> None:
         """Seed system prompt and initial conversation messages onto a fresh SessionSurface."""
         volatile_overlay = ""
+        self_check_tail = ""
         resolved_sys: Any = system_prompt
         if isinstance(system_prompt, tuple) and len(system_prompt) >= 2:
             resolved_sys = system_prompt[0]
             volatile_overlay = str(system_prompt[1] or "")
+            self_check_tail = str(getattr(system_prompt, "self_check_suffix", "") or "").strip()
         else:
             assemble_fn = getattr(system_prompt, "assemble", None)
             if callable(assemble_fn):
@@ -1660,6 +1662,11 @@ class UnifiedAgentLoop:
                 if isinstance(compiled_sys, str) and hasattr(system_prompt, "cache_prefix_sha256"):
                     resolved_sys = compiled_sys
                     volatile_overlay = str(getattr(system_prompt, "block3_volatile_user", "") or "")
+                    self_check_tail = str(
+                        getattr(system_prompt, "self_check_suffix", "")
+                        or getattr(system_prompt, "block4_scaffold", "")
+                        or ""
+                    ).strip()
 
         system_update_note = ""
         if self._surface_node_0 is None and resolved_sys:
@@ -1684,6 +1691,16 @@ class UnifiedAgentLoop:
                     break
             if not injected_overlay:
                 cloned_msgs.append({"role": "user", "content": overlay_block})
+        if self_check_tail:
+            injected_check = False
+            for m_copy in reversed(cloned_msgs):
+                if m_copy.get("role") == "user" and isinstance(m_copy.get("content"), str):
+                    if self_check_tail[:40] not in m_copy["content"]:
+                        m_copy["content"] = f"{m_copy['content']}\n\n{self_check_tail}"
+                    injected_check = True
+                    break
+            if not injected_check:
+                cloned_msgs.append({"role": "user", "content": self_check_tail})
         for m_copy in cloned_msgs:
             role = m_copy.get("role", "user")
             evt_type = "user/message" if role == "user" else "assistant/message"

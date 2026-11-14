@@ -763,9 +763,18 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
             sys_prompt = "You are a market sentiment specialist. Deliver concise sentiment and positioning analysis."
             task_role = "sentiment_analyst"
         elif role == "risk_specialist":
+            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
             client = get_client_for_task("risk_gate", self.settings)
             tools = ASSET_CORE_TOOLS
-            sys_prompt = RISK_GATE_SYSTEM_PROMPT
+            sys_prompt = PromptCompiler.compile_role_system_prompt(
+                RISK_GATE_BASE_SYSTEM_PROMPT,
+                task_role="risk_gate",
+                client=client,
+                settings=self.settings,
+                domain_profile="trading",
+                fallback_padded_prompt=RISK_GATE_SYSTEM_PROMPT,
+            )
             task_role = "risk_gate"
         else:
             client = get_client_for_task("stage2_per_asset_primary", self.settings)

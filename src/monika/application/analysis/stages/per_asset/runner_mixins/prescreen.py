@@ -400,19 +400,16 @@ Rule:
                 self._haiku_client.thinking_budget = 0
             if hasattr(self._haiku_client, "thinking_level"):
                 self._haiku_client.thinking_level = "none"
+            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
             from monika.core.primitives.jev_primitives import build_prescreen_questions
-            from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
             prescreen_jev_q = build_prescreen_questions(symbol)
-            model_name = getattr(self._haiku_client, "model", "")
-            provider_name = getattr(self._haiku_client, "provider", "")
-            padded_system_prompt = CacheBreakpointManager.pad_system_prompt_to_threshold(
+            padded_system_prompt = PromptCompiler.compile_role_system_prompt(
                 PRESCREEN_SYSTEM_PROMPT,
-                model_name=model_name,
-                provider_name=provider_name,
                 task_role="stage2_prescreen",
-                force=True,
+                client=self._haiku_client,
                 settings=getattr(self, "settings", None),
+                force_anchor_for_capable=True,
             )
 
             resp = await self._haiku_client.classify_json(

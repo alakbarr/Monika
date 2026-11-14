@@ -358,19 +358,16 @@ def resolve_turn_thinking_budget(
         ceiling_budget = role_base
     else:
         ceiling_str = str(complexity_ceiling or base_thinking or "medium").lower()
-        ceiling_budget = (
-            10000
-            if ceiling_str == "high"
-            else (
-                16000
-                if ceiling_str == "max"
-                else (
-                    role_base
-                    if role_base is not None and complexity_ceiling is None and ceiling_str not in ("low", "minimal")
-                    else 4096
-                )
-            )
-        )
+        if ceiling_str in ("low", "minimal"):
+            ceiling_budget = min(1024, role_base) if (role_base is not None and role_base > 0) else 1024
+        elif ceiling_str == "high":
+            ceiling_budget = 10000
+        elif ceiling_str in ("max", "xhigh", "extended"):
+            ceiling_budget = 16000
+        elif role_base is not None and complexity_ceiling is None:
+            ceiling_budget = role_base
+        else:
+            ceiling_budget = 4096
 
     # Stage 1 macro synthesis elevation: once rates and sentiment bundles are in hand, elevate to ceiling for deep brief synthesis
     has_macro_bundles = (
