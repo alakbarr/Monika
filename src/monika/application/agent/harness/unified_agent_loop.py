@@ -2454,6 +2454,13 @@ class UnifiedAgentLoop:
                 total_thinking_tokens += think_tok
                 total_cached_tokens += cached_tok
 
+                if (stop_reason or "").strip().lower() in ("error", "failed", "provider_error"):
+                    error_msg = extracted_text or f"Provider returned terminal error stop_reason={stop_reason!r}"
+                    logger.error(
+                        f"[UnifiedAgentLoop] Failing closed on provider error stop_reason={stop_reason!r}: {error_msg}"
+                    )
+                    break
+
                 # Compute turn financial consumption via CanonicalUsage & Decimal pricing
                 from monika.core.analytics.pricing import cost_decimal_from_canonical
 

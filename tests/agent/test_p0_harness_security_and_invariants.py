@@ -826,3 +826,28 @@ async def test_read_before_act_enforced_when_read_tools_equipped():
     )
     assert res_unequipped.success is True
     assert [n for n, _ in executor_unequipped.executed] == ["submit_asset_analysis"]
+
+
+@pytest.mark.asyncio
+async def test_unified_loop_fails_closed_on_provider_error_stop_reason():
+    error_client = _ScriptedLoopClient(
+        [
+            {
+                "content": "All fallback models failed",
+                "tool_calls": [],
+                "stop_reason": "error",
+                "usage": {"input_tokens": 0, "output_tokens": 0},
+            }
+        ]
+    )
+    loop = UnifiedAgentLoop(llm_client=error_client, tool_executor=_RecordingToolExecutor(), settings={})
+    res = await loop.run_loop(
+        session=None,
+        system_prompt="sys",
+        messages=[{"role": "user", "content": "Analyze market"}],
+        tools=[],
+        stage_name="general",
+        max_turns=2,
+    )
+    assert res.success is False
+    assert "All fallback models failed" in (res.error or "")
