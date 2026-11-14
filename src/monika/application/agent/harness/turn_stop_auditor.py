@@ -43,6 +43,19 @@ class TurnStopAuditor:
     """Audits completion claims when LLM provides text without tool calls."""
 
     @staticmethod
+    def _harness_has_fallback(harness: Any) -> bool:
+        """Return True when harness holds an explicit fallback_client or FallbackClientWrapper slots."""
+        if getattr(harness, "fallback_client", None) is not None:
+            return True
+        llm_client = getattr(harness, "llm_client", None)
+        fallbacks = getattr(llm_client, "fallbacks", None)
+        return (
+            isinstance(fallbacks, (list, tuple))
+            and len(fallbacks) > 0
+            and callable(getattr(llm_client, "_get_client", None))
+        )
+
+    @staticmethod
     def _audit_pre_deliverable(
         harness: Any,
         current_messages: List[dict],
@@ -94,7 +107,7 @@ class TurnStopAuditor:
             if (
                 turns >= 2
                 and tool_calls_made == 0
-                and getattr(harness, "fallback_client", None) is not None
+                and TurnStopAuditor._harness_has_fallback(harness)
                 and hasattr(harness, "_try_fallback_swap")
             ):
                 logger.warning(

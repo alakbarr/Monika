@@ -53,6 +53,37 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
 
         return "auto"
 
+    @staticmethod
+    def _normalize_tier_preference(preference: Optional[str]) -> str:
+        """Canonicalize legacy model tier aliases (`gemini_lite`/`groq_medium`/`claude_sonnet`)."""
+        pref = (preference or "auto").strip().lower()
+        if pref in ("tier_lite", "gemini_lite"):
+            return "tier_lite"
+        if pref in ("tier_medium", "groq_medium"):
+            return "tier_medium"
+        if pref in ("tier_deep", "claude_sonnet"):
+            return "tier_deep"
+        return pref
+
+    @staticmethod
+    def _strip_tier_command_prefix(user_message: str, preference: str) -> str:
+        """Strip manual tier slash-command prefix consistently across chat entrypoints."""
+        pref = PromptBuilderMixin._normalize_tier_preference(preference)
+        if pref == "deep_research":
+            return re.sub(r"^/(?:research|pro)(?:\s+|$)", "", user_message, flags=re.IGNORECASE).strip()
+        if pref == "tier_lite":
+            return re.sub(r"^/(?:fast|quick|lite|tier1)(?:\s+|$)", "", user_message, flags=re.IGNORECASE).strip()
+        if pref == "tier_medium":
+            return re.sub(r"^/(?:medium|mid|balanced|tier2)(?:\s+|$)", "", user_message, flags=re.IGNORECASE).strip()
+        if pref == "tier_deep":
+            return re.sub(
+                r"^/(?:analyze|analisis|deep|reasoning|complex|tier3)(?:\s+|$)",
+                "",
+                user_message,
+                flags=re.IGNORECASE,
+            ).strip()
+        return user_message
+
     def _resolve_domain_intent(
         self, msg: str, *, explicit_domain: Optional[str] = None, plan_mode: bool = False
     ) -> tuple[str, str]:

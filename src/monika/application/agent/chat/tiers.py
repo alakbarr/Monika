@@ -475,7 +475,15 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
                     task_role=resolved_role,
                     settings=getattr(self, "settings", None),
                 )
-            payload = self._format_user_message_payload(message, image_bytes)
+            if isinstance(system_prompt, tuple) or (
+                hasattr(system_prompt, "apply_to_messages") and hasattr(system_prompt, "system_prompt")
+            ):
+                _, user_msg = self._prepare_cache_invariant_prompt(system_prompt, str(message))
+            elif isinstance(system_prompt, str) and "<volatile_overlay>" in system_prompt:
+                user_msg = f"{system_prompt}\n\n{message}"
+            else:
+                user_msg = str(message)
+            payload = self._format_user_message_payload(user_msg, image_bytes)
         else:
             sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
             payload = self._format_user_message_payload(user_msg, image_bytes)
@@ -584,29 +592,52 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         *,
         domain_profile: str = "trading",
         task_role: Optional[str] = None,
+        fallback_tools: Optional[List[Dict[str, Any]]] = None,
+        max_tool_turns: int = 6,
     ) -> AsyncGenerator[str, None]:
         """Shared streaming adapter routing through UnifiedAgentLoop with progressive delta emission."""
         has_native_stream = client is not None and any(
             UnifiedAgentLoop._get_real_client_method(client, m) is not None
             for m in ("generate_content_stream", "generate_stream")
         )
+        selected_tools: List[Dict[str, Any]] = (
+            self._select_tools_for_turn(
+                str(message),
+                domain_profile=domain_profile,
+                fallback_tools=fallback_tools if fallback_tools is not None else TIER_LITE_TOOLS,
+            )
+            if tool_executor is not None
+            else []
+        )
+        eff_max_turns = max(1, int(max_tool_turns or 6))
         if has_native_stream:
             delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+            streamed_any_delta = False
 
             async def _push_delta(chunk: str) -> None:
+                nonlocal streamed_any_delta
                 if chunk:
+                    streamed_any_delta = True
                     await delta_queue.put(chunk)
 
             async def _run_loop_turn() -> None:
                 try:
                     normalized_domain = (domain_profile or "trading").strip().lower()
+                    if (
+                        selected_tools
+                        or isinstance(system_prompt, tuple)
+                        or (hasattr(system_prompt, "apply_to_messages") and hasattr(system_prompt, "system_prompt"))
+                    ):
+                        prepared_sys, prepared_user = self._prepare_cache_invariant_prompt(system_prompt, str(message))
+                    else:
+                        prepared_sys, prepared_user = system_prompt, str(message)
                     loop = UnifiedAgentLoop(
                         llm_client=client,
                         tool_executor=tool_executor,
                         settings=getattr(self, "settings", None) or {},
                         execution_service=getattr(self, "execution_service", None),
                         guardrail_controller=getattr(self, "guardrail_controller", None),
-                        max_tool_turns=1,
+                        max_tool_turns=eff_max_turns,
                         domain_profile=normalized_domain,
                         task_role=task_role,
                         guard_context={
@@ -617,20 +648,23 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
                             "is_admin": bool(getattr(self, "is_admin", False)),
                         },
                     )
-                    setattr(loop, "_prefer_native_stream", True)
+                    setattr(loop, "_prefer_native_stream", not bool(selected_tools))
                     messages: List[Dict[str, Any]] = [
                         *(history or []),
-                        {"role": "user", "content": str(message)},
+                        {"role": "user", "content": prepared_user},
                     ]
                     res = await loop.run_loop(
                         session=None,
-                        system_prompt=system_prompt,
+                        system_prompt=prepared_sys,
                         messages=messages,
-                        tools=[],
+                        tools=selected_tools,
+                        max_turns=eff_max_turns,
                         stage_name="tier_stream",
                         on_text_delta=_push_delta,
                     )
-                    if not res.success and res.error:
+                    if res.success and res.final_text and not streamed_any_delta:
+                        await delta_queue.put(res.final_text)
+                    elif not res.success and res.error:
                         await delta_queue.put(f"[PERINGATAN] {res.error}")
                 finally:
                     await delta_queue.put(None)
@@ -682,6 +716,8 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             tool_executor=tool_executor,
             domain_profile=domain_profile,
             task_role=resolved_role,
+            fallback_tools=TIER_LITE_TOOLS,
+            max_tool_turns=6,
         ):
             yield chunk
 
@@ -711,6 +747,8 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             tool_executor=tool_executor,
             domain_profile=domain_profile,
             task_role=resolved_role,
+            fallback_tools=TIER_MEDIUM_TOOLS,
+            max_tool_turns=10,
         ):
             yield chunk
 
@@ -726,11 +764,14 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
     ) -> AsyncGenerator[str, None]:
         """Run tier_deep through UnifiedAgentLoop; yields streaming tokens."""
         resolved_role = task_role or "chat_telegram_complex"
+        if domain_profile == "trading":
+            system_prompt = self._inject_macro_playbooks(system_prompt, user_query=str(message))
         client = (
             self.get_domain_client(resolved_role)
             if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
             else (self._client_research if domain_profile == "research" else self._client_deep)
         )
+        max_turns = 14 if domain_profile in ("coding", "cua") else 12
         async for chunk in self._run_client_stream(
             client,
             self._run_tier_deep,
@@ -740,6 +781,8 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             tool_executor=tool_executor,
             domain_profile=domain_profile,
             task_role=resolved_role,
+            fallback_tools=TIER_DEEP_TOOLS,
+            max_tool_turns=max_turns,
         ):
             yield chunk
 

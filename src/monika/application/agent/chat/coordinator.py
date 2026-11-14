@@ -126,6 +126,7 @@ class ChatAgent(
         self._active_stream_delta_cb: Optional[Any] = None
         self._last_turn_streamed: bool = False
         self._last_intercepted_pending: Optional[PendingAction] = None
+        self._background_tasks: set[asyncio.Task[Any]] = set()
 
         # Sticky Session Model Affinity (preserves KV cache across multi-turn dialogue)
         self._active_session_tier: Optional[str] = None
@@ -394,23 +395,11 @@ class ChatAgent(
         # Tentukan model
         clean_message = user_message
         if explicit_preference:
-            preference = explicit_preference
+            preference = self._normalize_tier_preference(explicit_preference)
         else:
-            preference = self._detect_model_preference(user_message)
-            # Strip prefix jika ada manual override
-            if preference == "deep_research":
-                clean_message = re.sub(r"^/(research|pro)\s*", "", user_message, flags=re.IGNORECASE)
-            elif preference in ("tier_lite", "gemini_lite"):
-                preference = "tier_lite"
-                clean_message = re.sub(r"^/(fast|quick|lite|tier1)\s+", "", user_message, flags=re.IGNORECASE)
-            elif preference in ("tier_medium", "groq_medium"):
-                preference = "tier_medium"
-                clean_message = re.sub(r"^/(medium|mid|balanced|tier2)\s+", "", user_message, flags=re.IGNORECASE)
-            elif preference in ("tier_deep", "claude_sonnet"):
-                preference = "tier_deep"
-                clean_message = re.sub(
-                    r"^/(analyze|analisis|deep|reasoning|complex|tier3)\s+", "", user_message, flags=re.IGNORECASE
-                )
+            raw_pref = self._detect_model_preference(user_message)
+            clean_message = self._strip_tier_command_prefix(user_message, raw_pref)
+            preference = self._normalize_tier_preference(raw_pref)
 
         if preference != "auto":
             self._active_session_tier = preference
@@ -976,8 +965,18 @@ class ChatAgent(
             else:
                 self._pending_actions[pending.action_id] = pending
                 try:
-                    asyncio.create_task(self._persist_pending_action(pending))
-                except Exception:
-                    pass
+                    task = asyncio.create_task(self._persist_pending_action(pending))
+                    self._background_tasks.add(task)
+
+                    def _on_persist_done(done_task: asyncio.Task[Any]) -> None:
+                        self._background_tasks.discard(done_task)
+                        if not done_task.cancelled():
+                            exc = done_task.exception()
+                            if exc is not None:
+                                logger.warning(f"[ChatAgent] Background pending action persistence failed: {exc}")
+
+                    task.add_done_callback(_on_persist_done)
+                except Exception as bg_err:
+                    logger.warning(f"[ChatAgent] Failed to schedule pending action persistence: {bg_err}")
 
         return display_text, pending

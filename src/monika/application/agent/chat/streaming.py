@@ -304,21 +304,9 @@ class StreamingMixin(_ChatAgentMixinBase):
         async with get_session() as session:
             history = await self._load_history(session, session_id=session_id)
 
-            preference = self._detect_model_preference(user_message)
-            clean_message = user_message
-            if preference == "deep_research":
-                clean_message = re.sub(r"^/(research|pro)\s*", "", user_message, flags=re.IGNORECASE)
-            elif preference in ("tier_lite", "gemini_lite"):
-                preference = "tier_lite"
-                clean_message = re.sub(r"^/(fast|quick|lite|tier1)\s+", "", user_message, flags=re.IGNORECASE)
-            elif preference in ("tier_medium", "groq_medium"):
-                preference = "tier_medium"
-                clean_message = re.sub(r"^/(medium|mid|balanced|tier2)\s+", "", user_message, flags=re.IGNORECASE)
-            elif preference in ("tier_deep", "claude_sonnet"):
-                preference = "tier_deep"
-                clean_message = re.sub(
-                    r"^/(analyze|analisis|deep|reasoning|complex|tier3)\s+", "", user_message, flags=re.IGNORECASE
-                )
+            raw_pref = self._detect_model_preference(user_message) or "auto"
+            clean_message = self._strip_tier_command_prefix(user_message, raw_pref)
+            preference = self._normalize_tier_preference(raw_pref)
 
             explicit_domain = "research" if re.match(r"^\s*/research\b", user_message, re.IGNORECASE) else None
             domain_profile, domain_task_role = self._resolve_domain_intent(

@@ -667,14 +667,40 @@ class UnifiedAgentLoop:
             return {"__raw_args__": str(raw_args), "__parse_error__": str(conv_err)}
 
     def _try_fallback_swap(self, stage_name: str, exc: Optional[Exception] = None) -> bool:
-        """Swap primary client to configured fallback_client and adapt surface history for the new model."""
-        if self._fallback_used or self.fallback_client is None or self.llm_client is self.fallback_client:
+        """Swap primary client to configured fallback_client or next FallbackClientWrapper slot."""
+        if self._fallback_used:
+            return False
+
+        target_client: Any = None
+        if self.fallback_client is not None and self.llm_client is not self.fallback_client:
+            target_client = self.fallback_client
+        else:
+            fallbacks = getattr(self.llm_client, "fallbacks", None)
+            get_slot_client = getattr(self.llm_client, "_get_client", None)
+            if isinstance(fallbacks, (list, tuple)) and fallbacks and callable(get_slot_client):
+                active_slot = str(getattr(self.llm_client, "_active_slot", "primary") or "primary")
+                if active_slot == "primary":
+                    next_slot = "fallback_1"
+                elif active_slot.startswith("fallback_"):
+                    try:
+                        next_idx = int(active_slot.split("_", 1)[1]) + 1
+                        next_slot = f"fallback_{next_idx}" if next_idx <= len(fallbacks) else ""
+                    except ValueError:
+                        next_slot = ""
+                else:
+                    next_slot = ""
+                if next_slot:
+                    candidate = get_slot_client(next_slot)
+                    if candidate is not None and candidate is not self.llm_client:
+                        target_client = candidate
+
+        if target_client is None or self.llm_client is target_client:
             return False
 
         from monika.application.agent.harness.message_repair import transform_messages_for_target_model
 
         self._fallback_used = True
-        self.llm_client = self.fallback_client
+        self.llm_client = target_client
         tgt_prov = self._get_client_str_attr(self.llm_client, "provider", "provider_name", default="")
         tgt_model = self._get_client_str_attr(self.llm_client, "model", "model_name", default="")
         if self._active_surface is not None:
@@ -693,6 +719,38 @@ class UnifiedAgentLoop:
             f"(provider={tgt_prov or 'unknown'}, model={tgt_model or 'unknown'}): {exc}"
         )
         return True
+
+    def _prune_tools_for_recovery(self, tools: List[Dict[str, Any]], *, stage_name: str) -> List[Dict[str, Any]]:
+        """Keep mandatory and core read tools when EmptyResponseGuard requests recovery pruning."""
+        if len(tools) <= 1:
+            return list(tools)
+        mandatory = self.get_mandatory_tool_for_stage(stage_name)
+        target_cap = max(1, min(3, len(tools) - 1))
+
+        def _tname(tool_def: Dict[str, Any]) -> str:
+            return str(tool_def.get("name") or (tool_def.get("function") or {}).get("name") or "")
+
+        selected: List[Dict[str, Any]] = []
+        seen: Set[str] = set()
+        if mandatory:
+            for t in tools:
+                n = _tname(t)
+                if n == mandatory and n not in seen:
+                    selected.append(t)
+                    seen.add(n)
+                    break
+        for t in tools:
+            if len(selected) >= target_cap:
+                break
+            n = _tname(t)
+            if not n or n in seen:
+                continue
+            if n in DATA_READ_TOOLS or n.startswith(("get_", "read_", "fetch_")):
+                selected.append(t)
+                seen.add(n)
+        if not selected:
+            selected.append(tools[0])
+        return selected
 
     @staticmethod
     def _capture_client_thinking_state(client: Any) -> Dict[str, Any]:
@@ -1039,13 +1097,16 @@ class UnifiedAgentLoop:
                 last_user_msg = (
                     self._build_user_message_for_generate_content([stream_source[-1]]) if stream_source else ""
                 )
-                if stream_content_fn is not None:
+
+                async def _collect_stream(async_iter: Any) -> Any:
                     chunks: List[str] = []
-                    async for raw_chunk in stream_content_fn(
-                        system_prompt=sys_str,
-                        user_message=last_user_msg,
-                        conversation_history=hist_msgs or None,
-                    ):
+                    captured_usage: Any = None
+                    async for raw_chunk in async_iter:
+                        chunk_usage = getattr(raw_chunk, "usage", None)
+                        if chunk_usage is None:
+                            chunk_usage = getattr(raw_chunk, "usage_metadata", None)
+                        if chunk_usage is not None:
+                            captured_usage = chunk_usage
                         text_chunk = (
                             raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
                         )
@@ -1055,23 +1116,29 @@ class UnifiedAgentLoop:
                             cb_res = delta_cb(text_chunk)
                             if inspect.isawaitable(cb_res):
                                 await cb_res
-                    return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
+                    if captured_usage is None:
+                        captured_usage = getattr(self.llm_client, "_last_usage", None)
+                    return type("TextResponse", (), {"content": "".join(chunks), "usage": captured_usage})()
+
+                if stream_content_fn is not None:
+                    extra_kw = _optional_llm_kwargs(stream_content_fn)
+                    return await _collect_stream(
+                        stream_content_fn(
+                            system_prompt=sys_str,
+                            user_message=last_user_msg,
+                            conversation_history=hist_msgs or None,
+                            **extra_kw,
+                        )
+                    )
                 if stream_fn is not None:
-                    chunks = []
-                    async for raw_chunk in stream_fn(
-                        self._build_user_message_for_generate_content(stream_source),
-                        system=sys_str,
-                    ):
-                        text_chunk = (
-                            raw_chunk if isinstance(raw_chunk, str) else getattr(raw_chunk, "text", str(raw_chunk))
+                    extra_kw = _optional_llm_kwargs(stream_fn)
+                    return await _collect_stream(
+                        stream_fn(
+                            self._build_user_message_for_generate_content(stream_source),
+                            system=sys_str,
+                            **extra_kw,
                         )
-                        if text_chunk:
-                            chunks.append(text_chunk)
-                            self._active_streamed_deltas = True
-                            cb_res = delta_cb(text_chunk)
-                            if inspect.isawaitable(cb_res):
-                                await cb_res
-                    return type("TextResponse", (), {"content": "".join(chunks), "usage": None})()
+                    )
 
         run_tool_fn = self._get_real_client_method(self.llm_client, "run_tool_agent")
         if run_tool_fn is not None:
@@ -1499,14 +1566,28 @@ class UnifiedAgentLoop:
 
         if hasattr(response, "usage") and response.usage:
             u = response.usage
-            input_tokens = UnifiedAgentLoop._safe_int(getattr(u, "input_tokens", getattr(u, "prompt_tokens", 0)))
-            output_tokens = UnifiedAgentLoop._safe_int(getattr(u, "output_tokens", getattr(u, "completion_tokens", 0)))
-            thinking_tokens = UnifiedAgentLoop._safe_int(getattr(u, "thinking_tokens", 0))
-            cached_tokens = UnifiedAgentLoop._safe_int(
-                getattr(u, "cache_read_input_tokens", 0)
-                or getattr(u, "cached_tokens", 0)
-                or getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0)
-            )
+            if isinstance(u, dict):
+                input_tokens = UnifiedAgentLoop._safe_int(
+                    u.get("input_tokens", u.get("prompt_tokens", u.get("prompt_token_count", 0)))
+                )
+                output_tokens = UnifiedAgentLoop._safe_int(
+                    u.get("output_tokens", u.get("completion_tokens", u.get("candidates_token_count", 0)))
+                )
+                thinking_tokens = UnifiedAgentLoop._safe_int(u.get("thinking_tokens", u.get("thoughts_token_count", 0)))
+                cached_tokens = UnifiedAgentLoop._safe_int(
+                    u.get("cache_read_input_tokens", u.get("cached_tokens", u.get("cached_content_token_count", 0)))
+                )
+            else:
+                input_tokens = UnifiedAgentLoop._safe_int(getattr(u, "input_tokens", getattr(u, "prompt_tokens", 0)))
+                output_tokens = UnifiedAgentLoop._safe_int(
+                    getattr(u, "output_tokens", getattr(u, "completion_tokens", 0))
+                )
+                thinking_tokens = UnifiedAgentLoop._safe_int(getattr(u, "thinking_tokens", 0))
+                cached_tokens = UnifiedAgentLoop._safe_int(
+                    getattr(u, "cache_read_input_tokens", 0)
+                    or getattr(u, "cached_tokens", 0)
+                    or getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0)
+                )
 
         if hasattr(response, "stop_reason") and response.stop_reason is not None:
             stop_reason = str(response.stop_reason)
@@ -1700,15 +1781,25 @@ class UnifiedAgentLoop:
             )
         cloned_msgs = [dict(m) for m in messages]
         if volatile_overlay:
-            overlay_block = f"<volatile_overlay>\n{volatile_overlay}\n</volatile_overlay>"
-            injected_overlay = False
-            for m_copy in reversed(cloned_msgs):
-                if m_copy.get("role") == "user" and isinstance(m_copy.get("content"), str):
-                    m_copy["content"] = f"{m_copy['content']}\n\n{overlay_block}"
-                    injected_overlay = True
-                    break
-            if not injected_overlay:
-                cloned_msgs.append({"role": "user", "content": overlay_block})
+            overlay_needle = volatile_overlay.strip()
+            already_present = any(
+                isinstance(m_copy.get("content"), str)
+                and (
+                    "<volatile_overlay>" in m_copy["content"]
+                    or (bool(overlay_needle) and overlay_needle in m_copy["content"])
+                )
+                for m_copy in cloned_msgs
+            )
+            if not already_present:
+                overlay_block = f"<volatile_overlay>\n{volatile_overlay}\n</volatile_overlay>"
+                injected_overlay = False
+                for m_copy in reversed(cloned_msgs):
+                    if m_copy.get("role") == "user" and isinstance(m_copy.get("content"), str):
+                        m_copy["content"] = f"{m_copy['content']}\n\n{overlay_block}"
+                        injected_overlay = True
+                        break
+                if not injected_overlay:
+                    cloned_msgs.append({"role": "user", "content": overlay_block})
         if self_check_tail:
             injected_check = False
             for m_copy in reversed(cloned_msgs):
@@ -1854,21 +1945,21 @@ class UnifiedAgentLoop:
                         logger.error(f"[UnifiedAgentLoop] Fatal error on turn {turns}: {exc}")
                         break
 
-            if (
-                (step_error is not None or response is None)
-                and not self._fallback_used
-                and self.fallback_client is not None
-            ):
+            if (step_error is not None or response is None) and not self._fallback_used:
                 if self._try_fallback_swap(stage_name, step_error):
                     msgs_for_fb = repair_message_history(active_surface.derive_messages(include_system=False))
                     sys_prompt_for_llm = self._surface_node_0 if self._surface_node_0 is not None else system_prompt
                     step_error = None
                     try:
-                        response = await self._invoke_llm_step(
-                            copy.deepcopy(msgs_for_fb),
-                            active_tools,
-                            sys_prompt_for_llm,
-                        )
+                        async with asyncio.timeout(max(0.05, float(effective_timeout))):
+                            response = await self._invoke_llm_step(
+                                copy.deepcopy(msgs_for_fb),
+                                active_tools,
+                                sys_prompt_for_llm,
+                            )
+                    except TimeoutError:
+                        step_error = TimeoutError(f"Fallback LLM call timed out after {effective_timeout:.2f}s")
+                        response = None
                     except Exception as fb_exc:
                         step_error = fb_exc
                         response = None
@@ -1963,7 +2054,8 @@ class UnifiedAgentLoop:
         turn_state: Any,
         tool_calls_made: int,
         slop_retry_done: bool,
-    ) -> Tuple[str, str, Optional[str], int, bool]:
+        emergency_recovery_turns_used: int = 0,
+    ) -> Tuple[str, str, Optional[str], int, bool, int]:
         """Audit completion via TurnStopAuditor, follow-up queue, and AntiSlopQualityGate."""
         from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 
@@ -1994,14 +2086,18 @@ class UnifiedAgentLoop:
             unpersisted_validation_failures=unpersisted_validation_failures,
             turn_state=turn_state,
             tool_calls_made=tool_calls_made,
-            emergency_recovery_turns_used=0,
+            emergency_recovery_turns_used=emergency_recovery_turns_used,
             max_emergency_recovery_turns=1,
             slop_retry_done=slop_retry_done,
         )
         new_slop_done = slop_retry_done or bool(getattr(stop_verdict, "slop_retried", False))
+        added_recovery = int(getattr(stop_verdict, "emergency_recovery_turns_added", 0) or 0)
+        new_recovery_used = emergency_recovery_turns_used + added_recovery
         if not stop_verdict.can_break:
             new_audit_msgs = derived_msgs[pre_audit_len:]
-            if any("FOLLOW-UP" in str(m.get("content", "")) for m in new_audit_msgs) and turns >= effective_max_turns:
+            if added_recovery > 0:
+                effective_max_turns += added_recovery
+            elif any("FOLLOW-UP" in str(m.get("content", "")) for m in new_audit_msgs) and turns >= effective_max_turns:
                 effective_max_turns += 1
         if not stop_verdict.can_break and turns < effective_max_turns:
             for new_msg in derived_msgs[pre_audit_len:]:
@@ -2016,7 +2112,7 @@ class UnifiedAgentLoop:
                 event_type="turn/end",
                 metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_nudge"},
             )
-            return "continue", final_text, None, effective_max_turns, new_slop_done
+            return "continue", final_text, None, effective_max_turns, new_slop_done, new_recovery_used
 
         updated_final = stop_verdict.final_text or final_text
         if (
@@ -2033,26 +2129,33 @@ class UnifiedAgentLoop:
                 event_type="turn/end",
                 metadata={"turn": turns, "steps": total_steps, "status": "mandatory_tool_missing"},
             )
-            return "break", updated_final, err, effective_max_turns, new_slop_done
+            return "break", updated_final, err, effective_max_turns, new_slop_done, new_recovery_used
 
         if stop_verdict.unverified_stop_gate_error and turns >= effective_max_turns:
             active_surface.append_event(
                 event_type="turn/end",
                 metadata={"turn": turns, "steps": total_steps, "status": "stop_gate_failed"},
             )
-            return "break", updated_final, stop_verdict.unverified_stop_gate_error, effective_max_turns, new_slop_done
+            return (
+                "break",
+                updated_final,
+                stop_verdict.unverified_stop_gate_error,
+                effective_max_turns,
+                new_slop_done,
+                new_recovery_used,
+            )
 
         if self._follow_up_queue:
             if turns >= effective_max_turns:
                 effective_max_turns += 1
             self._append_follow_up_event(active_surface, turns, total_steps)
-            return "continue", updated_final, None, effective_max_turns, new_slop_done
+            return "continue", updated_final, None, effective_max_turns, new_slop_done, new_recovery_used
 
         active_surface.append_event(
             event_type="turn/end",
             metadata={"turn": turns, "steps": total_steps, "status": "completed"},
         )
-        return "break", updated_final, None, effective_max_turns, new_slop_done
+        return "break", updated_final, None, effective_max_turns, new_slop_done, new_recovery_used
 
     def _record_tool_success_side_effects(
         self,
@@ -2586,6 +2689,10 @@ class UnifiedAgentLoop:
         unpersisted_validation_failures: Set[str] = set()
         stall_reminders_sent = 0
         empty_attempts = 0
+        emergency_recovery_turns_used = 0
+        caller_temperature = temperature
+        empty_recovery_temp_override: Optional[float] = None
+        empty_recovery_prune_tools: bool = False
         repetition_strikes = 0
         escalation_steps = 0
         dynamic_tool_schemas: Dict[str, Dict[str, Any]] = {}
@@ -2698,10 +2805,18 @@ class UnifiedAgentLoop:
                 )
 
                 # Step execution with bounded in-step retry for transient failures
+                self._active_temperature = (
+                    empty_recovery_temp_override if empty_recovery_temp_override is not None else caller_temperature
+                )
+                turn_tools = (
+                    self._prune_tools_for_recovery(active_tools, stage_name=stage_name)
+                    if empty_recovery_prune_tools and active_tools
+                    else active_tools
+                )
                 response, step_error, total_steps = await self._execute_llm_turn_with_retries(
                     active_surface=active_surface,
                     current_messages=current_messages,
-                    active_tools=active_tools,
+                    active_tools=turn_tools,
                     system_prompt=system_prompt,
                     turns=turns,
                     total_steps=total_steps,
@@ -2841,6 +2956,10 @@ class UnifiedAgentLoop:
                     if not eligible or ladder_action.step >= 6:
                         self._try_fallback_swap(stage_name, RuntimeError(retry_reason))
                     if turns < effective_max_turns:
+                        if ladder_action.temperature_override is not None:
+                            empty_recovery_temp_override = float(ladder_action.temperature_override)
+                        if ladder_action.prune_tools:
+                            empty_recovery_prune_tools = True
                         logger.warning(
                             f"[UnifiedAgentLoop] Empty response recovery step {ladder_action.step} "
                             f"({ladder_action.action_type}) on turn {turns}: {retry_reason}"
@@ -2860,6 +2979,9 @@ class UnifiedAgentLoop:
                         continue
                 elif extracted_text or tool_calls:
                     self.empty_response_guard.record_successful_response(prov_name, model_str)
+                    empty_recovery_temp_override = None
+                    empty_recovery_prune_tools = False
+                    self._active_temperature = caller_temperature
 
                 if extracted_text:
                     final_text = extracted_text
@@ -2980,6 +3102,7 @@ class UnifiedAgentLoop:
                         audit_err,
                         effective_max_turns,
                         slop_retry_done,
+                        emergency_recovery_turns_used,
                     ) = await self._handle_no_tool_calls_turn(
                         active_surface=active_surface,
                         active_tools=active_tools,
@@ -2995,6 +3118,7 @@ class UnifiedAgentLoop:
                         turn_state=turn_state,
                         tool_calls_made=tool_calls_made,
                         slop_retry_done=slop_retry_done,
+                        emergency_recovery_turns_used=emergency_recovery_turns_used,
                     )
                     if audit_err is not None:
                         error_msg = audit_err
@@ -3529,33 +3653,40 @@ class UnifiedAgentLoop:
         **kwargs: Any,
     ) -> AgentExecutionResult:
         """Compatibility wrapper routing legacy AgentHarness callers onto UnifiedAgentLoop."""
-        if kwargs.get("tool_executor") is not None and self.tool_executor is None:
+        has_override_exec = "tool_executor" in kwargs and kwargs["tool_executor"] is not None
+        prev_executor = self.tool_executor
+        prev_prefetch = getattr(self, "_active_prefetch_tools", set())
+        if has_override_exec:
             self.tool_executor = kwargs["tool_executor"]
         self._active_prefetch_tools = set(kwargs.get("prefetch_satisfied_tools") or set())
-        return await self.run_loop(
-            session=session,
-            system_prompt=system_prompt,
-            messages=messages,
-            tools=tools,
-            max_turns=max_turns if max_turns is not None else kwargs.get("max_tool_turns"),
-            max_steps_per_turn=max_steps_per_turn,
-            stage_name=stage_name,
-            timeout_seconds=timeout_seconds if timeout_seconds is not None else kwargs.get("turn_timeout_seconds"),
-            surface=kwargs.get("surface"),
-            steering_queue=kwargs.get("steering_queue"),
-            max_turn_cost_usd=kwargs.get("max_turn_cost_usd"),
-            max_turn_wall_clock_seconds=kwargs.get("max_turn_wall_clock_seconds"),
-            max_parallel_tool_calls=kwargs.get("max_parallel_tool_calls"),
-            state=kwargs.get("state"),
-            cycle_id=kwargs.get("cycle_id"),
-            enforce_mandatory_when_unequipped=bool(kwargs.get("enforce_mandatory_when_unequipped", False)),
-            guard_context=kwargs.get("guard_context"),
-            approval_callback=kwargs.get("approval_callback"),
-            require_approval=kwargs.get("require_approval"),
-            response_schema=kwargs.get("response_schema"),
-            temperature=kwargs.get("temperature"),
-            max_tokens=kwargs.get("max_tokens"),
-        )
+        try:
+            return await self.run_loop(
+                session=session,
+                system_prompt=system_prompt,
+                messages=messages,
+                tools=tools,
+                max_turns=max_turns if max_turns is not None else kwargs.get("max_tool_turns"),
+                max_steps_per_turn=max_steps_per_turn,
+                stage_name=stage_name,
+                timeout_seconds=timeout_seconds if timeout_seconds is not None else kwargs.get("turn_timeout_seconds"),
+                surface=kwargs.get("surface"),
+                steering_queue=kwargs.get("steering_queue"),
+                max_turn_cost_usd=kwargs.get("max_turn_cost_usd"),
+                max_turn_wall_clock_seconds=kwargs.get("max_turn_wall_clock_seconds"),
+                max_parallel_tool_calls=kwargs.get("max_parallel_tool_calls"),
+                state=kwargs.get("state"),
+                cycle_id=kwargs.get("cycle_id"),
+                enforce_mandatory_when_unequipped=bool(kwargs.get("enforce_mandatory_when_unequipped", False)),
+                guard_context=kwargs.get("guard_context"),
+                approval_callback=kwargs.get("approval_callback"),
+                require_approval=kwargs.get("require_approval"),
+                response_schema=kwargs.get("response_schema"),
+                temperature=kwargs.get("temperature"),
+                max_tokens=kwargs.get("max_tokens"),
+            )
+        finally:
+            self.tool_executor = prev_executor
+            self._active_prefetch_tools = prev_prefetch
 
     @staticmethod
     def _check_truncation(response: Any, stop_reason: str = "", content: Optional[str] = None) -> bool:
