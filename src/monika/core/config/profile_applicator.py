@@ -267,6 +267,12 @@ class ProfileApplicator:
             "chat_telegram_complex",
             "macro_analyst",
         }
+        ultra_heavy_roles = {
+            "deep_research",
+            "deep_research_synthesizer",
+            "coding_agent",
+            "plan_architect",
+        }
 
         debater_roles = {
             "debate_bull",
@@ -331,12 +337,24 @@ class ProfileApplicator:
             elif role in heavy_roles:
                 p_mod = heavy_primary
                 fb_mod = heavy_fallback
-                tokens = 8192
+                tokens = 16384 if role in ultra_heavy_roles else 8192
                 temp = 0.0
             elif role in debater_roles:
                 p_mod = debater_primary
                 fb_mod = debater_fallback
-                tokens = 4096 if "high_analysis" in profile_key else 2048
+                tokens = (
+                    8192
+                    if role
+                    in {
+                        "repo_researcher",
+                        "cua_desktop_operator",
+                        "risk_gate",
+                        "risk_gate_conservative",
+                        "risk_gate_aggressive",
+                        "risk_gate_neutral",
+                    }
+                    else 4096
+                )
                 temp = 0.1 if "debate" in role else 0.0
             elif role in jev_micro_roles:
                 p_mod = jev_primary
@@ -344,10 +362,26 @@ class ProfileApplicator:
                 tokens = 1024
                 temp = 0.0
             else:
-                # Fast / screening / chat roles
+                # Fast / screening / chat roles (summarizer preserved at 2048)
                 p_mod = fast_primary
                 fb_mod = fast_fallback
-                tokens = 2048
+                tokens = (
+                    8192
+                    if role == "strategy_discovery"
+                    else (
+                        4096
+                        if role
+                        in {
+                            "stage1_delta_revision",
+                            "stage2_session_trigger",
+                            "cot_precompute",
+                            "macro_chronicle_curator",
+                            "chat_telegram",
+                            "chat_telegram_medium",
+                        }
+                        else 2048
+                    )
+                )
                 temp = 0.0
 
             task_roles_config[role] = {

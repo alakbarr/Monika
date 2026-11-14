@@ -71,7 +71,7 @@ class OutputVerifier:
                     model_name=model_name,
                     provider_name=prov_name,
                     force=True,
-                    task_role="output_verifier",
+                    task_role="adjudication_verifier",
                     settings=getattr(self, "settings", None),
                 )
                 error_context = f"[TARGET SYMBOL]: {symbol}\n[VERIFICATION FAILURES]:\n" + "\n".join(

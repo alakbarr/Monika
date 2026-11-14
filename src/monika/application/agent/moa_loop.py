@@ -302,18 +302,77 @@ class MoARuntime:
         if not self.settings:
             return preset
 
-        task_roles = self.settings.get("llm", {}).get("task_roles", {})
-        synth_role = (
-            task_roles.get("debate_judge")
-            or task_roles.get("stage2_adjudicator")
-            or task_roles.get("debate_synthesizer")
-            or task_roles.get("stage2_synthesis")
+        moa_cfg = self.settings.get("moa")
+        custom_preset = (
+            moa_cfg.get("presets", {}).get(preset_key)
+            if isinstance(moa_cfg, dict) and isinstance(moa_cfg.get("presets"), dict)
+            else None
         )
-        if synth_role and isinstance(synth_role, dict):
-            m = synth_role.get("primary") or synth_role.get("model")
-            if m:
-                preset["aggregator"]["model"] = m
-                preset["aggregator"]["label"] = synth_role.get("label", m)
+        explicit_proposer_indices: set[int] = set()
+        custom_aggregator_explicit = False
+        if isinstance(custom_preset, dict):
+            if "description" in custom_preset:
+                preset["description"] = custom_preset["description"]
+            custom_proposers = custom_preset.get("proposers")
+            if isinstance(custom_proposers, list) and custom_proposers:
+                resolved_proposers: List[Dict[str, Any]] = []
+                for item in custom_proposers:
+                    if isinstance(item, dict):
+                        slot = dict(item)
+                        if slot.get("model"):
+                            explicit_proposer_indices.add(len(resolved_proposers))
+                        resolved_proposers.append(slot)
+                if resolved_proposers:
+                    preset["proposers"] = resolved_proposers
+            custom_agg = custom_preset.get("aggregator")
+            if isinstance(custom_agg, dict) and custom_agg:
+                merged_agg = dict(preset["aggregator"])
+                merged_agg.update(custom_agg)
+                preset["aggregator"] = merged_agg
+                custom_aggregator_explicit = bool(custom_agg.get("model"))
+
+        llm_cfg = self.settings.get("llm")
+        task_roles = llm_cfg.get("task_roles") if isinstance(llm_cfg, dict) else None
+        if not isinstance(task_roles, dict) or not task_roles:
+            return preset
+
+        if not custom_aggregator_explicit:
+            synth_role = (
+                task_roles.get("moa_aggregator")
+                or task_roles.get("debate_judge")
+                or task_roles.get("stage2_adjudicator")
+                or task_roles.get("debate_synthesizer")
+                or task_roles.get("stage2_synthesis")
+            )
+            if isinstance(synth_role, dict):
+                m = synth_role.get("primary") or synth_role.get("model")
+                if m:
+                    preset["aggregator"]["model"] = m
+                    preset["aggregator"]["label"] = synth_role.get("label", m)
+                    if synth_role.get("provider"):
+                        preset["aggregator"]["provider"] = synth_role["provider"]
+
+        role_cycle = (
+            "specialist_technical",
+            "specialist_macro",
+            "specialist_sentiment",
+            "debate_bull",
+            "debate_bear",
+        )
+        fallback_proposer_role = task_roles.get("moa_proposer")
+        for idx, proposer in enumerate(preset["proposers"]):
+            if idx in explicit_proposer_indices:
+                continue
+            role_cfg = task_roles.get(role_cycle[idx % len(role_cycle)])
+            if not isinstance(role_cfg, dict) or not (role_cfg.get("primary") or role_cfg.get("model")):
+                role_cfg = fallback_proposer_role
+            if isinstance(role_cfg, dict):
+                m = role_cfg.get("primary") or role_cfg.get("model")
+                if m:
+                    proposer["model"] = m
+                    proposer["label"] = role_cfg.get("label") or str(m)
+                    if role_cfg.get("provider"):
+                        proposer["provider"] = role_cfg["provider"]
 
         return preset
 

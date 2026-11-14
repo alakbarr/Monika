@@ -74,6 +74,17 @@ GENERAL_PRUNE_TOOLS = frozenset(
         "web_search",
         "scrape_url",
         "read_url",
+        "file_tools",
+        "git_tools",
+        "list_dir",
+        "find_by_name",
+        "grep_search",
+        "view_file_outline",
+        "view_code_item",
+        "read_terminal",
+        "fetch_web_page",
+        "browser_get_text",
+        "mcp_call",
     }
 )
 
@@ -89,6 +100,13 @@ UNTRUSTED_EXTERNAL_TOOLS = frozenset(
         "get_forex_sentiment",
         "get_fxssi_sentiment",
         "get_structured_sentiment",
+        "read_url",
+        "fetch_web_page",
+        "browser_get_text",
+        "browser_get_markdown",
+        "browser_extract_content",
+        "get_economic_calendar",
+        "mcp_call",
     }
 )
 

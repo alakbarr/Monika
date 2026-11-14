@@ -68,6 +68,7 @@ from monika.application.agent.harness.tool_scheduler import (
     ToolCallRecovery,
 )
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
+from monika.application.agent.harness.turn_tool_pipeline import UNTRUSTED_EXTERNAL_TOOLS
 from monika.application.analysis.tools.session_scope import (
     bind_tool_session_id,
     reset_tool_session_id,
@@ -80,6 +81,7 @@ from monika.application.analysis.tools.tool_guardrails import (
 )
 from monika.core.analytics.pricing import CanonicalUsage, cost_from_canonical, cost_usd
 from monika.core.security.log_redactor import redact_sensitive_text
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 
 logger = logging.getLogger("Monika.Application.Agent.UnifiedAgentLoop")
 
@@ -315,17 +317,29 @@ class UnifiedAgentLoop:
     @staticmethod
     def _stub_exploration_tools(tools: List[Dict[str, Any]], called_tools: Set[str]) -> List[Dict[str, Any]]:
         """Compress descriptions of already-called exploration tools to save context tokens."""
+        non_stubbed = {
+            "propose_action",
+            "exit_plan_mode",
+            "read_file",
+            "edit_file",
+            "write_file",
+            "patch_source_file",
+            "apply_file_patch",
+            "file_tools",
+            "run_command",
+            "run_terminal_command",
+            "execute_code",
+            "calculate_position_size",
+            "validate_trade_risk",
+            "load_tool_category",
+        }
         stubbed: List[Dict[str, Any]] = []
         for tool in tools:
             if not isinstance(tool, dict):
                 stubbed.append(tool)
                 continue
             name = tool.get("name") or tool.get("function", {}).get("name", "")
-            if (
-                name in called_tools
-                and not str(name).startswith("submit_")
-                and name not in ("propose_action", "exit_plan_mode")
-            ):
+            if name in called_tools and not str(name).startswith("submit_") and name not in non_stubbed:
                 cloned = dict(tool)
                 short_desc = (
                     "Previously executed exploration tool (previously executed exploration tool; reuse prior data)."
@@ -834,7 +848,12 @@ class UnifiedAgentLoop:
 
         prov_name = self._get_client_str_attr(client, "provider_name", "provider", default="")
         model_name = self._get_client_str_attr(client, "model_name", "model", default="")
-        min_reserve = 2048 if self.domain_profile in ("coding", "research", "cua") else 1024
+        if self.task_role:
+            from monika.core.config.role_profiles import get_role_capability_profile
+
+            min_reserve = get_role_capability_profile(self.task_role).min_answer_tokens
+        else:
+            min_reserve = 2048 if self.domain_profile in ("coding", "research", "cua") else 1024
         active_max = getattr(self, "_active_max_tokens", None)
         raw_req_max = (
             active_max
@@ -2807,6 +2826,27 @@ class UnifiedAgentLoop:
                             outcome.content,
                             max_chars=max_tool_result_chars,
                         )
+                        if (
+                            outcome.name in UNTRUSTED_EXTERNAL_TOOLS
+                            and "<untrusted_external_content" not in pruned_content
+                        ):
+                            try:
+                                pruned_content = PromptInjectionScanner.sanitize_or_block(
+                                    pruned_content, source=outcome.name
+                                )
+                            except Exception as ex:
+                                logger.warning(
+                                    f"Prompt injection scanner failed for '{outcome.name}': {ex}. Quarantining content."
+                                )
+                                pruned_content = (
+                                    f"[SECURITY WARNING: External content from '{outcome.name}' "
+                                    "quarantined due to safety scanner exception]"
+                                )
+                            pruned_content = (
+                                f'<untrusted_external_content source="{outcome.name}">\n'
+                                f"{pruned_content}\n"
+                                "</untrusted_external_content>"
+                            )
                         active_surface.append_event(
                             event_type="tool/result",
                             message={

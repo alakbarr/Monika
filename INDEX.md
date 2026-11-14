@@ -13560,7 +13560,7 @@
 #### `model_discipline.py` - *Model-family gated execution discipline and verification prompts.*
 - **Path**: [`src/monika/infrastructure/llm/model_discipline.py`](src/monika/infrastructure/llm/model_discipline.py)
 - **Top-Level Functions**:
-  - `get_model_discipline(model_name: Optional[str]) -> str`: Returns targeted operational guidance based on model family traits.
+  - `get_model_discipline(model_name: Optional[str], domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
 
 #### `prompt_ab_test.py` - *Bayesian Multi-Armed Bandit (Thompson Sampling) & A/B testing framework for prompt variations.*
 - **Path**: [`src/monika/infrastructure/llm/prompt_ab_test.py`](src/monika/infrastructure/llm/prompt_ab_test.py)
@@ -13611,10 +13611,10 @@
 - **Top-Level Functions**:
   - `truncate_to_budget(text: str, max_tokens: int) -> str`: Truncate text to approximate token budget with Lossless Semantic Slicing (LSS).
 
-#### `prompt_disciplines.py` - *Semantic XML execution discipline blocks for quantitative trading agents.*
+#### `prompt_disciplines.py` - *Semantic XML execution discipline blocks for trading, coding, research, CUA, and general agents.*
 - **Path**: [`src/monika/infrastructure/llm/prompt_disciplines.py`](src/monika/infrastructure/llm/prompt_disciplines.py)
 - **Top-Level Functions**:
-  - `get_universal_execution_discipline() -> str`: Returns the standardized execution discipline XML block.
+  - `get_universal_execution_discipline(domain_profile: str) -> str`: Returns the standardized execution discipline XML block for the requested domain profile.
   - `get_universal_anti_slop_and_effort_rubric() -> str`: Returns the universal effort, completeness, and anti-slop rubric block.
 
 #### `prompt_tiering.py` - *Backward-compatibility re-export shim for 3-tier prompt architecture.*

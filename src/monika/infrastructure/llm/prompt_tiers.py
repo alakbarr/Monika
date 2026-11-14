@@ -264,6 +264,10 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
     if len(text) <= char_limit:
         return text
 
+    text = strip_cache_anchor_padding(text)
+    if len(text) <= char_limit:
+        return text
+
     collapsed = re.sub(r"\n{3,}", "\n\n", text).strip()
     if len(collapsed) <= char_limit:
         return collapsed
@@ -322,7 +326,12 @@ def compile_system_prompt_for_capacity(
     is_free = clean_model in ("openrouter/free", "free") or ":free" in clean_model
 
     text = system_prompt
-    if resolved_tier == PromptCapacityTier.COMPACT or is_free or (clean_prov and "gemini" not in clean_prov):
+    if (
+        resolved_tier == PromptCapacityTier.COMPACT
+        or (resolved_tier == PromptCapacityTier.STANDARD and len(text) > _STANDARD_CHAR_LIMIT)
+        or is_free
+        or (clean_prov and "gemini" not in clean_prov)
+    ):
         text = strip_cache_anchor_padding(text)
 
     if resolved_tier == PromptCapacityTier.COMPACT:

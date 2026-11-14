@@ -924,10 +924,6 @@ def build_stage2_agentic_prompt(
     eff_thresh = effective_threshold or DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
     min_rr = min_rr_ratio or DEFAULT_MIN_RR_RATIO
 
-    sym = symbol.strip().upper().replace("/", "")
-    is_commodity = sym in ("XAUUSD", "XTIUSD", "XBRUSD", "BRENT", "XAGUSD") or "commodity" in sym.lower()
-    is_crypto = sym in ("BTCUSD", "ETHUSD", "SOLUSD") or "crypto" in sym.lower()
-
     stage2_skills = [
         "adjudication_framework",
         "central_banks_framework",
@@ -935,15 +931,13 @@ def build_stage2_agentic_prompt(
         "cot_positioning_playbook",
         "smc_ict_playbook",
         "market_dynamics_framework",
+        "commodity_analysis",
+        "crypto_analysis",
         "liquidity_and_macro_edge",
         "post_event_orderflow_absorption",
         "risk_management_principles",
         "session_timing_rules",
     ]
-    if is_commodity and "commodity_analysis" not in stage2_skills:
-        stage2_skills.append("commodity_analysis")
-    if is_crypto and "crypto_analysis" not in stage2_skills:
-        stage2_skills.append("crypto_analysis")
     if settings.get("trading", {}).get("caveman_mode", False):
         stage2_skills.append("caveman_mode")
 
@@ -1021,11 +1015,11 @@ When you complete Phase 5 and call `submit_asset_analysis`, your Confluence Scor
     tool_guidance = "Execute your sequential 5-phase investigation SOP step-by-step via your available tools."
     skills = compose_system_prompt(
         *stage2_skills,
-        symbol="<TARGET_SYMBOL>",
-        SYMBOL="<TARGET_SYMBOL>",
-        cot_code="<COT_CODE>",
-        effective_threshold="<THRESHOLD>",
-        min_rr_ratio="<MIN_RR>",
+        symbol="the target asset",
+        SYMBOL="the target asset",
+        cot_code="the asset COT code",
+        effective_threshold="the required threshold",
+        min_rr_ratio=str(min_rr),
         tool_order_guidance=tool_guidance,
         sandwich_bottom_anchor=bottom_anchor,
     )
@@ -1042,12 +1036,23 @@ When you complete Phase 5 and call `submit_asset_analysis`, your Confluence Scor
 
     memory_part = f"\n\n[AGENT MEMORY]\n{core_memory}" if core_memory else ""
 
+    from monika.application.analysis.prompt.prompt_compiler import (
+        render_ssot_parameter_block,
+        resolve_prompt_ssot_params,
+    )
+
+    ssot_param_block = render_ssot_parameter_block(
+        resolve_prompt_ssot_params(settings=settings, symbol=symbol),
+        domain_profile="trading",
+    )
+
     system_prompt = f"{soul_prefix}{phased_directive}\n\n{skills}".strip()
     user_message = (
         f"[ANALYSIS TARGET]\n"
         f"Symbol: {symbol} | COT Code: {cot_code or 'N/A'}\n"
         f"Effective Confluence Threshold: {eff_thresh}/14\n"
         f"Minimum R:R Ratio: {min_rr}\n"
+        f"{ssot_param_block}\n"
         f"================================{memory_part}\n"
         f"Please execute full per-asset analysis for {symbol} using your sequential 5-phase investigation workflow and full SMC/macro trading skills.\n"
         f"Gather live quotes and structure step-by-step, evaluate the confluence scorecard, and submit your final trade decision via submit_asset_analysis."

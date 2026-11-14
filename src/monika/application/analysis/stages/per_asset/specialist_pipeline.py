@@ -204,7 +204,10 @@ class SpecialistPipelineMixin:
             sent_client = get_client_for_task("specialist_sentiment", self.settings)
             macro_client = get_client_for_task("specialist_macro", self.settings)
 
-            from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
+            from monika.infrastructure.llm.adaptive_thinking import (
+                PerSymbolAdaptiveThinkingAllocator,
+                clamp_thinking_budget_to_answer_room,
+            )
 
             # Configure domain specialist reasoning tokens and tag symbol for context isolation
             for role_name, sc in (
@@ -221,6 +224,13 @@ class SpecialistPipelineMixin:
                             symbol=symbol,
                             context=raw_bundle_data if isinstance(raw_bundle_data, dict) else None,
                         )
+                        raw_sc_max = getattr(sc, "max_tokens", None)
+                        if isinstance(raw_sc_max, int) and not isinstance(raw_sc_max, bool) and raw_sc_max > 0:
+                            target_budget = clamp_thinking_budget_to_answer_room(
+                                target_budget,
+                                raw_sc_max,
+                                min_answer_tokens=2048,
+                            )
                         if hasattr(sc, "set_thinking_budget"):
                             sc.set_thinking_budget(target_budget)
                         elif hasattr(sc, "thinking_budget"):
@@ -430,11 +440,18 @@ class SpecialistPipelineMixin:
             tech_prompt = _render_specialist_prompt(
                 SPECIALIST_PROMPTS["technical"], symbol, base_currency, quote_currency
             )
+            risk_cfg = ((self.settings or {}).get("trading") or {}).get("risk") or {}
+            min_rr_raw = risk_cfg.get("min_rr_ratio", 1.5) if isinstance(risk_cfg, dict) else 1.5
+            min_rr_val = (
+                float(min_rr_raw)
+                if isinstance(min_rr_raw, (int, float, str)) and not isinstance(min_rr_raw, bool)
+                else 1.5
+            )
+            rr_target_phrase = f"Ensure minimum {min_rr_val:.2f}:1 Reward-to-Risk"
             if "Ensure minimum 2:1 Reward-to-Risk" in tech_prompt:
-                tech_prompt = tech_prompt.replace(
-                    "Ensure minimum 2:1 Reward-to-Risk",
-                    "Ensure minimum 1.50:1 Reward-to-Risk (matching intraday ADR bracket geometry)",
-                )
+                tech_prompt = tech_prompt.replace("Ensure minimum 2:1 Reward-to-Risk", rr_target_phrase)
+            if "Ensure minimum 1.50:1 Reward-to-Risk" in tech_prompt:
+                tech_prompt = tech_prompt.replace("Ensure minimum 1.50:1 Reward-to-Risk", rr_target_phrase)
             sent_prompt = _render_specialist_prompt(
                 SPECIALIST_PROMPTS["sentiment"], symbol, base_currency, quote_currency
             )
@@ -832,7 +849,7 @@ class SpecialistPipelineMixin:
                 base_sys,
                 model_name=sec_mod,
                 provider_name=sec_prov,
-                task_role="stage2_second_opinion",
+                task_role="stage2_per_asset_secondary",
                 settings=self.settings,
             )
             result = await secondary.classify_json(

@@ -314,10 +314,10 @@ def resolve_turn_thinking_budget(
     - Phase 3 (Terminal Synthesis & Submission):
       Uses high/ceiling budget (4096 - 16000) calibrated by Jev complexity router.
     """
-    if task_role:
-        canonical_role = resolve_canonical_task_role(task_role, warn=False)
-        if canonical_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:
-            return 0
+    canonical_role = resolve_canonical_task_role(task_role, warn=False).lower() if task_role else ""
+    if canonical_role in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:
+        return 0
+    role_base = PerSymbolAdaptiveThinkingAllocator.ROLE_BASE_BUDGETS.get(canonical_role) if canonical_role else None
 
     if isinstance(base_thinking, bool):
         if not base_thinking:
@@ -328,6 +328,8 @@ def resolve_turn_thinking_budget(
         return 0
 
     if not is_agentic:
+        if base_thinking is None and role_base is not None:
+            return role_base
         if isinstance(base_thinking, int) and not isinstance(base_thinking, bool):
             return base_thinking
         if isinstance(base_thinking, str):
@@ -345,8 +347,30 @@ def resolve_turn_thinking_budget(
         return 1024
 
     # Determine ceiling
-    ceiling_str = str(complexity_ceiling or base_thinking or "medium").lower()
-    ceiling_budget = 10000 if ceiling_str == "high" else (16000 if ceiling_str == "max" else 4096)
+    if (
+        complexity_ceiling is None
+        and isinstance(base_thinking, int)
+        and not isinstance(base_thinking, bool)
+        and base_thinking > 0
+    ):
+        ceiling_budget = int(base_thinking)
+    elif complexity_ceiling is None and base_thinking is None and role_base is not None:
+        ceiling_budget = role_base
+    else:
+        ceiling_str = str(complexity_ceiling or base_thinking or "medium").lower()
+        ceiling_budget = (
+            10000
+            if ceiling_str == "high"
+            else (
+                16000
+                if ceiling_str == "max"
+                else (
+                    role_base
+                    if role_base is not None and complexity_ceiling is None and ceiling_str not in ("low", "minimal")
+                    else 4096
+                )
+            )
+        )
 
     # Stage 1 macro synthesis elevation: once rates and sentiment bundles are in hand, elevate to ceiling for deep brief synthesis
     has_macro_bundles = (
@@ -356,7 +380,7 @@ def resolve_turn_thinking_budget(
         return ceiling_budget
 
     # Phase 2: intermediate verification for per-asset trade decisions
-    if not ("submit_fundamental_brief" in called or "submit_asset_analysis" in called):
+    if domain_profile == "trading" and not ("submit_fundamental_brief" in called or "submit_asset_analysis" in called):
         if "calculate_position_size" not in called and "validate_trade_risk" not in called:
             return min(4096, ceiling_budget)
 

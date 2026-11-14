@@ -284,6 +284,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             base_system_prompt=prompt_for_subagents,
             available_tools=all_tools,
             tool_executor=tool_executor,
+            domain_profile=domain_profile,
         )
 
         roles_list = ", ".join(s.role for s in specs)
@@ -321,31 +322,53 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             + "\n\nProduce the final consolidated executive intelligence brief."
         )
 
-        synthesizer_sys = (
-            f"{prompt_for_subagents}\n\n"
-            "[SYNTHESIZER ROLE]: You are the Chief Market Strategist & Synthesizer Agent. "
-            f"{len(results)} specialist research subagents have investigated the user's query in parallel across "
-            "multiple market domains. "
-            "Synthesize their findings into an authoritative, cohesive Executive Intelligence Brief matching the user's language (Indonesian or English).\n\n"
-            "CRITICAL DIRECTIVE ON DIRECT ANSWER:\n"
-            "In your opening paragraph, deliver a direct, concise, and definitive answer to the user's specific question "
-            "(especially exact figures, probabilities, pre vs post news deltas, or direct yes/no conclusions). "
-            "Never omit or bury the direct answer beneath generic institutional commentary.\n\n"
-            "Structure your report clearly answering the specific questions asked (mirroring the depth of institutional macro notes):\n"
-            "1. Current Data Snapshot & Market Expectation Trajectory\n"
-            "2. Certainty Analysis & Degree of Market Pricing (Priced-In Score vs Risk Asymmetry)\n"
-            "3. Historical Precedents: Central Bank Surprises & Market Failure Mechanisms\n"
-            "4. Contextual Comparison: Current Setup vs Historical Analogues\n"
-            "5. Press Conference Predictions & Forward Guidance Signals (Hawkish vs Dovish, Dot Plot / SEP Projections)\n"
-            "6. Multi-Asset Macro Transmission Summary (DXY, Yields, Gold, Major FX, Crypto/Risk Assets)\n\n"
-            "IMPORTANT TRADING PLAN DIRECTIVE: If the user did NOT explicitly ask for a technical trading plan (SL/TP/entry levels), "
-            "do NOT invent or force a technical trading plan with entry/SL/TP levels in this chat response. Focus 100% on the rigorous analytical "
-            "and probabilistic reasoning requested. The system will automatically persist your synthesized intelligence in the background to "
-            "user_market_intel so that downstream Stage 1 (Macro) and Stage 2 (Per-Asset Trading Plan) cycles in LangGraph can utilize it."
-        )
+        synth_prefix = f"{prompt_for_subagents}\n\n" if str(prompt_for_subagents or "").strip() else ""
+        if is_trading_research:
+            synthesizer_sys = (
+                f"{synth_prefix}"
+                "[SYNTHESIZER ROLE]: You are the Chief Market Strategist & Synthesizer Agent. "
+                f"{len(results)} specialist research subagents have investigated the user's query in parallel across "
+                "multiple market domains. "
+                "Synthesize their findings into an authoritative, cohesive Executive Intelligence Brief matching the user's language (Indonesian or English).\n\n"
+                "CRITICAL DIRECTIVE ON DIRECT ANSWER:\n"
+                "In your opening paragraph, deliver a direct, concise, and definitive answer to the user's specific question "
+                "(especially exact figures, probabilities, pre vs post news deltas, or direct yes/no conclusions). "
+                "Never omit or bury the direct answer beneath generic institutional commentary.\n\n"
+                "Structure your report clearly answering the specific questions asked (mirroring the depth of institutional macro notes):\n"
+                "1. Current Data Snapshot & Market Expectation Trajectory\n"
+                "2. Certainty Analysis & Degree of Market Pricing (Priced-In Score vs Risk Asymmetry)\n"
+                "3. Historical Precedents: Central Bank Surprises & Market Failure Mechanisms\n"
+                "4. Contextual Comparison: Current Setup vs Historical Analogues\n"
+                "5. Press Conference Predictions & Forward Guidance Signals (Hawkish vs Dovish, Dot Plot / SEP Projections)\n"
+                "6. Multi-Asset Macro Transmission Summary (DXY, Yields, Gold, Major FX, Crypto/Risk Assets)\n\n"
+                "IMPORTANT TRADING PLAN DIRECTIVE: If the user did NOT explicitly ask for a technical trading plan (SL/TP/entry levels), "
+                "do NOT invent or force a technical trading plan with entry/SL/TP levels in this chat response. Focus 100% on the rigorous analytical "
+                "and probabilistic reasoning requested. The system will automatically persist your synthesized intelligence in the background to "
+                "user_market_intel so that downstream Stage 1 (Macro) and Stage 2 (Per-Asset Trading Plan) cycles in LangGraph can utilize it."
+            )
+        else:
+            synthesizer_sys = (
+                f"{synth_prefix}"
+                "[SYNTHESIZER ROLE]: You are the Principal Engineering & Research Synthesizer Agent. "
+                f"{len(results)} specialist subagents have investigated the user's query in parallel across "
+                "codebase exploration, primary-source documentation research, and adversarial verification. "
+                "Synthesize their findings into an authoritative, evidence-grounded brief matching the user's language (Indonesian or English).\n\n"
+                "CRITICAL DIRECTIVE ON DIRECT ANSWER:\n"
+                "In your opening paragraph, deliver a direct, concise, and definitive answer to the user's specific question, "
+                "anchored strictly in verified evidence from the subagent reports. "
+                "Never pad with generic filler or fabricate unverified file paths, symbols, URLs, or command outputs.\n\n"
+                "Structure your report clearly around these sections:\n"
+                "1. Direct Answer\n"
+                "2. Verified Evidence Synthesis\n"
+                "3. Architectural & Technical Findings\n"
+                "4. Edge Cases & Verification Gaps\n\n"
+                "STRICT GROUNDING RULES: Cite only verified file paths, symbol names, primary references, and observed outputs "
+                "present in the specialist reports. Explicitly call out conflicting evidence, missing context, or unverified "
+                "assumptions under Edge Cases & Verification Gaps."
+            )
 
         synth_client = self._client_research or self._client_deep
-        synth_tools = [PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE]
+        synth_tools = [PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE] if is_trading_research else []
         synth_response = await self._execute_tier_via_harness(
             client=synth_client,
             system_prompt=synthesizer_sys,
@@ -367,7 +390,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         # Background persistence: automatically persist synthesized research into user_market_intel
         # so Stage 1 (Macro) and Stage 2 (Per-Asset Trading Plan) in LangGraph absorb it seamlessly
         # without polluting the chat turn with unprompted action confirmation buttons.
-        if self._is_macro_event_query(message):
+        if is_trading_research and self._is_macro_event_query(message):
             try:
                 from datetime import datetime, timedelta, timezone
 
@@ -397,7 +420,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
                 logger.debug(f"[DeepResearch] Background persistence error: {persist_err}")
 
         reply_final = synth_response.get("reply", "Riset selesai namun sintesis tidak menghasilkan output.")
-        if self._is_macro_event_query(message):
+        if is_trading_research and self._is_macro_event_query(message):
             reply_final += (
                 "\n\n[INFO] _Hasil riset telah disimpan otomatis ke memori sistem (user_market_intel) "
                 "sebagai bahan pertimbangan siklus Analisis Makro (Stage 1) dan Pembuatan Trading Plan (Stage 2) berikutnya._"

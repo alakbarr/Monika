@@ -38,6 +38,18 @@ LEGACY_ROLE_ALIASES: Dict[str, str] = {
     "self_improver": "coding_agent",
     "skill_crystallizer": "strategy_discovery",
     "chat_telegram_lite": "chat_telegram",
+    "output_verifier": "adjudication_verifier",
+    "stage2_second_opinion": "stage2_per_asset_secondary",
+    "eval_runner": "adjudication_verifier",
+    "cron_assistant": "chat_interactive_balanced",
+    "moa_proposer": "specialist_macro",
+    "moa_aggregator": "debate_judge",
+    "subagent_macro": "specialist_macro",
+    "subagent_technical": "specialist_technical",
+    "subagent_sentiment": "specialist_sentiment",
+    "subagent_code_explorer": "repo_researcher",
+    "subagent_web_researcher": "deep_research",
+    "subagent_verifier": "code_reviewer",
 }
 
 
@@ -70,6 +82,7 @@ class RoleCapabilityProfile:
     default_thinking_budget: int = 1024
     max_turns: int = 15
     max_turn_cost_usd: float = 0.35
+    min_answer_tokens: int = 1024
 
 
 _ZERO_THINKING_SET = frozenset(
@@ -174,6 +187,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             default_thinking_budget=10000 if role_name in ("coding_agent", "plan_architect") else 4096,
             max_turns=30 if role_name == "coding_agent" else 15,
             max_turn_cost_usd=3.50,
+            min_answer_tokens=2048,
         )
 
     if role_name in _CUA_ROLES:
@@ -187,6 +201,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             default_thinking_budget=4096,
             max_turns=25,
             max_turn_cost_usd=2.50,
+            min_answer_tokens=2048,
         )
 
     if role_name in _RESEARCH_ROLES:
@@ -208,6 +223,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             default_thinking_budget=res_budget,
             max_turns=20,
             max_turn_cost_usd=2.00,
+            min_answer_tokens=2048,
         )
 
     if role_name in _CHAT_ROLES:
@@ -226,6 +242,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             default_thinking_budget=budget,
             max_turns=12,
             max_turn_cost_usd=1.00,
+            min_answer_tokens=2048 if budget >= 4096 else 1024,
         )
 
     if role_name in _SUBAGENT_ROLES:
@@ -257,6 +274,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             default_thinking_budget=budget,
             max_turns=10,
             max_turn_cost_usd=0.50,
+            min_answer_tokens=2048 if budget > 0 else 1024,
         )
 
     if role_name == "jev_thinking_router":
@@ -270,6 +288,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             default_thinking_budget=0,
             max_turns=1,
             max_turn_cost_usd=0.0,
+            min_answer_tokens=256,
         )
 
     # Default: trading domain role
@@ -294,6 +313,9 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         default_thinking_budget=budget,
         max_turns=15,
         max_turn_cost_usd=0.35,
+        min_answer_tokens=2048
+        if (budget >= 2048 or "stage" in role_name or "judge" in role_name or "adjudicat" in role_name)
+        else 1024,
     )
 
 

@@ -414,6 +414,16 @@ class ContextBuilderMixin:
                 risk_contract = build_risk_contract(symbol, self.settings)
                 risk_contract_block = risk_contract.render_prompt_contract()
 
+                from monika.application.analysis.prompt.prompt_compiler import (
+                    render_ssot_parameter_block,
+                    resolve_prompt_ssot_params,
+                )
+
+                ssot_param_block = render_ssot_parameter_block(
+                    resolve_prompt_ssot_params(self.settings, symbol=symbol),
+                    domain_profile="trading",
+                )
+
                 dynamic_system_prompt = (
                     f"\n\n=== CURRENT ANALYSIS TARGET (Updated per invocation — use these exact values, "
                     f"NOT template examples) ===\n"
@@ -422,6 +432,7 @@ class ContextBuilderMixin:
                     f"Effective Confluence Threshold: {effective_threshold}/14\n"
                     f"Tool Guidance: {tool_order_guidance}\n"
                     f"{risk_contract_block}"
+                    f"{ssot_param_block}\n"
                     f"{dynamic_micro_block}"
                     f"=== END TARGET INFO ===\n"
                 )
