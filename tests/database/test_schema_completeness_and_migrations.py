@@ -78,8 +78,8 @@ def test_alembic_migration_chain_continuity():
 
     assert len(visited) == len(nodes), f"Broken chain! Total nodes: {len(nodes)}, Visited in sequence: {len(visited)}"
     assert visited[0] == "t1a2b3c4d5e6", f"Expected root revision to be t1a2b3c4d5e6, got {visited[0]}"
-    assert visited[-1] == "0020_add_session_stream_index", (
-        f"Expected head revision to be 0020_add_session_stream_index, got {visited[-1]}"
+    assert visited[-1] == "0021_add_harness_experience_records", (
+        f"Expected head revision to be 0021_add_harness_experience_records, got {visited[-1]}"
     )
 
 
