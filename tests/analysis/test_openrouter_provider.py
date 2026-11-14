@@ -519,8 +519,10 @@ async def test_openrouter_upstream_fail_fast_no_key_rotation():
             mock_client.chat.completions.create = mock_create
             mock_get_client.return_value = mock_client
 
-            result = await provider.generate("Test prompt")
-            assert result is None
+            from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
+
+            with pytest.raises((RateLimitError, APIStatusError)):
+                await provider.generate("Test prompt")
             # HARUS hanya 1 pemanggilan (Fail-Fast), tidak merotasi ke 4 key!
             assert mock_create.call_count == 1
 
@@ -554,8 +556,11 @@ async def test_openrouter_502_503_service_unavailable_fail_fast():
             mock_client.chat.completions.create = mock_create
             mock_get_client.return_value = mock_client
 
-            result = await provider.generate_content("sys", "user", response_schema={"type": "object"})
-            assert result in ("", None)
+            from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
+
+            with pytest.raises(APIStatusError) as exc_info:
+                await provider.generate_content("sys", "user", response_schema={"type": "object"})
+            assert exc_info.value.status == 503
             assert mock_create.call_count == 1
 
         OpenRouterProvider.reset_cooldowns()
