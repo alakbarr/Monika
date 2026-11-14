@@ -1028,7 +1028,16 @@ class UnifiedAgentLoop:
                         error_code="ROLE_CAPABILITY_DENIED",
                     )
 
-        if self.guard_context.get("allow_broker_write") is False and is_broker_write_tool(tool_name):
+        is_interactive_proposal = (
+            tool_name == "propose_action"
+            and self.guard_context.get("interactive_chat") is True
+            and not bool(self.guard_context.get("plan_mode"))
+        )
+        if (
+            self.guard_context.get("allow_broker_write") is False
+            and is_broker_write_tool(tool_name)
+            and not is_interactive_proposal
+        ):
             return ToolCallOutcome(
                 call_id=call_id,
                 name=tool_name,
@@ -1361,6 +1370,13 @@ class UnifiedAgentLoop:
 
                 fallback_exec = ToolExecutor(session)
                 return await fallback_exec.execute(tool_name, arguments)
+            elif tool_name == "propose_action":
+                from monika.application.analysis.tools.handlers.position_mgmt import handle_propose_action
+
+                return await handle_propose_action(
+                    arguments if isinstance(arguments, dict) else {},
+                    session=None,
+                )
             return {"status": "error", "message": f"Tool executor not available for {tool_name}"}
 
         try:

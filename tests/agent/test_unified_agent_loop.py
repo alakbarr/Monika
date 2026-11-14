@@ -224,3 +224,71 @@ async def test_unified_agent_loop_financial_shield_and_reconciliation():
 
     # Verify reconciliation hook was triggered
     mock_reconciler.reconcile_once.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_interactive_chat_propose_action_allowed_while_direct_writes_blocked():
+    """interactive_chat permits propose_action even sessionless while still blocking direct broker writes & non-chat propose_action."""
+    tc_prop = MagicMock(id="call_prop_1")
+    tc_prop.function = MagicMock()
+    tc_prop.function.name = "propose_action"
+    tc_prop.function.arguments = (
+        '{"action_type": "save_market_intelligence", "params": {"title": "FOMC"}, "reason": "Save research"}'
+    )
+    tc_place = MagicMock(id="call_ord_direct")
+    tc_place.function = MagicMock()
+    tc_place.function.name = "place_order"
+    tc_place.function.arguments = '{"symbol": "XAUUSD", "direction": "buy", "lot_size": 0.05}'
+
+    mock_client = MagicMock()
+    mock_client.run_tool_agent = AsyncMock(
+        side_effect=[
+            MockLLMResponse(content="", tool_calls=[tc_prop, tc_place]),
+            MockLLMResponse(content="Proposal queued; direct order refused."),
+        ]
+    )
+
+    chat_loop = UnifiedAgentLoop(
+        llm_client=mock_client,
+        tool_executor=None,
+        guard_context={"allow_broker_write": False, "interactive_chat": True},
+    )
+    res_chat = await chat_loop.run_loop(
+        session=None,
+        system_prompt="You are Monika.",
+        messages=[{"role": "user", "content": "Save intel and buy XAUUSD"}],
+        tools=[{"name": "propose_action"}, {"name": "place_order"}],
+        max_turns=3,
+    )
+    assert res_chat.success is True
+    assert res_chat.proposed_action is not None
+    assert res_chat.proposed_action["action_type"] == "save_market_intelligence"
+    tool_msgs = [ev.message for ev in res_chat.surface.log if ev.event_type == "tool/result" and ev.message]
+    assert any(
+        m.get("tool_call_id") == "call_ord_direct" and "blocked_by_role_capability" in str(m.get("content"))
+        for m in tool_msgs
+    )
+
+    # Non-interactive subagent/cron MUST still block propose_action when allow_broker_write=False
+    mock_client_sub = MagicMock()
+    mock_client_sub.run_tool_agent = AsyncMock(
+        side_effect=[
+            MockLLMResponse(content="", tool_calls=[tc_prop]),
+            MockLLMResponse(content="Blocked as expected."),
+        ]
+    )
+    sub_loop = UnifiedAgentLoop(
+        llm_client=mock_client_sub,
+        tool_executor=None,
+        guard_context={"allow_broker_write": False},
+    )
+    res_sub = await sub_loop.run_loop(
+        session=None,
+        system_prompt="Subagent.",
+        messages=[{"role": "user", "content": "Propose"}],
+        tools=[{"name": "propose_action"}],
+        max_turns=3,
+    )
+    assert res_sub.proposed_action is None
+    sub_msgs = [ev.message for ev in res_sub.surface.log if ev.event_type == "tool/result" and ev.message]
+    assert any("blocked_by_role_capability" in str(m.get("content")) for m in sub_msgs)
