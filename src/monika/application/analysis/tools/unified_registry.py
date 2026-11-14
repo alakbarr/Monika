@@ -49,12 +49,18 @@ TRADING_TOOLSET: Set[str] = {
     "get_verified_market_snapshot",
     # Position & Execution
     "get_open_positions",
+    "get_pending_orders",
     "get_account_info",
     "get_spread_snapshot",
+    "get_swap_rates",
+    "get_slippage_summary",
+    "get_trade_history",
+    "get_portfolio_exposure",
     "calculate_position_size",
+    "calculate_margin",
     "propose_action",
-    "modify_position",
-    "close_position",
+    "set_trailing_stop",
+    "close_positions_batch",
     "get_risk_state",
     # Macro & Sentiment
     "get_interest_rates",
@@ -85,39 +91,39 @@ TRADING_TOOLSET: Set[str] = {
     "get_price_data",
     "get_institutional_data",
     "get_technical_analysis",
-    # Backward compatibility aliases
-    "get_market_data",
-    "fetch_market_data",
-    "fetch_economic_calendar",
-    "calculate_technical_indicators",
-    "get_smc_levels",
-    "get_account_balance",
-    "propose_trade",
 }
 
 DEVELOPER_TOOLSET: Set[str] = {
     # Code Execution & Sandboxing
-    "execute_analysis_code",
     "execute_code",
-    "execute_python_code",
-    "handle_terminal",
+    "save_script",
+    "list_saved_scripts",
+    "run_saved_script",
     "terminal",
-    "run_terminal_command",
+    "terminal_interactive_open",
+    "terminal_interactive_read",
+    "terminal_interactive_send",
+    "terminal_interactive_signal",
+    "terminal_interactive_close",
+    "process_manage",
     # File Operations
     "read_file",
     "write_file",
     "patch",
-    "patch_file",
     "apply_file_patch",
-    "list_directory",
     "search_files",
     "lsp_query",
     "present_deliverables",
-    # Workspace & Tasks
-    "todo_write",
+    # Workspace, Planning & Tasks
     "manage_todo",
     "manage_kanban_board",
-    "update_kanban_board",
+    "create_board_task",
+    "claim_board_task",
+    "complete_board_task",
+    "list_board_tasks",
+    "enter_plan_mode",
+    "exit_plan_mode",
+    "propose_plan",
     "retrieve_spilled_context",
 }
 
@@ -127,22 +133,24 @@ RESEARCH_TOOLSET: Set[str] = {
     "read_url",
     "web_fetch",
     "search_academic",
-    "search_academic_papers",
-    "summarize_document",
-    # Visual & Multimodal
+    # Visual, Browser & Multimodal
     "chart_vision_analyze",
-    "inspect_chart_image",
-    "describe_image",
-    "browse_web_page",
-    # Skills & Knowledge
-    "skills_list_tool",
-    "skill_view_tool",
+    "capture_mt5_chart_screenshot",
+    "capture_terminal_screenshot",
+    "browser",
+    "browser_session_navigate",
+    "browser_session_snapshot",
+    "browser_session_click",
+    "browser_session_type",
+    "browser_session_close",
+    # Skills, Knowledge & Memory
+    "skills_list",
+    "skill_view",
     "create_skill",
     "skill_manage",
-    "search_skills",
-    "invoke_skill",
     "clarify_with_user",
-    "ask_clarification",
+    "retrieve_spilled_context",
+    "search_historical_memories",
 }
 
 TOOLSETS: Dict[str, Set[str]] = {
@@ -150,6 +158,39 @@ TOOLSETS: Dict[str, Set[str]] = {
     "DEVELOPER": DEVELOPER_TOOLSET,
     "RESEARCH": RESEARCH_TOOLSET,
 }
+
+# Canonical backward-compatibility aliases resolved through `resolve_name`
+_COMPAT_TOOL_ALIASES: Dict[str, str] = {
+    "skills_list_tool": "skills_list",
+    "skill_view_tool": "skill_view",
+    "search_skills": "skills_list",
+    "invoke_skill": "skill_view",
+    "ask_clarification": "clarify_with_user",
+    "browse_web_page": "browser",
+    "describe_image": "chart_vision_analyze",
+    "inspect_chart_image": "chart_vision_analyze",
+    "search_academic_papers": "search_academic",
+    "summarize_document": "read_url",
+    "execute_python_code": "execute_code",
+    "execute_analysis_code": "execute_code",
+    "handle_terminal": "terminal",
+    "run_terminal_command": "terminal",
+    "patch_file": "patch",
+    "list_directory": "search_files",
+    "todo_write": "manage_todo",
+    "update_kanban_board": "manage_kanban_board",
+    "get_market_data": "get_price_history",
+    "fetch_market_data": "get_price_history",
+    "fetch_economic_calendar": "get_economic_calendar",
+    "calculate_technical_indicators": "get_technical_indicators",
+    "get_smc_levels": "get_smc_zones",
+    "get_account_balance": "get_account_info",
+    "propose_trade": "propose_action",
+    "modify_position": "propose_action",
+    "close_position": "close_positions_batch",
+}
+
+_LIST_BRIDGE_TLS = threading.local()
 
 
 def _sanitize_schema_for_gemini(schema: dict) -> dict:
@@ -370,10 +411,68 @@ def run_security_interceptors(name: str, arguments: Dict[str, Any]) -> None:
 class UnifiedToolRegistry:
     """Central registry and dispatcher for all trading analysis and general-purpose tools."""
 
-    def __init__(self):
+    def __init__(self, *, load_builtins_on_demand: bool = False):
         self._tools: Dict[str, ToolEntry] = {}
         self._aliases: Dict[str, str] = {}
         self._lock = threading.RLock()
+        self._load_builtins_on_demand = load_builtins_on_demand
+        self._builtins_loaded = False
+        self._loading_builtins = False
+
+    def _ensure_builtins_loaded(self) -> None:
+        """Lazily import built-in domain & handler tools once on the global singleton."""
+        if not self._load_builtins_on_demand or self._builtins_loaded or self._loading_builtins:
+            return
+        with self._lock:
+            if self._builtins_loaded or self._loading_builtins:
+                return
+            self._loading_builtins = True
+        try:
+            import importlib
+
+            importlib.import_module("monika.application.analysis.tools.domain")
+            importlib.import_module("monika.application.analysis.tools.handlers")
+            from monika.application.analysis.tools.registry import default_tool_registry
+
+            if not default_tool_registry._tools and not default_tool_registry._handlers:
+                default_tool_registry.auto_discover()
+            self._builtins_loaded = True
+        except Exception as exc:
+            logger.debug(f"[UnifiedToolRegistry] Lazy builtin load notice: {exc}")
+        finally:
+            self._loading_builtins = False
+
+    def resolve_name(self, name: str) -> str:
+        """Resolve an alias or legacy tool name to its canonical registered name."""
+        clean = (name or "").strip()
+        if not clean:
+            return ""
+        visited: Set[str] = set()
+        curr = clean
+        while curr and curr not in visited:
+            visited.add(curr)
+            with self._lock:
+                if curr in self._tools:
+                    return curr
+                aliased = self._aliases.get(curr)
+            if aliased:
+                curr = aliased
+                continue
+            compat = _COMPAT_TOOL_ALIASES.get(curr)
+            if compat:
+                curr = compat
+                continue
+            try:
+                from monika.application.analysis.tools.registry import default_tool_registry
+
+                def_resolved = default_tool_registry.resolve_name(curr)
+                if def_resolved and def_resolved != curr:
+                    curr = def_resolved
+                    continue
+            except Exception:
+                pass
+            break
+        return curr
 
     def unregister(self, name: str) -> None:
         """Remove a tool and its aliases from the registry."""
@@ -389,6 +488,7 @@ class UnifiedToolRegistry:
         category: str,
         input_model: Type[BaseModel],
         check_fn: Optional[Callable[[], bool]] = None,
+        aliases: Optional[List[str]] = None,
         timeout_seconds: float = 30.0,
         parallel_safe: Optional[bool] = None,
         capability: Optional[ToolCapability] = None,
@@ -406,12 +506,16 @@ class UnifiedToolRegistry:
                 handler=fn,
                 check_fn=check_fn,
                 is_async=is_async,
+                aliases=aliases,
                 timeout_seconds=timeout_seconds,
                 parallel_safe=parallel_safe,
                 capability=capability,
             )
             with self._lock:
                 self._tools[name] = entry
+                if aliases:
+                    for alias in aliases:
+                        self._aliases[alias] = name
             return fn
 
         return decorator
@@ -461,18 +565,24 @@ class UnifiedToolRegistry:
         return entry
 
     def get_tool(self, name: str) -> Optional[ToolEntry]:
-        """Retrieve registered tool entry by name or alias."""
+        """Retrieve registered tool entry by canonical name or alias."""
+        canonical_req = self.resolve_name(name)
         with self._lock:
             if name in self._tools:
                 return self._tools[name]
-            aliased = self._aliases.get(name)
-            if aliased and aliased in self._tools:
-                return self._tools[aliased]
+            if canonical_req in self._tools:
+                return self._tools[canonical_req]
+        if self._load_builtins_on_demand and not self._builtins_loaded:
+            self._ensure_builtins_loaded()
+            canonical_req = self.resolve_name(name)
+            with self._lock:
+                if canonical_req in self._tools:
+                    return self._tools[canonical_req]
         # Fallback bridge to default_tool_registry
         try:
             from monika.application.analysis.tools.registry import default_tool_registry
 
-            canonical = default_tool_registry.resolve_name(name)
+            canonical = default_tool_registry.resolve_name(canonical_req or name)
             def_tool = (
                 default_tool_registry._tools.get(canonical)
                 or default_tool_registry._handlers.get(canonical)
@@ -494,15 +604,22 @@ class UnifiedToolRegistry:
                 else:
                     handler = lambda **kw: None
                 params_schema = getattr(def_tool, "parameters", {})
+                cat = getattr(def_tool, "category", None) or getattr(def_tool, "toolset", "TRADING")
                 entry = ToolEntry(
                     name=canonical,
-                    category=getattr(def_tool, "toolset", "TRADING").upper(),
+                    category=str(cat).upper(),
                     description=desc,
                     handler=handler,
                     parameters_schema=params_schema,
                     is_async=inspect.iscoroutinefunction(handler),
+                    aliases=list(getattr(def_tool, "aliases", []) or []),
+                    parallel_safe=getattr(def_tool, "parallel_safe", None),
+                    capability=getattr(def_tool, "capability", None),
                 )
-                self._tools[canonical] = entry
+                with self._lock:
+                    self._tools[canonical] = entry
+                    if canonical != name:
+                        self._aliases.setdefault(name, canonical)
                 return entry
         except Exception:
             pass
@@ -510,6 +627,7 @@ class UnifiedToolRegistry:
 
     def list_tools(self, category: Optional[str] = None, only_available: bool = True) -> List[ToolEntry]:
         """List all registered tools, optionally filtered by category and availability."""
+        self._ensure_builtins_loaded()
         seen_names: Set[str] = set()
         res: List[ToolEntry] = []
         with self._lock:
@@ -524,28 +642,40 @@ class UnifiedToolRegistry:
                 continue
             res.append(t)
 
-        # Bridge all discovered tools from default_tool_registry
-        try:
-            from monika.application.analysis.tools.registry import default_tool_registry
+        # Bridge all discovered tools from default_tool_registry without cyclic recursion
+        if not getattr(_LIST_BRIDGE_TLS, "active", False):
+            _LIST_BRIDGE_TLS.active = True
+            try:
+                from monika.application.analysis.tools.registry import default_tool_registry
 
-            if not default_tool_registry._tools and not default_tool_registry._handlers:
-                default_tool_registry.auto_discover()
+                if not default_tool_registry._tools and not default_tool_registry._handlers:
+                    default_tool_registry.auto_discover()
 
-            for def_name in default_tool_registry.list_tools():
-                if def_name in seen_names or def_name in self._aliases:
-                    continue
-                entry = self.get_tool(def_name)
-                if entry:
-                    seen_names.add(def_name)
-                    if category and entry.category.upper() != category.upper():
+                for def_name in default_tool_registry.list_tools(include_unified=False):
+                    if def_name in seen_names or def_name in self._aliases:
                         continue
-                    if only_available and not entry.is_available():
-                        continue
-                    res.append(entry)
-        except Exception as e:
-            logger.debug(f"[UnifiedToolRegistry] Error bridging default tools: {e}")
+                    entry = self.get_tool(def_name)
+                    if entry:
+                        seen_names.add(def_name)
+                        if category and entry.category.upper() != category.upper():
+                            continue
+                        if only_available and not entry.is_available():
+                            continue
+                        res.append(entry)
+            except Exception as e:
+                logger.debug(f"[UnifiedToolRegistry] Error bridging default tools: {e}")
+            finally:
+                _LIST_BRIDGE_TLS.active = False
 
         return sorted(res, key=lambda t: t.name)
+
+    def list_entries(self, category: Optional[str] = None, only_available: bool = True) -> List[ToolEntry]:
+        """Return canonical `ToolEntry` objects filtered by category and availability."""
+        return self.list_tools(category=category, only_available=only_available)
+
+    def list_tool_names(self, category: Optional[str] = None, only_available: bool = True) -> List[str]:
+        """Return canonically sorted list of registered tool names."""
+        return [t.name for t in self.list_tools(category=category, only_available=only_available)]
 
     def get_tools(self, category: Optional[str] = None, only_available: bool = True) -> List[ToolEntry]:
         """Alias for list_tools() ensuring complete API compatibility across callers."""
@@ -695,4 +825,4 @@ class UnifiedToolRegistry:
 
 
 # Global singleton instance
-unified_tool_registry = UnifiedToolRegistry()
+unified_tool_registry = UnifiedToolRegistry(load_builtins_on_demand=True)

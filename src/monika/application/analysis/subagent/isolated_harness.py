@@ -171,14 +171,18 @@ class IsolatedSubagentRunner:
         Returns only the final structured result — intermediate tool calls,
         reasoning, and errors stay isolated within the subagent's context.
         """
+        effective_max_depth = min(
+            MAX_SUBAGENT_DEPTH,
+            int(getattr(self.coordinator, "max_depth", MAX_SUBAGENT_DEPTH) or MAX_SUBAGENT_DEPTH),
+        )
         current_depth = _subagent_depth.get()
-        if current_depth >= MAX_SUBAGENT_DEPTH:
+        if current_depth >= effective_max_depth:
             logger.warning(
-                f"[IsolatedSubagent:{role_name}] Maximum subagent delegation depth ({MAX_SUBAGENT_DEPTH}) reached. Rejecting spawn."
+                f"[IsolatedSubagent:{role_name}] Maximum subagent delegation depth ({effective_max_depth}) reached. Rejecting spawn."
             )
             return {
                 "success": False,
-                "error": f"Maximum subagent delegation depth ({MAX_SUBAGENT_DEPTH}) reached.",
+                "error": f"Maximum subagent delegation depth ({effective_max_depth}) reached.",
                 "final_text": "",
                 "tool_calls_made": 0,
                 "turns": 0,
@@ -186,7 +190,10 @@ class IsolatedSubagentRunner:
 
         depth_token = _subagent_depth.set(current_depth + 1)
 
-        # Preserve exact tool schemas by default to share KV cache prefix with parent orchestrator
+        from monika.core.security.tool_classification import is_broker_write_tool
+
+        # Preserve exact tool schemas by default to share KV cache prefix with parent orchestrator;
+        # always enforce runtime allow_broker_write=False fail-closed.
         if keep_tool_schema_invariant or fork_parent_context:
             isolated_tools = list(tools)
         else:
@@ -194,6 +201,7 @@ class IsolatedSubagentRunner:
                 t
                 for t in tools
                 if (t.get("name") if isinstance(t, dict) else getattr(t, "name", "")) != "delegate_specialist_analysis"
+                and not is_broker_write_tool(str(t.get("name") if isinstance(t, dict) else getattr(t, "name", "")))
             ]
 
         # Context forking: share 100% of parent's (system_prompt, tools, messages_prefix) KV cache
@@ -216,11 +224,14 @@ class IsolatedSubagentRunner:
         else:
             active_messages = copy.deepcopy(messages)
 
+        merged_guard_context = dict(kwargs.pop("guard_context", {}) or {})
+        merged_guard_context["allow_broker_write"] = False
         isolated_harness = UnifiedAgentLoop(
             llm_client=llm_client,
             settings=self.settings,
             domain_profile=kwargs.pop("domain_profile", "subagent"),
             task_role=role_name,
+            guard_context=merged_guard_context,
         )
 
         async def _heartbeat():
@@ -239,7 +250,7 @@ class IsolatedSubagentRunner:
             depth=current_depth + 1,
         )
 
-        try:
+        async def _run_child_with_slot() -> Dict[str, Any]:
             async with self.coordinator.llm_slot():
                 raw_result = await asyncio.wait_for(
                     isolated_harness.run_agent_from_messages(
@@ -248,38 +259,41 @@ class IsolatedSubagentRunner:
                         messages=active_messages,
                         tools=isolated_tools,
                         stage_name=f"{stage_name}_{role_name}",
+                        guard_context=merged_guard_context,
                         **kwargs,
                     ),
                     timeout=timeout,
                 )
-            result: Dict[str, Any] = dict(raw_result)
-            result["run_id"] = run_id
+                child_res: Dict[str, Any] = dict(raw_result)
+                child_res["run_id"] = run_id
 
-            # Output Schema Validation & 1-Turn Auto-Correction Contract
-            if output_schema and result.get("success") and result.get("final_text"):
-                try:
-                    import jsonschema
-                except ImportError:
-                    jsonschema = None
-
-                parsed, err = _extract_and_validate(result["final_text"], output_schema, jsonschema)
-                if err:
-                    logger.warning(
-                        f"[IsolatedSubagent:{role_name}] Output failed schema validation: {err}. "
-                        f"Attempting 1-turn auto-correction..."
-                    )
-                    correction_nudge = (
-                        f"CRITICAL SCHEMA VALIDATION ERROR: Output failed schema contract validation.\n"
-                        f"Error: {err}\n"
-                        f"Target Schema:\n{json.dumps(output_schema, indent=2)}\n"
-                        f"You MUST output ONLY a valid JSON object strictly conforming to this schema."
-                    )
-                    correction_messages = copy.deepcopy(active_messages) + [
-                        {"role": "assistant", "content": [{"type": "text", "text": result.get("final_text", "")}]},
-                        {"role": "user", "content": correction_nudge},
-                    ]
+                # Output Schema Validation & 1-Turn Auto-Correction Contract
+                if output_schema and child_res.get("success") and child_res.get("final_text"):
                     try:
-                        async with self.coordinator.llm_slot():
+                        import jsonschema
+                    except ImportError:
+                        jsonschema = None
+
+                    parsed, err = _extract_and_validate(child_res["final_text"], output_schema, jsonschema)
+                    if err:
+                        logger.warning(
+                            f"[IsolatedSubagent:{role_name}] Output failed schema validation: {err}. "
+                            f"Attempting 1-turn auto-correction..."
+                        )
+                        correction_nudge = (
+                            f"CRITICAL SCHEMA VALIDATION ERROR: Output failed schema contract validation.\n"
+                            f"Error: {err}\n"
+                            f"Target Schema:\n{json.dumps(output_schema, indent=2)}\n"
+                            f"You MUST output ONLY a valid JSON object strictly conforming to this schema."
+                        )
+                        correction_messages = copy.deepcopy(active_messages) + [
+                            {
+                                "role": "assistant",
+                                "content": [{"type": "text", "text": child_res.get("final_text", "")}],
+                            },
+                            {"role": "user", "content": correction_nudge},
+                        ]
+                        try:
                             corr_res = await isolated_harness.run_agent_from_messages(
                                 session=session,
                                 system_prompt=system_prompt,
@@ -287,25 +301,32 @@ class IsolatedSubagentRunner:
                                 tools=[],
                                 stage_name=f"{stage_name}_{role_name}_correction",
                                 max_turns=1,
+                                guard_context=merged_guard_context,
                                 **kwargs,
                             )
-                        if corr_res.get("success") and corr_res.get("final_text"):
-                            c_parsed, c_err = _extract_and_validate(corr_res["final_text"], output_schema, jsonschema)
-                            if not c_err:
-                                logger.info(f"[IsolatedSubagent:{role_name}] 1-turn auto-correction succeeded.")
-                                result["final_text"] = corr_res["final_text"]
-                                result["parsed_output"] = c_parsed
-                                result["schema_valid"] = True
-                            else:
-                                result["schema_valid"] = False
-                                result["schema_error"] = c_err
-                    except Exception as ce:
-                        logger.warning(f"[IsolatedSubagent:{role_name}] Auto-correction failed: {ce}")
-                        result["schema_valid"] = False
-                        result["schema_error"] = err
-                else:
-                    result["parsed_output"] = parsed
-                    result["schema_valid"] = True
+                            if corr_res.get("success") and corr_res.get("final_text"):
+                                c_parsed, c_err = _extract_and_validate(
+                                    corr_res["final_text"], output_schema, jsonschema
+                                )
+                                if not c_err:
+                                    logger.info(f"[IsolatedSubagent:{role_name}] 1-turn auto-correction succeeded.")
+                                    child_res["final_text"] = corr_res["final_text"]
+                                    child_res["parsed_output"] = c_parsed
+                                    child_res["schema_valid"] = True
+                                else:
+                                    child_res["schema_valid"] = False
+                                    child_res["schema_error"] = c_err
+                        except Exception as ce:
+                            logger.warning(f"[IsolatedSubagent:{role_name}] Auto-correction failed: {ce}")
+                            child_res["schema_valid"] = False
+                            child_res["schema_error"] = err
+                    else:
+                        child_res["parsed_output"] = parsed
+                        child_res["schema_valid"] = True
+                return child_res
+
+        try:
+            result = await self.coordinator.wait_subagent(_run_child_with_slot())
 
             if result.get("success"):
                 self.coordinator.record_run_finish(

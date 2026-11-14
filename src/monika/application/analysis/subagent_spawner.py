@@ -13,13 +13,29 @@ import asyncio
 import json
 import logging
 import time
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from monika.core.config.role_profiles import (
+    ROLE_CAPABILITY_PROFILES,
+    get_role_capability_profile,
+    resolve_canonical_task_role,
+)
+from monika.core.security.tool_classification import is_broker_write_tool
 from monika.infrastructure.llm.prompt_compressor import estimate_tokens, truncate_to_budget
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.SubagentSpawner")
+
+
+def _extract_tool_name(tool_obj: Any) -> str:
+    if isinstance(tool_obj, dict):
+        fn = tool_obj.get("function")
+        if isinstance(fn, dict) and fn.get("name"):
+            return str(fn["name"])
+        return str(tool_obj.get("name") or "")
+    return str(getattr(tool_obj, "name", "") or "")
 
 
 @dataclass
@@ -38,6 +54,11 @@ class SubagentSpec:
     metadata: Dict[str, Any] = field(default_factory=dict)
     spawn_depth: int = 0
     can_spawn: bool = True
+    coordinator: Optional[Any] = None
+    parent_session_id: Optional[str] = None
+    allow_broker_write: bool = False
+    max_turns: int = 8
+    domain_profile: Optional[str] = None
 
 
 @dataclass
@@ -90,9 +111,36 @@ class SubagentWorker:
 
     async def run(self) -> SubagentResult:
         """
-        Executes the subagent task within an isolated context sandbox and strict timeout.
+        Executes the subagent task within an isolated UnifiedAgentLoop sandbox,
+        governed by SubagentCoordinator (depth limits, deadlock-free slot handoff, WAL persistence).
         """
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+        from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+        from monika.application.analysis.subagent.isolated_harness import TreeBudgetTracker, _subagent_depth
+
         start_t = time.monotonic()
+        coordinator = self.spec.coordinator or TreeBudgetTracker.get_instance().coordinator
+        current_depth = max(_subagent_depth.get(), int(self.spec.spawn_depth or 0))
+        effective_max_depth = int(getattr(coordinator, "max_depth", 3) or 3)
+        if current_depth >= effective_max_depth:
+            return SubagentResult(
+                worker_id=self.spec.worker_id,
+                role=self.spec.role,
+                success=False,
+                content="",
+                elapsed_seconds=0.0,
+                error=f"Maximum subagent delegation depth ({effective_max_depth}) exceeded (depth={current_depth})",
+            )
+        if not self.spec.can_spawn and current_depth > 0:
+            return SubagentResult(
+                worker_id=self.spec.worker_id,
+                role=self.spec.role,
+                success=False,
+                content="",
+                elapsed_seconds=0.0,
+                error="Role is restricted from spawning further subagents",
+            )
+
         client = self._get_client()
 
         if not client:
@@ -105,51 +153,131 @@ class SubagentWorker:
                 error=f"No LLM client available for task role '{self.spec.task_role}'",
             )
 
-        logger.info(
-            f"SubagentWorker [{self.spec.worker_id} - {self.spec.role}] starting. "
-            f"Tools: {len(self.spec.tools)}, Timeout: {self.spec.timeout_seconds}s"
+        # Strip broker-write tools whenever allow_broker_write is False (non-negotiable subagent safety)
+        scoped_tools = list(self.spec.tools or [])
+        if not self.spec.allow_broker_write:
+            scoped_tools = [t for t in scoped_tools if not is_broker_write_tool(_extract_tool_name(t))]
+
+        canonical_role = resolve_canonical_task_role(self.spec.task_role, warn=False)
+        role_profile = (
+            get_role_capability_profile(canonical_role) if canonical_role in ROLE_CAPABILITY_PROFILES else None
+        )
+        resolved_domain = self.spec.domain_profile or (
+            role_profile.domain_profile if role_profile is not None else "subagent"
         )
 
-        try:
-            # Isolated context execution: empty conversation history
-            # Ensures zero context pollution
-            async def _execute():
-                if hasattr(client, "run_chat_loop"):
-                    return await client.run_chat_loop(
-                        system_prompt=self.spec.system_prompt,
-                        conversation_history=[],
-                        new_user_message=self.spec.query,
-                        tools=self.spec.tools,
-                        tool_executor=self.spec.tool_executor,
-                    )
-                elif hasattr(client, "generate_content"):
-                    return await client.generate_content(
-                        system_prompt=self.spec.system_prompt,
-                        user_message=self.spec.query,
-                        tools=self.spec.tools,
-                    )
-                else:
-                    raw_text = await client.generate(prompt=f"{self.spec.system_prompt}\n\n{self.spec.query}")
-                    return {"reply": raw_text}
+        logger.info(
+            f"SubagentWorker [{self.spec.worker_id} - {self.spec.role}] starting "
+            f"(domain={resolved_domain}, depth={current_depth + 1}/{effective_max_depth}, "
+            f"tools={len(scoped_tools)}, timeout={self.spec.timeout_seconds}s)."
+        )
 
-            # Enforce execution timeout with reasoning-aware loose headroom
+        # Preserve caller-compiled prompt when already 4-block compiled; otherwise compile cleanly
+        raw_sys = str(self.spec.system_prompt or "").strip()
+        if "=== ROLE DIRECTIVE ===" in raw_sys or "SYSTEM CONSTITUTION" in raw_sys:
+            compiled_system_prompt: Any = raw_sys
+        else:
+            model_name = UnifiedAgentLoop._get_client_str_attr(client, "model_name", "model")
+            provider_name = UnifiedAgentLoop._get_client_str_attr(client, "provider_name", "provider")
+            compiled_system_prompt = compile_four_block_prompt(
+                task_role=canonical_role or self.spec.task_role or "deep_research",
+                domain_profile=resolved_domain,
+                role_directive=raw_sys or f"You are {self.spec.role}. Execute the delegated task rigorously.",
+                task_prompt=self.spec.query,
+                settings=self.settings,
+                model_name=model_name,
+                provider_name=provider_name,
+                inject_cache_anchor=False,
+            )
+
+        has_unified_iface = any(
+            UnifiedAgentLoop._get_real_client_method(client, m) is not None
+            for m in ("run_tool_agent", "generate_with_tools", "generate_content", "generate")
+        )
+        has_legacy_chat_loop = UnifiedAgentLoop._get_real_client_method(client, "run_chat_loop") is not None
+
+        parent_session_id = (
+            self.spec.parent_session_id or str(self.spec.metadata.get("parent_session_id", "")) or "subagent_pool"
+        )
+        run_id = coordinator.record_run_start(
+            parent_session_id=parent_session_id,
+            role_name=self.spec.role,
+            depth=current_depth + 1,
+            run_id=self.spec.worker_id,
+        )
+        depth_token = _subagent_depth.set(current_depth + 1)
+
+        try:
+
+            async def _execute_in_slot() -> Dict[str, Any]:
+                async with coordinator.llm_slot():
+                    if not has_unified_iface and has_legacy_chat_loop:
+                        warnings.warn(
+                            "SubagentWorker legacy run_chat_loop path is deprecated; use UnifiedAgentLoop client interfaces.",
+                            DeprecationWarning,
+                            stacklevel=2,
+                        )
+                        return await client.run_chat_loop(
+                            system_prompt=raw_sys,
+                            conversation_history=[],
+                            new_user_message=self.spec.query,
+                            tools=scoped_tools,
+                            tool_executor=self.spec.tool_executor,
+                        )
+
+                    harness = UnifiedAgentLoop(
+                        llm_client=client,
+                        tool_executor=self.spec.tool_executor,
+                        settings=self.settings,
+                        max_tool_turns=max(1, int(self.spec.max_turns or 8)),
+                        domain_profile=resolved_domain,
+                        task_role=canonical_role or self.spec.task_role,
+                        guard_context={
+                            "allow_broker_write": bool(self.spec.allow_broker_write),
+                            "domain_profile": resolved_domain,
+                            "subagent_worker_id": self.spec.worker_id,
+                        },
+                    )
+                    loop_res = await harness.run_loop(
+                        session=None,
+                        system_prompt=compiled_system_prompt,
+                        messages=[{"role": "user", "content": self.spec.query}],
+                        tools=scoped_tools,
+                        stage_name=f"subagent_{self.spec.role.lower().replace(' ', '_')}",
+                        timeout_seconds=float(self.spec.timeout_seconds),
+                    )
+                    return {
+                        "success": bool(loop_res.get("success", False)),
+                        "reply": str(loop_res.get("final_text") or ""),
+                        "content": str(loop_res.get("final_text") or ""),
+                        "input_tokens": int(loop_res.get("input_tokens", 0) or 0),
+                        "output_tokens": int(loop_res.get("output_tokens", 0) or 0),
+                        "tool_calls_made": int(loop_res.get("tool_calls_made", 0) or 0),
+                        "cost_usd": float(loop_res.get("total_cost_usd", 0.0) or 0.0),
+                        "error": loop_res.get("error"),
+                        "run_id": run_id,
+                    }
+
+            # Enforce execution timeout with reasoning-aware headroom (safe on MagicMock attributes)
             effective_timeout = float(self.spec.timeout_seconds)
             if effective_timeout >= 10.0:
                 thinking_lvl = getattr(client, "thinking_level", None)
                 thinking_budget = getattr(client, "thinking_budget", None)
                 caps = getattr(client, "capabilities", None)
-                supports_native_thinking = getattr(caps, "supports_native_thinking", False)
-                if (
-                    (thinking_lvl and str(thinking_lvl).lower() not in ("none", "off", ""))
-                    or (thinking_budget and thinking_budget > 0)
-                    or supports_native_thinking
-                ):
+                supports_native_thinking = getattr(caps, "supports_native_thinking", False) is True
+                has_lvl = isinstance(thinking_lvl, str) and thinking_lvl.lower() not in ("none", "off", "")
+                has_budget = (
+                    isinstance(thinking_budget, (int, float))
+                    and not isinstance(thinking_budget, bool)
+                    and thinking_budget > 0
+                )
+                if has_lvl or has_budget or supports_native_thinking:
                     effective_timeout = max(effective_timeout, 600.0)
                 else:
                     effective_timeout = max(effective_timeout, 360.0)
 
             raw_res = await asyncio.wait_for(
-                _execute(),
+                coordinator.wait_subagent(_execute_in_slot()),
                 timeout=effective_timeout,
             )
 
@@ -158,14 +286,16 @@ class SubagentWorker:
             # Extract content and token metadata
             if isinstance(raw_res, dict):
                 content = raw_res.get("reply") or raw_res.get("content") or ""
-                in_tok = raw_res.get("input_tokens", 0)
-                out_tok = raw_res.get("output_tokens", 0)
-                tool_calls = raw_res.get("tool_calls_made", 0)
+                in_tok = int(raw_res.get("input_tokens", 0) or 0)
+                out_tok = int(raw_res.get("output_tokens", 0) or 0)
+                tool_calls = int(raw_res.get("tool_calls_made", 0) or 0)
+                cost_usd = float(raw_res.get("cost_usd", raw_res.get("total_cost_usd", 0.0)) or 0.0)
             else:
                 content = str(raw_res)
                 in_tok = estimate_tokens(self.spec.system_prompt + self.spec.query)
                 out_tok = estimate_tokens(content)
                 tool_calls = 0
+                cost_usd = 0.0
 
             # Provider-level failures must never be reported as successful delegation.
             failure_reason: Optional[str] = None
@@ -181,6 +311,12 @@ class SubagentWorker:
                 failure_reason = "empty response"
 
             if failure_reason is not None:
+                coordinator.record_run_finish(
+                    run_id=run_id,
+                    status="failed",
+                    result_summary=str(content)[:500],
+                    error=failure_reason,
+                )
                 return SubagentResult(
                     worker_id=self.spec.worker_id,
                     role=self.spec.role,
@@ -190,6 +326,7 @@ class SubagentWorker:
                     output_tokens=out_tok,
                     tool_calls_made=tool_calls,
                     elapsed_seconds=round(elapsed, 2),
+                    cost_usd=cost_usd,
                     error=failure_reason,
                     raw_result=raw_res if isinstance(raw_res, dict) else {"reply": content},
                 )
@@ -207,6 +344,11 @@ class SubagentWorker:
 
             content = AntiSlopQualityGate.sanitize_surface_slop(content)
 
+            coordinator.record_run_finish(
+                run_id=run_id,
+                status="completed",
+                result_summary=str(content)[:500],
+            )
             return SubagentResult(
                 worker_id=self.spec.worker_id,
                 role=self.spec.role,
@@ -216,11 +358,17 @@ class SubagentWorker:
                 output_tokens=out_tok,
                 tool_calls_made=tool_calls,
                 elapsed_seconds=round(elapsed, 2),
+                cost_usd=cost_usd,
                 raw_result=raw_res if isinstance(raw_res, dict) else {"reply": content},
             )
 
         except asyncio.TimeoutError:
             elapsed = time.monotonic() - start_t
+            coordinator.record_run_finish(
+                run_id=run_id,
+                status="timed_out",
+                error=f"Timeout after {self.spec.timeout_seconds}s",
+            )
             logger.warning(
                 f"SubagentWorker [{self.spec.worker_id} - {self.spec.role}] "
                 f"TIMED OUT after {self.spec.timeout_seconds}s"
@@ -235,6 +383,11 @@ class SubagentWorker:
             )
         except Exception as e:
             elapsed = time.monotonic() - start_t
+            coordinator.record_run_finish(
+                run_id=run_id,
+                status="failed",
+                error=str(e),
+            )
             logger.error(
                 f"SubagentWorker [{self.spec.worker_id} - {self.spec.role}] execution failed: {e}",
                 exc_info=True,
@@ -247,6 +400,8 @@ class SubagentWorker:
                 elapsed_seconds=round(elapsed, 2),
                 error=str(e),
             )
+        finally:
+            _subagent_depth.reset(depth_token)
 
 
 class DynamicSubagentPool:
@@ -263,12 +418,19 @@ class DynamicSubagentPool:
         default_timeout: float = 360.0,
         max_spawn_depth: int = 3,
         max_cost_usd: Optional[float] = None,
+        coordinator: Optional[Any] = None,
     ):
+        from monika.application.agent.harness.subagent_coordinator import SubagentCoordinator
+
         self.settings = settings or {}
         self.max_concurrency = max_concurrency
         self.default_timeout = default_timeout
         self.max_spawn_depth = max_spawn_depth
         self.max_cost_usd = max_cost_usd
+        self.coordinator = coordinator or SubagentCoordinator(
+            max_concurrent_llm_calls=max_concurrency,
+            max_depth=max_spawn_depth,
+        )
         self._total_cost_usd: float = 0.0
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._depth_semaphores: Dict[int, asyncio.Semaphore] = {}
@@ -286,7 +448,17 @@ class DynamicSubagentPool:
         client: Optional[Any] = None,
         progress_callback: Optional[Callable[[str], Any]] = None,
     ) -> SubagentResult:
-        """Runs a single worker within per-depth semaphore throttling, depth control, and USD ceiling."""
+        """Runs a single worker via SubagentCoordinator throttling, depth control, and USD ceiling."""
+        from monika.application.analysis.subagent.isolated_harness import _subagent_depth
+
+        effective_depth = max(int(spec.spawn_depth or 0), _subagent_depth.get())
+        effective_max_depth = min(
+            int(self.max_spawn_depth),
+            int(
+                getattr(spec.coordinator or self.coordinator, "max_depth", self.max_spawn_depth) or self.max_spawn_depth
+            ),
+        )
+
         if self.max_cost_usd is not None and self.max_cost_usd > 0 and self._total_cost_usd >= self.max_cost_usd:
             return SubagentResult(
                 worker_id=spec.worker_id,
@@ -296,20 +468,20 @@ class DynamicSubagentPool:
                 error=f"Subagent pool cost ceiling reached (${self._total_cost_usd:.4f} >= ${self.max_cost_usd:.4f})",
             )
 
-        if spec.spawn_depth >= self.max_spawn_depth:
+        if effective_depth >= effective_max_depth:
             logger.warning(
                 f"[SubagentPool] Blocked worker {spec.worker_id} ({spec.role}): "
-                f"spawn depth {spec.spawn_depth} >= max_spawn_depth {self.max_spawn_depth}"
+                f"spawn depth {effective_depth} >= max_spawn_depth {effective_max_depth}"
             )
             return SubagentResult(
                 worker_id=spec.worker_id,
                 role=spec.role,
                 success=False,
                 content="",
-                error=f"Max spawn depth {self.max_spawn_depth} exceeded (depth={spec.spawn_depth})",
+                error=f"Max spawn depth {effective_max_depth} exceeded (depth={effective_depth})",
             )
 
-        if not spec.can_spawn and spec.spawn_depth > 0:
+        if not spec.can_spawn and effective_depth > 0:
             logger.warning(
                 f"[SubagentPool] Blocked worker {spec.worker_id} ({spec.role}): leaf role restriction (can_spawn=False)"
             )
@@ -321,24 +493,32 @@ class DynamicSubagentPool:
                 error="Role is restricted from spawning further subagents",
             )
 
-        sem = self._get_depth_semaphore(spec.spawn_depth)
+        active_coord = spec.coordinator or self.coordinator
+        effective_spec = replace(
+            spec,
+            spawn_depth=effective_depth,
+            coordinator=active_coord,
+            allow_broker_write=False,
+        )
+
+        sem = self._get_depth_semaphore(effective_depth)
         async with sem:
             if progress_callback:
                 try:
-                    cb = progress_callback(f"[PROSES] Subagent aktif: {spec.role}...")
+                    cb = progress_callback(f"[PROSES] Subagent aktif: {effective_spec.role}...")
                     if asyncio.iscoroutine(cb):
                         await cb
                 except Exception:
                     pass
 
-            worker = SubagentWorker(spec=spec, client=client, settings=self.settings)
-            res = await worker.run()
+            worker = SubagentWorker(spec=effective_spec, client=client, settings=self.settings)
+            res = await active_coord.wait_subagent(worker.run()) if active_coord is not None else await worker.run()
             self._total_cost_usd += float(getattr(res, "cost_usd", 0.0) or 0.0)
 
             if progress_callback:
                 status_icon = "[OK]" if res.success else "[PERINGATAN]"
                 try:
-                    cb = progress_callback(f"{status_icon} Subagent selesai: {spec.role}")
+                    cb = progress_callback(f"{status_icon} Subagent selesai: {effective_spec.role}")
                     if asyncio.iscoroutine(cb):
                         await cb
                 except Exception:

@@ -5345,7 +5345,7 @@
     - `estimate_tokens(messages: List[Dict[str, Any]]) -> int` - *Rough 4-char per token heuristic for fast preflight evaluation.*
     - `prune_tool_results_determinist(messages: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]` - *Replaces long tool output bodies in older messages with concise head/tail stubs.*
     - `micro_compact_exchange(messages: List[Dict[str, Any]], exchange_summarizer: Optional[Callable[[str], str]]) -> List[Dict[str, Any]]` - *Scans messages for completed historical assistant+tool exchanges and compacts*
-    - `compact(messages: List[Dict[str, Any]], summarizer_fn: Optional[Callable[[str], str]], force: bool) -> List[Dict[str, Any]]` - *Executes Three-Part Macro Compaction if token threshold is exceeded.*
+    - `compact(messages: List[Dict[str, Any]], summarizer_fn: Optional[Callable[[str], str]], force: bool, ...) -> List[Dict[str, Any]]` - *Executes Three-Part Macro Compaction if token threshold is exceeded.*
 
 #### `trajectory_compressor.py` - *Trajectory Compressor & Context Compaction Engine for Monika.*
 - **Path**: [`src/monika/application/agent/trajectory_compressor.py`](src/monika/application/agent/trajectory_compressor.py)
@@ -5551,17 +5551,19 @@
 - **Path**: [`src/monika/application/agent/harness/context_compressor.py`](src/monika/application/agent/harness/context_compressor.py)
 - **Classes**:
   - `class ContextCompressor`: Multi-Phase Hierarchical Context Compressor for multi-turn LLM ReAct loops.
-    - `__init__(settings: Optional[dict], aux_client: Optional[Any])`
+    - `__init__(settings: Optional[dict], aux_client: Optional[Any], domain_profile: Optional[str])`
     - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]` - *Stage 0: Deterministic model-free pruning of individual oversized tool results.*
     - `prune_deterministic_tools(messages: List[dict]) -> List[dict]` - *Phase 1: Deterministic Tool Pruning & Deduplication.*
     - `distill_initial_bundle_after_turn_1(messages: List[dict], turn: int, preserve_kv_cache: bool) -> List[dict]` - *P0 Token Optimization: Prunes the verbose 50k character raw prefetch bundle*
     - `is_balanced_tool_boundary(messages: List[dict], split_idx: int) -> bool` - *Verifies whether splitting messages at split_idx keeps all tool-use/tool-result pairs balanced.*
     - `split_boundaries(messages: List[dict], tail_turns: int) -> Tuple[List[dict], List[dict], List[dict]]` - *Phase 2: Protected Boundary Split with Warm-Prefix Preservation and Tool-Pair Snap.*
-    - `async summarize_middle(middle_messages: List[dict]) -> str` - *Phase 3: Auxiliary Model Summarization with Iterative Chaining.*
-    - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any]) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
+    - `async summarize_middle(middle_messages: List[dict], domain_profile: Optional[str]) -> str` - *Phase 3: Auxiliary Model Summarization with Iterative Chaining.*
+    - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any], ...) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
     - `async compress(messages: List[dict], max_context_chars: int, tail_turns: int, ...) -> List[dict]` - *Phase 4: Assembly.*
-    - `async recover_from_overflow_4stage(messages: List[dict], max_context_chars: int, primary_client: Optional[Any]) -> Tuple[List[dict], int]` - *Execute deterministic 4-stage context overflow recovery until within `max_context_chars`:*
+    - `async recover_from_overflow_4stage(messages: List[dict], max_context_chars: int, primary_client: Optional[Any], ...) -> Tuple[List[dict], int]` - *Execute deterministic 4-stage context overflow recovery until within `max_context_chars`:*
 - **Top-Level Functions**:
+  - `infer_compression_profile(messages: Optional[List[dict]]) -> str`: Infer whether message history belongs to 'trading' or 'general_coding_research'.
+  - `normalize_compression_profile(domain_profile: Optional[str], messages: Optional[List[dict]]) -> str`: Normalize runtime domain_profile onto canonical 'trading' or 'general_coding_research'.
   - `safe_unicode_slice(text: str, max_chars: int) -> str`: Slices string by Unicode code points without corrupting multi-byte characters
   - `safe_unicode_tail(text: str, max_chars: int) -> str`: Slices string tail by Unicode code points without corrupting multi-byte characters
   - `prune_tool_result_content(text: str, threshold_chars: int, head_chars: int, ...) -> str`: Deterministic head/tail code-point-safe pruning for individual oversized tool outputs.
@@ -6121,10 +6123,10 @@
   - `class SubagentResult`: Standardized result returned by a SubagentWorker.
   - `class SubagentWorker`: Dedicated worker executing a single specialized subtask in an isolated sandbox.
     - `__init__(spec: SubagentSpec, client: Optional[Any], settings: Optional[dict])`
-    - `async run() -> SubagentResult` - *Executes the subagent task within an isolated context sandbox and strict timeout.*
+    - `async run() -> SubagentResult` - *Executes the subagent task within an isolated UnifiedAgentLoop sandbox,*
   - `class DynamicSubagentPool`: Dynamic Subagent Pool.
     - `__init__(settings: Optional[dict], max_concurrency: int, default_timeout: float, ...)`
-    - `async spawn_worker(spec: SubagentSpec, client: Optional[Any], progress_callback: Optional[Callable[[str], Any]]) -> SubagentResult` - *Runs a single worker within per-depth semaphore throttling, depth control, and USD ceiling.*
+    - `async spawn_worker(spec: SubagentSpec, client: Optional[Any], progress_callback: Optional[Callable[[str], Any]]) -> SubagentResult` - *Runs a single worker via SubagentCoordinator throttling, depth control, and USD ceiling.*
     - `async run_parallel(specs: List[SubagentSpec], client: Optional[Any], progress_callback: Optional[Callable[[str], Any]]) -> List[SubagentResult]` - *Executes a roster of SubagentWorkers in parallel with semaphore concurrency guarding.*
     - `decompose_research_query(query: str, base_system_prompt: str, available_tools: Optional[List[Dict[str, Any]]], ...) -> List[SubagentSpec]` - *Dynamically analyzes user research query and decomposes it into a tailored roster*
 
@@ -7196,6 +7198,21 @@
   - `build_stage1_agentic_prompt(settings: Optional[Dict[str, Any]], core_memory: str, behavioral_alert: str) -> Tuple[str, str]`: Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 1.
   - `build_stage2_agentic_prompt(settings: Optional[Dict[str, Any]], symbol: str, cot_code: str, ...) -> Tuple[str, str]`: Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 2.
 
+#### `prompt_compiler.py` - *Four-Block Prompt Compiler & SSoT Parameter Renderer.*
+- **Path**: [`src/monika/application/analysis/prompt/prompt_compiler.py`](src/monika/application/analysis/prompt/prompt_compiler.py)
+- **Classes**:
+  - `class PromptSSoTParameters`: Single Source of Truth numerical parameters resolved from RiskDefaults, RiskContract, and config.
+  - `class FourBlockCompiledPrompt`: Compiled 4-block prompt bundle with deterministic cache invariance hashes.
+  - `class PromptCompiler`: Object-oriented facade wrapping SSoT resolution and 4-block compilation.
+    - `__init__(settings: Optional[Dict[str, Any]]) -> None`
+    - `resolve_params(symbol: str) -> PromptSSoTParameters`
+    - `compile() -> FourBlockCompiledPrompt`
+- **Top-Level Functions**:
+  - `resolve_prompt_ssot_params(settings: Optional[Dict[str, Any]], symbol: str) -> PromptSSoTParameters`: Resolve authoritative numerical parameters from risk_defaults, RiskContract, and runtime settings.
+  - `render_ssot_parameter_block(params: PromptSSoTParameters, domain_profile: str) -> str`: Render immutable SSoT parameter block tailored to the active domain profile.
+  - `quarantine_volatile_context(dynamic_context: str, core_memory: str, extra_volatile: Optional[Sequence[str]]) -> Tuple[str, str]`: Separate session-stable memory from volatile per-turn metrics (heat, unrealized PnL, timestamps)
+  - `compile_four_block_prompt() -> FourBlockCompiledPrompt`: Assemble a deterministic 4-block prompt optimized for both Frontier KV-cache reuse
+
 #### `prompt_section_registry.py` - *Order-Indexed Prompt Section Registry & Dynamic Runtime Context Engine.*
 - **Path**: [`src/monika/application/analysis/prompt/prompt_section_registry.py`](src/monika/application/analysis/prompt/prompt_section_registry.py)
 - **Classes**:
@@ -8120,7 +8137,7 @@
 - **Classes**:
   - `class ProgressiveToolRegistry`: Manages progressive tool loading and dynamic tool disclosure.
     - `__init__(tools_list: Optional[List[Dict[str, Any]]])`
-    - `get_tool(name: str) -> Optional[Dict[str, Any]]` - *Fetch tool schema definition by name.*
+    - `get_tool(name: str) -> Optional[Dict[str, Any]]` - *Fetch tool schema definition by name, bridging to `unified_tool_registry` on miss.*
     - `search_tools(query: str, limit: int) -> List[Dict[str, Any]]` - *Discover tools across the entire registry by matching query terms against*
     - `describe_tool(tool_name: str) -> Optional[Dict[str, Any]]` - *Retrieve full schema for a specific tool by name.*
     - `compact_schema(schema: Dict[str, Any]) -> Dict[str, Any]` - *Produce a compressed tool schema saving ~50-70% tokens.*
@@ -8191,11 +8208,14 @@
     - `is_available() -> bool` - *Evaluate availability check function if provided.*
   - `class UnifiedToolRegistry`: Central registry and dispatcher for all trading analysis and general-purpose tools.
     - `__init__()`
+    - `resolve_name(name: str) -> str` - *Resolve an alias or legacy tool name to its canonical registered name.*
     - `unregister(name: str) -> None` - *Remove a tool and its aliases from the registry.*
     - `register(name: str, category: str, input_model: Type[BaseModel], ...) -> Callable` - *Decorator to register a tool handler function with a Pydantic model.*
     - `register_tool(name: str, category: str, handler: Callable, ...) -> ToolEntry` - *Imperative method to register a tool handler function or MCP bridge.*
-    - `get_tool(name: str) -> Optional[ToolEntry]` - *Retrieve registered tool entry by name or alias.*
+    - `get_tool(name: str) -> Optional[ToolEntry]` - *Retrieve registered tool entry by canonical name or alias.*
     - `list_tools(category: Optional[str], only_available: bool) -> List[ToolEntry]` - *List all registered tools, optionally filtered by category and availability.*
+    - `list_entries(category: Optional[str], only_available: bool) -> List[ToolEntry]` - *Return canonical `ToolEntry` objects filtered by category and availability.*
+    - `list_tool_names(category: Optional[str], only_available: bool) -> List[str]` - *Return canonically sorted list of registered tool names.*
     - `get_tools(category: Optional[str], only_available: bool) -> List[ToolEntry]` - *Alias for list_tools() ensuring complete API compatibility across callers.*
     - `get_anthropic_tools(category: Optional[str]) -> List[Dict[str, Any]]` - *Return list of Anthropic-compatible tool schemas, canonically sorted.*
     - `get_openai_tools(category: Optional[str]) -> List[Dict[str, Any]]` - *Return list of OpenAI-compatible tool schemas, canonically sorted.*
@@ -13416,13 +13436,13 @@
     - `prune_session_tool_results(messages: list[dict[str, Any]], threshold_chars: int, head_chars: int, ...) -> tuple[list[dict[str, Any]], int]`
     - `find_tool_pairing_balanced_cut(messages: list[dict[str, Any]], target_keep_from_idx: int, min_first_idx: int) -> int`
     - `check_tool_family_quota(tool_name: str, session_calls: List[str], max_quota: Optional[int]) -> tuple[bool, Optional[str]]` - *Guards against parameter-variant oscillation loops within the same tool family.*
-    - `__init__(settings: Optional[dict])`
+    - `__init__(settings: Optional[dict], domain_profile: Optional[str])`
     - `micro_prune(tool_output: str, tool_name: str) -> str` - *Applies deterministic micro-compaction to raw tool output.*
     - `calculate_history_tokens(messages: List[Dict[str, Any]], last_usage_tokens: Optional[int], trailing_delta_count: Optional[int]) -> int` - *Calculates total token load of a message list with full block-type coverage and delta support.*
-    - `emergency_guard(messages: List[Dict[str, Any]], context_window: int) -> List[Dict[str, Any]]` - *Layer 3: Hard deterministic truncation at >=85% capacity.*
+    - `emergency_guard(messages: List[Dict[str, Any]], context_window: int, domain_profile: Optional[str]) -> List[Dict[str, Any]]` - *Layer 3: Hard deterministic truncation at >=85% capacity.*
     - `mask_aged_observations(messages: List[Dict[str, Any]], keep_recent_turns: int, turns_to_keep: Optional[int]) -> List[Dict[str, Any]]` - *Observation Masking / Turn Aging.*
     - `check_and_compact(messages: List[Dict[str, Any]], context_window: int, reserved_output_tokens: int, ...) -> List[Dict[str, Any]]` - *Evaluates context pressure and applies Layer 1/2/3 defense.*
-    - `emergency_compact(messages: List[Dict[str, Any]], context_window: int, target_reduction: float) -> List[Dict[str, Any]]` - *Emergency compaction for context overflow recovery.*
+    - `emergency_compact(messages: List[Dict[str, Any]], context_window: int, target_reduction: float, ...) -> List[Dict[str, Any]]` - *Emergency compaction for context overflow recovery.*
     - `async compact_with_summary_model(messages: List[Dict[str, Any]], context_window: int, settings: Optional[dict], ...) -> List[Dict[str, Any]]` - *Layer 2 Synthesis with Model Offload and Warm-Prefix Replay.*
     - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, reserved_output_tokens: int, ...) -> List[Dict[str, Any]]` - *Async context evaluation.*
 - **Top-Level Functions**:
@@ -13435,10 +13455,10 @@
 - **Path**: [`src/monika/infrastructure/llm/context_compressor.py`](src/monika/infrastructure/llm/context_compressor.py)
 - **Classes**:
   - `class ContextCompressorRuntime`: Manages process singleton ContextCompressor instance.
-    - `get(settings: Optional[Dict[str, Any]], aux_client: Optional[Any]) -> ContextCompressor`
+    - `get(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`
     - `reset() -> None`
 - **Top-Level Functions**:
-  - `get_context_compressor(settings: Optional[Dict[str, Any]], aux_client: Optional[Any]) -> ContextCompressor`: Return process singleton or configured ContextCompressor instance.
+  - `get_context_compressor(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`: Return process singleton or configured ContextCompressor instance.
   - `async compress_context(messages: List[Dict[str, Any]], max_context_chars: int, tail_turns: int, ...) -> List[Dict[str, Any]]`: Convenience function to compress messages list using canonical ContextCompressor.
 
 #### `context_tracker.py` - *Context window tracking and token accumulator for Monika AI Trading Agent.*

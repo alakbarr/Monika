@@ -31,6 +31,19 @@ Condense intermediate conversation history, market observations, and tool observ
 Output ONLY structured content enclosed in <compacted-summary>...</compacted-summary>.
 If the conversation already contains a <compacted-summary> block, merge newer information into a single consolidated summary."""
 
+CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT = """You are Monika's Engineering & Deep-Research Context Compaction Engine.
+Condense intermediate conversation turns and tool observations into dense, structured XML sections preserving:
+1. <task_goal_and_plan>: Original task objective, active PlanMode state, and TodoState tasks.
+2. <read_files>: Exact file paths that have been read or inspected.
+3. <modified_files>: Exact file paths that were edited, written, or patched.
+4. <commands_and_exit_codes>: Commands executed and their exit codes / return statuses.
+5. <test_lint_failures>: Failing test names, ruff/pyright errors, and exception tracebacks.
+6. <research_citations_urls>: Verified URLs, DOIs, arXiv IDs, and retrieved documentation sources.
+7. <key_findings_decisions>: Established root causes, architecture constraints, and decisions.
+8. <next_steps_pending>: Pending verification checks and remaining action items.
+Output ONLY structured content enclosed in <compacted-summary>...</compacted-summary>.
+If the conversation already contains a <compacted-summary> block, merge newer information into a single consolidated summary."""
+
 
 def spill_tool_output(
     tool_output: str, tool_name: str = "tool", threshold_chars: int = 5000, spill_dir: str = "data/tool_spill"
@@ -402,8 +415,32 @@ class ContextCompactionEngine:
             )
         return True, None
 
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(self, settings: Optional[dict] = None, domain_profile: Optional[str] = None):
         self.settings = settings or {}
+        self.domain_profile = (
+            domain_profile if domain_profile is not None else self.settings.get("domain_profile", "trading")
+        )
+
+    def _resolve_profile(
+        self,
+        domain_profile: Optional[str] = None,
+        messages: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        from monika.application.agent.harness.context_compressor import normalize_compression_profile
+
+        effective = domain_profile if domain_profile is not None else self.domain_profile
+        return normalize_compression_profile(effective, messages=messages)
+
+    @staticmethod
+    def _extract_domain_anchors(trimmed_msgs: List[Dict[str, Any]], resolved_profile: str) -> List[str]:
+        """Delegate coding/research anchor extraction cleanly to canonical ContextCompressor."""
+        if resolved_profile != "general_coding_research":
+            return []
+        from monika.application.agent.harness.context_compressor import ContextCompressor
+
+        return ContextCompressor(domain_profile=resolved_profile)._extract_deterministic_facts(
+            trimmed_msgs, domain_profile=resolved_profile
+        )
 
     # =========================================================================
     # LAYER 1: Micro-Pruning (0 cost, rule-based)
@@ -722,11 +759,16 @@ class ContextCompactionEngine:
 
         return total
 
-    def emergency_guard(self, messages: List[Dict[str, Any]], context_window: int = 128000) -> List[Dict[str, Any]]:
+    def emergency_guard(
+        self,
+        messages: List[Dict[str, Any]],
+        context_window: int = 128000,
+        domain_profile: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Layer 3: Hard deterministic truncation at >=85% capacity.
         Preserves system prompt + first user task + recent turns with clean tool boundaries.
-        Discards older tool turns and large intermediate artifacts.
+        Discards older tool turns and large intermediate artifacts while preserving domain anchors.
         """
         if len(messages) <= 4:
             return messages
@@ -749,9 +791,18 @@ class ContextCompactionEngine:
         middle_turns = non_system_msgs[1:split_idx]
         recent_turns = non_system_msgs[split_idx:]
 
+        resolved_profile = self._resolve_profile(domain_profile, messages=messages)
+        anchors = self._extract_domain_anchors(middle_turns, resolved_profile)
+        anchor_suffix = ""
+        if anchors:
+            anchor_suffix = "\nPreserved engineering/research anchors:\n" + "\n".join(f"- {a}" for a in anchors[:15])
+
         summarized_placeholder = {
             "role": "user",
-            "content": f"[SYSTEM NOTE: {len(middle_turns)} intermediate reasoning/tool turns compacted to prevent context overflow. Active focus: current state and recent turns.]",
+            "content": (
+                f"[SYSTEM NOTE: {len(middle_turns)} intermediate reasoning/tool turns compacted to prevent context overflow. "
+                f"Active focus: current state and recent turns.]{anchor_suffix}"
+            ),
         }
 
         compacted = system_msgs + [first_turn, summarized_placeholder] + recent_turns
@@ -1031,6 +1082,7 @@ class ContextCompactionEngine:
         context_window: int = 128000,
         reserved_output_tokens: int = 4096,
         headroom_tokens: int = 2048,
+        domain_profile: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Evaluates context pressure and applies Layer 1/2/3 defense.
@@ -1050,7 +1102,7 @@ class ContextCompactionEngine:
         if current_tokens >= high_watermark:
             ratio = current_tokens / context_window
             if ratio >= self.EMERGENCY_THRESHOLD or current_tokens >= self.EMERGENCY_THRESHOLD_ABSOLUTE:
-                return self.emergency_guard(messages, context_window)
+                return self.emergency_guard(messages, context_window, domain_profile=domain_profile)
             return self.mask_aged_observations(messages, keep_recent_turns=1)
 
         return messages
@@ -1143,6 +1195,7 @@ class ContextCompactionEngine:
         messages: List[Dict[str, Any]],
         context_window: int = 128000,
         target_reduction: float = 0.50,
+        domain_profile: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Emergency compaction for context overflow recovery.
@@ -1150,17 +1203,14 @@ class ContextCompactionEngine:
         Strategy:
         1. Preserve first user message (original task instruction — NEVER summarize)
         2. Snap boundaries so tool_calls and tool results are never severed
-        3. Extract critical numerical facts from trimmed middle turns
+        3. Extract critical domain facts (trading levels or coding/research files/exits/failures/URLs)
         4. Keep last N messages for recent context continuity
         5. Insert canonical <compacted-summary> bridging the gap
-
-        Args:
-            messages: Current message list
-            context_window: Model's context window size
-            target_reduction: Fraction of messages to remove (0.0–1.0)
         """
         if len(messages) <= 4:
             return messages
+
+        resolved_profile = self._resolve_profile(domain_profile, messages=messages)
 
         # Calculate how many to keep in tail with tool boundary snapping
         raw_tail_count = max(4, int(len(messages) * (1.0 - target_reduction)))
@@ -1180,7 +1230,10 @@ class ContextCompactionEngine:
             return messages  # Nothing to trim
 
         # Extract decisive facts from trimmed turns
-        extracted_facts = []
+        extracted_facts: List[str] = []
+        if resolved_profile == "general_coding_research":
+            extracted_facts.extend(self._extract_domain_anchors(trimmed_msgs, resolved_profile))
+
         for msg in trimmed_msgs:
             content = msg.get("content", "")
             if isinstance(content, list):
@@ -1192,7 +1245,7 @@ class ContextCompactionEngine:
                             state = self._extract_decisive_state(tool_name, str(tool_content))
                             if state and state != "—":
                                 extracted_facts.append(f"[{tool_name}] {state}")
-            elif isinstance(content, str) and len(content) > 15:
+            elif resolved_profile == "trading" and isinstance(content, str) and len(content) > 15:
                 # Extract numerical anchors from text blocks
                 for pattern_name, pattern in [
                     ("ATR_14", r"ATR[_\s]*14[:\s]*([0-9.]+)"),
@@ -1241,6 +1294,7 @@ class ContextCompactionEngine:
         system_prompt: Optional[Any] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
         active_client: Optional[Any] = None,
+        domain_profile: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Layer 2 Synthesis with Model Offload and Warm-Prefix Replay.
@@ -1256,6 +1310,8 @@ class ContextCompactionEngine:
         if ratio < self.SYNTHESIS_THRESHOLD and current_tokens < self.SYNTHESIS_THRESHOLD_ABSOLUTE:
             return messages
 
+        resolved_profile = self._resolve_profile(domain_profile, messages=messages)
+
         try:
             from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
             from monika.infrastructure.providers.llm_factory import get_client_for_task
@@ -1270,10 +1326,15 @@ class ContextCompactionEngine:
                     recent_turns = non_sys[-3:]
                     turns_to_compact = non_sys[1:-3]
 
+                    base_compaction_prompt = (
+                        CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT
+                        if resolved_profile == "general_coding_research"
+                        else COMPACTION_SYSTEM_PROMPT
+                    )
                     model_name = getattr(client, "model", "")
                     provider_name = getattr(client, "provider", "")
                     compaction_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-                        COMPACTION_SYSTEM_PROMPT,
+                        base_compaction_prompt,
                         model_name=model_name,
                         provider_name=provider_name,
                         task_role="context_compaction",
@@ -1355,6 +1416,7 @@ class ContextCompactionEngine:
         system_prompt: Optional[Any] = None,
         tools: Optional[List[Dict[str, Any]]] = None,
         settings: Optional[dict] = None,
+        domain_profile: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Async context evaluation.
 
@@ -1365,6 +1427,7 @@ class ContextCompactionEngine:
         if not messages or context_window <= 0:
             return messages
 
+        resolved_profile = self._resolve_profile(domain_profile, messages=messages)
         current_tokens = self.calculate_history_tokens(messages)
         ratio = current_tokens / context_window
         if ratio >= self.SYNTHESIS_THRESHOLD or current_tokens >= self.SYNTHESIS_THRESHOLD_ABSOLUTE:
@@ -1372,6 +1435,9 @@ class ContextCompactionEngine:
                 messages,
                 context_window=context_window,
                 settings=settings,
+                system_prompt=system_prompt,
+                tools=tools,
+                domain_profile=resolved_profile,
             )
             if compacted is not messages:
                 return compacted
@@ -1381,4 +1447,5 @@ class ContextCompactionEngine:
             context_window=context_window,
             reserved_output_tokens=reserved_output_tokens,
             headroom_tokens=headroom_tokens,
+            domain_profile=resolved_profile,
         )

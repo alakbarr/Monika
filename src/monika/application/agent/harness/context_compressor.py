@@ -34,6 +34,102 @@ TRADING_SUMMARY_SECTIONS: List[str] = [
     "completed_actions_evidence",
 ]
 
+# 8-section standardized general coding/research domain summary schema (P4.2)
+GENERAL_CODING_RESEARCH_SECTIONS: List[str] = [
+    "task_goal_and_plan",
+    "read_files",
+    "modified_files",
+    "commands_and_exit_codes",
+    "test_lint_failures",
+    "research_citations_urls",
+    "key_findings_decisions",
+    "next_steps_pending",
+]
+
+_GENERAL_DOMAIN_ALIASES = frozenset(
+    {
+        "coding",
+        "coding_dev",
+        "code",
+        "developer",
+        "devops",
+        "research",
+        "research_web",
+        "cua",
+        "os_cua",
+        "chat",
+        "general",
+        "general_coding_research",
+    }
+)
+
+
+def infer_compression_profile(messages: Optional[List[dict]] = None) -> str:
+    """Infer whether message history belongs to 'trading' or 'general_coding_research'."""
+    if not messages:
+        return "trading"
+    coding_score = 0
+    trading_score = 0
+    for msg in messages:
+        tcs = msg.get("tool_calls") or []
+        for tc in tcs:
+            fn = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", None)
+            fn_name = str(fn.get("name", "") if isinstance(fn, dict) else getattr(fn, "name", "")).lower()
+            if any(
+                k in fn_name
+                for k in (
+                    "read_file",
+                    "write_file",
+                    "patch",
+                    "terminal",
+                    "execute_code",
+                    "search_files",
+                    "web_search",
+                    "web_fetch",
+                    "search_academic",
+                    "plan_mode",
+                    "manage_todo",
+                )
+            ):
+                coding_score += 2
+            elif any(
+                k in fn_name
+                for k in (
+                    "get_price",
+                    "get_smc",
+                    "submit_asset",
+                    "calculate_position",
+                    "get_cot",
+                    "get_dxy",
+                    "propose_action",
+                )
+            ):
+                trading_score += 2
+        content = msg.get("content", "")
+        text = str(content) if isinstance(content, (str, list)) else ""
+        if re.search(r"\b(pytest|ruff|pyright|traceback|AssertionError|arXiv:|doi:)\b", text, re.IGNORECASE):
+            coding_score += 2
+        if re.search(r"https?://", text, re.IGNORECASE):
+            coding_score += 1
+        if re.search(r"\b(ATR_14|RSI_14|DXY|Stop Loss|Take Profit|RiskGate|ChoCH|BOS)\b", text):
+            trading_score += 2
+    return "general_coding_research" if coding_score > trading_score else "trading"
+
+
+def normalize_compression_profile(
+    domain_profile: Optional[str] = None,
+    messages: Optional[List[dict]] = None,
+) -> str:
+    """Normalize runtime domain_profile onto canonical 'trading' or 'general_coding_research'."""
+    raw = (domain_profile or "").strip().lower()
+    if not raw or raw == "trading":
+        return "trading"
+    if raw in _GENERAL_DOMAIN_ALIASES:
+        return "general_coding_research"
+    if raw in {"auto", "subagent"}:
+        return infer_compression_profile(messages)
+    return "trading"
+
 
 def safe_unicode_slice(text: str, max_chars: int) -> str:
     """
@@ -188,12 +284,26 @@ def offload_historical_charts(messages: List[dict], retain_recent_turns: int = 2
 class ContextCompressor:
     """Multi-Phase Hierarchical Context Compressor for multi-turn LLM ReAct loops."""
 
-    def __init__(self, settings: Optional[dict] = None, aux_client: Optional[Any] = None):
+    def __init__(
+        self,
+        settings: Optional[dict] = None,
+        aux_client: Optional[Any] = None,
+        domain_profile: Optional[str] = None,
+    ):
         self.settings = settings or {}
         self.aux_client = aux_client
+        self.domain_profile = domain_profile if domain_profile is not None else self.settings.get("domain_profile")
         self._ineffective_compression_count: int = 0
         self._locked_until: float = 0.0
         self.cooldown_seconds: float = float(self.settings.get("compaction_cooldown_seconds", 120.0))
+
+    def _resolve_profile(
+        self,
+        domain_profile: Optional[str] = None,
+        messages: Optional[List[dict]] = None,
+    ) -> str:
+        effective = domain_profile if domain_profile is not None else self.domain_profile
+        return normalize_compression_profile(effective, messages=messages)
 
     def prune_oversized_tool_results(
         self,
@@ -564,8 +674,183 @@ class ContextCompressor:
 
         return categorized
 
-    def _extract_deterministic_facts(self, messages: List[dict]) -> List[str]:
+    @staticmethod
+    def _extract_message_text(msg: dict) -> str:
+        """Flatten string or block-list message content cleanly into searchable plain text."""
+        content = msg.get("content", "")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: List[str] = []
+            for block in content:
+                if isinstance(block, dict):
+                    parts.append(str(block.get("content", "") or block.get("text", "")))
+                else:
+                    parts.append(str(block))
+            return " ".join(p for p in parts if p)
+        return str(content or "")
+
+    @staticmethod
+    def _extract_tool_calls(msg: dict) -> List[Tuple[str, Dict[str, Any]]]:
+        """Extract normalized `(tool_name, args_dict)` pairs from OpenAI or Anthropic tool blocks."""
+        extracted: List[Tuple[str, Dict[str, Any]]] = []
+        for tc in msg.get("tool_calls") or []:
+            fn = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", None)
+            fn_name = str(fn.get("name", "") if isinstance(fn, dict) else getattr(fn, "name", ""))
+            raw_args = fn.get("arguments", "{}") if isinstance(fn, dict) else getattr(fn, "arguments", "{}")
+            parsed_args: Dict[str, Any] = {}
+            if isinstance(raw_args, dict):
+                parsed_args = raw_args
+            elif isinstance(raw_args, str):
+                try:
+                    loaded = json.loads(raw_args)
+                    if isinstance(loaded, dict):
+                        parsed_args = loaded
+                except Exception:
+                    pass
+            if fn_name:
+                extracted.append((fn_name, parsed_args))
+        content = msg.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    nm = str(block.get("name", ""))
+                    inp = block.get("input", {})
+                    extracted.append((nm, inp if isinstance(inp, dict) else {}))
+        return extracted
+
+    def _extract_structured_coding_research_sections(
+        self,
+        messages: List[dict],
+        todo_state: Optional[Any] = None,
+        plan_state: Optional[Any] = None,
+    ) -> Dict[str, List[str]]:
+        """Extract facts classified into 8 general coding & research summary sections."""
+        categorized: Dict[str, List[str]] = {sec: [] for sec in GENERAL_CODING_RESEARCH_SECTIONS}
+        seen: Dict[str, set[str]] = {sec: set() for sec in GENERAL_CODING_RESEARCH_SECTIONS}
+
+        def _add(sec: str, value: str, cap: int = 20) -> None:
+            cleaned = value.strip()
+            if not cleaned:
+                return
+            key = cleaned.lower()
+            if key not in seen[sec] and len(categorized[sec]) < cap:
+                seen[sec].add(key)
+                categorized[sec].append(cleaned)
+
+        for p in self._extract_read_files(messages):
+            _add("read_files", p, cap=30)
+        for p in self._extract_modified_files(messages):
+            _add("modified_files", p, cap=30)
+
+        if plan_state is not None:
+            _add("task_goal_and_plan", f"PlanState: {str(plan_state)[:300]}")
+        if todo_state is not None:
+            _add("task_goal_and_plan", f"TodoState: {str(todo_state)[:300]}")
+
+        for idx, msg in enumerate(messages):
+            role = str(msg.get("role", "")).lower()
+            text = self._extract_message_text(msg)
+            if idx == 0 and role == "user" and text.strip():
+                _add("task_goal_and_plan", f"Objective: {text.strip()[:240]}")
+
+            for fn_name, parsed in self._extract_tool_calls(msg):
+                low = fn_name.lower()
+                if any(k in low for k in ("terminal", "execute_code", "run_saved_script")):
+                    cmd = parsed.get("command") or parsed.get("cmd") or parsed.get("script_name") or parsed.get("code")
+                    if cmd:
+                        _add("commands_and_exit_codes", f"cmd[{fn_name}]: {str(cmd).strip()[:160]}")
+                elif any(k in low for k in ("plan_mode", "propose_plan", "manage_todo", "todo_write")):
+                    summary_arg = (
+                        parsed.get("title") or parsed.get("plan") or parsed.get("todos") or parsed.get("status")
+                    )
+                    if summary_arg is not None:
+                        _add("task_goal_and_plan", f"{fn_name}: {str(summary_arg)[:200]}")
+
+            for m_exit in re.findall(
+                r"(?:exit\s*code|returncode|Command\s+exited\s+with\s+code)[:=\s]+(-?\d+)",
+                text,
+                re.IGNORECASE,
+            ):
+                _add("commands_and_exit_codes", f"exit_code={m_exit}")
+            if role == "tool":
+                for line in text.splitlines():
+                    if re.search(
+                        r"(exit\s*code|returncode|status[:=]\s*(?:success|failed|error))", line, re.IGNORECASE
+                    ):
+                        _add("commands_and_exit_codes", line.strip()[:180])
+
+            for pat in (
+                r"(FAILED\s+[^\n]{4,180})",
+                r"(\b\d+\s+failed(?:,\s*\d+\s+passed)?[^\n]{0,100})",
+                r"((?:AssertionError|SyntaxError|TypeError|ValueError|RuntimeError)[^\n]{0,180})",
+                r"(\b[A-Z][A-Za-z0-9_/\.\-]+\.py:\d+:\s*(?:error|[EWFI]\d{3,4})[^\n]{0,160})",
+                r"(pyright[^\n]{0,120}\berror\b[^\n]{0,120})",
+                r"(ruff[^\n]{0,120}(?:\b[EWFI]\d{3,4}\b|error)[^\n]{0,120})",
+            ):
+                for m_fail in re.findall(pat, text, re.IGNORECASE):
+                    _add("test_lint_failures", m_fail[:200])
+
+            for url in re.findall(r"https?://[^\s<>\"'\)\]]+", text):
+                _add("research_citations_urls", url.rstrip(".,;"))
+            for doi in re.findall(r"\bdoi:\s*10\.\d{4,9}/[^\s<>\"'\)]+", text, re.IGNORECASE):
+                _add("research_citations_urls", doi)
+            for arxiv in re.findall(r"\barXiv:\d{4}\.\d{4,5}(?:v\d+)?\b", text, re.IGNORECASE):
+                _add("research_citations_urls", arxiv)
+
+            for m_plan in re.findall(
+                r"(?:<plan-mode>|PlanMode|TodoState|\[(in_progress|pending|completed)\])\s*([^\n]{3,180})",
+                text,
+                re.IGNORECASE,
+            ):
+                status_tag, detail = m_plan
+                label = f"[{status_tag}] {detail}" if status_tag else detail
+                if status_tag and status_tag.lower() in ("in_progress", "pending"):
+                    _add("next_steps_pending", label[:180])
+                _add("task_goal_and_plan", label[:180])
+
+            for m_find in re.findall(
+                r"(?:finding|decision|root\s+cause|conclusion|verified)\s*:\s*([^\n]{4,180})",
+                text,
+                re.IGNORECASE,
+            ):
+                _add("key_findings_decisions", m_find[:180])
+
+            for m_next in re.findall(
+                r"(?:next\s+step|remaining|todo)\s*:\s*([^\n]{4,180})",
+                text,
+                re.IGNORECASE,
+            ):
+                _add("next_steps_pending", m_next[:180])
+
+        return categorized
+
+    def _extract_deterministic_facts(
+        self,
+        messages: List[dict],
+        domain_profile: Optional[str] = None,
+    ) -> List[str]:
         """Fallback rule-based extraction when auxiliary LLM is unavailable."""
+        resolved_profile = self._resolve_profile(domain_profile, messages=messages)
+        if resolved_profile == "general_coding_research":
+            categorized = self._extract_structured_coding_research_sections(messages)
+            facts: List[str] = []
+            for sec in (
+                "task_goal_and_plan",
+                "read_files",
+                "modified_files",
+                "commands_and_exit_codes",
+                "test_lint_failures",
+                "research_citations_urls",
+                "key_findings_decisions",
+                "next_steps_pending",
+            ):
+                for item in categorized.get(sec, []):
+                    facts.append(f"[{sec}] {item}")
+                    if len(facts) >= 25:
+                        return facts
+            return facts
+
         facts = []
         for msg in messages:
             content = msg.get("content", "")
@@ -601,33 +886,21 @@ class ContextCompressor:
         """Extract files read from tool arguments or text."""
         read_set = set()
         for m in messages:
-            content = m.get("content", "")
-            tcs = m.get("tool_calls") or []
-            for tc in tcs:
-                fn = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", None)
-                fn_name = fn.get("name", "") if isinstance(fn, dict) else getattr(fn, "name", "")
-                if "read" in fn_name.lower() or "view" in fn_name.lower():
-                    args = fn.get("arguments", "{}") if isinstance(fn, dict) else getattr(fn, "arguments", "{}")
-                    try:
-                        parsed = json.loads(args) if isinstance(args, str) else args
-                        p = parsed.get("Path") or parsed.get("path") or parsed.get("file_path")
-                        if p:
-                            read_set.add(str(p))
-                    except Exception:
-                        pass
-            if isinstance(content, list):
-                for b in content:
-                    if isinstance(b, dict) and b.get("type") == "tool_use":
-                        nm = str(b.get("name", "")).lower()
-                        if "read" in nm or "view" in nm:
-                            inp = b.get("input", {})
-                            if isinstance(inp, dict):
-                                p = inp.get("Path") or inp.get("path") or inp.get("file_path")
-                                if p:
-                                    read_set.add(str(p))
-            text_str = str(content)
+            text_str = self._extract_message_text(m)
+            for fn_name, parsed in self._extract_tool_calls(m):
+                if any(k in fn_name.lower() for k in ("read", "view", "grep", "search_files")):
+                    p = (
+                        parsed.get("Path")
+                        or parsed.get("path")
+                        or parsed.get("file_path")
+                        or parsed.get("target_file")
+                        or parsed.get("TargetFile")
+                        or parsed.get("filename")
+                    )
+                    if p:
+                        read_set.add(str(p))
             for m_path in re.findall(
-                r"(?:read|opened|reading|viewed)\s+[`'\"]?([a-zA-Z0-9_\-\./\\]+\.[a-zA-Z0-9]{1,6})[`'\"]?",
+                r"(?:read|opened|reading|viewed)\s+[`'\"]?([a-zA-Z0-9_\-\./\\:]+\.[a-zA-Z0-9]{1,8})[`'\"]?",
                 text_str,
                 re.IGNORECASE,
             ):
@@ -638,55 +911,146 @@ class ContextCompressor:
         """Extract files modified or written from tool arguments or text."""
         mod_set = set()
         for m in messages:
-            content = m.get("content", "")
-            tcs = m.get("tool_calls") or []
-            for tc in tcs:
-                fn = tc.get("function", {}) if isinstance(tc, dict) else getattr(tc, "function", None)
-                fn_name = fn.get("name", "") if isinstance(fn, dict) else getattr(fn, "name", "")
-                if any(k in fn_name.lower() for k in ("edit", "write", "patch", "modify")):
-                    args = fn.get("arguments", "{}") if isinstance(fn, dict) else getattr(fn, "arguments", "{}")
-                    try:
-                        parsed = json.loads(args) if isinstance(args, str) else args
-                        p = parsed.get("Path") or parsed.get("path") or parsed.get("file_path")
-                        if p:
-                            mod_set.add(str(p))
-                    except Exception:
-                        pass
-            if isinstance(content, list):
-                for b in content:
-                    if isinstance(b, dict) and b.get("type") == "tool_use":
-                        nm = str(b.get("name", "")).lower()
-                        if any(k in nm for k in ("edit", "write", "patch", "modify")):
-                            inp = b.get("input", {})
-                            if isinstance(inp, dict):
-                                p = inp.get("Path") or inp.get("path") or inp.get("file_path")
-                                if p:
-                                    mod_set.add(str(p))
-            text_str = str(content)
+            text_str = self._extract_message_text(m)
+            for fn_name, parsed in self._extract_tool_calls(m):
+                if any(k in fn_name.lower() for k in ("edit", "write", "patch", "modify", "apply_file_patch")):
+                    p = (
+                        parsed.get("Path")
+                        or parsed.get("path")
+                        or parsed.get("file_path")
+                        or parsed.get("target_file")
+                        or parsed.get("TargetFile")
+                        or parsed.get("filename")
+                    )
+                    if p:
+                        mod_set.add(str(p))
             for m_path in re.findall(
-                r"(?:edited|modified|written|patched)\s+[`'\"]?([a-zA-Z0-9_\-\./\\]+\.[a-zA-Z0-9]{1,6})[`'\"]?",
+                r"(?:edited|modified|written|patched|\+\+\+\s+b/|Update File:|Add File:)\s*[`'\"]?([a-zA-Z0-9_\-\./\\:]+\.[a-zA-Z0-9]{1,8})[`'\"]?",
                 text_str,
                 re.IGNORECASE,
             ):
                 mod_set.add(m_path.strip())
         return sorted(mod_set)
 
-    async def summarize_middle(self, middle_messages: List[dict]) -> str:
+    @staticmethod
+    def _build_summarization_directive(resolved_profile: str, *, replay_mode: bool = False) -> str:
+        """Build domain-specific summarization prompt directive without duplicating templates."""
+        target_ref = "the conversation ABOVE" if replay_mode else "the following intermediate conversation"
+        if resolved_profile == "general_coding_research":
+            return (
+                f"You are an expert software engineering and deep-research context compactor. Summarize {target_ref} "
+                "into the 8 standardized sections using concise Markdown engineering bullets "
+                "(zero fluff; preserve exact file paths, command exit codes, failing test/lint diagnostics, URLs, DOIs, "
+                "arXiv IDs, and active PlanMode/TodoState items verbatim):\n"
+                "## Task Goal & Active Plan\n"
+                "## Read Files\n"
+                "## Modified Files\n"
+                "## Commands & Exit Codes\n"
+                "## Test & Lint Failures\n"
+                "## Research Citations & URLs\n"
+                "## Key Findings & Decisions\n"
+                "## Next Steps & Pending Tasks\n"
+                "Enclose the entire Markdown output within <compacted-summary>...</compacted-summary>."
+            )
+        return (
+            f"You are an expert quantitative trading context compactor. Condense {target_ref} into "
+            "the 8 standardized sections using concise Markdown engineering bullets "
+            "(zero fluff, exact numbers, timestamps, and prices preserved verbatim):\n"
+            "## Primary Objective & Active Thesis\n"
+            "## Quantitative & Macro Regime\n"
+            "## Market Structure & Liquidity POIs\n"
+            "## Completed Actions & Established Evidence\n"
+            "## Open Positions & Risk Gate Status\n"
+            "## Pending Jobs & Deferred Tasks\n"
+            "## Next Step\n"
+            "## Critical Constraints & Context\n"
+            "Enclose the entire Markdown output within <compacted-summary>...</compacted-summary>."
+        )
+
+    @staticmethod
+    def _append_profile_meta_blocks(
+        summary_str: str,
+        resolved_profile: str,
+        read_files: List[str],
+        modified_files: List[str],
+        categorized: Dict[str, List[str]],
+    ) -> str:
+        """Append deterministic XML meta-blocks if omitted by auxiliary LLM output."""
+        if "<compacted-summary>" not in summary_str:
+            summary_str = f"<compacted-summary>\n{summary_str}\n</compacted-summary>"
+
+        extra_blocks: List[str] = []
+        if read_files and "<read-files>" not in summary_str:
+            extra_blocks.append("<read-files>\n" + "\n".join(f"- {f}" for f in read_files) + "\n</read-files>")
+        if modified_files and "<modified-files>" not in summary_str:
+            extra_blocks.append(
+                "<modified-files>\n" + "\n".join(f"- {f}" for f in modified_files) + "\n</modified-files>"
+            )
+
+        if resolved_profile == "general_coding_research":
+            cmd_exits = categorized.get("commands_and_exit_codes", [])
+            if cmd_exits and "<commands-and-exit-codes>" not in summary_str:
+                extra_blocks.append(
+                    "<commands-and-exit-codes>\n"
+                    + "\n".join(f"- {item}" for item in cmd_exits[:15])
+                    + "\n</commands-and-exit-codes>"
+                )
+            failures = categorized.get("test_lint_failures", [])
+            if failures and "<test-lint-failures>" not in summary_str:
+                extra_blocks.append(
+                    "<test-lint-failures>\n" + "\n".join(f"- {item}" for item in failures) + "\n</test-lint-failures>"
+                )
+            citations = categorized.get("research_citations_urls", [])
+            if citations and "<research-citations>" not in summary_str:
+                extra_blocks.append(
+                    "<research-citations>\n" + "\n".join(f"- {item}" for item in citations) + "\n</research-citations>"
+                )
+            plan_items = categorized.get("task_goal_and_plan", []) + categorized.get("next_steps_pending", [])
+            if plan_items and "<plan-todo-state>" not in summary_str:
+                dedup_plan = list(dict.fromkeys(plan_items))
+                extra_blocks.append(
+                    "<plan-todo-state>\n" + "\n".join(f"- {item}" for item in dedup_plan[:15]) + "\n</plan-todo-state>"
+                )
+        else:
+            established_levels = categorized.get("established_levels", [])
+            if established_levels and "<established_levels>" not in summary_str:
+                extra_blocks.append(
+                    "<established_levels>\n"
+                    + "\n".join(f"- {lvl}" for lvl in established_levels)
+                    + "\n</established_levels>"
+                )
+
+        if extra_blocks:
+            summary_str = f"{summary_str}\n" + "\n".join(extra_blocks)
+        return summary_str
+
+    async def summarize_middle(
+        self,
+        middle_messages: List[dict],
+        domain_profile: Optional[str] = None,
+    ) -> str:
         """Phase 3: Auxiliary Model Summarization with Iterative Chaining.
 
-        Summarizes middle conversation turns into the 8-section structured schema
+        Summarizes middle conversation turns into the active domain's 8-section structured schema
         using an ultra-cheap model (gemini-3.5-flash-lite, thinking: none)
-        or falls back to rule extraction structured into the 8 trading sections.
+        or falls back to rule extraction structured into the domain sections.
         """
         if not middle_messages:
             return "No intermediate turns to summarize."
 
+        resolved_profile = self._resolve_profile(domain_profile, messages=middle_messages)
         existing_summary, clean_middle = self._extract_existing_summary(middle_messages)
-        facts = self._extract_deterministic_facts(clean_middle)
-        categorized = self._extract_structured_trading_sections(clean_middle)
-
-        read_files = self._extract_read_files(clean_middle)
-        modified_files = self._extract_modified_files(clean_middle)
+        facts = self._extract_deterministic_facts(clean_middle, domain_profile=resolved_profile)
+        if resolved_profile == "general_coding_research":
+            categorized = self._extract_structured_coding_research_sections(clean_middle)
+            section_order = GENERAL_CODING_RESEARCH_SECTIONS
+            read_files = categorized.get("read_files", [])
+            modified_files = categorized.get("modified_files", [])
+        else:
+            categorized = self._extract_structured_trading_sections(clean_middle)
+            section_order = TRADING_SUMMARY_SECTIONS
+            read_files = self._extract_read_files(clean_middle)
+            modified_files = self._extract_modified_files(clean_middle)
         established_levels = categorized.get("established_levels", [])
 
         # Feasibility check: only invoke aux LLM if middle has substantial content or aux_client is explicitly provided
@@ -719,48 +1083,17 @@ class ContextCompressor:
                 prompt_parts = []
                 if existing_summary:
                     prompt_parts.append(f"PREVIOUS CONTEXT SUMMARY:\n{existing_summary}")
-                prompt_parts.append(
-                    "You are an expert quantitative trading context compactor. Summarize the following intermediate "
-                    "trading analysis conversation into the 8 standardized sections using concise Markdown bullets "
-                    "(zero fluff, exact numbers, timestamps, and prices preserved verbatim):\n"
-                    "## Primary Objective & Active Thesis\n"
-                    "## Quantitative & Macro Regime\n"
-                    "## Market Structure & Liquidity POIs\n"
-                    "## Completed Actions & Established Evidence\n"
-                    "## Open Positions & Risk Gate Status\n"
-                    "## Pending Jobs & Deferred Tasks\n"
-                    "## Next Step\n"
-                    "## Critical Constraints & Context\n"
-                    "Enclose the output within <compacted-summary>...</compacted-summary>:\n\n"
-                    f"{chunk}"
-                )
+                prompt_parts.append(f"{self._build_summarization_directive(resolved_profile)}\n\n{chunk}")
                 prompt = "\n\n".join(prompt_parts)
                 summary = await client.generate(prompt, max_tokens=450)
                 if summary and len(summary.strip()) > 30:
-                    sum_clean = summary.strip()
-                    if "<compacted-summary>" not in sum_clean:
-                        sum_clean = f"<compacted-summary>\n{sum_clean}\n</compacted-summary>"
-
-                    # Append deterministic meta-blocks if not already present
-                    extra_blocks = []
-                    if read_files and "<read-files>" not in sum_clean:
-                        extra_blocks.append(
-                            "<read-files>\n" + "\n".join(f"- {f}" for f in read_files) + "\n</read-files>"
-                        )
-                    if modified_files and "<modified-files>" not in sum_clean:
-                        extra_blocks.append(
-                            "<modified-files>\n" + "\n".join(f"- {f}" for f in modified_files) + "\n</modified-files>"
-                        )
-                    if established_levels and "<established_levels>" not in sum_clean:
-                        extra_blocks.append(
-                            "<established_levels>\n"
-                            + "\n".join(f"- {lvl}" for lvl in established_levels)
-                            + "\n</established_levels>"
-                        )
-                    if extra_blocks:
-                        sum_clean = f"{sum_clean}\n" + "\n".join(extra_blocks)
-
-                    return sum_clean
+                    return self._append_profile_meta_blocks(
+                        summary.strip(),
+                        resolved_profile=resolved_profile,
+                        read_files=read_files,
+                        modified_files=modified_files,
+                        categorized=categorized,
+                    )
             except Exception as e:
                 logger.debug(f"Auxiliary model summarization failed, falling back to rule extraction: {e}")
 
@@ -771,7 +1104,7 @@ class ContextCompressor:
         ]
         if existing_summary:
             lines.append(f"  • Prior Summary: {existing_summary[:200]}")
-        for sec in TRADING_SUMMARY_SECTIONS:
+        for sec in section_order:
             items = categorized.get(sec, [])
             if items:
                 lines.append(f"  <{sec}>")
@@ -779,10 +1112,10 @@ class ContextCompressor:
                     lines.append(f"    • {item}")
                 lines.append(f"  </{sec}>")
             elif sec == "established_levels" and established_levels:
-                lines.append(f"  <established_levels>")
+                lines.append("  <established_levels>")
                 for lvl in established_levels:
                     lines.append(f"    • {lvl}")
-                lines.append(f"  </established_levels>")
+                lines.append("  </established_levels>")
 
         # If any unclassified flat facts remain, include them
         classified_items = {item for sublist in categorized.values() for item in sublist}
@@ -803,6 +1136,7 @@ class ContextCompressor:
         head: List[dict],
         middle: List[dict],
         client: Optional[Any] = None,
+        domain_profile: Optional[str] = None,
     ) -> str:
         """
         Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.
@@ -810,8 +1144,9 @@ class ContextCompressor:
         achieving maximum KV-cache hit rate on primary models.
         Falls back cleanly to summarize_middle if client does not support message replay or fails.
         """
+        resolved_profile = self._resolve_profile(domain_profile, messages=head + middle)
         if not client:
-            return await self.summarize_middle(middle)
+            return await self.summarize_middle(middle, domain_profile=resolved_profile)
 
         from collections.abc import Callable
 
@@ -819,27 +1154,19 @@ class ContextCompressor:
             client, "run_agent_from_messages", None
         )
         if not callable(generate_fn):
-            return await self.summarize_middle(middle)
+            return await self.summarize_middle(middle, domain_profile=resolved_profile)
 
         _existing_summary, clean_middle = self._extract_existing_summary(middle)
-        read_files = self._extract_read_files(clean_middle)
-        modified_files = self._extract_modified_files(clean_middle)
-        categorized = self._extract_structured_trading_sections(clean_middle)
-        established_levels = categorized.get("established_levels", [])
+        if resolved_profile == "general_coding_research":
+            categorized = self._extract_structured_coding_research_sections(clean_middle)
+            read_files = categorized.get("read_files", [])
+            modified_files = categorized.get("modified_files", [])
+        else:
+            categorized = self._extract_structured_trading_sections(clean_middle)
+            read_files = self._extract_read_files(clean_middle)
+            modified_files = self._extract_modified_files(clean_middle)
 
-        compaction_directive = (
-            "You are an expert quantitative trading context compactor. Condense the conversation ABOVE into "
-            "the 8 standardized sections using concise Markdown engineering bullets (zero fluff, exact numbers and prices preserved):\n"
-            "## Primary Objective & Active Thesis\n"
-            "## Quantitative & Macro Regime\n"
-            "## Market Structure & Liquidity POIs\n"
-            "## Completed Actions & Established Evidence\n"
-            "## Open Positions & Risk Gate Status\n"
-            "## Pending Jobs & Deferred Tasks\n"
-            "## Next Step\n"
-            "## Critical Constraints & Context\n"
-            "Enclose the entire Markdown output within <compacted-summary>...</compacted-summary>."
-        )
+        compaction_directive = self._build_summarization_directive(resolved_profile, replay_mode=True)
 
         replay_messages = list(head) + list(clean_middle) + [{"role": "user", "content": compaction_directive}]
         try:
@@ -851,30 +1178,19 @@ class ContextCompressor:
                 )
             summary_str = str(summary_text).strip()
             if len(summary_str) > 30:
-                if "<compacted-summary>" not in summary_str:
-                    summary_str = f"<compacted-summary>\n{summary_str}\n</compacted-summary>"
-                extra_blocks = []
-                if read_files and "<read-files>" not in summary_str:
-                    extra_blocks.append("<read-files>\n" + "\n".join(f"- {f}" for f in read_files) + "\n</read-files>")
-                if modified_files and "<modified-files>" not in summary_str:
-                    extra_blocks.append(
-                        "<modified-files>\n" + "\n".join(f"- {f}" for f in modified_files) + "\n</modified-files>"
-                    )
-                if established_levels and "<established_levels>" not in summary_str:
-                    extra_blocks.append(
-                        "<established_levels>\n"
-                        + "\n".join(f"- {lvl}" for lvl in established_levels)
-                        + "\n</established_levels>"
-                    )
-                if extra_blocks:
-                    summary_str = f"{summary_str}\n" + "\n".join(extra_blocks)
-                return summary_str
+                return self._append_profile_meta_blocks(
+                    summary_str,
+                    resolved_profile=resolved_profile,
+                    read_files=read_files,
+                    modified_files=modified_files,
+                    categorized=categorized,
+                )
         except Exception as e:
             logger.debug(
                 f"[ContextCompressor] Replay prefix summarization failed, falling back to modular summarizer: {e}"
             )
 
-        return await self.summarize_middle(middle)
+        return await self.summarize_middle(middle, domain_profile=resolved_profile)
 
     async def compress(
         self,
@@ -882,6 +1198,7 @@ class ContextCompressor:
         max_context_chars: int = 100000,
         tail_turns: int = 3,
         primary_client: Optional[Any] = None,
+        domain_profile: Optional[str] = None,
     ) -> List[dict]:
         """Phase 4: Assembly.
 
@@ -892,6 +1209,7 @@ class ContextCompressor:
         4. Summarize Middle via aux model / rules with iterative chaining (or replay-prefix).
         5. Assemble Head + [Condensed Summary Message] + Tail.
         """
+        resolved_profile = self._resolve_profile(domain_profile, messages=messages)
         total_chars = sum(len(str(m.get("content", ""))) for m in messages)
         if total_chars <= max_context_chars:
             return messages
@@ -934,9 +1252,11 @@ class ContextCompressor:
 
         # Phase 3: Auxiliary Model Summarization (with Replay-Prefix KV-Cache Optimization)
         if primary_client:
-            summary_text = await self.summarize_with_replay_prefix(head, middle, client=primary_client)
+            summary_text = await self.summarize_with_replay_prefix(
+                head, middle, client=primary_client, domain_profile=resolved_profile
+            )
         else:
-            summary_text = await self.summarize_middle(middle)
+            summary_text = await self.summarize_middle(middle, domain_profile=resolved_profile)
 
         # Phase 4: Assembly
         summary_message = {
@@ -975,6 +1295,7 @@ class ContextCompressor:
         messages: List[dict],
         max_context_chars: int = 100000,
         primary_client: Optional[Any] = None,
+        domain_profile: Optional[str] = None,
     ) -> Tuple[List[dict], int]:
         """
         Execute deterministic 4-stage context overflow recovery until within `max_context_chars`:
@@ -984,6 +1305,7 @@ class ContextCompressor:
           Stage 4: Balanced message halving along tool-call boundaries.
         Returns `(recovered_messages, stage_reached)` where `stage_reached` is 0..4.
         """
+        resolved_profile = self._resolve_profile(domain_profile, messages=messages)
 
         def _chars(msgs: List[dict]) -> int:
             return sum(len(str(m.get("content", ""))) for m in msgs)
@@ -1008,6 +1330,7 @@ class ContextCompressor:
             max_context_chars=max_context_chars,
             tail_turns=2,
             primary_client=primary_client,
+            domain_profile=resolved_profile,
         )
         if _chars(current) <= max_context_chars:
             return current, 3
@@ -1021,7 +1344,7 @@ class ContextCompressor:
             if snapped >= len(non_sys):
                 snapped = max(1, len(non_sys) - 1)
             dropped = non_sys[:snapped]
-            anchors = self._extract_deterministic_facts(dropped)
+            anchors = self._extract_deterministic_facts(dropped, domain_profile=resolved_profile)
             anchor_note = f" Preserved anchors: {'; '.join(anchors[:8])}" if anchors else ""
             marker = {
                 "role": "user",

@@ -28,6 +28,8 @@ import logging
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from monika.application.agent.harness.context_compressor import ContextCompressor, normalize_compression_profile
+
 logger = logging.getLogger("TradingAgent.Agent.ThreePartContextCompressor")
 
 
@@ -44,12 +46,15 @@ class ThreePartContextCompressor:
         max_tool_output_chars: int = 600,
         compression_threshold_tokens: int = 32000,
         target_summary_tokens: int = 1200,
+        domain_profile: Optional[str] = None,
     ):
         self.protect_first_n = protect_first_n
         self.protect_last_n = protect_last_n
         self.max_tool_output_chars = max_tool_output_chars
         self.compression_threshold_tokens = compression_threshold_tokens
         self.target_summary_tokens = target_summary_tokens
+        self.domain_profile = domain_profile
+        self._canonical_compressor = ContextCompressor(domain_profile=domain_profile)
         self._commit_fence_lock = threading.Lock()
 
     def estimate_tokens(self, messages: List[Dict[str, Any]]) -> int:
@@ -164,6 +169,7 @@ class ThreePartContextCompressor:
         messages: List[Dict[str, Any]],
         summarizer_fn: Optional[Callable[[str], str]] = None,
         force: bool = False,
+        domain_profile: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Executes Three-Part Macro Compaction if token threshold is exceeded.
@@ -180,15 +186,26 @@ class ThreePartContextCompressor:
             if not force and current_tokens < self.compression_threshold_tokens:
                 return messages
 
+            resolved_profile = normalize_compression_profile(
+                domain_profile if domain_profile is not None else self.domain_profile,
+                messages=messages,
+            )
+
             logger.info(
                 f"[ThreePartContextCompressor] Triggering compaction: {total_msgs} messages, "
-                f"~{current_tokens} tokens (threshold: {self.compression_threshold_tokens})"
+                f"~{current_tokens} tokens (threshold: {self.compression_threshold_tokens}, profile={resolved_profile})"
             )
 
             # 1. Segment into Head, Middle, Tail
             head_zone = messages[: self.protect_first_n]
             middle_zone = messages[self.protect_first_n : -self.protect_last_n]
             tail_zone = messages[-self.protect_last_n :]
+
+            domain_facts: List[str] = []
+            if resolved_profile == "general_coding_research":
+                domain_facts = self._canonical_compressor._extract_deterministic_facts(
+                    middle_zone, domain_profile=resolved_profile
+                )
 
             # 2. Step 2A: Deterministic Pruning on Middle Zone
             pruned_middle, chars_saved = self.prune_tool_results_determinist(middle_zone)
@@ -206,6 +223,10 @@ class ThreePartContextCompressor:
                 middle_text_corpus = "\n".join(middle_text_fragments)
                 try:
                     summary_text = summarizer_fn(middle_text_corpus)
+                    if domain_facts and "[Preserved Coding/Research Anchors]" not in summary_text:
+                        summary_text = f"{summary_text}\n\n[Preserved Coding/Research Anchors]:\n" + "\n".join(
+                            f"- {f}" for f in domain_facts[:15]
+                        )
                     # Preserve valid role alternation: if head ends with user, summary is assistant
                     head_last_role = head_zone[-1].get("role") if head_zone else "system"
                     summary_role = "assistant" if head_last_role == "user" else "user"
@@ -219,6 +240,15 @@ class ThreePartContextCompressor:
                         f"[ThreePartContextCompressor] Auxiliary summarization failed, falling back to pruned middle: {exc}"
                     )
                     middle_representation = pruned_middle
+            elif domain_facts:
+                head_last_role = head_zone[-1].get("role") if head_zone else "system"
+                anchor_role = "assistant" if head_last_role == "user" else "user"
+                anchor_msg = {
+                    "role": anchor_role,
+                    "content": "[Preserved Coding/Research Anchors]:\n"
+                    + "\n".join(f"- {f}" for f in domain_facts[:15]),
+                }
+                middle_representation = [anchor_msg] + pruned_middle
             else:
                 middle_representation = pruned_middle
 

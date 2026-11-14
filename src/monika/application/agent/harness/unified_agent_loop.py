@@ -296,7 +296,7 @@ class UnifiedAgentLoop:
             warning_threshold=int(self.settings.get("stall_warning_threshold", 10)),
             force_terminate_threshold=int(self.settings.get("stall_terminate_threshold", 15)),
         )
-        self.compactor = ContextCompactionEngine(self.settings)
+        self.compactor = ContextCompactionEngine(self.settings, domain_profile=self.domain_profile)
         self.verification_ledger = VerificationEvidenceLedger()
         self.physical_deliverable_gate = PhysicalDeliverableGate()
         self.general_tool_pruner = GeneralToolPruner()
@@ -681,13 +681,24 @@ class UnifiedAgentLoop:
 
     @classmethod
     def _get_real_client_method(cls, client: Any, name: str) -> Optional[Any]:
-        """Return callable client method while skipping unconfigured auto-created sync MagicMock attributes."""
+        """Return callable client method while skipping unconfigured auto-created Mock/AsyncMock attributes."""
         if client is None:
             return None
+        from unittest.mock import DEFAULT, NonCallableMock
+
+        direct = getattr(client, "__dict__", {})
+        if isinstance(client, NonCallableMock):
+            children = getattr(client, "_mock_children", {})
+            if name not in direct and name not in children:
+                return None
+
         fn = getattr(client, name, None)
         if fn is None or not callable(fn):
             return None
-        if cls._is_auto_sync_mock(fn) and name not in getattr(client, "__dict__", {}):
+        if isinstance(fn, NonCallableMock) and name not in direct:
+            if getattr(fn, "side_effect", None) is None and getattr(fn, "_mock_return_value", DEFAULT) is DEFAULT:
+                return None
+        if cls._is_auto_sync_mock(fn) and name not in direct:
             return None
         return fn
 
@@ -995,6 +1006,21 @@ class UnifiedAgentLoop:
                         is_error=True,
                         error_code="ROLE_CAPABILITY_DENIED",
                     )
+
+        if self.guard_context.get("allow_broker_write") is False and is_broker_write_tool(tool_name):
+            return ToolCallOutcome(
+                call_id=call_id,
+                name=tool_name,
+                content=json.dumps(
+                    {
+                        "status": "blocked_by_role_capability",
+                        "role": self.task_role or "subagent",
+                        "error": "Direct broker mutation blocked by fail-closed subagent policy (allow_broker_write=False).",
+                    }
+                ),
+                is_error=True,
+                error_code="ROLE_CAPABILITY_DENIED",
+            )
 
         if tool_name == "terminal":
             cmd = str((arguments or {}).get("command", "")).strip()
@@ -1567,7 +1593,7 @@ class UnifiedAgentLoop:
                     logger.warning(
                         f"[UnifiedAgentLoop] Context overflow on turn {turns}; invoking emergency compaction."
                     )
-                    msgs_for_step = self.compactor.emergency_compact(msgs_for_step)
+                    msgs_for_step = self.compactor.emergency_compact(msgs_for_step, domain_profile=self.domain_profile)
                     continue
                 if self._is_transient_error(exc) and in_step_retries < MAX_IN_STEP_RETRIES:
                     in_step_retries += 1

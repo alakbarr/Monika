@@ -37,27 +37,18 @@ def get_tool_search_engine() -> ToolSearchEngine:
 
 
 def _sync_from_registry(engine: ToolSearchEngine) -> None:
-    """Synchronize registered tools from unified_tool_registry into the search index."""
-    for name, entry in unified_tool_registry._tools.items():
-        if name not in engine._tools:
-            schema = {}
-            if (
-                entry.input_model is not None
-                and hasattr(entry.input_model, "model_json_schema")
-                and entry.input_model is not BaseModel
-            ):
-                try:
-                    schema = entry.input_model.model_json_schema()
-                    schema.pop("title", None)
-                except Exception:
-                    schema = {}
-
+    """Synchronize registered tools from canonical `unified_tool_registry` into the search index."""
+    entries = unified_tool_registry.list_tools(only_available=False)
+    for entry in entries:
+        if entry.name not in engine._tools:
+            schema = entry.get_parameters_schema()
             engine.register_tool(
                 name=entry.name,
                 description=entry.description or f"Tool {entry.name}",
                 parameters=schema,
                 category=entry.category or "GENERAL",
                 is_pinned=entry.category in ("FILESYSTEM", "SYSTEM"),
+                tags=list(getattr(entry, "aliases", []) or []),
             )
 
 
@@ -123,7 +114,8 @@ async def handle_describe_tool(
 ) -> str:
     """Retrieve full schema and parameter specification for a tool, activating it in the session."""
     engine = get_tool_search_engine()
-    desc = engine.describe_tool(params.tool_name)
+    canonical = unified_tool_registry.resolve_name(params.tool_name)
+    desc = engine.describe_tool(canonical)
     if not desc:
         return f"[ERROR] Tool '{params.tool_name}' not found in registry."
     return json.dumps(desc, indent=2)

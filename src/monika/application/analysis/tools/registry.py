@@ -520,17 +520,18 @@ class ToolRegistry:
 
         return False
 
-    def list_tools(self) -> List[str]:
+    def list_tools(self, *, include_unified: bool = True) -> List[str]:
         """Return all registered canonical tool names."""
         names = set(self._handlers.keys()) | set(self._handler_classes.keys()) | set(self._tools.keys())
         if self.parent is not None:
-            names |= set(self.parent.list_tools())
-        try:
-            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+            names |= set(self.parent.list_tools(include_unified=False))
+        if include_unified:
+            try:
+                from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
-            names |= set(t.name for t in unified_tool_registry.list_tools(only_available=False))
-        except Exception:
-            pass
+                names |= set(unified_tool_registry.list_tool_names(only_available=False))
+            except Exception:
+                pass
         return sorted(list(names))
 
     def get_by_category(self, category: str) -> List[str]:

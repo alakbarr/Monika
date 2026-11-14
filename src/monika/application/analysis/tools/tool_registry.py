@@ -165,8 +165,22 @@ class ProgressiveToolRegistry:
         self._tool_by_name.setdefault("get_market_quote", GET_MARKET_QUOTE)
 
     def get_tool(self, name: str) -> Optional[Dict[str, Any]]:
-        """Fetch tool schema definition by name."""
-        return self._tool_by_name.get(name)
+        """Fetch tool schema definition by name, bridging to `unified_tool_registry` on miss."""
+        direct = self._tool_by_name.get(name)
+        if direct is not None:
+            return direct
+        try:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            resolved = unified_tool_registry.resolve_name(name)
+            if resolved in self._tool_by_name:
+                return self._tool_by_name[resolved]
+            entry = unified_tool_registry.get_tool(resolved)
+            if entry is not None:
+                return entry.get_anthropic_schema()
+        except Exception:
+            pass
+        return None
 
     def search_tools(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
         """
@@ -186,8 +200,18 @@ class ProgressiveToolRegistry:
 
         matches = []
         tokens = [t for t in q.split() if len(t) > 1]
+        candidates: Dict[str, Dict[str, Any]] = dict(self._tool_by_name)
+        try:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
-        for name, tool in self._tool_by_name.items():
+            for entry in unified_tool_registry.list_entries(only_available=False):
+                if entry.name not in candidates:
+                    candidates[entry.name] = entry.get_anthropic_schema()
+                    tool_to_cat.setdefault(entry.name, (entry.category or "GENERAL").upper())
+        except Exception:
+            pass
+
+        for name, tool in candidates.items():
             score = 0
             name_lower = name.lower()
             desc_lower = (tool.get("description") or "").lower()

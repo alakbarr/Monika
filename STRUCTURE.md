@@ -234,6 +234,7 @@ Monika/
 │       │   │   ├── prompt/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── prompt_assembler.py
+│       │   │   │   ├── prompt_compiler.py
 │       │   │   │   ├── prompt_section_registry.py
 │       │   │   │   └── risk_contract.py
 │       │   │   ├── recursive_harness/
@@ -2271,6 +2272,7 @@ Monika/
 │   │   ├── test_p0_safety_and_invariants.py
 │   │   ├── test_p1_small_model_and_harness_substrate.py
 │   │   ├── test_p2_roles_capabilities_and_thinking_ssot.py
+│   │   ├── test_p3_prompt_ssot_skills_and_team_compiler.py
 │   │   ├── test_pgvector_startup_check.py
 │   │   ├── test_reactor_monitors_perf.py
 │   │   ├── test_runtime_enhancements.py
@@ -3437,4 +3439,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3106
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3108
