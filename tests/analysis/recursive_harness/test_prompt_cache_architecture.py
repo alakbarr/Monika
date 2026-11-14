@@ -34,9 +34,6 @@ class DummyProvider(BaseLLMClient):
     async def classify_json(self, *args, **kwargs):
         return {}
 
-    async def run_chat_loop(self, *args, **kwargs):
-        return {}
-
 
 def test_tool_schema_recursive_canonicalization():
     raw_schema = {"z_prop": {"b_sub": 2, "a_sub": 1}, "a_prop": [{"d": 4, "c": 3}, {"b": 2, "a": 1}]}
@@ -165,9 +162,6 @@ async def test_multiturn_react_surface_node_0_byte_invariance():
             return "Done"
 
         async def classify_json(self, *args, **kwargs):
-            return {}
-
-        async def run_chat_loop(self, *args, **kwargs):
             return {}
 
     client = MultiTurnMockClient()

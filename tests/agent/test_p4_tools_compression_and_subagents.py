@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -468,11 +467,10 @@ async def test_p4_3_nested_subagents_no_deadlock_under_single_slot_and_depth_lim
 
 @pytest.mark.asyncio
 async def test_p4_3_legacy_mock_deprecation_and_delegate_tool_guards(tmp_path: Path) -> None:
-    """Legacy run_chat_loop-only mocks emit DeprecationWarning while delegate_task enforces depth & safety."""
+    """Clients lacking UnifiedAgentLoop interfaces fail closed while delegate_task enforces depth & safety."""
 
-    class _LegacyOnlyClient:
-        async def run_chat_loop(self, **kwargs: Any) -> Dict[str, Any]:
-            return {"success": False, "reply": "quota exceeded", "error": "quota"}
+    class _IncompatibleClient:
+        pass
 
     coordinator = SubagentCoordinator(max_concurrent_llm_calls=2, max_depth=3, db_path=tmp_path / "legacy.db")
     spec = SubagentSpec(
@@ -483,13 +481,10 @@ async def test_p4_3_legacy_mock_deprecation_and_delegate_tool_guards(tmp_path: P
         timeout_seconds=5.0,
         coordinator=coordinator,
     )
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", DeprecationWarning)
-        res = await SubagentWorker(spec=spec, client=_LegacyOnlyClient()).run()
+    res = await SubagentWorker(spec=spec, client=_IncompatibleClient()).run()
 
     assert res.success is False
-    assert res.error == "quota"
-    assert any(issubclass(w.category, DeprecationWarning) for w in caught)
+    assert "UnifiedAgentLoop" in (res.error or "")
     row = coordinator.get_run("legacy_mock_1")
     assert row is not None and row["status"] == "failed"
 

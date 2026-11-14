@@ -20,7 +20,7 @@ from .task_specs import TASKS
 
 logger = logging.getLogger("Benchmark.Runner")
 
-# run_agent()/run_chat_loop() memakai ToolExecutor yang di-patch class-level
+# run_agent()/UnifiedAgentLoop memakai ToolExecutor yang di-patch class-level
 # (lihat db_access.guarded_tool_executor) -> WAJIB diserialkan supaya tidak
 # race antar model yang jalan paralel.
 _AGENT_LOCK = asyncio.Lock()

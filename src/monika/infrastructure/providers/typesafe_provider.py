@@ -456,17 +456,6 @@ class TypeSafeProvider(BaseLLMClient):
             "Use classify_json() for structured evaluation."
         )
 
-    async def run_chat_loop(
-        self,
-        system_prompt: str,
-        conversation_history: list,
-        new_user_message: str,
-        tools: list,
-        tool_executor: Any = None,
-    ) -> dict:
-        """Jev does not support interactive chat loops."""
-        raise NotImplementedError(f"Model '{self.model}' (TypeSafe Jev) does not support interactive chat loops.")
-
     async def run_tool_agent(
         self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None
     ) -> Any:

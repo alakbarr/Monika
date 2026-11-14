@@ -300,7 +300,7 @@ class FallbackClientWrapper(BaseLLMClient):
         cfg_pm_timeout = (self.role_config or {}).get("per_model_timeout_seconds")
         if cfg_pm_timeout is not None:
             return float(cfg_pm_timeout)
-        if method_name in ["run_agent", "run_chat_loop", "run_agent_from_messages"]:
+        if method_name in ["run_agent", "run_agent_from_messages"]:
             max_turns = float((self.role_config or {}).get("max_tool_turns") or 15)
             return max(300.0, max_turns * 45.0)
         if self.task_role in HOT_PATH_ROLES:
@@ -660,7 +660,7 @@ class FallbackClientWrapper(BaseLLMClient):
         caps = getattr(client, "capabilities", None)
         supports_native_thinking = getattr(caps, "supports_native_thinking", False) is True
 
-        if method_name in ["run_agent", "run_chat_loop", "run_agent_from_messages"]:
+        if method_name in ["run_agent", "run_agent_from_messages"]:
             role_turns = float((self.role_config or {}).get("max_tool_turns") or 15)
             model_floor = resolve_stale_timeout_floor(
                 model_name=model,
@@ -838,7 +838,7 @@ class FallbackClientWrapper(BaseLLMClient):
         )
 
         if reason.should_compress:
-            if method_name in ["run_agent", "run_chat_loop", "run_agent_from_messages", "run_tool_agent"]:
+            if method_name in ["run_agent", "run_agent_from_messages", "run_tool_agent"]:
                 logger.info(
                     f"[{self.task_role}] {reason.value} — propagating for upstream compaction (not failing over)"
                 )
@@ -1037,7 +1037,7 @@ class FallbackClientWrapper(BaseLLMClient):
 
         if method_name in ["generate", "generate_content", "classify_json", "system_one"]:
             return None
-        if method_name in ["run_agent", "run_chat_loop", "run_agent_from_messages"]:
+        if method_name in ["run_agent", "run_agent_from_messages"]:
             res: dict[str, Any] = {
                 "success": False,
                 "error": str(last_error),
@@ -1116,7 +1116,7 @@ class FallbackClientWrapper(BaseLLMClient):
                     result = await asyncio.wait_for(call_coro, timeout=slot_timeout)
 
                     if (
-                        method_name in ["run_agent", "run_chat_loop", "run_agent_from_messages", "run_tool_agent"]
+                        method_name in ["run_agent", "run_agent_from_messages", "run_tool_agent"]
                         and isinstance(result, dict)
                         and result.get("success") is False
                     ):
@@ -1289,25 +1289,6 @@ class FallbackClientWrapper(BaseLLMClient):
             stage_name=stage_name,
             extra_context=extra_context,
             prefetch_satisfied_tools=prefetch_satisfied_tools,
-            **kwargs,
-        )
-
-    async def run_chat_loop(
-        self,
-        system_prompt: str,
-        conversation_history: list,
-        new_user_message: str,
-        tools: list,
-        tool_executor=None,
-        **kwargs,
-    ) -> dict:
-        return await self._execute_with_fallback(
-            "run_chat_loop",
-            system_prompt,
-            conversation_history,
-            new_user_message,
-            tools,
-            tool_executor=tool_executor,
             **kwargs,
         )
 

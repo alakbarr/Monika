@@ -30,9 +30,6 @@ class DummyClient(BaseLLMClient):
     ):
         return {"success": True}
 
-    async def run_chat_loop(self, system_prompt, conversation_history, new_user_message, tools, tool_executor=None):
-        return {"reply": "ok"}
-
     async def run_agent_from_messages(self, session, system_prompt, messages, tools, max_tool_turns=15):
         return {"success": True}
 

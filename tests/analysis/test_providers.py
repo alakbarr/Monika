@@ -917,7 +917,7 @@ async def test_gemini_generate_and_classify_json_full_branches():
 
 @pytest.mark.asyncio
 async def test_gemini_run_tool_agent_and_chat_loop_full_branches():
-    """Cover all message conversion, streaming/non-streaming, error, and run_chat_loop branches in GeminiProvider."""
+    """Cover all message conversion, streaming/non-streaming, error, and UnifiedAgentLoop branches in GeminiProvider."""
     from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
     from monika.infrastructure.llm.rate_limiting.streaming import StreamResult, StreamTimeoutError
 

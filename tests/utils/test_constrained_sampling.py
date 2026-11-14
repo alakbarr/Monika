@@ -14,9 +14,6 @@ class ConcreteClient(BaseLLMClient):
     async def classify_json(self, *args, **kwargs):
         pass
 
-    async def run_chat_loop(self, *args, **kwargs):
-        pass
-
     async def run_tool_agent(self, *args, **kwargs):
         pass
 

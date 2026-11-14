@@ -86,7 +86,7 @@ class BenchmarkToolExecutor(ToolExecutor):
 
 
 # ---------------------------------------------------------------------------
-# run_agent()/run_chat_loop() milik BaseLLMClient MEMBUAT ToolExecutor sendiri
+# run_agent()/UnifiedAgentLoop milik BaseLLMClient MEMBUAT ToolExecutor sendiri
 # di dalam (tidak menerima instance dari luar). Untuk mode "agent"/"chat" kita
 # terpaksa patch method tulis di CLASS ToolExecutor untuk sementara. Karena
 # ini state global proses, runner.py WAJIB menyerialkan pemanggilan mode ini

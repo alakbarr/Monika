@@ -222,9 +222,6 @@ class DummyLLMClient(BaseLLMClient):
     async def classify_json(self, prompt: str, system_prompt=None, schema=None, temperature=None, max_tokens=None):
         return {}
 
-    async def run_chat_loop(self, system_prompt, conversation_history, new_user_message, tools, tool_executor=None):
-        return {}
-
     async def run_tool_agent(self, messages, tools, system_prompt):
         resp = self.responses[self.call_count]
         self.call_count += 1

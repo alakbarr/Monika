@@ -86,27 +86,6 @@ class ReplayLLMProvider(BaseLLMClient):
         """Low-level tool-agent replay step (required by BaseLLMClient)."""
         return self._get_next_mock_response()
 
-    async def run_chat_loop(
-        self, system_prompt: str, conversation_history: list, new_user_message: str, tools: list, tool_executor=None
-    ) -> dict:
-        """Deterministic chat loop replay (required by BaseLLMClient)."""
-        resp = self._get_next_mock_response()
-        reply_text = ""
-        tool_count = 0
-        for block in resp.content:
-            if getattr(block, "type", None) == "text":
-                reply_text += getattr(block, "text", "")
-            elif getattr(block, "type", None) == "tool_use":
-                tool_count += 1
-        return {
-            "reply": reply_text or "Replay chat reply",
-            "tool_calls_made": tool_count,
-            "turns": 1,
-            "proposed_action": None,
-            "success": True,
-            "error": None,
-        }
-
     async def run_agent(self, *args: Any, **kwargs: Any) -> Any:
         """Support both standalone prompt replay and full BaseLLMClient agent runner."""
         if args and isinstance(args[0], str):

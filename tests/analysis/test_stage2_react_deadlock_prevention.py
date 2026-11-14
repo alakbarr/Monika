@@ -34,9 +34,6 @@ class DummyHarnessClient(BaseLLMClient):
     async def run_tool_agent(self, messages: list, tools: list, system_prompt=None):
         return await self.mock_run_tool_agent(messages, tools, system_prompt)
 
-    async def run_chat_loop(self, system_prompt, conversation_history, new_user_message, tools, tool_executor=None):
-        return {"reply": "ok"}
-
 
 class ConcreteDummyBrokerAdapter(BrokerAdapter):
     """Minimal concrete subclass of BrokerAdapter for testing defaults."""

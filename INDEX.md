@@ -14059,7 +14059,6 @@
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Single-turn text generation dengan retry otomatis untuk transient errors & dukungan reasoning penuh.*
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Menghasilkan output JSON valid.*
     - `async run_tool_agent(messages: list, tools: list, system_prompt: str | tuple, ...) -> Any` - *Low-level multi-turn tool-calling. (Digunakan internal atau by agent_from_messages).*
-    - `async run_chat_loop(system_prompt: str, conversation_history: list[dict], new_user_message: str, ...) -> dict`
 
 #### `backend_identity.py` - *Backend Identity & Failure Scope Routing for Fast-Skip Failover Chains.*
 - **Path**: [`src/monika/infrastructure/providers/backend_identity.py`](src/monika/infrastructure/providers/backend_identity.py)
@@ -14104,7 +14103,6 @@
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any` - *Low-level multi-turn tool-calling. Returns MockResponse or native Message.*
     - `register_agent_harness_factory(factory: Any) -> None` - *Register the AgentHarness factory to avoid infrastructure -> application cyclic imports.*
     - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict` - *Full agent loop with tool execution + logging via AgentHarness.*
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict` - *Chat loop (Telegram).*
     - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict` - *Continue agent from existing messages via AgentHarness.*
   - `class TokenFlushWorkerRuntime`: Manages background token usage queue and flush task.
     - `get_queue() -> asyncio.Queue`
@@ -14153,7 +14151,6 @@
     - `async generate(prompt: str, system: Optional[str], temperature: Optional[float], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
 
 #### `codex_provider.py` - *OpenAI Codex Provider Client for ChatGPT Plus/Pro/Team subscriptions.*
 - **Path**: [`src/monika/infrastructure/providers/codex_provider.py`](src/monika/infrastructure/providers/codex_provider.py)
@@ -14165,7 +14162,6 @@
     - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
 
 #### `deepseek_provider.py`
 - **Path**: [`src/monika/infrastructure/providers/deepseek_provider.py`](src/monika/infrastructure/providers/deepseek_provider.py)
@@ -14192,7 +14188,6 @@
     - `async system_one(state: Any, questions: dict, timeout: float) -> Any`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
     - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict`
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
     - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict`
 
 #### `gemini_protocol.py` - *Gemini Protocol, Schema Sanitization, and Response Liveness Checkers.*
@@ -14210,7 +14205,6 @@
     - `async generate(prompt: str, system: Any, temperature: Optional[float], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
 
 #### `groq_provider.py` - *GroqProvider — Provider untuk model Groq via OpenAI-compatible API.*
 - **Path**: [`src/monika/infrastructure/providers/groq_provider.py`](src/monika/infrastructure/providers/groq_provider.py)
@@ -14258,7 +14252,6 @@
 - **Classes**:
   - `class OpenAIChatMixin(BaseLLMClient)`: Mixin for multi-turn chat, tool orchestration, and message normalization.
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...)`
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
 
 #### `openai_protocol.py` - *OpenAI Protocol, Schema Canonicalization, and Text Extraction Helpers.*
 - **Path**: [`src/monika/infrastructure/providers/openai_protocol.py`](src/monika/infrastructure/providers/openai_protocol.py)
@@ -14289,7 +14282,6 @@
     - `async generate(prompt: str, system: Optional[str], temperature: Optional[float], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict`
 - **Top-Level Functions**:
   - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply aliases, and return ``(wire_model, spec)``.
 
@@ -14421,7 +14413,6 @@
     - `async system_one(state: Any, questions: dict, timeout: float) -> Any` - *Direct pass-through to underlying client or OpenRouter decisions / JSON translation.*
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Executes System One evaluation using Jev primitives or OpenRouter completion.*
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Jev is a System One decision model and does not generate free text.*
-    - `async run_chat_loop(system_prompt: str, conversation_history: list, new_user_message: str, ...) -> dict` - *Jev does not support interactive chat loops.*
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any` - *Jev does not support tool-calling agent loops.*
     - `async ping() -> bool` - *Pings TypeSafe Jev API with a minimal test evaluation.*
 

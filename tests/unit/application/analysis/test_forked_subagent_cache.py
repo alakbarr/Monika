@@ -36,9 +36,6 @@ class MockHarnessClient(BaseLLMClient):
     async def run_tool_agent(self, messages: list, tools: list, system_prompt=None):
         return await self.mock_run(messages, tools, system_prompt)
 
-    async def run_chat_loop(self, system_prompt, conversation_history, new_user_message, tools, tool_executor=None):
-        return {"reply": "ok"}
-
 
 def test_extract_completed_turn_prefix_all_answered():
     """Prefix extraction preserves all messages when every tool call is answered."""

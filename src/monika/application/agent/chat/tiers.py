@@ -9,7 +9,6 @@ Execution tier runners (lite, medium, deep, research) and model provider adapter
 from __future__ import annotations
 
 import asyncio
-import warnings
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
@@ -175,22 +174,10 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             )
         )
         if not has_unified:
-            legacy_fn = UnifiedAgentLoop._get_real_client_method(client, "run_chat_loop")
-            if legacy_fn is not None:
-                warnings.warn(
-                    "Legacy run_chat_loop client mock is deprecated in ExecutionTiersMixin; migrate to UnifiedAgentLoop.",
-                    DeprecationWarning,
-                    stacklevel=2,
-                )
-                res = await legacy_fn(
-                    system_prompt=system_prompt,
-                    conversation_history=history,
-                    new_user_message=message_payload,
-                    tools=tools,
-                    tool_executor=tool_executor,
-                )
-                return dict(res) if isinstance(res, dict) else {"reply": str(res or "")}
-            raise RuntimeError("Configured LLM client has neither UnifiedAgentLoop methods nor legacy run_chat_loop.")
+            raise RuntimeError(
+                "Configured LLM client does not implement UnifiedAgentLoop interfaces "
+                "(run_tool_agent/generate_with_tools/generate_content/generate)."
+            )
 
         normalized_domain = (domain_profile or "trading").strip().lower()
         plan_mode = task_role == "plan_architect"

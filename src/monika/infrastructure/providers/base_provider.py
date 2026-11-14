@@ -925,17 +925,6 @@ class BaseLLMClient(LlmPort, ABC):
         )
         return res.to_dict() if hasattr(res, "to_dict") else res
 
-    @abstractmethod
-    async def run_chat_loop(
-        self, system_prompt: str, conversation_history: list, new_user_message: str, tools: list, tool_executor=None
-    ) -> dict:
-        """
-        Chat loop (Telegram).
-        Returns: {"reply": str, "tool_calls_made": int, "turns": int,
-                  "proposed_action": dict|None, "success": bool, "error": str|None}
-        """
-        pass
-
     async def run_agent_from_messages(
         self,
         session,

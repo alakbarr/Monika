@@ -144,16 +144,6 @@ class _DummyProvider(BaseLLMClient):
     ) -> Dict[str, Any]:
         return {}
 
-    async def run_chat_loop(
-        self,
-        system_prompt: str,
-        conversation_history: list,
-        new_user_message: str,
-        tools: list,
-        tool_executor: Any = None,
-    ) -> Dict[str, Any]:
-        return {}
-
 
 # ---------------------------------------------------------------------------
 # P0.1: SafetyFortress, Tool Classification, and MandatorySizingGuard

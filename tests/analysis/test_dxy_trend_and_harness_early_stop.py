@@ -33,9 +33,6 @@ class DummyLLMClient(BaseLLMClient):
     async def classify_json(self, prompt: str, system_prompt=None, schema=None, temperature=None, max_tokens=None):
         return {}
 
-    async def run_chat_loop(self, system_prompt, conversation_history, new_user_message, tools, tool_executor=None):
-        return {"reply": "ok"}
-
     async def run_tool_agent(self, messages: list, tools: list, system_prompt=None):
         return await self.mock_run_tool_agent(messages, tools, system_prompt)
 

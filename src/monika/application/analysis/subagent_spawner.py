@@ -13,7 +13,6 @@ import asyncio
 import json
 import logging
 import time
-import warnings
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -194,7 +193,6 @@ class SubagentWorker:
             UnifiedAgentLoop._get_real_client_method(client, m) is not None
             for m in ("run_tool_agent", "generate_with_tools", "generate_content", "generate")
         )
-        has_legacy_chat_loop = UnifiedAgentLoop._get_real_client_method(client, "run_chat_loop") is not None
 
         parent_session_id = (
             self.spec.parent_session_id or str(self.spec.metadata.get("parent_session_id", "")) or "subagent_pool"
@@ -211,18 +209,10 @@ class SubagentWorker:
 
             async def _execute_in_slot() -> Dict[str, Any]:
                 async with coordinator.llm_slot():
-                    if not has_unified_iface and has_legacy_chat_loop:
-                        warnings.warn(
-                            "SubagentWorker legacy run_chat_loop path is deprecated; use UnifiedAgentLoop client interfaces.",
-                            DeprecationWarning,
-                            stacklevel=2,
-                        )
-                        return await client.run_chat_loop(
-                            system_prompt=raw_sys,
-                            conversation_history=[],
-                            new_user_message=self.spec.query,
-                            tools=scoped_tools,
-                            tool_executor=self.spec.tool_executor,
+                    if not has_unified_iface:
+                        raise RuntimeError(
+                            "SubagentWorker client must implement UnifiedAgentLoop interfaces "
+                            "(run_tool_agent/generate_with_tools/generate_content/generate)."
                         )
 
                     harness = UnifiedAgentLoop(

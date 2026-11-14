@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import warnings
 from typing import Any, Dict, Optional
 
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
@@ -351,9 +350,8 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             UnifiedAgentLoop._get_real_client_method(client, m) is not None
             for m in ("run_tool_agent", "generate_with_tools")
         )
-        has_legacy = UnifiedAgentLoop._get_real_client_method(client, "run_chat_loop") is not None
 
-        if is_agentic and tool_executor is not None and (has_unified or has_legacy):
+        if is_agentic and tool_executor is not None and has_unified:
             try:
                 from monika.application.analysis.tools.tools_definitions import (
                     PER_ASSET_ANALYSIS_TOOLS,
@@ -393,46 +391,27 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
                     "3. FINAL RULING: Conclude by providing your final verdict in valid JSON conforming to the schema.\n"
                     "================================================================================"
                 )
-                if not has_unified and has_legacy:
-                    warnings.warn(
-                        "InvestmentJudge legacy run_chat_loop client mock is deprecated; migrate to UnifiedAgentLoop.",
-                        DeprecationWarning,
-                        stacklevel=2,
-                    )
-                    chat_res = await client.run_chat_loop(
-                        system_prompt=system_prompt,
-                        conversation_history=[],
-                        new_user_message=agentic_prompt,
-                        tools=judge_tools,
-                        tool_executor=tool_executor,
-                    )
-                    content = (
-                        chat_res.get("reply")
-                        or chat_res.get("content")
-                        or (chat_res if isinstance(chat_res, str) else "")
-                    )
-                else:
-                    harness = UnifiedAgentLoop(
-                        llm_client=client,
-                        tool_executor=tool_executor,
-                        settings=clean_settings or {},
-                        max_tool_turns=5,
-                        domain_profile="trading",
-                        task_role="debate_judge",
-                        guard_context={
-                            "allow_broker_write": False,
-                            "task_role": "debate_judge",
-                            "domain_profile": "trading",
-                        },
-                    )
-                    loop_res = await harness.run_loop(
-                        session=None,
-                        system_prompt=system_prompt,
-                        messages=[{"role": "user", "content": agentic_prompt}],
-                        tools=judge_tools,
-                        stage_name="investment_judge",
-                    )
-                    content = str(loop_res.get("final_text") or "")
+                harness = UnifiedAgentLoop(
+                    llm_client=client,
+                    tool_executor=tool_executor,
+                    settings=clean_settings or {},
+                    max_tool_turns=5,
+                    domain_profile="trading",
+                    task_role="debate_judge",
+                    guard_context={
+                        "allow_broker_write": False,
+                        "task_role": "debate_judge",
+                        "domain_profile": "trading",
+                    },
+                )
+                loop_res = await harness.run_loop(
+                    session=None,
+                    system_prompt=system_prompt,
+                    messages=[{"role": "user", "content": agentic_prompt}],
+                    tools=judge_tools,
+                    stage_name="investment_judge",
+                )
+                content = str(loop_res.get("final_text") or "")
                 if content:
                     import re
 
