@@ -2133,7 +2133,7 @@ llm:
         ollama: none
         openai_compatible: none
       max_tokens: 2048
-      max_tool_turns:
+      max_tool_turns: 1
       temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
@@ -2558,17 +2558,18 @@ llm:
     news_digest_verifier:
       primary: gemini-3.8-flash
       thinking:
-        fallback_4: none
-        fallback_5: none
-        anthropic: none
-        gemini: none
-        openai: none
-        deepseek: none
-        groq: none
-        openrouter: none
-        ollama: none
-        openai_compatible: none
-      max_tokens: 2048
+        primary: minimal
+        fallback_4: minimal
+        fallback_5: minimal
+        anthropic: minimal
+        gemini: minimal
+        openai: minimal
+        deepseek: minimal
+        groq: minimal
+        openrouter: minimal
+        ollama: minimal
+        openai_compatible: minimal
+      max_tokens: 4096
       temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
@@ -2579,17 +2580,18 @@ llm:
     fundamental_verifier:
       primary: jev-latest
       thinking:
-        fallback_4: none
-        fallback_5: none
-        anthropic: none
-        gemini: none
-        openai: none
-        deepseek: none
-        groq: none
-        openrouter: none
-        ollama: none
-        openai_compatible: none
-      max_tokens: 2048
+        primary: minimal
+        fallback_4: minimal
+        fallback_5: minimal
+        anthropic: minimal
+        gemini: minimal
+        openai: minimal
+        deepseek: minimal
+        groq: minimal
+        openrouter: minimal
+        ollama: minimal
+        openai_compatible: minimal
+      max_tokens: 4096
       temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
@@ -2600,17 +2602,18 @@ llm:
     adjudication_verifier:
       primary: jev-latest
       thinking:
-        fallback_4: none
-        fallback_5: none
-        anthropic: none
-        gemini: none
-        openai: none
-        deepseek: none
-        groq: none
-        openrouter: none
-        ollama: none
-        openai_compatible: none
-      max_tokens: 2048
+        primary: minimal
+        fallback_4: minimal
+        fallback_5: minimal
+        anthropic: minimal
+        gemini: minimal
+        openai: minimal
+        deepseek: minimal
+        groq: minimal
+        openrouter: minimal
+        ollama: minimal
+        openai_compatible: minimal
+      max_tokens: 4096
       temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
@@ -2728,7 +2731,7 @@ llm:
         gemini: high
         openai: high
       max_tokens: 16384
-      max_tool_turns:
+      max_tool_turns: 8
       max_cost_per_call: 0.03
       temperature: 0.1
       fallback_1: glm-5.3-flash

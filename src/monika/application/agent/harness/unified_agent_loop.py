@@ -1018,12 +1018,24 @@ class UnifiedAgentLoop:
         else:
             min_reserve = 2048 if self.domain_profile in ("coding", "research", "cua") else 1024
         active_max = getattr(self, "_active_max_tokens", None)
+        base_client_max = getattr(client, "_base_max_tokens", None)
+        has_active_max = isinstance(active_max, int) and not isinstance(active_max, bool)
+        has_base_client_max = isinstance(base_client_max, int) and not isinstance(base_client_max, bool)
         raw_req_max = (
             active_max
-            if isinstance(active_max, int) and not isinstance(active_max, bool)
-            else getattr(client, "max_tokens", None)
+            if has_active_max
+            else (base_client_max if has_base_client_max else getattr(client, "max_tokens", None))
         )
         req_max_tok = raw_req_max if isinstance(raw_req_max, int) and not isinstance(raw_req_max, bool) else None
+        client_tb = getattr(client, "thinking_budget", 0)
+        includes_thinking = bool(
+            not has_active_max
+            and not has_base_client_max
+            and req_max_tok is not None
+            and isinstance(client_tb, int)
+            and not isinstance(client_tb, bool)
+            and client_tb > 0
+        )
         max_tok = resolve_effective_max_tokens(
             model_name=model_name,
             provider_name=prov_name,
@@ -1032,6 +1044,7 @@ class UnifiedAgentLoop:
             thinking_level=eff_base,
             settings=self.settings,
             min_answer_headroom=min_reserve,
+            max_tokens_includes_thinking=includes_thinking,
         )
         clamped = clamp_thinking_budget_to_answer_room(raw_budget, max_tok, min_answer_tokens=min_reserve)
         if clamped > 0 or lvl_clean not in ("none", "off"):

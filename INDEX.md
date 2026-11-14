@@ -6506,6 +6506,7 @@
 - **Top-Level Functions**:
   - `resolve_regime_weights(original_context: dict) -> dict`: Determine dynamic calibration weights based on market regime and VIX.
   - `compress_debate_trajectory(data: Any, max_text_len: int) -> Any`: Recursively compresses long narrative fields in debate payload while preserving numeric and key thesis fields.
+  - `has_degraded_or_parse_error(payload: Any) -> bool`: Return True if a debate participant payload represents a fallback or parse failure.
   - `async evaluate_debate(client: BaseLLMClient, symbol: str, original_context: dict, ...) -> dict`
 
 #### `judge_harness.py` - *Shared two-phase dialectical judge execution helper.*
@@ -14055,12 +14056,20 @@
 
 #### `capabilities.py` - *Declarative Model Capabilities Resolver.*
 - **Path**: [`src/monika/infrastructure/providers/capabilities.py`](src/monika/infrastructure/providers/capabilities.py)
+- **Classes**:
+  - `class EffectiveRoleParams`: Resolved base/effective max_tokens and quantized thinking configuration for a role slot.
 - **Top-Level Functions**:
+  - `is_max_tokens_headroom_resolved() -> bool`: Return True when an outer call frame has already resolved thinking headroom on max_tokens.
+  - `headroom_already_resolved(enabled: bool) -> Iterator[None]`: Scoped ContextVar guard preventing double/triple thinking headroom addition across call layers.
+  - `effort_to_thinking_budget(thinking_level: Optional[str]) -> int`: Resolve a qualitative thinking level to a token budget using the canonical SSoT table.
+  - `budget_to_thinking_level(budget: Optional[int | float]) -> str`: Map a numeric thinking token budget back to a qualitative effort level.
   - `get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities`: Look up capabilities for a model with prefix/substring matching and graceful default fallback.
   - `resolve_effective_context_window(model_name: Optional[str], provider_name: Optional[str], settings: Optional[dict], ...) -> int`: Multi-Tier Context Window Resolution Cascade:
   - `resolve_stale_timeout_floor(model_name: Optional[str], default_timeout: float, thinking_level: Optional[str], ...) -> float`: Enforces minimum timeout floors for reasoning models to prevent premature disconnects.
   - `clamp_reasoning_effort(model_name: str, requested_effort: str) -> str`: Maps requested reasoning effort ('high', 'medium', 'low') to the closest supported
+  - `map_effort_for_model(thinking_level: Optional[str]) -> Optional[str]`: Map canonical Monika effort levels to the highest vendor-accepted effort string.
   - `resolve_effective_max_tokens(model_name: Optional[str], provider_name: Optional[str], requested_max_tokens: Optional[int], ...) -> int`: Multi-Tier Max Output Tokens Resolution Cascade:
+  - `resolve_effective_role_params() -> EffectiveRoleParams`: Resolve canonical role thinking level, quantized budget, and single-pass effective max_tokens.
   - `validate_role_token_headroom(settings: Optional[Dict[str, Any]], default_min_output_reserve: int) -> Dict[str, Any]`: Validate task_roles token budgets against thinking_budget + min_output_reserve invariant.
 
 #### `capabilities_catalog.py` - *Static Declarative Model Capabilities Catalog.*

@@ -108,13 +108,13 @@ class FallbackClientWrapper(BaseLLMClient):
             primary_provider = factory._resolve_provider(primary)
         primary_thinking = factory._resolve_thinking_level(primary, role_config, primary_provider, slot_name="primary")
 
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        from monika.infrastructure.providers.capabilities import resolve_effective_role_params
 
-        primary_raw_max = role_config.get("max_tokens", 8192)
-        primary_eff_max = resolve_effective_max_tokens(
+        role_params = resolve_effective_role_params(
+            task_role=task_role,
             model_name=primary,
             provider_name=primary_provider,
-            requested_max_tokens=primary_raw_max,
+            role_config=role_config,
             thinking_level=primary_thinking,
             settings=factory._settings,
         )
@@ -122,68 +122,17 @@ class FallbackClientWrapper(BaseLLMClient):
         # Set attributes required by BaseLLMClient
         super().__init__(
             model=primary,
-            max_tokens=primary_eff_max,
+            max_tokens=role_params.effective_max_tokens,
             max_tool_turns=role_config.get("max_tool_turns", 15),
-            thinking_level=primary_thinking,
+            thinking_level=role_params.thinking_level,
             settings=factory._settings,
             temperature=float(role_config.get("temperature", 0.0)),
             role=task_role,
+            base_max_tokens=role_params.raw_max_tokens,
         )
 
         self._dynamic_thinking_budget = None
-        from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
-
-        canonical_init_role = task_role or ""
-        try:
-            from monika.core.config.role_profiles import resolve_canonical_task_role
-
-            canonical_init_role = resolve_canonical_task_role(canonical_init_role, warn=False)
-        except Exception:
-            pass
-        is_primary_thinking_disabled = (
-            canonical_init_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES
-            or str(primary_thinking or "none").lower() in ("none", "off")
-            or role_config.get("thinking_budget") == 0
-        )
-        if is_primary_thinking_disabled:
-            self.thinking_budget = 0
-        else:
-            try:
-                from monika.infrastructure.llm.adaptive_thinking import (
-                    QuantizedThinkingAllocator,
-                    clamp_thinking_budget_to_answer_room,
-                )
-
-                level_to_budget = {
-                    "minimal": 1024,
-                    "low": 1024,
-                    "medium": 4096,
-                    "high": 10000,
-                    "max": 16000,
-                    "xhigh": 16000,
-                    "extended": 16000,
-                }
-                base_b = level_to_budget.get(str(primary_thinking).lower(), 4096)
-                raw_b = PerSymbolAdaptiveThinkingAllocator.get_thinking_budget_for_task(
-                    canonical_init_role, base_budget=base_b
-                )
-                if raw_b > 0:
-                    final_fc_max = resolve_effective_max_tokens(
-                        model_name=primary,
-                        provider_name=primary_provider,
-                        requested_max_tokens=primary_raw_max,
-                        thinking_budget=raw_b,
-                        thinking_level=primary_thinking,
-                        settings=factory._settings,
-                    )
-                    self.max_tokens = final_fc_max
-                    if isinstance(self.max_tokens, int) and self.max_tokens > 1024:
-                        raw_b = clamp_thinking_budget_to_answer_room(
-                            raw_b, max_tokens=self.max_tokens, min_answer_tokens=1024
-                        )
-                self.thinking_budget = QuantizedThinkingAllocator.quantize(raw_b) if raw_b > 0 else 0
-            except Exception:
-                self.thinking_budget = 4096
+        self.thinking_budget = role_params.thinking_budget
 
     @property
     def provider_name(self) -> str:
@@ -598,26 +547,38 @@ class FallbackClientWrapper(BaseLLMClient):
         raw_temp = (
             float(kw_temp) if isinstance(kw_temp, (int, float)) and not isinstance(kw_temp, bool) else fallback_temp
         )
+        from monika.infrastructure.providers.capabilities import is_max_tokens_headroom_resolved
+
+        client_base = getattr(client, "_base_max_tokens", None)
         client_max = getattr(client, "max_tokens", None)
         kw_max = safe_kwargs.get("max_tokens")
         if isinstance(kw_max, int) and not isinstance(kw_max, bool):
-            raw_max = kw_max
+            raw_max = int(kw_max)
+            already_resolved = is_max_tokens_headroom_resolved()
+            has_explicit_max = True
+        elif isinstance(client_base, int) and not isinstance(client_base, bool):
+            raw_max = int(client_base)
+            already_resolved = False
+            has_explicit_max = True
         elif isinstance(client_max, int) and not isinstance(client_max, bool):
-            raw_max = client_max
+            raw_max = int(client_max)
+            already_resolved = is_max_tokens_headroom_resolved()
+            has_explicit_max = True
         else:
             raw_max = 4096
+            already_resolved = False
+            has_explicit_max = False
         prepared = prepare_provider_call(
             provider_name=provider,
             model_name=model,
             task_role=canonical_slot_role or self.task_role,
             requested_budget=0 if is_none_thinking else requested_tb,
             temperature=raw_temp,
-            max_tokens=int(raw_max),
+            max_tokens=raw_max,
             settings=wrapper_settings,
+            max_tokens_includes_thinking=already_resolved,
         )
-        if isinstance(kw_max, int) and not isinstance(kw_max, bool):
-            safe_kwargs["max_tokens"] = prepared.max_tokens
-        elif isinstance(client_max, int) and not isinstance(client_max, bool):
+        if has_explicit_max:
             safe_kwargs["max_tokens"] = prepared.max_tokens
         if (isinstance(kw_temp, (int, float)) and not isinstance(kw_temp, bool)) or (
             prepared.thinking_enabled and provider.lower() == "anthropic"
@@ -1220,11 +1181,24 @@ class FallbackClientWrapper(BaseLLMClient):
                         args,
                         kwargs,
                     )
+                    from monika.infrastructure.providers.capabilities import headroom_already_resolved
+
                     slot_timeout = self._compute_slot_timeout(
                         client, method_name, model, explicit_timeout, per_model_timeout, safe_kwargs
                     )
-                    call_coro: Any = method(*safe_args, **safe_kwargs)
-                    result = await asyncio.wait_for(call_coro, timeout=slot_timeout)
+                    mark_resolved = method_name in (
+                        "generate",
+                        "generate_content",
+                        "classify_json",
+                        "run_tool_agent",
+                        "run_tool_agent_stream",
+                    ) and (
+                        isinstance(safe_kwargs.get("max_tokens"), int)
+                        and not isinstance(safe_kwargs.get("max_tokens"), bool)
+                    )
+                    with headroom_already_resolved(mark_resolved):
+                        call_coro: Any = method(*safe_args, **safe_kwargs)
+                        result = await asyncio.wait_for(call_coro, timeout=slot_timeout)
 
                     if (
                         method_name in ["run_agent", "run_agent_from_messages", "run_tool_agent"]

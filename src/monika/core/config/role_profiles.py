@@ -89,15 +89,12 @@ class RoleCapabilityProfile:
 
 _ZERO_THINKING_SET = frozenset(
     {
-        "adjudication_verifier",
         "chat_interactive_fast",
         "news_classification",
         "news_classification_escalation",
         "news_classification_verifier",
         "news_digest",
         "news_digest_macro_overview",
-        "news_digest_verifier",
-        "fundamental_verifier",
         "stage1_shadow_check",
         "stage2_prescreen",
         "jev_news_realtime",
@@ -380,6 +377,8 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         )
 
     if role_name in _VERIFIER_CLASSIFIER_ROLES:
+        default_budget = 0 if role_name in _ZERO_THINKING_SET else 1024
+        answer_floor = 2048 if role_name == "adjudication_verifier" else 1024
         return RoleCapabilityProfile(
             role_name=role_name,
             domain_profile="trading",
@@ -387,10 +386,10 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_broker_write=False,
             allow_filesystem_write=False,
             allow_cua=False,
-            default_thinking_budget=0,
+            default_thinking_budget=default_budget,
             max_turns=1,
             max_turn_cost_usd=0.15,
-            min_answer_tokens=1024,
+            min_answer_tokens=answer_floor,
         )
 
     # Default: trading domain role

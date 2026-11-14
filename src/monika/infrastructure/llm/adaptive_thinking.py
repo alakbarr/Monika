@@ -34,14 +34,17 @@ class QuantizedThinkingAllocator:
         "LOW": 1024,  # Low volatility / orderly trend (EURUSD, AUDUSD, VIX < 20)
         "MEDIUM": 4096,  # Standard baseline / moderate volatility
         "HIGH": 10000,  # Borderline setups, elevated VIX (20-25), volatile pairs (Gold, Oil)
-        "MAX": 16000,  # Capped for safety and token conservation
+        "XHIGH": 16000,  # Extra-high deep reasoning (crisis shifts, complex architecture)
+        "MAX": 32000,  # Maximum reasoning ceiling (strictly above XHIGH)
     }
 
     @classmethod
     def quantize(cls, raw_budget: int) -> int:
         """Maps any continuous token budget to the nearest discrete stable bucket."""
-        if raw_budget >= 13000:
+        if raw_budget >= 24000:
             return cls.BUCKETS["MAX"]
+        elif raw_budget >= 13000:
+            return cls.BUCKETS["XHIGH"]
         elif raw_budget >= 7000:
             return cls.BUCKETS["HIGH"]
         elif raw_budget >= 2500:
@@ -77,9 +80,6 @@ class PerSymbolAdaptiveThinkingAllocator:
         "news_classification_verifier",
         "news_digest",
         "news_digest_macro_overview",
-        "news_digest_verifier",
-        "fundamental_verifier",
-        "adjudication_verifier",
         "pattern_context_verifier",
         "jev_news_realtime",
         "jev_trigger_validator",
@@ -96,13 +96,17 @@ class PerSymbolAdaptiveThinkingAllocator:
         "voice_transcription",
     }
 
-    # Canonical role-calibrated base thinking budgets (40 non-zero canonical roles;
-    # union with 24 ZERO_THINKING_ROLES covers all 64 ALL_TASK_ROLES with zero overlap).
+    # Canonical role-calibrated base thinking budgets (43 non-zero canonical roles;
+    # union with 21 ZERO_THINKING_ROLES covers all 64 ALL_TASK_ROLES with zero overlap).
     ROLE_BASE_BUDGETS: Dict[str, int] = {
         # Stage 1 Macro & Fundamentals
         "stage1_fundamental": 4096,
         "stage1_escalation": 4096,
         "stage1_delta_revision": 1024,
+        # Analytical Verifiers (lean CoT headroom for multi-document evidence checks)
+        "news_digest_verifier": 1024,
+        "fundamental_verifier": 1024,
+        "adjudication_verifier": 1024,
         # Stage 2 Per-Asset Technical Execution
         "stage2_per_asset_primary": 4096,
         "stage2_per_asset_secondary": 4096,
@@ -210,7 +214,8 @@ class PerSymbolAdaptiveThinkingAllocator:
             regime_mult = 1.0
 
         computed = int(base_budget * asset_mult * vix_mult * conf_mult * regime_mult)
-        clamped = max(1024, min(16000, computed))
+        upper_cap = 32000 if base_budget > 16000 else 16000
+        clamped = max(1024, min(upper_cap, computed))
 
         final_budget = QuantizedThinkingAllocator.quantize(clamped) if quantized else clamped
 
@@ -224,11 +229,15 @@ class PerSymbolAdaptiveThinkingAllocator:
     def get_thinking_level(cls, symbol: str, context: Optional[Dict[str, Any]] = None) -> str:
         """
         Maps the adaptive computation to standardized thinking levels:
-        'minimal', 'low', 'medium', 'high', or 'max'.
+        'minimal', 'low', 'medium', 'high', 'xhigh', or 'max'.
         """
         budget = cls.compute_symbol_budget(symbol, context, base_budget=4000)
 
-        if budget >= 10000:
+        if budget >= 24000:
+            return "max"
+        elif budget >= 13000:
+            return "xhigh"
+        elif budget >= 10000:
             return "high"
         elif budget >= 5000:
             return "medium"
@@ -333,8 +342,9 @@ def resolve_turn_thinking_budget(
         if isinstance(base_thinking, int) and not isinstance(base_thinking, bool):
             return base_thinking
         if isinstance(base_thinking, str):
-            mapping = {"none": 0, "off": 0, "low": 1024, "medium": 4096, "high": 10000, "max": 16000}
-            return mapping.get(base_thinking.lower(), 4096)
+            from monika.infrastructure.providers.capabilities import effort_to_thinking_budget
+
+            return effort_to_thinking_budget(base_thinking, quantized=True, default=4096)
         return 4096
 
     called = set(called_tools or [])
@@ -362,8 +372,10 @@ def resolve_turn_thinking_budget(
             ceiling_budget = min(1024, role_base) if (role_base is not None and role_base > 0) else 1024
         elif ceiling_str == "high":
             ceiling_budget = 10000
-        elif ceiling_str in ("max", "xhigh", "extended"):
+        elif ceiling_str in ("xhigh", "extended"):
             ceiling_budget = 16000
+        elif ceiling_str == "max":
+            ceiling_budget = 32000
         elif role_base is not None and complexity_ceiling is None:
             ceiling_budget = role_base
         else:

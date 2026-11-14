@@ -2281,7 +2281,8 @@ Monika/
 │   │   ├── test_wave1_safety_delegation_and_omnichannel.py
 │   │   ├── test_wave2_harness_and_registry_consolidation.py
 │   │   ├── test_wave3_prompt_ssot_and_compact_models.py
-│   │   └── test_wave4_roles_convergence_and_harness_db.py
+│   │   ├── test_wave4_roles_convergence_and_harness_db.py
+│   │   └── test_wave5_wiring_audit_probes.py
 │   ├── analysis/
 │   │   ├── arbitration/
 │   │   │   ├── test_degridlock_and_portfolio_invariants.py
@@ -3031,6 +3032,7 @@ Monika/
 │   │   │   │   │   └── test_user_approval_service.py
 │   │   │   │   ├── team/
 │   │   │   │   │   └── test_team_messaging.py
+│   │   │   │   ├── test_commit0c_streaming_and_harness_hygiene.py
 │   │   │   │   └── test_replay_envelope_and_recovery.py
 │   │   │   └── analysis/
 │   │   │       ├── tools/
@@ -3061,6 +3063,7 @@ Monika/
 │   │   │   ├── lsp/
 │   │   │   │   └── test_lsp_service.py
 │   │   │   └── providers/
+│   │   │       ├── test_provider_run_tool_agent_and_error_contracts.py
 │   │   │       ├── test_provider_telemetry_invariants.py
 │   │   │       └── test_provider_thinking_replay_and_immutability.py
 │   │   └── skills/
@@ -3436,4 +3439,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3106
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3109

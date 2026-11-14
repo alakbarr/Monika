@@ -301,7 +301,11 @@ class OpenAIChatMixin(BaseLLMClient):
 
         req_messages.extend(norm_msgs)
         from monika.infrastructure.llm.prompt_tiers import filter_tool_schemas_for_capacity
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        from monika.infrastructure.providers.capabilities import (
+            headroom_already_resolved,
+            is_max_tokens_headroom_resolved,
+            resolve_effective_max_tokens,
+        )
 
         capacity_tools = (
             filter_tool_schemas_for_capacity(
@@ -318,9 +322,18 @@ class OpenAIChatMixin(BaseLLMClient):
         orig_thinking_level = getattr(self, "thinking_level", "none")
         eff_thinking_budget = req_thinking_budget if req_thinking_budget is not None else orig_thinking_budget
         eff_thinking_level = req_thinking_level if req_thinking_level is not None else orig_thinking_level
+        has_req_max = isinstance(req_max_tokens, int) and not isinstance(req_max_tokens, bool) and req_max_tokens > 0
+        base_self_max = getattr(self, "_base_max_tokens", None)
         requested_max_tok = (
-            req_max_tokens if isinstance(req_max_tokens, int) and req_max_tokens > 0 else self.max_tokens
+            req_max_tokens
+            if has_req_max
+            else (
+                base_self_max
+                if isinstance(base_self_max, int) and not isinstance(base_self_max, bool)
+                else self.max_tokens
+            )
         )
+        already_resolved = bool(is_max_tokens_headroom_resolved() and has_req_max)
 
         effective_max_tok = resolve_effective_max_tokens(
             model_name=self.model,
@@ -329,6 +342,7 @@ class OpenAIChatMixin(BaseLLMClient):
             thinking_budget=eff_thinking_budget,
             thinking_level=eff_thinking_level,
             settings=getattr(self, "settings", None),
+            max_tokens_includes_thinking=already_resolved,
         )
 
         eff_temp = (
@@ -360,7 +374,8 @@ class OpenAIChatMixin(BaseLLMClient):
                 self.thinking_budget = req_thinking_budget
             if req_thinking_level is not None:
                 self.thinking_level = req_thinking_level
-            self._apply_reasoning_params(call_kwargs)
+            with headroom_already_resolved():
+                self._apply_reasoning_params(call_kwargs)
         finally:
             if req_thinking_budget is not None:
                 if has_tb:

@@ -183,9 +183,13 @@ class OpenAIProvider(OpenAIChatMixin):
             except Exception:
                 quantized_budget = 4096 if budget >= 4000 else 1024
             self.thinking_budget = quantized_budget
-            if quantized_budget >= 10000:
+            if quantized_budget >= 24000:
+                self.thinking_level = "max"
+            elif quantized_budget >= 13000:
+                self.thinking_level = "xhigh"
+            elif quantized_budget >= 7000:
                 self.thinking_level = "high"
-            elif quantized_budget >= 4000:
+            elif quantized_budget >= 2500:
                 self.thinking_level = "medium"
             else:
                 self.thinking_level = "low"
@@ -218,32 +222,35 @@ class OpenAIProvider(OpenAIChatMixin):
             "sonnet-5",
         )
         is_reasoning_model = any(x in self.model.lower() for x in REASONING_SUBSTRINGS)
-        requested_tokens = int(kwargs.get("max_tokens") or kwargs.get("max_completion_tokens") or self.max_tokens)
-
-        floor_map = {
-            "minimal": 1024,
-            "low": 2048,
-            "medium": 4096,
-            "high": 8192,
-            "xhigh": 16384,
-            "extended": 16384,
-            "max": 32768,
-        }
+        kw_tok = kwargs.get("max_tokens") or kwargs.get("max_completion_tokens")
+        base_self_tok = getattr(self, "_base_max_tokens", None)
+        if isinstance(kw_tok, int) and not isinstance(kw_tok, bool) and kw_tok > 0:
+            has_kw_tok = True
+            requested_tokens = int(kw_tok)
+        elif isinstance(base_self_tok, int) and not isinstance(base_self_tok, bool):
+            has_kw_tok = False
+            requested_tokens = int(base_self_tok)
+        else:
+            has_kw_tok = False
+            requested_tokens = int(self.max_tokens)
 
         if is_reasoning_model:
             kwargs.pop("temperature", None)
 
+        from monika.infrastructure.providers.capabilities import (
+            is_max_tokens_headroom_resolved,
+            resolve_effective_max_tokens,
+        )
+
+        already_resolved = bool(is_max_tokens_headroom_resolved() and (has_kw_tok or base_self_tok is None))
+
         if self.thinking_level and str(self.thinking_level).lower() != "none":
-            lvl = str(self.thinking_level).lower()
-            effort_map = {
-                "low": "low",
-                "medium": "medium",
-                "high": "high",
-                "xhigh": "high",
-                "extended": "high",
-                "max": "high",
-            }
-            effort = effort_map.get(lvl, "medium")
+            from monika.infrastructure.providers.capabilities import map_effort_for_model
+
+            effort = (
+                map_effort_for_model(self.thinking_level, model_name=self.model, provider_name=provider_name)
+                or "medium"
+            )
 
             if provider_name == "deepseek":
                 kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
@@ -252,8 +259,6 @@ class OpenAIProvider(OpenAIChatMixin):
                 kwargs["reasoning_effort"] = effort
                 kwargs.pop("temperature", None)
 
-            from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
-
             safe_tokens = resolve_effective_max_tokens(
                 model_name=self.model,
                 provider_name=provider_name,
@@ -261,6 +266,7 @@ class OpenAIProvider(OpenAIChatMixin):
                 thinking_budget=getattr(self, "thinking_budget", None),
                 thinking_level=self.thinking_level,
                 settings=self.settings,
+                max_tokens_includes_thinking=already_resolved,
             )
             if "max_completion_tokens" in kwargs or is_reasoning_model or supports_reasoning_effort:
                 kwargs["max_completion_tokens"] = safe_tokens
@@ -270,14 +276,13 @@ class OpenAIProvider(OpenAIChatMixin):
         elif provider_name in ("antigravity", "agy") and supports_reasoning_effort:
             kwargs["reasoning_effort"] = "low"
         elif is_reasoning_model:
-            from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
-
             safe_tokens = resolve_effective_max_tokens(
                 model_name=self.model,
                 provider_name=provider_name,
                 requested_max_tokens=max(requested_tokens, 4096),
                 thinking_level="medium",
                 settings=self.settings,
+                max_tokens_includes_thinking=already_resolved,
             )
             kwargs["max_completion_tokens"] = safe_tokens
             kwargs.pop("max_tokens", None)
@@ -743,9 +748,24 @@ class OpenAIProvider(OpenAIChatMixin):
 
         eff_temp = temperature if temperature is not None else self.kwargs.get("temperature", self.default_temperature)
 
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        from monika.infrastructure.providers.capabilities import (
+            headroom_already_resolved,
+            is_max_tokens_headroom_resolved,
+            resolve_effective_max_tokens,
+        )
 
-        base_tok = max_tokens if max_tokens is not None else self.max_tokens
+        has_explicit_max = isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0
+        base_self_tok = getattr(self, "_base_max_tokens", None)
+        base_tok = (
+            max_tokens
+            if max_tokens is not None
+            else (
+                base_self_tok
+                if isinstance(base_self_tok, int) and not isinstance(base_self_tok, bool)
+                else self.max_tokens
+            )
+        )
+        already_resolved = bool(is_max_tokens_headroom_resolved() and has_explicit_max)
         provider_name = self._get_provider_name()
         max_tok = resolve_effective_max_tokens(
             model_name=self.model,
@@ -754,6 +774,7 @@ class OpenAIProvider(OpenAIChatMixin):
             thinking_budget=getattr(self, "thinking_budget", None),
             thinking_level=self.thinking_level,
             settings=self.settings,
+            max_tokens_includes_thinking=already_resolved,
         )
         openai_valid_params = {
             "model",
@@ -791,7 +812,8 @@ class OpenAIProvider(OpenAIChatMixin):
 
         call_kwargs = {k: v for k, v in kwargs.items() if k in openai_valid_params}
         call_kwargs.update({"model": self.model, "messages": messages, "max_tokens": max_tok, "temperature": eff_temp})
-        self._apply_reasoning_params(call_kwargs)
+        with headroom_already_resolved():
+            self._apply_reasoning_params(call_kwargs)
         try:
             response = await self._create_chat_completion(call_kwargs)
             if not response:
@@ -957,9 +979,24 @@ class OpenAIProvider(OpenAIChatMixin):
             or provider_name in ("openrouter", "9router")
             or "openrouter" in str(getattr(self.client, "base_url", "")).lower()
         )
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        from monika.infrastructure.providers.capabilities import (
+            headroom_already_resolved,
+            is_max_tokens_headroom_resolved,
+            resolve_effective_max_tokens,
+        )
 
-        base_tok = max_tokens if max_tokens is not None else self.max_tokens
+        has_explicit_max = isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0
+        base_self_tok = getattr(self, "_base_max_tokens", None)
+        base_tok = (
+            max_tokens
+            if max_tokens is not None
+            else (
+                base_self_tok
+                if isinstance(base_self_tok, int) and not isinstance(base_self_tok, bool)
+                else self.max_tokens
+            )
+        )
+        already_resolved = bool(is_max_tokens_headroom_resolved() and has_explicit_max)
         max_tok = resolve_effective_max_tokens(
             model_name=self.model,
             provider_name=provider_name,
@@ -967,6 +1004,7 @@ class OpenAIProvider(OpenAIChatMixin):
             thinking_budget=getattr(self, "thinking_budget", None),
             thinking_level=self.thinking_level,
             settings=self.settings,
+            max_tokens_includes_thinking=already_resolved,
         )
 
         gen_prefix_hash = hashlib.sha256(str(eff_sys).encode("utf-8")).hexdigest()[:16] if eff_sys else None
@@ -1088,7 +1126,8 @@ class OpenAIProvider(OpenAIChatMixin):
                         },
                     }
 
-            self._apply_reasoning_params(kwargs)
+            with headroom_already_resolved():
+                self._apply_reasoning_params(kwargs)
             try:
                 response = await self._create_chat_completion(kwargs)
                 if not response:

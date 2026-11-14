@@ -603,27 +603,16 @@ class LLMFactory:
                 logger.warning(f"Provider {provider_name} is disabled.")
                 return None
 
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
-
-        raw_max_tokens = role_config.get("max_tokens", 8192)
+        raw_max_val = role_config.get("max_tokens", 8192)
+        raw_max_tokens = (
+            int(raw_max_val)
+            if isinstance(raw_max_val, (int, float)) and not isinstance(raw_max_val, bool) and int(raw_max_val) > 0
+            else 8192
+        )
         max_tool_turns = role_config.get("max_tool_turns", 15)
         temperature = float(role_config.get("temperature", 0.0))
 
         thinking_level = self._resolve_thinking_level(model_name, role_config, provider_name, slot_name=slot_name)
-        from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
-
-        canonical_role = resolve_canonical_task_role(task_role or "", warn=False)
-        if canonical_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:
-            thinking_level = "none"
-        effective_max_tokens = resolve_effective_max_tokens(
-            model_name=model_name,
-            provider_name=provider_name,
-            requested_max_tokens=raw_max_tokens,
-            thinking_level=thinking_level,
-            settings=getattr(self, "settings", None) or getattr(getattr(self, "factory", None), "_settings", None),
-        )
-        role_cfg_effective = dict(role_config)
-        role_cfg_effective["max_tokens"] = effective_max_tokens
 
         _, lookup_model_name = self._split_provider_prefix(model_name)
         cat_entry = self._catalog.get(model_name) or self._catalog.get(lookup_model_name) or {}
@@ -703,7 +692,20 @@ class LLMFactory:
                 elif clean_model_name.lower() in ("mercury-decide", "mercury/decide"):
                     clean_model_name = "mercury/decide"
 
+        from monika.infrastructure.providers.capabilities import resolve_effective_role_params
         from monika.infrastructure.providers.provider_registry import ProviderRegistry
+
+        factory_settings = getattr(self, "_settings", None) or getattr(self, "settings", None)
+        role_params = resolve_effective_role_params(
+            task_role=task_role,
+            model_name=clean_model_name,
+            provider_name=provider_name,
+            role_config=role_config,
+            thinking_level=thinking_level,
+            settings=factory_settings,
+        )
+        role_cfg_effective = dict(role_config)
+        role_cfg_effective["max_tokens"] = role_params.effective_max_tokens
 
         slot_gemini_tier = None
         if isinstance(role_config, dict):
@@ -719,7 +721,7 @@ class LLMFactory:
             settings=self._settings,
             role_config=role_cfg_effective,
             task_role=task_role or "default",
-            thinking_level=thinking_level,
+            thinking_level=role_params.thinking_level,
             api_key=pooled_key,
             provider_config=provider_config,
             gemini_tier=slot_gemini_tier,
@@ -727,67 +729,24 @@ class LLMFactory:
         if client is None:
             return None
 
-        # SOTA Dynamic Thinking Budget Wiring
-        if client is not None:
-            try:
-                from monika.infrastructure.llm.adaptive_thinking import (
-                    PerSymbolAdaptiveThinkingAllocator,
-                    clamp_thinking_budget_to_answer_room,
-                )
-
-                canonical_post_role = resolve_canonical_task_role(task_role or "", warn=False)
-                is_zero_role = canonical_post_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES
-                is_disabled = is_zero_role or str(thinking_level or "none").lower() in ("none", "off")
-                if not is_disabled:
-                    level_to_budget = {
-                        "minimal": 1024,
-                        "low": 1024,
-                        "medium": 4096,
-                        "high": 10000,
-                        "max": 16000,
-                        "xhigh": 16000,
-                        "extended": 16000,
-                    }
-                    base_b = level_to_budget.get(thinking_level.lower(), 4000)
-                    adaptive_budget = PerSymbolAdaptiveThinkingAllocator.get_thinking_budget_for_task(
-                        canonical_post_role, base_budget=base_b
-                    )
-
-                    final_eff_max = resolve_effective_max_tokens(
-                        model_name=clean_model_name,
-                        provider_name=provider_name,
-                        requested_max_tokens=raw_max_tokens,
-                        thinking_budget=adaptive_budget,
-                        thinking_level=thinking_level,
-                        settings=self._settings,
-                    )
-                    if isinstance(final_eff_max, int) and final_eff_max > 1024:
-                        adaptive_budget = clamp_thinking_budget_to_answer_room(
-                            adaptive_budget, max_tokens=final_eff_max, min_answer_tokens=1024
-                        )
-                        if hasattr(client, "max_tokens"):
-                            client.max_tokens = final_eff_max
-
-                    if adaptive_budget <= 0:
-                        if hasattr(client, "thinking_level"):
-                            client.thinking_level = "none"
-                        if hasattr(client, "set_thinking_budget"):
-                            client.set_thinking_budget(0)
-                        elif hasattr(client, "thinking_budget"):
-                            client.thinking_budget = 0
-                    elif hasattr(client, "set_thinking_budget"):
-                        client.set_thinking_budget(adaptive_budget)
-                    elif hasattr(client, "thinking_budget"):
-                        client.thinking_budget = adaptive_budget
-                else:
-                    if hasattr(client, "thinking_level"):
-                        client.thinking_level = "none"
-                    if hasattr(client, "set_thinking_budget"):
-                        client.set_thinking_budget(0)
-                    elif hasattr(client, "thinking_budget"):
-                        client.thinking_budget = 0
-            except Exception:
-                pass
+        # SOTA Dynamic Thinking Budget Wiring (single-pass resolved via capabilities.resolve_effective_role_params)
+        try:
+            client._base_max_tokens = role_params.raw_max_tokens
+            if hasattr(client, "max_tokens"):
+                client.max_tokens = role_params.effective_max_tokens
+            if role_params.thinking_budget <= 0:
+                if hasattr(client, "thinking_level"):
+                    client.thinking_level = "none"
+                if hasattr(client, "set_thinking_budget"):
+                    client.set_thinking_budget(0)
+                elif hasattr(client, "thinking_budget"):
+                    client.thinking_budget = 0
+            elif hasattr(client, "set_thinking_budget"):
+                client.set_thinking_budget(role_params.thinking_budget)
+            elif hasattr(client, "thinking_budget"):
+                client.thinking_budget = role_params.thinking_budget
+        except Exception as exc:
+            logger.debug("Post-creation thinking budget wiring failed for %s: %s", clean_model_name, exc)
 
         return client
 

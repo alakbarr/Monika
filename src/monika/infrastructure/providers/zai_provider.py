@@ -107,9 +107,9 @@ class ZAIProvider(OpenAIProvider):
             extra_body = kwargs.setdefault("extra_body", {})
             extra_body["thinking"] = True
 
-            # Map thinking level to GLM reasoning_effort if supported
-            effort_map = {"low": "low", "medium": "medium", "high": "high"}
-            effort = effort_map.get(str(self.thinking_level).lower())
+            from monika.infrastructure.providers.capabilities import map_effort_for_model
+
+            effort = map_effort_for_model(self.thinking_level, model_name=self.model, provider_name="zai")
             if effort:
                 kwargs["reasoning_effort"] = effort
         elif self.thinking_level == "none":

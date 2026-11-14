@@ -85,18 +85,20 @@ class TokenBudgetManager:
         s = (subsystem or "").lower().strip()
         if "stage1" in s or "fundamental" in s or "macro" in s:
             return "stage1"
-        elif "stage2" in s or "technical" in s or "asset" in s:
+        if "stage2" in s or "technical" in s or "asset" in s:
             return "stage2"
-        elif "debate" in s or "judge" in s or "bull" in s or "bear" in s:
+        if "debate" in s or "judge" in s or "bull" in s or "bear" in s:
             return "debate"
-        elif "sched" in s or "guardian" in s or "watcher" in s or "trigger" in s:
+        if "sched" in s or "guardian" in s or "watcher" in s or "trigger" in s:
             return "schedulers"
-        return "reserve"
+        if "reserve" in s:
+            return "reserve"
+        return "general"
 
     def get_quota(self, subsystem: str) -> int:
         """Returns the daily token quota for the given subsystem."""
         norm = self._normalize_subsystem(subsystem)
-        share = SUBSYSTEM_SHARES.get(norm, 0.10)
+        share = SUBSYSTEM_SHARES.get(norm, 0.20 if norm == "general" else 0.10)
         return int(self.daily_budget * share)
 
     def record_usage(
@@ -144,8 +146,8 @@ class TokenBudgetManager:
                     f"[TokenBudgeter] Subsystem '{norm}' consumed {sub_dict['total']}/{quota} tokens ({pct:.1f}% of quota). DEGRADED state."
                 )
 
-            # When a non-reserve subsystem exceeds its quota, debit the excess against emergency reserve
-            if norm != "reserve" and sub_dict["total"] > quota:
+            # When a trading subsystem exceeds its quota, debit only the incremental excess against reserve
+            if norm not in ("reserve", "general") and sub_dict["total"] > quota:
                 excess = min(total, sub_dict["total"] - quota)
                 if excess > 0:
                     reserve_dict = self._usage_by_subsystem.setdefault(
@@ -165,14 +167,14 @@ class TokenBudgetManager:
             if spent + estimated_tokens <= quota:
                 return True
 
-            # If exceeding subsystem quota, check if emergency reserve can buffer the deficit
-            deficit = (spent + estimated_tokens) - quota
+            if norm in ("reserve", "general"):
+                return False
+
+            # Only check newly needed reserve headroom beyond any overflow already debited
+            new_reserve_needed = (spent + estimated_tokens) - max(spent, quota)
             reserve_spent = self._usage_by_subsystem.get("reserve", {}).get("total", 0)
             reserve_quota = self.get_quota("reserve")
-            if reserve_spent + deficit <= reserve_quota:
-                return True
-
-            return False
+            return reserve_spent + new_reserve_needed <= reserve_quota
 
     def get_degradation_tier(self, subsystem: str) -> str:
         """
@@ -199,8 +201,8 @@ class TokenBudgetManager:
         with self._mu:
             self._maybe_reset_daily()
             subsystem_status = {}
-            for sub, share in SUBSYSTEM_SHARES.items():
-                quota = int(self.daily_budget * share)
+            for sub in (*SUBSYSTEM_SHARES.keys(), "general"):
+                quota = self.get_quota(sub)
                 usage = self._usage_by_subsystem.get(sub, {"total": 0, "prompt": 0, "completion": 0, "cached": 0})
                 subsystem_status[sub] = {
                     "quota": quota,

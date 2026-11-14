@@ -409,8 +409,10 @@ class OpenRouterProvider(OpenAIProvider):
 
         quantized = QuantizedThinkingAllocator.quantize(budget)
         self.thinking_budget = quantized
-        if quantized >= 13000:
+        if quantized >= 24000:
             self.thinking_level = "max"
+        elif quantized >= 13000:
+            self.thinking_level = "xhigh"
         elif quantized >= 7000:
             self.thinking_level = "high"
         elif quantized >= 2500:
@@ -421,45 +423,32 @@ class OpenRouterProvider(OpenAIProvider):
     def _apply_reasoning_params(self, kwargs: dict) -> None:
         """
         OpenRouter reasoning parameters format.
-        Mengonfigurasi objek reasoning: {"effort": "low"|"medium"|"high"} secara aman
+        Mengonfigurasi objek reasoning: {"effort": ...} secara aman
         dan menerapkan dynamic adaptive floor pada max_tokens.
         """
         if self.thinking_level and str(self.thinking_level).lower() not in ("none", "off"):
+            from monika.infrastructure.providers.capabilities import map_effort_for_model
+
             lvl = str(self.thinking_level).lower()
-            effort_map = {
-                "low": "low",
-                "medium": "medium",
-                "high": "high",
-                "xhigh": "high",
-                "extended": "high",
-                "max": "high",
-            }
-            effort = effort_map.get(lvl, "medium")
+            effort = map_effort_for_model(lvl, model_name=self.model, provider_name="openrouter") or "medium"
             extra = kwargs.setdefault("extra_body", {})
             if isinstance(extra, dict):
                 extra["reasoning"] = {"effort": effort}
 
-            # Calibrated reasoning token floor based on task role requirements
-            floor_map = {
-                "minimal": 1024,
-                "low": 2048,
-                "medium": 4096,
-                "high": 8192,
-                "xhigh": 16384,
-                "extended": 16384,
-                "max": 32768,
-            }
-            min_floor = floor_map.get(lvl, 2048)
             from monika.infrastructure.providers.capabilities import (
                 DEFAULT_CAPABILITIES,
+                EFFORT_TO_MAX_TOKENS_FLOOR,
                 get_model_capabilities,
+                is_max_tokens_headroom_resolved,
                 resolve_effective_max_tokens,
             )
 
+            min_floor = EFFORT_TO_MAX_TOKENS_FLOOR.get(lvl, 2048)
             current_max = kwargs.get("max_tokens")
             if not current_max:
                 kwargs["max_tokens"] = min_floor
             else:
+                already_resolved = is_max_tokens_headroom_resolved()
                 effective_tokens = resolve_effective_max_tokens(
                     model_name=self.model,
                     provider_name="openrouter",
@@ -467,8 +456,9 @@ class OpenRouterProvider(OpenAIProvider):
                     thinking_budget=getattr(self, "thinking_budget", None),
                     thinking_level=self.thinking_level,
                     settings=self.settings,
+                    max_tokens_includes_thinking=already_resolved,
                 )
-                resolved_max = max(current_max, min_floor, effective_tokens)
+                resolved_max = effective_tokens if already_resolved else max(current_max, min_floor, effective_tokens)
                 if getattr(self, "is_free", False):
                     caps = get_model_capabilities(self.model)
                     model_safe_cap = (

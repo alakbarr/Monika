@@ -17,7 +17,10 @@ from monika.infrastructure.llm.adaptive_thinking import (
     QuantizedThinkingAllocator,
     clamp_thinking_budget_to_answer_room,
 )
-from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+from monika.infrastructure.providers.capabilities import (
+    budget_to_thinking_level,
+    resolve_effective_max_tokens,
+)
 
 logger = logging.getLogger("TradingAgent.LLMClient")
 
@@ -53,6 +56,7 @@ def prepare_provider_call(
     max_tokens: int = 4096,
     cache_breakpoint_budget: int = 4,
     settings: Optional[dict] = None,
+    max_tokens_includes_thinking: bool = False,
 ) -> PreparedCall:
     """Build an immutable PreparedCall aligning RoleCapabilityProfile and headroom-safe thinking budget."""
     canonical_role = resolve_canonical_task_role(task_role, warn=False)
@@ -77,9 +81,10 @@ def prepare_provider_call(
         provider_name=provider_name,
         requested_max_tokens=max_tokens,
         thinking_budget=quantized_budget,
-        thinking_level="none" if quantized_budget <= 0 else "medium",
+        thinking_level=budget_to_thinking_level(quantized_budget),
         settings=settings,
         min_answer_headroom=min_answer_reserve,
+        max_tokens_includes_thinking=max_tokens_includes_thinking,
     )
     if quantized_budget > 0:
         quantized_budget = clamp_thinking_budget_to_answer_room(
@@ -576,6 +581,10 @@ class BaseLLMClient(LlmPort, ABC):
     ):
         self.model = model
         self.max_tokens = max_tokens
+        base_mt = kwargs.get("base_max_tokens")
+        self._base_max_tokens: Optional[int] = (
+            int(base_mt) if isinstance(base_mt, (int, float)) and not isinstance(base_mt, bool) else max_tokens
+        )
         self.max_tool_turns = max_tool_turns
         self.thinking_level = thinking_level
         self.settings = settings or {}
@@ -1196,8 +1205,22 @@ class BaseLLMClient(LlmPort, ABC):
                     model=model_name,
                     step=task_name or resolved_role or "general",
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("ContextTracker record_usage failed: %s", exc)
+
+            try:
+                from monika.core.telemetry.token_budgeter import TokenBudgetManager
+
+                budgeter = TokenBudgetManager.get_instance(getattr(self, "settings", None) or None)
+                budgeter.record_usage(
+                    subsystem=str(resolved_subsystem or "general"),
+                    prompt_tokens=input_tokens,
+                    completion_tokens=output_tokens,
+                    model=model_name,
+                    cached_tokens=cached_tokens,
+                )
+            except Exception as exc:
+                logger.debug("TokenBudgetManager record_usage failed: %s", exc)
 
             # Tracing Integration: Record an 'llm' span in the active distributed trace
             if not kwargs.get("from_agent_harness", False):

@@ -109,15 +109,9 @@ class GeminiProvider(BaseLLMClient):
         if not self.free_api_keys and not self.paid_api_key and not self.api_key:
             logger.warning("No Gemini API keys set — Gemini tasks will be skipped")
 
-        self._thinking_budgets = {
-            "none": 0,
-            "minimal": 0,
-            "low": 1024,
-            "medium": 2048,
-            "high": 8192,
-            "xhigh": 16384,
-            "max": 32768,
-        }
+        from monika.infrastructure.providers.capabilities import EFFORT_TO_BUDGET
+
+        self._thinking_budgets = dict(EFFORT_TO_BUDGET)
         self.thinking_budget = self._thinking_budgets.get(str(self.thinking_level).lower(), 0)
 
     def set_api_key(self, api_key: str) -> None:
@@ -495,13 +489,21 @@ class GeminiProvider(BaseLLMClient):
             except Exception:
                 quantized_budget = 4096 if budget >= 4000 else 1024
             self.thinking_budget = quantized_budget
-            if quantized_budget >= 10000:
+            if quantized_budget >= 24000:
                 self.resolved_thinking_level = "HIGH"
-            elif quantized_budget >= 4000:
+                self.thinking_level = "max"
+            elif quantized_budget >= 13000:
+                self.resolved_thinking_level = "HIGH"
+                self.thinking_level = "xhigh"
+            elif quantized_budget >= 7000:
+                self.resolved_thinking_level = "HIGH"
+                self.thinking_level = "high"
+            elif quantized_budget >= 2500:
                 self.resolved_thinking_level = "MEDIUM"
+                self.thinking_level = "medium"
             else:
                 self.resolved_thinking_level = "LOW"
-            self.thinking_level = self.resolved_thinking_level.lower()
+                self.thinking_level = "low"
 
     def _build_thinking_config(
         self,
@@ -530,6 +532,8 @@ class GeminiProvider(BaseLLMClient):
                 0,
                 (thinking_budget_override if thinking_budget_override is not None else self.thinking_budget) or 0,
             )
+            max_v25_budget = 24576 if "flash" in resolved else 32768
+            raw_budget = min(raw_budget, max_v25_budget)
             if isinstance(eff_max_tokens, int) and eff_max_tokens > 0:
                 from monika.infrastructure.llm.adaptive_thinking import clamp_thinking_budget_to_answer_room
 
@@ -592,16 +596,32 @@ class GeminiProvider(BaseLLMClient):
         flat_sys = _flatten_system_prompt(static_sys)
         actual_prompt = f"{prompt}\n\n{dynamic_sys}" if dynamic_sys else prompt
         contents = [{"role": "user", "parts": [{"text": actual_prompt}]}]
-        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        from monika.infrastructure.providers.capabilities import (
+            is_max_tokens_headroom_resolved,
+            resolve_effective_max_tokens,
+        )
 
+        has_explicit_max = isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0
+        base_self_max = getattr(self, "_base_max_tokens", None)
+        req_tok = (
+            max_tokens
+            if max_tokens is not None
+            else (
+                base_self_max
+                if isinstance(base_self_max, int) and not isinstance(base_self_max, bool)
+                else getattr(self, "max_tokens", None)
+            )
+        )
+        already_resolved = bool(is_max_tokens_headroom_resolved() and has_explicit_max)
         eff_max_tokens = resolve_effective_max_tokens(
             model_name=self.model,
             provider_name="gemini",
-            requested_max_tokens=max_tokens if max_tokens is not None else getattr(self, "max_tokens", None),
+            requested_max_tokens=req_tok,
             thinking_budget=getattr(self, "thinking_budget", None),
             thinking_level=self.thinking_level,
             settings=getattr(self, "settings", None),
             min_answer_headroom=2048 if response_schema else 4096,
+            max_tokens_includes_thinking=already_resolved,
         )
         eff_max_tokens = min(eff_max_tokens, 65536)
         eff_temp = temperature if temperature is not None else self.default_temperature
@@ -1196,39 +1216,39 @@ class GeminiProvider(BaseLLMClient):
         is_thinking_active = str(eff_thinking_level or "none").lower() not in ("none", "off")
         eff_temperature = self.default_temperature if req_temperature is None else req_temperature
 
-        if isinstance(req_max_tokens, int) and req_max_tokens > 0:
-            eff_max_tokens = req_max_tokens
-            if is_thinking_active:
-                from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+        from monika.infrastructure.providers.capabilities import (
+            DEFAULT_CAPABILITIES,
+            get_model_capabilities,
+            is_max_tokens_headroom_resolved,
+            resolve_effective_max_tokens,
+        )
 
-                eff_max_tokens = resolve_effective_max_tokens(
-                    model_name=self.model,
-                    provider_name="gemini",
-                    requested_max_tokens=req_max_tokens,
-                    thinking_budget=(
-                        req_thinking_budget
-                        if req_thinking_budget is not None
-                        else getattr(self, "thinking_budget", None)
-                    ),
-                    thinking_level=eff_thinking_level,
-                    settings=getattr(self, "settings", None),
-                )
-        else:
-            eff_max_tokens = self.max_tokens or 36000
-            if is_thinking_active:
-                tb = (
-                    req_thinking_budget if isinstance(req_thinking_budget, int) else getattr(self, "thinking_budget", 0)
-                ) or 0
-                eff_resolved_lvl = str(eff_thinking_level or getattr(self, "resolved_thinking_level", "")).upper()
-                if eff_resolved_lvl in ("HIGH", "XHIGH", "EXTENDED", "MAX"):
-                    min_headroom = max(tb, 8192)
-                elif eff_resolved_lvl == "MEDIUM":
-                    min_headroom = max(tb, 4096)
-                else:
-                    min_headroom = max(tb, 2048)
-                eff_max_tokens = max(eff_max_tokens + min_headroom, eff_max_tokens, min_headroom + 4096, 12288)
-
-        from monika.infrastructure.providers.capabilities import DEFAULT_CAPABILITIES, get_model_capabilities
+        has_req_max = isinstance(req_max_tokens, int) and not isinstance(req_max_tokens, bool) and req_max_tokens > 0
+        base_self_max = getattr(self, "_base_max_tokens", None)
+        raw_req_tok = (
+            req_max_tokens
+            if has_req_max
+            else (
+                base_self_max
+                if isinstance(base_self_max, int) and not isinstance(base_self_max, bool)
+                else (getattr(self, "max_tokens", None) or 36000)
+            )
+        )
+        already_resolved = bool(is_max_tokens_headroom_resolved() and has_req_max)
+        eff_tb = (
+            req_thinking_budget
+            if req_thinking_budget is not None
+            else (0 if not is_thinking_active else getattr(self, "thinking_budget", None))
+        )
+        eff_max_tokens = resolve_effective_max_tokens(
+            model_name=self.model,
+            provider_name="gemini",
+            requested_max_tokens=raw_req_tok,
+            thinking_budget=eff_tb,
+            thinking_level=eff_thinking_level,
+            settings=getattr(self, "settings", None),
+            max_tokens_includes_thinking=already_resolved,
+        )
 
         gem_caps = get_model_capabilities(self.model)
         model_cap = (

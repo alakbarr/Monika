@@ -9,7 +9,10 @@ to eliminate scattered ad-hoc if/else branching across providers.
 """
 
 import re
-from typing import Any, Dict, List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from typing import Any, Dict, Iterator, List, Optional
 
 from monika.infrastructure.providers.capabilities_catalog import (
     DEFAULT_CAPABILITIES,
@@ -19,15 +22,104 @@ from monika.infrastructure.providers.capabilities_catalog import (
 
 __all__ = [
     "DEFAULT_CAPABILITIES",
+    "EFFORT_TO_BUDGET",
+    "EFFORT_TO_MAX_TOKENS_FLOOR",
     "MODEL_CAPABILITIES",
+    "EffectiveRoleParams",
     "ModelCapabilities",
+    "budget_to_thinking_level",
     "clamp_reasoning_effort",
+    "effort_to_thinking_budget",
     "get_model_capabilities",
+    "headroom_already_resolved",
+    "is_max_tokens_headroom_resolved",
+    "map_effort_for_model",
     "resolve_effective_context_window",
     "resolve_effective_max_tokens",
+    "resolve_effective_role_params",
     "resolve_stale_timeout_floor",
     "validate_role_token_headroom",
 ]
+
+# Single Source of Truth mapping qualitative effort/thinking levels to token budgets.
+EFFORT_TO_BUDGET: dict[str, int] = {
+    "none": 0,
+    "off": 0,
+    "minimal": 1024,
+    "low": 2048,
+    "medium": 4096,
+    "high": 8192,
+    "xhigh": 16384,
+    "extended": 16384,
+    "max": 32768,
+}
+
+# Total output-token floor when callers invoke provider reasoning helpers without max_tokens.
+EFFORT_TO_MAX_TOKENS_FLOOR: dict[str, int] = dict(EFFORT_TO_BUDGET)
+
+_MAX_TOKENS_HEADROOM_RESOLVED: ContextVar[bool] = ContextVar("monika_max_tokens_headroom_resolved", default=False)
+
+
+def is_max_tokens_headroom_resolved() -> bool:
+    """Return True when an outer call frame has already resolved thinking headroom on max_tokens."""
+    return bool(_MAX_TOKENS_HEADROOM_RESOLVED.get())
+
+
+@contextmanager
+def headroom_already_resolved(enabled: bool = True) -> Iterator[None]:
+    """Scoped ContextVar guard preventing double/triple thinking headroom addition across call layers."""
+    token = _MAX_TOKENS_HEADROOM_RESOLVED.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _MAX_TOKENS_HEADROOM_RESOLVED.reset(token)
+
+
+def effort_to_thinking_budget(
+    thinking_level: Optional[str],
+    *,
+    quantized: bool = False,
+    default: int = 0,
+) -> int:
+    """Resolve a qualitative thinking level to a token budget using the canonical SSoT table."""
+    lvl = thinking_level.strip().lower() if isinstance(thinking_level, str) else "none"
+    if lvl in ("none", "off", ""):
+        return 0
+    raw = EFFORT_TO_BUDGET.get(lvl, default)
+    if not quantized or raw <= 0:
+        return raw
+    from monika.infrastructure.llm.adaptive_thinking import QuantizedThinkingAllocator
+
+    return QuantizedThinkingAllocator.quantize(raw)
+
+
+def budget_to_thinking_level(budget: Optional[int | float]) -> str:
+    """Map a numeric thinking token budget back to a qualitative effort level."""
+    if not isinstance(budget, (int, float)) or isinstance(budget, bool) or budget <= 0:
+        return "none"
+    val = int(budget)
+    if val <= 1024:
+        return "minimal"
+    if val <= 2048:
+        return "low"
+    if val <= 6999:
+        return "medium"
+    if val <= 12999:
+        return "high"
+    if val <= 23999:
+        return "xhigh"
+    return "max"
+
+
+@dataclass(frozen=True)
+class EffectiveRoleParams:
+    """Resolved base/effective max_tokens and quantized thinking configuration for a role slot."""
+
+    raw_max_tokens: int
+    effective_max_tokens: int
+    thinking_level: str
+    thinking_budget: int
+    canonical_role: str
 
 
 def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
@@ -403,6 +495,70 @@ def clamp_reasoning_effort(
     return effort
 
 
+def map_effort_for_model(
+    thinking_level: Optional[str],
+    *,
+    model_name: str = "",
+    provider_name: str = "",
+) -> Optional[str]:
+    """Map canonical Monika effort levels to the highest vendor-accepted effort string."""
+    lvl = str(thinking_level or "none").strip().lower()
+    if lvl in ("", "none", "off", "disabled"):
+        return None
+    if lvl == "extended":
+        lvl = "xhigh"
+
+    clean_prov = str(provider_name or "").strip().lower()
+    clean_model = str(model_name or "").strip().lower()
+
+    if clean_prov == "anthropic":
+        return {"minimal": "low"}.get(lvl, lvl if lvl in ("low", "medium", "high", "xhigh", "max") else "medium")
+
+    if clean_prov in ("openrouter", "9router"):
+        supports_max = any(
+            k in clean_model
+            for k in (
+                "claude",
+                "opus-4",
+                "opus-5",
+                "sonnet-4",
+                "sonnet-5",
+                "gpt-5",
+                "gpt-6",
+                "gpt-oss",
+                "grok-4",
+                "gemini-4",
+                "argon",
+            )
+        )
+        if supports_max:
+            return lvl if lvl in ("minimal", "low", "medium", "high", "xhigh", "max") else "medium"
+        return {"minimal": "low", "xhigh": "high", "max": "high"}.get(
+            lvl, lvl if lvl in ("low", "medium", "high") else "medium"
+        )
+
+    if clean_prov in ("openai", "openai_codex", "codex"):
+        supports_xhigh = any(
+            k in clean_model for k in ("gpt-5", "gpt-6", "luna", "sol", "astra", "terra", "gpt-oss", "codex")
+        )
+        if supports_xhigh:
+            return {
+                "minimal": "minimal",
+                "low": "low",
+                "medium": "medium",
+                "high": "high",
+                "xhigh": "xhigh",
+                "max": "xhigh",
+            }.get(lvl, "medium")
+        return {"minimal": "low", "xhigh": "high", "max": "high"}.get(
+            lvl, lvl if lvl in ("low", "medium", "high") else "medium"
+        )
+
+    return {"minimal": "low", "xhigh": "high", "max": "high"}.get(
+        lvl, lvl if lvl in ("low", "medium", "high") else "medium"
+    )
+
+
 def resolve_effective_max_tokens(
     model_name: Optional[str],
     provider_name: Optional[str] = None,
@@ -411,6 +567,7 @@ def resolve_effective_max_tokens(
     thinking_level: Optional[str] = None,
     settings: Optional[dict] = None,
     min_answer_headroom: int = 4096,
+    max_tokens_includes_thinking: bool = False,
 ) -> int:
     """
     Multi-Tier Max Output Tokens Resolution Cascade:
@@ -472,21 +629,10 @@ def resolve_effective_max_tokens(
         lvl = thinking_level.strip().lower()
     else:
         lvl = "none"
-    level_to_budget = {
-        "none": 0,
-        "off": 0,
-        "minimal": 1024,
-        "low": 2048,
-        "medium": 4096,
-        "high": 8192,
-        "xhigh": 16384,
-        "extended": 16384,
-        "max": 16000,
-    }
     resolved_budget = (
         int(thinking_budget)
         if isinstance(thinking_budget, (int, float)) and not isinstance(thinking_budget, bool) and thinking_budget > 0
-        else level_to_budget.get(lvl, 0)
+        else EFFORT_TO_BUDGET.get(lvl, 0)
     )
 
     eff_requested = (
@@ -500,6 +646,18 @@ def resolve_effective_max_tokens(
     )
 
     # Tier 5: Compute Effective Max Tokens (fail-closed anti-starvation guarantee)
+    if (
+        max_tokens_includes_thinking
+        and isinstance(eff_requested, (int, float))
+        and not isinstance(eff_requested, bool)
+        and eff_requested > 0
+    ):
+        if resolved_budget > 0:
+            min_viable = min(resolved_budget + 1024, model_ceiling)
+            effective = max(int(eff_requested), min_viable)
+            return min(effective, model_ceiling)
+        return min(int(eff_requested), model_ceiling)
+
     if resolved_budget > 0:
         needed = resolved_budget + min_answer_headroom
         if isinstance(eff_requested, (int, float)) and not isinstance(eff_requested, bool) and eff_requested > 0:
@@ -517,22 +675,104 @@ def resolve_effective_max_tokens(
     return effective
 
 
+def resolve_effective_role_params(
+    *,
+    task_role: Optional[str],
+    model_name: str,
+    provider_name: str,
+    role_config: Dict[str, Any],
+    thinking_level: Optional[str],
+    settings: Optional[dict] = None,
+    min_answer_tokens: int = 1024,
+) -> EffectiveRoleParams:
+    """Resolve canonical role thinking level, quantized budget, and single-pass effective max_tokens."""
+    from monika.core.config.role_profiles import resolve_canonical_task_role
+    from monika.infrastructure.llm.adaptive_thinking import (
+        PerSymbolAdaptiveThinkingAllocator,
+        QuantizedThinkingAllocator,
+        clamp_thinking_budget_to_answer_room,
+    )
+
+    canonical_role = resolve_canonical_task_role(task_role or "", warn=False)
+    raw_val = role_config.get("max_tokens", 8192)
+    raw_max_tokens = (
+        int(raw_val)
+        if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool) and int(raw_val) > 0
+        else 8192
+    )
+
+    is_zero_role = canonical_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES
+    explicit_zero = role_config.get("thinking_budget") == 0
+    is_disabled = is_zero_role or explicit_zero or str(thinking_level or "none").strip().lower() in ("none", "off", "")
+
+    if is_disabled:
+        eff_max = resolve_effective_max_tokens(
+            model_name=model_name,
+            provider_name=provider_name,
+            requested_max_tokens=raw_max_tokens,
+            thinking_budget=0,
+            thinking_level="none",
+            settings=settings,
+        )
+        return EffectiveRoleParams(
+            raw_max_tokens=raw_max_tokens,
+            effective_max_tokens=eff_max,
+            thinking_level="none",
+            thinking_budget=0,
+            canonical_role=canonical_role,
+        )
+
+    eff_level = str(thinking_level or "medium").strip().lower()
+    base_b = effort_to_thinking_budget(eff_level, quantized=True, default=4096)
+    adaptive_budget = PerSymbolAdaptiveThinkingAllocator.get_thinking_budget_for_task(
+        canonical_role, base_budget=base_b
+    )
+    if adaptive_budget <= 0:
+        eff_max = resolve_effective_max_tokens(
+            model_name=model_name,
+            provider_name=provider_name,
+            requested_max_tokens=raw_max_tokens,
+            thinking_budget=0,
+            thinking_level="none",
+            settings=settings,
+        )
+        return EffectiveRoleParams(
+            raw_max_tokens=raw_max_tokens,
+            effective_max_tokens=eff_max,
+            thinking_level="none",
+            thinking_budget=0,
+            canonical_role=canonical_role,
+        )
+
+    eff_max = resolve_effective_max_tokens(
+        model_name=model_name,
+        provider_name=provider_name,
+        requested_max_tokens=raw_max_tokens,
+        thinking_budget=adaptive_budget,
+        thinking_level=eff_level,
+        settings=settings,
+    )
+    clamped_budget = adaptive_budget
+    if isinstance(eff_max, int) and eff_max > min_answer_tokens:
+        clamped_budget = clamp_thinking_budget_to_answer_room(
+            adaptive_budget, max_tokens=eff_max, min_answer_tokens=min_answer_tokens
+        )
+    quantized_budget = QuantizedThinkingAllocator.quantize(clamped_budget) if clamped_budget > 0 else 0
+    return EffectiveRoleParams(
+        raw_max_tokens=raw_max_tokens,
+        effective_max_tokens=eff_max,
+        thinking_level=eff_level if quantized_budget > 0 else "none",
+        thinking_budget=quantized_budget,
+        canonical_role=canonical_role,
+    )
+
+
 def validate_role_token_headroom(
     settings: Optional[Dict[str, Any]],
     default_min_output_reserve: int = 1024,
 ) -> Dict[str, Any]:
     """Validate task_roles token budgets against thinking_budget + min_output_reserve invariant."""
-    level_budgets = {
-        "none": 0,
-        "off": 0,
-        "minimal": 1024,
-        "low": 2048,
-        "medium": 4096,
-        "high": 8192,
-        "xhigh": 16384,
-        "extended": 16384,
-        "max": 16000,
-    }
+    level_budgets = EFFORT_TO_BUDGET
     coding_or_analysis_hints = (
         "coding",
         "code_",

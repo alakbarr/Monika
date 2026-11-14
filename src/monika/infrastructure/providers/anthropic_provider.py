@@ -200,9 +200,13 @@ class AnthropicProvider(BaseLLMClient):
             except Exception:
                 quantized_budget = 4096 if budget >= 4000 else 1024
             self.thinking_budget = quantized_budget
-            if quantized_budget >= 10000:
+            if quantized_budget >= 24000:
+                self.thinking_level = "max"
+            elif quantized_budget >= 13000:
+                self.thinking_level = "xhigh"
+            elif quantized_budget >= 7000:
                 self.thinking_level = "high"
-            elif quantized_budget >= 4000:
+            elif quantized_budget >= 2500:
                 self.thinking_level = "medium"
             else:
                 self.thinking_level = "low"
@@ -308,7 +312,11 @@ class AnthropicProvider(BaseLLMClient):
             if not kwargs.get("adaptive_only", False):
                 create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
             if self.thinking_level and str(self.thinking_level).lower() != "none":
-                create_kwargs["output_config"] = {"effort": self.thinking_level}
+                from monika.infrastructure.providers.capabilities import map_effort_for_model
+
+                eff_out = map_effort_for_model(self.thinking_level, model_name=self.model, provider_name="anthropic")
+                if eff_out:
+                    create_kwargs["output_config"] = {"effort": eff_out}
         else:
             create_kwargs["max_tokens"] = safe_max
             create_kwargs["temperature"] = eff_temp
@@ -410,7 +418,15 @@ class AnthropicProvider(BaseLLMClient):
         "claude-opus-4-6",
         "claude-3-7-sonnet",
     ]
-    THINKING_BUDGETS = {"low": 1024, "medium": 4096, "high": 10000, "xhigh": 16000, "extended": 16000, "max": 32000}
+    THINKING_BUDGETS = {
+        "minimal": 1024,
+        "low": 2048,
+        "medium": 4096,
+        "high": 10000,
+        "xhigh": 16000,
+        "extended": 16000,
+        "max": 32000,
+    }
 
     def _is_thinking_capable(self) -> bool:
         clean = self.model.lower().replace("anthropic/", "")
