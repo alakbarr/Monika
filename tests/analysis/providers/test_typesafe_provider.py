@@ -39,12 +39,6 @@ async def test_generate_raises_not_implemented(dummy_provider):
 
 
 @pytest.mark.asyncio
-async def test_run_chat_loop_raises_not_implemented(dummy_provider):
-    with pytest.raises(NotImplementedError):
-        await dummy_provider.run_chat_loop("sys", [], "user", [])
-
-
-@pytest.mark.asyncio
 async def test_run_tool_agent_raises_not_implemented(dummy_provider):
     with pytest.raises(NotImplementedError):
         await dummy_provider.run_tool_agent([], [], "sys")

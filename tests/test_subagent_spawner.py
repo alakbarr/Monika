@@ -16,29 +16,43 @@ from monika.application.analysis.subagent_spawner import (
     SubagentWorker,
     DynamicSubagentPool,
 )
+from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
 
 @pytest.mark.asyncio
 async def test_subagent_worker_success():
     """Verify SubagentWorker executes within sandbox and extracts tokens properly."""
+    mock_exec = MagicMock()
+    mock_exec.execute = AsyncMock(return_value={"dxy": 103.5})
+
     spec = SubagentSpec(
         worker_id="w_test_1",
         role="Macro Specialist",
         system_prompt="You are Macro Specialist",
         query="Analyze inflation outlook",
         tools=[{"name": "get_dxy", "description": "Get DXY"}],
+        tool_executor=mock_exec,
         timeout_seconds=5.0,
         max_distilled_tokens=500,
     )
 
     mock_client = MagicMock()
-    mock_client.run_chat_loop = AsyncMock(
-        return_value={
-            "reply": "US CPI is stabilizing at 2.4%.",
-            "input_tokens": 120,
-            "output_tokens": 45,
-            "tool_calls_made": 1,
-        }
+    mock_client.model = "gemini-test"
+    mock_client.run_tool_agent = AsyncMock(
+        side_effect=[
+            MockResponse(
+                content=[MockBlock("tool_use", name="get_dxy", input={}, id="c_dxy_1")],
+                stop_reason="tool_use",
+                input_tokens=50,
+                output_tokens=15,
+            ),
+            MockResponse(
+                content=[MockBlock("text", text="US CPI is stabilizing at 2.4%.")],
+                stop_reason="end_turn",
+                input_tokens=70,
+                output_tokens=30,
+            ),
+        ]
     )
 
     worker = SubagentWorker(spec=spec, client=mock_client)
@@ -66,15 +80,13 @@ async def test_subagent_worker_reports_provider_failure():
     )
 
     mock_client = MagicMock()
-    mock_client.run_chat_loop = AsyncMock(
-        return_value={"success": False, "reply": "provider quota exhausted", "error": "quota"}
-    )
+    mock_client.model = "gemini-test"
+    mock_client.run_tool_agent = AsyncMock(side_effect=RuntimeError("quota: provider quota exhausted"))
 
     result = await SubagentWorker(spec=spec, client=mock_client).run()
 
     assert result.success is False
-    assert result.error == "quota"
-    assert "provider quota exhausted" in result.content
+    assert "quota" in (result.error or "").lower()
 
 
 @pytest.mark.asyncio
@@ -89,7 +101,15 @@ async def test_subagent_worker_rejects_empty_response():
     )
 
     mock_client = MagicMock()
-    mock_client.run_chat_loop = AsyncMock(return_value={"reply": "   "})
+    mock_client.model = "gemini-test"
+    mock_client.run_tool_agent = AsyncMock(
+        return_value=MockResponse(
+            content=[MockBlock("text", text="   ")],
+            stop_reason="end_turn",
+            input_tokens=10,
+            output_tokens=0,
+        )
+    )
 
     result = await SubagentWorker(spec=spec, client=mock_client).run()
 
@@ -109,12 +129,13 @@ async def test_subagent_worker_timeout_enforcement():
     )
 
     mock_client = MagicMock()
+    mock_client.model = "gemini-test"
 
     async def _hang(*args, **kwargs):
         await asyncio.sleep(1.0)
-        return {"reply": "Done"}
+        return MockResponse(content=[MockBlock("text", text="Done")], stop_reason="end_turn")
 
-    mock_client.run_chat_loop = AsyncMock(side_effect=_hang)
+    mock_client.run_tool_agent = AsyncMock(side_effect=_hang)
 
     worker = SubagentWorker(spec=spec, client=mock_client)
     result = await worker.run()
@@ -136,15 +157,16 @@ async def test_subagent_worker_distillation_contract():
         timeout_seconds=5.0,
     )
 
-    long_reply = "Word " * 500  # 500 words is well over 50 tokens
+    long_reply = " ".join(f"Token{i}" for i in range(500))  # 500 unique tokens well over 50 limit
     mock_client = MagicMock()
-    mock_client.run_chat_loop = AsyncMock(
-        return_value={
-            "reply": long_reply,
-            "input_tokens": 100,
-            "output_tokens": 600,
-            "tool_calls_made": 0,
-        }
+    mock_client.model = "gemini-test"
+    mock_client.run_tool_agent = AsyncMock(
+        return_value=MockResponse(
+            content=[MockBlock("text", text=long_reply)],
+            stop_reason="end_turn",
+            input_tokens=100,
+            output_tokens=600,
+        )
     )
 
     worker = SubagentWorker(spec=spec, client=mock_client)
@@ -217,13 +239,14 @@ async def test_dynamic_subagent_pool_run_parallel():
     ]
 
     mock_client = MagicMock()
-    mock_client.run_chat_loop = AsyncMock(
-        side_effect=lambda **kw: {
-            "reply": f"Report for {kw.get('new_user_message')}",
-            "input_tokens": 50,
-            "output_tokens": 30,
-            "tool_calls_made": 1,
-        }
+    mock_client.model = "gemini-test"
+    mock_client.run_tool_agent = AsyncMock(
+        side_effect=lambda msgs, tools, sys_p, **kw: MockResponse(
+            content=[MockBlock("text", text=f"Report for {msgs[-1].get('content')}")],
+            stop_reason="end_turn",
+            input_tokens=50,
+            output_tokens=30,
+        )
     )
 
     progress_messages = []

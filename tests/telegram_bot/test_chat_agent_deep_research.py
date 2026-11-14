@@ -16,41 +16,46 @@ def mock_chat_agent_db_session():
 
 @pytest.mark.asyncio
 async def test_run_tier_deep_research_parallel_workers():
+    from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
     settings = {}
     with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-        mock_client = AsyncMock()
+        mock_client = MagicMock()
         mock_client.model = "test-model"
         mock_client.model_name = "test-model"
-        mock_client.run_chat_loop.side_effect = [
-            # Worker 1: Macro
-            {
-                "reply": "Macro findings: Yields falling, dovish Fed.",
-                "input_tokens": 100,
-                "output_tokens": 50,
-                "tool_calls_made": 2,
-            },
-            # Worker 2: Tech
-            {
-                "reply": "Tech findings: Bullish FVG at 2650.",
-                "input_tokens": 120,
-                "output_tokens": 60,
-                "tool_calls_made": 3,
-            },
-            # Worker 3: Sentiment
-            {
-                "reply": "Sentiment findings: Retail 80% short.",
-                "input_tokens": 90,
-                "output_tokens": 40,
-                "tool_calls_made": 1,
-            },
-            # Synthesizer
-            {
-                "reply": "Executive Brief: Strong bullish confluence on XAUUSD.",
-                "input_tokens": 300,
-                "output_tokens": 150,
-                "tool_calls_made": 0,
-            },
-        ]
+
+        async def _dispatch(messages, tools, system_prompt, **kwargs):
+            sys_txt = str(system_prompt)
+            msg_txt = str(messages)
+            if "SYNTHESIZER ROLE" in sys_txt:
+                return MockResponse(
+                    content=[MockBlock("text", text="Executive Brief: Strong bullish confluence on XAUUSD.")],
+                    stop_reason="end_turn",
+                    input_tokens=300,
+                    output_tokens=150,
+                )
+            if "MACRO" in msg_txt.upper():
+                return MockResponse(
+                    content=[MockBlock("text", text="Macro findings: Yields falling, dovish Fed.")],
+                    stop_reason="end_turn",
+                    input_tokens=100,
+                    output_tokens=50,
+                )
+            if "TECH" in msg_txt.upper() or "SMC" in msg_txt.upper():
+                return MockResponse(
+                    content=[MockBlock("text", text="Tech findings: Bullish FVG at 2650.")],
+                    stop_reason="end_turn",
+                    input_tokens=120,
+                    output_tokens=60,
+                )
+            return MockResponse(
+                content=[MockBlock("text", text="Sentiment findings: Retail 80% short.")],
+                stop_reason="end_turn",
+                input_tokens=90,
+                output_tokens=40,
+            )
+
+        mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
         mock_get_client.return_value = mock_client
 
         agent = ChatAgent(settings, 12345)
@@ -64,8 +69,7 @@ async def test_run_tier_deep_research_parallel_workers():
         assert "Executive Brief" in res["reply"]
         assert res["input_tokens"] == 100 + 120 + 90 + 300
         assert res["output_tokens"] == 50 + 60 + 40 + 150
-        assert res["tool_calls_made"] == 2 + 3 + 1 + 0
-        assert mock_client.run_chat_loop.call_count == 4
+        assert mock_client.run_tool_agent.call_count == 4
 
 
 @pytest.mark.asyncio
@@ -183,55 +187,78 @@ async def test_is_macro_event_query_and_inject_macro_playbooks():
 @pytest.mark.asyncio
 async def test_run_tier_deep_research_synthesizer_tools_and_trading_plan():
     """Verify _run_tier_deep_research injects playbooks, passes tools to Synthesizer, and mandates 3-scenario plan."""
+    from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
     settings = {}
     with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-        mock_client = AsyncMock()
+        mock_client = MagicMock()
         mock_client.model = "test-model"
         mock_client.model_name = "test-model"
+        synth_calls = []
+        synth_turn = 0
 
-        # Return mock responses for 3 specialists + 1 synthesizer
-        mock_client.run_chat_loop.side_effect = [
-            # Worker 1: Macro
-            {
-                "reply": "Macro findings: FedWatch 89% hike priced-in.",
-                "input_tokens": 150,
-                "output_tokens": 80,
-                "tool_calls_made": 2,
-            },
-            # Worker 2: Tech
-            {
-                "reply": "Tech findings: DXY resistance at 104.50.",
-                "input_tokens": 130,
-                "output_tokens": 70,
-                "tool_calls_made": 2,
-            },
-            # Worker 3: Sentiment
-            {
-                "reply": "Sentiment findings: Extreme hawkish positioning.",
-                "input_tokens": 110,
-                "output_tokens": 60,
-                "tool_calls_made": 1,
-            },
-            # Synthesizer
-            {
-                "reply": "Executive Brief: 3-Scenario Trading Plan formulated.",
-                "input_tokens": 500,
-                "output_tokens": 300,
-                "tool_calls_made": 1,
-                "proposed_action": {
-                    "action_type": "save_market_intelligence",
-                    "params": {
-                        "title": "FOMC Rate Decision 3-Scenario Plan",
-                        "summary": "Base Case Hike 25bps. Directive: favor_buy USDJPY post-presser.",
-                        "affected_symbols": ["XAUUSD", "USDJPY", "EURUSD"],
-                        "directive": "favor_buy",
-                    },
-                },
-            },
-        ]
+        async def _dispatch(messages, tools, system_prompt, **kwargs):
+            nonlocal synth_turn
+            sys_txt = str(system_prompt)
+            msg_txt = str(messages)
+            if "SYNTHESIZER ROLE" in sys_txt:
+                synth_calls.append((messages, tools, system_prompt))
+                synth_turn += 1
+                if synth_turn == 1:
+                    return MockResponse(
+                        content=[
+                            MockBlock(
+                                "tool_use",
+                                name="propose_action",
+                                input={
+                                    "action_type": "save_market_intelligence",
+                                    "params": {
+                                        "title": "FOMC Rate Decision 3-Scenario Plan",
+                                        "summary": "Base Case Hike 25bps. Directive: favor_buy USDJPY post-presser.",
+                                        "affected_symbols": ["XAUUSD", "USDJPY", "EURUSD"],
+                                        "directive": "favor_buy",
+                                    },
+                                    "reason": "Persist 3-Scenario FOMC plan",
+                                },
+                                id="synth_prop_dr_1",
+                            )
+                        ],
+                        stop_reason="tool_use",
+                        input_tokens=300,
+                        output_tokens=150,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Executive Brief: 3-Scenario Trading Plan formulated.")],
+                    stop_reason="end_turn",
+                    input_tokens=200,
+                    output_tokens=150,
+                )
+            if "MACRO" in msg_txt.upper():
+                return MockResponse(
+                    content=[MockBlock("text", text="Macro findings: FedWatch 89% hike priced-in.")],
+                    stop_reason="end_turn",
+                    input_tokens=150,
+                    output_tokens=80,
+                )
+            if "TECH" in msg_txt.upper() or "SMC" in msg_txt.upper():
+                return MockResponse(
+                    content=[MockBlock("text", text="Tech findings: DXY resistance at 104.50.")],
+                    stop_reason="end_turn",
+                    input_tokens=130,
+                    output_tokens=70,
+                )
+            return MockResponse(
+                content=[MockBlock("text", text="Sentiment findings: Extreme hawkish positioning.")],
+                stop_reason="end_turn",
+                input_tokens=110,
+                output_tokens=60,
+            )
+
+        mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
         mock_get_client.return_value = mock_client
 
         mock_tool_executor = MagicMock()
+        mock_tool_executor.execute = AsyncMock(return_value={"status": "proposed"})
         agent = ChatAgent(settings, 12345)
 
         macro_message = "Analisis peluang kemungkinan keputusan suku bunga The Fed dan probabilitas CME FedWatch"
@@ -247,24 +274,20 @@ async def test_run_tier_deep_research_synthesizer_tools_and_trading_plan():
         assert res["proposed_action"]["action_type"] == "save_market_intelligence"
         assert res["proposed_action"]["params"]["title"] == "FOMC Rate Decision 3-Scenario Plan"
 
-        # Verify Synthesizer call parameters (4th call to run_chat_loop)
-        assert mock_client.run_chat_loop.call_count == 4
-        synth_call = mock_client.run_chat_loop.call_args_list[3]
-        _, synth_kwargs = synth_call
+        assert len(synth_calls) == 2
+        _, synth_tools, synth_sys = synth_calls[0]
 
         # 1. Tools passed to synthesizer
-        synth_tools = synth_kwargs.get("tools", [])
         tool_names = [t.get("name") for t in synth_tools]
         assert "propose_action" in tool_names, f"Expected propose_action in {tool_names}"
         assert "save_market_intelligence" in tool_names, f"Expected save_market_intelligence in {tool_names}"
         assert PROPOSE_ACTION in synth_tools
         assert SAVE_MARKET_INTELLIGENCE in synth_tools
 
-        # 2. Tool executor passed
-        assert synth_kwargs.get("tool_executor") is mock_tool_executor
+        # 2. Tool executor was invoked for synthesizer propose_action
+        mock_tool_executor.execute.assert_awaited()
 
         # 3. System prompt contains injected playbooks
-        synth_sys = synth_kwargs.get("system_prompt", "")
         assert "AUTHORITATIVE EVENT PROBABILITY PLAYBOOK" in synth_sys
         assert "AUTHORITATIVE MARKET DYNAMICS FRAMEWORK" in synth_sys
 

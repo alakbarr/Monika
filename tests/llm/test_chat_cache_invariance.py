@@ -183,18 +183,23 @@ async def test_run_tier_lite_invokes_padded_system_prompt():
     from monika.application.agent.chat.tiers import ExecutionTiersMixin
     from monika.application.agent.chat.prompt_builder import PromptBuilderMixin
 
+    from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
     class DummyAgent(ExecutionTiersMixin, PromptBuilderMixin):
         def __init__(self):
             self.settings = {}
             self._client_lite = MagicMock()
-            self._client_lite.run_chat_loop = AsyncMock(return_value={"reply": "OK"})
+            self._client_lite.model = "gemini-2.5-flash-lite"
+            self._client_lite.model_name = "gemini-2.5-flash-lite"
+            self._client_lite.run_tool_agent = AsyncMock(
+                return_value=MockResponse(content=[MockBlock("text", text="OK")], stop_reason="end_turn")
+            )
 
     agent = DummyAgent()
     await agent._run_tier_lite(system_prompt="sys", history=[], message="Halo")
 
-    assert agent._client_lite.run_chat_loop.called
-    call_kwargs = agent._client_lite.run_chat_loop.call_args.kwargs
-    sys_prompt = call_kwargs["system_prompt"]
+    assert agent._client_lite.run_tool_agent.called
+    sys_prompt = agent._client_lite.run_tool_agent.call_args.args[2]
     assert len(sys_prompt) >= 4096
     assert "=== ROLE DIRECTIVE ===" in sys_prompt
 

@@ -220,19 +220,19 @@ async def test_openai_run_agent_empty_and_none_choices_safety():
 
 
 @pytest.mark.asyncio
-async def test_openai_run_chat_loop_and_from_messages_safety():
+async def test_openai_run_agent_and_from_messages_safety():
     provider = OpenAIProvider(model="ox-alpha", api_key="test-key")
     mock_session = create_mock_async_session()
 
-    # Test run_chat_loop with choices = None
+    # Test run_agent_from_messages with choices = None
     mock_resp = MagicMock()
     mock_resp.choices = None
     mock_resp.usage = None
 
     with patch.object(provider, "run_tool_agent", new_callable=AsyncMock) as mock_run:
         mock_run.return_value = mock_resp
-        chat_res = await provider.run_chat_loop("sys", [], "hi", [])
-        assert chat_res["success"] is False
+        res_none = await provider.run_agent_from_messages(mock_session, "sys", [{"role": "user", "content": "hi"}], [])
+        assert res_none["success"] is False
 
     # Test run_agent_from_messages with choices = []
     mock_resp_empty = MagicMock()

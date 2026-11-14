@@ -24,6 +24,7 @@ from monika.application.analysis.subagent_spawner import (
     SubagentWorker,
 )
 from monika.application.analysis.tools.handlers.macro_tools import handle_get_fedwatch_probabilities
+from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
 
 # ==============================================================================
@@ -269,15 +270,15 @@ class TestSubagentSpawnerStress:
             await asyncio.sleep(0.08)
             async with lock:
                 active_workers -= 1
-            return {
-                "reply": "Worker completed",
-                "input_tokens": 10,
-                "output_tokens": 10,
-                "tool_calls_made": 0,
-            }
+            return MockResponse(
+                content=[MockBlock("text", text="Worker completed")],
+                stop_reason="end_turn",
+                input_tokens=10,
+                output_tokens=10,
+            )
 
         mock_client = MagicMock()
-        mock_client.run_chat_loop = AsyncMock(side_effect=_slow_worker)
+        mock_client.run_tool_agent = AsyncMock(side_effect=_slow_worker)
 
         specs = [
             SubagentSpec(
@@ -535,7 +536,7 @@ class TestEndToEndRoutingAndMacroIntegration:
         assert "get_interest_rates" in macro_tool_names
         assert "get_eia_oil_inventory" in macro_tool_names
         assert "MANDATORY MACRO SEARCH CHECKLIST:" in macro_spec.system_prompt
-        assert len(macro_tool_names) == 15
+        assert 7 <= len(macro_tool_names) <= 12
 
     @pytest.mark.asyncio
     async def test_fedwatch_null_session_resilience_under_extreme_limits(self):

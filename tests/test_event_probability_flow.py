@@ -330,82 +330,85 @@ class TestDeepResearchSynthesizer:
 
     @pytest.mark.asyncio
     async def test_synthesizer_runs_with_tools_and_tool_executor(self):
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         exact_prompt, _ = _load_benchmark_query()
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
+            synth_calls = []
+            synth_turn = 0
 
-            # 3 subagents + 1 synthesizer
-            mock_client.run_chat_loop.side_effect = [
-                # Worker 1: Macro
-                {
-                    "reply": "Macro findings: FedWatch 89% hike.",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 3,
-                },
-                # Worker 2: Tech
-                {
-                    "reply": "Tech findings: DXY near resistance.",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 2,
-                },
-                # Worker 3: Sentiment
-                {
-                    "reply": "Sentiment findings: Retail extreme short.",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 1,
-                },
-                # Synthesizer
-                {
-                    "reply": "Executive Brief: Comprehensive Macro Event Synthesis.",
-                    "input_tokens": 400,
-                    "output_tokens": 200,
-                    "tool_calls_made": 1,
-                    "proposed_action": {
-                        "action_type": "save_market_intelligence",
-                        "params": {
-                            "title": "FOMC September 2026 Trading Plan",
-                            "summary": "3-Scenario Execution Plan for Fed decision.",
-                            "affected_symbols": ["USDJPY", "XAUUSD", "EURUSD"],
-                            "directive": "favor_buy",
-                        },
-                    },
-                },
-            ]
+            async def _dispatch(messages, tools, system_prompt, **kwargs):
+                nonlocal synth_turn
+                if "SYNTHESIZER ROLE" in str(system_prompt):
+                    synth_calls.append((messages, tools, system_prompt))
+                    synth_turn += 1
+                    if synth_turn == 1:
+                        return MockResponse(
+                            content=[
+                                MockBlock(
+                                    "tool_use",
+                                    name="propose_action",
+                                    input={
+                                        "action_type": "save_market_intelligence",
+                                        "params": {
+                                            "title": "FOMC September 2026 Trading Plan",
+                                            "summary": "3-Scenario Execution Plan for Fed decision.",
+                                            "affected_symbols": ["USDJPY", "XAUUSD", "EURUSD"],
+                                            "directive": "favor_buy",
+                                        },
+                                        "reason": "Save FOMC 3-scenario plan",
+                                    },
+                                    id="ev_synth_1",
+                                )
+                            ],
+                            stop_reason="tool_use",
+                            input_tokens=200,
+                            output_tokens=100,
+                        )
+                    return MockResponse(
+                        content=[MockBlock("text", text="Executive Brief: Comprehensive Macro Event Synthesis.")],
+                        stop_reason="end_turn",
+                        input_tokens=200,
+                        output_tokens=100,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Specialist findings.")],
+                    stop_reason="end_turn",
+                    input_tokens=100,
+                    output_tokens=50,
+                )
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
             mock_get_client.return_value = mock_client
 
             mock_tool_executor = MagicMock()
+            mock_tool_executor.execute = AsyncMock(return_value={"status": "proposed"})
             agent = ChatAgent(settings={}, user_id=99904)
 
-            res = await agent._run_tier_deep_research(
+            await agent._run_tier_deep_research(
                 system_prompt="Base system prompt",
                 history=[],
                 message=exact_prompt,
                 tool_executor=mock_tool_executor,
             )
 
-            # Synthesizer is the 4th run_chat_loop call
-            assert mock_client.run_chat_loop.call_count == 4
-            synth_call = mock_client.run_chat_loop.call_args_list[3]
-            synth_kwargs = synth_call[1]
+            assert len(synth_calls) == 2
+            _, synth_tools, synth_sys = synth_calls[0]
 
             # 1. Check tools passed: PROPOSE_ACTION and SAVE_MARKET_INTELLIGENCE
-            synth_tools = synth_kwargs.get("tools", [])
             tool_names = [t.get("name") for t in synth_tools]
             assert "propose_action" in tool_names
             assert "save_market_intelligence" in tool_names
             assert PROPOSE_ACTION in synth_tools
             assert SAVE_MARKET_INTELLIGENCE in synth_tools
 
-            # 2. Check tool_executor passed
-            assert synth_kwargs.get("tool_executor") is mock_tool_executor
+            # 2. Check tool_executor invoked
+            mock_tool_executor.execute.assert_awaited()
 
             # 3. Check Synthesizer prompt contains Section 6 Macro Transmission & background persistence directive
-            synth_sys = synth_kwargs.get("system_prompt", "")
             assert (
                 "6. Multi-Asset Macro Transmission Summary" in synth_sys or "6. Ringkasan Transmisi Makro" in synth_sys
             )
@@ -448,32 +451,56 @@ class TestSaveMarketIntelligencePendingAction:
     @pytest.mark.asyncio
     async def test_deep_research_reply_captures_pending_action_in_agent(self):
         """Simulate ChatAgent handle response with proposed save_market_intelligence action."""
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         exact_prompt, _ = _load_benchmark_query()
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
+            synth_turn = 0
 
-            mock_client.run_chat_loop.side_effect = [
-                {"reply": "Macro findings", "input_tokens": 50, "output_tokens": 20, "tool_calls_made": 1},
-                {"reply": "Tech findings", "input_tokens": 50, "output_tokens": 20, "tool_calls_made": 1},
-                {"reply": "Sentiment findings", "input_tokens": 50, "output_tokens": 20, "tool_calls_made": 1},
-                {
-                    "reply": "Executive Brief: Plan formulated.",
-                    "input_tokens": 200,
-                    "output_tokens": 100,
-                    "tool_calls_made": 1,
-                    "proposed_action": {
-                        "action_type": "save_market_intelligence",
-                        "params": {
-                            "title": "FOMC 3-Scenario Trading Plan",
-                            "summary": "Consensus 89% Hike. Directive: favor_buy USDJPY.",
-                            "affected_symbols": ["USDJPY", "XAUUSD"],
-                            "directive": "favor_buy",
-                        },
-                    },
-                },
-            ]
+            async def _dispatch(messages, tools, system_prompt, **kwargs):
+                nonlocal synth_turn
+                if "SYNTHESIZER ROLE" in str(system_prompt):
+                    synth_turn += 1
+                    if synth_turn == 1:
+                        return MockResponse(
+                            content=[
+                                MockBlock(
+                                    "tool_use",
+                                    name="propose_action",
+                                    input={
+                                        "action_type": "save_market_intelligence",
+                                        "params": {
+                                            "title": "FOMC 3-Scenario Trading Plan",
+                                            "summary": "Consensus 89% Hike. Directive: favor_buy USDJPY.",
+                                            "affected_symbols": ["USDJPY", "XAUUSD"],
+                                            "directive": "favor_buy",
+                                        },
+                                        "reason": "Save FOMC intelligence",
+                                    },
+                                    id="ev_cap_1",
+                                )
+                            ],
+                            stop_reason="tool_use",
+                            input_tokens=100,
+                            output_tokens=50,
+                        )
+                    return MockResponse(
+                        content=[MockBlock("text", text="Executive Brief: Plan formulated.")],
+                        stop_reason="end_turn",
+                        input_tokens=100,
+                        output_tokens=50,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Specialist findings")],
+                    stop_reason="end_turn",
+                    input_tokens=50,
+                    output_tokens=20,
+                )
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
             mock_get_client.return_value = mock_client
 
             agent = ChatAgent(settings={}, user_id=99905)
@@ -554,51 +581,62 @@ class TestFullEventProbabilityEndToEndIntegration:
 
     @pytest.mark.asyncio
     async def test_full_pipeline_flow(self):
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         exact_prompt, _ = _load_benchmark_query()
 
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
-            mock_client.run_chat_loop.side_effect = [
-                # Worker 1: Macro
-                {
-                    "reply": "Macro findings: Rates & yields",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 2,
-                },
-                # Worker 2: Tech
-                {
-                    "reply": "Tech findings: Structure & levels",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 2,
-                },
-                # Worker 3: Sentiment
-                {
-                    "reply": "Sentiment findings: Skew & funding",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 1,
-                },
-                # Synthesizer
-                {
-                    "reply": "# Analisis Keputusan FOMC & Press Conference\n3-Skenario Plan formulated.",
-                    "input_tokens": 500,
-                    "output_tokens": 300,
-                    "tool_calls_made": 1,
-                    "proposed_action": {
-                        "action_type": "save_market_intelligence",
-                        "params": {
-                            "title": "FOMC September 2026 3-Scenario Directive",
-                            "summary": "Base Case Hike: buy USDJPY. Bull Dovish: sell USDJPY.",
-                            "affected_symbols": ["USDJPY", "XAUUSD", "EURUSD"],
-                            "directive": "favor_buy",
-                        },
-                    },
-                },
-            ]
+            synth_turn = 0
+
+            async def _dispatch(messages, tools, system_prompt, **kwargs):
+                nonlocal synth_turn
+                if "SYNTHESIZER ROLE" in str(system_prompt):
+                    synth_turn += 1
+                    if synth_turn == 1:
+                        return MockResponse(
+                            content=[
+                                MockBlock(
+                                    "tool_use",
+                                    name="propose_action",
+                                    input={
+                                        "action_type": "save_market_intelligence",
+                                        "params": {
+                                            "title": "FOMC September 2026 3-Scenario Directive",
+                                            "summary": "Base Case Hike: buy USDJPY. Bull Dovish: sell USDJPY.",
+                                            "affected_symbols": ["USDJPY", "XAUUSD", "EURUSD"],
+                                            "directive": "favor_buy",
+                                        },
+                                        "reason": "Persist 3-scenario directive",
+                                    },
+                                    id="ev_full_1",
+                                )
+                            ],
+                            stop_reason="tool_use",
+                            input_tokens=250,
+                            output_tokens=150,
+                        )
+                    return MockResponse(
+                        content=[
+                            MockBlock(
+                                "text",
+                                text="# Analisis Keputusan FOMC & Press Conference\n3-Skenario Plan formulated.",
+                            )
+                        ],
+                        stop_reason="end_turn",
+                        input_tokens=250,
+                        output_tokens=150,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Specialist findings.")],
+                    stop_reason="end_turn",
+                    input_tokens=100,
+                    output_tokens=50,
+                )
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
             mock_get_client.return_value = mock_client
 
             agent = ChatAgent(settings={}, user_id=99906)

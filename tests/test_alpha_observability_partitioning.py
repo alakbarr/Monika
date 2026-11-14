@@ -195,15 +195,27 @@ class TestTelegramDeepResearchProgress:
     @pytest.mark.asyncio
     async def test_deep_research_calls_status_callback(self):
         """Verify _run_tier_deep_research invokes status_callback across its workflow."""
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
         from monika.interfaces.telegram.chat_agent import ChatAgent
 
         settings = {"telegram": {"admin_chat_id": 123}, "analysis": {}, "llm": {"task_roles": {}}}
         agent = ChatAgent(settings, user_id=123)
 
-        mock_client = AsyncMock()
-        mock_client.run_chat_loop = AsyncMock(return_value={"reply": "Report content", "tool_calls_made": 1})
+        mock_client = MagicMock()
+        mock_client.model = "gemini-test"
+        mock_client.model_name = "gemini-test"
+        mock_client.run_tool_agent = AsyncMock(
+            return_value=MockResponse(
+                content=[MockBlock("text", text="Report content")],
+                stop_reason="end_turn",
+                input_tokens=20,
+                output_tokens=10,
+            )
+        )
         agent._client_research = mock_client
         agent._client_deep = mock_client
+        agent._client_medium = mock_client
+        agent._client_lite = mock_client
 
         progress_calls = []
 

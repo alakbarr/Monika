@@ -96,20 +96,37 @@ async def test_chat_agent_auto_execute_when_session_approved(mock_get_session, m
     mock_ctx.__aenter__.return_value = mock_session
     mock_get_session.return_value = mock_ctx
 
+    from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
     mock_client = mock_get_client.return_value
     mock_client.model = "gemini-3.1-flash-lite"
     mock_client.model_name = "gemini-3.1-flash-lite"
-    mock_client.run_chat_loop = AsyncMock(
-        return_value={
-            "reply": "Saving market intelligence setup for BTCUSD.",
-            "proposed_action": {
-                "action_type": "save_market_intelligence",
-                "params": {"symbol": "BTCUSD", "title": "Bullish momentum"},
-                "description": "Save intel BTCUSD",
-            },
-            "input_tokens": 80,
-            "output_tokens": 40,
-        }
+    mock_client.run_tool_agent = AsyncMock(
+        side_effect=[
+            MockResponse(
+                content=[
+                    MockBlock(
+                        "tool_use",
+                        name="propose_action",
+                        input={
+                            "action_type": "save_market_intelligence",
+                            "params": {"symbol": "BTCUSD", "title": "Bullish momentum"},
+                            "reason": "Save intel BTCUSD",
+                        },
+                        id="prop_intel_1",
+                    )
+                ],
+                stop_reason="tool_use",
+                input_tokens=40,
+                output_tokens=20,
+            ),
+            MockResponse(
+                content=[MockBlock("text", text="Saving market intelligence setup for BTCUSD.")],
+                stop_reason="end_turn",
+                input_tokens=40,
+                output_tokens=20,
+            ),
+        ]
     )
 
     agent = ChatAgent(settings={}, user_id=123)
@@ -142,20 +159,37 @@ async def test_chat_agent_capital_order_refuses_auto_execute_even_if_session_app
     mock_ctx.__aenter__.return_value = mock_session
     mock_get_session.return_value = mock_ctx
 
+    from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
     mock_client = mock_get_client.return_value
     mock_client.model = "gemini-3.1-flash-lite"
     mock_client.model_name = "gemini-3.1-flash-lite"
-    mock_client.run_chat_loop = AsyncMock(
-        return_value={
-            "reply": "Executing buy setup for BTCUSD.",
-            "proposed_action": {
-                "action_type": "place_order",
-                "params": {"symbol": "BTCUSD", "direction": "buy", "lots": 0.05},
-                "description": "Buy 0.05 BTCUSD",
-            },
-            "input_tokens": 80,
-            "output_tokens": 40,
-        }
+    mock_client.run_tool_agent = AsyncMock(
+        side_effect=[
+            MockResponse(
+                content=[
+                    MockBlock(
+                        "tool_use",
+                        name="propose_action",
+                        input={
+                            "action_type": "place_order",
+                            "params": {"symbol": "BTCUSD", "direction": "buy", "lots": 0.05},
+                            "reason": "Buy 0.05 BTCUSD",
+                        },
+                        id="prop_buy_1",
+                    )
+                ],
+                stop_reason="tool_use",
+                input_tokens=40,
+                output_tokens=20,
+            ),
+            MockResponse(
+                content=[MockBlock("text", text="Executing buy setup for BTCUSD.")],
+                stop_reason="end_turn",
+                input_tokens=40,
+                output_tokens=20,
+            ),
+        ]
     )
 
     agent = ChatAgent(settings={}, user_id=123)

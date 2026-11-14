@@ -165,20 +165,31 @@ def test_dynamic_subagent_pool_agentic_contract_and_skills():
 
 @pytest.mark.asyncio
 async def test_macro_judge_agentic_verification_turn():
-    """Verify Chief Macro Judge executes run_chat_loop with verification tools under agentic mode."""
+    """Verify Chief Macro Judge executes UnifiedAgentLoop with verification tools under agentic mode."""
     from unittest.mock import AsyncMock, MagicMock
     from monika.application.analysis.debate.macro_judge import run_macro_judge
+    from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
     mock_client = MagicMock()
-    mock_client.run_chat_loop = AsyncMock(
-        return_value={
-            "reply": (
-                '```json\n{\n  "bull_arguments_score": 2,\n  "bear_arguments_score": 9,\n'
-                '  "rationale": "Bull claims falsified by tool verification.",\n'
-                '  "winner": "RISK_OFF_USD_BULL",\n  "dxy_bias": "BULLISH",\n'
-                '  "risk_asset_bias": "BEARISH",\n  "escalation_required": false\n}\n```'
-            )
-        }
+    mock_client.model = "gemini-test"
+    mock_client.model_name = "gemini-test"
+    mock_client.run_tool_agent = AsyncMock(
+        return_value=MockResponse(
+            content=[
+                MockBlock(
+                    type="text",
+                    text=(
+                        '```json\n{\n  "bull_arguments_score": 2,\n  "bear_arguments_score": 9,\n'
+                        '  "rationale": "Bull claims falsified by tool verification.",\n'
+                        '  "winner": "RISK_OFF_USD_BULL",\n  "dxy_bias": "BULLISH",\n'
+                        '  "risk_asset_bias": "BEARISH",\n  "escalation_required": false\n}\n```'
+                    ),
+                )
+            ],
+            stop_reason="end_turn",
+            input_tokens=50,
+            output_tokens=40,
+        )
     )
 
     fake_executor = MagicMock()
@@ -197,7 +208,7 @@ async def test_macro_judge_agentic_verification_turn():
             tool_executor=fake_executor,
         )
 
-    assert mock_client.run_chat_loop.called
+    assert mock_client.run_tool_agent.called
     assert res["winner"] == "RISK_OFF_USD_BULL"
     assert res["bull_arguments_score"] == 2
     assert res["bear_arguments_score"] == 9

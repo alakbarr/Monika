@@ -709,8 +709,9 @@ def test_deep_repair_tool_arguments_metadata_and_strict_validation():
 
 @pytest.mark.asyncio
 async def test_chat_agent_tiers_static_tool_ordering():
-    """ChatAgent tiers pass static canonical sorted tools for KV cache invariance."""
+    """ChatAgent tiers pass static canonical sorted tools (<= 16 cap) for KV cache invariance."""
     from monika.application.agent.chat.tiers import ExecutionTiersMixin, TIER_LITE_TOOLS
+    from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
     agent = ExecutionTiersMixin()
     agent.settings = {}
@@ -718,14 +719,18 @@ async def test_chat_agent_tiers_static_tool_ordering():
     agent._format_user_message_payload = MagicMock(return_value="user payload")
 
     mock_lite_client = MagicMock()
-    mock_lite_client.run_chat_loop = AsyncMock(return_value={"reply": "ok"})
+    mock_lite_client.model = "gemini-2.5-flash-lite"
+    mock_lite_client.model_name = "gemini-2.5-flash-lite"
+    mock_lite_client.run_tool_agent = AsyncMock(
+        return_value=MockResponse(content=[MockBlock("text", text="ok")], stop_reason="end_turn")
+    )
     agent._client_lite = mock_lite_client
 
     await agent._run_tier_lite(system_prompt="sys", history=[], message="Check market")
 
-    call_kwargs = mock_lite_client.run_chat_loop.call_args.kwargs
-    passed_tools = call_kwargs["tools"]
+    passed_tools = mock_lite_client.run_tool_agent.call_args.args[1]
     tool_names = [t["name"] for t in passed_tools]
-    # Tools must be static per tier and sorted canonically by name!
-    assert passed_tools == TIER_LITE_TOOLS
+    # Tools must stay bounded (<= 16) and sorted canonically by name!
+    assert passed_tools == TIER_LITE_TOOLS[:16]
+    assert len(passed_tools) <= 16
     assert tool_names == sorted(tool_names)

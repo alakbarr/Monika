@@ -43,20 +43,37 @@ class TestChatAgent:
         mock_ctx.__aenter__.return_value = mock_session
         mock_get_session.return_value = mock_ctx
 
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         mock_client = mock_get_client.return_value
         mock_client.model = "gemini-3.1-flash-lite"
         mock_client.model_name = "gemini-3.1-flash-lite"
-        mock_client.run_chat_loop = AsyncMock(
-            return_value={
-                "reply": "Test reply",
-                "proposed_action": {
-                    "action_type": "place_order",
-                    "params": {"symbol": "XAUUSD"},
-                    "description": "Buy gold",
-                },
-                "input_tokens": 100,
-                "output_tokens": 50,
-            }
+        mock_client.run_tool_agent = AsyncMock(
+            side_effect=[
+                MockResponse(
+                    content=[
+                        MockBlock(
+                            "tool_use",
+                            name="propose_action",
+                            input={
+                                "action_type": "place_order",
+                                "params": {"symbol": "XAUUSD"},
+                                "reason": "Buy gold",
+                            },
+                            id="prop_1",
+                        )
+                    ],
+                    stop_reason="tool_use",
+                    input_tokens=60,
+                    output_tokens=30,
+                ),
+                MockResponse(
+                    content=[MockBlock("text", text="Test reply")],
+                    stop_reason="end_turn",
+                    input_tokens=40,
+                    output_tokens=20,
+                ),
+            ]
         )
 
         agent = ChatAgent({}, 123)

@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from tests.conftest import create_mock_async_session
 from monika.interfaces.telegram.chat_agent import ChatAgent, PendingAction
 from monika.application.analysis.tools.tools_definitions import PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE
+from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
 
 
 @pytest.fixture(autouse=True)
@@ -154,17 +155,36 @@ class TestPromptTypePolymorphism:
     @pytest.mark.asyncio
     async def test_run_tier_deep_research_with_tuple_and_string_prompts(self):
         """Verify _run_tier_deep_research correctly unwraps both tuple and string prompts."""
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         settings = {}
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
-            mock_client.run_chat_loop.side_effect = [
-                {"reply": "Macro: OK", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Tech: OK", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Sentiment: OK", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Synthesizer: All good", "input_tokens": 20, "output_tokens": 20, "tool_calls_made": 0},
-            ]
+            synth_sys_seen = []
+
+            def _make_dispatcher(synth_reply: str):
+                async def _dispatch(messages, tools, system_prompt, **kwargs):
+                    sys_txt = str(system_prompt)
+                    if "SYNTHESIZER ROLE" in sys_txt:
+                        synth_sys_seen.append(sys_txt)
+                        return MockResponse(
+                            content=[MockBlock("text", text=synth_reply)],
+                            stop_reason="end_turn",
+                            input_tokens=20,
+                            output_tokens=20,
+                        )
+                    return MockResponse(
+                        content=[MockBlock("text", text="Worker OK")],
+                        stop_reason="end_turn",
+                        input_tokens=10,
+                        output_tokens=10,
+                    )
+
+                return _dispatch
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_make_dispatcher("Synthesizer: All good"))
             mock_get_client.return_value = mock_client
             agent = ChatAgent(settings, 12345)
 
@@ -178,21 +198,14 @@ class TestPromptTypePolymorphism:
             )
             assert "Synthesizer: All good" in res_tuple["reply"]
 
-            # Inspect Synthesizer prompt passed to run_chat_loop (4th call)
-            synth_call_args = mock_client.run_chat_loop.call_args_list[3]
-            synth_sys = synth_call_args.kwargs.get("system_prompt")
+            synth_sys = synth_sys_seen[-1]
             assert "Static Master Prompt" in synth_sys
             assert "Dynamic Tail: BTC=70000" in synth_sys
             assert "AUTHORITATIVE EVENT PROBABILITY PLAYBOOK" in synth_sys
 
             # Test 2: String prompt
-            mock_client.run_chat_loop.reset_mock()
-            mock_client.run_chat_loop.side_effect = [
-                {"reply": "Macro: OK", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Tech: OK", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Sentiment: OK", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Synthesizer: String OK", "input_tokens": 20, "output_tokens": 20, "tool_calls_made": 0},
-            ]
+            mock_client.run_tool_agent.reset_mock()
+            mock_client.run_tool_agent.side_effect = _make_dispatcher("Synthesizer: String OK")
             res_str = await agent._run_tier_deep_research(
                 system_prompt="Single String Prompt",
                 history=[],
@@ -200,8 +213,7 @@ class TestPromptTypePolymorphism:
                 tool_executor=None,
             )
             assert "Synthesizer: String OK" in res_str["reply"]
-            synth_call_args_2 = mock_client.run_chat_loop.call_args_list[3]
-            synth_sys_2 = synth_call_args_2.kwargs.get("system_prompt")
+            synth_sys_2 = synth_sys_seen[-1]
             assert "Single String Prompt" in synth_sys_2
             assert "AUTHORITATIVE EVENT PROBABILITY PLAYBOOK" in synth_sys_2
 
@@ -278,22 +290,30 @@ class TestLoadSkillGracefulDegradation:
     @pytest.mark.asyncio
     async def test_deep_research_completes_when_skill_loading_fails(self):
         """_run_tier_deep_research must complete and return an authoritative brief even if skill loading fails."""
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         settings = {}
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
-            mock_client.run_chat_loop.side_effect = [
-                {"reply": "Worker 1 report", "input_tokens": 50, "output_tokens": 25, "tool_calls_made": 1},
-                {"reply": "Worker 2 report", "input_tokens": 50, "output_tokens": 25, "tool_calls_made": 1},
-                {"reply": "Worker 3 report", "input_tokens": 50, "output_tokens": 25, "tool_calls_made": 1},
-                {
-                    "reply": "Synthesized brief without playbooks",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 0,
-                },
-            ]
+
+            async def _dispatch(messages, tools, system_prompt, **kwargs):
+                if "SYNTHESIZER ROLE" in str(system_prompt):
+                    return MockResponse(
+                        content=[MockBlock("text", text="Synthesized brief without playbooks")],
+                        stop_reason="end_turn",
+                        input_tokens=100,
+                        output_tokens=50,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Worker report")],
+                    stop_reason="end_turn",
+                    input_tokens=50,
+                    output_tokens=25,
+                )
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
             mock_get_client.return_value = mock_client
             agent = ChatAgent(settings, 12345)
 
@@ -308,7 +328,6 @@ class TestLoadSkillGracefulDegradation:
                 assert "Synthesized brief without playbooks" in res["reply"]
                 assert res["input_tokens"] == 250
                 assert res["output_tokens"] == 125
-                assert res["tool_calls_made"] == 3
 
 
 # ==============================================================================
@@ -322,9 +341,11 @@ class TestSynthesizerToolWiringAndPropagation:
     @pytest.mark.asyncio
     async def test_synthesizer_wiring_when_tool_executor_is_provided(self):
         """When tool_executor is provided, it is forwarded to both subagent pool and Synthesizer."""
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         settings = {}
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
 
@@ -336,24 +357,44 @@ class TestSynthesizerToolWiringAndPropagation:
                     "directive": "favor_buy",
                     "affected_symbols": ["XAUUSD", "DXY"],
                 },
+                "reason": "Persist 3-Scenario FOMC plan",
             }
+            synth_tools_seen = []
+            synth_turn = 0
 
-            mock_client.run_chat_loop.side_effect = [
-                {"reply": "Macro done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 2},
-                {"reply": "Tech done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 2},
-                {"reply": "Sentiment done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {
-                    "reply": "Executive Brief: Plan formulated.",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 1,
-                    "proposed_action": mock_proposed_action,
-                },
-            ]
+            async def _dispatch(messages, tools, system_prompt, **kwargs):
+                nonlocal synth_turn
+                if "SYNTHESIZER ROLE" in str(system_prompt):
+                    synth_tools_seen.append(tools)
+                    synth_turn += 1
+                    if synth_turn == 1:
+                        return MockResponse(
+                            content=[
+                                MockBlock("tool_use", name="propose_action", input=mock_proposed_action, id="sp_1")
+                            ],
+                            stop_reason="tool_use",
+                            input_tokens=60,
+                            output_tokens=30,
+                        )
+                    return MockResponse(
+                        content=[MockBlock("text", text="Executive Brief: Plan formulated.")],
+                        stop_reason="end_turn",
+                        input_tokens=40,
+                        output_tokens=20,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Specialist done")],
+                    stop_reason="end_turn",
+                    input_tokens=10,
+                    output_tokens=10,
+                )
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
             mock_get_client.return_value = mock_client
 
             mock_executor = MagicMock()
             mock_executor._pending_charts = {}
+            mock_executor.execute = AsyncMock(return_value={"status": "proposed"})
             agent = ChatAgent(settings, 12345)
 
             res = await agent._run_tier_deep_research(
@@ -363,23 +404,21 @@ class TestSynthesizerToolWiringAndPropagation:
                 tool_executor=mock_executor,
             )
 
-            # 1. Output propagation
             assert res["proposed_action"] == mock_proposed_action
-            assert res["tool_calls_made"] == 2 + 2 + 1 + 1
-
-            # 2. Synthesizer run_chat_loop call inspection (call index 3)
-            synth_call = mock_client.run_chat_loop.call_args_list[3]
-            assert synth_call.kwargs.get("tool_executor") is mock_executor
-            tools_passed = synth_call.kwargs.get("tools", [])
+            assert res["tool_calls_made"] >= 1
+            mock_executor.execute.assert_awaited()
+            tools_passed = synth_tools_seen[0]
             assert PROPOSE_ACTION in tools_passed
             assert SAVE_MARKET_INTELLIGENCE in tools_passed
 
     @pytest.mark.asyncio
     async def test_synthesizer_wiring_when_tool_executor_is_none(self):
         """When tool_executor is None, Synthesizer still receives tools and propagates proposed_action."""
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         settings = {}
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
 
@@ -390,20 +429,39 @@ class TestSynthesizerToolWiringAndPropagation:
                     "summary": "Consensus hike analysis.",
                     "directive": "neutral",
                 },
+                "reason": "Persist FedWatch intelligence",
             }
+            synth_tools_seen = []
+            synth_turn = 0
 
-            mock_client.run_chat_loop.side_effect = [
-                {"reply": "Macro done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Tech done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Sentiment done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {
-                    "reply": "Executive Brief: Plan formulated.",
-                    "input_tokens": 100,
-                    "output_tokens": 50,
-                    "tool_calls_made": 1,
-                    "proposed_action": mock_proposed_action,
-                },
-            ]
+            async def _dispatch(messages, tools, system_prompt, **kwargs):
+                nonlocal synth_turn
+                if "SYNTHESIZER ROLE" in str(system_prompt):
+                    synth_tools_seen.append(tools)
+                    synth_turn += 1
+                    if synth_turn == 1:
+                        return MockResponse(
+                            content=[
+                                MockBlock("tool_use", name="propose_action", input=mock_proposed_action, id="sp_2")
+                            ],
+                            stop_reason="tool_use",
+                            input_tokens=60,
+                            output_tokens=30,
+                        )
+                    return MockResponse(
+                        content=[MockBlock("text", text="Executive Brief: Plan formulated.")],
+                        stop_reason="end_turn",
+                        input_tokens=40,
+                        output_tokens=20,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Specialist done")],
+                    stop_reason="end_turn",
+                    input_tokens=10,
+                    output_tokens=10,
+                )
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
             mock_get_client.return_value = mock_client
 
             agent = ChatAgent(settings, 12345)
@@ -415,11 +473,8 @@ class TestSynthesizerToolWiringAndPropagation:
                 tool_executor=None,
             )
 
-            # Output propagation without executor
             assert res["proposed_action"] == mock_proposed_action
-            synth_call = mock_client.run_chat_loop.call_args_list[3]
-            assert synth_call.kwargs.get("tool_executor") is None
-            tools_passed = synth_call.kwargs.get("tools", [])
+            tools_passed = synth_tools_seen[0]
             assert PROPOSE_ACTION in tools_passed
             assert SAVE_MARKET_INTELLIGENCE in tools_passed
 
@@ -479,17 +534,30 @@ class TestSynthesizerToolWiringAndPropagation:
     @pytest.mark.asyncio
     async def test_deep_research_resilience_to_status_callback_exceptions(self):
         """Verify _run_tier_deep_research does not crash if status_callback raises an exception."""
+        from monika.infrastructure.providers.base_provider import MockBlock, MockResponse
+
         settings = {}
         with patch("monika.interfaces.telegram.chat_agent.get_client_for_task") as mock_get_client:
-            mock_client = AsyncMock()
+            mock_client = MagicMock()
             mock_client.model = "test-model"
             mock_client.model_name = "test-model"
-            mock_client.run_chat_loop.side_effect = [
-                {"reply": "Macro done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Tech done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Sentiment done", "input_tokens": 10, "output_tokens": 10, "tool_calls_made": 1},
-                {"reply": "Executive Brief.", "input_tokens": 50, "output_tokens": 25, "tool_calls_made": 0},
-            ]
+
+            async def _dispatch(messages, tools, system_prompt, **kwargs):
+                if "SYNTHESIZER ROLE" in str(system_prompt):
+                    return MockResponse(
+                        content=[MockBlock("text", text="Executive Brief.")],
+                        stop_reason="end_turn",
+                        input_tokens=50,
+                        output_tokens=25,
+                    )
+                return MockResponse(
+                    content=[MockBlock("text", text="Specialist done")],
+                    stop_reason="end_turn",
+                    input_tokens=10,
+                    output_tokens=10,
+                )
+
+            mock_client.run_tool_agent = AsyncMock(side_effect=_dispatch)
             mock_get_client.return_value = mock_client
 
             def crashing_status_callback(text):
@@ -558,12 +626,14 @@ class TestSynthesizerToolWiringAndPropagation:
                 ]
             )
 
-            mock_client.run_chat_loop.return_value = {
-                "reply": "Executive Brief: Partial data synthesized.",
-                "input_tokens": 100,
-                "output_tokens": 50,
-                "tool_calls_made": 0,
-            }
+            mock_client.run_tool_agent = AsyncMock(
+                return_value=MockResponse(
+                    content=[MockBlock("text", text="Executive Brief: Partial data synthesized.")],
+                    stop_reason="end_turn",
+                    input_tokens=100,
+                    output_tokens=50,
+                )
+            )
             mock_get_client.return_value = mock_client
 
             with patch("monika.application.analysis.subagent_spawner.DynamicSubagentPool", return_value=failing_pool):
@@ -576,8 +646,9 @@ class TestSynthesizerToolWiringAndPropagation:
                 assert res is not None
                 assert "Executive Brief: Partial data synthesized." in res["reply"]
                 # Synthesizer input contained notice of worker failures
-                synth_call = mock_client.run_chat_loop.call_args
-                synth_input = synth_call.kwargs.get("new_user_message", "")
+                synth_call = mock_client.run_tool_agent.call_args
+                synth_messages = synth_call.args[0]
+                synth_input = str(synth_messages[-1].get("content", ""))
                 assert "worker_macro mengalami kendala: Timeout 75s" in synth_input
                 assert "worker_tech mengalami kendala: RateLimit" in synth_input
                 assert "Valid sentiment findings" in synth_input

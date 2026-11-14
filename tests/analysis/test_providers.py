@@ -1082,20 +1082,35 @@ async def test_gemini_run_tool_agent_and_chat_loop_full_branches():
             with pytest.raises(Exception, match="empty candidates"):
                 await p_non.run_tool_agent([{"role": "user", "content": "hi"}], [], "sys")
 
-        # 3. run_chat_loop: error handling, anti-oscillation, propose_action, custom & default tool_executor, max_tokens stop
-        with patch.object(p_non, "run_tool_agent", new_callable=AsyncMock, side_effect=RuntimeError("chat err")):
-            err_chat = await p_non.run_chat_loop("sys", [{"role": "user", "content": "old"}], "new", [])
-            assert err_chat["success"] is False
+        # 3. UnifiedAgentLoop over GeminiProvider.run_tool_agent: error handling, anti-oscillation, propose_action, custom & default ToolExecutor, max_tokens stop
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 
-        # Turn 1: tool_use (with un-json-serializable key fallback & normal tool), Turn 2: repeated tool + propose_action, Turn 3: end_turn
+        loop_err = UnifiedAgentLoop(llm_client=p_non)
+        with patch.object(p_non, "run_tool_agent", new_callable=AsyncMock, side_effect=RuntimeError("chat err")):
+            err_chat = await loop_err.run_loop(
+                session=None,
+                system_prompt="sys",
+                messages=[{"role": "user", "content": "old"}, {"role": "user", "content": "new"}],
+                tools=[],
+            )
+            assert err_chat.success is False
+
+        # Turn 1: tool_use, Turn 2: repeated tool + propose_action, Turn 3: end_turn
         b_tool1 = MockBlock(type="tool_use", name="get_price", input={"sym": "EURUSD"}, id="id1")
         b_text1 = MockBlock(type="text", text="Checking...")
         r_turn1 = MockResponse(content=[b_text1, b_tool1], stop_reason="tool_use", input_tokens=10, output_tokens=5)
         r_turn1.is_paid = True
 
         b_tool_repeat = MockBlock(type="tool_use", name="get_price", input={"sym": "EURUSD"}, id="id2")
-        b_propose = MockBlock(type="tool_use", name="propose_action", input={"action": "buy"}, id="id3")
-        b_other = MockBlock(type="tool_use", name="other_tool", input={1: "val"}, id="id4")
+        prop_payload = {
+            "symbol": "EURUSD",
+            "action": "buy",
+            "entry_price": 1.1000,
+            "stop_loss": 1.0950,
+            "take_profit": 1.1100,
+        }
+        b_propose = MockBlock(type="tool_use", name="propose_action", input=prop_payload, id="id3")
+        b_other = MockBlock(type="tool_use", name="other_tool", input={"k": "val"}, id="id4")
         r_turn2 = MockResponse(
             content=[b_tool_repeat, b_propose, b_other], stop_reason="tool_use", input_tokens=15, output_tokens=10
         )
@@ -1107,22 +1122,45 @@ async def test_gemini_run_tool_agent_and_chat_loop_full_branches():
         p_non._save_token_usage = AsyncMock()
         mock_exec = AsyncMock()
         mock_exec.execute = AsyncMock(return_value={"price": 1.10})
+        loop_tools = [{"name": "get_price"}, {"name": "propose_action"}, {"name": "other_tool"}]
 
+        loop_custom = UnifiedAgentLoop(llm_client=p_non, tool_executor=mock_exec)
         with patch.object(p_non, "run_tool_agent", new_callable=AsyncMock, side_effect=[r_turn1, r_turn2, r_turn3]):
-            chat_ok = await p_non.run_chat_loop("sys", [], "go", [], tool_executor=mock_exec)
-            assert chat_ok["success"] is True
-            assert chat_ok["reply"] == "All done"
-            assert chat_ok["proposed_action"] == {"action": "buy"}
+            chat_ok = await loop_custom.run_loop(
+                session=None,
+                system_prompt="sys",
+                messages=[{"role": "user", "content": "go"}],
+                tools=loop_tools,
+            )
+            assert chat_ok.success is True
+            assert chat_ok.final_text == "All done"
+            assert chat_ok.proposed_action == prop_payload
 
-        # Default ToolExecutor import branch + stop_reason != "tool_use" (e.g. "max_tokens")
+        # Default ToolExecutor import branch + max_tokens truncation continuation recovery
         r_max_tok = MockResponse(
             content=[MockBlock(type="text", text="partial")], stop_reason="max_tokens", input_tokens=5, output_tokens=5
         )
+        r_recovered = MockResponse(
+            content=[MockBlock(type="text", text="partial complete")],
+            stop_reason="end_turn",
+            input_tokens=5,
+            output_tokens=5,
+        )
+        mock_sess = create_mock_async_session()
+        loop_default = UnifiedAgentLoop(llm_client=p_non, tool_executor=None)
         with (
-            patch.object(p_non, "run_tool_agent", new_callable=AsyncMock, side_effect=[r_turn1, r_max_tok]),
+            patch.object(
+                p_non, "run_tool_agent", new_callable=AsyncMock, side_effect=[r_turn1, r_max_tok, r_recovered]
+            ),
             patch("monika.application.analysis.tools.tool_executor.ToolExecutor") as mock_te_cls,
-            patch("json.dumps", side_effect=[TypeError("unserializable"), "{}", "{}", "{}"]),
         ):
             mock_te_cls.return_value.execute = AsyncMock(return_value={"ok": 1})
-            chat_def = await p_non.run_chat_loop("sys", [], "go", [], tool_executor=None)
-            assert chat_def["success"] is True
+            chat_def = await loop_default.run_loop(
+                session=mock_sess,
+                system_prompt="sys",
+                messages=[{"role": "user", "content": "go"}],
+                tools=loop_tools,
+            )
+            assert chat_def.success is True
+            assert "partial complete" in chat_def.final_text
+            mock_te_cls.return_value.execute.assert_awaited()
