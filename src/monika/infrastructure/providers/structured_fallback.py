@@ -319,6 +319,7 @@ async def invoke_validated_json_with_repair(
     max_tokens: Optional[int] = None,
     prefer_generate_content: bool = False,
     validate_schema_required: bool = True,
+    extra_kwargs: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Invoke structured or free-text LLM generation with unified JSON extraction
@@ -339,6 +340,8 @@ async def invoke_validated_json_with_repair(
                     classify_kwargs["task_role"] = task_role
                 if max_tokens is not None:
                     classify_kwargs["max_tokens"] = max_tokens
+                if extra_kwargs:
+                    classify_kwargs.update(extra_kwargs)
                 result = await classify_fn(cur_prompt, system_prompt=system_prompt, **classify_kwargs)
             except TypeError:
                 result = await classify_fn(cur_prompt, system_prompt=system_prompt, schema=schema)
@@ -382,7 +385,19 @@ async def invoke_validated_json_with_repair(
                 }
                 if max_tokens is not None:
                     gc_kwargs["max_tokens"] = max_tokens
-                raw_output = await gen_content_fn(**gc_kwargs)
+                if task_role:
+                    gc_kwargs["task_role"] = task_role
+                if extra_kwargs:
+                    gc_kwargs.update(extra_kwargs)
+                try:
+                    raw_output = await gen_content_fn(**gc_kwargs)
+                except TypeError:
+                    raw_output = await gen_content_fn(
+                        system_prompt=system_prompt,
+                        user_message=cur_prompt,
+                        response_schema=schema,
+                        temperature=temperature,
+                    )
             elif gen_json_fn is not None:
                 try:
                     sig = inspect.signature(gen_json_fn)

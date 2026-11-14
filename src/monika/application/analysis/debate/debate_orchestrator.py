@@ -18,8 +18,8 @@ from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.application.analysis.debate.bear_analyst import generate_bear_dissent
-from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy
+from monika.application.analysis.debate.bear_analyst import generate_bear_dissent, generate_bear_rebuttal
+from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy, generate_bull_rebuttal
 from monika.application.analysis.debate.investment_judge import evaluate_debate
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
@@ -121,6 +121,102 @@ class DebateOrchestrator:
             bull_claim=bull_claim,
         )
 
+        from monika.application.graph.nodes.debate.helpers import _is_grounded
+
+        raw_px = data.get("current_price") or raw_data.get("current_price")
+        if raw_px is None and isinstance(raw_data, dict):
+            price_hist = raw_data.get("get_price_history_H4") or raw_data.get("get_price_history_H1") or {}
+            bars = price_hist.get("bars") if isinstance(price_hist, dict) else None
+            if isinstance(bars, list) and bars and isinstance(bars[-1], dict):
+                raw_px = bars[-1].get("close")
+        try:
+            curr_price = float(raw_px) if raw_px is not None and float(raw_px) > 0 else 0.0
+        except ValueError, TypeError:
+            curr_price = 0.0
+        ref_sheet = fact_sheet if isinstance(fact_sheet, dict) else (raw_data if isinstance(raw_data, dict) else None)
+        if curr_price > 0 or (isinstance(ref_sheet, dict) and bool(ref_sheet)):
+            if isinstance(bull_claim, dict) and not _is_grounded(bull_claim, curr_price, reference=ref_sheet):
+                logger.warning(f"[{clean_symbol}] Bull Round 1 thesis lacks numeric grounding; applying penalty.")
+                bull_claim["ungrounded_penalty"] = True
+                try:
+                    bull_claim["strength_score"] = min(float(bull_claim.get("strength_score", 4.0) or 4.0), 4.0)
+                except ValueError, TypeError:
+                    bull_claim["strength_score"] = 4.0
+            if isinstance(bear_dissent, dict) and not _is_grounded(bear_dissent, curr_price, reference=ref_sheet):
+                logger.warning(f"[{clean_symbol}] Bear Round 1 dissent lacks numeric grounding; applying penalty.")
+                bear_dissent["ungrounded_penalty"] = True
+                try:
+                    bear_dissent["risk_severity"] = min(float(bear_dissent.get("risk_severity", 4.0) or 4.0), 4.0)
+                except ValueError, TypeError:
+                    bear_dissent["risk_severity"] = 4.0
+
+        arch_cfg = self.settings.get("agent_architecture", {}) if isinstance(self.settings, dict) else {}
+        analysis_cfg = self.settings.get("analysis", {}) if isinstance(self.settings, dict) else {}
+        analysis_debate_cfg = analysis_cfg.get("debate", {}) if isinstance(analysis_cfg, dict) else {}
+        raw_rounds = arch_cfg.get("debate_rounds", analysis_debate_cfg.get("debate_rounds", 2))
+        try:
+            max_rounds = int(raw_rounds if raw_rounds is not None else 2)
+        except ValueError, TypeError:
+            max_rounds = 2
+
+        try:
+            bull_str = float(bull_claim.get("strength_score", 5.0) or 5.0)
+        except ValueError, TypeError:
+            bull_str = 5.0
+        try:
+            bear_sev = float(bear_dissent.get("risk_severity", 5.0) or 5.0)
+        except ValueError, TypeError:
+            bear_sev = 5.0
+        divergence = abs(bull_str - (10.0 - bear_sev)) / 10.0
+
+        bull_rebuttal: Optional[dict[str, Any]] = None
+        bear_rebuttal: Optional[dict[str, Any]] = None
+        if max_rounds >= 2 and divergence > 0.40:
+            bull_res, bear_res = await asyncio.gather(
+                generate_bull_rebuttal(
+                    client=bull_client,
+                    symbol=clean_symbol,
+                    original_context=original_context,
+                    fact_sheet=fact_sheet,
+                    bull_claim=bull_claim,
+                    bear_dissent=bear_dissent,
+                ),
+                generate_bear_rebuttal(
+                    client=bear_client,
+                    symbol=clean_symbol,
+                    original_context=original_context,
+                    fact_sheet=fact_sheet,
+                    bear_claim=bear_dissent,
+                    bull_dissent=bull_claim,
+                ),
+                return_exceptions=True,
+            )
+            if isinstance(bull_res, dict) and not bull_res.get("parse_error"):
+                if (curr_price > 0 or (isinstance(ref_sheet, dict) and bool(ref_sheet))) and not _is_grounded(
+                    bull_res, curr_price, reference=ref_sheet
+                ):
+                    bull_res["ungrounded_penalty"] = True
+                    try:
+                        bull_res["rebuttal_strength"] = min(float(bull_res.get("rebuttal_strength", 4.0) or 4.0), 4.0)
+                    except ValueError, TypeError:
+                        bull_res["rebuttal_strength"] = 4.0
+                bull_rebuttal = bull_res
+            elif isinstance(bull_res, BaseException):
+                logger.warning(f"[{clean_symbol}] Round 2 bull rebuttal failed: {bull_res}")
+
+            if isinstance(bear_res, dict) and not bear_res.get("parse_error"):
+                if (curr_price > 0 or (isinstance(ref_sheet, dict) and bool(ref_sheet))) and not _is_grounded(
+                    bear_res, curr_price, reference=ref_sheet
+                ):
+                    bear_res["ungrounded_penalty"] = True
+                    try:
+                        bear_res["rebuttal_strength"] = min(float(bear_res.get("rebuttal_strength", 4.0) or 4.0), 4.0)
+                    except ValueError, TypeError:
+                        bear_res["rebuttal_strength"] = 4.0
+                bear_rebuttal = bear_res
+            elif isinstance(bear_res, BaseException):
+                logger.warning(f"[{clean_symbol}] Round 2 bear rebuttal failed: {bear_res}")
+
         from monika.application.analysis.debate.blackboard import DebateBlackboard
 
         blackboard = DebateBlackboard(
@@ -193,12 +289,20 @@ class DebateOrchestrator:
             except Exception:
                 executor = None
 
+        rebuttal_payload: Optional[dict[str, Any]] = None
+        if bull_rebuttal or bear_rebuttal:
+            rebuttal_payload = {
+                "bull_rebuttal": bull_rebuttal or {},
+                "bear_rebuttal": bear_rebuttal or {},
+            }
+
         judge_verdict = await evaluate_debate(
             client=judge_client,
             symbol=clean_symbol,
             original_context=original_context,
             bull_claim=bull_claim,
             bear_dissent=bear_dissent,
+            bull_rebuttal=rebuttal_payload,
             fact_sheet=fact_sheet,
             tool_executor=executor,
         )
@@ -244,7 +348,10 @@ class DebateOrchestrator:
                         "market_regime": original_context.get("market_regime"),
                         "vix": vix_val,
                         "initial_decision": initial_decision,
+                        "divergence": round(divergence, 3),
                         **({"jev_evaluation": jev_evaluation} if jev_evaluation else {}),
+                        **({"bull_rebuttal": bull_rebuttal} if bull_rebuttal else {}),
+                        **({"bear_rebuttal": bear_rebuttal} if bear_rebuttal else {}),
                     },
                 )
                 session.add(t_record)
@@ -253,6 +360,26 @@ class DebateOrchestrator:
                 logger.info(f"[{clean_symbol}] Persisted debate transcript (id={transcript_id}).")
             except Exception as e:
                 logger.warning(f"[{clean_symbol}] Failed to persist debate transcript to DB: {e}")
+
+        transcript_entries: list[dict[str, Any]] = [
+            {"role": "bull_specialist", "content": bull_summary},
+            {"role": "bear_specialist", "content": bear_summary},
+        ]
+        if bull_rebuttal:
+            transcript_entries.append(
+                {
+                    "role": "bull_rebuttal",
+                    "content": str(bull_rebuttal.get("rebuttal_thesis") or bull_rebuttal.get("summary") or ""),
+                }
+            )
+        if bear_rebuttal:
+            transcript_entries.append(
+                {
+                    "role": "bear_rebuttal",
+                    "content": str(bear_rebuttal.get("rebuttal_thesis") or bear_rebuttal.get("summary") or ""),
+                }
+            )
+        transcript_entries.append({"role": "investment_judge", "content": rationale})
 
         return {
             "decision": decision,
@@ -267,10 +394,8 @@ class DebateOrchestrator:
             "stop_loss": judge_verdict.get("recommended_sl"),
             "take_profit": judge_verdict.get("recommended_tp"),
             "jev_evaluation": jev_evaluation,
+            **({"bull_rebuttal": bull_rebuttal} if bull_rebuttal else {}),
+            **({"bear_rebuttal": bear_rebuttal} if bear_rebuttal else {}),
             "transcript_id": transcript_id,
-            "transcript": [
-                {"role": "bull_specialist", "content": bull_summary},
-                {"role": "bear_specialist", "content": bear_summary},
-                {"role": "investment_judge", "content": rationale},
-            ],
+            "transcript": transcript_entries,
         }

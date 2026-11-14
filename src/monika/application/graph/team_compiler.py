@@ -26,8 +26,10 @@ from monika.application.analysis.prompt.prompt_compiler import compile_four_bloc
 from monika.application.analysis.tools.tool_guardrails import DATA_READ_TOOLS, TERMINAL_ACTION_TOOLS
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.graph.nodes.debate.helpers import resolve_debate_timeout
+from monika.core.config.role_profiles import get_role_capability_profile
 from monika.core.security.tool_classification import FILE_WRITE_TOOLS, is_broker_write_tool
 from monika.infrastructure.providers.base_provider import extract_and_parse_json
+from monika.infrastructure.providers.capabilities import resolve_effective_role_params
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.TeamCompiler")
@@ -322,29 +324,51 @@ class TeamCompiler:
                 allowed_tools=allowed_tools,
                 symbol=symbol,
             )
+            max_turns = 3 if role_tools else 1
+            overall_timeout = max(turn_timeout + 1.0, turn_timeout * max_turns + 5.0)
+            llm_cfg = settings.get("llm") if isinstance(settings, dict) else None
+            task_roles_cfg = llm_cfg.get("task_roles") if isinstance(llm_cfg, dict) else None
+            raw_role_cfg = task_roles_cfg.get(canonical_task_role) if isinstance(task_roles_cfg, dict) else None
+            role_cfg = raw_role_cfg if isinstance(raw_role_cfg, dict) else {}
+            prof = get_role_capability_profile(canonical_task_role)
+            raw_thinking = getattr(client, "thinking_level", None)
+            thinking_level = (
+                raw_thinking.strip()
+                if isinstance(raw_thinking, str) and raw_thinking.strip()
+                else str(role_cfg.get("thinking_level") or "medium")
+            )
+            role_params = resolve_effective_role_params(
+                task_role=canonical_task_role,
+                model_name=model_name,
+                provider_name=provider_name,
+                role_config=role_cfg,
+                thinking_level=thinking_level,
+                settings=settings,
+                min_answer_tokens=max(2048, prof.min_answer_tokens),
+            )
             loop = UnifiedAgentLoop(
                 llm_client=client,
                 tool_executor=scoped_executor,
                 settings=settings,
                 domain_profile="trading",
                 task_role=canonical_task_role,
-                max_tool_turns=3 if role_tools else 1,
+                max_tool_turns=max_turns,
                 per_turn_timeout_seconds=turn_timeout,
                 require_approval=False,
             )
             try:
-                async with asyncio.timeout(turn_timeout + 1.0):
+                async with asyncio.timeout(overall_timeout):
                     loop_res = await loop.run_loop(
                         session=None,
                         system_prompt=compiled.system_prompt,
                         messages=[{"role": "user", "content": compiled.user_message}],
                         tools=role_tools,
-                        max_turns=3 if role_tools else 1,
+                        max_turns=max_turns,
                         stage_name=f"desk_{role.role_id}",
                         timeout_seconds=turn_timeout,
                         response_schema=schema,
                         temperature=0.2,
-                        max_tokens=1024,
+                        max_tokens=role_params.effective_max_tokens,
                     )
                 if loop_res.success and loop_res.final_text:
                     cleaned = extract_and_parse_json(loop_res.final_text)

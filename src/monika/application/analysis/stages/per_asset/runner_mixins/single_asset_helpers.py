@@ -188,9 +188,18 @@ async def handle_billing_fallback(
             else:
                 messages.append({"role": "user", "content": instruction})
 
+            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+            fallback_sys = PromptCompiler.compile_role_system_prompt(
+                _flatten_system_prompt(system_prompt),
+                task_role="stage2_per_asset_primary",
+                client=fallback_client,
+                settings=runner.settings,
+                domain_profile="trading",
+            )
             fallback_result = await fallback_client.run_agent_from_messages(
                 session=session,
-                system_prompt=_flatten_system_prompt(system_prompt),
+                system_prompt=fallback_sys,
                 messages=messages,
                 tools=dynamic_tools,
                 max_tool_turns=active_client.max_tool_turns,

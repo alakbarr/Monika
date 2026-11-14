@@ -47,6 +47,66 @@ from monika.infrastructure.providers.llm_factory import create_client, get_clien
 
 logger = logging.getLogger("TradingAgent.FundamentalStage")
 
+
+def _compile_stage1_subrole_prompt(raw_prompt: Any, task_role: str, client: Any, settings: dict) -> Any:
+    """Adapt static or tuple Stage 1 prompt to target client capacity tier via PromptCompiler."""
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+    if isinstance(raw_prompt, tuple):
+        static_part = str(raw_prompt[0] or "") if len(raw_prompt) > 0 else ""
+        dynamic_part = str(raw_prompt[1] or "") if len(raw_prompt) > 1 else ""
+        compiled_static = PromptCompiler.compile_role_system_prompt(
+            static_part,
+            task_role=task_role,
+            client=client,
+            settings=settings,
+            domain_profile="trading",
+        )
+        return (compiled_static, dynamic_part) if dynamic_part else compiled_static
+    return PromptCompiler.compile_role_system_prompt(
+        str(raw_prompt or ""),
+        task_role=task_role,
+        client=client,
+        settings=settings,
+        domain_profile="trading",
+    )
+
+
+async def _classify_stage1_with_prompt(
+    client: Any,
+    *,
+    prompt: str,
+    system_prompt: Any,
+    schema: dict,
+    jev_questions: Any,
+    task_role: str,
+    state: Optional[str] = None,
+) -> Any:
+    """Invoke classify_json with compiled system_prompt and explicit task_role attribution."""
+    kwargs: Dict[str, Any] = {
+        "prompt": prompt,
+        "system_prompt": system_prompt,
+        "schema": schema,
+        "jev_questions": jev_questions,
+        "temperature": 0.0,
+        "task_role": task_role,
+    }
+    if state is not None:
+        kwargs["state"] = state
+    try:
+        return await client.classify_json(**kwargs)
+    except TypeError:
+        fallback_kwargs: Dict[str, Any] = {
+            "prompt": prompt,
+            "schema": schema,
+            "jev_questions": jev_questions,
+            "temperature": 0.0,
+        }
+        if state is not None:
+            fallback_kwargs["state"] = state
+        return await client.classify_json(**fallback_kwargs)
+
+
 # Muat system prompt melalui UnifiedSkillsRuntime, fallback jika gagal
 _compose: Optional[Callable[..., str]]
 try:
@@ -670,9 +730,12 @@ class FundamentalStage:
                             }
                         ]
 
+                    fallback_sys = _compile_stage1_subrole_prompt(
+                        effective_system_prompt, "stage1_fundamental", fallback_client, fallback_settings
+                    )
                     fallback_result = await fallback_client.run_agent_from_messages(
                         session=session,
-                        system_prompt=effective_system_prompt,
+                        system_prompt=fallback_sys,
                         messages=messages,
                         tools=tools_to_use,
                         max_tool_turns=stage1_max_turns,
@@ -948,9 +1011,12 @@ INSTRUCTIONS:
    - For ANY sticky currency (bias held >=4 cycles), ensure `bias_continuity_justification` has >= 15 chars (recommended >= 40 chars) with concrete numeric evidence.
 """
                         )
+                        esc_system_prompt = _compile_stage1_subrole_prompt(
+                            system_prompt, "stage1_escalation", escalation_client, self.settings
+                        )
                         esc_result = await escalation_client.run_agent(
                             session=session,
-                            system_prompt=system_prompt,
+                            system_prompt=esc_system_prompt,
                             user_message=esc_msg,
                             tools=tools_to_use,
                             stage_name="fundamental",
@@ -987,7 +1053,11 @@ INSTRUCTIONS:
                                         or stage1_esc.get("fallback")
                                         or stage1_esc.get("primary")
                                     )
-                                    cross_client = create_client(cross_check_model, self.settings)
+                                    esc_model_str = escalation_model if isinstance(escalation_model, str) else ""
+                                    if cross_check_model and cross_check_model != esc_model_str:
+                                        cross_client = create_client(cross_check_model, self.settings)
+                                    else:
+                                        cross_client = get_client_for_task("stage1_shadow_check", self.settings)
                                     cross_schema = {
                                         "type": "object",
                                         "properties": {
@@ -1002,8 +1072,26 @@ INSTRUCTIONS:
                                         "using the data context below. Do NOT reference any prior brief -- form your own view from raw data.\n\n"
                                         f"{esc_msg}"
                                     )
-                                    cross_result = await cross_client.classify_json(
-                                        prompt=cross_prompt, schema=cross_schema, temperature=0.0
+                                    cross_sys = _compile_stage1_subrole_prompt(
+                                        (
+                                            "You are an independent macroeconomic cross-check verifier. "
+                                            "Assess directional currency bias strictly from raw executive data with zero prior-brief anchoring."
+                                        ),
+                                        "stage1_shadow_check",
+                                        cross_client,
+                                        self.settings,
+                                    )
+                                    cross_result = (
+                                        await _classify_stage1_with_prompt(
+                                            cross_client,
+                                            prompt=cross_prompt,
+                                            system_prompt=cross_sys,
+                                            schema=cross_schema,
+                                            jev_questions=None,
+                                            task_role="stage1_shadow_check",
+                                        )
+                                        if cross_client
+                                        else None
                                     )
                                     if cross_result:
                                         esc_bias = (
@@ -1093,12 +1181,23 @@ INSTRUCTIONS:
                     f"{shadow_context}"
                 )
                 try:
-                    shadow_res = await shadow_client.classify_json(
+                    shadow_sys = _compile_stage1_subrole_prompt(
+                        (
+                            "You are an independent macroeconomic self-consistency verifier. "
+                            "Evaluate currency directional bias strictly from raw executive data without anchoring to any prior brief."
+                        ),
+                        "stage1_shadow_check",
+                        shadow_client,
+                        self.settings,
+                    )
+                    shadow_res = await _classify_stage1_with_prompt(
+                        shadow_client,
                         prompt=shadow_prompt,
+                        system_prompt=shadow_sys,
                         schema=shadow_schema,
                         jev_questions=shadow_questions,
+                        task_role="stage1_shadow_check",
                         state=shadow_context,
-                        temperature=0.0,
                     )
                     if shadow_res and isinstance(shadow_res, dict):
                         s_bias = shadow_res.get("currency_bias", {})
@@ -1127,7 +1226,13 @@ INSTRUCTIONS:
                     logger.debug(f"Self-consistency check error: {e}")
 
         # ALWAYS-ON lightweight cross-check untuk brief ber-confidence tinggi (yang belum dicek oleh self-consistency)
-        if brief and brief.confidence and brief.confidence >= 0.60 and not escalated:
+        if (
+            brief
+            and brief.confidence
+            and brief.confidence >= 0.60
+            and not escalated
+            and self.settings.get("trading", {}).get("stage1_self_consistency_enabled", True)
+        ):
             try:
                 cheap_check_client = get_client_for_task("stage1_shadow_check", self.settings)
                 b_data = json.loads(brief.structured_json) if brief.structured_json else {}
@@ -1151,15 +1256,34 @@ INSTRUCTIONS:
                 shadow_prompt = (
                     "Independently assess current USD/EUR/GBP/JPY/AUD/XAU directional bias "
                     "(bullish/bearish/neutral) ONLY from the executive macroeconomic data below. "
-                    "Do NOT reference any prior brief â€” form an unanchored, objective view strictly from raw data.\n\n"
+                    "Do NOT reference any prior brief — form an unanchored, objective view strictly from raw data.\n\n"
                     f"{shadow_context}"
                 )
-                shadow_result = await cheap_check_client.classify_json(
-                    prompt=shadow_prompt,
-                    schema=shadow_schema,
-                    jev_questions=shadow_questions,
-                    state=shadow_context,
-                    temperature=0.0,
+                always_shadow_sys = (
+                    _compile_stage1_subrole_prompt(
+                        (
+                            "You are an independent macroeconomic shadow verifier checking high-confidence briefs "
+                            "against raw executive data for unanchored directional agreement."
+                        ),
+                        "stage1_shadow_check",
+                        cheap_check_client,
+                        self.settings,
+                    )
+                    if cheap_check_client
+                    else ""
+                )
+                shadow_result = (
+                    await _classify_stage1_with_prompt(
+                        cheap_check_client,
+                        prompt=shadow_prompt,
+                        system_prompt=always_shadow_sys,
+                        schema=shadow_schema,
+                        jev_questions=shadow_questions,
+                        task_role="stage1_shadow_check",
+                        state=shadow_context,
+                    )
+                    if cheap_check_client
+                    else None
                 )
                 if shadow_result and isinstance(shadow_result, dict):
                     s_bias = shadow_result.get("currency_bias", {})

@@ -347,8 +347,9 @@ class SpecialistPipelineMixin:
                 "required": ["directional_bias", "confidence", "key_evidence", "invalidation_condition", "analysis"],
             }
 
-            async def run_specialist_with_schema(client, role_desc, data_view):
+            async def run_specialist_with_schema(client, role_desc, data_view, *, spec_task_role: str = ""):
                 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+                from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES, resolve_canonical_task_role
                 from monika.infrastructure.providers.base_provider import extract_and_parse_json
 
                 target_header = f"[TARGET ASSET]: {symbol} (Base: {base_currency}, Quote: {quote_currency})\n\n"
@@ -357,12 +358,20 @@ class SpecialistPipelineMixin:
                     "Output valid JSON strictly matching the schema. Analysis field must be rigorous, dense, and anchored by exact prices, levels, and indicators. "
                     "Zero conversational pleasantries, zero fluff."
                 )
-                spec_role = (
-                    getattr(client, "role", None) or getattr(client, "task_role", None) or "specialist_technical"
+                client_role = getattr(client, "role", None)
+                client_task_role = getattr(client, "task_role", None)
+                role_candidate = (
+                    spec_task_role
+                    or (client_role if isinstance(client_role, str) else "")
+                    or (client_task_role if isinstance(client_task_role, str) else "")
+                    or "specialist_technical"
                 )
+                resolved_spec_role = resolve_canonical_task_role(role_candidate, warn=False)
+                if resolved_spec_role not in ROLE_CAPABILITY_PROFILES:
+                    resolved_spec_role = "specialist_technical"
                 anchored_sys = PromptCompiler.compile_role_system_prompt(
                     f"{role_desc}{telegraphic_specialist_directive}",
-                    task_role=spec_role if isinstance(spec_role, str) and spec_role else "specialist_technical",
+                    task_role=resolved_spec_role,
                     client=client,
                     settings=self.settings,
                     domain_profile="trading",
@@ -376,6 +385,7 @@ class SpecialistPipelineMixin:
                     user_message=target_header + data_view,
                     response_schema=SPECIALIST_RESPONSE_SCHEMA_EXTENDED,
                     max_tokens=call_max_tokens,
+                    task_role=resolved_spec_role,
                 )
                 try:
                     if isinstance(result_str, str) and len(result_str) > 20000:
@@ -421,7 +431,12 @@ class SpecialistPipelineMixin:
 
                 try:
                     return await asyncio.wait_for(
-                        run_specialist_with_schema(client, prompt, data_view),
+                        run_specialist_with_schema(
+                            client,
+                            prompt,
+                            data_view,
+                            spec_task_role=f"specialist_{role}",
+                        ),
                         timeout=specialist_timeout,
                     )
                 except asyncio.TimeoutError:

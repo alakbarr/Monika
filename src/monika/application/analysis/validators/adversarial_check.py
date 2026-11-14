@@ -52,22 +52,72 @@ ADVERSARIAL_SCHEMA = {
 }
 
 
-def _safe_parse(val: Any) -> dict:
-    if isinstance(val, dict):
-        return val
-    text = ""
-    if hasattr(val, "text") and isinstance(val.text, str):
-        text = val.text
-    elif hasattr(val, "content") and isinstance(val.content, str):
-        text = val.content
-    elif isinstance(val, str):
-        text = val
-    if not text.strip():
-        return {}
-    from monika.infrastructure.providers.base_provider import extract_and_parse_json
+def _normalize_adversarial_result(result: dict, default_result: dict) -> dict:
+    """Normalize Jev categories, quality aliases, and block reasons on parsed adversarial verdict."""
+    normalized = dict(result)
+    primary_risk = normalized.get("primary_risk_category")
+    if primary_risk and primary_risk != "none":
+        if not normalized.get("strongest_counter_argument") or normalized.get("strongest_counter_argument") in (
+            "YES",
+            "NO",
+        ):
+            normalized["strongest_counter_argument"] = f"Adversarial risk flagged: {primary_risk}"
+        if normalized.get("hard_block") and (
+            not normalized.get("hard_block_reason") or normalized.get("hard_block_reason") in ("YES", "NO")
+        ):
+            normalized["hard_block_reason"] = f"Fatal flaw: {primary_risk}"
+        if normalized.get("recommend_block") and (
+            not normalized.get("block_reason") or normalized.get("block_reason") in ("YES", "NO")
+        ):
+            normalized["block_reason"] = f"Recommended block: {primary_risk}"
 
-    parsed = extract_and_parse_json(text)
-    return parsed if isinstance(parsed, dict) else {}
+    if "quality" in normalized and "overall_quality" not in normalized:
+        normalized["overall_quality"] = normalized["quality"]
+    elif "overall_quality" in normalized and "quality" not in normalized:
+        normalized["quality"] = normalized["overall_quality"]
+
+    if normalized.get("hard_block"):
+        if not normalized.get("hard_block_reason"):
+            normalized["hard_block_reason"] = normalized.get("block_reason") or "Fatal flaw detected"
+        if not normalized.get("block_reason"):
+            normalized["block_reason"] = normalized["hard_block_reason"]
+    elif normalized.get("recommend_block"):
+        if not normalized.get("block_reason"):
+            normalized["block_reason"] = normalized.get("hard_block_reason") or "Recommended block"
+        if not normalized.get("hard_block_reason"):
+            normalized["hard_block_reason"] = normalized["block_reason"]
+
+    return {**default_result, **normalized}
+
+
+async def _invoke_adversarial_llm(
+    client: Any,
+    *,
+    prompt: str,
+    padded_sys: str,
+    adv_jev_q: Any,
+) -> dict:
+    """Invoke adversarial reviewer LLM via unified repair harness and raise fail-closed on empty/unparseable output."""
+    from monika.infrastructure.providers.structured_fallback import (
+        _has_client_method,
+        invoke_validated_json_with_repair,
+    )
+
+    prefer_gc = _has_client_method(client, "generate_content") is not None
+    parsed = await invoke_validated_json_with_repair(
+        client=client,
+        prompt=prompt,
+        system_prompt=padded_sys,
+        schema=ADVERSARIAL_SCHEMA,
+        task_role="adversarial_check",
+        temperature=0.0,
+        prefer_generate_content=prefer_gc,
+        validate_schema_required=False,
+        extra_kwargs={"jev_questions": adv_jev_q},
+    )
+    if not isinstance(parsed, dict) or not parsed or ("error" in parsed and "approve" not in parsed):
+        raise RuntimeError(str(parsed.get("error") or "Unparseable response received from adversarial check LLM"))
+    return parsed
 
 
 async def run_adversarial_check(session: AsyncSession, analysis: AssetAnalysis, settings: dict) -> dict:
@@ -197,7 +247,18 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
 """
         import hashlib
 
-        cache_key = f"adv_cache_{hashlib.md5(f'{analysis.symbol}_{analysis.decision}_{analysis.confluence_score}_{analysis.stop_loss}_{analysis.take_profit}_{analysis.rationale}'.encode()).hexdigest()}"
+        fact_sheet_hash = hashlib.md5((fact_sheet_str or "").encode()).hexdigest()
+        cache_key = (
+            "adv_cache_"
+            + hashlib.md5(
+                (
+                    f"{analysis.symbol}_{analysis.decision}_{analysis.confluence_score}_"
+                    f"{analysis.priced_in_score}_{analysis.invalidation_price}_"
+                    f"{analysis.invalidation_direction}_{analysis.entry_zone}_"
+                    f"{analysis.stop_loss}_{analysis.take_profit}_{analysis.rationale}_{fact_sheet_hash}"
+                ).encode()
+            ).hexdigest()
+        )
 
         cached_result = (
             await session.execute(select(SystemConfig).where(SystemConfig.key == cache_key))
@@ -221,94 +282,13 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
             force_anchor_for_capable=True,
         )
 
-        if hasattr(client, "generate_content"):
-            result_str = await client.generate_content(
-                system_prompt=padded_sys,
-                user_message=prompt,
-                response_schema=ADVERSARIAL_SCHEMA,
-                jev_questions=adv_jev_q,
-                temperature=0.0,
-                task_role="adversarial_check",
-            )
-        else:
-            result_str = await client.classify_json(
-                prompt=prompt,
-                system_prompt=padded_sys,
-                schema=ADVERSARIAL_SCHEMA,
-                temperature=0.0,
-                task_role="adversarial_check",
-                jev_questions=adv_jev_q,
-            )
-        if not result_str:
-            raise RuntimeError("Empty response received from adversarial check LLM")
-        if isinstance(result_str, str) and not result_str.strip():
-            raise RuntimeError("Empty response received from adversarial check LLM")
-
-        if isinstance(result_str, dict):
-            result = result_str
-        else:
-            result = _safe_parse(result_str)
-        if not result:
-            repair_prompt = (
-                f"{prompt}\n\n[SELF-CORRECTION REQUIRED]: Your previous response could not be parsed as valid JSON. "
-                f"Respond ONLY with a valid JSON object matching the ADVERSARIAL_SCHEMA (no markdown fences or commentary)."
-            )
-            if hasattr(client, "generate_content"):
-                retry_str = await client.generate_content(
-                    system_prompt=padded_sys,
-                    user_message=repair_prompt,
-                    response_schema=ADVERSARIAL_SCHEMA,
-                    jev_questions=adv_jev_q,
-                    temperature=0.0,
-                    task_role="adversarial_check",
-                )
-            else:
-                retry_str = await client.classify_json(
-                    prompt=repair_prompt,
-                    system_prompt=padded_sys,
-                    schema=ADVERSARIAL_SCHEMA,
-                    jev_questions=adv_jev_q,
-                    temperature=0.0,
-                    task_role="adversarial_check",
-                )
-            result = retry_str if isinstance(retry_str, dict) else _safe_parse(retry_str)
-        if not result:
-            raise RuntimeError("Unparseable response received from adversarial check LLM")
-        # Synthesize meaningful explanations from Jev category if free-text is empty or YES/NO
-        primary_risk = result.get("primary_risk_category")
-        if primary_risk and primary_risk != "none":
-            if not result.get("strongest_counter_argument") or result.get("strongest_counter_argument") in (
-                "YES",
-                "NO",
-            ):
-                result["strongest_counter_argument"] = f"Adversarial risk flagged: {primary_risk}"
-            if result.get("hard_block") and (
-                not result.get("hard_block_reason") or result.get("hard_block_reason") in ("YES", "NO")
-            ):
-                result["hard_block_reason"] = f"Fatal flaw: {primary_risk}"
-            if result.get("recommend_block") and (
-                not result.get("block_reason") or result.get("block_reason") in ("YES", "NO")
-            ):
-                result["block_reason"] = f"Recommended block: {primary_risk}"
-
-        # Synchronize quality, overall_quality, block_reason, hard_block_reason
-        if "quality" in result and "overall_quality" not in result:
-            result["overall_quality"] = result["quality"]
-        elif "overall_quality" in result and "quality" not in result:
-            result["quality"] = result["overall_quality"]
-
-        if result.get("hard_block"):
-            if not result.get("hard_block_reason"):
-                result["hard_block_reason"] = result.get("block_reason") or "Fatal flaw detected"
-            if not result.get("block_reason"):
-                result["block_reason"] = result["hard_block_reason"]
-        elif result.get("recommend_block"):
-            if not result.get("block_reason"):
-                result["block_reason"] = result.get("hard_block_reason") or "Recommended block"
-            if not result.get("hard_block_reason"):
-                result["hard_block_reason"] = result["block_reason"]
-
-        merged = {**default_result, **result}
+        result = await _invoke_adversarial_llm(
+            client,
+            prompt=prompt,
+            padded_sys=padded_sys,
+            adv_jev_q=adv_jev_q,
+        )
+        merged = _normalize_adversarial_result(result, default_result)
 
         # Save to cache
         await SystemConfig.upsert(session, key=cache_key, value=json.dumps(merged))
@@ -356,59 +336,13 @@ RAW FACT SHEET (ground truth from database — use to verify rationale claims):
                 force_anchor_for_capable=True,
             )
 
-            if hasattr(client, "generate_content"):
-                result_str = await client.generate_content(
-                    system_prompt=padded_sys,
-                    user_message=retry_prompt,
-                    response_schema=ADVERSARIAL_SCHEMA,
-                    jev_questions=retry_jev_q,
-                    temperature=0.0,
-                    task_role="adversarial_check",
-                )
-            else:
-                result_str = await client.classify_json(
-                    prompt=retry_prompt,
-                    system_prompt=padded_sys,
-                    schema=ADVERSARIAL_SCHEMA,
-                    temperature=0.0,
-                    task_role="adversarial_check",
-                    jev_questions=retry_jev_q,
-                )
-            if result_str:
-                result = _safe_parse(result_str)
-                primary_risk = result.get("primary_risk_category")
-                if primary_risk and primary_risk != "none":
-                    if not result.get("strongest_counter_argument") or result.get("strongest_counter_argument") in (
-                        "YES",
-                        "NO",
-                    ):
-                        result["strongest_counter_argument"] = f"Adversarial risk flagged: {primary_risk}"
-                    if result.get("hard_block") and (
-                        not result.get("hard_block_reason") or result.get("hard_block_reason") in ("YES", "NO")
-                    ):
-                        result["hard_block_reason"] = f"Fatal flaw: {primary_risk}"
-                    if result.get("recommend_block") and (
-                        not result.get("block_reason") or result.get("block_reason") in ("YES", "NO")
-                    ):
-                        result["block_reason"] = f"Recommended block: {primary_risk}"
-
-                if "quality" in result and "overall_quality" not in result:
-                    result["overall_quality"] = result["quality"]
-                elif "overall_quality" in result and "quality" not in result:
-                    result["quality"] = result["overall_quality"]
-
-                if result.get("hard_block"):
-                    if not result.get("hard_block_reason"):
-                        result["hard_block_reason"] = result.get("block_reason") or "Fatal flaw detected"
-                    if not result.get("block_reason"):
-                        result["block_reason"] = result["hard_block_reason"]
-                elif result.get("recommend_block"):
-                    if not result.get("block_reason"):
-                        result["block_reason"] = result.get("hard_block_reason") or "Recommended block"
-                    if not result.get("hard_block_reason"):
-                        result["hard_block_reason"] = result["block_reason"]
-
-                return {**default_result, **result}
+            result = await _invoke_adversarial_llm(
+                client,
+                prompt=retry_prompt,
+                padded_sys=padded_sys,
+                adv_jev_q=retry_jev_q,
+            )
+            return _normalize_adversarial_result(result, default_result)
         except Exception as retry_err:
             logger.error(f"[AdversarialCheck] {analysis.symbol}: retry also failed: {retry_err}")
 

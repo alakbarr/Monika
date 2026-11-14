@@ -45,6 +45,11 @@ NEWS_DIGEST_VERIFIER_SYSTEM_PROMPT = """=== MONIKA NEWS DIGEST CONSISTENCY VERIF
 You are an editorial reviewer evaluating trading news digests for internal consistency, factual coherence, and contradictory claims across macro and currency-specific sections.
 Identify any glaring logical contradictions or conflicting market bias statements that would compromise trading decisions."""
 
+RECONCILE_DIGEST_SYSTEM_PROMPT = """=== MONIKA NEWS DIGEST CONTRADICTION RECONCILER ===
+You are an authoritative macroeconomic editorial arbitrator resolving material internal contradictions within trading news digests.
+Evaluate conflicting claims strictly against evidence grounded in the digest (favoring more recent, more concrete, and quantifiably sourced facts).
+Preserve the structure and length of the original digest, modifying ONLY defeated contradictory claims."""
+
 
 class NewsDigestGenerationMixin(_NewsDigestMixinBase):
     """Mixin providing digest generation, currency signal synthesis, and cache operations."""
@@ -848,7 +853,33 @@ New trade priced-in risk: LOW/MEDIUM/HIGH
             "summarizing what was changed."
         )
         try:
-            res = await self._macro_synth.generate(prompt)
+            from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+
+            synth_model = getattr(self._macro_synth, "model", None)
+            synth_prov = getattr(self._macro_synth, "provider_name", None)
+            reconcile_sys = PromptCompiler.compile_role_system_prompt(
+                RECONCILE_DIGEST_SYSTEM_PROMPT,
+                task_role="news_digest_macro_overview",
+                client=self._macro_synth,
+                settings=getattr(self, "settings", None),
+                force_anchor_for_capable=True,
+            )
+            reconcile_max_tokens = resolve_effective_max_tokens(
+                model_name=synth_model if isinstance(synth_model, str) else None,
+                provider_name=synth_prov if isinstance(synth_prov, str) else None,
+                requested_max_tokens=max(4096, len(digest_text) // 2),
+                settings=getattr(self, "settings", None),
+                min_answer_headroom=2048,
+            )
+            try:
+                res = await self._macro_synth.generate(
+                    prompt,
+                    system=reconcile_sys,
+                    task_role="news_digest_macro_overview",
+                    max_tokens=reconcile_max_tokens,
+                )
+            except TypeError:
+                res = await self._macro_synth.generate(prompt, system=reconcile_sys)
             if res and isinstance(res, str):
                 if "[RECONCILED:" in res and len(res) >= 0.85 * len(digest_text):
                     return res
