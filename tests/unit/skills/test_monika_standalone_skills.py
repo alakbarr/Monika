@@ -379,6 +379,7 @@ def test_risk_gate_twelve_checks_approval_and_rejection(quant_engine):
         daily_drawdown_pct=0.5,
         vix=16.0,
         spread_ratio=1.1,
+        now_utc_str="2026-05-01T14:00:00Z",
     )
     assert res_ok["approved"] is True
     assert res_ok["verdict"] == "APPROVED"
@@ -398,6 +399,7 @@ def test_risk_gate_twelve_checks_approval_and_rejection(quant_engine):
         equity=10000.0,
         daily_drawdown_pct=3.5,  # Drawdown breach >= 3.0%
         vix=32.0,  # Crisis VIX > 30
+        now_utc_str="2026-05-01T14:00:00Z",
     )
     assert res_bad["approved"] is False
     assert res_bad["verdict"] == "REJECTED"
@@ -450,6 +452,40 @@ def test_property_decimal_lot_sizing_never_exceeds_risk_budget(
 # -----------------------------------------------------------------------------
 # 4. Critical Edge-Case & Hardening Tests
 # -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("now_utc_str", "expected_approved"),
+    [
+        ("2026-05-01T21:54:00Z", True),
+        ("2026-05-01T21:55:00Z", False),
+        ("2026-05-01T22:05:00Z", False),
+        ("2026-05-01T22:15:00Z", False),
+        ("2026-05-01T22:16:00Z", True),
+    ],
+)
+def test_risk_gate_rollover_blackout_window_boundaries(quant_engine, now_utc_str: str, expected_approved: bool):
+    res = quant_engine.audit_risk_gate(
+        symbol="EURUSD",
+        direction="buy",
+        entry=1.08500,
+        sl=1.08000,
+        tp=1.09400,
+        atr14=0.00400,
+        adr5d=0.00800,
+        pos=0.25,
+        equity=10000.0,
+        daily_drawdown_pct=0.5,
+        vix=16.0,
+        spread_ratio=1.1,
+        now_utc_str=now_utc_str,
+    )
+    assert res["approved"] is expected_approved
+    if expected_approved:
+        assert "rollover_blackout_window" in res["checks_passed"]
+        assert res["checks_failed"] == []
+    else:
+        assert "rollover_blackout_window" in res["checks_failed"]
 
 
 def test_edge_case_nan_pos_in_riskgate(quant_engine):
