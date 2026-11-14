@@ -854,15 +854,22 @@ class BaseLLMClient(LlmPort, ABC):
         max_tokens: Optional[int] = 1024,
         temperature: Optional[float] = 0.0,
         is_chat: bool = False,
+        task_role: Optional[str] = None,
+        **kwargs: Any,
     ) -> str:
         """Single-turn text generation (ClaudeClient compatibility)."""
+        if task_role is not None:
+            kwargs["task_role"] = task_role
         result = await self.generate(
             user_prompt,
             system=system_prompt,
             temperature=temperature,
             max_tokens=max_tokens,
+            **kwargs,
         )
-        return result or "ERROR: Generation failed"
+        if not result:
+            raise RuntimeError(f"LLM generation returned empty/None for model '{self.model}'")
+        return result
 
     async def ask(self, prompt: str, system: str = "") -> str:
         """Alias for generate_text (ClaudeClient compatibility)."""
@@ -872,7 +879,12 @@ class BaseLLMClient(LlmPort, ABC):
 
     @abstractmethod
     async def run_tool_agent(
-        self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None
+        self,
+        messages: list,
+        tools: list,
+        system_prompt: Any,
+        tool_choice: Optional[Any] = None,
+        **kwargs: Any,
     ) -> Any:
         """Low-level multi-turn tool-calling. Returns MockResponse or native Message."""
         pass

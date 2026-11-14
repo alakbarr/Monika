@@ -565,11 +565,14 @@ class AnthropicProvider(BaseLLMClient):
                     logger.warning(f"Anthropic classify_json forced retry failed with {self.model}: {re_err}")
             return None
 
-        res = await self.generate_text(
-            prompt + "\n\nRespond with ONLY valid JSON, no markdown, no explanation.",
-            system_prompt=system_prompt or "",
-            temperature=eff_temp,
-        )
+        try:
+            res = await self.generate_text(
+                prompt + "\n\nRespond with ONLY valid JSON, no markdown, no explanation.",
+                system_prompt=system_prompt or "",
+                temperature=eff_temp,
+            )
+        except RuntimeError:
+            return None
         if not res or res.startswith("ERROR:"):
             return None
         from monika.infrastructure.providers.base_provider import extract_and_parse_json
@@ -639,16 +642,27 @@ class AnthropicProvider(BaseLLMClient):
         return sanitized
 
     async def run_tool_agent(
-        self, messages: list, tools: list, system_prompt: str | tuple, tool_choice: Optional[Any] = None
+        self,
+        messages: list,
+        tools: list,
+        system_prompt: str | tuple,
+        tool_choice: Optional[Any] = None,
+        **kwargs: Any,
     ) -> Any:
         """Low-level multi-turn tool-calling. (Digunakan internal atau by agent_from_messages)."""
         if not self.client:
             raise Exception("Anthropic API client not initialized")
 
+        eff_thinking_level = kwargs.get("thinking_level", self.thinking_level)
         use_thinking = bool(
-            self.thinking_level and str(self.thinking_level).lower() != "none" and self._is_thinking_capable()
+            eff_thinking_level and str(eff_thinking_level).lower() != "none" and self._is_thinking_capable()
         )
-        thinking_budget = getattr(self, "thinking_budget", None) or self.THINKING_BUDGETS.get(self.thinking_level, 4096)
+        req_tb = kwargs.get("thinking_budget")
+        thinking_budget = (
+            req_tb
+            if isinstance(req_tb, int) and req_tb > 0
+            else (getattr(self, "thinking_budget", None) or self.THINKING_BUDGETS.get(eff_thinking_level, 4096))
+        )
 
         system_block = _build_system_blocks(system_prompt)
         from monika.infrastructure.providers.schema_normalizer import ToolSchemaNormalizer
@@ -726,16 +740,23 @@ class AnthropicProvider(BaseLLMClient):
 
         # Safe auto-ceiling for Anthropic to prevent token truncation
         is_haiku = "haiku" in self.model.lower()
-        safe_max = min(max(self.max_tokens, 8192), 8192) if is_haiku else max(self.max_tokens, 64000)
-
         model_ceiling = 8192 if is_haiku else 64000
+        req_max = kwargs.get("max_tokens")
+        req_temp = kwargs.get("temperature")
+        eff_temp = req_temp if req_temp is not None else self.default_temperature
+
+        if isinstance(req_max, int) and req_max > 0:
+            safe_max = min(req_max, model_ceiling)
+        else:
+            safe_max = min(max(self.max_tokens, 8192), 8192) if is_haiku else max(self.max_tokens, 64000)
+
         if use_thinking:
             create_kwargs["max_tokens"] = min(max(safe_max, thinking_budget + 4000), model_ceiling)
             create_kwargs["temperature"] = 1.0
             create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
         else:
             create_kwargs["max_tokens"] = safe_max
-            create_kwargs["temperature"] = self.default_temperature
+            create_kwargs["temperature"] = eff_temp
 
         await ClaudeRateLimiter.acquire_session_slot(self.model)
         provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})

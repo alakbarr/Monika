@@ -503,7 +503,12 @@ class GeminiProvider(BaseLLMClient):
                 self.resolved_thinking_level = "LOW"
             self.thinking_level = self.resolved_thinking_level.lower()
 
-    def _build_thinking_config(self, eff_max_tokens: Optional[int] = None) -> Optional[dict]:
+    def _build_thinking_config(
+        self,
+        eff_max_tokens: Optional[int] = None,
+        thinking_level_override: Optional[str] = None,
+        thinking_budget_override: Optional[int] = None,
+    ) -> Optional[dict]:
         """
         Builds model-compatible thinkingConfig for Google Gemini API.
         - Gemini 2.5 series models use 'thinkingBudget' (integer).
@@ -511,7 +516,8 @@ class GeminiProvider(BaseLLMClient):
         - Legacy models (1.5/2.0) omit thinkingConfig to avoid 400 Bad Request.
         """
         resolved = str(getattr(self, "resolved_model", None) or self.model).lower()
-        is_thinking_off = str(self.thinking_level or "none").lower() in ("none", "off")
+        eff_level = thinking_level_override if thinking_level_override is not None else self.thinking_level
+        is_thinking_off = str(eff_level or "none").lower() in ("none", "off")
 
         # Models with native thinking support: 2.5, 3.x, 4.x, argon
         if not any(k in resolved for k in ("2.5", "3.", "3-", "4.", "4-", "argon")):
@@ -520,7 +526,10 @@ class GeminiProvider(BaseLLMClient):
         if "2.5" in resolved:
             if is_thinking_off:
                 return {"thinkingBudget": 0}
-            raw_budget = max(0, self.thinking_budget or 0)
+            raw_budget = max(
+                0,
+                (thinking_budget_override if thinking_budget_override is not None else self.thinking_budget) or 0,
+            )
             if isinstance(eff_max_tokens, int) and eff_max_tokens > 0:
                 from monika.infrastructure.llm.adaptive_thinking import clamp_thinking_budget_to_answer_room
 
@@ -532,7 +541,35 @@ class GeminiProvider(BaseLLMClient):
 
         if is_thinking_off:
             return {"thinkingLevel": "MINIMAL"}
+        if thinking_level_override is not None:
+            level_map = {
+                "LOW": "LOW",
+                "MEDIUM": "MEDIUM",
+                "HIGH": "HIGH",
+                "XHIGH": "HIGH",
+                "EXTENDED": "HIGH",
+                "MAX": "HIGH",
+                "MINIMAL": "MINIMAL",
+            }
+            return {
+                "thinkingLevel": level_map.get(
+                    str(thinking_level_override).strip().upper(), self.resolved_thinking_level
+                )
+            }
         return {"thinkingLevel": self.resolved_thinking_level}
+
+    def _resolve_recovery_max_tokens(self, requested_max: Optional[int], is_v25: bool) -> int:
+        """Compute bounded recovery output tokens on MAX_TOKENS truncation without exceeding model caps."""
+        from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+
+        return resolve_effective_max_tokens(
+            model_name=self.model,
+            provider_name="gemini",
+            requested_max_tokens=requested_max or getattr(self, "max_tokens", None) or 65536,
+            thinking_budget=0 if is_v25 else None,
+            thinking_level="minimal",
+            settings=getattr(self, "settings", None),
+        )
 
     async def generate(
         self,
@@ -649,8 +686,6 @@ class GeminiProvider(BaseLLMClient):
                         logger.warning(
                             f"Gemini {self.model} output truncated by token limit (finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens}, outp={outp}, think={thoughts})"
                         )
-                        GeminiProvider.rotate_api_key()
-                        self._sticky_session_key = None
                         if self.resolved_thinking_level != "MINIMAL":
                             is_v25 = "2.5" in str(self.model).lower()
                             rec_thinking = {"thinkingBudget": 0} if is_v25 else {"thinkingLevel": "MINIMAL"}
@@ -660,8 +695,8 @@ class GeminiProvider(BaseLLMClient):
                             recovery_payload = dict(payload)
                             recovery_payload["generationConfig"] = dict(payload["generationConfig"])
                             recovery_payload["generationConfig"]["thinkingConfig"] = rec_thinking
-                            recovery_payload["generationConfig"]["maxOutputTokens"] = (
-                                65536  # Max capacity saat recovery
+                            recovery_payload["generationConfig"]["maxOutputTokens"] = self._resolve_recovery_max_tokens(
+                                max_tokens, is_v25
                             )
                             try:
                                 rec_res = await streaming_request(
@@ -751,8 +786,6 @@ class GeminiProvider(BaseLLMClient):
                                 logger.warning(
                                     f"Gemini {self.model} output truncated by token limit (finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens}, outp={outp}, think={thoughts})"
                                 )
-                                GeminiProvider.rotate_api_key()
-                                self._sticky_session_key = None
                                 if self.resolved_thinking_level != "MINIMAL":
                                     is_v25 = "2.5" in str(self.model).lower()
                                     rec_thinking = {"thinkingBudget": 0} if is_v25 else {"thinkingLevel": "MINIMAL"}
@@ -762,7 +795,9 @@ class GeminiProvider(BaseLLMClient):
                                     recovery_payload = dict(payload)
                                     recovery_payload["generationConfig"] = dict(payload["generationConfig"])
                                     recovery_payload["generationConfig"]["thinkingConfig"] = rec_thinking
-                                    recovery_payload["generationConfig"]["maxOutputTokens"] = 65536
+                                    recovery_payload["generationConfig"]["maxOutputTokens"] = (
+                                        self._resolve_recovery_max_tokens(max_tokens, is_v25)
+                                    )
                                     try:
                                         rec_data = await fetch_with_retry(
                                             url,
@@ -940,7 +975,12 @@ class GeminiProvider(BaseLLMClient):
         return None
 
     async def run_tool_agent(
-        self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None
+        self,
+        messages: list,
+        tools: list,
+        system_prompt: Any,
+        tool_choice: Optional[Any] = None,
+        **kwargs: Any,
     ) -> MockResponse:
         gemini_tools = []
         if tools:
@@ -1147,28 +1187,69 @@ class GeminiProvider(BaseLLMClient):
             if not injected and gemini_contents:
                 gemini_contents[-1]["parts"] = list(gemini_contents[-1].get("parts", [])) + [{"text": dynamic_note}]
 
-        eff_max_tokens = self.max_tokens or 36000
-        is_thinking_active = str(self.thinking_level or "none").lower() not in ("none", "off")
-        if is_thinking_active:
-            tb = getattr(self, "thinking_budget", 0) or 0
-            if getattr(self, "resolved_thinking_level", "") in ("HIGH", "XHIGH", "MAX"):
-                min_headroom = max(tb, 8192)
-            elif getattr(self, "resolved_thinking_level", "") == "MEDIUM":
-                min_headroom = max(tb, 4096)
-            else:
-                min_headroom = max(tb, 2048)
-            eff_max_tokens = max(eff_max_tokens + min_headroom, eff_max_tokens, min_headroom + 4096, 12288)
+        req_max_tokens = kwargs.get("max_tokens")
+        req_temperature = kwargs.get("temperature")
+        req_thinking_level = kwargs.get("thinking_level")
+        req_thinking_budget = kwargs.get("thinking_budget")
 
-        eff_max_tokens = min(eff_max_tokens, 65536)
+        eff_thinking_level = req_thinking_level if req_thinking_level is not None else self.thinking_level
+        is_thinking_active = str(eff_thinking_level or "none").lower() not in ("none", "off")
+        eff_temperature = self.default_temperature if req_temperature is None else req_temperature
+
+        if isinstance(req_max_tokens, int) and req_max_tokens > 0:
+            eff_max_tokens = req_max_tokens
+            if is_thinking_active:
+                from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
+
+                eff_max_tokens = resolve_effective_max_tokens(
+                    model_name=self.model,
+                    provider_name="gemini",
+                    requested_max_tokens=req_max_tokens,
+                    thinking_budget=(
+                        req_thinking_budget
+                        if req_thinking_budget is not None
+                        else getattr(self, "thinking_budget", None)
+                    ),
+                    thinking_level=eff_thinking_level,
+                    settings=getattr(self, "settings", None),
+                )
+        else:
+            eff_max_tokens = self.max_tokens or 36000
+            if is_thinking_active:
+                tb = (
+                    req_thinking_budget if isinstance(req_thinking_budget, int) else getattr(self, "thinking_budget", 0)
+                ) or 0
+                eff_resolved_lvl = str(eff_thinking_level or getattr(self, "resolved_thinking_level", "")).upper()
+                if eff_resolved_lvl in ("HIGH", "XHIGH", "EXTENDED", "MAX"):
+                    min_headroom = max(tb, 8192)
+                elif eff_resolved_lvl == "MEDIUM":
+                    min_headroom = max(tb, 4096)
+                else:
+                    min_headroom = max(tb, 2048)
+                eff_max_tokens = max(eff_max_tokens + min_headroom, eff_max_tokens, min_headroom + 4096, 12288)
+
+        from monika.infrastructure.providers.capabilities import DEFAULT_CAPABILITIES, get_model_capabilities
+
+        gem_caps = get_model_capabilities(self.model)
+        model_cap = (
+            min(gem_caps.max_output_tokens, 65536)
+            if gem_caps is not DEFAULT_CAPABILITIES and gem_caps.max_output_tokens
+            else 65536
+        )
+        eff_max_tokens = min(eff_max_tokens, model_cap)
 
         payload = {
             "contents": gemini_contents,
             "generationConfig": {
-                "temperature": self.default_temperature,
+                "temperature": eff_temperature,
                 "maxOutputTokens": eff_max_tokens,
             },
         }
-        thinking_cfg = self._build_thinking_config(eff_max_tokens=eff_max_tokens)
+        thinking_cfg = self._build_thinking_config(
+            eff_max_tokens=eff_max_tokens,
+            thinking_level_override=req_thinking_level,
+            thinking_budget_override=req_thinking_budget,
+        )
         if thinking_cfg is not None:
             payload["generationConfig"]["thinkingConfig"] = thinking_cfg
         if flat_sys:
@@ -1316,8 +1397,6 @@ class GeminiProvider(BaseLLMClient):
                 logger.warning(
                     f"Gemini {self.model} run_tool_agent output truncated by token limit (finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens})"
                 )
-                GeminiProvider.rotate_api_key()
-                self._sticky_session_key = None
                 stop_reason = "max_tokens"
 
             if stream_res.thinking_text:
@@ -1377,8 +1456,6 @@ class GeminiProvider(BaseLLMClient):
                 logger.warning(
                     f"Gemini {self.model} run_tool_agent output truncated by token limit (finishReason=MAX_TOKENS, maxOutputTokens={eff_max_tokens})"
                 )
-                GeminiProvider.rotate_api_key()
-                self._sticky_session_key = None
                 stop_reason = "max_tokens"
 
             for part in parts:

@@ -215,9 +215,21 @@ class OpenAIChatMixin(BaseLLMClient):
                 norm_messages.append(dict(m))
         return norm_messages
 
-    async def run_tool_agent(self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None):
+    async def run_tool_agent(
+        self,
+        messages: list,
+        tools: list,
+        system_prompt: Any,
+        tool_choice: Optional[Any] = None,
+        **kwargs: Any,
+    ):
         if not self.client:
             raise Exception("OpenAI API client not initialized")
+
+        req_max_tokens = kwargs.get("max_tokens")
+        req_temperature = kwargs.get("temperature")
+        req_thinking_budget = kwargs.get("thinking_budget")
+        req_thinking_level = kwargs.get("thinking_level")
 
         req_messages = []
         static_sys = system_prompt
@@ -240,7 +252,11 @@ class OpenAIChatMixin(BaseLLMClient):
                 model_name=self.model,
                 provider_name=provider_name,
                 settings=getattr(self, "settings", None),
-                max_tokens=getattr(self, "max_tokens", None),
+                max_tokens=(
+                    req_max_tokens
+                    if isinstance(req_max_tokens, int) and req_max_tokens > 0
+                    else getattr(self, "max_tokens", None)
+                ),
             )
         is_openrouter = (
             provider_name in ("openrouter", "9router")
@@ -298,33 +314,61 @@ class OpenAIChatMixin(BaseLLMClient):
             else []
         )
         openai_tools = self._convert_tools(capacity_tools) if capacity_tools else None
+        orig_thinking_budget = getattr(self, "thinking_budget", None)
+        orig_thinking_level = getattr(self, "thinking_level", "none")
+        eff_thinking_budget = req_thinking_budget if req_thinking_budget is not None else orig_thinking_budget
+        eff_thinking_level = req_thinking_level if req_thinking_level is not None else orig_thinking_level
+        requested_max_tok = (
+            req_max_tokens if isinstance(req_max_tokens, int) and req_max_tokens > 0 else self.max_tokens
+        )
+
         effective_max_tok = resolve_effective_max_tokens(
             model_name=self.model,
             provider_name=provider_name,
-            requested_max_tokens=self.max_tokens,
-            thinking_budget=getattr(self, "thinking_budget", None),
-            thinking_level=getattr(self, "thinking_level", "none"),
+            requested_max_tokens=requested_max_tok,
+            thinking_budget=eff_thinking_budget,
+            thinking_level=eff_thinking_level,
             settings=getattr(self, "settings", None),
         )
 
-        kwargs = {
+        eff_temp = (
+            req_temperature if req_temperature is not None else self.kwargs.get("temperature", self.default_temperature)
+        )
+
+        call_kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": req_messages,
             "max_tokens": effective_max_tok,
-            "temperature": self.kwargs.get("temperature", self.default_temperature),
+            "temperature": eff_temp,
         }
         if openai_tools:
-            kwargs["tools"] = openai_tools
+            call_kwargs["tools"] = openai_tools
             if tool_choice is not None:
                 if isinstance(tool_choice, str):
                     if tool_choice in ("auto", "none", "required"):
-                        kwargs["tool_choice"] = tool_choice
+                        call_kwargs["tool_choice"] = tool_choice
                     else:
-                        kwargs["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
+                        call_kwargs["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
                 elif isinstance(tool_choice, dict):
-                    kwargs["tool_choice"] = tool_choice
+                    call_kwargs["tool_choice"] = tool_choice
 
-        self._apply_reasoning_params(kwargs)
+        has_tb = hasattr(self, "thinking_budget")
+        has_tl = hasattr(self, "thinking_level")
+        try:
+            # Synchronous-only override around _apply_reasoning_params (no await inside)
+            if req_thinking_budget is not None:
+                self.thinking_budget = req_thinking_budget
+            if req_thinking_level is not None:
+                self.thinking_level = req_thinking_level
+            self._apply_reasoning_params(call_kwargs)
+        finally:
+            if req_thinking_budget is not None:
+                if has_tb:
+                    self.thinking_budget = orig_thinking_budget
+                elif hasattr(self, "thinking_budget"):
+                    delattr(self, "thinking_budget")
+            if req_thinking_level is not None and has_tl:
+                self.thinking_level = orig_thinking_level
 
-        response = await self._create_chat_completion(kwargs)
+        response = await self._create_chat_completion(call_kwargs)
         return response

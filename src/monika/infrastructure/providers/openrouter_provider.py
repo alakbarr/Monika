@@ -9,9 +9,10 @@ import json
 import logging
 import os
 import time
-from typing import Any, ClassVar, Dict, Optional
+from typing import Any, ClassVar, Dict, NoReturn, Optional
 
 from monika.core.security.log_redactor import mask_credential
+from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
 from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import (
     OpenRouterRateLimiter,
     get_all_keys,
@@ -408,15 +409,14 @@ class OpenRouterProvider(OpenAIProvider):
 
         quantized = QuantizedThinkingAllocator.quantize(budget)
         self.thinking_budget = quantized
-        if not self.thinking_level or self.thinking_level == "none":
-            if quantized >= 13000:
-                self.thinking_level = "max"
-            elif quantized >= 7000:
-                self.thinking_level = "high"
-            elif quantized >= 2500:
-                self.thinking_level = "medium"
-            else:
-                self.thinking_level = "low"
+        if quantized >= 13000:
+            self.thinking_level = "max"
+        elif quantized >= 7000:
+            self.thinking_level = "high"
+        elif quantized >= 2500:
+            self.thinking_level = "medium"
+        else:
+            self.thinking_level = "low"
 
     def _apply_reasoning_params(self, kwargs: dict) -> None:
         """
@@ -450,14 +450,16 @@ class OpenRouterProvider(OpenAIProvider):
                 "max": 32768,
             }
             min_floor = floor_map.get(lvl, 2048)
+            from monika.infrastructure.providers.capabilities import (
+                DEFAULT_CAPABILITIES,
+                get_model_capabilities,
+                resolve_effective_max_tokens,
+            )
+
             current_max = kwargs.get("max_tokens")
-            if getattr(self, "is_free", False) and lvl in ("high", "xhigh", "extended", "max"):
-                kwargs["max_tokens"] = 65536
-            elif not current_max:
+            if not current_max:
                 kwargs["max_tokens"] = min_floor
             else:
-                from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
-
                 effective_tokens = resolve_effective_max_tokens(
                     model_name=self.model,
                     provider_name="openrouter",
@@ -466,7 +468,15 @@ class OpenRouterProvider(OpenAIProvider):
                     thinking_level=self.thinking_level,
                     settings=self.settings,
                 )
-                kwargs["max_tokens"] = max(current_max, min_floor, effective_tokens)
+                resolved_max = max(current_max, min_floor, effective_tokens)
+                if getattr(self, "is_free", False):
+                    caps = get_model_capabilities(self.model)
+                    model_safe_cap = (
+                        caps.max_output_tokens if caps is not DEFAULT_CAPABILITIES and caps.max_output_tokens else 32768
+                    )
+                    kwargs["max_tokens"] = min(resolved_max, model_safe_cap)
+                else:
+                    kwargs["max_tokens"] = resolved_max
         else:
             # Reasoning disabled: ensure no reasoning body is sent to OpenRouter
             extra = kwargs.get("extra_body")
@@ -690,6 +700,36 @@ class OpenRouterProvider(OpenAIProvider):
             )
             return True
 
+    @staticmethod
+    def _is_transient_or_upstream_error(err_str: str) -> bool:
+        return any(
+            tok in err_str
+            for tok in (
+                "429",
+                "rate limit",
+                "502",
+                "503",
+                "529",
+                "bad gateway",
+                "service unavailable",
+                "provider returned error",
+            )
+        )
+
+    def _raise_from_openrouter_error(self, exc: Exception, err_str: str) -> NoReturn:
+        """Raise typed RateLimitError / APIStatusError so FallbackClientWrapper failover and circuit breakers engage."""
+        if isinstance(exc, (RateLimitError, APIStatusError)):
+            raise exc
+        if "429" in err_str or "rate limit" in err_str:
+            raise RateLimitError(str(exc), status=429) from exc
+        if "402" in err_str or "insufficient credits" in err_str:
+            raise APIStatusError(402, str(exc), status_name="Payment Required") from exc
+        if "502" in err_str or "bad gateway" in err_str:
+            raise APIStatusError(502, str(exc), status_name="Bad Gateway") from exc
+        if "529" in err_str:
+            raise APIStatusError(529, str(exc), status_name="Site Overloaded") from exc
+        raise APIStatusError(503, str(exc), status_name="Service Unavailable") from exc
+
     async def generate(
         self,
         prompt: str,
@@ -699,35 +739,28 @@ class OpenRouterProvider(OpenAIProvider):
         **kwargs: Any,
     ) -> Optional[str]:
         attempts = max(1, len(self._all_keys)) if self.is_free else 1
+        last_err: Optional[Exception] = None
         for attempt in range(attempts):
             api_key = self._get_api_key()
             if not api_key:
-                return None
+                break
             if not await _openrouter_limiter.try_acquire(self.model, api_key=api_key):
                 logger.warning(f"[OpenRouter] Rate limiter reject for key {mask_credential(api_key)}, trying next key")
                 continue
             self.client = self._get_client_for_key(api_key)
             if not self.client:
-                return None
+                continue
 
             try:
                 return await super().generate(prompt, system, temperature, max_tokens=max_tokens, **kwargs)
             except Exception as e:
+                last_err = e
                 err_str = str(e).lower()
-                if (
-                    "429" in err_str
-                    or "rate limit" in err_str
-                    or "502" in err_str
-                    or "503" in err_str
-                    or "529" in err_str
-                    or "bad gateway" in err_str
-                    or "service unavailable" in err_str
-                    or "provider returned error" in err_str
-                ):
+                if self._is_transient_or_upstream_error(err_str):
                     should_rotate = self._handle_rate_limit_error(api_key, e, "generate", self.model)
                     if self.is_free and should_rotate:
                         continue
-                    return None
+                    self._raise_from_openrouter_error(e, err_str)
                 if "402" in err_str or "insufficient credits" in err_str:
                     if self.is_free:
                         should_rotate = self._handle_rate_limit_error(api_key, e, "generate", self.model)
@@ -737,9 +770,15 @@ class OpenRouterProvider(OpenAIProvider):
                         logger.warning(
                             f"[OpenRouter] 402 billing error on paid model '{self.model}'. Fail-fast to fallback."
                         )
-                    return None
+                    self._raise_from_openrouter_error(e, err_str)
                 raise
-        return None
+        if last_err is not None:
+            self._raise_from_openrouter_error(last_err, str(last_err).lower())
+        raise APIStatusError(
+            503,
+            f"[OpenRouter] No valid API key or available quota for model '{self.model}'",
+            status_name="Service Unavailable",
+        )
 
     async def generate_content(
         self,
@@ -751,37 +790,30 @@ class OpenRouterProvider(OpenAIProvider):
         **kwargs: Any,
     ) -> Optional[str]:
         attempts = max(1, len(self._all_keys)) if self.is_free else 1
+        last_err: Optional[Exception] = None
         for attempt in range(attempts):
             api_key = self._get_api_key()
             if not api_key:
-                return ""
+                break
             if not await _openrouter_limiter.try_acquire(self.model, api_key=api_key):
                 logger.warning(f"[OpenRouter] Rate limiter reject for key {mask_credential(api_key)}, trying next key")
                 continue
             self.client = self._get_client_for_key(api_key)
             if not self.client:
-                return ""
+                continue
 
             try:
                 return await super().generate_content(
                     system_prompt, user_message, response_schema, temperature, max_tokens, **kwargs
                 )
             except Exception as e:
+                last_err = e
                 err_str = str(e).lower()
-                if (
-                    "429" in err_str
-                    or "rate limit" in err_str
-                    or "502" in err_str
-                    or "503" in err_str
-                    or "529" in err_str
-                    or "bad gateway" in err_str
-                    or "service unavailable" in err_str
-                    or "provider returned error" in err_str
-                ):
+                if self._is_transient_or_upstream_error(err_str):
                     should_rotate = self._handle_rate_limit_error(api_key, e, "generate_content", self.model)
                     if self.is_free and should_rotate:
                         continue
-                    return ""
+                    self._raise_from_openrouter_error(e, err_str)
                 if "402" in err_str or "insufficient credits" in err_str:
                     if self.is_free:
                         should_rotate = self._handle_rate_limit_error(api_key, e, "generate_content", self.model)
@@ -791,9 +823,15 @@ class OpenRouterProvider(OpenAIProvider):
                         logger.warning(
                             f"[OpenRouter] 402 billing error in generate_content on paid model '{self.model}'. Fail-fast to fallback."
                         )
-                    return ""
+                    self._raise_from_openrouter_error(e, err_str)
                 raise
-        return ""
+        if last_err is not None:
+            self._raise_from_openrouter_error(last_err, str(last_err).lower())
+        raise APIStatusError(
+            503,
+            f"[OpenRouter] No valid API key or available quota for model '{self.model}'",
+            status_name="Service Unavailable",
+        )
 
     async def classify_json(
         self,
@@ -821,52 +859,59 @@ class OpenRouterProvider(OpenAIProvider):
                 prompt = f"Evaluate the market/position state against the specified schema:\n{state_str}"
 
         attempts = max(1, len(self._all_keys)) if self.is_free else 1
+        last_err: Optional[Exception] = None
         for attempt in range(attempts):
             api_key = self._get_api_key()
             if not api_key:
-                return None
+                break
             if not await _openrouter_limiter.try_acquire(self.model, api_key=api_key):
                 logger.warning(f"[OpenRouter] Rate limiter reject for key {mask_credential(api_key)}, trying next key")
                 continue
             self.client = self._get_client_for_key(api_key)
             if not self.client:
-                return None
+                continue
 
             try:
                 return await super().classify_json(
                     prompt, system_prompt, schema, temperature, max_tokens=max_tokens, **kwargs
                 )
             except Exception as e:
+                last_err = e
                 err_str = str(e).lower()
-                if (
-                    "429" in err_str
-                    or "rate limit" in err_str
-                    or "502" in err_str
-                    or "503" in err_str
-                    or "529" in err_str
-                    or "bad gateway" in err_str
-                    or "service unavailable" in err_str
-                    or "provider returned error" in err_str
-                ):
+                if self._is_transient_or_upstream_error(err_str):
                     should_rotate = self._handle_rate_limit_error(api_key, e, "classify_json", self.model)
                     if self.is_free and should_rotate:
                         continue
-                    return None
+                    self._raise_from_openrouter_error(e, err_str)
                 if "402" in err_str or "insufficient credits" in err_str:
                     if self.is_free:
                         should_rotate = self._handle_rate_limit_error(api_key, e, "classify_json", self.model)
                         if should_rotate:
                             continue
-                    return None
+                    self._raise_from_openrouter_error(e, err_str)
                 raise
-        return None
+        if last_err is not None:
+            self._raise_from_openrouter_error(last_err, str(last_err).lower())
+        raise APIStatusError(
+            503,
+            f"[OpenRouter] No valid API key or available quota for model '{self.model}'",
+            status_name="Service Unavailable",
+        )
 
-    async def run_tool_agent(self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None):
+    async def run_tool_agent(
+        self,
+        messages: list,
+        tools: list,
+        system_prompt: Any,
+        tool_choice: Optional[Any] = None,
+        **kwargs: Any,
+    ):
         attempts = max(1, len(self._all_keys)) if self.is_free else 1
+        last_err: Optional[Exception] = None
         for attempt in range(attempts):
             api_key = self._get_api_key()
             if not api_key:
-                raise RuntimeError(f"[OpenRouter] No valid API key available for model '{self.model}'")
+                break
             if not await _openrouter_limiter.try_acquire(self.model, api_key=api_key):
                 logger.warning(f"[OpenRouter] Rate limiter reject for key {mask_credential(api_key)}, trying next key")
                 continue
@@ -875,28 +920,26 @@ class OpenRouterProvider(OpenAIProvider):
                 continue
 
             try:
-                return await super().run_tool_agent(messages, tools, system_prompt, tool_choice=tool_choice)
+                return await super().run_tool_agent(messages, tools, system_prompt, tool_choice=tool_choice, **kwargs)
             except Exception as e:
+                last_err = e
                 err_str = str(e).lower()
-                if (
-                    "429" in err_str
-                    or "rate limit" in err_str
-                    or "502" in err_str
-                    or "503" in err_str
-                    or "529" in err_str
-                    or "bad gateway" in err_str
-                    or "service unavailable" in err_str
-                    or "provider returned error" in err_str
-                ):
+                if self._is_transient_or_upstream_error(err_str):
                     should_rotate = self._handle_rate_limit_error(api_key, e, "run_tool_agent", self.model)
                     if self.is_free and should_rotate:
                         continue
-                    raise
+                    self._raise_from_openrouter_error(e, err_str)
                 if "402" in err_str or "insufficient credits" in err_str:
                     if self.is_free:
                         should_rotate = self._handle_rate_limit_error(api_key, e, "run_tool_agent", self.model)
                         if should_rotate:
                             continue
-                    raise
+                    self._raise_from_openrouter_error(e, err_str)
                 raise
-        raise RuntimeError(f"[OpenRouter] All API keys failed or rate-limited for model '{self.model}'")
+        if last_err is not None:
+            self._raise_from_openrouter_error(last_err, str(last_err).lower())
+        raise APIStatusError(
+            503,
+            f"[OpenRouter] All API keys failed or rate-limited for model '{self.model}'",
+            status_name="Service Unavailable",
+        )

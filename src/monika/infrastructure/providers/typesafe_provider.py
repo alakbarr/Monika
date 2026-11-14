@@ -457,7 +457,12 @@ class TypeSafeProvider(BaseLLMClient):
         )
 
     async def run_tool_agent(
-        self, messages: list, tools: list, system_prompt: Any, tool_choice: Optional[Any] = None
+        self,
+        messages: list,
+        tools: list,
+        system_prompt: Any,
+        tool_choice: Optional[Any] = None,
+        **kwargs: Any,
     ) -> Any:
         """Jev does not support tool-calling agent loops."""
         raise NotImplementedError(f"Model '{self.model}' (TypeSafe Jev) does not support tool-calling loops.")

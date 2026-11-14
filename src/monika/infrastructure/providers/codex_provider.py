@@ -182,7 +182,7 @@ class CodexProvider(BaseLLMClient):
             system_prompt=system_prompt,
             tools=tools,
             tool_choice=tool_choice,
-            thinking_level=self.thinking_level,
+            thinking_level=kwargs.get("thinking_level", self.thinking_level),
             prompt_cache_key=kwargs.get("prompt_cache_key") or self.session_id,
             response_format=response_format,
             is_codex_backend=True,
