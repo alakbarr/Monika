@@ -586,14 +586,16 @@ async def test_agent_harness_load_tool_category_activation():
     assert mock_executor.execute.call_count == 2
     assert mock_executor.execute.call_args_list[1][0][0] == "get_crypto_orderbook"
 
-    # Second and third turn run_tool_agent calls must keep the static tool prefix untouched for KV-cache hits!
+    # Static tool prefix remains at index 0 for KV-cache hits, with newly loaded tools appended sorted at the tail.
     call_args_turn2 = mock_client.run_tool_agent.call_args_list[1]
     turn2_messages = call_args_turn2[0][0]
     turn2_tools = call_args_turn2[0][1]
-    assert [t["name"] for t in turn2_tools] == ["inspect_workspace"]
+    expected_tools = ["inspect_workspace", "get_crypto_funding_rates", "get_crypto_orderbook"]
+    assert turn2_tools[0]["name"] == "inspect_workspace"
+    assert [t["name"] for t in turn2_tools] == expected_tools
 
     call_args_turn3 = mock_client.run_tool_agent.call_args_list[2]
-    assert [t["name"] for t in call_args_turn3[0][1]] == ["inspect_workspace"]
+    assert [t["name"] for t in call_args_turn3[0][1]] == expected_tools
 
     # Newly activated schemas must arrive sorted inside <loaded_tool_schemas category="crypto"> in messages tail.
     delta_blobs = [
