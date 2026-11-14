@@ -61,10 +61,7 @@ def test_tightened_role_capabilities_and_fail_closed_dynamic_tool_filter() -> No
         "jev_position_guard",
         "jev_telegram_intent",
         "jev_exit_prescreen",
-        "jev_confluence_gate",
-        "jev_session_timing_gate",
         "jev_debate_evaluator",
-        "jev_thinking_router",
     ):
         prof = get_role_capability_profile(jev_role)
         assert prof.allowed_tool_categories == ()

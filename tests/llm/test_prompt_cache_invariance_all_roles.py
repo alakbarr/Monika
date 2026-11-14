@@ -46,7 +46,7 @@ from monika.infrastructure.providers.openai_provider import OpenAIProvider
 # ------------------------------------------------------------------------------
 
 EXEMPT_ROLES = {
-    # System 1 / JEV Reflex Models (11 roles) — Sub-100ms non-caching by design
+    # System 1 / JEV Reflex Models (8 roles) — Sub-100ms non-caching by design
     "stage1_shadow_check",
     "pattern_context_verifier",
     "jev_debate_evaluator",
@@ -54,10 +54,7 @@ EXEMPT_ROLES = {
     "jev_trigger_validator",
     "jev_position_guard",
     "jev_exit_prescreen",
-    "jev_confluence_gate",
-    "jev_session_timing_gate",
     "jev_telegram_intent",
-    "jev_thinking_router",
     # Audio Role (1 role) — Audio ingestion via Whisper Large v3
     "voice_transcription",
 }
@@ -433,12 +430,12 @@ def simulate_role_prompt_construction(
 
 
 def test_taxonomy_classification_and_completeness():
-    """Verify that all 64 task roles in Monika are partitioned into 52 cacheable and 12 exempt roles."""
+    """Verify that all 61 task roles in Monika are partitioned into 52 cacheable and 9 exempt roles."""
     all_roles_set = set(ALL_TASK_ROLES)
     cacheable_set = set(CACHEABLE_ROLE_SPECS.keys())
 
-    assert len(all_roles_set) == 64, f"Expected 64 roles, got {len(all_roles_set)}"
-    assert len(EXEMPT_ROLES) == 12, f"Expected 12 exempt roles, got {len(EXEMPT_ROLES)}"
+    assert len(all_roles_set) == 61, f"Expected 61 roles, got {len(all_roles_set)}"
+    assert len(EXEMPT_ROLES) == 9, f"Expected 9 exempt roles, got {len(EXEMPT_ROLES)}"
     assert len(cacheable_set) == 52, f"Expected 52 cacheable roles, got {len(cacheable_set)}"
 
     # Partition check: No overlap and exhaustive union
@@ -699,10 +696,10 @@ async def test_subsystem_g8_chat_turn_0_invariance_and_snapshot_placement():
 
 
 def test_exempt_roles_explicitly_documented_and_non_caching():
-    """Verify that all 12 exempt roles are documented and confirmed non-caching by architectural design."""
-    assert len(EXEMPT_ROLES) == 12
-    # 11 JEV System 1 reflex roles
+    """Verify that all 9 exempt roles are documented and confirmed non-caching by architectural design."""
+    assert len(EXEMPT_ROLES) == 9
+    # 8 JEV System 1 reflex roles
     jev_roles = [r for r in EXEMPT_ROLES if r.startswith("jev_") or "shadow" in r or "pattern" in r]
-    assert len(jev_roles) == 11
+    assert len(jev_roles) == 8
     # 1 Audio role
     assert "voice_transcription" in EXEMPT_ROLES

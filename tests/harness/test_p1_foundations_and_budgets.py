@@ -32,11 +32,11 @@ def test_domain_ports_and_64_task_roles() -> None:
     assert RiskStateQueryPort is not None
     assert ApprovalHubPort is not None
     assert ToolDispatchPort is not None
-    assert len(ALL_TASK_ROLES) == 64
+    assert len(ALL_TASK_ROLES) == 61
     assert ALL_49_ROLES is ALL_TASK_ROLES
     for role in (
         "adjudication_verifier",
-        "jev_thinking_router",
+        "jev_debate_evaluator",
         "coding_agent",
         "code_reviewer",
         "repo_researcher",

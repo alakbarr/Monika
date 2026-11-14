@@ -115,7 +115,7 @@ def test_role_capability_profiles_and_prepared_call() -> None:
     from monika.infrastructure.providers.base_provider import prepare_provider_call
 
     profiles = validate_all_role_profiles()
-    assert len(profiles) == 64
+    assert len(profiles) == 61
     for r in ALL_TASK_ROLES:
         assert r in profiles
 
