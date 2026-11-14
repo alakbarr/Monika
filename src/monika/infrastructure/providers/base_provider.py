@@ -583,7 +583,7 @@ class BaseLLMClient(LlmPort, ABC):
         self.max_tokens = max_tokens
         base_mt = kwargs.get("base_max_tokens")
         self._base_max_tokens: Optional[int] = (
-            int(base_mt) if isinstance(base_mt, (int, float)) and not isinstance(base_mt, bool) else max_tokens
+            int(base_mt) if isinstance(base_mt, (int, float)) and not isinstance(base_mt, bool) else None
         )
         self.max_tool_turns = max_tool_turns
         self.thinking_level = thinking_level
