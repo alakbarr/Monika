@@ -520,7 +520,7 @@ class ChronicleWriter:
         query = (
             select(MarketChronicle)
             .where(or_(MarketChronicle.is_ongoing == True, MarketChronicle.event_date >= since))
-            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc())
+            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc(), MarketChronicle.id.asc())
             .limit(limit * 2)
         )
         chronicles = (await session.execute(query)).scalars().all()
@@ -561,7 +561,7 @@ class ChronicleWriter:
         query = (
             select(MarketChronicle)
             .where(or_(MarketChronicle.is_ongoing == True, MarketChronicle.event_date >= since))
-            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc())
+            .order_by(MarketChronicle.is_ongoing.desc(), MarketChronicle.event_date.desc(), MarketChronicle.id.asc())
             .limit(limit * 2)
         )
         chronicles = (await session.execute(query)).scalars().all()
@@ -606,7 +606,7 @@ class ChronicleWriter:
             query = (
                 select(MarketChronicle)
                 .where(MarketChronicle.is_ongoing == True)
-                .order_by(MarketChronicle.event_date.desc())
+                .order_by(MarketChronicle.event_date.desc(), MarketChronicle.id.asc())
                 .limit(3)
             )
             ongoing = (await session.execute(query)).scalars().all()

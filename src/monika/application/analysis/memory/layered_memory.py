@@ -101,6 +101,26 @@ class LayeredMemoryManager:
         """Layer 1A: Stable curated memory (<=600 tok), invariant within cycle. 100% System Prompt cache-safe."""
         parts = []
 
+        # Resolve chronicle context BEFORE _detect_regime so cold-start MarketChronicle
+        # bootstrap seeding completes before _detect_regime reads ongoing macro states;
+        # guarantees first and subsequent calls return identical Tier-1 prefixes.
+        macro_reality_part: Optional[str] = None
+        if session:
+            try:
+                from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
+
+                c_writer = ChronicleWriter(self.settings)
+                c_bullets = await c_writer.get_condensed_chronicle_bullets(session, limit=3)
+                if c_bullets:
+                    macro_reality_part = f"ACTIVE_MACRO_REALITY:\n{c_bullets}"
+                else:
+                    macro_path = resolve_config_path("MACRO_REALITY.md")
+                    if macro_path.exists():
+                        macro_text = macro_path.read_text(encoding="utf-8")
+                        macro_reality_part = f"ACTIVE_MACRO_REALITY:\n{truncate_to_budget(macro_text, 150)}"
+            except Exception as e:
+                logger.debug(f"Failed to load active macro reality for stable core memory: {e}")
+
         # 1. Market regime
         regime = await self._detect_regime(session)
         parts.append(f"REGIME: {regime}")
@@ -116,21 +136,8 @@ class LayeredMemoryManager:
             parts.append(f"PERF_NOTES: {biases}")
 
         # 4. Active Structural Macro Reality & Ongoing Chronicles
-        if session:
-            try:
-                from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
-
-                c_writer = ChronicleWriter(self.settings)
-                c_bullets = await c_writer.get_condensed_chronicle_bullets(session, limit=3)
-                if c_bullets:
-                    parts.append(f"ACTIVE_MACRO_REALITY:\n{c_bullets}")
-                else:
-                    macro_path = resolve_config_path("MACRO_REALITY.md")
-                    if macro_path.exists():
-                        macro_text = macro_path.read_text(encoding="utf-8")
-                        parts.append(f"ACTIVE_MACRO_REALITY:\n{truncate_to_budget(macro_text, 150)}")
-            except Exception as e:
-                logger.debug(f"Failed to load active macro reality for stable core memory: {e}")
+        if macro_reality_part:
+            parts.append(macro_reality_part)
 
         composed = "\n".join(parts)
         return truncate_to_budget(composed, 600)
