@@ -123,6 +123,7 @@ class ChatAgent(
 
         # Tool event listener for dashboard WebSocket streaming
         self.tool_event_listener: Optional[Any] = None
+        self._active_stream_delta_cb: Optional[Any] = None
         self._last_turn_streamed: bool = False
         self._last_intercepted_pending: Optional[PendingAction] = None
 
@@ -429,8 +430,10 @@ class ChatAgent(
         except Exception as scan_err:
             logger.debug(f"[ChatAgent] Prompt injection pre-flight non-fatal error: {scan_err}")
 
-        # Auto-detect jika tidak ada manual preference
-        if preference == "auto":
+        domain_profile, domain_task_role = self._resolve_domain_intent(clean_message)
+
+        # Trading interceptors (pause/resume/ad-hoc LangGraph rerun) apply strictly in trading domain
+        if preference == "auto" and domain_profile == "trading":
             # Check for direct conversational pause / resume command
             pause_match = re.search(
                 r"\b(?:pause|jeda|hentikan\s+trading|stop\s+trading)\b", clean_message, re.IGNORECASE
@@ -541,19 +544,35 @@ class ChatAgent(
                     return f"{reply_text}\n\n_[SystemAgentLoop | LangGraph Isolated Pipeline]_", None
 
             self._last_intercepted_pending = None
-            preference = await self._resolve_tier_with_sticky(clean_message, preference)
+            if domain_profile == "trading":
+                preference = await self._resolve_tier_with_sticky(clean_message, preference)
+            elif preference == "auto":
+                preference = "tier_deep"
 
-        client = (
-            self._client_research
-            if preference == "deep_research"
-            else (
-                self._client_lite
-                if preference == "tier_lite"
-                else (self._client_medium if preference == "tier_medium" else self._client_deep)
-            )
+        is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
+            isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")
         )
+        if domain_profile in ("coding", "cua"):
+            resolved_task_role = domain_task_role
+            client = self.get_domain_client(resolved_task_role)
+        elif domain_profile == "research":
+            resolved_task_role = "deep_research_synthesizer" if preference == "deep_research" else "deep_research"
+            client = self._client_research if preference == "deep_research" else self._client_deep
+        elif preference == "deep_research":
+            resolved_task_role = "deep_research"
+            client = self._client_research
+        elif preference == "tier_lite":
+            resolved_task_role = "chat_interactive_fast" if is_cli else "chat_telegram"
+            client = self._client_lite
+        elif preference == "tier_medium":
+            resolved_task_role = "chat_interactive_balanced" if is_cli else "chat_telegram_medium"
+            client = self._client_medium
+        else:
+            resolved_task_role = "chat_interactive_reasoning" if is_cli else "chat_telegram_complex"
+            client = self._client_deep
+
         model_name = getattr(client, "model_name", None) or getattr(client, "model", "AI")
-        model_label = f"{model_name}"
+        model_label = f"{model_name}" if isinstance(model_name, str) and model_name else resolved_task_role
 
         # Progress Heartbeat & Typing Loop (runs every 4 seconds during tool/LLM processing)
         heartbeat_task = None
@@ -594,26 +613,61 @@ class ChatAgent(
                     or clean_message
                 )
                 await self._save_message(session, "user", db_message, session_id=session_id)
-                system_prompt = await self._build_system_prompt(session)
+                effective_message = self._augment_with_session_plan(session_id, clean_message)
+                system_prompt = await self._build_system_prompt(
+                    session,
+                    domain_profile=domain_profile,
+                    task_role=resolved_task_role,
+                    task_prompt=effective_message,
+                    client=client,
+                )
                 executor = ToolExecutor(session, settings=self.settings)
                 executor.is_admin = getattr(self, "is_admin", False)
                 self._instrument_executor(executor)
 
-                if preference == "deep_research":
+                if preference == "deep_research" and domain_profile == "trading":
                     response = await self._run_tier_deep_research(
-                        system_prompt, history, clean_message, tool_executor=executor, status_callback=status_callback
+                        system_prompt,
+                        history,
+                        effective_message,
+                        tool_executor=executor,
+                        status_callback=status_callback,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=session,
                     )
                 elif preference == "tier_lite":
                     response = await self._run_tier_lite(
-                        system_prompt, history, clean_message, tool_executor=executor, image_bytes=image_bytes
+                        system_prompt,
+                        history,
+                        effective_message,
+                        tool_executor=executor,
+                        image_bytes=image_bytes,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=session,
                     )
                 elif preference == "tier_medium":
                     response = await self._run_tier_medium(
-                        system_prompt, history, clean_message, tool_executor=executor, image_bytes=image_bytes
+                        system_prompt,
+                        history,
+                        effective_message,
+                        tool_executor=executor,
+                        image_bytes=image_bytes,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=session,
                     )
                 else:
                     response = await self._run_tier_deep(
-                        system_prompt, history, clean_message, tool_executor=executor, image_bytes=image_bytes
+                        system_prompt,
+                        history,
+                        effective_message,
+                        tool_executor=executor,
+                        image_bytes=image_bytes,
+                        domain_profile=domain_profile,
+                        task_role=resolved_task_role,
+                        session=session,
                     )
 
                 if getattr(executor, "_pending_charts", None):
@@ -700,8 +754,10 @@ class ChatAgent(
             )
             return bool(re.search(driver_claim_pattern, reply, re.IGNORECASE))
 
-        is_unfounded_price = _reply_makes_unfounded_price_claim(reply_text, response.get("tool_calls_made", 0))
-        is_unfounded_driver = _reply_makes_unfounded_market_driver_claim(
+        is_unfounded_price = domain_profile == "trading" and _reply_makes_unfounded_price_claim(
+            reply_text, response.get("tool_calls_made", 0)
+        )
+        is_unfounded_driver = domain_profile == "trading" and _reply_makes_unfounded_market_driver_claim(
             clean_message, reply_text, response.get("tool_calls_made", 0)
         )
 

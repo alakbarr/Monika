@@ -177,7 +177,13 @@ class AgentExecutionResult(Mapping[str, Any]):
     length_truncated: bool = False
     phase_latencies: Dict[str, float] = field(default_factory=dict)
     interrupted_tools: List[Dict[str, Any]] = field(default_factory=list)
+    proposed_actions: List[Dict[str, Any]] = field(default_factory=list)
     surface: Optional[SessionSurface] = None
+
+    @property
+    def proposed_action(self) -> Optional[Dict[str, Any]]:
+        """Return the latest proposed action payload if any interactive action was proposed."""
+        return self.proposed_actions[-1] if self.proposed_actions else None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert result to standard dictionary."""
@@ -829,7 +835,12 @@ class UnifiedAgentLoop:
         prov_name = self._get_client_str_attr(client, "provider_name", "provider", default="")
         model_name = self._get_client_str_attr(client, "model_name", "model", default="")
         min_reserve = 2048 if self.domain_profile in ("coding", "research", "cua") else 1024
-        raw_req_max = getattr(client, "max_tokens", None)
+        active_max = getattr(self, "_active_max_tokens", None)
+        raw_req_max = (
+            active_max
+            if isinstance(active_max, int) and not isinstance(active_max, bool)
+            else getattr(client, "max_tokens", None)
+        )
         req_max_tok = raw_req_max if isinstance(raw_req_max, int) and not isinstance(raw_req_max, bool) else None
         max_tok = resolve_effective_max_tokens(
             model_name=model_name,
@@ -852,25 +863,35 @@ class UnifiedAgentLoop:
         tools: List[Dict[str, Any]],
         system_prompt: Any,
     ) -> Any:
-        """Invoke the active LLM client while forwarding next-turn tool_choice and schema when supported."""
+        """Invoke the active LLM client while forwarding next-turn tool_choice, max_tokens, and schema."""
         tool_choice = self._next_turn_tool_choice
         self._next_turn_tool_choice = None
+        active_max_tokens = getattr(self, "_active_max_tokens", None)
+        active_temperature = getattr(self, "_active_temperature", None)
 
-        def _optional_tool_choice_kwargs(method: Any) -> Dict[str, Any]:
-            if tool_choice is None:
-                return {}
+        def _optional_llm_kwargs(method: Any) -> Dict[str, Any]:
+            extra: Dict[str, Any] = {}
             try:
                 params = inspect.signature(method).parameters
-                accepts_kw = "tool_choice" in params or any(
-                    p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-                )
-                return {"tool_choice": tool_choice} if accepts_kw else {}
+                has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                if tool_choice is not None and ("tool_choice" in params or has_var_kw):
+                    extra["tool_choice"] = tool_choice
+                if (
+                    isinstance(active_max_tokens, int)
+                    and not isinstance(active_max_tokens, bool)
+                    and active_max_tokens > 0
+                    and ("max_tokens" in params or has_var_kw)
+                ):
+                    extra["max_tokens"] = active_max_tokens
+                if isinstance(active_temperature, (int, float)) and ("temperature" in params or has_var_kw):
+                    extra["temperature"] = float(active_temperature)
+                return extra
             except ValueError, TypeError:
                 return {}
 
         run_tool_fn = self._get_real_client_method(self.llm_client, "run_tool_agent")
         if run_tool_fn is not None:
-            extra_kw = _optional_tool_choice_kwargs(run_tool_fn)
+            extra_kw = _optional_llm_kwargs(run_tool_fn)
             return await run_tool_fn(messages, tools, system_prompt, **extra_kw)
 
         response_schema = getattr(self, "_active_response_schema", None)
@@ -882,7 +903,7 @@ class UnifiedAgentLoop:
             return await self._invoke_generate_content(gen_content_fn, messages, system_prompt, response_schema)
 
         if gen_tools_fn is not None:
-            extra_kw = _optional_tool_choice_kwargs(gen_tools_fn)
+            extra_kw = _optional_llm_kwargs(gen_tools_fn)
             return await gen_tools_fn(
                 messages=messages,
                 tools=tools,
@@ -2187,6 +2208,7 @@ class UnifiedAgentLoop:
         response_schema: Optional[Dict[str, Any]] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        on_text_delta: Optional[Callable[[str], Any]] = None,
     ) -> AgentExecutionResult:
         """
         Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).
@@ -2984,6 +3006,14 @@ class UnifiedAgentLoop:
             k in err_lower for k in ("402", "billing", "insufficient credits", "credit balance", "quota exceeded")
         )
 
+        if on_text_delta is not None and final_text:
+            try:
+                delta_res = on_text_delta(final_text)
+                if inspect.isawaitable(delta_res):
+                    await delta_res
+            except Exception as delta_err:
+                logger.debug(f"[UnifiedAgentLoop] on_text_delta callback error (non-fatal): {delta_err}")
+
         return AgentExecutionResult(
             success=is_success,
             final_text=final_text,
@@ -3001,6 +3031,7 @@ class UnifiedAgentLoop:
             length_truncated=length_truncated,
             phase_latencies=phase_latencies,
             interrupted_tools=interrupted_tools,
+            proposed_actions=list(turn_state.stop_gate_context.proposed_actions),
             surface=active_surface,
         )
 

@@ -95,8 +95,6 @@ class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
         """Handle chat turn with real-time token streaming via edit_message_text."""
         async with get_session() as session:
             history = await self._load_history(session, session_id=session_id)
-            await self._save_message(session, "user", user_message, session_id=session_id)
-            system_prompt = await self._build_system_prompt(session)
 
             preference = self._detect_model_preference(user_message)
             clean_message = user_message
@@ -114,9 +112,13 @@ class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
                     r"^/(analyze|analisis|deep|reasoning|complex|tier3)\s+", "", user_message, flags=re.IGNORECASE
                 )
 
-            preference = await self._resolve_tier_with_sticky(clean_message, preference)
+            domain_profile, domain_task_role = self._resolve_domain_intent(clean_message)
+            if domain_profile == "trading":
+                preference = await self._resolve_tier_with_sticky(clean_message, preference)
+            elif preference == "auto":
+                preference = "tier_deep"
 
-            selected_tools = self._tool_router.route_tools_for_query(clean_message)
+            selected_tools = self._tool_router.route_tools_for_query(clean_message, domain=domain_profile)
             needs_tools = bool(selected_tools) or bool(
                 re.search(
                     r"\b(posisi|order|orders|harga|price|chart|saldo|equity|balance|pnl|profit|loss|close|buy|sell|debat|analisis|analisa|setup|market|vix|dxy|cot|fedwatch|alpha|factor|factors)\b",
@@ -126,30 +128,67 @@ class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
             )
 
             if preference == "deep_research" or needs_tools:
-                reply, pending = await self._handle_internal(
-                    user_message=clean_message,
-                    session_id=session_id,
-                    typing_callback=typing_callback,
-                    status_callback=status_callback,
-                )
+                delta_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+                pushed_deltas = False
 
-                async def _text_chunk_gen():
-                    chunk_size = 30
-                    for i in range(0, len(reply), chunk_size):
-                        yield reply[i : i + chunk_size]
-                        await asyncio.sleep(0.01)
+                async def _on_delta(text_chunk: str) -> None:
+                    nonlocal pushed_deltas
+                    if text_chunk:
+                        pushed_deltas = True
+                        await delta_queue.put(text_chunk)
 
-                streamed_res = await self._stream_response(update, context, _text_chunk_gen())
+                async def _delta_gen():
+                    while True:
+                        chunk = await delta_queue.get()
+                        if chunk is None:
+                            break
+                        yield chunk
+
+                async def _run_and_signal() -> tuple[str, Optional[PendingAction]]:
+                    prev_cb = getattr(self, "_active_stream_delta_cb", None)
+                    self._active_stream_delta_cb = _on_delta
+                    try:
+                        reply, pending = await self._handle_internal(
+                            user_message=clean_message,
+                            session_id=session_id,
+                            typing_callback=typing_callback,
+                            status_callback=status_callback,
+                        )
+                    finally:
+                        self._active_stream_delta_cb = prev_cb
+                    if not pushed_deltas and reply:
+                        await delta_queue.put(reply)
+                    await delta_queue.put(None)
+                    return reply, pending
+
+                async with asyncio.TaskGroup() as tg:
+                    internal_task = tg.create_task(_run_and_signal())
+                    stream_task = tg.create_task(self._stream_response(update, context, _delta_gen()))
+
+                reply, pending = internal_task.result()
+                streamed_res = stream_task.result()
                 self._last_turn_streamed = True
                 self.was_last_turn_streamed = True
                 return (streamed_res or reply), pending
 
-            system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)
+            # Non-tool conversational stream: save user turn once and build domain prompt here
+            await self._save_message(session, "user", user_message, session_id=session_id)
+            effective_message = self._augment_with_session_plan(session_id, clean_message)
+            system_prompt = await self._build_system_prompt(
+                session,
+                domain_profile=domain_profile,
+                task_role=domain_task_role,
+                task_prompt=effective_message,
+            )
+            if domain_profile == "trading":
+                system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)
 
             if preference in ("tier_deep", "claude_sonnet"):
-                generator = self._run_tier_deep_stream(system_prompt, history, clean_message)
+                generator = self._run_tier_deep_stream(system_prompt, history, effective_message)
+            elif preference in ("tier_medium", "groq_medium"):
+                generator = self._run_tier_medium_stream(system_prompt, history, effective_message)
             else:
-                generator = self._run_tier_lite_stream(system_prompt, history, clean_message)
+                generator = self._run_tier_lite_stream(system_prompt, history, effective_message)
 
             final_text = await self._stream_response(update, context, generator)
             await self._save_message(session, "assistant", final_text, session_id=session_id)

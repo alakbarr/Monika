@@ -5525,7 +5525,7 @@
 #### `tiers.py` - *Execution tier runners (lite, medium, deep, research) and model provider adapters.*
 - **Path**: [`src/monika/application/agent/chat/tiers.py`](src/monika/application/agent/chat/tiers.py)
 - **Classes**:
-  - `class ExecutionTiersMixin(_ChatAgentMixinBase)`: Mixin providing multi-tier model execution strategies.
+  - `class ExecutionTiersMixin(_ChatAgentMixinBase)`: Mixin providing multi-tier model execution strategies unified on UnifiedAgentLoop.
 
 ### Folder: `src/monika/application/agent/harness` <a id="folder-srcmonikaapplicationagentharness"></a>
 
@@ -5926,6 +5926,7 @@
 - **Path**: [`src/monika/application/agent/harness/unified_agent_loop.py`](src/monika/application/agent/harness/unified_agent_loop.py)
 - **Classes**:
   - `class AgentExecutionResult(Mapping[str, Any])`: Structured outcome of an agent execution loop.
+    - `proposed_action() -> Optional[Dict[str, Any]]` - *Return the latest proposed action payload if any interactive action was proposed.*
     - `to_dict() -> Dict[str, Any]` - *Convert result to standard dictionary.*
   - `class UnifiedAgentLoop`: Unified agent turn/step execution loop backed by SessionSurface.
     - `__init__(llm_client: Any, tool_executor: Optional[Any], settings: Optional[Dict[str, Any]], ...) -> None`

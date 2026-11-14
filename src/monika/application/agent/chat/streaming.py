@@ -15,8 +15,6 @@ from monika.application.agent.chat.pending_actions import PendingAction
 from typing import Any, Optional
 
 from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
-from monika.application.planning.session_plan import SessionPlan
-from monika.application.analysis.memory.working_scratchpad import WorkingScratchpad
 from monika.core.security.tool_classification import (
     MUTATING_ACTIONS_MAP,
     is_mutating_mcp_tool,
@@ -305,7 +303,6 @@ class StreamingMixin(_ChatAgentMixinBase):
         """Stream real LLM tokens to WebSocket/caller callback with thought tag handling."""
         async with get_session() as session:
             history = await self._load_history(session, session_id=session_id)
-            system_prompt = await self._build_system_prompt(session)
 
             preference = self._detect_model_preference(user_message)
             clean_message = user_message
@@ -323,25 +320,13 @@ class StreamingMixin(_ChatAgentMixinBase):
                     r"^/(analyze|analisis|deep|reasoning|complex|tier3)\s+", "", user_message, flags=re.IGNORECASE
                 )
 
-            preference = await self._resolve_tier_with_sticky(clean_message, preference)
+            domain_profile, domain_task_role = self._resolve_domain_intent(clean_message)
+            if domain_profile == "trading":
+                preference = await self._resolve_tier_with_sticky(clean_message, preference)
+            elif preference == "auto":
+                preference = "tier_deep"
 
-            # Integrate session-scoped planning (Wave 3) — fully wired
-            session_plan = SessionPlan.get_or_create(session_id or "default")
-            plan_summary = session_plan.summary_text()
-            if plan_summary and len(plan_summary) > 20:
-                clean_message = f"[SESSION PLAN]\n{plan_summary}\n---\n{clean_message}"
-            # Link session plan to working scratchpad for cross-reference
-            scratch_symbol = (session_id or "default").strip().upper().replace("/", "") if session_id else "SESSION"
-            scratch_symbol = scratch_symbol[:20]
-            scratch_state = WorkingScratchpad.get_or_create(scratch_symbol)
-            scratch_state["session_plan_ref"] = session_plan.session_id
-            scratch_state["session_plan_goal"] = session_plan.get_plan().get("goal", "")
-            WorkingScratchpad.update_scratchpad(
-                scratch_symbol,
-                {"notes": f"SessionPlan goal={session_plan.get_plan().get('goal', 'N/A')}"},
-            )
-
-            selected_tools = self._tool_router.route_tools_for_query(clean_message)
+            selected_tools = self._tool_router.route_tools_for_query(clean_message, domain=domain_profile)
             needs_tools = bool(selected_tools) or bool(
                 re.search(
                     r"\b(posisi|order|orders|harga|price|chart|saldo|equity|balance|pnl|profit|loss|close|buy|sell|debat|analisis|analisa|setup|market|vix|dxy|cot|fedwatch|alpha|factor|factors)\b",
@@ -351,13 +336,29 @@ class StreamingMixin(_ChatAgentMixinBase):
             )
 
             if preference == "deep_research" or needs_tools:
-                reply, pending = await self._handle_internal(
-                    user_message=clean_message,
-                    session_id=session_id,
-                    typing_callback=typing_callback,
-                    status_callback=status_callback,
-                )
-                if token_callback and reply:
+                emitted_any = False
+
+                async def _tracked_token_cb(chunk: str) -> None:
+                    nonlocal emitted_any
+                    if chunk:
+                        emitted_any = True
+                    if token_callback:
+                        res = token_callback(chunk)
+                        if asyncio.iscoroutine(res):
+                            await res
+
+                prev_cb = getattr(self, "_active_stream_delta_cb", None)
+                self._active_stream_delta_cb = _tracked_token_cb if token_callback else prev_cb
+                try:
+                    reply, pending = await self._handle_internal(
+                        user_message=clean_message,
+                        session_id=session_id,
+                        typing_callback=typing_callback,
+                        status_callback=status_callback,
+                    )
+                finally:
+                    self._active_stream_delta_cb = prev_cb
+                if token_callback and reply and not emitted_any:
                     res = token_callback(reply)
                     if asyncio.iscoroutine(res):
                         await res
@@ -365,14 +366,24 @@ class StreamingMixin(_ChatAgentMixinBase):
                 self.was_last_turn_streamed = True
                 return reply, pending
 
-            # Save user message once for the direct streaming path (_handle_internal handles its own save)
+            # Save user message once for direct conversational streaming (_handle_internal handles its own save)
             await self._save_message(session, "user", clean_message, session_id=session_id)
-            system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)
+            effective_message = self._augment_with_session_plan(session_id, clean_message)
+            system_prompt = await self._build_system_prompt(
+                session,
+                domain_profile=domain_profile,
+                task_role=domain_task_role,
+                task_prompt=effective_message,
+            )
+            if domain_profile == "trading":
+                system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)
 
             if preference in ("tier_deep", "claude_sonnet"):
-                generator = self._run_tier_deep_stream(system_prompt, history, clean_message)
+                generator = self._run_tier_deep_stream(system_prompt, history, effective_message)
+            elif preference in ("tier_medium", "groq_medium"):
+                generator = self._run_tier_medium_stream(system_prompt, history, effective_message)
             else:
-                generator = self._run_tier_lite_stream(system_prompt, history, clean_message)
+                generator = self._run_tier_lite_stream(system_prompt, history, effective_message)
 
             buffer = []
             try:

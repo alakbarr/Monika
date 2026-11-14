@@ -40,6 +40,92 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
 
         return "auto"
 
+    def _resolve_domain_intent(
+        self, msg: str, *, explicit_domain: Optional[str] = None, plan_mode: bool = False
+    ) -> tuple[str, str]:
+        """Classify user message into `(domain_profile, canonical_task_role)`."""
+        from monika.application.agent.chat_tool_router import ChatToolRouter
+
+        text = str(msg or "").strip()
+        is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
+            isinstance(getattr(self, "user_id", None), str)
+            and (str(getattr(self, "user_id", "")).startswith("cli") or getattr(self, "user_id", None) == "api_client")
+        )
+        text_lower = text.lower()
+        effective_plan = plan_mode or bool(re.match(r"^/plan\b", text_lower))
+
+        if explicit_domain:
+            dom = explicit_domain.strip().lower()
+            if dom == "coding":
+                if effective_plan:
+                    return ("coding", "plan_architect")
+                if re.search(r"\b(review|audit|pr\b|diff)\b", text_lower):
+                    return ("coding", "code_reviewer")
+                if re.search(r"\b(repo_research|cari\s+di\s+codebase|search\s+codebase|trace\s+code)\b", text_lower):
+                    return ("coding", "repo_researcher")
+                return ("coding", "coding_agent")
+            if dom == "cua":
+                return ("cua", "cua_desktop_operator")
+            if dom == "research":
+                is_market = bool(
+                    ChatToolRouter.MACRO_PATTERNS.search(text)
+                    or ChatToolRouter.SYMBOL_PATTERNS.search(text)
+                    or ChatToolRouter.TRADE_KEYWORDS.search(text)
+                )
+                return ("trading" if is_market else "research", "deep_research")
+
+        if ChatToolRouter.CODING_PATTERNS.search(text) and not re.search(
+            r"\b(mql5|expert\s*advisor|\.mq5)\b", text, re.I
+        ):
+            if effective_plan:
+                return ("coding", "plan_architect")
+            if re.search(r"\b(code\s*review|review\s+(?:diff|pr|code|kode)|audit\s+(?:diff|code))\b", text_lower):
+                return ("coding", "code_reviewer")
+            if re.search(r"\b(cari\s+di\s+codebase|search\s+codebase|trace\s+codebase)\b", text_lower):
+                return ("coding", "repo_researcher")
+            return ("coding", "coding_agent")
+
+        if ChatToolRouter.CUA_PATTERNS.search(text) and not re.search(
+            r"\b(mt5|metatrader|broker|chart|algo\s*trading)\b", text, re.I
+        ):
+            return ("cua", "cua_desktop_operator")
+
+        if (
+            ChatToolRouter.RESEARCH_PATTERNS.search(text)
+            and not ChatToolRouter.MACRO_PATTERNS.search(text)
+            and not ChatToolRouter.SYMBOL_PATTERNS.search(text)
+            and not ChatToolRouter.TRADE_KEYWORDS.search(text)
+            and not ChatToolRouter.PORTFOLIO_PATTERNS.search(text)
+            and not ChatToolRouter.TECHNICAL_PATTERNS.search(text)
+        ):
+            return ("research", "deep_research")
+
+        default_role = "chat_interactive_balanced" if is_cli else "chat_telegram"
+        return ("trading", default_role)
+
+    def _augment_with_session_plan(self, session_id: Optional[str], message: str) -> str:
+        """Attach active SessionPlan summary and sync WorkingScratchpad before turn execution."""
+        try:
+            from monika.application.analysis.memory.working_scratchpad import WorkingScratchpad
+            from monika.application.planning.session_plan import SessionPlan
+
+            session_plan = SessionPlan.get_or_create(session_id or "default")
+            plan_summary = session_plan.summary_text()
+            scratch_symbol = (session_id or "default").strip().upper().replace("/", "") if session_id else "SESSION"
+            scratch_symbol = scratch_symbol[:20] or "SESSION"
+            scratch_state = WorkingScratchpad.get_or_create(scratch_symbol)
+            scratch_state["session_plan_ref"] = session_plan.session_id
+            scratch_state["session_plan_goal"] = session_plan.get_plan().get("goal", "")
+            WorkingScratchpad.update_scratchpad(
+                scratch_symbol,
+                {"notes": f"SessionPlan goal={session_plan.get_plan().get('goal', 'N/A')}"},
+            )
+            if plan_summary and len(plan_summary) > 20 and "[SESSION PLAN]" not in message:
+                return f"[SESSION PLAN]\n{plan_summary}\n---\n{message}"
+        except Exception as plan_err:
+            logger.debug(f"[ChatAgent] SessionPlan enrichment skipped: {plan_err}")
+        return message
+
     def _is_macro_event_query(self, text: str) -> bool:
         """Deteksi apakah kueri memerlukan analisis mendalam probabilitas event makro/bank sentral."""
         if not text or not isinstance(text, str):
@@ -297,16 +383,69 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": b64}},
         ]
 
-    async def _build_system_prompt(self, session: AsyncSession) -> str | tuple[str, str]:
-        """Construct complete system prompt with immutable static prefix for optimal KV-cache hits."""
+    @staticmethod
+    def _safe_client_model_provider(client: Any) -> tuple[str, str]:
+        """Safely extract string model_name and provider_name, ignoring unconfigured Mock attrs."""
+        if client is None:
+            return ("", "")
+        raw_model = getattr(client, "model_name", None)
+        if not isinstance(raw_model, str):
+            raw_model = getattr(client, "model", "")
+        raw_prov = getattr(client, "provider_name", None)
+        if not isinstance(raw_prov, str):
+            raw_prov = getattr(client, "provider", "")
+        return (raw_model if isinstance(raw_model, str) else "", raw_prov if isinstance(raw_prov, str) else "")
+
+    async def _build_system_prompt(
+        self,
+        session: AsyncSession,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
+        task_prompt: str = "",
+        client: Optional[Any] = None,
+    ) -> str | tuple[str, str]:
+        """Compile a 4-block domain-aware system prompt with immutable static prefix and adaptive tiering."""
+        from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
         from monika.core.platform import get_platform_info
-        from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
         platform_info = get_platform_info()
-        anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
+        model_name, provider_name = self._safe_client_model_provider(client or getattr(self, "_client_deep", None))
+        normalized_domain = (domain_profile or "trading").strip().lower()
+        resolved_role = task_role or (
+            "coding_agent"
+            if normalized_domain == "coding"
+            else (
+                "cua_desktop_operator"
+                if normalized_domain == "cua"
+                else ("deep_research" if normalized_domain == "research" else "chat_telegram")
+            )
+        )
+
+        # Non-trading domains (coding, CUA, general research): crisp 4-block compilation
+        # WITHOUT MT5 trading persona or portfolio snapshot bleed.
+        if normalized_domain in ("coding", "cua", "research"):
+            host_ctx = (
+                f"Active Host OS: {platform_info['os_name']} | Shell: {platform_info['shell_name']}\n"
+                "Respond in the operator's language (Bahasa Indonesia or English) with concise Markdown."
+            )
+            compiled = compile_four_block_prompt(
+                task_role=resolved_role,
+                domain_profile=normalized_domain,
+                extra_volatile=[host_ctx],
+                settings=getattr(self, "settings", {}),
+                model_name=model_name,
+                provider_name=provider_name,
+                include_skills_index=True,
+                include_workspace_instructions=(normalized_domain == "coding"),
+            )
+            return (
+                (compiled.system_prompt, compiled.block3_volatile_user)
+                if compiled.block3_volatile_user
+                else compiled.system_prompt
+            )
+
         lines = [
-            anchor,
-            "",
             "You are Monika, an autonomous MT5 Trading Agent assistant.",
             "",
             "## Your Role",
@@ -376,36 +515,15 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             "- /help — Show comprehensive help and operational guide.",
         ]
 
-        # Append trading persona skill (immutable communication style)
+        # Append trading persona skill (immutable communication style & Master Intent-to-Tool Matrix).
+        # Specialization skill catalog is appended canonically in Block 2 via include_skills_index=True,
+        # while prompt-intent-disambiguation principles are covered by <execution_discipline>.
         try:
             from monika.application.skills.loader import load_skill
 
             persona = load_skill("telegram_persona")
             lines.append("\n---\n")
             lines.append(persona)
-        except Exception:
-            pass
-
-        # Append prompt-intent-disambiguation skill (intent decomposition & anti-slop guidelines)
-        try:
-            from monika.application.skills.loader import load_skill
-
-            intent_res = load_skill("prompt-intent-disambiguation") or load_skill("intent-resolution")
-            if intent_res:
-                lines.append("\n---\n")
-                lines.append(intent_res)
-        except Exception:
-            pass
-
-        # Append compact index of available specialization skills
-        try:
-            from monika.application.skills.unified_runtime import get_skills_runtime
-
-            runtime = get_skills_runtime()
-            compact_index = runtime.get_compact_prompt_index(max_skills=15)
-            if compact_index:
-                lines.append("\n---\n")
-                lines.append(compact_index)
         except Exception:
             pass
 
@@ -517,14 +635,50 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
 
         static_prompt = "\n".join(lines)
         dynamic_snapshot = "\n".join(dynamic_lines) if dynamic_lines else ""
-        return (static_prompt, dynamic_snapshot) if dynamic_snapshot else static_prompt
-
-    def _build_lean_system_prompt(self) -> str:
-        """Construct a lightweight, highly responsive prompt for quick data and status queries (~150 tokens)."""
+        compiled = compile_four_block_prompt(
+            task_role=resolved_role,
+            domain_profile="trading",
+            role_directive=static_prompt,
+            extra_volatile=[dynamic_snapshot] if dynamic_snapshot else None,
+            settings=getattr(self, "settings", {}),
+            model_name=model_name,
+            provider_name=provider_name,
+            include_skills_index=True,
+            include_workspace_instructions=False,
+        )
         return (
+            (compiled.system_prompt, compiled.block3_volatile_user)
+            if compiled.block3_volatile_user
+            else compiled.system_prompt
+        )
+
+    def _build_lean_system_prompt(
+        self,
+        *,
+        task_role: str = "chat_telegram",
+        domain_profile: str = "trading",
+        client: Optional[Any] = None,
+    ) -> str:
+        """Construct a lightweight 4-block domain prompt for fast turn-around queries."""
+        from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+
+        model_name, provider_name = self._safe_client_model_provider(client)
+        directive = (
             "You are Monika, an autonomous MT5 Trading Agent assistant.\n"
             "Your role in this turn is to provide fast, direct, and accurate answers to operator queries.\n"
             "Use the provided tools to retrieve real-time facts whenever needed. Keep answers concise, factual, and formatted with clean Markdown.\n"
             "Never invent facts, prices, economic events, or market catalysts. If asked about market events, price movements, or specific data, you MUST call the appropriate tools or state that deeper analysis is required.\n"
             "Answer in the user's language (Indonesian or English)."
         )
+        compiled = compile_four_block_prompt(
+            task_role=task_role,
+            domain_profile=domain_profile,
+            role_directive=directive,
+            settings=getattr(self, "settings", {}),
+            model_name=model_name,
+            provider_name=provider_name,
+            include_skills_index=False,
+            include_workspace_instructions=False,
+            inject_cache_anchor=False,
+        )
+        return compiled.system_prompt

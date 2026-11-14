@@ -9,10 +9,12 @@ Execution tier runners (lite, medium, deep, research) and model provider adapter
 from __future__ import annotations
 
 import asyncio
+import warnings
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncGenerator, List, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.tools.tools_definitions import (
     OPERATOR_INTERACTIVE_TOOLS,
     PROPOSE_ACTION,
@@ -119,10 +121,140 @@ TIER_DEEP_TOOLS: list[dict[str, Any]] = _build_tier_tools(TIER_DEEP_TOOL_NAMES)
 
 
 class ExecutionTiersMixin(_ChatAgentMixinBase):
-    """Mixin providing multi-tier model execution strategies."""
+    """Mixin providing multi-tier model execution strategies unified on UnifiedAgentLoop."""
+
+    @staticmethod
+    def _safe_client_str(client: Any, *attrs: str) -> str:
+        """Read string attributes safely without serializing unconfigured MagicMock children."""
+        if client is None:
+            return ""
+        for attr in attrs:
+            val = getattr(client, attr, None)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return ""
+
+    def _select_tools_for_turn(
+        self,
+        message: str,
+        *,
+        domain_profile: str = "trading",
+        fallback_tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Route turn tools via ChatToolRouter (`<= 16` cap, domain-isolated), falling back only without router."""
+        router = getattr(self, "_tool_router", None)
+        if router is not None:
+            routed = router.route_tools_for_query(message, domain=domain_profile)
+            return list(routed)[:16]
+        return list(fallback_tools or TIER_LITE_TOOLS)[:16]
+
+    async def _execute_tier_via_harness(
+        self,
+        *,
+        client: Any,
+        system_prompt: Any,
+        history: List[Dict[str, Any]],
+        message_payload: Any,
+        tools: List[Dict[str, Any]],
+        tool_executor: Any,
+        stage_name: str,
+        task_role: str,
+        domain_profile: str = "trading",
+        max_turns: int = 8,
+        session: Optional[AsyncSession] = None,
+    ) -> Dict[str, Any]:
+        """Run a conversational tier turn on UnifiedAgentLoop (or temporary legacy mock bridge)."""
+        has_unified = any(
+            UnifiedAgentLoop._get_real_client_method(client, m) is not None
+            for m in (
+                "run_tool_agent",
+                "generate_with_tools",
+                "generate_with_tools_messages",
+                "generate_content",
+                "generate",
+            )
+        )
+        if not has_unified:
+            legacy_fn = UnifiedAgentLoop._get_real_client_method(client, "run_chat_loop")
+            if legacy_fn is not None:
+                warnings.warn(
+                    "Legacy run_chat_loop client mock is deprecated in ExecutionTiersMixin; migrate to UnifiedAgentLoop.",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+                res = await legacy_fn(
+                    system_prompt=system_prompt,
+                    conversation_history=history,
+                    new_user_message=message_payload,
+                    tools=tools,
+                    tool_executor=tool_executor,
+                )
+                return dict(res) if isinstance(res, dict) else {"reply": str(res or "")}
+            raise RuntimeError("Configured LLM client has neither UnifiedAgentLoop methods nor legacy run_chat_loop.")
+
+        normalized_domain = (domain_profile or "trading").strip().lower()
+        plan_mode = task_role == "plan_architect"
+        guard_context: Dict[str, Any] = {
+            "allow_broker_write": False,
+            "domain_profile": normalized_domain,
+            "task_role": task_role,
+            "plan_mode": plan_mode,
+            "interactive_chat": True,
+            "user_id": str(getattr(self, "user_id", "")),
+            "is_admin": bool(getattr(self, "is_admin", False)),
+        }
+
+        loop = UnifiedAgentLoop(
+            llm_client=client,
+            tool_executor=tool_executor,
+            settings=getattr(self, "settings", None) or {},
+            execution_service=getattr(self, "execution_service", None),
+            guardrail_controller=getattr(self, "guardrail_controller", None),
+            max_tool_turns=max_turns,
+            domain_profile=normalized_domain,
+            task_role=task_role,
+            guard_context=guard_context,
+        )
+        messages: List[Dict[str, Any]] = [
+            *(history or []),
+            {"role": "user", "content": message_payload},
+        ]
+        result = await loop.run_loop(
+            session=session,
+            system_prompt=system_prompt,
+            messages=messages,
+            tools=list(tools),
+            stage_name=stage_name,
+            on_text_delta=getattr(self, "_active_stream_delta_cb", None),
+        )
+        model_label = self._safe_client_str(client, "model_name", "model") or task_role
+        reply_text = result.final_text or (f"[PERINGATAN] {result.error}" if result.error else "")
+        return {
+            "reply": reply_text,
+            "tool_calls_made": result.tool_calls_made,
+            "turns": result.turns,
+            "input_tokens": result.input_tokens,
+            "output_tokens": result.output_tokens,
+            "thinking_tokens": result.thinking_tokens,
+            "cached_tokens": result.cached_tokens,
+            "total_cost_usd": result.total_cost_usd,
+            "proposed_action": result.proposed_action,
+            "success": result.success,
+            "error": result.error,
+            "model_used": model_label,
+        }
 
     async def _run_tier_deep_research(
-        self, system_prompt, history, message, tool_executor=None, status_callback=None
+        self,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+        status_callback: Any = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
+        session: Optional[AsyncSession] = None,
     ) -> dict:
         """
         SOTA 2026 Coordinator-Worker Dynamic Deep Research:
@@ -132,7 +264,9 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         """
         from monika.application.analysis.subagent_spawner import DynamicSubagentPool
 
-        system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
+        is_trading_research = (domain_profile or "trading").strip().lower() == "trading"
+        if is_trading_research:
+            system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
 
         all_mapped = {t.get("name"): t for t in OPERATOR_INTERACTIVE_TOOLS if t.get("name")}
         all_tools = sorted(all_mapped.values(), key=lambda t: str(t.get("name", "")))
@@ -225,12 +359,18 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
 
         synth_client = self._client_research or self._client_deep
         synth_tools = [PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE]
-        synth_response = await synth_client.run_chat_loop(
+        synth_response = await self._execute_tier_via_harness(
+            client=synth_client,
             system_prompt=synthesizer_sys,
-            conversation_history=history,
-            new_user_message=synthesis_input,
+            history=history,
+            message_payload=synthesis_input,
             tools=synth_tools,
             tool_executor=tool_executor,
+            stage_name="deep_research_synthesizer",
+            task_role=task_role or "deep_research_synthesizer",
+            domain_profile=domain_profile,
+            max_turns=6,
+            session=session,
         )
 
         total_in += synth_response.get("input_tokens", 0)
@@ -285,104 +425,185 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         }
 
     async def _run_tier_lite(
-        self, system_prompt, history, message, tool_executor=None, image_bytes: Optional[bytes] = None
+        self,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+        image_bytes: Optional[bytes] = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
+        session: Optional[AsyncSession] = None,
     ) -> dict:
-        """Lite tier path untuk query sederhana menggunakan lean prompt yang di-anchor (~1024 token)."""
+        """Lite tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
         from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
-        selected_tools = TIER_LITE_TOOLS
-        lean_sys = self._build_lean_system_prompt()
-        lean_sys = CacheBreakpointManager.pad_system_prompt_to_threshold(
-            lean_sys,
-            model_name=getattr(self._client_lite, "model_name", None),
-            provider_name=getattr(self._client_lite, "provider_name", None),
-            task_role="chat_telegram",
-            settings=getattr(self, "settings", None),
+        client = self._client_lite
+        resolved_role = task_role or "chat_telegram"
+        selected_tools = self._select_tools_for_turn(
+            str(message), domain_profile=domain_profile, fallback_tools=TIER_LITE_TOOLS
         )
-        payload = self._format_user_message_payload(message, image_bytes)
-        response = await self._client_lite.run_chat_loop(
-            system_prompt=lean_sys,
-            conversation_history=history,
-            new_user_message=payload,
+        if domain_profile == "trading":
+            lean_sys = self._build_lean_system_prompt(task_role=resolved_role, domain_profile="trading", client=client)
+            sys_prompt: Any = CacheBreakpointManager.pad_system_prompt_to_threshold(
+                lean_sys,
+                model_name=self._safe_client_str(client, "model_name", "model") or None,
+                provider_name=self._safe_client_str(client, "provider_name", "provider") or None,
+                task_role=resolved_role,
+                settings=getattr(self, "settings", None),
+            )
+            payload = self._format_user_message_payload(message, image_bytes)
+        else:
+            sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
+            payload = self._format_user_message_payload(user_msg, image_bytes)
+
+        return await self._execute_tier_via_harness(
+            client=client,
+            system_prompt=sys_prompt,
+            history=history,
+            message_payload=payload,
             tools=selected_tools,
             tool_executor=tool_executor,
+            stage_name="tier_lite",
+            task_role=resolved_role,
+            domain_profile=domain_profile,
+            max_turns=6,
+            session=session,
         )
-        return response
 
     async def _run_tier_medium(
-        self, system_prompt, history, message, tool_executor=None, image_bytes: Optional[bytes] = None
+        self,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+        image_bytes: Optional[bytes] = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
+        session: Optional[AsyncSession] = None,
     ) -> dict:
-        """Medium tier path untuk query menengah dengan tools analitis statis terurut."""
-        selected_tools = TIER_MEDIUM_TOOLS
+        """Medium tier path using dynamic routed tools (<=16) and UnifiedAgentLoop."""
+        resolved_role = task_role or "chat_telegram_medium"
+        selected_tools = self._select_tools_for_turn(
+            str(message), domain_profile=domain_profile, fallback_tools=TIER_MEDIUM_TOOLS
+        )
         sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
         payload = self._format_user_message_payload(user_msg, image_bytes)
-        response = await self._client_medium.run_chat_loop(
+        client = (
+            self.get_domain_client(resolved_role)
+            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            else self._client_medium
+        )
+        return await self._execute_tier_via_harness(
+            client=client,
             system_prompt=sys_prompt,
-            conversation_history=history,
-            new_user_message=payload,
+            history=history,
+            message_payload=payload,
             tools=selected_tools,
             tool_executor=tool_executor,
+            stage_name="tier_medium",
+            task_role=resolved_role,
+            domain_profile=domain_profile,
+            max_turns=10,
+            session=session,
         )
-        return response
 
     async def _run_tier_deep(
-        self, system_prompt, history, message, tool_executor=None, image_bytes: Optional[bytes] = None
+        self,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+        image_bytes: Optional[bytes] = None,
+        *,
+        domain_profile: str = "trading",
+        task_role: Optional[str] = None,
+        session: Optional[AsyncSession] = None,
     ) -> dict:
-        """Deep tier path untuk analisis mendalam dengan tools institusional statis terurut."""
-        system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
-        selected_tools = TIER_DEEP_TOOLS
+        """Deep tier path using dynamic routed tools (<=16), domain isolation, and UnifiedAgentLoop."""
+        resolved_role = task_role or "chat_telegram_complex"
+        if domain_profile == "trading":
+            system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
+        selected_tools = self._select_tools_for_turn(
+            str(message), domain_profile=domain_profile, fallback_tools=TIER_DEEP_TOOLS
+        )
         sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
         payload = self._format_user_message_payload(user_msg, image_bytes)
-        response = await self._client_deep.run_chat_loop(
+        client = (
+            self.get_domain_client(resolved_role)
+            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            else self._client_deep
+        )
+        max_turns = 14 if domain_profile in ("coding", "cua") else 12
+        return await self._execute_tier_via_harness(
+            client=client,
             system_prompt=sys_prompt,
-            conversation_history=history,
-            new_user_message=payload,
+            history=history,
+            message_payload=payload,
             tools=selected_tools,
             tool_executor=tool_executor,
+            stage_name="tier_deep",
+            task_role=resolved_role,
+            domain_profile=domain_profile,
+            max_turns=max_turns,
+            session=session,
         )
-        return response
+
+    async def _run_client_stream(
+        self,
+        client: Any,
+        fallback_runner: Any,
+        system_prompt: Any,
+        history: Any,
+        message: Any,
+        tool_executor: Any = None,
+    ) -> AsyncGenerator[str, None]:
+        """Shared streaming adapter for lite/medium/deep tiers."""
+        sys_str, user_msg = self._prepare_cache_invariant_prompt(system_prompt, str(message))
+        gen_stream = getattr(client, "generate_stream", None)
+        if callable(getattr(client, "generate_content_stream", None)):
+            async for chunk in client.generate_content_stream(
+                system_prompt=sys_str, user_message=user_msg, conversation_history=history
+            ):
+                yield chunk if isinstance(chunk, str) else getattr(chunk, "text", str(chunk))
+        elif callable(gen_stream):
+            stream_call: Any = gen_stream
+            async for chunk in stream_call(user_msg, system=sys_str):
+                yield chunk
+        else:
+            resp = await fallback_runner(system_prompt, history, message, tool_executor=tool_executor)
+            reply = resp.get("reply", "") if isinstance(resp, dict) else str(resp or "")
+            if reply:
+                yield reply
 
     async def _run_tier_lite_stream(
-        self, system_prompt, history, message, tool_executor=None
+        self, system_prompt: Any, history: Any, message: Any, tool_executor: Any = None
     ) -> AsyncGenerator[str, None]:
         """Run tier_lite; yields streaming tokens."""
-        client = self._client_lite
-        gen_stream = getattr(client, "generate_stream", None)
-        if callable(getattr(client, "generate_content_stream", None)):
-            async for chunk in client.generate_content_stream(
-                system_prompt=system_prompt, user_message=message, conversation_history=history
-            ):
-                yield chunk if isinstance(chunk, str) else getattr(chunk, "text", str(chunk))
-        elif callable(gen_stream):
-            stream_call: Any = gen_stream
-            async for chunk in stream_call(message, system=system_prompt):
-                yield chunk
-        else:
-            resp = await self._run_tier_lite(system_prompt, history, message, tool_executor=tool_executor)
-            reply = resp.get("reply", "")
-            if reply:
-                yield reply
+        async for chunk in self._run_client_stream(
+            self._client_lite, self._run_tier_lite, system_prompt, history, message, tool_executor=tool_executor
+        ):
+            yield chunk
+
+    async def _run_tier_medium_stream(
+        self, system_prompt: Any, history: Any, message: Any, tool_executor: Any = None
+    ) -> AsyncGenerator[str, None]:
+        """Run tier_medium; yields streaming tokens."""
+        async for chunk in self._run_client_stream(
+            self._client_medium, self._run_tier_medium, system_prompt, history, message, tool_executor=tool_executor
+        ):
+            yield chunk
 
     async def _run_tier_deep_stream(
-        self, system_prompt, history, message, tool_executor=None
+        self, system_prompt: Any, history: Any, message: Any, tool_executor: Any = None
     ) -> AsyncGenerator[str, None]:
         """Run tier_deep; yields streaming tokens."""
-        client = self._client_deep
-        gen_stream = getattr(client, "generate_stream", None)
-        if callable(getattr(client, "generate_content_stream", None)):
-            async for chunk in client.generate_content_stream(
-                system_prompt=system_prompt, user_message=message, conversation_history=history
-            ):
-                yield chunk if isinstance(chunk, str) else getattr(chunk, "text", str(chunk))
-        elif callable(gen_stream):
-            stream_call: Any = gen_stream
-            async for chunk in stream_call(message, system=system_prompt):
-                yield chunk
-        else:
-            resp = await self._run_tier_deep(system_prompt, history, message, tool_executor=tool_executor)
-            reply = resp.get("reply", "")
-            if reply:
-                yield reply
+        async for chunk in self._run_client_stream(
+            self._client_deep, self._run_tier_deep, system_prompt, history, message, tool_executor=tool_executor
+        ):
+            yield chunk
 
     async def _run_with_gemini(self, system_prompt, history, message, tool_executor=None, stream: bool = False):
         """Run tier_lite; yields tokens if stream=True."""

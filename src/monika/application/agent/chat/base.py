@@ -42,6 +42,10 @@ class _ChatAgentMixinBase:
         last_active: Optional[datetime]
         _tool_router: ChatToolRouter
         guardrail_controller: Any
+        execution_service: Optional[Any]
+        interface: str
+        _active_stream_delta_cb: Optional[Any]
+        _domain_role_clients: dict[str, Any]
         _session_approvals: dict[str, datetime]
         _active_session_tier: Optional[str]
         _active_session_model: Optional[str]
@@ -87,6 +91,11 @@ class _ChatAgentMixinBase:
         def pop_pending_charts(self) -> list[Any]: ...
         def pop_pending_files(self) -> list[tuple[str, Any]]: ...
         def _detect_model_preference(self, msg: str) -> Optional[str]: ...
+        def get_domain_client(self, domain_or_intent: str, *, plan_mode: bool = False) -> Any: ...
+        def _resolve_domain_intent(
+            self, msg: str, *, explicit_domain: Optional[str] = None, plan_mode: bool = False
+        ) -> tuple[str, str]: ...
+        def _augment_with_session_plan(self, session_id: Optional[str], message: str) -> str: ...
         def _is_macro_event_query(self, text: str) -> bool: ...
         def _inject_macro_playbooks(
             self, system_prompt: Union[str, tuple[str, str]], user_query: str = ""
@@ -94,8 +103,22 @@ class _ChatAgentMixinBase:
         async def _classify_query_complexity(self, msg: str) -> str: ...
         def _prepare_cache_invariant_prompt(self, system_prompt: Any, message: str) -> tuple[str, str]: ...
         def _format_user_message_payload(self, user_msg: str, image_bytes: Optional[bytes] = None) -> Any: ...
-        async def _build_system_prompt(self, session: AsyncSession) -> tuple[str, str] | str: ...
-        def _build_lean_system_prompt(self) -> str: ...
+        async def _build_system_prompt(
+            self,
+            session: AsyncSession,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
+            task_prompt: str = "",
+            client: Optional[Any] = None,
+        ) -> tuple[str, str] | str: ...
+        def _build_lean_system_prompt(
+            self,
+            *,
+            task_role: str = "chat_telegram",
+            domain_profile: str = "trading",
+            client: Optional[Any] = None,
+        ) -> str: ...
         async def _handle_streaming(
             self,
             update: Any,
@@ -145,6 +168,10 @@ class _ChatAgentMixinBase:
             message: Any,
             tool_executor: Any = None,
             status_callback: Any = None,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
+            session: Optional[AsyncSession] = None,
         ) -> dict: ...
         async def _run_tier_lite(
             self,
@@ -153,6 +180,10 @@ class _ChatAgentMixinBase:
             message: Any,
             tool_executor: Any = None,
             image_bytes: Optional[bytes] = None,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
+            session: Optional[AsyncSession] = None,
         ) -> dict: ...
         async def _run_tier_medium(
             self,
@@ -161,6 +192,10 @@ class _ChatAgentMixinBase:
             message: Any,
             tool_executor: Any = None,
             image_bytes: Optional[bytes] = None,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
+            session: Optional[AsyncSession] = None,
         ) -> dict: ...
         async def _run_tier_deep(
             self,
@@ -169,8 +204,19 @@ class _ChatAgentMixinBase:
             message: Any,
             tool_executor: Any = None,
             image_bytes: Optional[bytes] = None,
+            *,
+            domain_profile: str = "trading",
+            task_role: Optional[str] = None,
+            session: Optional[AsyncSession] = None,
         ) -> dict: ...
         def _run_tier_lite_stream(
+            self,
+            system_prompt: Any,
+            history: Any,
+            message: Any,
+            tool_executor: Any = None,
+        ) -> AsyncGenerator[str, None]: ...
+        def _run_tier_medium_stream(
             self,
             system_prompt: Any,
             history: Any,
