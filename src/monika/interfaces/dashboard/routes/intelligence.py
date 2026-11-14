@@ -790,13 +790,13 @@ async def get_harness_tree():
 @require_role(Role.VIEWER)
 async def get_harness_library():
     """Retrieve all registered domain experience catalogs from the Domain Experience Library."""
-    from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
+    from monika.application.analysis.recursive_harness.service import get_harness_service
 
-    lib = DomainExperienceLibrary()
-    domains = lib.list_domains()
+    lib = get_harness_service().library
+    domains = await lib.list_domains_async()
     summary = []
     for d in domains:
-        entries = lib.list_entries(d)
+        entries = await lib.list_entries_async(d)
         summary.append(
             {
                 "domain": d,
@@ -815,13 +815,13 @@ async def get_harness_library():
 @require_role(Role.OPERATOR)
 async def trigger_harness_cycle(request: Request, payload: Optional[HarnessCycleRequest] = None):
     """Trigger an autonomous recursive harnessing cycle (Propose -> Probe -> Contrastive Select -> Compose)."""
-    from monika.application.analysis.recursive_harness.service import RecursiveHarnessService
+    from monika.application.analysis.recursive_harness.service import get_harness_service
 
-    svc = RecursiveHarnessService()
+    svc = get_harness_service()
     dom = payload.domain if payload and payload.domain else "METALS__VOLATILITY_EXPANSION"
     k = payload.k_candidates if payload else 2
 
-    res = svc.run_recursion_cycle(domain=dom, k_candidates=k)
+    res = await svc.run_recursion_cycle_async(domain=dom, k_candidates=k)
     await broadcast_live_event(
         "harness_cycle_completed",
         {

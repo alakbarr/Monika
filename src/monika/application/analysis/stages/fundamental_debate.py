@@ -162,7 +162,7 @@ async def run_macro_debate(stage_instance, session: AsyncSession, brief, prefetc
                 outcome["contradicts_usd_bias"] = True
                 b_data["macro_narrative"] = b_data.get("macro_narrative", "") + (
                     f"\n\n[SYSTEM: Macro debate judge concluded DXY bias={norm_dxy}, while "
-                    f"currency_bias['USD']={norm_usd}. Contradiction detected â€” escalated for adjudication.]"
+                    f"currency_bias['USD']={norm_usd}. Contradiction detected -- escalated for adjudication.]"
                 )
                 brief.confidence = min(brief.confidence or 0.7, 0.70)
             brief.structured_json = json.dumps(b_data)

@@ -274,10 +274,12 @@ class LayeredMemoryManager:
 
             # 3b. Domain Experience Library lessons
             try:
-                from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
+                from monika.application.analysis.recursive_harness.service import get_harness_service
 
-                exp_lib = DomainExperienceLibrary()
-                lessons_text = exp_lib.format_domain_lessons_for_prompt(symbol.lower(), max_lessons=3)
+                exp_lib = get_harness_service().library
+                lessons_text = await exp_lib.format_domain_lessons_for_prompt_async(
+                    symbol.lower(), max_lessons=3, session=session
+                )
                 if lessons_text:
                     parts.append(lessons_text)
             except Exception as exp_err:

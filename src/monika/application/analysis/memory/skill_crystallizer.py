@@ -245,17 +245,17 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
 
         # Register in Harness Domain Experience Library (Harnessing-Level Recursion)
         try:
-            from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
+            from monika.application.analysis.recursive_harness.service import get_harness_service
             from monika.application.analysis.recursive_harness.tree import HarnessTree
 
-            h_lib = DomainExperienceLibrary()
+            h_lib = get_harness_service(settings=self.settings).library
             h_tree = HarnessTree.build_baseline_tree()
             tree_data = dict(h_tree.to_dict())
             tree_data[f"skills/{skill_filename}"] = skill_content
             updated_tree = HarnessTree.from_dict(tree_data)
 
             run_id = f"cryst_{cluster_key.lower()}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
-            h_lib.record_experience(
+            await h_lib.record_experience_async(
                 domain=cluster_key,
                 run_id=run_id,
                 tree=updated_tree,
@@ -267,6 +267,7 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
                     "total_pnl_usd": total_pnl,
                     "reliability_status": reliability_status,
                 },
+                session=session,
             )
         except Exception as h_err:
             logger.debug(f"[SkillCrystallizer] Harness library registration non-fatal error: {h_err}")
@@ -326,6 +327,7 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
         # 1. Attempt LLM reasoning synthesis via task role 'trade_reflection'
         llm_rules = []
         try:
+            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
             from monika.infrastructure.providers.llm_factory import get_client_for_task
 
             client = get_client_for_task("trade_reflection", self.settings)
@@ -337,16 +339,25 @@ This skill was autonomously crystallized by the Closed-Loop Learning engine base
                 f"{lessons_joined}\n\n"
                 f"Synthesized Tactical Rules:"
             )
+            sys_prompt = PromptCompiler.compile_role_system_prompt(
+                "You are an expert trading strategy engineer. Synthesize winning reflections into concise tactical rules.",
+                task_role="trade_reflection",
+                client=client,
+                settings=self.settings,
+                domain_profile="trading",
+            )
             response = None
             if hasattr(client, "generate"):
                 response = await client.generate(
                     prompt,
-                    system="You are an expert trading strategy engineer. Synthesize winning reflections into concise tactical rules.",
+                    system=sys_prompt,
+                    task_role="trade_reflection",
                 )
             elif hasattr(client, "generate_content"):
                 response = await client.generate_content(
-                    system_prompt="You are an expert trading strategy engineer. Synthesize winning reflections into concise tactical rules.",
+                    system_prompt=sys_prompt,
                     user_message=prompt,
+                    task_role="trade_reflection",
                 )
 
             if response:

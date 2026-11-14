@@ -128,10 +128,7 @@ class ChronicleWriter:
 
     def __init__(self, settings: Optional[dict] = None):
         self.settings = settings or {}
-        try:
-            self._client = get_client_for_task("trade_reflection", self.settings)
-        except Exception:
-            self._client = None
+        self._client = None
 
     def _match_category(self, text: str) -> Optional[str]:
         t_low = text.lower()

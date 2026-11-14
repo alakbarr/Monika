@@ -833,7 +833,7 @@ class UnifiedAgentLoop:
 
             canon_role = resolve_canonical_task_role(self.task_role, warn=False)
             profile = ROLE_CAPABILITY_PROFILES.get(canon_role)
-            if profile is not None and profile.allowed_tool_categories:
+            if profile is not None:
                 allowed_cats = {c.upper() for c in profile.allowed_tool_categories}
                 cat_upper = (category or "").strip().upper()
                 if cat_upper and cat_upper not in allowed_cats:

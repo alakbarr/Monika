@@ -17,14 +17,9 @@ RISK_SCHEMA = {
 
 
 async def analyze_risk_conservative_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> dict:
-    from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
-    anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
-    sys_prompt = f"""{anchor}
-
----
-
-You are the CONSERVATIVE Risk Manager. Your mandate: protect capital above all else and defend against catastrophic tail risk.
+    base_directive = """You are the CONSERVATIVE Risk Manager. Your mandate: protect capital above all else and defend against catastrophic tail risk.
 EVALUATION MANDATES (apply and cite specifically):
 1. VETO CONDITIONS: Set veto_trade=true if:
    - Daily drawdown is active (actual_risk_state.daily_pnl_pct <= -1.5%).
@@ -34,6 +29,12 @@ EVALUATION MANDATES (apply and cite specifically):
    - If portfolio_heat_pct > 3.0%: recommended_multiplier <= 0.5.
    - Baseline sizing is heavily defensive (0.3 to 0.7), only allowing up to 1.0 if confluence_score >= 10/14 and macro alignment is impeccable.
 Return JSON with 'risk_profile_assessment' (cite rule/threat evaluated: tail risk, rollover freeze, or concentration), 'recommended_multiplier', 'veto_trade'."""
+    sys_prompt = PromptCompiler.compile_role_system_prompt(
+        base_directive,
+        task_role="risk_gate_conservative",
+        client=client,
+        force_anchor_for_capable=True,
+    )
     user_msg = f"Symbol: {symbol}\nContext: {json.dumps(strict_context, sort_keys=True)}"
     try:
         from monika.core.primitives.jev_primitives import build_risk_gate_conservative_questions

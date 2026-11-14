@@ -55,6 +55,7 @@ from monika.infrastructure.database.domain_models.memory import (
     CycleEvent,
     DecisionMemory,
     DecisionReflection,
+    HarnessExperienceRecord,
     MarketChronicle,
     UserMarketIntel,
 )
@@ -179,6 +180,7 @@ __all__ = [
     "ContextSpillBlob",
     "UserMarketIntel",
     "CycleEvent",
+    "HarnessExperienceRecord",
     # System
     "RiskState",
     "TelegramConversation",

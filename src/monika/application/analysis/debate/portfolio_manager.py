@@ -9,11 +9,9 @@ logger = logging.getLogger("TradingAgent.PortfolioManager")
 async def make_portfolio_decision(
     client: BaseLLMClient, symbol: str, risk_debate_states: dict, actual_risk_state: dict | None
 ) -> dict:
-    from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
-    anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
-    sys_prompt = (
-        f"{anchor}\n\n---\n\n"
+    base_directive = (
         "You are a balanced Portfolio Manager focused on capturing opportunities while managing risk.\n\n"
         "MANDATORY REJECTION CRITERIA (override ALL other reasoning):\n"
         "- If portfolio_heat_pct > 4.0%: approval=false, reason='Portfolio heat exceeds 4% limit'\n"
@@ -29,6 +27,12 @@ async def make_portfolio_decision(
         "IMPORTANT: Apply these rules STRICTLY using the numerical data in Portfolio State. "
         "Do NOT override rejection criteria based on subjective reasoning.\n\n"
         'Return JSON: {"approval": boolean, "recommended_risk_multiplier": float, "reason": string}'
+    )
+    sys_prompt = PromptCompiler.compile_role_system_prompt(
+        base_directive,
+        task_role="portfolio_manager_per_trade",
+        client=client,
+        force_anchor_for_capable=True,
     )
     user_msg = f"Symbol: {symbol}\nRisk Debates: {json.dumps(risk_debate_states, sort_keys=True)}\nPortfolio State: {json.dumps(actual_risk_state, sort_keys=True)}"
 

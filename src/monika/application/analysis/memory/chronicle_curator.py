@@ -190,10 +190,21 @@ Return your response in valid JSON matching the WeeklyConsolidationOutput schema
 """
 
         try:
+            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+            sys_prompt = PromptCompiler.compile_role_system_prompt(
+                CURATOR_SYSTEM_PROMPT,
+                task_role="macro_chronicle_curator",
+                client=self._client,
+                settings=self.settings,
+                domain_profile="trading",
+                force_anchor_for_capable=True,
+            )
             resp = await self._client.generate(
                 prompt=user_prompt,
-                system=CURATOR_SYSTEM_PROMPT,
+                system=sys_prompt,
                 response_format={"type": "json_object"},
+                task_role="macro_chronicle_curator",
             )
             raw_text = getattr(resp, "text", "") or str(resp)
 

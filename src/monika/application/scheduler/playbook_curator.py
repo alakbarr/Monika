@@ -225,17 +225,17 @@ class PlaybookCurator:
 
             # Record adopted playbook in Harness Domain Experience Library
             try:
-                from monika.application.analysis.recursive_harness.library import DomainExperienceLibrary
+                from monika.application.analysis.recursive_harness.service import get_harness_service
                 from monika.application.analysis.recursive_harness.tree import HarnessTree
 
-                h_lib = DomainExperienceLibrary()
+                h_lib = get_harness_service(settings=self.settings).library
                 h_tree = HarnessTree.build_baseline_tree()
                 t_data = dict(h_tree.to_dict())
                 t_data[f"skills/{playbook_filename}"] = full_content
                 curated_tree = HarnessTree.from_dict(t_data)
 
                 run_id = f"curated_{clean_sym.lower()}_{now.strftime('%Y%m%d_%H%M%S')}"
-                h_lib.record_experience(
+                await h_lib.record_experience_async(
                     domain=f"{clean_sym}__TRENDING",
                     run_id=run_id,
                     tree=curated_tree,
@@ -253,7 +253,7 @@ class PlaybookCurator:
 
             # Trigger recursive harness self-improvement cycle
             try:
-                self.run_domain_harness_recursion(
+                await self.run_domain_harness_recursion_async(
                     domain=f"{clean_sym}__TRENDING",
                     scenario_data={
                         "domain": f"{clean_sym}__TRENDING",
@@ -278,13 +278,42 @@ class PlaybookCurator:
     ) -> Optional[Dict[str, Any]]:
         """
         Executes Task-Level and Harnessing-Level recursion cycle for the domain.
-        Uses RecursiveHarnessService to propose, probe, and compose harness updates.
+        Uses shared RecursiveHarnessService to propose, probe, and compose harness updates.
         """
         try:
-            from monika.application.analysis.recursive_harness.service import RecursiveHarnessService
+            from monika.application.analysis.recursive_harness.service import get_harness_service
 
-            svc = RecursiveHarnessService()
+            svc = get_harness_service(settings=self.settings)
             result = svc.run_recursion_cycle(
+                domain=domain,
+                scenario_data=scenario_data or {"domain": domain},
+                k_candidates=2,
+            )
+            logger.info(
+                f"[{domain}] Recursive harness cycle completed: candidate='{result.selection.chosen_candidate_id}' "
+                f"modified={result.composition.was_modified}"
+            )
+            return {
+                "run_id": result.run_id,
+                "domain": result.domain,
+                "chosen_candidate": result.selection.chosen_candidate_id,
+                "composite_score": result.selection.composite_score,
+                "was_modified": result.composition.was_modified,
+                "summary": result.summary,
+            }
+        except Exception as e:
+            logger.warning(f"[{domain}] Recursive harness cycle error (non-fatal): {e}")
+            return None
+
+    async def run_domain_harness_recursion_async(
+        self, domain: str, scenario_data: Optional[Dict[str, Any]] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Execute async Task-Level and Harnessing-Level recursion with PostgreSQL persistence."""
+        try:
+            from monika.application.analysis.recursive_harness.service import get_harness_service
+
+            svc = get_harness_service(settings=self.settings)
+            result = await svc.run_recursion_cycle_async(
                 domain=domain,
                 scenario_data=scenario_data or {"domain": domain},
                 k_candidates=2,

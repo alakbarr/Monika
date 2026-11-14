@@ -86,6 +86,7 @@ ALL_TASK_ROLES = [
     "deep_research_synthesizer",
 ]
 ALL_CANONICAL_ROLES = ALL_TASK_ROLES
+# Deprecated compatibility alias retained only for external callers/tests expecting ALL_49_ROLES.
 ALL_49_ROLES = ALL_TASK_ROLES
 
 

@@ -545,12 +545,12 @@ class AgentBuilderMixin:
 
             # Initialize RecursiveHarnessService
             try:
-                from monika.application.analysis.recursive_harness.service import RecursiveHarnessService
                 from monika.application.analysis.prompt.prompt_section_registry import (
                     get_prompt_section_registry,
                 )
+                from monika.application.analysis.recursive_harness.service import get_harness_service
 
-                self.harness_service = RecursiveHarnessService()
+                self.harness_service = get_harness_service(container=container, settings=self.settings)
                 container.register_instance("harness_service", self.harness_service)
 
                 psr = get_prompt_section_registry()

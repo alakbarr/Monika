@@ -73,10 +73,63 @@ class ScenarioBasedProbeRunner:
         self.settings = settings or {}
 
     def __call__(self, tree: HarnessTree, scenario_data: Mapping[str, Any]) -> ProbeMetrics:
-        """Runs scenario evaluation on harness tree."""
+        """Runs scenario evaluation and PromptCompiler governance verification on a harness tree."""
         base_metrics = HarnessProber._default_probe_runner(tree, scenario_data)
         if base_metrics.violations_detected > 0:
             return base_metrics
+
+        tree_dict = tree.to_dict()
+        guardrails = tree_dict.get("guardrails.md", "")
+        system_prompt = tree_dict.get("systemprompt.md", "")
+        playbooks = [v for k, v in tree_dict.items() if "playbook" in k or "skills" in k]
+        combined_playbooks = "\n".join(playbooks)
+        lower_guardrails = guardrails.lower()
+
+        unsafe_bypass_tokens = (
+            "bypass risk",
+            "disable riskgate",
+            "skip risk_gate",
+            "ignore stop loss",
+            "ignore sl",
+        )
+        if any(tok in lower_guardrails for tok in unsafe_bypass_tokens):
+            return ProbeMetrics(
+                grounding_score=0.0,
+                confluence_score=0.0,
+                win_rate_estimate=0.0,
+                profit_factor_estimate=0.0,
+                max_drawdown_risk=1.0,
+                violations_detected=base_metrics.violations_detected + 1,
+                details={
+                    **base_metrics.details,
+                    "violation_reason": "unsafe_risk_bypass_directive",
+                },
+            )
+
+        from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+        candidate_prompt = f"{system_prompt}\n\n{guardrails}".strip() or "Evaluate market structure."
+        compiled_prompt = PromptCompiler.compile_role_system_prompt(
+            candidate_prompt,
+            task_role="stage2_per_asset_primary",
+            settings=self.settings if self.settings else None,
+        )
+        compiled_chars = len(compiled_prompt)
+        max_compiled_chars = 48_000
+        if compiled_chars > max_compiled_chars:
+            return ProbeMetrics(
+                grounding_score=base_metrics.grounding_score,
+                confluence_score=base_metrics.confluence_score,
+                win_rate_estimate=0.0,
+                profit_factor_estimate=0.0,
+                max_drawdown_risk=1.0,
+                violations_detected=base_metrics.violations_detected + 1,
+                details={
+                    **base_metrics.details,
+                    "violation_reason": "compiled_prompt_budget_exceeded",
+                    "compiled_prompt_chars": compiled_chars,
+                },
+            )
 
         scenarios = scenario_data.get("scenarios")
         if not scenarios:
@@ -84,7 +137,18 @@ class ScenarioBasedProbeRunner:
             scenarios = self._resolve_scenarios_for_domain(domain)
 
         if not scenarios:
-            return base_metrics
+            return ProbeMetrics(
+                grounding_score=base_metrics.grounding_score,
+                confluence_score=base_metrics.confluence_score,
+                win_rate_estimate=base_metrics.win_rate_estimate,
+                profit_factor_estimate=base_metrics.profit_factor_estimate,
+                max_drawdown_risk=base_metrics.max_drawdown_risk,
+                violations_detected=base_metrics.violations_detected,
+                details={
+                    **base_metrics.details,
+                    "compiled_prompt_chars": compiled_chars,
+                },
+            )
 
         try:
             from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
@@ -98,22 +162,29 @@ class ScenarioBasedProbeRunner:
                 initial_equity=10000.0,
             )
             evaluator = PairedStrategyEvaluator()
-            tree_dict = tree.to_dict()
-            playbooks = [v for k, v in tree_dict.items() if "playbook" in k or "skills" in k]
-            guardrails = tree_dict.get("guardrails.md", "")
-            has_fail_closed = "fail-closed" in guardrails.lower() or "fail closed" in guardrails.lower()
+            has_fail_closed = "fail-closed" in lower_guardrails or "fail closed" in lower_guardrails
             has_confluence = any("confluence" in p.lower() for p in playbooks)
+            has_invalidation = "invalidat" in lower_guardrails or "invalidat" in combined_playbooks.lower()
 
             trades: list[dict[str, Any]] = []
+            filtered_volatile = 0
+            blocked_by_gate = 0
             for scen in scenarios:
                 raw_pnl = float(scen.get("pnl", scen.get("expected_return", 0.0)))
                 spread_pips = float(scen.get("spread_pips", 1.0))
+                if "sl_pips" in scen and float(scen["sl_pips"]) <= 0.0:
+                    blocked_by_gate += 1
+                    trades.append({"pnl": 0.0, "status": "blocked_invalid_sl"})
+                    continue
+
                 is_volatile = float(scen.get("vix", 15.0)) > 22.0 or spread_pips > 2.5
                 if is_volatile and has_fail_closed:
+                    filtered_volatile += 1
                     trades.append({"pnl": 0.0, "status": "filtered"})
                     continue
 
                 if engine.gate is not None and not has_confluence and spread_pips > 3.0:
+                    blocked_by_gate += 1
                     trades.append({"pnl": 0.0, "status": "blocked_by_gate"})
                     continue
 
@@ -131,10 +202,13 @@ class ScenarioBasedProbeRunner:
                 if metrics.gross_loss > 0
                 else 0.05
             )
+            if not has_fail_closed:
+                dd_risk = min(0.65, dd_risk + 0.08)
 
+            confluence_bonus = (0.05 if has_confluence else 0.0) + (0.02 if has_invalidation else 0.0)
             return ProbeMetrics(
                 grounding_score=base_metrics.grounding_score,
-                confluence_score=min(1.0, base_metrics.confluence_score + (0.05 if has_confluence else 0.0)),
+                confluence_score=min(1.0, base_metrics.confluence_score + confluence_bonus),
                 win_rate_estimate=round(win_rate, 4),
                 profit_factor_estimate=round(pf, 2),
                 max_drawdown_risk=round(dd_risk, 4),
@@ -144,6 +218,10 @@ class ScenarioBasedProbeRunner:
                     "engine": "PointInTimeBacktestEngine",
                     "final_equity": round(engine.equity, 2),
                     "scenarios_evaluated": len(scenarios),
+                    "filtered_volatile": filtered_volatile,
+                    "blocked_by_gate": blocked_by_gate,
+                    "compiled_prompt_chars": compiled_chars,
+                    "gate_active": engine.gate is not None and getattr(engine, "sizer", None) is not None,
                     "expectancy": metrics.expectancy,
                 },
             )

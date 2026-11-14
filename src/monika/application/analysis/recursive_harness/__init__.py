@@ -35,6 +35,7 @@ from monika.application.analysis.recursive_harness.selector import (
 from monika.application.analysis.recursive_harness.service import (
     RecursionCycleResult,
     RecursiveHarnessService,
+    get_harness_service,
 )
 from monika.application.analysis.recursive_harness.surface import (
     MONIKA_SURFACE,
@@ -77,4 +78,5 @@ __all__ = [
     # Unified Service
     "RecursionCycleResult",
     "RecursiveHarnessService",
+    "get_harness_service",
 ]

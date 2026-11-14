@@ -2,8 +2,8 @@ import json
 import logging
 from typing import Any, Optional
 
-from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+from monika.application.analysis.debate.judge_harness import execute_two_phase_judge
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.MacroJudge")
@@ -107,19 +107,13 @@ async def run_macro_judge(
         "3. Active Fact-Checking: If Analyst 1 and Analyst 2 present contradictory assertions regarding yields, rate cut odds, or spreads, call verification tools to obtain ground truth.\n"
         "4. Penalize Fabrication: Any analyst claiming fabricated, inverted, or hallucinated figures must be awarded <= 2 points.\n"
     )
-    raw_model = getattr(client, "model", None) or getattr(client, "model_name", None)
-    raw_prov = getattr(client, "provider_name", None)
-    compiled = compile_four_block_prompt(
+    system_prompt = PromptCompiler.compile_role_system_prompt(
+        judge_directive,
         task_role="debate_judge",
+        client=client,
+        settings=settings if isinstance(settings, dict) else None,
         domain_profile="trading",
-        role_directive=judge_directive,
-        settings=settings if isinstance(settings, dict) else {},
-        model_name=raw_model if isinstance(raw_model, str) else "",
-        provider_name=raw_prov if isinstance(raw_prov, str) else "",
-        include_skills_index=False,
-        include_workspace_instructions=False,
     )
-    system_prompt = compiled.system_prompt
 
     prompt = f"""DATA CONTEXT:
 {context}
@@ -139,12 +133,9 @@ Evaluate the merits, assign scores (1-10), declare the winner ('RISK_ON_USD_BEAR
     is_agentic = bool(settings.get("analysis", {}).get("agentic", {}).get("enabled", True))
 
     try:
-        res: Optional[dict] = None
-        has_unified = any(
-            UnifiedAgentLoop._get_real_client_method(client, m) is not None
-            for m in ("run_tool_agent", "generate_with_tools", "generate_content", "generate")
-        )
-        if is_agentic and tool_executor is not None and has_unified:
+        judge_tools = []
+        agentic_user_prompt = prompt
+        if is_agentic and tool_executor is not None:
             from monika.application.analysis.tools.tools_definitions import (
                 MACRO_ANALYSIS_TOOLS,
                 minify_tool_definitions,
@@ -186,48 +177,26 @@ Evaluate the merits, assign scores (1-10), declare the winner ('RISK_ON_USD_BEAR
                 f"================================================================================\n"
                 f"Begin by identifying disputes and calling verification tools."
             )
-            harness = UnifiedAgentLoop(
-                llm_client=client,
-                tool_executor=tool_executor,
-                settings=settings if isinstance(settings, dict) else {},
-                max_tool_turns=5,
-                domain_profile="trading",
-                task_role="debate_judge",
-                guard_context={
-                    "allow_broker_write": False,
-                    "task_role": "debate_judge",
-                    "domain_profile": "trading",
-                },
-            )
-            loop_res = await harness.run_loop(
-                session=None,
-                system_prompt=system_prompt,
-                messages=[{"role": "user", "content": agentic_user_prompt}],
-                tools=judge_tools,
-                stage_name="macro_judge",
-            )
-            content = str(loop_res.get("final_text") or "")
-            if content:
-                import re
 
-                cleaned = str(content).strip()
-                if "```" in cleaned:
-                    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
-                    if match:
-                        cleaned = match.group(1).strip()
-                if "{" in cleaned and "}" in cleaned:
-                    start = cleaned.find("{")
-                    end = cleaned.rfind("}") + 1
-                    cleaned = cleaned[start:end]
-                try:
-                    parsed = json.loads(cleaned)
-                    if isinstance(parsed, dict) and "winner" in parsed and "bull_arguments_score" in parsed:
-                        res = parsed
-                except Exception:
-                    pass
-
-        if not res:
-            res = await client.classify_json(prompt=prompt, schema=JUDGE_SCHEMA, system_prompt=system_prompt)
+        res = await execute_two_phase_judge(
+            client=client,
+            system_prompt=system_prompt,
+            user_prompt=prompt,
+            agentic_prompt=agentic_user_prompt,
+            schema=JUDGE_SCHEMA,
+            required_keys=("winner", "bull_arguments_score"),
+            stage_name="macro_judge",
+            task_role="debate_judge",
+            domain_profile="trading",
+            is_agentic=is_agentic,
+            tool_executor=tool_executor,
+            tools=judge_tools,
+            settings=settings if isinstance(settings, dict) else {},
+            max_tool_turns=5,
+            max_attempts=1,
+            required_methods_for_loop=("run_tool_agent", "generate_with_tools", "generate_content", "generate"),
+            log_prefix="[MacroJudge]",
+        )
         if not res or not isinstance(res, dict):
             raise ValueError("Judge evaluation returned empty/None result")
         # Fail-closed escalation if either upstream analyst returned degraded fallback

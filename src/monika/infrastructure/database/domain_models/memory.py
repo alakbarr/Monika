@@ -295,6 +295,29 @@ class CycleEvent(Base):
     )
 
 
+class HarnessExperienceRecord(Base):
+    """Persistent store for Harnessing-Level Recursion experiences and adopted tree snapshots."""
+
+    __tablename__ = "harness_experience_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    domain_slug: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    run_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    cue: Mapped[str] = mapped_column(Text, nullable=False)
+    lesson: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    tree_snapshot: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
+    composite_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False
+    )
+
+    __table_args__ = (
+        UniqueConstraint("domain_slug", "run_id", name="uq_harness_exp_domain_run"),
+        Index("idx_harness_exp_domain_created", "domain_slug", "created_at"),
+    )
+
+
 __all__ = [
     "MarketChronicle",
     "DecisionReflection",
@@ -303,4 +326,5 @@ __all__ = [
     "ContextSpillBlob",
     "UserMarketIntel",
     "CycleEvent",
+    "HarnessExperienceRecord",
 ]

@@ -211,8 +211,17 @@ async def consolidate_lessons_to_playbook(session, settings, auto_propose_only: 
         "\nOutput: markdown, one section per symbol, max 5 bullet points, each a single actionable conditional rule."
     )
 
-    client = get_client_for_task("trade_reflection", settings)
-    content = await client.generate(prompt, system="You are a trading playbook editor. Be terse and specific.")
+    client = get_client_for_task("macro_chronicle_curator", settings)
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+    sys_prompt = PromptCompiler.compile_role_system_prompt(
+        "You are a trading playbook editor. Be terse and specific.",
+        task_role="macro_chronicle_curator",
+        client=client,
+        settings=settings,
+        domain_profile="trading",
+    )
+    content = await client.generate(prompt, system=sys_prompt, task_role="macro_chronicle_curator")
     if not content:
         return None
 

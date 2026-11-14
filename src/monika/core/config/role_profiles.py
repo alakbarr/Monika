@@ -5,10 +5,12 @@ Role Capability Profiles covering all Monika canonical task roles across 6 domai
 
 from __future__ import annotations
 
+import ast
 import logging
 import warnings
 from dataclasses import dataclass
-from typing import Dict, Tuple
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 from monika.core.config.profile_applicator import ALL_TASK_ROLES
 
@@ -152,7 +154,50 @@ _CHAT_ROLES = frozenset(
         "chat_interactive_balanced",
         "chat_interactive_reasoning",
         "chat_interactive_pro",
+    }
+)
+
+_UTILITY_MEDIA_ROLES = frozenset(
+    {
         "voice_transcription",
+    }
+)
+
+_MEMORY_INTERNAL_ROLES = frozenset(
+    {
+        "summarizer",
+        "context_compaction",
+        "trade_reflection",
+    }
+)
+
+_JEV_SYSTEM1_ROLES = frozenset(
+    {
+        "jev_news_realtime",
+        "jev_trigger_validator",
+        "jev_position_guard",
+        "jev_telegram_intent",
+        "jev_exit_prescreen",
+        "jev_confluence_gate",
+        "jev_session_timing_gate",
+        "jev_debate_evaluator",
+        "jev_thinking_router",
+    }
+)
+
+_VERIFIER_CLASSIFIER_ROLES = frozenset(
+    {
+        "stage1_shadow_check",
+        "stage2_prescreen",
+        "news_classification",
+        "news_classification_escalation",
+        "news_classification_verifier",
+        "news_digest",
+        "news_digest_macro_overview",
+        "news_digest_verifier",
+        "fundamental_verifier",
+        "adjudication_verifier",
+        "pattern_context_verifier",
     }
 )
 
@@ -168,8 +213,6 @@ _SUBAGENT_ROLES = frozenset(
         "risk_gate_aggressive",
         "risk_gate_neutral",
         "adversarial_check",
-        "summarizer",
-        "context_compaction",
     }
 )
 
@@ -245,8 +288,50 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             min_answer_tokens=2048 if budget >= 4096 else 1024,
         )
 
+    if role_name in _UTILITY_MEDIA_ROLES:
+        return RoleCapabilityProfile(
+            role_name=role_name,
+            domain_profile="chat",
+            allowed_tool_categories=(),
+            allow_broker_write=False,
+            allow_filesystem_write=False,
+            allow_cua=False,
+            default_thinking_budget=0,
+            max_turns=1,
+            max_turn_cost_usd=0.10,
+            min_answer_tokens=512,
+        )
+
+    if role_name in _MEMORY_INTERNAL_ROLES:
+        if role_name in ("summarizer", "context_compaction"):
+            return RoleCapabilityProfile(
+                role_name=role_name,
+                domain_profile="subagent",
+                allowed_tool_categories=("CORE", "MEMORY"),
+                allow_broker_write=False,
+                allow_filesystem_write=False,
+                allow_cua=False,
+                default_thinking_budget=0,
+                max_turns=1,
+                max_turn_cost_usd=0.15,
+                min_answer_tokens=1024,
+            )
+        return RoleCapabilityProfile(
+            role_name=role_name,
+            domain_profile="trading",
+            allowed_tool_categories=("CORE", "MEMORY", "MACRO"),
+            allow_broker_write=False,
+            allow_filesystem_write=False,
+            allow_cua=False,
+            default_thinking_budget=2048,
+            max_turns=3,
+            max_turn_cost_usd=0.25,
+            min_answer_tokens=1024,
+        )
+
     if role_name in _SUBAGENT_ROLES:
         budget = 0 if role_name in _ZERO_THINKING_SET else 4096
+        sub_max_turns = 10
         if role_name == "specialist_technical":
             cats: Tuple[str, ...] = ("CORE", "TECHNICAL")
             budget = 2048
@@ -262,6 +347,9 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         elif role_name in ("debate_bull", "debate_bear", "debate_judge"):
             cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
             budget = 2048
+        elif role_name in ("risk_gate_conservative", "risk_gate_aggressive", "risk_gate_neutral"):
+            cats = ("CORE", "MACRO", "POSITION")
+            sub_max_turns = 5
         else:
             cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
         return RoleCapabilityProfile(
@@ -272,12 +360,12 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_filesystem_write=False,
             allow_cua=False,
             default_thinking_budget=budget,
-            max_turns=10,
+            max_turns=sub_max_turns,
             max_turn_cost_usd=0.50,
             min_answer_tokens=2048 if budget > 0 else 1024,
         )
 
-    if role_name == "jev_thinking_router":
+    if role_name in _JEV_SYSTEM1_ROLES:
         return RoleCapabilityProfile(
             role_name=role_name,
             domain_profile="trading",
@@ -287,8 +375,22 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_cua=False,
             default_thinking_budget=0,
             max_turns=1,
-            max_turn_cost_usd=0.0,
+            max_turn_cost_usd=0.0 if role_name == "jev_thinking_router" else 0.05,
             min_answer_tokens=256,
+        )
+
+    if role_name in _VERIFIER_CLASSIFIER_ROLES:
+        return RoleCapabilityProfile(
+            role_name=role_name,
+            domain_profile="trading",
+            allowed_tool_categories=(),
+            allow_broker_write=False,
+            allow_filesystem_write=False,
+            allow_cua=False,
+            default_thinking_budget=0,
+            max_turns=1,
+            max_turn_cost_usd=0.15,
+            min_answer_tokens=1024,
         )
 
     # Default: trading domain role
@@ -358,6 +460,47 @@ def validate_all_role_profiles() -> Dict[str, RoleCapabilityProfile]:
     return dict(ROLE_CAPABILITY_PROFILES)
 
 
+def validate_literal_task_roles_in_src(src_root: Optional[Path | str] = None) -> List[Tuple[str, int, str, str]]:
+    """
+    AST-scan production source files under `src/monika/` for literal task role strings passed to
+    `get_client_for_task(...)`, `get_role_capability_profile(...)`, `PromptCompiler.compile_role_system_prompt(...)`,
+    or any explicit `task_role="..."` call keyword. Returns `(path, lineno, call_name, role_literal)` tuples for any
+    non-canonical role (typo or unresolved legacy alias).
+    """
+    root = Path(src_root) if src_root is not None else Path(__file__).resolve().parents[2]
+    canonical_set = set(ALL_TASK_ROLES)
+    violations: List[Tuple[str, int, str, str]] = []
+    for py_file in sorted(root.rglob("*.py")):
+        try:
+            tree = ast.parse(py_file.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue
+        rel_path = py_file.as_posix()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn_name = ""
+            if isinstance(node.func, ast.Name):
+                fn_name = node.func.id
+            elif isinstance(node.func, ast.Attribute):
+                fn_name = node.func.attr
+
+            if fn_name in ("get_client_for_task", "get_role_capability_profile"):
+                arg = node.args[0] if node.args else None
+                for kw in node.keywords:
+                    if kw.arg in ("task_role", "role_name"):
+                        arg = kw.value
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    if arg.value not in canonical_set:
+                        violations.append((rel_path, node.lineno, fn_name, arg.value))
+
+            for kw in node.keywords:
+                if kw.arg == "task_role" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                    if kw.value.value not in canonical_set:
+                        violations.append((rel_path, node.lineno, f"{fn_name}(task_role=)", kw.value.value))
+    return violations
+
+
 def validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]:
-    """Backward-compatible wrapper around `validate_all_role_profiles`."""
+    """Deprecated backward-compatible wrapper around `validate_all_role_profiles` (64 canonical roles)."""
     return validate_all_role_profiles()

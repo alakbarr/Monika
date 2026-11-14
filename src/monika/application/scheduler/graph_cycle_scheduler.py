@@ -1339,9 +1339,9 @@ class GraphCycleScheduler(CycleScheduler):
         Executes autonomous Harness^2 recursion cycle across active asset universe
         during weekend closure to update domain playbooks and guardrails.
         """
-        from monika.application.analysis.recursive_harness.service import RecursiveHarnessService
+        from monika.application.analysis.recursive_harness.service import get_harness_service
 
-        svc = RecursiveHarnessService()
+        svc = get_harness_service(settings=self.settings)
         universe = self.settings.get("trading", {}).get(
             "asset_universe", ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD", "BTCUSD"]
         )
@@ -1350,8 +1350,7 @@ class GraphCycleScheduler(CycleScheduler):
         for sym in universe:
             domain = f"{sym.strip().upper()}__TRENDING"
             try:
-                res = await asyncio.to_thread(
-                    svc.run_recursion_cycle,
+                res = await svc.run_recursion_cycle_async(
                     domain=domain,
                     scenario_data={"domain": domain, "mode": "weekend_cadence"},
                     k_candidates=2,

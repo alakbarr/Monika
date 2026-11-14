@@ -1,10 +1,9 @@
-import asyncio
 import json
 import logging
 from typing import Any, Dict, Optional
 
-from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
-from monika.infrastructure.llm.prompt_disciplines import get_universal_execution_discipline
+from monika.application.analysis.debate.judge_harness import execute_two_phase_judge
+from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 
 logger = logging.getLogger("TradingAgent.InvestmentJudge")
@@ -120,7 +119,22 @@ async def evaluate_debate(
 
     from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 
-    system_prompt = CacheBreakpointManager.get_canonical_debate_system_prompt()
+    canonical_sys = CacheBreakpointManager.get_canonical_debate_system_prompt()
+    raw_client_settings = getattr(client, "settings", None)
+    safe_client_settings = (
+        raw_client_settings
+        if isinstance(raw_client_settings, dict)
+        else (original_context.get("settings") if isinstance(original_context.get("settings"), dict) else None)
+    )
+    system_prompt = PromptCompiler.compile_role_system_prompt(
+        canonical_sys,
+        task_role="debate_judge",
+        client=client,
+        settings=safe_client_settings,
+        domain_profile="trading",
+        force_anchor_for_capable=True,
+        fallback_padded_prompt=canonical_sys,
+    )
     decision = str(original_context.get("decision", "buy")).upper()
     regime_weights = resolve_regime_weights(original_context)
     detected_regime = regime_weights["detected_regime"]
@@ -343,127 +357,75 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
             min_answer_headroom=1536,
         )
 
-        cfg = getattr(client, "settings", None) or original_context.get("settings") or {}
-        is_agentic = bool(cfg.get("analysis", {}).get("agentic", {}).get("enabled", True))
-
-        has_unified = any(
-            UnifiedAgentLoop._get_real_client_method(client, m) is not None
-            for m in ("run_tool_agent", "generate_with_tools")
+        cfg = (
+            clean_settings
+            or (original_context.get("settings") if isinstance(original_context.get("settings"), dict) else None)
+            or {}
         )
+        is_agentic = bool(cfg.get("analysis", {}).get("agentic", {}).get("enabled", True))
+        judge_tools = []
+        agentic_prompt = user_prompt
 
-        if is_agentic and tool_executor is not None and has_unified:
-            try:
-                from monika.application.analysis.tools.tools_definitions import (
-                    PER_ASSET_ANALYSIS_TOOLS,
-                    minify_tool_definitions,
-                )
+        if is_agentic and tool_executor is not None:
+            from monika.application.analysis.tools.tools_definitions import (
+                PER_ASSET_ANALYSIS_TOOLS,
+                minify_tool_definitions,
+            )
 
-                asset_verification_names = {
-                    "get_market_context",
-                    "get_price_data",
-                    "get_institutional_data",
-                    "get_portfolio_state",
-                    "get_market_quote",
-                    "get_spread_snapshot",
-                    "get_technical_indicators",
-                    "get_smc_zones",
-                    "get_structure_breaks",
-                    "get_swing_points",
-                    "get_optimal_intraday_levels",
-                    "get_atr",
-                    "web_search",
-                }
-                judge_tools = minify_tool_definitions(
-                    [
-                        t
-                        for t in PER_ASSET_ANALYSIS_TOOLS
-                        if (t.get("name") or t.get("function", {}).get("name")) in asset_verification_names
-                    ]
-                )
-                agentic_prompt = (
-                    f"{user_prompt}\n\n"
-                    "================================================================================\n"
-                    "ADJUDICATION MANDATE & VERIFICATION CONTRACT:\n"
-                    "1. EMPIRICAL FACT-CHECK: Scan for factual disputes between Bull and Bear on technical levels, "
-                    "SMC zones, dealing range discount/premium, and spread viability.\n"
-                    "2. VERIFICATION TURN: If a dispute exists, call verification tools (`get_technical_indicators`, "
-                    "`get_smc_zones`, `get_market_quote`, etc.) to obtain ground truth.\n"
-                    "3. FINAL RULING: Conclude by providing your final verdict in valid JSON conforming to the schema.\n"
-                    "================================================================================"
-                )
-                harness = UnifiedAgentLoop(
-                    llm_client=client,
-                    tool_executor=tool_executor,
-                    settings=clean_settings or {},
-                    max_tool_turns=5,
-                    domain_profile="trading",
-                    task_role="debate_judge",
-                    guard_context={
-                        "allow_broker_write": False,
-                        "task_role": "debate_judge",
-                        "domain_profile": "trading",
-                    },
-                )
-                loop_res = await harness.run_loop(
-                    session=None,
-                    system_prompt=system_prompt,
-                    messages=[{"role": "user", "content": agentic_prompt}],
-                    tools=judge_tools,
-                    stage_name="investment_judge",
-                )
-                content = str(loop_res.get("final_text") or "")
-                if content:
-                    import re
+            asset_verification_names = {
+                "get_market_context",
+                "get_price_data",
+                "get_institutional_data",
+                "get_portfolio_state",
+                "get_market_quote",
+                "get_spread_snapshot",
+                "get_technical_indicators",
+                "get_smc_zones",
+                "get_structure_breaks",
+                "get_swing_points",
+                "get_optimal_intraday_levels",
+                "get_atr",
+                "web_search",
+            }
+            judge_tools = minify_tool_definitions(
+                [
+                    t
+                    for t in PER_ASSET_ANALYSIS_TOOLS
+                    if (t.get("name") or t.get("function", {}).get("name")) in asset_verification_names
+                ]
+            )
+            agentic_prompt = (
+                f"{user_prompt}\n\n"
+                "================================================================================\n"
+                "ADJUDICATION MANDATE & VERIFICATION CONTRACT:\n"
+                "1. EMPIRICAL FACT-CHECK: Scan for factual disputes between Bull and Bear on technical levels, "
+                "SMC zones, dealing range discount/premium, and spread viability.\n"
+                "2. VERIFICATION TURN: If a dispute exists, call verification tools (`get_technical_indicators`, "
+                "`get_smc_zones`, `get_market_quote`, etc.) to obtain ground truth.\n"
+                "3. FINAL RULING: Conclude by providing your final verdict in valid JSON conforming to the schema.\n"
+                "================================================================================"
+            )
 
-                    cleaned = str(content).strip()
-                    if "```" in cleaned:
-                        match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
-                        if match:
-                            cleaned = match.group(1).strip()
-                    if "{" in cleaned and "}" in cleaned:
-                        start = cleaned.find("{")
-                        end = cleaned.rfind("}") + 1
-                        cleaned = cleaned[start:end]
-                    cand = json.loads(cleaned)
-                    if isinstance(cand, dict) and "final_decision" in cand and "risk_multiplier" in cand:
-                        parsed = cand
-            except Exception as ag_err:
-                logger.debug(f"[{symbol}] Agentic fact-checking turn fallback: {ag_err}")
-
-        # Resilience: 2 attempts with exponential backoff on transient upstream socket/rate errors
-        if not parsed:
-            for attempt in range(2):
-                try:
-                    if hasattr(client, "classify_json"):
-                        parsed = await client.classify_json(
-                            user_prompt, system_prompt=system_prompt, schema=schema, max_tokens=judge_max_tokens
-                        )
-                    elif hasattr(client, "generate_content"):
-                        resp = await client.generate_content(
-                            system_prompt=system_prompt,
-                            user_message=user_prompt,
-                            response_schema=schema,
-                            max_tokens=judge_max_tokens,
-                        )
-                        if resp:
-                            import re
-
-                            cleaned = resp.strip()
-                            if "```" in cleaned:
-                                match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", cleaned)
-                                if match:
-                                    cleaned = match.group(1)
-                            parsed = json.loads(cleaned)
-                    if parsed and isinstance(parsed, dict):
-                        break
-                except Exception as retry_err:
-                    if attempt == 0:
-                        logger.warning(
-                            f"[{symbol}] Investment Judge call failed (attempt 1/2: {retry_err}). Retrying in 0.5s..."
-                        )
-                        await asyncio.sleep(0.5)
-                    else:
-                        logger.error(f"[{symbol}] Investment Judge retry failed (attempt 2/2: {retry_err})")
+        parsed = await execute_two_phase_judge(
+            client=client,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            agentic_prompt=agentic_prompt,
+            schema=schema,
+            required_keys=("final_decision", "risk_multiplier"),
+            stage_name="investment_judge",
+            task_role="debate_judge",
+            domain_profile="trading",
+            is_agentic=is_agentic,
+            tool_executor=tool_executor,
+            tools=judge_tools,
+            settings=clean_settings or {},
+            max_tool_turns=5,
+            max_tokens=judge_max_tokens,
+            max_attempts=2,
+            required_methods_for_loop=("run_tool_agent", "generate_with_tools"),
+            log_prefix=f"[{symbol}]",
+        )
 
         if not parsed or not isinstance(parsed, dict):
             raise ValueError(f"Empty or invalid response from Investment Judge LLM: {parsed}")

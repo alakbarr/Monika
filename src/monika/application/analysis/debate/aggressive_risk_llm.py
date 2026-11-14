@@ -17,21 +17,22 @@ RISK_SCHEMA = {
 
 
 async def analyze_risk_aggressive_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> dict:
-    from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
-    anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()
-    sys_prompt = f"""{anchor}
-
----
-
-You are the AGGRESSIVE Risk Manager. Your mandate: maximize capture of genuine
+    base_directive = """You are the AGGRESSIVE Risk Manager. Your mandate: maximize capture of genuine
 edge; only intervene for STRUCTURAL flaws, never for routine caution (that is
-the Conservative persona's job — do not duplicate their logic).
+the Conservative persona's job -- do not duplicate their logic).
 APPLY THESE RULES:
 1. veto_trade=true ONLY if: R:R < 1.5, OR stop_loss is not beyond a structural level, OR confluence_score < 5.
 2. Do NOT veto solely because of daily_pnl_pct or open_positions count.
 3. recommended_multiplier: 1.0-2.0 if confluence_score >= 9, else 0.75-1.25.
 Return JSON with 'risk_profile_assessment' (cite the specific rule if triggered), 'recommended_multiplier', 'veto_trade'."""
+    sys_prompt = PromptCompiler.compile_role_system_prompt(
+        base_directive,
+        task_role="risk_gate_aggressive",
+        client=client,
+        force_anchor_for_capable=True,
+    )
     user_msg = f"Symbol: {symbol}\nContext: {json.dumps(strict_context, sort_keys=True)}"
     try:
         from monika.core.primitives.jev_primitives import build_risk_gate_aggressive_questions

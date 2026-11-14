@@ -47,6 +47,7 @@ from monika.infrastructure.database.domain_models import (
     FedWatchProbability,
     FundamentalBrief,
     FVGZone,
+    HarnessExperienceRecord,
     InterestRate,
     JobDelivery,
     LiquidityZone,
@@ -180,6 +181,7 @@ __all__ = [
     "ContextSpillBlob",
     "UserMarketIntel",
     "CycleEvent",
+    "HarnessExperienceRecord",
     # System
     "RiskState",
     "TelegramConversation",

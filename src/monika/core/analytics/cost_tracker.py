@@ -16,6 +16,20 @@ from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 logger = logging.getLogger("TradingAgent.CostTracker")
 
 
+def get_general_budget_roles() -> tuple[str, ...]:
+    """Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases."""
+    from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES, ROLE_CAPABILITY_PROFILES
+
+    general_domains = {"coding", "cua", "research", "chat"}
+    canonical_general = {
+        role_name
+        for role_name, profile in ROLE_CAPABILITY_PROFILES.items()
+        if profile.domain_profile in general_domains
+    }
+    alias_general = {alias for alias, target in LEGACY_ROLE_ALIASES.items() if target in canonical_general}
+    return tuple(sorted(canonical_general | alias_general | {"general", "chat"}))
+
+
 class CostTracker:
     _cached_pause_state = None
     _cached_pause_time = None
@@ -241,17 +255,7 @@ class CostTracker:
                         pass
                 return default
 
-            general_roles = (
-                "coding_agent",
-                "code_reviewer",
-                "repo_researcher",
-                "plan_architect",
-                "cua_desktop_operator",
-                "deep_research_synthesizer",
-                "general",
-                "chat",
-                "chat_telegram",
-            )
+            general_roles = get_general_budget_roles()
             bucket_filter = None
             if bucket == "general":
                 bucket_filter = TokenUsageLog.task_role.in_(general_roles) | TokenUsageLog.subsystem.in_(general_roles)

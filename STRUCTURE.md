@@ -2276,7 +2276,8 @@ Monika/
 │   │   ├── test_turn_liveness_and_recovery.py
 │   │   ├── test_unified_agent_loop.py
 │   │   ├── test_wave1_safety_delegation_and_omnichannel.py
-│   │   └── test_wave2_harness_and_registry_consolidation.py
+│   │   ├── test_wave2_harness_and_registry_consolidation.py
+│   │   └── test_wave3_prompt_ssot_and_compact_models.py
 │   ├── analysis/
 │   │   ├── arbitration/
 │   │   │   ├── test_degridlock_and_portfolio_invariants.py
@@ -3431,4 +3432,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3101
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3102

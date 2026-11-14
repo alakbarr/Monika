@@ -472,7 +472,7 @@ SOURCE WEIGHTING: Jika beberapa sumber melaporkan hal yang sama, perlakukan seba
 
         MACRO_OVERVIEW_STATIC_SYSTEM = PromptCompiler.compile_role_system_prompt(
             raw_macro_sys,
-            task_role="news_digest_macro",
+            task_role="news_digest_macro_overview",
             client=macro_synth_client,
             settings=getattr(self, "settings", None),
             force_anchor_for_capable=True,

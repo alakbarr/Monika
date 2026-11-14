@@ -313,6 +313,8 @@
     - `async is_budget_paused(session: AsyncSession, settings: dict | None, force_recheck: bool) -> bool` - *Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).*
     - `async clear_budget_pause(session: AsyncSession) -> None` - *Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran).*
     - `async get_rolling_7day_cost(session: AsyncSession) -> dict` - *Mengembalikan metrik pengeluaran 7 hari terakhir berbasis TokenUsageLog (SSOT).*
+- **Top-Level Functions**:
+  - `get_general_budget_roles() -> tuple[str, ...]`: Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases.
 
 #### `edge_tracker.py` - *Edge Tracker — Statistical significance testing untuk memantau apakah sistem*
 - **Path**: [`src/monika/core/analytics/edge_tracker.py`](src/monika/core/analytics/edge_tracker.py)
@@ -568,7 +570,8 @@
   - `resolve_canonical_task_role(role_name: str) -> str`: Resolve legacy task_role aliases to their canonical name, emitting a deprecation warning.
   - `get_role_capability_profile(role_name: str) -> RoleCapabilityProfile`: Resolve the immutable capability profile for `role_name`, falling back to fail-closed read-only trading.
   - `validate_all_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Verify all canonical task roles, zero broker write authority, and strictly acyclic legacy aliases.
-  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Backward-compatible wrapper around `validate_all_role_profiles`.
+  - `validate_literal_task_roles_in_src(src_root: Optional[Path | str]) -> List[Tuple[str, int, str, str]]`: AST-scan production source files under `src/monika/` for literal task role strings passed to
+  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Deprecated backward-compatible wrapper around `validate_all_role_profiles` (64 canonical roles).
 
 #### `schemas.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4).*
 - **Path**: [`src/monika/core/config/schemas.py`](src/monika/core/config/schemas.py)
@@ -7244,13 +7247,25 @@
 - **Classes**:
   - `class DomainExperienceEntry`: A verified empirical lesson stored in the domain library.
     - `to_markdown() -> str`
-  - `class DomainExperienceLibrary`: Manages the persistent store of domain-specific harnesses and contrastive experiences.
+  - `class DomainExperienceLibrary`: Manages persistent storage of domain harnesses and contrastive experiences.
     - `__init__(root_dir: Optional[Path | str], spec: SurfaceSpec)`
-    - `record_experience(domain: str, run_id: str, tree: HarnessTree, ...) -> DomainExperienceEntry` - *Stores an adopted harness snapshot and its structured experience markdown.*
+    - `root() -> Path` - *Resolve library root dynamically unless an explicit root_dir was pinned.*
+    - `root(value: Path | str) -> None`
+    - `record_experience(domain: str, run_id: str, tree: HarnessTree, ...) -> DomainExperienceEntry` - *Store an adopted harness snapshot and its structured experience markdown on disk.*
+    - `async record_experience_db(session: Any) -> Any` - *Persist a harness experience record and tree snapshot into the database session.*
+    - `async record_experience_async(domain: str, run_id: str, tree: HarnessTree, ...) -> DomainExperienceEntry` - *Store an adopted harness snapshot both on disk and in PostgreSQL.*
     - `list_domains() -> list[str]` - *Lists all registered domain directories.*
+    - `async list_domains_db(session: Any) -> list[str]` - *List all persisted domain slugs in PostgreSQL.*
+    - `async list_domains_async() -> list[str]` - *List registered domain slugs across local storage and PostgreSQL.*
     - `list_entries(domain: str) -> list[str]` - *Lists all run IDs in a domain.*
+    - `async list_entries_db(session: Any, domain: str) -> list[str]` - *List persisted run IDs for a domain from PostgreSQL.*
+    - `async list_entries_async(domain: str) -> list[str]` - *List run IDs for a domain across local snapshots and PostgreSQL.*
     - `get_latest_harness(domain: str) -> Optional[HarnessTree]` - *Loads the most recently adopted harness tree for this domain.*
+    - `async get_latest_harness_db(session: Any, domain: str) -> Optional[HarnessTree]` - *Load the latest HarnessTree snapshot for a domain from PostgreSQL.*
+    - `async get_latest_harness_async(domain: str) -> Optional[HarnessTree]` - *Resolve latest HarnessTree from PostgreSQL first, falling back to local disk.*
     - `format_domain_lessons_for_prompt(domain: str, max_lessons: int) -> str` - *Extracts recent lessons from this domain into a concise markdown section for prompt injection.*
+    - `async format_domain_lessons_for_prompt_db(session: Any, domain: str, max_lessons: int) -> str` - *Format recent domain lessons from PostgreSQL for prompt injection.*
+    - `async format_domain_lessons_for_prompt_async(domain: str, max_lessons: int) -> str` - *Load domain lessons from PostgreSQL first, falling back to local disk snapshots.*
 - **Top-Level Functions**:
   - `sanitize_domain_slug(domain: str) -> str`: Normalizes domain identifier (e.g. 'FX / Trending' -> 'FX__TRENDING').
 
@@ -7288,7 +7303,10 @@
   - `class RecursionCycleResult`: The complete result of an autonomous recursive harnessing cycle.
   - `class RecursiveHarnessService`: Main entry point for recursive agent self-improvement in Monika.
     - `__init__(library: Optional[DomainExperienceLibrary], proposer: Optional[HarnessProposer], prober: Optional[HarnessProber], ...)`
-    - `run_recursion_cycle(domain: str, base_tree: Optional[HarnessTree], scenario_data: Optional[Mapping[str, Any]], ...) -> RecursionCycleResult` - *Executes a full two-level recursive harnessing cycle for the given market domain.*
+    - `run_recursion_cycle(domain: str, base_tree: Optional[HarnessTree], scenario_data: Optional[Mapping[str, Any]], ...) -> RecursionCycleResult` - *Executes a synchronous two-level recursive harnessing cycle for the given market domain.*
+    - `async run_recursion_cycle_async(domain: str, base_tree: Optional[HarnessTree], scenario_data: Optional[Mapping[str, Any]], ...) -> RecursionCycleResult` - *Execute a two-level recursive harnessing cycle with PostgreSQL persistence.*
+- **Top-Level Functions**:
+  - `get_harness_service() -> RecursiveHarnessService`: Resolve or register the shared RecursiveHarnessService DI singleton.
 
 #### `surface.py` - *Concrete surface specification and invariant validators for Monika.*
 - **Path**: [`src/monika/application/analysis/recursive_harness/surface.py`](src/monika/application/analysis/recursive_harness/surface.py)
@@ -11152,6 +11170,7 @@
     - `async run_once(session) -> Dict[str, Any]` - *Runs a curation cycle across all configured assets.*
     - `async curate_symbol(session, symbol: str) -> Optional[Dict[str, Any]]` - *Scans closed trades with positive PnL for a symbol and generates a validated playbook.*
     - `run_domain_harness_recursion(domain: str, scenario_data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]` - *Executes Task-Level and Harnessing-Level recursion cycle for the domain.*
+    - `async run_domain_harness_recursion_async(domain: str, scenario_data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]` - *Execute async Task-Level and Harnessing-Level recursion with PostgreSQL persistence.*
     - `async start(interval_hours: int)` - *Starts background daemon loop.*
     - `stop()` - *Stops background daemon.*
 
@@ -12842,6 +12861,7 @@
     - `affected_symbols_list() -> list[str]`
     - `metadata_dict() -> dict`
   - `class CycleEvent(Base)`: Event-sourced analytical and execution decision ledger for quantitative audit trails.
+  - `class HarnessExperienceRecord(Base)`: Persistent store for Harnessing-Level Recursion experiences and adopted tree snapshots.
 
 #### `news.py` - *News and economic calendar models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/news.py`](src/monika/infrastructure/database/domain_models/news.py)

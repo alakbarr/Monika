@@ -257,7 +257,7 @@ class ABEvalRunner:
             loop = UnifiedAgentLoop(
                 llm_client=client,
                 domain_profile="eval_ci",
-                task_role="eval_runner",
+                task_role="adjudication_verifier",
             )
             res = await loop.run_agent_from_messages(
                 session=None,
