@@ -288,11 +288,19 @@ class TurnLLMRunner:
                                 elif hasattr(harness, "called_tools"):
                                     called_set = set(harness.called_tools)
 
+                                resolved_role = (
+                                    getattr(harness, "task_role", None)
+                                    or getattr(harness.llm_client, "role", None)
+                                    or stage_name
+                                )
+                                resolved_domain = str(getattr(harness, "domain_profile", "trading") or "trading")
                                 turn_thinking_budget = resolve_turn_thinking_budget(
                                     turn=turns,
                                     called_tools=called_set,
                                     base_thinking=getattr(harness.llm_client, "thinking_level", None),
                                     is_agentic=True,
+                                    domain_profile=resolved_domain,
+                                    task_role=resolved_role,
                                 )
                                 if turn_thinking_budget >= 4096:
                                     watchdog.stall_timeout_seconds = max(
@@ -304,11 +312,14 @@ class TurnLLMRunner:
                                     harness.llm_client.kwargs, dict
                                 ):
                                     harness.llm_client.kwargs["thinking_budget"] = turn_thinking_budget
-                                    harness.llm_client.kwargs["reasoning_effort"] = (
-                                        "low"
-                                        if turn_thinking_budget <= 1536
-                                        else ("medium" if turn_thinking_budget <= 6144 else "high")
-                                    )
+                                    if turn_thinking_budget <= 0:
+                                        harness.llm_client.kwargs["reasoning_effort"] = "none"
+                                    else:
+                                        harness.llm_client.kwargs["reasoning_effort"] = (
+                                            "low"
+                                            if turn_thinking_budget <= 1536
+                                            else ("medium" if turn_thinking_budget <= 6144 else "high")
+                                        )
                             except Exception as th_err:
                                 logger.debug(f"[{stage_name}] Turn thinking budget calculation non-fatal: {th_err}")
 

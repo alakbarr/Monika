@@ -1,14 +1,60 @@
 """
-Role Capability Profiles covering all 62 Monika task roles across 6 domain profiles:
+Role Capability Profiles covering all Monika canonical task roles across 6 domain profiles:
 `trading`, `coding`, `research`, `cua`, `chat`, `subagent`.
 """
 
 from __future__ import annotations
 
+import logging
+import warnings
 from dataclasses import dataclass
 from typing import Dict, Tuple
 
 from monika.core.config.profile_applicator import ALL_TASK_ROLES
+
+_logger = logging.getLogger("TradingAgent.RoleProfiles")
+
+# Strictly acyclic LEGACY -> CANONICAL role aliases. Canonical role names must NEVER appear as keys.
+LEGACY_ROLE_ALIASES: Dict[str, str] = {
+    "conservative_risk": "risk_gate_conservative",
+    "aggressive_risk": "risk_gate_aggressive",
+    "neutral_risk": "risk_gate_neutral",
+    "reflection": "trade_reflection",
+    "bear_analyst": "debate_bear",
+    "bull_analyst": "debate_bull",
+    "macro_bear": "debate_bear",
+    "macro_bull": "debate_bull",
+    "investment_judge": "debate_judge",
+    "judge": "debate_judge",
+    "macro_judge": "debate_judge",
+    "debate_synthesizer": "debate_judge",
+    "stage2_synthesis": "stage2_adjudicator",
+    "fundamental_stage": "stage1_fundamental",
+    "per_asset_stage": "stage2_per_asset_primary",
+    "portfolio_manager": "portfolio_manager_per_trade",
+    "chronicle_writer": "macro_chronicle_curator",
+    "lesson_consolidator": "macro_chronicle_curator",
+    "code_modification": "coding_agent",
+    "self_improver": "coding_agent",
+    "skill_crystallizer": "strategy_discovery",
+    "chat_telegram_lite": "chat_telegram",
+}
+
+
+def resolve_canonical_task_role(role_name: str, *, warn: bool = True) -> str:
+    """Resolve legacy task_role aliases to their canonical name, emitting a deprecation warning."""
+    key = (role_name or "").strip()
+    canonical = LEGACY_ROLE_ALIASES.get(key)
+    if canonical:
+        if warn:
+            msg = (
+                f"Deprecated task_role '{key}' resolved to canonical '{canonical}'. "
+                "Update caller to use the canonical role name."
+            )
+            warnings.warn(msg, DeprecationWarning, stacklevel=2)
+            _logger.warning(f"[RoleProfiles] {msg}")
+        return canonical
+    return key
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +74,8 @@ class RoleCapabilityProfile:
 
 _ZERO_THINKING_SET = frozenset(
     {
+        "adjudication_verifier",
+        "chat_interactive_fast",
         "news_classification",
         "news_classification_escalation",
         "news_classification_verifier",
@@ -45,6 +93,7 @@ _ZERO_THINKING_SET = frozenset(
         "jev_confluence_gate",
         "jev_session_timing_gate",
         "jev_debate_evaluator",
+        "jev_thinking_router",
         "pattern_context_verifier",
         "summarizer",
         "context_compaction",
@@ -52,15 +101,9 @@ _ZERO_THINKING_SET = frozenset(
     }
 )
 
-_EXECUTION_ROLES = frozenset(
-    {
-        "stage2_per_asset_primary",
-        "stage2_per_asset_secondary",
-        "stage2_adjudicator",
-        "portfolio_manager_per_trade",
-        "risk_gate",
-    }
-)
+# Per AGENTS.md §1 ("AI proposes, the Mechanical Fortress disposes"):
+# No LLM task role may directly hold broker write authority.
+_EXECUTION_ROLES: frozenset[str] = frozenset()
 
 _CODING_ROLES = frozenset(
     {
@@ -139,7 +182,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             domain_profile="cua",
             allowed_tool_categories=("CORE", "CUA", "BROWSER", "FILESYSTEM"),
             allow_broker_write=False,
-            allow_filesystem_write=False,
+            allow_filesystem_write=True,
             allow_cua=True,
             default_thinking_budget=4096,
             max_turns=25,
@@ -147,6 +190,14 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         )
 
     if role_name in _RESEARCH_ROLES:
+        if "deep_research" in role_name:
+            res_budget = 10000
+        elif role_name == "report_synthesizer":
+            res_budget = 1024
+        elif role_name == "macro_chronicle_curator":
+            res_budget = 2048
+        else:
+            res_budget = 4096
         return RoleCapabilityProfile(
             role_name=role_name,
             domain_profile="research",
@@ -154,7 +205,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_broker_write=False,
             allow_filesystem_write=False,
             allow_cua=False,
-            default_thinking_budget=10000 if "deep_research" in role_name else 4096,
+            default_thinking_budget=res_budget,
             max_turns=20,
             max_turn_cost_usd=2.00,
         )
@@ -179,10 +230,27 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
 
     if role_name in _SUBAGENT_ROLES:
         budget = 0 if role_name in _ZERO_THINKING_SET else 4096
+        if role_name == "specialist_technical":
+            cats: Tuple[str, ...] = ("CORE", "TECHNICAL")
+            budget = 2048
+        elif role_name == "specialist_sentiment":
+            cats = ("CORE", "SENTIMENT", "MACRO")
+            budget = 2048
+        elif role_name == "specialist_macro":
+            cats = ("CORE", "MACRO")
+            budget = 2048
+        elif role_name == "adversarial_check":
+            cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
+            budget = 1024
+        elif role_name in ("debate_bull", "debate_bear", "debate_judge"):
+            cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
+            budget = 2048
+        else:
+            cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
         return RoleCapabilityProfile(
             role_name=role_name,
             domain_profile="subagent",
-            allowed_tool_categories=("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION"),
+            allowed_tool_categories=cats,
             allow_broker_write=False,
             allow_filesystem_write=False,
             allow_cua=False,
@@ -191,13 +259,36 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             max_turn_cost_usd=0.50,
         )
 
+    if role_name == "jev_thinking_router":
+        return RoleCapabilityProfile(
+            role_name=role_name,
+            domain_profile="trading",
+            allowed_tool_categories=(),
+            allow_broker_write=False,
+            allow_filesystem_write=False,
+            allow_cua=False,
+            default_thinking_budget=0,
+            max_turns=1,
+            max_turn_cost_usd=0.0,
+        )
+
     # Default: trading domain role
-    budget = 0 if role_name in _ZERO_THINKING_SET else 4096
+    _trading_budget_overrides = {
+        "stage1_delta_revision": 1024,
+        "stage2_session_trigger": 1024,
+        "cot_precompute": 2048,
+        "sentiment_analyst": 2048,
+        "portfolio_manager_per_trade": 2048,
+        "portfolio_synthesis": 2048,
+        "stage2_adjudicator": 2048,
+        "trade_reflection": 2048,
+    }
+    budget = 0 if role_name in _ZERO_THINKING_SET else _trading_budget_overrides.get(role_name, 4096)
     return RoleCapabilityProfile(
         role_name=role_name,
         domain_profile="trading",
-        allowed_tool_categories=("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "EXECUTION", "POSITION"),
-        allow_broker_write=(role_name in _EXECUTION_ROLES),
+        allowed_tool_categories=("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION"),
+        allow_broker_write=False,
         allow_filesystem_write=False,
         allow_cua=False,
         default_thinking_budget=budget,
@@ -211,7 +302,7 @@ ROLE_CAPABILITY_PROFILES: Dict[str, RoleCapabilityProfile] = {role: _build_profi
 
 def get_role_capability_profile(role_name: str) -> RoleCapabilityProfile:
     """Resolve the immutable capability profile for `role_name`, falling back to fail-closed read-only trading."""
-    key = (role_name or "").strip()
+    key = resolve_canonical_task_role(role_name, warn=False)
     if key in ROLE_CAPABILITY_PROFILES:
         return ROLE_CAPABILITY_PROFILES[key]
     return RoleCapabilityProfile(
@@ -227,9 +318,24 @@ def get_role_capability_profile(role_name: str) -> RoleCapabilityProfile:
     )
 
 
-def validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]:
-    """Verify all 62 canonical task roles have an explicit RoleCapabilityProfile."""
+def validate_all_role_profiles() -> Dict[str, RoleCapabilityProfile]:
+    """Verify all canonical task roles, zero broker write authority, and strictly acyclic legacy aliases."""
+    canonical_set = set(ALL_TASK_ROLES)
     missing = [r for r in ALL_TASK_ROLES if r not in ROLE_CAPABILITY_PROFILES]
     if missing:
         raise ValueError(f"Missing RoleCapabilityProfile definitions for roles: {missing}")
+    broker_writers = [r for r, p in ROLE_CAPABILITY_PROFILES.items() if p.allow_broker_write]
+    if broker_writers:
+        raise ValueError(f"LLM roles must never set allow_broker_write=True: {broker_writers}")
+    alias_cycles = sorted(set(LEGACY_ROLE_ALIASES.keys()) & canonical_set)
+    if alias_cycles:
+        raise ValueError(f"LEGACY_ROLE_ALIASES contains canonical role keys (cycle risk): {alias_cycles}")
+    invalid_targets = sorted(set(LEGACY_ROLE_ALIASES.values()) - canonical_set)
+    if invalid_targets:
+        raise ValueError(f"LEGACY_ROLE_ALIASES points to non-canonical targets: {invalid_targets}")
     return dict(ROLE_CAPABILITY_PROFILES)
+
+
+def validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]:
+    """Backward-compatible wrapper around `validate_all_role_profiles`."""
+    return validate_all_role_profiles()

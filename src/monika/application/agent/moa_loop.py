@@ -303,7 +303,12 @@ class MoARuntime:
             return preset
 
         task_roles = self.settings.get("llm", {}).get("task_roles", {})
-        synth_role = task_roles.get("debate_synthesizer") or task_roles.get("stage2_synthesis")
+        synth_role = (
+            task_roles.get("debate_judge")
+            or task_roles.get("stage2_adjudicator")
+            or task_roles.get("debate_synthesizer")
+            or task_roles.get("stage2_synthesis")
+        )
         if synth_role and isinstance(synth_role, dict):
             m = synth_role.get("primary") or synth_role.get("model")
             if m:

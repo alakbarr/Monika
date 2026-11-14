@@ -167,10 +167,18 @@ class StartupChecker:
                                         break
                             if role_val:
                                 used_roles.add(role_val)
-                from monika.infrastructure.providers.llm_factory import ROLE_ALIASES
+                from monika.core.config.profile_applicator import ALL_TASK_ROLES
+                from monika.core.config.role_profiles import (
+                    LEGACY_ROLE_ALIASES,
+                    _ZERO_THINKING_SET,
+                    validate_all_role_profiles,
+                )
+                from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
 
                 missing_roles = {
-                    r for r in used_roles if r not in declared_roles and ROLE_ALIASES.get(r) not in declared_roles
+                    r
+                    for r in used_roles
+                    if r not in declared_roles and LEGACY_ROLE_ALIASES.get(r) not in declared_roles
                 }
                 if missing_roles:
                     logger.error(
@@ -179,6 +187,31 @@ class StartupChecker:
                     ok = False
                 else:
                     logger.info(f"  [OK] All {len(used_roles)} task_role references match settings.yaml")
+
+                # Validate canonical RoleCapabilityProfile SSoT invariants & budget partition
+                try:
+                    validate_all_role_profiles()
+                    canonical_set = set(ALL_TASK_ROLES)
+                    budget_keys = set(PerSymbolAdaptiveThinkingAllocator.ROLE_BASE_BUDGETS.keys())
+                    zero_keys = set(PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES)
+                    overlap = sorted(budget_keys & zero_keys)
+                    uncovered = sorted(canonical_set - (budget_keys | zero_keys))
+                    stale_budget_keys = sorted(budget_keys - canonical_set)
+                    if overlap or uncovered or stale_budget_keys or (zero_keys != set(_ZERO_THINKING_SET)):
+                        logger.error(
+                            "[STARTUP CHECK FAIL] Adaptive thinking SSoT drift detected: "
+                            f"overlap={overlap}, uncovered={uncovered}, stale={stale_budget_keys}"
+                        )
+                        ok = False
+                    if (
+                        "stage1_fundamental" in declared_roles or "trade_reflection" in declared_roles
+                    ) and canonical_set - declared_roles:
+                        missing_yaml = sorted(canonical_set - declared_roles)
+                        warnings.append(f"settings.yaml task_roles missing canonical roles: {missing_yaml}")
+                        logger.warning(f"  [WARN] {warnings[-1]}")
+                except Exception as ssot_err:
+                    logger.error(f"[STARTUP CHECK FAIL] Role capability SSoT validation failed: {ssot_err}")
+                    ok = False
         except Exception as e:
             logger.warning(f"Task role consistency check failed (non-fatal): {e}")
             warnings.append(f"Task role check warning: {e}")

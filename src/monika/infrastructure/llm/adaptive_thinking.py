@@ -10,6 +10,17 @@ guaranteeing deep chain-of-thought exploration on volatile/uncertain assets.
 import logging
 from typing import Any, Dict, Optional, Union
 
+from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES, resolve_canonical_task_role
+
+__all__ = [
+    "LEGACY_ROLE_ALIASES",
+    "PerSymbolAdaptiveThinkingAllocator",
+    "QuantizedThinkingAllocator",
+    "clamp_thinking_budget_to_answer_room",
+    "resolve_canonical_task_role",
+    "resolve_turn_thinking_budget",
+]
+
 logger = logging.getLogger("TradingAgent.AdaptiveThinking")
 
 
@@ -59,6 +70,8 @@ class PerSymbolAdaptiveThinkingAllocator:
 
     # Explicit task roles strictly mapped to Zero Thinking (budget = 0)
     ZERO_THINKING_ROLES: set[str] = {
+        "stage1_shadow_check",
+        "stage2_prescreen",
         "news_classification",
         "news_classification_escalation",
         "news_classification_verifier",
@@ -66,8 +79,8 @@ class PerSymbolAdaptiveThinkingAllocator:
         "news_digest_macro_overview",
         "news_digest_verifier",
         "fundamental_verifier",
-        "stage1_shadow_check",
-        "stage2_prescreen",
+        "adjudication_verifier",
+        "pattern_context_verifier",
         "jev_news_realtime",
         "jev_trigger_validator",
         "jev_position_guard",
@@ -77,77 +90,63 @@ class PerSymbolAdaptiveThinkingAllocator:
         "jev_session_timing_gate",
         "jev_debate_evaluator",
         "jev_thinking_router",
-        "pattern_context_verifier",
+        "chat_interactive_fast",
         "summarizer",
         "context_compaction",
         "voice_transcription",
     }
 
-    # Role-calibrated base thinking budgets (tokens) aligned with 56 task_roles
+    # Canonical role-calibrated base thinking budgets (40 non-zero canonical roles;
+    # union with 24 ZERO_THINKING_ROLES covers all 64 ALL_TASK_ROLES with zero overlap).
     ROLE_BASE_BUDGETS: Dict[str, int] = {
         # Stage 1 Macro & Fundamentals
         "stage1_fundamental": 4096,
-        "fundamental_stage": 4096,
         "stage1_escalation": 4096,
-        "stage1_delta_revision": 2048,
+        "stage1_delta_revision": 1024,
         # Stage 2 Per-Asset Technical Execution
         "stage2_per_asset_primary": 4096,
-        "per_asset_stage": 4096,
         "stage2_per_asset_secondary": 4096,
-        "stage2_session_trigger": 4096,
+        "stage2_session_trigger": 1024,
         "stage2_adjudicator": 2048,
         # Debate System
         "debate_bull": 2048,
         "debate_bear": 2048,
         "debate_judge": 2048,
-        "bull_analyst": 2048,
-        "bear_analyst": 2048,
-        "macro_bull": 2048,
-        "macro_bear": 2048,
-        "investment_judge": 4096,
-        "judge": 4096,
-        "macro_judge": 4096,
         # Risk & Portfolio Management
-        "risk_gate": 1024,
-        "risk_gate_conservative": 1024,
-        "risk_gate_aggressive": 1024,
-        "risk_gate_neutral": 1024,
-        "conservative_risk": 1024,
-        "aggressive_risk": 1024,
-        "neutral_risk": 1024,
+        "risk_gate": 4096,
+        "risk_gate_conservative": 4096,
+        "risk_gate_aggressive": 4096,
+        "risk_gate_neutral": 4096,
         "portfolio_manager_per_trade": 2048,
         "portfolio_synthesis": 2048,
-        "portfolio_manager": 2048,
         "adversarial_check": 1024,
         # Specialist Council
         "specialist_technical": 2048,
         "specialist_sentiment": 2048,
         "specialist_macro": 2048,
-        "macro_analyst": 2048,
+        "macro_analyst": 4096,
         "sentiment_analyst": 2048,
         # Research & Evolution
-        "deep_research": 4096,
+        "deep_research": 10000,
+        "deep_research_synthesizer": 10000,
         "strategy_discovery": 4096,
         "cot_precompute": 2048,
         "trade_reflection": 2048,
-        "reflection": 2048,
         "macro_chronicle_curator": 2048,
-        "chronicle_writer": 2048,
-        "lesson_consolidator": 2048,
         "report_synthesizer": 1024,
-        "skill_crystallizer": 4096,
-        "code_modification": 4096,
-        "self_improver": 4096,
+        # General-Purpose, Coding, Plan & CUA (G9)
+        "coding_agent": 10000,
+        "plan_architect": 10000,
+        "code_reviewer": 4096,
+        "repo_researcher": 4096,
+        "cua_desktop_operator": 4096,
         # Chat & Interactive
         "chat_telegram": 1024,
-        "chat_telegram_lite": 0,
         "chat_telegram_medium": 1024,
         "chat_telegram_complex": 4096,
-        "chat_interactive_fast": 0,
         "chat_interactive_balanced": 1024,
         "chat_interactive_reasoning": 4096,
         "chat_interactive_pro": 4096,
-        "jev_thinking_router": 0,
     }
 
     @classmethod
@@ -253,7 +252,8 @@ class PerSymbolAdaptiveThinkingAllocator:
         - Calibrated role budgets (4096-16000) for domain specialists, analysts, and adjudicators
         - Adaptive full dynamic tokens when symbol microstructure context is provided
         """
-        role_clean = (task_role or "").lower()
+        canonical_role = resolve_canonical_task_role(task_role or "", warn=True)
+        role_clean = canonical_role.lower()
         if role_clean in cls.ZERO_THINKING_ROLES:
             return 0
 
@@ -302,21 +302,36 @@ def resolve_turn_thinking_budget(
     is_agentic: bool = True,
     complexity_ceiling: Optional[str] = None,
     domain_profile: str = "trading",
+    task_role: Optional[str] = None,
 ) -> int:
     """
     Computes turn-phase cognitive routing budget for agentic cycles:
+    - Zero-thinking roles always resolve strictly to 0 tokens.
     - Phase 1 (Data Gathering, Turn 1, no data tools called yet):
-      Uses LOW budget (1024) to rapidly select bundle tools without wasting 60s thinking.
+      Uses LOW budget (1024) in trading mode to rapidly select bundle tools without wasting 60s thinking.
     - Phase 2 (Follow-up / Risk verification):
       Uses MEDIUM budget (4096) to evaluate confluence and verify sizing/risk parameters.
     - Phase 3 (Terminal Synthesis & Submission):
-      Uses high/ceiling budget (4096 - 12288) calibrated by Jev complexity router.
+      Uses high/ceiling budget (4096 - 16000) calibrated by Jev complexity router.
     """
+    if task_role:
+        canonical_role = resolve_canonical_task_role(task_role, warn=False)
+        if canonical_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:
+            return 0
+
+    if isinstance(base_thinking, bool):
+        if not base_thinking:
+            return 0
+    elif isinstance(base_thinking, int) and base_thinking <= 0:
+        return 0
+    elif isinstance(base_thinking, str) and base_thinking.strip().lower() in ("none", "off", "0", "disabled"):
+        return 0
+
     if not is_agentic:
-        if isinstance(base_thinking, int):
+        if isinstance(base_thinking, int) and not isinstance(base_thinking, bool):
             return base_thinking
         if isinstance(base_thinking, str):
-            mapping = {"low": 1024, "medium": 4096, "high": 10000, "max": 16000}
+            mapping = {"none": 0, "off": 0, "low": 1024, "medium": 4096, "high": 10000, "max": 16000}
             return mapping.get(base_thinking.lower(), 4096)
         return 4096
 

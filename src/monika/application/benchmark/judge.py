@@ -89,6 +89,14 @@ RUBRICS: dict[str, str] = {
         "('lebih hati-hati'). consistency_score: tag cocok narasi. hallucination_risk: "
         "detail trade karangan."
     ),
+    "coding": (
+        "Nilai output engineering/coding/research/planning/CUA. grounding_score: setiap "
+        "file path, symbol, test result, dan constraint berdasar evidence nyata, bukan asumsi. "
+        "accuracy_score: desain/fix benar secara teknis dan fail-closed terhadap edge case. "
+        "actionability_score: patch, rencana, atau langkah verifikasi konkret dan siap jalan. "
+        "consistency_score: analisis dan perubahan konsisten satu sama lain. "
+        "hallucination_risk: file, symbol, atau klaim tes fiktif."
+    ),
 }
 
 

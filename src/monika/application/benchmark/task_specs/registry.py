@@ -17,10 +17,16 @@ from .chat_cases import (
     _case_chat_telegram,
     _case_chat_telegram_complex,
     _case_chat_telegram_medium,
+    _case_code_reviewer,
+    _case_coding_agent,
+    _case_cua_desktop_operator,
     _case_jev_telegram_intent,
+    _case_plan_architect,
+    _case_repo_researcher,
     _case_voice_transcription,
 )
 from .debate_cases import (
+    _case_adjudication_verifier,
     _case_debate_bear,
     _case_debate_bull,
     _case_debate_judge,
@@ -30,6 +36,7 @@ from .debate_cases import (
 from .macro_cases import (
     _case_context_compaction,
     _case_deep_research,
+    _case_deep_research_synthesizer,
     _case_strategy_discovery,
     _case_fundamental_verifier,
     _case_macro_analyst,
@@ -122,6 +129,7 @@ TASKS: dict[str, TaskSpec] = {
     "debate_bear": TaskSpec("debate_bear", "debate", "custom", _case_debate_bear),
     "debate_judge": TaskSpec("debate_judge", "debate", "custom", _case_debate_judge),
     "stage2_adjudicator": TaskSpec("stage2_adjudicator", "debate", "json", _case_stage2_adjudicator),
+    "adjudication_verifier": TaskSpec("adjudication_verifier", "debate", "json", _case_adjudication_verifier),
     "jev_debate_evaluator": TaskSpec("jev_debate_evaluator", "debate", "system_one", _case_jev_debate_evaluator),
     # 5. Risk Fortress & Portfolio Management
     "risk_gate": TaskSpec("risk_gate", "risk", "json", _case_risk_gate_task),
@@ -170,7 +178,16 @@ TASKS: dict[str, TaskSpec] = {
     ),
     "chat_interactive_pro": TaskSpec("chat_interactive_pro", "chat", "chat", _case_chat_interactive_pro),
     "voice_transcription": TaskSpec("voice_transcription", "chat", "json", _case_voice_transcription),
-    # 9. Harness Auditing Probes
+    # 9. General Engineering, Research, Planning & CUA (G9 Roles)
+    "coding_agent": TaskSpec("coding_agent", "coding", "text", _case_coding_agent),
+    "code_reviewer": TaskSpec("code_reviewer", "coding", "text", _case_code_reviewer),
+    "repo_researcher": TaskSpec("repo_researcher", "coding", "text", _case_repo_researcher),
+    "plan_architect": TaskSpec("plan_architect", "coding", "text", _case_plan_architect),
+    "cua_desktop_operator": TaskSpec("cua_desktop_operator", "coding", "text", _case_cua_desktop_operator),
+    "deep_research_synthesizer": TaskSpec(
+        "deep_research_synthesizer", "macro", "text", _case_deep_research_synthesizer
+    ),
+    # 10. Harness Auditing Probes
     "harness_hallucination_detect": TaskSpec(
         "harness_hallucination_detect", "macro", "json", _case_harness_hallucination_detect
     ),

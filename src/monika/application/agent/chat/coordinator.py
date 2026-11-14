@@ -94,6 +94,7 @@ class ChatAgent(
         self._gemini_lite = self._client_lite
         self._groq_medium = self._client_medium
         self._claude_sonnet = self._client_deep
+        self._domain_role_clients: dict[str, Any] = {}
 
         self._pending_actions: dict[str, PendingAction] = {}
         self._pending_charts: list[Any] = []
@@ -154,6 +155,41 @@ class ChatAgent(
         self._hard_cancelled = False
         self._active_session_tier = None
         self._active_session_model = None
+        self._domain_role_clients.clear()
+
+    @staticmethod
+    def resolve_domain_task_role(domain_or_intent: str, *, plan_mode: bool = False) -> str:
+        """Resolve a general/coding/research/CUA intent or hint to its canonical G9 task_role."""
+        if plan_mode:
+            return "plan_architect"
+        key = (domain_or_intent or "").strip().lower()
+        mapping = {
+            "coding": "coding_agent",
+            "coding_dev": "coding_agent",
+            "coding_agent": "coding_agent",
+            "code_review": "code_reviewer",
+            "code_reviewer": "code_reviewer",
+            "review": "code_reviewer",
+            "plan": "plan_architect",
+            "plan_architect": "plan_architect",
+            "repo_research": "repo_researcher",
+            "repo_researcher": "repo_researcher",
+            "codebase_research": "repo_researcher",
+            "cua": "cua_desktop_operator",
+            "os_cua": "cua_desktop_operator",
+            "desktop": "cua_desktop_operator",
+            "cua_desktop_operator": "cua_desktop_operator",
+            "deep_research_synthesis": "deep_research_synthesizer",
+            "deep_research_synthesizer": "deep_research_synthesizer",
+        }
+        return mapping.get(key, "chat_interactive_balanced")
+
+    def get_domain_client(self, domain_or_intent: str, *, plan_mode: bool = False) -> Any:
+        """Lazily resolve and cache an LLM client for a G9 domain task_role."""
+        role = self.resolve_domain_task_role(domain_or_intent, plan_mode=plan_mode)
+        if role not in self._domain_role_clients:
+            self._domain_role_clients[role] = get_client_for_task(role, self.settings)
+        return self._domain_role_clients[role]
 
     async def _resolve_tier_with_sticky(self, clean_message: str, preference: Optional[str] = "auto") -> str:
         """Resolves model tier respecting manual overrides, deep research intent, and sticky session affinity."""

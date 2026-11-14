@@ -367,3 +367,19 @@ async def _case_macro_chronicle_curator(session: Any, settings: dict[str, Any], 
         stage_name="benchmark_macro_chronicle_curator",
         role_kwargs=dict(max_tokens=8192, thinking="high"),
     )
+
+
+async def _case_deep_research_synthesizer(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    prompt = (
+        "Synthesize cross-checked findings from three conflicting central-bank commentary feeds "
+        "(Fed hawkish hold, ECB cautious cut signal, BoJ yield tolerance) into an institutional "
+        "research brief with explicit evidentiary citations and unresolved uncertainty flags."
+    )
+    return BenchmarkCase(
+        "deep_research_synthesizer",
+        "macro",
+        system_prompt="You are Monika's Deep Research Synthesizer. Reconcile primary evidence without fabricating citations.",
+        user_prompt=prompt,
+        role_kwargs=dict(max_tokens=16384, thinking="high"),
+        context_summary=prompt,
+    )

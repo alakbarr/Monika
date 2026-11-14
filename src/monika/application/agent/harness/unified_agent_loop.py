@@ -702,14 +702,22 @@ class UnifiedAgentLoop:
         )
         from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
 
-        eff_base = "medium" if lvl_clean in ("none", "off") else lvl_clean
+        eff_base = (
+            "none"
+            if lvl_clean in ("none", "off") and not escalation_steps
+            else ("medium" if lvl_clean in ("none", "off") else lvl_clean)
+        )
         raw_budget = resolve_turn_thinking_budget(
             turn=turns,
             called_tools=called_tools,
             base_thinking=eff_base,
             is_agentic=True,
             domain_profile=self.domain_profile,
+            task_role=self.task_role,
         )
+        if raw_budget <= 0:
+            set_fn(0)
+            return 0
         if escalation_steps > 0:
             ladder = (1024, 4096, 10000, 16000)
             idx = min(len(ladder) - 1, next((i for i, v in enumerate(ladder) if v >= raw_budget), 0) + escalation_steps)
@@ -814,6 +822,65 @@ class UnifiedAgentLoop:
             ApprovalOutcome,
             get_user_approval_service,
         )
+
+        # RoleCapabilityProfile fail-closed gate for configured task roles
+        if self.task_role:
+            from monika.core.config.role_profiles import (
+                ROLE_CAPABILITY_PROFILES,
+                get_role_capability_profile,
+                resolve_canonical_task_role,
+            )
+
+            canonical_role = resolve_canonical_task_role(self.task_role, warn=False)
+            if canonical_role in ROLE_CAPABILITY_PROFILES:
+                cap_profile = get_role_capability_profile(canonical_role)
+                t_lower = (tool_name or "").strip().lower()
+                if t_lower == "computer_use" and not cap_profile.allow_cua:
+                    return ToolCallOutcome(
+                        call_id=call_id,
+                        name=tool_name,
+                        content=json.dumps(
+                            {
+                                "status": "blocked_by_role_capability",
+                                "role": canonical_role,
+                                "error": f"Role '{canonical_role}' does not have CUA capability (allow_cua=False).",
+                            }
+                        ),
+                        is_error=True,
+                        error_code="ROLE_CAPABILITY_DENIED",
+                    )
+                if tool_name in FILE_WRITE_TOOLS and not cap_profile.allow_filesystem_write:
+                    return ToolCallOutcome(
+                        call_id=call_id,
+                        name=tool_name,
+                        content=json.dumps(
+                            {
+                                "status": "blocked_by_role_capability",
+                                "role": canonical_role,
+                                "error": f"Role '{canonical_role}' does not have filesystem write capability (allow_filesystem_write=False).",
+                            }
+                        ),
+                        is_error=True,
+                        error_code="ROLE_CAPABILITY_DENIED",
+                    )
+                if (
+                    t_lower in MUTATING_ACTIONS_MAP
+                    and t_lower not in ("update_config_parameter", "restart_mt5_service")
+                    and not cap_profile.allow_broker_write
+                ):
+                    return ToolCallOutcome(
+                        call_id=call_id,
+                        name=tool_name,
+                        content=json.dumps(
+                            {
+                                "status": "blocked_by_role_capability",
+                                "role": canonical_role,
+                                "error": f"LLM role '{canonical_role}' cannot execute direct broker mutations (allow_broker_write=False).",
+                            }
+                        ),
+                        is_error=True,
+                        error_code="ROLE_CAPABILITY_DENIED",
+                    )
 
         if tool_name == "terminal":
             cmd = str((arguments or {}).get("command", "")).strip()

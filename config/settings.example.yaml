@@ -2166,7 +2166,7 @@ llm:
     stage1_delta_revision:
       primary: gemini-3.5-flash-lite
       provider: gemini
-      thinking: none
+      thinking: low
       max_tokens: 4096
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
@@ -2192,11 +2192,11 @@ llm:
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-2.5-flash
       fallback_3: openrouter/free
-    stage2_session_trigger:
+    stage2_session_trigger:  # Deprecated / disabled by default in lifecycle.py:349
       primary: gemini-3.5-flash-lite
       provider: gemini
-      thinking: none
-      max_tokens: 16384
+      thinking: low
+      max_tokens: 8192
       max_tool_turns: 4
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
@@ -2243,17 +2243,17 @@ llm:
     risk_gate_conservative:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
         ollama: medium
-        openai_compatible: high
-      max_tokens: 2048
+        openai_compatible: medium
+      max_tokens: 8192
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: gemini-2.5-flash
@@ -2263,17 +2263,17 @@ llm:
     risk_gate_aggressive:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
         ollama: medium
-        openai_compatible: high
-      max_tokens: 2048
+        openai_compatible: medium
+      max_tokens: 8192
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: gemini-2.5-flash
@@ -2283,17 +2283,17 @@ llm:
     risk_gate_neutral:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
         ollama: medium
-        openai_compatible: high
-      max_tokens: 2048
+        openai_compatible: medium
+      max_tokens: 8192
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: gemini-2.5-flash
@@ -2303,17 +2303,17 @@ llm:
     risk_gate:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
         ollama: medium
-        openai_compatible: high
-      max_tokens: 2048
+        openai_compatible: medium
+      max_tokens: 8192
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: gemini-2.5-flash
@@ -2323,14 +2323,14 @@ llm:
     macro_analyst:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
+        primary: high
+        fallback_1: high
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2341,14 +2341,14 @@ llm:
     sentiment_analyst:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
+        primary: high
+        fallback_1: high
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2359,14 +2359,14 @@ llm:
     portfolio_manager_per_trade:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
+        primary: high
+        fallback_1: high
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2378,15 +2378,15 @@ llm:
     adversarial_check:
       primary: jev-latest
       thinking:
-        anthropic: none
-        gemini: none
-        openai: none
-        deepseek: none
-        groq: none
-        openrouter: none
-        ollama: none
-        openai_compatible: none
-      max_tokens: 2048
+        anthropic: low
+        gemini: low
+        openai: low
+        deepseek: low
+        groq: low
+        openrouter: low
+        ollama: low
+        openai_compatible: low
+      max_tokens: 4096
       temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
@@ -2396,14 +2396,14 @@ llm:
       primary: jev-latest
       batch_size: 10
       thinking:
-        fallback_4: max
-        fallback_5: max
+        fallback_4: none
+        fallback_5: none
         anthropic: none
         gemini: none
         openai: none
-        deepseek: max
+        deepseek: none
         groq: none
-        openrouter: max
+        openrouter: none
         ollama: none
         openai_compatible: none
       max_tokens: 4096
@@ -2478,15 +2478,15 @@ llm:
       primary: glm-5.3-flash
       thinking:
         primary: none
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
+        fallback_1: none
+        anthropic: none
+        gemini: none
+        openai: none
+        deepseek: none
+        groq: none
+        openrouter: none
+        ollama: none
+        openai_compatible: none
       thinking_budget: 0
       max_tokens: 2048
       temperature: 0.0
@@ -2495,14 +2495,14 @@ llm:
     news_classification_verifier:
       primary: jev-latest
       thinking:
-        fallback_4: max
-        fallback_5: max
+        fallback_4: none
+        fallback_5: none
         anthropic: none
         gemini: none
         openai: none
-        deepseek: max
+        deepseek: none
         groq: none
-        openrouter: max
+        openrouter: none
         ollama: none
         openai_compatible: none
       max_tokens: 2048
@@ -2517,17 +2517,17 @@ llm:
       primary: gemini-3.8-flash
       thinking:
         primary: none
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
+        fallback_1: none
+        anthropic: none
+        gemini: none
+        openai: none
+        deepseek: none
+        groq: none
+        openrouter: none
+        ollama: none
+        openai_compatible: none
       thinking_budget: 0
-      max_tokens: 3072
+      max_tokens: 4096
       temperature: 0.0
       fallback_1: glm-5.3
       fallback_2: glm-5.3-flash
@@ -2538,17 +2538,17 @@ llm:
       primary: glm-5.3
       thinking:
         primary: none
-        fallback_1: xhigh
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
+        fallback_1: none
+        anthropic: none
+        gemini: none
+        openai: none
+        deepseek: none
+        groq: none
+        openrouter: none
+        ollama: none
+        openai_compatible: none
       thinking_budget: 0
-      max_tokens: 2048
+      max_tokens: 4096
       temperature: 0.0
       fallback_1: muse-spark-1.3
       fallback_2: glm-5.3-flash
@@ -2558,17 +2558,17 @@ llm:
     news_digest_verifier:
       primary: gemini-3.8-flash
       thinking:
-        fallback_4: high
-        fallback_5: max
+        fallback_4: none
+        fallback_5: none
         anthropic: none
-        gemini: high
+        gemini: none
         openai: none
         deepseek: none
         groq: none
-        openrouter: max
+        openrouter: none
         ollama: none
         openai_compatible: none
-      max_tokens: 512
+      max_tokens: 2048
       temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
@@ -2579,14 +2579,35 @@ llm:
     fundamental_verifier:
       primary: jev-latest
       thinking:
-        fallback_4: max
-        fallback_5: max
+        fallback_4: none
+        fallback_5: none
         anthropic: none
         gemini: none
         openai: none
-        deepseek: max
+        deepseek: none
         groq: none
-        openrouter: max
+        openrouter: none
+        ollama: none
+        openai_compatible: none
+      max_tokens: 2048
+      temperature: 0.0
+      fallback_1: liquid-d1
+      fallback_2: luna-decision
+      fallback_3: mercury-decide
+      fallback_4: glm-5.3-flash
+      fallback_5: deepseek-v4.1-flash
+      fallback_6: openrouter/free
+    adjudication_verifier:
+      primary: jev-latest
+      thinking:
+        fallback_4: none
+        fallback_5: none
+        anthropic: none
+        gemini: none
+        openai: none
+        deepseek: none
+        groq: none
+        openrouter: none
         ollama: none
         openai_compatible: none
       max_tokens: 2048
@@ -2600,16 +2621,16 @@ llm:
     cot_precompute:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
         ollama: medium
-        openai_compatible: high
+        openai_compatible: medium
       max_tokens: 8192
       temperature: 0.0
       fallback_1: glm-5.3-flash
@@ -2648,9 +2669,9 @@ llm:
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2667,9 +2688,9 @@ llm:
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2686,9 +2707,9 @@ llm:
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2715,16 +2736,16 @@ llm:
     chat_telegram:
       primary: glm-5.3-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
+        ollama: low
+        openai_compatible: medium
       max_tokens: 8192
       max_tool_turns: 5
       temperature: 0.2
@@ -2734,16 +2755,16 @@ llm:
     chat_telegram_medium:
       primary: glm-5.3-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
+        ollama: low
+        openai_compatible: medium
       max_tokens: 8192
       max_tool_turns: 8
       temperature: 0.2
@@ -2754,14 +2775,14 @@ llm:
     chat_telegram_complex:
       primary: glm-5.3
       thinking:
-        primary: max
-        fallback_1: xhigh
+        primary: high
+        fallback_1: high
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2774,33 +2795,34 @@ llm:
     chat_interactive_fast:
       primary: glm-5.3-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
-      max_tokens: 8192
+        primary: none
+        fallback_1: none
+        anthropic: none
+        gemini: none
+        openai: none
+        deepseek: none
+        groq: none
+        openrouter: none
+        ollama: none
+        openai_compatible: none
+      thinking_budget: 0
+      max_tokens: 4096
       temperature: 0.2
       fallback_1: deepseek-v4.1-flash
       fallback_2: openrouter/free
     chat_interactive_balanced:
       primary: glm-5.3-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
+        ollama: low
+        openai_compatible: medium
       max_tokens: 8192
       temperature: 0.2
       fallback_1: deepseek-v4.1-flash
@@ -2810,14 +2832,14 @@ llm:
     chat_interactive_reasoning:
       primary: glm-5.3
       thinking:
-        primary: max
-        fallback_1: xhigh
+        primary: high
+        fallback_1: high
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2829,14 +2851,14 @@ llm:
     chat_interactive_pro:
       primary: glm-5.3
       thinking:
-        primary: max
-        fallback_1: xhigh
+        primary: high
+        fallback_1: high
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2849,13 +2871,13 @@ llm:
       primary: claude-opus-5.5
       thinking:
         primary: high
-        fallback_1: max
+        fallback_1: high
         anthropic: high
         gemini: high
         openai: high
-        deepseek: max
+        deepseek: high
         groq: high
-        openrouter: max
+        openrouter: high
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
@@ -2887,34 +2909,36 @@ llm:
     context_compaction:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
-      max_tokens: 16384
+        primary: none
+        fallback_1: none
+        anthropic: none
+        gemini: none
+        openai: none
+        deepseek: none
+        groq: none
+        openrouter: none
+        ollama: none
+        openai_compatible: none
+      thinking_budget: 0
+      max_tokens: 8192
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: openrouter/free
     summarizer:
       primary: deepseek-v4.1-flash
       thinking:
-        primary: max
-        fallback_1: max
-        anthropic: high
-        gemini: high
-        openai: high
-        deepseek: max
-        groq: high
-        openrouter: max
-        ollama: medium
-        openai_compatible: high
-      max_tokens: 2048
+        primary: none
+        fallback_1: none
+        anthropic: none
+        gemini: none
+        openai: none
+        deepseek: none
+        groq: none
+        openrouter: none
+        ollama: none
+        openai_compatible: none
+      thinking_budget: 0
+      max_tokens: 4096
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: gemini-3.8-flash
@@ -2940,14 +2964,14 @@ llm:
     pattern_context_verifier:
       primary: jev-latest
       thinking:
-        fallback_4: max
-        fallback_5: max
+        fallback_4: none
+        fallback_5: none
         anthropic: none
         gemini: none
         openai: none
-        deepseek: max
+        deepseek: none
         groq: none
-        openrouter: max
+        openrouter: none
         ollama: none
         openai_compatible: none
       max_tokens: 2048
@@ -3012,8 +3036,124 @@ llm:
       fallback_1: whisper-large-v3
       fallback_2: gemini-3.8-flash
       fallback_3: openai/whisper-large-v3-turbo
-
       fallback_4: gemini-2.5-flash
+    coding_agent:
+      primary: claude-opus-5.5
+      thinking:
+        primary: high
+        fallback_1: high
+        anthropic: high
+        gemini: high
+        openai: high
+        deepseek: high
+        groq: medium
+        openrouter: high
+        ollama: medium
+        openai_compatible: high
+      max_tokens: 16384
+      max_tool_turns: 30
+      temperature: 0.0
+      fallback_1: glm-5.3
+      fallback_2: gemini-3.8-flash
+      fallback_3: deepseek-v4.1-flash
+      fallback_4: openrouter/free
+    plan_architect:
+      primary: claude-opus-5.5
+      thinking:
+        primary: high
+        fallback_1: high
+        anthropic: high
+        gemini: high
+        openai: high
+        deepseek: high
+        groq: medium
+        openrouter: high
+        ollama: medium
+        openai_compatible: high
+      max_tokens: 16384
+      max_tool_turns: 15
+      temperature: 0.0
+      fallback_1: glm-5.3
+      fallback_2: gemini-3.8-flash
+      fallback_3: deepseek-v4.1-flash
+      fallback_4: openrouter/free
+    code_reviewer:
+      primary: glm-5.3
+      thinking:
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
+        ollama: low
+        openai_compatible: medium
+      max_tokens: 16384
+      max_tool_turns: 15
+      temperature: 0.0
+      fallback_1: gemini-3.8-flash
+      fallback_2: deepseek-v4.1-flash
+      fallback_3: openrouter/free
+    repo_researcher:
+      primary: gemini-3.8-flash
+      thinking:
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
+        ollama: low
+        openai_compatible: medium
+      max_tokens: 16384
+      max_tool_turns: 15
+      temperature: 0.0
+      fallback_1: glm-5.3-flash
+      fallback_2: gemini-2.5-flash
+      fallback_3: openrouter/free
+    cua_desktop_operator:
+      primary: claude-opus-5.5
+      thinking:
+        primary: medium
+        fallback_1: medium
+        anthropic: medium
+        gemini: medium
+        openai: medium
+        deepseek: medium
+        groq: medium
+        openrouter: medium
+        ollama: low
+        openai_compatible: medium
+      max_tokens: 16384
+      max_tool_turns: 25
+      temperature: 0.0
+      fallback_1: glm-5.3
+      fallback_2: gemini-3.8-flash
+      fallback_3: openrouter/free
+    deep_research_synthesizer:
+      primary: claude-opus-5.5
+      thinking:
+        primary: high
+        fallback_1: high
+        anthropic: high
+        gemini: high
+        openai: high
+        deepseek: high
+        groq: medium
+        openrouter: high
+        ollama: medium
+        openai_compatible: high
+      max_tokens: 16384
+      max_tool_turns: 20
+      temperature: 0.1
+      fallback_1: glm-5.3
+      fallback_2: gemini-3.8-flash
+      fallback_3: gemini-2.5-flash
+      fallback_4: openrouter/free
 pattern_similarity:
   enabled: true
   inject_to_prefetch: true

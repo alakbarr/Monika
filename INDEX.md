@@ -561,13 +561,15 @@
 #### `risk_defaults.py` - *Canonical risk-contract defaults shared by code and ``settings.example.yaml``.*
 - **Path**: [`src/monika/core/config/risk_defaults.py`](src/monika/core/config/risk_defaults.py)
 
-#### `role_profiles.py` - *Role Capability Profiles covering all 62 Monika task roles across 6 domain profiles:*
+#### `role_profiles.py` - *Role Capability Profiles covering all Monika canonical task roles across 6 domain profiles:*
 - **Path**: [`src/monika/core/config/role_profiles.py`](src/monika/core/config/role_profiles.py)
 - **Classes**:
   - `class RoleCapabilityProfile`: Immutable capability, budget, and safety policy for a task role.
 - **Top-Level Functions**:
+  - `resolve_canonical_task_role(role_name: str) -> str`: Resolve legacy task_role aliases to their canonical name, emitting a deprecation warning.
   - `get_role_capability_profile(role_name: str) -> RoleCapabilityProfile`: Resolve the immutable capability profile for `role_name`, falling back to fail-closed read-only trading.
-  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Verify all 62 canonical task roles have an explicit RoleCapabilityProfile.
+  - `validate_all_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Verify all canonical task roles, zero broker write authority, and strictly acyclic legacy aliases.
+  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Backward-compatible wrapper around `validate_all_role_profiles`.
 
 #### `schemas.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4).*
 - **Path**: [`src/monika/core/config/schemas.py`](src/monika/core/config/schemas.py)
@@ -5481,6 +5483,8 @@
     - `__init__(settings: dict, user_id: int | str, is_admin: bool, ...)`
     - `async reset(session_id: Optional[Union[str, int]], hard_delete: bool) -> int` - *Hard-resets current chat session:*
     - `reset_state() -> None` - *Resets all in-memory operational state without dropping database history.*
+    - `resolve_domain_task_role(domain_or_intent: str) -> str` - *Resolve a general/coding/research/CUA intent or hint to its canonical G9 task_role.*
+    - `get_domain_client(domain_or_intent: str) -> Any` - *Lazily resolve and cache an LLM client for a G9 domain task_role.*
     - `is_busy() -> bool` - *Check if chat agent is currently processing a turn.*
     - `steer(guidance: str) -> str` - *Tier 1 Interruption: Injects guidance into current active turn without aborting.*
     - `redirect(new_task: str) -> bool` - *Tier 2 Interruption: Gracefully cancels the current ongoing turn and sets up redirect message.*
@@ -14081,7 +14085,7 @@
     - `get_queue() -> asyncio.Queue`
     - `reset() -> None`
 - **Top-Level Functions**:
-  - `prepare_provider_call(provider_name: str, model_name: str, task_role: str, ...) -> PreparedCall`: Build an immutable PreparedCall aligning RoleCapabilityProfile and quantized thinking budget.
+  - `prepare_provider_call(provider_name: str, model_name: str, task_role: str, ...) -> PreparedCall`: Build an immutable PreparedCall aligning RoleCapabilityProfile and headroom-safe thinking budget.
   - `extract_and_parse_json(text: str) -> Optional[dict]`: Robust extraction and parsing of JSON from LLM responses.
   - `extract_retry_after(error_or_headers: Any) -> Optional[float]`: Extract upstream Retry-After delay (in seconds) from HTTP headers or exception payloads.
 

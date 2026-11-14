@@ -10,11 +10,16 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from monika.core.config.role_profiles import get_role_capability_profile
+from monika.core.config.role_profiles import get_role_capability_profile, resolve_canonical_task_role
 from monika.domain.ports import LlmPort
-from monika.infrastructure.llm.adaptive_thinking import QuantizedThinkingAllocator
+from monika.infrastructure.llm.adaptive_thinking import (
+    PerSymbolAdaptiveThinkingAllocator,
+    QuantizedThinkingAllocator,
+    clamp_thinking_budget_to_answer_room,
+)
+from monika.infrastructure.providers.capabilities import resolve_effective_max_tokens
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("TradingAgent.LLMClient")
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +36,12 @@ class PreparedCall:
     max_tokens: int
     cache_breakpoint_budget: int = 4
     preserve_tool_prefix: bool = True
+    allowed_tool_categories: tuple[str, ...] = ("CORE",)
+    allow_broker_write: bool = False
+    allow_filesystem_write: bool = False
+    allow_cua: bool = False
+    max_turns: int = 15
+    max_turn_cost_usd: float = 0.35
 
 
 def prepare_provider_call(
@@ -41,11 +52,42 @@ def prepare_provider_call(
     temperature: float = 0.0,
     max_tokens: int = 4096,
     cache_breakpoint_budget: int = 4,
+    settings: Optional[dict] = None,
 ) -> PreparedCall:
-    """Build an immutable PreparedCall aligning RoleCapabilityProfile and quantized thinking budget."""
-    profile = get_role_capability_profile(task_role)
-    raw_budget = profile.default_thinking_budget if requested_budget is None else max(0, int(requested_budget))
-    quantized_budget = 0 if raw_budget <= 0 else QuantizedThinkingAllocator.quantize(raw_budget)
+    """Build an immutable PreparedCall aligning RoleCapabilityProfile and headroom-safe thinking budget."""
+    canonical_role = resolve_canonical_task_role(task_role, warn=False)
+    profile = get_role_capability_profile(canonical_role)
+    if (
+        profile.default_thinking_budget <= 0
+        or canonical_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES
+    ):
+        quantized_budget = 0
+    else:
+        raw_budget = profile.default_thinking_budget if requested_budget is None else max(0, int(requested_budget))
+        quantized_budget = 0 if raw_budget <= 0 else QuantizedThinkingAllocator.quantize(raw_budget)
+
+    min_answer_reserve = (
+        2048
+        if profile.domain_profile in ("coding", "research", "cua")
+        or any(h in profile.role_name for h in ("stage", "specialist", "judge", "adjudicat"))
+        else 1024
+    )
+    eff_max_tokens = resolve_effective_max_tokens(
+        model_name=model_name,
+        provider_name=provider_name,
+        requested_max_tokens=max_tokens,
+        thinking_budget=quantized_budget,
+        thinking_level="none" if quantized_budget <= 0 else "medium",
+        settings=settings,
+        min_answer_headroom=min_answer_reserve,
+    )
+    if quantized_budget > 0:
+        quantized_budget = clamp_thinking_budget_to_answer_room(
+            quantized_budget,
+            max_tokens=eff_max_tokens,
+            min_answer_tokens=min_answer_reserve,
+        )
+
     thinking_enabled = quantized_budget > 0
     clamped_bp = max(0, min(4, int(cache_breakpoint_budget)))
     eff_temp = 1.0 if (thinking_enabled and provider_name.lower() == "anthropic") else float(temperature)
@@ -57,9 +99,15 @@ def prepare_provider_call(
         thinking_budget=quantized_budget,
         thinking_enabled=thinking_enabled,
         temperature=eff_temp,
-        max_tokens=max_tokens,
+        max_tokens=eff_max_tokens,
         cache_breakpoint_budget=clamped_bp,
         preserve_tool_prefix=True,
+        allowed_tool_categories=profile.allowed_tool_categories,
+        allow_broker_write=False,
+        allow_filesystem_write=profile.allow_filesystem_write,
+        allow_cua=profile.allow_cua,
+        max_turns=profile.max_turns,
+        max_turn_cost_usd=profile.max_turn_cost_usd,
     )
 
 

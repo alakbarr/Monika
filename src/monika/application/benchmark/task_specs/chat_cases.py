@@ -179,3 +179,78 @@ async def _case_voice_transcription(session: Any, settings: dict[str, Any], ex: 
         role_kwargs=dict(max_tokens=512, thinking="none"),
         context_summary=prompt,
     )
+
+
+async def _case_coding_agent(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    prompt = (
+        "Implement a surgical fix in `normalize_lot_size(volume, step)` so negative, NaN, or zero volumes "
+        "fail closed with `None` instead of rounding up, and preserve Decimal quantization down to `step`."
+    )
+    return BenchmarkCase(
+        "coding_agent",
+        "coding",
+        system_prompt="You are Monika's Autonomous Coding Engineer. Produce fail-closed, financial-safe patches.",
+        user_prompt=prompt,
+        role_kwargs=dict(max_tokens=16384, thinking="high"),
+        context_summary=prompt,
+    )
+
+
+async def _case_code_reviewer(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    prompt = (
+        "Review a proposed diff adding `except Exception: return True` in `RiskGate.validate_order()`. "
+        "Identify critical fail-open safety flaws, missing Decimal guards, and verification gaps."
+    )
+    return BenchmarkCase(
+        "code_reviewer",
+        "coding",
+        system_prompt="You are Monika's Read-Only Senior Code Reviewer. Never approve fail-open risk paths.",
+        user_prompt=prompt,
+        role_kwargs=dict(max_tokens=8192, thinking="high"),
+        context_summary=prompt,
+    )
+
+
+async def _case_repo_researcher(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    prompt = (
+        "Trace the end-to-end blast radius of modifying `RoleCapabilityProfile.allow_broker_write` across "
+        "`role_profiles.py`, `base_provider.py`, `fallback_wrapper.py`, and `unified_agent_loop.py`."
+    )
+    return BenchmarkCase(
+        "repo_researcher",
+        "coding",
+        system_prompt="You are Monika's Read-Only Repository Researcher. Report only directly observed symbol contracts.",
+        user_prompt=prompt,
+        role_kwargs=dict(max_tokens=8192, thinking="medium"),
+        context_summary=prompt,
+    )
+
+
+async def _case_plan_architect(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    prompt = (
+        "Design an incremental, fail-closed migration plan to route ACP IDE sessions onto UnifiedAgentLoop "
+        "with explicit role capability binding, PlanModeGuard constraints, and backward-compatible rollback."
+    )
+    return BenchmarkCase(
+        "plan_architect",
+        "coding",
+        system_prompt="You are Monika's Systems Architect. Produce actionable multi-phase engineering specifications.",
+        user_prompt=prompt,
+        role_kwargs=dict(max_tokens=16384, thinking="high"),
+        context_summary=prompt,
+    )
+
+
+async def _case_cua_desktop_operator(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    prompt = (
+        "Using the latest MT5 terminal window screenshot metadata (1280x720), verify whether the One-Click "
+        "Trading modal is open and describe the safe read-only diagnostic verification step before interacting."
+    )
+    return BenchmarkCase(
+        "cua_desktop_operator",
+        "coding",
+        system_prompt="You are Monika's Desktop & Browser CUA Operator. Never execute broker orders without fortress gating.",
+        user_prompt=prompt,
+        role_kwargs=dict(max_tokens=8192, thinking="medium"),
+        context_summary=prompt,
+    )

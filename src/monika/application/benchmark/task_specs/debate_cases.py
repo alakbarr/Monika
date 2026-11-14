@@ -301,3 +301,24 @@ async def _case_jev_debate_evaluator(session: Any, settings: dict[str, Any], ex:
         latency_target_ms=100.0,
         role_kwargs=dict(max_tokens=512, thinking="none", temperature=0.0),
     )
+
+
+async def _case_adjudication_verifier(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
+    adj = get_golden_adjudication_case()
+    symbol = adj.get("symbol", "USDJPY")
+    prompt = (
+        f"Verify final adjudication consistency for {symbol}.\n"
+        f"Specialist biases: {json.dumps(adj.get('specialist_biases', {}))}\n"
+        f"Rules: {adj.get('adjudication_rules', 'Macro vs Technical conflict without trust_weight>0.8 -> WAIT')}\n"
+        "Candidate decision: BUY | Confluence: 52 | Threshold: 70.\n"
+        "Return strict JSON confirming or flagging the decision for contradiction."
+    )
+    return BenchmarkCase(
+        symbol,
+        "debate",
+        system_prompt="You are a zero-thinking deterministic adjudication consistency verifier.",
+        user_prompt=prompt,
+        schema=_ADJUDICATION_SCHEMA,
+        role_kwargs=dict(max_tokens=1024, thinking="none"),
+        context_summary=prompt,
+    )

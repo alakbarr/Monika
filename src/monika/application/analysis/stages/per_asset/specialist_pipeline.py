@@ -204,14 +204,23 @@ class SpecialistPipelineMixin:
             sent_client = get_client_for_task("specialist_sentiment", self.settings)
             macro_client = get_client_for_task("specialist_macro", self.settings)
 
+            from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
+
             # Configure domain specialist reasoning tokens and tag symbol for context isolation
-            for sc in (tech_client, sent_client, macro_client):
+            for role_name, sc in (
+                ("specialist_technical", tech_client),
+                ("specialist_sentiment", sent_client),
+                ("specialist_macro", macro_client),
+            ):
                 if sc:
                     sc.symbol = symbol
                     sc_thinking = getattr(sc, "thinking_level", None)
                     if sc_thinking and str(sc_thinking).lower() not in ("none", "off"):
-                        current_budget = getattr(sc, "thinking_budget", None)
-                        target_budget = current_budget if (current_budget and current_budget > 1024) else 2048
+                        target_budget = PerSymbolAdaptiveThinkingAllocator.get_thinking_budget_for_task(
+                            role_name,
+                            symbol=symbol,
+                            context=raw_bundle_data if isinstance(raw_bundle_data, dict) else None,
+                        )
                         if hasattr(sc, "set_thinking_budget"):
                             sc.set_thinking_budget(target_budget)
                         elif hasattr(sc, "thinking_budget"):

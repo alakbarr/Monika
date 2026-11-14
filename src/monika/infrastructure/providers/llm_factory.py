@@ -22,22 +22,14 @@ from monika.infrastructure.providers.circuit_breaker import (
     EndpointBlackhole,
     ProviderCircuitBreaker,
 )
+from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES, resolve_canonical_task_role
 from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper, _safe_clone
 
 logger = logging.getLogger("TradingAgent.LLMFactory")
 
 
-ROLE_ALIASES: dict[str, str] = {
-    "conservative_risk": "risk_gate_conservative",
-    "aggressive_risk": "risk_gate_aggressive",
-    "neutral_risk": "risk_gate_neutral",
-    "risk_gate_conservative": "conservative_risk",
-    "risk_gate_aggressive": "aggressive_risk",
-    "risk_gate_neutral": "neutral_risk",
-    "trade_reflection": "reflection",
-    "reflection": "trade_reflection",
-    "adjudication_verifier": "fundamental_verifier",
-}
+# Single source of truth defined in monika.core.config.role_profiles (strictly acyclic LEGACY -> CANONICAL)
+ROLE_ALIASES: dict[str, str] = LEGACY_ROLE_ALIASES
 
 KNOWN_PROVIDER_PREFIXES: tuple[str, ...] = (
     "gemini",
@@ -94,7 +86,12 @@ class LLMFactory:
         if not role_config:
             alias_role = ROLE_ALIASES.get(task_role)
             if alias_role and alias_role in self._task_roles:
+                logger.warning(
+                    f"[LLMFactory] Deprecated task_role alias '{task_role}' resolved to canonical '{alias_role}'. "
+                    "Update caller to use the canonical role name."
+                )
                 role_config = self._task_roles.get(alias_role)
+                task_role = alias_role
         if not role_config:
             default_mod = (
                 self._llm_config.get("default_model")
@@ -112,16 +109,16 @@ class LLMFactory:
             role_config = {
                 "primary": default_mod,
                 "provider": default_prov,
-                "max_tokens": 8192,
+                "max_tokens": 16384,
                 "max_tool_turns": 15,
                 "temperature": 0.0,
                 "thinking": {
-                    "openrouter": "max",
-                    "gemini": "max",
-                    "anthropic": "max",
-                    "openai": "max",
-                    "deepseek": "max",
-                    "groq": "max",
+                    "openrouter": "medium",
+                    "gemini": "medium",
+                    "anthropic": "medium",
+                    "openai": "medium",
+                    "deepseek": "medium",
+                    "groq": "medium",
                 },
             }
 
@@ -613,6 +610,11 @@ class LLMFactory:
         temperature = float(role_config.get("temperature", 0.0))
 
         thinking_level = self._resolve_thinking_level(model_name, role_config, provider_name, slot_name=slot_name)
+        from monika.infrastructure.llm.adaptive_thinking import PerSymbolAdaptiveThinkingAllocator
+
+        canonical_role = resolve_canonical_task_role(task_role or "", warn=False)
+        if canonical_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES:
+            thinking_level = "none"
         effective_max_tokens = resolve_effective_max_tokens(
             model_name=model_name,
             provider_name=provider_name,
@@ -733,7 +735,9 @@ class LLMFactory:
                     clamp_thinking_budget_to_answer_room,
                 )
 
-                is_disabled = str(thinking_level or "none").lower() in ("none", "off")
+                canonical_post_role = resolve_canonical_task_role(task_role or "", warn=False)
+                is_zero_role = canonical_post_role.lower() in PerSymbolAdaptiveThinkingAllocator.ZERO_THINKING_ROLES
+                is_disabled = is_zero_role or str(thinking_level or "none").lower() in ("none", "off")
                 if not is_disabled:
                     level_to_budget = {
                         "minimal": 1024,
@@ -746,7 +750,7 @@ class LLMFactory:
                     }
                     base_b = level_to_budget.get(thinking_level.lower(), 4000)
                     adaptive_budget = PerSymbolAdaptiveThinkingAllocator.get_thinking_budget_for_task(
-                        task_role or "", base_budget=base_b
+                        canonical_post_role, base_budget=base_b
                     )
 
                     final_eff_max = resolve_effective_max_tokens(
@@ -764,11 +768,20 @@ class LLMFactory:
                         if hasattr(client, "max_tokens"):
                             client.max_tokens = final_eff_max
 
-                    if hasattr(client, "set_thinking_budget"):
+                    if adaptive_budget <= 0:
+                        if hasattr(client, "thinking_level"):
+                            client.thinking_level = "none"
+                        if hasattr(client, "set_thinking_budget"):
+                            client.set_thinking_budget(0)
+                        elif hasattr(client, "thinking_budget"):
+                            client.thinking_budget = 0
+                    elif hasattr(client, "set_thinking_budget"):
                         client.set_thinking_budget(adaptive_budget)
                     elif hasattr(client, "thinking_budget"):
                         client.thinking_budget = adaptive_budget
                 else:
+                    if hasattr(client, "thinking_level"):
+                        client.thinking_level = "none"
                     if hasattr(client, "set_thinking_budget"):
                         client.set_thinking_budget(0)
                     elif hasattr(client, "thinking_budget"):

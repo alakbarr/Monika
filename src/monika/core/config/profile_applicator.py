@@ -4,7 +4,7 @@
 
 """
 Profile Applicator for Monika LLM Task Roles.
-Deterministic, multi-provider mapping for all 49 task roles across 6 operational profiles:
+Deterministic, multi-provider mapping for all 64 canonical task roles across 6 operational profiles:
   1. high_analysis_high_freq: Analisis Tinggi — Frekuensi Tinggi
   2. high_analysis_low_freq:  Analisis Tinggi — Frekuensi Rendah
   3. simple_task_high_freq:   Tugas Sederhana — Frekuensi Tinggi
@@ -51,6 +51,7 @@ ALL_TASK_ROLES = [
     "news_digest_macro_overview",
     "news_digest_verifier",
     "fundamental_verifier",
+    "adjudication_verifier",
     "cot_precompute",
     "specialist_technical",
     "specialist_sentiment",
@@ -74,6 +75,7 @@ ALL_TASK_ROLES = [
     "jev_confluence_gate",
     "jev_session_timing_gate",
     "jev_debate_evaluator",
+    "jev_thinking_router",
     "strategy_discovery",
     "voice_transcription",
     "coding_agent",
@@ -83,6 +85,7 @@ ALL_TASK_ROLES = [
     "cua_desktop_operator",
     "deep_research_synthesizer",
 ]
+ALL_CANONICAL_ROLES = ALL_TASK_ROLES
 ALL_49_ROLES = ALL_TASK_ROLES
 
 
@@ -245,7 +248,7 @@ class ProfileApplicator:
         jev_primary = "gemini-3.1-flash-lite" if has_gemini else fast_primary
         jev_fallback = fast_fallback
 
-        # Group classification of the 49 roles
+        # Group classification of canonical task roles
         heavy_roles = {
             "stage1_fundamental",
             "stage1_escalation",
@@ -275,6 +278,7 @@ class ProfileApplicator:
             "adversarial_check",
             "portfolio_manager_per_trade",
             "fundamental_verifier",
+            "adjudication_verifier",
             "pattern_context_verifier",
             "repo_researcher",
             "cua_desktop_operator",
@@ -293,6 +297,7 @@ class ProfileApplicator:
             "jev_confluence_gate",
             "jev_session_timing_gate",
             "jev_debate_evaluator",
+            "jev_thinking_router",
         }
 
         task_roles_config: dict[str, Any] = {}
@@ -363,7 +368,7 @@ class ProfileApplicator:
     ) -> bool:
         """
         Atomically applies profile to settings.yaml, fully replacing task_roles
-        with guaranteed 49-role coverage.
+        with guaranteed full canonical role coverage.
         """
         from monika.core.config.atomic_writer import AtomicConfigWriter
 
@@ -377,7 +382,7 @@ class ProfileApplicator:
         try:
             AtomicConfigWriter.update_in_place(settings_path, payload)
             logger.info(
-                f"[ProfileApplicator] Successfully mapped all 49 task roles for profile '{profile_key}' into {settings_path}"
+                f"[ProfileApplicator] Successfully mapped all {len(ALL_TASK_ROLES)} task roles for profile '{profile_key}' into {settings_path}"
             )
             return True
         except Exception as e:

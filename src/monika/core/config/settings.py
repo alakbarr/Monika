@@ -416,6 +416,18 @@ def load_settings(
                     role_default["fallback_2"] = "openrouter/free"
                 task_roles_section["macro_chronicle_curator"] = role_default
 
+            # Backfill newly promoted / G9 canonical roles on legacy full task_roles configs
+            if isinstance(task_roles_section, dict) and (
+                "trade_reflection" in task_roles_section or "stage1_fundamental" in task_roles_section
+            ):
+                from monika.core.config.profile_applicator import ProfileApplicator
+
+                profile_key = str(llm_section.get("active_profile") or "low_latency_smart")
+                generated_roles = ProfileApplicator.build_task_roles_config(profile_key)
+                for canonical_role, generated_cfg in generated_roles.items():
+                    if canonical_role not in task_roles_section:
+                        task_roles_section[canonical_role] = generated_cfg
+
     if validate or return_model:
         model = validate_config(settings)
         if return_model:

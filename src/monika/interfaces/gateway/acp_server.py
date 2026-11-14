@@ -255,6 +255,19 @@ class AcpServer:
             elif self.unified_loop is not None:
                 import asyncio
 
+                acp_role = "plan_architect" if getattr(self, "plan_mode", False) else "coding_agent"
+                if hasattr(self.unified_loop, "task_role") and not getattr(self.unified_loop, "task_role", None):
+                    self.unified_loop.task_role = acp_role
+                if not getattr(self.unified_loop, "llm_client", None):
+                    try:
+                        from monika.infrastructure.providers.llm_factory import get_client_for_task
+
+                        self.unified_loop.llm_client = get_client_for_task(
+                            acp_role, getattr(self, "settings", {}) or {}
+                        )
+                    except Exception:
+                        pass
+
                 res = asyncio.run(
                     self.unified_loop.run_loop(
                         session=None,
@@ -262,6 +275,7 @@ class AcpServer:
                         messages=[{"role": "user", "content": prompt}],
                         tools=[],
                         stage_name="acp_ide",
+                        guard_context={"task_role": acp_role},
                     )
                 )
                 self.send_notification(
