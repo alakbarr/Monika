@@ -5161,7 +5161,7 @@
   - `class ChatToolRouter`: Routes Telegram queries to a precise tool subset.
     - `__init__(all_tools: List[Dict[str, Any]])`
     - `update_tools(tools: List[Dict[str, Any]]) -> None` - *Update or add new tools (e.g. dynamically loaded MCP tools) to the router.*
-    - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router:*
+    - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation and hard <=16 schema cap:*
 
 #### `deadline.py` - *Unified Execution Deadlines & Suspectable Backend Lifecycle.*
 - **Path**: [`src/monika/application/agent/deadline.py`](src/monika/application/agent/deadline.py)

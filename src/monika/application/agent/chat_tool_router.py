@@ -73,10 +73,65 @@ class ChatToolRouter:
         "search_files",
         "lsp_query",
         "present_deliverables",
-        "search_tools",
         "terminal",
+        "execute_code",
         "read_system_logs",
+        "search_tools",
+        "describe_tool",
     )
+
+    CUA_PATTERNS = re.compile(
+        r"\b(desktop|gui|mouse|computer_use|aplikasi\s*desktop|buka\s+aplikasi|open\s+app|"
+        r"klik\s+(?:tombol|button|menu|koordinat)|click\s+(?:on|button|menu|coordinate)|"
+        r"ketik(?:kan)?\s+(?:di|pada|teks)|type_text|key_press|"
+        r"(?:ambil|take|capture)\s*(?:desktop|screen|layar)?\s*screenshot|screenshot\s+(?:layar|desktop|terminal|mt5)|tangkap\s+layar)\b",
+        re.IGNORECASE,
+    )
+
+    CUA_TOOL_NAMES = (
+        "computer_use",
+        "capture_terminal_screenshot",
+        "browser",
+        "read_url",
+        "terminal",
+        "process_manage",
+        "read_file",
+        "write_file",
+        "present_deliverables",
+        "search_tools",
+        "describe_tool",
+    )
+
+    GENERAL_RESEARCH_TOOL_NAMES = (
+        "web_search",
+        "read_url",
+        "browser",
+        "search_academic",
+        "search_social_sentiment",
+        "read_file",
+        "write_file",
+        "present_deliverables",
+        "search_tools",
+        "describe_tool",
+    )
+
+    MAX_ROUTED_TOOLS = 16
+
+    DOMAIN_BASELINES: Dict[str, tuple[str, ...]] = {
+        "trading": (
+            "search_tools",
+            "describe_tool",
+            "get_market_quote",
+            "get_system_health",
+            "get_account_info",
+            "web_search",
+        ),
+        "coding": ("search_tools", "describe_tool", "present_deliverables"),
+        "cua": ("search_tools", "describe_tool", "present_deliverables"),
+        "research": ("search_tools", "describe_tool", "web_search", "present_deliverables"),
+        "workspace": ("search_tools", "describe_tool", "present_deliverables"),
+        "skill": ("search_tools", "describe_tool", "present_deliverables"),
+    }
 
     GREETING_PATTERNS = re.compile(
         r"^(halo|hai|hi|hello|hey|selamat\s+(pagi|siang|sore|malam)|assalamualaikum|tes|test|ping|p|siapa\s+kamu|terima\s*kasih|makasih|thanks|thank\s*you)\b",
@@ -226,48 +281,43 @@ class ChatToolRouter:
             "get_timesfm_forecast",
         ],
         re.compile(r"^/(macro|makro|brief|calendar|kalender|news|berita|vix|dxy)\b", re.IGNORECASE): [
-            "get_market_session",
-            "get_fundamental_brief",
-            "get_economic_calendar",
-            "get_news_items",
-            "get_news_digest",
-            "get_vix",
-            "get_dxy",
-            "get_cot_report",
-            "get_bond_yield_spreads",
-            "get_spread_snapshot",
             "get_fedwatch_probabilities",
             "get_central_bank_expectations",
             "get_treasury_yields",
             "get_interest_rates",
             "get_eia_oil_inventory",
+            "diff_central_bank_documents",
+            "get_bond_yield_spreads",
+            "get_economic_calendar",
+            "get_fundamental_brief",
+            "get_dxy",
+            "get_vix",
+            "get_news_digest",
+            "get_cot_report",
+            "get_market_session",
+            "get_news_items",
+            "get_spread_snapshot",
             "web_search",
             "save_market_intelligence",
             "list_active_intelligence",
-            "diff_central_bank_documents",
         ],
         re.compile(r"^/(research|riset)\b", re.IGNORECASE): [
             "web_search",
-            "get_economic_calendar",
-            "get_news_items",
-            "get_news_digest",
-            "get_cot_report",
-            "get_dxy",
-            "get_vix",
-            "get_retail_sentiment",
-            "get_price_momentum",
-            "get_price_history",
-            "get_smc_zones",
+            "read_url",
             "save_market_intelligence",
-            "list_active_intelligence",
-            "diff_central_bank_documents",
-            "archive_market_intelligence",
-            "propose_action",
+            "browser",
+            "search_academic",
+            "search_social_sentiment",
             "get_fedwatch_probabilities",
             "get_central_bank_expectations",
             "get_treasury_yields",
             "get_interest_rates",
             "get_eia_oil_inventory",
+            "diff_central_bank_documents",
+            "get_economic_calendar",
+            "get_news_digest",
+            "get_cot_report",
+            "propose_action",
         ],
         re.compile(r"^/(forecast|timesfm|proyeksi)\b", re.IGNORECASE): [
             "get_timesfm_forecast",
@@ -577,25 +627,83 @@ class ChatToolRouter:
                 result.append(self.tool_map[n])
         return result
 
-    def _finalize_selected(self, selected: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Always inject baseline bundle (search_tools, get_market_quote, get_system_health, get_account_info, web_search)."""
+    def _finalize_selected(
+        self,
+        selected: List[Dict[str, Any]],
+        *,
+        intent_domain: str = "trading",
+        max_tools: int = MAX_ROUTED_TOOLS,
+    ) -> List[Dict[str, Any]]:
+        """Deduplicate, inject domain-appropriate progressive baseline, and enforce hard cap <= 16 tools."""
         if not selected:
             return []
-        names = {t.get("name") for t in selected if isinstance(t, dict)}
-        baseline = ("search_tools", "get_market_quote", "get_system_health", "get_account_info", "web_search")
-        for inj in baseline:
-            if inj in self.tool_map and inj not in names:
-                selected.append(self.tool_map[inj])
-                names.add(inj)
-        return selected
 
-    def route_tools_for_query(self, query: str) -> List[Dict[str, Any]]:
+        cap = max(1, min(int(max_tools or self.MAX_ROUTED_TOOLS), self.MAX_ROUTED_TOOLS))
+        domain_key = (intent_domain or "trading").strip().lower()
+        baseline_names = self.DOMAIN_BASELINES.get(domain_key, self.DOMAIN_BASELINES["trading"])
+
+        # Order-preserving dedup of caller-selected tools
+        deduped: List[Dict[str, Any]] = []
+        seen: set[str] = set()
+        for tool_def in selected:
+            if not isinstance(tool_def, dict):
+                continue
+            name = tool_def.get("name")
+            if not name or name in seen:
+                continue
+            deduped.append(tool_def)
+            seen.add(name)
+
+        baseline_present = [self.tool_map[inj] for inj in baseline_names if inj in self.tool_map]
+        baseline_set = {t.get("name") for t in baseline_present if t.get("name")}
+        missing_baseline = [t for t in baseline_present if t.get("name") not in seen]
+        if len(deduped) + len(missing_baseline) <= cap:
+            return deduped + missing_baseline
+
+        # Reserve exact slots for every baseline tool first so mandatory baselines
+        # (including search_tools/web_search) are never dropped when primary exceeds budget.
+        non_baseline = [t for t in deduped if t.get("name") not in baseline_set]
+        primary_budget = max(0, cap - len(baseline_present))
+        return (non_baseline[:primary_budget] + baseline_present)[:cap]
+
+    def route_tools_for_query(self, query: str, *, domain: Optional[str] = None) -> List[Dict[str, Any]]:
         """
-        Hybrid Semantic Router:
-        1. Fast Regex Matching untuk explicit bot commands (/trade, /status, dll).
-        2. Fast Intent Matching untuk Greeting & Multi-domain fallback.
-        3. Semantic Vector / Embedding Matching untuk kueri bahasa alami kontekstual.
+        Hybrid Semantic Router with strict domain isolation and hard <=16 schema cap:
+        1. Explicit domain overrides (`coding`, `cua`, `research`, `trading`).
+        2. Fast Regex Matching for explicit bot commands (/trade, /status, /macro, etc.).
+        3. Greeting / translation zero-tool fast path.
+        4. Intent-isolated routing for coding, CUA, skill, workspace, and research vs trading.
+        5. Ordered domain + semantic vector fallback capped within per-turn tool budgets.
         """
+        if domain:
+            dom = domain.strip().lower()
+            if dom == "coding":
+                selected = self._get_tools_by_names(list(self.CODING_TOOL_NAMES))
+                if selected:
+                    return self._finalize_selected(selected, intent_domain="coding")
+            elif dom == "cua":
+                cua_names = list(self.CUA_TOOL_NAMES)
+                if query and isinstance(query, str) and re.search(r"\b(mt5|metatrader|chart)\b", query, re.I):
+                    cua_names = [
+                        "capture_mt5_chart_screenshot",
+                        "get_mt5_terminal_info",
+                        "get_mt5_broker_logs",
+                    ] + cua_names
+                selected = self._get_tools_by_names(cua_names)
+                if selected:
+                    return self._finalize_selected(selected, intent_domain="cua")
+            elif dom == "research":
+                q_str = query if isinstance(query, str) else ""
+                is_market_res = bool(
+                    self.MACRO_PATTERNS.search(q_str)
+                    or self.SYMBOL_PATTERNS.search(q_str)
+                    or self.TRADE_KEYWORDS.search(q_str)
+                )
+                if not is_market_res:
+                    selected = self._get_tools_by_names(list(self.GENERAL_RESEARCH_TOOL_NAMES))
+                    if selected:
+                        return self._finalize_selected(selected, intent_domain="research")
+
         if not query or not isinstance(query, str) or not query.strip():
             return self.all_tools
 
@@ -640,7 +748,7 @@ class ChatToolRouter:
             ]
             selected = self._get_tools_by_names(config_tools)
             if selected:
-                return self._finalize_selected(selected)
+                return self._finalize_selected(selected, intent_domain="trading")
 
         # 1. Fast Regex Command Dispatch (0ms overhead untuk explicit commands)
         if q_clean.startswith("/"):
@@ -649,7 +757,7 @@ class ChatToolRouter:
                     selected = self._get_tools_by_names(tool_names)
                     if selected:
                         logger.info(f"ChatToolRouter: Command matched ({len(selected)} tools)")
-                        return self._finalize_selected(selected)
+                        return self._finalize_selected(selected, intent_domain="trading")
             if re.match(r"^/help\b", q_clean, re.IGNORECASE):
                 return []
 
@@ -670,79 +778,101 @@ class ChatToolRouter:
                 or bool(self.INTEL_PATTERNS.search(q_clean))
                 or bool(self.SKILL_PATTERNS.search(q_clean))
                 or bool(self.CODING_PATTERNS.search(q_clean))
+                or bool(self.CUA_PATTERNS.search(q_clean))
             )
             if not has_functional_intent:
                 logger.info("ChatToolRouter: Selected ZERO-TOOL mode for conversational query")
                 return []
+
+        # 2b. General-purpose coding, debugging, and test intent (isolated BEFORE skill/workspace/system)
+        if self.CODING_PATTERNS.search(q_clean) and not re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.I):
+            selected = self._get_tools_by_names(list(self.CODING_TOOL_NAMES))
+            if selected:
+                logger.info(f"ChatToolRouter: Selected CODING intent ({len(selected)} tools)")
+                return self._finalize_selected(selected, intent_domain="coding")
 
         # 3. Market Intelligence Direct Intent (P5.2 / Q62)
         if self.INTEL_PATTERNS.search(q_clean):
             intel_tool_names = ["save_market_intelligence", "list_active_intelligence", "archive_market_intelligence"]
             selected = self._get_tools_by_names(intel_tool_names)
             logger.info(f"ChatToolRouter: Selected INTEL intent ({len(selected)} tools)")
-            return self._finalize_selected(selected)
+            return self._finalize_selected(selected, intent_domain="trading")
 
         # 4. Skill Authoring & Extension Intent (P5.3 / Q63)
         if self.SKILL_PATTERNS.search(q_clean):
-            skill_tool_names = ["skill_view", "skills_list", "propose_action"]
+            skill_tool_names = ["skill_view", "skills_list", "create_skill", "skill_manage", "propose_action"]
             for t_name in self.tool_map:
-                if "skill" in t_name.lower():
-                    if t_name not in skill_tool_names:
-                        skill_tool_names.append(t_name)
+                if "skill" in t_name.lower() and t_name not in skill_tool_names:
+                    skill_tool_names.append(t_name)
             selected = self._get_tools_by_names(skill_tool_names)
             logger.info(f"ChatToolRouter: Selected SKILL intent ({len(selected)} tools)")
-            return self._finalize_selected(selected)
+            return self._finalize_selected(selected, intent_domain="skill")
 
-        # 4b. General-purpose coding, debugging, and test intent
-        if self.CODING_PATTERNS.search(q_clean):
-            selected = self._get_tools_by_names(list(self.CODING_TOOL_NAMES))
+        # 4b. Desktop / Browser Computer-Use Agent (CUA) Intent
+        if self.CUA_PATTERNS.search(q_clean):
+            is_mt5_cua = bool(re.search(r"\b(mt5|metatrader|broker|chart|algo\s*trading)\b", q_clean, re.I))
+            cua_names: List[str] = []
+            if is_mt5_cua:
+                cua_names.extend(["get_mt5_broker_logs", "get_mt5_terminal_info", "capture_mt5_chart_screenshot"])
+            cua_names.extend(self.CUA_TOOL_NAMES)
+            selected = self._get_tools_by_names(cua_names)
             if selected:
-                logger.info(f"ChatToolRouter: Selected CODING intent ({len(selected)} tools)")
-                return self._finalize_selected(selected)
+                logger.info(f"ChatToolRouter: Selected CUA intent (mt5={is_mt5_cua}, {len(selected)} tools)")
+                return self._finalize_selected(
+                    selected,
+                    intent_domain="trading" if is_mt5_cua else "cua",
+                )
 
         # 5. Workspace & Second-Brain Intent (Obsidian, Excel, Notion, Files)
         if self.WORKSPACE_PATTERNS.search(q_clean):
-            workspace_tool_names = [
-                "mcp_filesystem_workspace_fs_read_file",
-                "mcp_filesystem_workspace_fs_write_file",
-                "mcp_filesystem_workspace_fs_list_directory",
-                "mcp_filesystem_workspace_fs_search_files",
-                "mcp_excel_tabular_excel_read_sheet",
-                "mcp_excel_tabular_excel_append_row",
-                "mcp_excel_tabular_excel_list_sheets",
-                "mcp_excel_tabular_excel_create_sheet",
-                "mcp_local_market_fs_fs_read_file",
-                "mcp_local_market_fs_fs_write_file",
-            ]
-            for t_name in self.tool_map:
-                if t_name.startswith("mcp_") and any(
-                    k in t_name for k in ("workspace", "fs", "excel", "notion", "file", "google", "sheets", "docs")
-                ):
-                    if t_name not in workspace_tool_names:
-                        workspace_tool_names.append(t_name)
-
-            if (
+            q_lower = q_clean.lower()
+            workspace_tool_names: List[str] = []
+            if any(k in q_lower for k in ("excel", "spreadsheet", "sheet", "sheets", "xlsx", "xls", "csv")):
+                workspace_tool_names.extend(
+                    [
+                        "mcp_excel_tabular_excel_append_row",
+                        "mcp_excel_tabular_excel_read_sheet",
+                        "mcp_excel_tabular_excel_list_sheets",
+                        "mcp_excel_tabular_excel_create_sheet",
+                    ]
+                )
+            if any(k in q_lower for k in ("google", "gdrive", "drive", "gsheet", "gdoc")):
+                workspace_tool_names.extend(
+                    t_name
+                    for t_name in self.tool_map
+                    if t_name.startswith("mcp_google") and t_name not in workspace_tool_names
+                )
+            workspace_tool_names.extend(
+                [
+                    "mcp_filesystem_workspace_fs_read_file",
+                    "mcp_filesystem_workspace_fs_write_file",
+                    "mcp_filesystem_workspace_fs_list_directory",
+                    "mcp_filesystem_workspace_fs_search_files",
+                    "mcp_excel_tabular_excel_read_sheet",
+                    "mcp_excel_tabular_excel_append_row",
+                    "mcp_local_market_fs_fs_read_file",
+                    "mcp_local_market_fs_fs_write_file",
+                ]
+            )
+            has_trading_ctx = bool(
                 self.TRADE_KEYWORDS.search(q_clean)
                 or self.PORTFOLIO_PATTERNS.search(q_clean)
                 or self.SYMBOL_PATTERNS.search(q_clean)
-            ):
+                or any(k in q_lower for k in ("jurnal", "journal", "trading", "posisi", "broker", "metatrader", "mt5"))
+            )
+            if has_trading_ctx:
                 workspace_tool_names.extend(
                     [
-                        "get_account_info",
                         "get_open_positions",
                         "get_trade_history",
+                        "get_account_info",
                         "get_trade_details",
                         "get_journal_entries",
                         "propose_action",
                     ]
                 )
-
-            if any(k in q_clean.lower() for k in ("jurnal", "journal", "catatan", "note")):
-                workspace_tool_names.extend(["get_journal_entries", "get_trade_history", "get_account_info"])
-
-            if any(k in q_clean.lower() for k in ("broker", "metatrader", "mt5", "log")):
+            if any(k in q_lower for k in ("broker", "metatrader", "mt5", "log")):
                 workspace_tool_names.extend(["get_mt5_broker_logs", "computer_use", "terminal", "read_system_logs"])
-
             if self.RESEARCH_PATTERNS.search(q_clean) or self.MACRO_PATTERNS.search(q_clean):
                 workspace_tool_names.extend(
                     [
@@ -753,46 +883,60 @@ class ChatToolRouter:
                         "save_market_intelligence",
                     ]
                 )
+            for t_name in self.tool_map:
+                if t_name.startswith("mcp_") and any(
+                    k in t_name for k in ("workspace", "fs", "excel", "notion", "file", "google", "sheets", "docs")
+                ):
+                    if t_name not in workspace_tool_names:
+                        workspace_tool_names.append(t_name)
 
             selected = self._get_tools_by_names(workspace_tool_names)
             if selected:
                 logger.info(f"ChatToolRouter: Selected WORKSPACE intent ({len(selected)} tools)")
-                return self._finalize_selected(selected)
+                return self._finalize_selected(
+                    selected,
+                    intent_domain="trading" if has_trading_ctx else "workspace",
+                )
 
         # 4. Research & Ad-Hoc Market Intelligence Intent (Diprioritaskan sebelum Trade Intent)
         if self.RESEARCH_PATTERNS.search(q_clean):
+            q_lower = q_clean.lower()
+            is_market_research = bool(
+                self.MACRO_PATTERNS.search(q_clean)
+                or self.SYMBOL_PATTERNS.search(q_clean)
+                or self.TRADE_KEYWORDS.search(q_clean)
+                or self.SENTIMENT_PATTERNS.search(q_clean)
+                or any(k in q_lower for k in ("market", "pasar", "trading", "strategy", "strategi", "mean reversion"))
+            )
+            if not is_market_research:
+                selected = self._get_tools_by_names(list(self.GENERAL_RESEARCH_TOOL_NAMES))
+                if selected:
+                    logger.info(f"ChatToolRouter: Selected GENERAL RESEARCH intent ({len(selected)} tools)")
+                    return self._finalize_selected(selected, intent_domain="research")
+
             research_tool_names = [
                 "web_search",
                 "read_url",
                 "browser",
                 "search_academic",
                 "search_social_sentiment",
-                "get_economic_calendar",
-                "get_earnings_calendar",
-                "get_indonesia_macro",
-                "get_news_items",
-                "get_news_digest",
-                "get_cot_report",
-                "get_dxy",
-                "get_vix",
-                "get_retail_sentiment",
-                "get_price_momentum",
-                "get_price_history",
-                "get_smc_zones",
-                "save_market_intelligence",
-                "list_active_intelligence",
-                "diff_central_bank_documents",
-                "archive_market_intelligence",
-                "propose_action",
                 "get_fedwatch_probabilities",
                 "get_central_bank_expectations",
                 "get_treasury_yields",
                 "get_interest_rates",
                 "get_eia_oil_inventory",
+                "diff_central_bank_documents",
+                "get_economic_calendar",
+                "get_earnings_calendar",
+                "get_indonesia_macro",
+                "get_news_digest",
+                "get_cot_report",
+                "save_market_intelligence",
+                "propose_action",
             ]
             selected = self._get_tools_by_names(research_tool_names)
-            logger.info(f"ChatToolRouter: Selected RESEARCH intent ({len(selected)} tools)")
-            return self._finalize_selected(selected)
+            logger.info(f"ChatToolRouter: Selected MARKET RESEARCH intent ({len(selected)} tools)")
+            return self._finalize_selected(selected, intent_domain="trading")
 
         # 4. Learning & Continuous Improvement Intent (Refleksi, Lessons, Feedback Loop)
         if self.LEARNING_PATTERNS.search(q_clean):
@@ -934,25 +1078,32 @@ class ChatToolRouter:
             self.MACRO_PATTERNS.search(q_clean) and not self.TRADE_KEYWORDS.search(q_clean)
         ):
             is_conditional = bool(self.CONDITIONAL_ANALYSIS_PATTERNS.search(q_clean))
-            trade_tool_names = [
-                "propose_action",
-                "calculate_position_size",
-                "calculate_margin",
-                "create_price_alert",
-                "set_trailing_stop",
-                "close_positions_batch",
-                "get_account_info",
-                "get_open_positions",
-                "get_pending_orders",
-                "get_spread_snapshot",
-                "get_risk_state",
-                "get_price_history",
-                "get_chart",
-            ]
+            trade_tool_names: List[str] = ["propose_action", "calculate_position_size", "get_risk_state"]
+            if re.search(r"\bmargin\b", q_clean, re.I):
+                trade_tool_names.append("calculate_margin")
+            if re.search(r"\b(alert|notifikasi|notif|ingat)\b", q_clean, re.I):
+                trade_tool_names.append("create_price_alert")
+            if re.search(r"\btrailing\b", q_clean, re.I):
+                trade_tool_names.append("set_trailing_stop")
+            if re.search(r"\b(close|tutup)\b", q_clean, re.I):
+                trade_tool_names.append("close_positions_batch")
             if is_conditional or self.SYMBOL_PATTERNS.search(q_clean):
                 trade_tool_names.extend(
-                    ["get_atr", "get_smc_zones", "get_asset_analysis", "get_dxy", "get_economic_calendar"]
+                    ["get_smc_zones", "get_asset_analysis", "get_chart", "get_dxy", "get_atr", "get_economic_calendar"]
                 )
+            trade_tool_names.extend(
+                [
+                    "get_open_positions",
+                    "get_pending_orders",
+                    "get_spread_snapshot",
+                    "get_price_history",
+                    "calculate_margin",
+                    "create_price_alert",
+                    "set_trailing_stop",
+                    "close_positions_batch",
+                    "get_chart",
+                ]
+            )
             selected = self._get_tools_by_names(trade_tool_names)
             logger.info(f"ChatToolRouter: Selected TRADE/ANALYSIS intent ({len(selected)} tools)")
             return self._finalize_selected(selected)
@@ -1003,144 +1154,49 @@ class ChatToolRouter:
         # 11. Semantic Vector Search across all tools
         semantic_tool_names = self._semantic_vector_search(q_clean, top_k=8, min_score=0.10)
 
-        # 12. Domain Spesifik Regex Matching
-        selected_names = set()
+        # 12. Ordered Domain-Specific Regex Matching
+        # Round 0: exact keyword triggers; Round 1: core anchors per active domain (<=3/domain);
+        # Round 2: secondary depth up to budget so no domain starves another under <=16 cap.
+        ordered_names: List[str] = []
+        seen_names: set[str] = set()
 
+        def _add_names(names: List[str] | tuple[str, ...]) -> None:
+            for item in names:
+                if item not in seen_names:
+                    seen_names.add(item)
+                    ordered_names.append(item)
+
+        # Round 0: Explicit query-specific triggers
         if has_workspace:
-            for t_name in self.tool_map:
-                if t_name.startswith("mcp_") and any(
-                    k in t_name for k in ("workspace", "fs", "excel", "notion", "file")
-                ):
-                    selected_names.add(t_name)
-
+            _add_names(
+                [
+                    t_name
+                    for t_name in self.tool_map
+                    if t_name.startswith("mcp_")
+                    and any(k in t_name for k in ("workspace", "fs", "excel", "notion", "file"))
+                ][:4]
+            )
+        if re.search(r"\b(korelasi|correlation|cross[- ]?asset)\b", q_clean, re.I):
+            _add_names(["get_market_correlations"])
         if has_database:
-            selected_names.update(
-                [
-                    "inspect_database_schema",
-                    "read_database_records",
-                    "query_database_sql",
-                    "query_signal_performance",
-                    "export_debate_transcripts",
-                    "export_dataset_file",
-                    "run_analytical_query",
-                    "propose_action",
-                ]
-            )
-
-        if has_sentiment:
-            selected_names.update(
-                [
-                    "get_fear_greed_index",
-                    "get_funding_rate",
-                    "get_retail_sentiment",
-                    "get_forex_sentiment",
-                    "get_fxssi_sentiment",
-                    "get_structured_sentiment",
-                    "search_social_sentiment",
-                ]
-            )
-
-        if has_report:
-            selected_names.update(
-                [
-                    "export_trades_to_excel",
-                    "generate_docx_report",
-                    "generate_pptx_deck",
-                    "generate_tearsheet_report",
-                    "export_dataset_file",
-                    "get_paper_trading_performance",
-                    "get_pnl_summary",
-                    "get_trade_history",
-                    "get_trade_details",
-                    "query_signal_performance",
-                    "get_edge_tracker_status",
-                    "get_calibration_status",
-                    "get_risk_state",
-                    "get_market_correlations",
-                    "run_analytical_query",
-                    "get_broker_expenses_summary",
-                ]
-            )
-
-        if has_portfolio:
-            selected_names.update(
-                ["get_account_info", "get_open_positions", "get_pnl_summary", "get_risk_state", "propose_action"]
-            )
-            if re.search(r"\b(history|riwayat)\b", q_clean, re.I):
-                selected_names.add("get_trade_history")
-            if re.search(r"\b(paper)\b", q_clean, re.I):
-                selected_names.add("get_paper_trading_performance")
-            if re.search(r"\b(trigger)\b", q_clean, re.I):
-                selected_names.add("get_active_triggers")
-            if re.search(r"\b(tick|tick\s*flow|delta\s*tick|export\s*tick|raw\s*tick)\b", q_clean, re.I):
-                selected_names.update(["get_recent_tick_flow", "export_tick_data"])
-            if re.search(r"\b(shock|stress|simulasi)\b", q_clean, re.I):
-                selected_names.add("simulate_price_shock")
-            if re.search(r"\b(komisi|commission|fee|biaya\s*broker|swap)\b", q_clean, re.I):
-                selected_names.add("get_broker_expenses_summary")
-
-        if has_macro:
-            selected_names.update(
-                [
-                    "get_market_session",
-                    "get_fundamental_brief",
-                    "get_economic_calendar",
-                    "get_news_items",
-                    "get_news_digest",
-                    "get_vix",
-                    "get_dxy",
-                    "get_cot_report",
-                    "get_bond_yield_spreads",
-                    "get_spread_snapshot",
-                    "get_fedwatch_probabilities",
-                    "get_central_bank_expectations",
-                    "get_treasury_yields",
-                    "get_interest_rates",
-                    "get_macro_priced_in_score",
-                    "get_eia_oil_inventory",
-                    "get_market_correlations",
-                    "get_indonesia_macro",
-                    "get_earnings_calendar",
-                    "browser",
-                    "get_atr",
-                    "get_market_regime",
-                    "web_search",
-                    "read_url",
-                    "search_academic",
-                    "save_market_intelligence",
-                    "list_active_intelligence",
-                    "diff_central_bank_documents",
-                ]
-            )
-
+            _add_names(["query_database_sql", "inspect_database_schema"])
         if has_tech:
-            selected_names.update(
-                [
-                    "get_chart",
-                    "get_price_history",
-                    "get_market_quote",
-                    "get_technical_indicators",
-                    "get_multi_timeframe_summary",
-                    "get_atr",
-                    "get_swing_points",
-                    "get_structure_breaks",
-                    "get_smc_zones",
-                    "get_fibonacci_levels",
-                    "get_synthetic_cross_rate",
-                    "get_price_momentum",
-                    "get_daily_range_context",
-                    "get_optimal_intraday_levels",
-                    "get_market_regime",
-                    "get_volatility_regime",
-                    "scan_pattern_similarity",
-                    "get_timesfm_forecast",
-                    "trigger_market_scan",
-                ]
-            )
             if re.search(r"\b(smt|divergence|divergensi)\b", q_clean, re.I):
-                selected_names.update(["get_smt_divergence", "get_divergences"])
+                _add_names(["get_smt_divergence", "get_divergences"])
+            if re.search(r"\b(pivot|camarilla|woodie)\b", q_clean, re.I):
+                _add_names(["get_pivot_points"])
+            if re.search(r"\b(ichimoku|tenkan|kijun|cloud)\b", q_clean, re.I):
+                _add_names(["get_ichimoku"])
+            if re.search(r"\b(pattern|pola|harmonic)\b", q_clean, re.I):
+                _add_names(["scan_chart_patterns", "scan_pattern_similarity"])
+            if re.search(r"\b(seasonality|musiman)\b", q_clean, re.I):
+                _add_names(["get_seasonality"])
+            if re.search(r"\b(fibo|fibonacci|retracement|expansion)\b", q_clean, re.I):
+                _add_names(["get_fibonacci_levels"])
+            if re.search(r"\b(volatility|volatilitas|atr)\b", q_clean, re.I):
+                _add_names(["get_volatility_regime", "get_atr"])
             if re.search(r"\b(breaker|judas|inducement|wick|equal|eqh|eql)\b", q_clean, re.I):
-                selected_names.update(
+                _add_names(
                     [
                         "get_breaker_blocks",
                         "get_judas_swing",
@@ -1150,58 +1206,173 @@ class ChatToolRouter:
                         "get_equal_highs_lows",
                     ]
                 )
-            if re.search(r"\b(pivot|camarilla|woodie)\b", q_clean, re.I):
-                selected_names.add("get_pivot_points")
-            if re.search(r"\b(ichimoku|tenkan|kijun|cloud)\b", q_clean, re.I):
-                selected_names.add("get_ichimoku")
-            if re.search(r"\b(pattern|pola|harmonic)\b", q_clean, re.I):
-                selected_names.add("scan_chart_patterns")
-            if re.search(r"\b(seasonality|musiman)\b", q_clean, re.I):
-                selected_names.add("get_seasonality")
-
+        if has_macro:
+            if re.search(r"\b(berita|news|headline|breaking)\b", q_clean, re.I):
+                _add_names(["get_news_items", "get_news_digest"])
+            if re.search(r"\b(indonesia|bi_rate|bank\s*indonesia|rupiah|jisdor|bps)\b", q_clean, re.I):
+                _add_names(["get_indonesia_macro"])
+            if re.search(r"\b(earnings|laba\s*perusahaan|corporate\s*earnings|eps)\b", q_clean, re.I):
+                _add_names(["get_earnings_calendar"])
+            if re.search(r"\b(redline|diff|statement|minutes|notulen|bank\s*sentral|central\s*bank)\b", q_clean, re.I):
+                _add_names(["diff_central_bank_documents", "get_central_bank_expectations"])
+            if re.search(r"\b(cot|positioning)\b", q_clean, re.I):
+                _add_names(["get_cot_report"])
+            if len(q_clean) > 150 or re.search(
+                r"\b(komprehensif|fedwatch|dot\s*plot|press\s*conference|hawkish|dovish|riset|save|simpan|intel)\b",
+                q_clean,
+                re.I,
+            ):
+                _add_names(["save_market_intelligence"])
+        if has_report:
+            if re.search(
+                r"\b(statistik|stats|winrate|win\s*rate|profit\s*factor|holding\s*time|sharpe|sortino|expectancy|breakdown|analitik|analytical)\b",
+                q_clean,
+                re.I,
+            ):
+                _add_names(["run_analytical_query", "query_signal_performance"])
+            if re.search(r"\b(edge|alpha|calibration|kalibrasi)\b", q_clean, re.I):
+                _add_names(["get_edge_tracker_status", "get_calibration_status"])
+            if re.search(r"\b(excel|xlsx)\b", q_clean, re.I):
+                _add_names(["export_trades_to_excel"])
+            if re.search(r"\b(docx|word)\b", q_clean, re.I):
+                _add_names(["generate_docx_report"])
+            if re.search(r"\b(pptx|powerpoint|deck|slide)\b", q_clean, re.I):
+                _add_names(["generate_pptx_deck"])
+            if re.search(r"\b(tearsheet)\b", q_clean, re.I):
+                _add_names(["generate_tearsheet_report"])
+        if has_portfolio:
+            if re.search(r"\b(komisi|commission|fee|biaya\s*broker|swap)\b", q_clean, re.I):
+                _add_names(["get_broker_expenses_summary"])
+            if re.search(r"\b(tick|tick\s*flow|delta\s*tick|export\s*tick|raw\s*tick)\b", q_clean, re.I):
+                _add_names(["get_recent_tick_flow", "export_tick_data"])
+            if re.search(r"\b(shock|stress|simulasi)\b", q_clean, re.I):
+                _add_names(["simulate_price_shock"])
+            if re.search(r"\b(history|riwayat)\b", q_clean, re.I):
+                _add_names(["get_trade_history"])
+            if re.search(r"\b(paper)\b", q_clean, re.I):
+                _add_names(["get_paper_trading_performance"])
+            if re.search(r"\b(trigger)\b", q_clean, re.I):
+                _add_names(["get_active_triggers"])
+        if has_sentiment:
+            if re.search(r"\b(fxssi|retail|order\s*book)\b", q_clean, re.I):
+                _add_names(["get_fxssi_sentiment", "get_retail_sentiment"])
+            if re.search(r"\b(funding|crypto|perpetual|fear|greed)\b", q_clean, re.I):
+                _add_names(["get_funding_rate", "get_fear_greed_index"])
         if has_system:
-            selected_names.update(
+            if re.search(r"\b(token|biaya|cost|usage)\b", q_clean, re.I):
+                _add_names(["get_token_usage_and_costs"])
+            if re.search(r"\b(latency|latensi|rtt|ping)\b", q_clean, re.I):
+                _add_names(["get_latency_breakdown"])
+            if re.search(r"\b(cpu|ram|memory|memori|disk|telemetri|telemetry|resource)\b", q_clean, re.I):
+                _add_names(["get_server_telemetry"])
+            if re.search(
+                r"\b(compile|mql5|expert\s*advisor|mt5|metatrader|algo\s*trading|broker\s*logs?)\b",
+                q_clean,
+                re.I,
+            ):
+                _add_names(["compile_mql5_ea", "get_mt5_broker_logs", "get_mt5_terminal_info", "terminal"])
+
+        # Round 1: Core domain anchors (fair 2-3 per domain)
+        if has_portfolio:
+            _add_names(["get_open_positions", "get_pnl_summary"])
+        if has_macro:
+            _add_names(["get_fedwatch_probabilities", "get_interest_rates", "get_treasury_yields"])
+        if has_tech:
+            _add_names(["get_chart", "get_smc_zones", "get_technical_indicators"])
+        if has_sentiment:
+            _add_names(["get_fear_greed_index", "get_retail_sentiment"])
+        if has_report:
+            _add_names(["get_paper_trading_performance", "query_signal_performance"])
+        if has_system:
+            _add_names(["get_system_health", "get_token_usage_and_costs"])
+        if has_database:
+            _add_names(["read_database_records", "run_analytical_query"])
+
+        # Round 2: Secondary domain depth (ordered to fit useful depth into remaining slots)
+        if has_macro:
+            _add_names(
                 [
-                    "get_system_health",
-                    "run_system_doctor_check",
-                    "manage_cron",
-                    "get_token_usage_and_costs",
-                    "get_recent_activity",
+                    "get_eia_oil_inventory",
+                    "get_central_bank_expectations",
+                    "get_economic_calendar",
+                    "get_bond_yield_spreads",
+                    "get_news_digest",
+                    "get_news_items",
+                    "get_fundamental_brief",
+                    "get_dxy",
+                    "get_vix",
+                    "get_market_session",
+                ]
+            )
+        if has_tech:
+            _add_names(
+                [
+                    "get_price_history",
+                    "get_multi_timeframe_summary",
+                    "get_market_regime",
+                    "get_structure_breaks",
+                    "get_swing_points",
+                    "get_optimal_intraday_levels",
+                    "get_daily_range_context",
+                ]
+            )
+        if has_portfolio:
+            _add_names(["get_account_info", "get_risk_state", "propose_action"])
+        if has_report:
+            _add_names(
+                [
+                    "get_pnl_summary",
+                    "get_trade_history",
+                    "get_edge_tracker_status",
+                    "get_calibration_status",
+                    "get_market_correlations",
                     "get_risk_state",
+                ]
+            )
+        if has_sentiment:
+            _add_names(
+                [
+                    "get_funding_rate",
+                    "get_fxssi_sentiment",
+                    "get_forex_sentiment",
+                    "get_structured_sentiment",
+                    "search_social_sentiment",
+                ]
+            )
+        if has_database:
+            _add_names(["query_signal_performance", "propose_action"])
+        if has_system:
+            _add_names(
+                [
                     "get_server_telemetry",
                     "capture_terminal_screenshot",
+                    "get_risk_state",
+                    "run_system_doctor_check",
                     "read_system_logs",
-                    "restart_mt5_service",
-                    "update_config_parameter",
+                    "get_recent_activity",
+                    "manage_cron",
                     "terminal",
                     "computer_use",
-                    "process_manage",
-                    "get_latency_breakdown",
-                    "backup_database",
-                    "compile_mql5_ea",
-                    "get_mt5_broker_logs",
-                    "get_mt5_terminal_info",
                 ]
             )
 
         # Combine domain and high-scoring semantic tools within progressive budgets
+        portfolio_only = has_portfolio and not (
+            has_tech or has_macro or has_report or has_system or has_sentiment or has_database
+        )
         if semantic_tool_names:
-            if has_portfolio and not (has_tech or has_macro or has_report):
-                budget = 6
-            elif has_tech or has_macro:
-                budget = 19
-            else:
-                budget = 14
+            budget = 5 if portfolio_only else 12
             for st in semantic_tool_names:
-                if len(selected_names) >= budget:
+                if len(ordered_names) >= budget:
                     break
-                selected_names.add(st)
+                _add_names([st])
 
-        if selected_names:
-            selected = self._get_tools_by_names(list(selected_names))
+        if ordered_names:
+            selected = self._get_tools_by_names(ordered_names)
             if len(selected) >= 1:
-                logger.info(f"ChatToolRouter: Routed to tools ({len(selected)} tools)")
-                return self._finalize_selected(selected)
+                max_cap = 10 if portfolio_only else self.MAX_ROUTED_TOOLS
+                logger.info(f"ChatToolRouter: Routed to tools ({len(selected)} tools, cap={max_cap})")
+                return self._finalize_selected(selected, intent_domain="trading", max_tools=max_cap)
 
         # 13. Default Fallback: Core Primitives Bundle (6 tools)
         core_primitive_names = [
