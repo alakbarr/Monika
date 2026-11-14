@@ -3,19 +3,14 @@ Property-based tests for financial position sizing invariants using Hypothesis.
 Ensures mathematical safety bounds hold across arbitrary input distributions.
 """
 
+import logging
 import math
+import pytest
 from hypothesis import given, strategies as st
 from monika.domain.risk.position_sizing import PositionSizer
 
-
-@given(
-    equity=st.floats(min_value=100.0, max_value=1_000_000.0, allow_nan=False, allow_infinity=False),
-    entry=st.floats(min_value=10.0, max_value=5000.0, allow_nan=False, allow_infinity=False),
-    sl_offset=st.floats(min_value=0.1, max_value=100.0, allow_nan=False, allow_infinity=False),
-    rr=st.floats(min_value=2.0, max_value=10.0, allow_nan=False, allow_infinity=False),
-)
-def test_hypothesis_buy_sizing_invariants(equity: float, entry: float, sl_offset: float, rr: float):
-    settings = {
+_BUY_PROPERTY_SIZER = PositionSizer(
+    {
         "trading": {
             "risk": {
                 "risk_percent_per_trade": 1.0,
@@ -25,7 +20,29 @@ def test_hypothesis_buy_sizing_invariants(equity: float, entry: float, sl_offset
             }
         }
     }
-    sizer = PositionSizer(settings)
+)
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _quiet_position_sizing_logger():
+    """Suppress per-example warning spam while preserving TradingAgent propagation."""
+    pos_logger = logging.getLogger("TradingAgent.PositionSizing")
+    prev_level = pos_logger.level
+    pos_logger.setLevel(logging.ERROR)
+    try:
+        yield
+    finally:
+        pos_logger.setLevel(prev_level)
+
+
+@given(
+    equity=st.floats(min_value=100.0, max_value=1_000_000.0, allow_nan=False, allow_infinity=False),
+    entry=st.floats(min_value=10.0, max_value=5000.0, allow_nan=False, allow_infinity=False),
+    sl_offset=st.floats(min_value=0.1, max_value=100.0, allow_nan=False, allow_infinity=False),
+    rr=st.floats(min_value=2.0, max_value=10.0, allow_nan=False, allow_infinity=False),
+)
+def test_hypothesis_buy_sizing_invariants(equity: float, entry: float, sl_offset: float, rr: float):
+    sizer = _BUY_PROPERTY_SIZER
     sl = entry - sl_offset
     tp = entry + (sl_offset * rr)
 
