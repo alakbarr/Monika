@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 if TYPE_CHECKING:
     from monika.application.analysis.prompt.prompt_compiler import FourBlockCompiledPrompt
 
-from monika.application.skills.loader import compose_system_prompt, get_dynamic_micro_skills, load_skill
+from monika.application.skills.unified_runtime import get_skills_runtime
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MIN_RR_RATIO,
@@ -305,7 +305,7 @@ class PromptAssembler:
             "risk_management_principles",
             "session_timing_rules",
         ]
-        skills = compose_system_prompt(*skill_names, max_tokens=14000)
+        skills = get_skills_runtime().compose_skills_prompt(*skill_names, max_tokens=14000)
         tier3_sections = [
             PromptSection(name="DOMAIN_SKILLS", content=_flatten_system_prompt(skills)),
         ]
@@ -450,8 +450,9 @@ class PromptAssembler:
         tier2 = compose_ordered_prompt(tier2_sections, separator="\n\n")
 
         # Tier 3: Skills + Target metadata + Core Memory (Dynamic Micro-Agent Injection)
+        skills_runtime = get_skills_runtime()
         if include_target_in_system:
-            skill_names = get_dynamic_micro_skills(symbol, {"regime": detected_regime or ""})
+            skill_names = skills_runtime.select_micro_skills(symbol, {"regime": detected_regime or ""})
             if is_commodity and "commodity_analysis" not in skill_names:
                 skill_names.insert(1, "commodity_analysis")
             elif is_crypto and "crypto_analysis" not in skill_names:
@@ -479,7 +480,7 @@ class PromptAssembler:
         effective_thresh_str = str(effective_threshold)
         effective_rr_str = f"{min_rr_ratio:.2f}"
 
-        skills = compose_system_prompt(
+        skills = skills_runtime.compose_skills_prompt(
             *skill_names,
             max_tokens=12000,
             symbol=effective_symbol,
@@ -598,7 +599,7 @@ class PromptAssembler:
         if self.settings.get("trading", {}).get("caveman_mode", False):
             skill_names.append("caveman_mode")
 
-        skills = compose_system_prompt(
+        skills = get_skills_runtime().compose_skills_prompt(
             *skill_names,
             max_tokens=12000,
             symbol="the target asset",
@@ -880,7 +881,7 @@ def build_stage1_agentic_prompt(
     if settings.get("trading", {}).get("caveman_mode", False):
         skill_names.append("caveman_mode")
 
-    skills = compose_system_prompt(
+    skills = get_skills_runtime().compose_skills_prompt(
         *skill_names,
         sandwich_bottom_anchor=STAGE1_BOTTOM_ANCHOR,
     )
@@ -1013,7 +1014,7 @@ When you complete Phase 5 and call `submit_asset_analysis`, your Confluence Scor
 """
 
     tool_guidance = "Execute your sequential 5-phase investigation SOP step-by-step via your available tools."
-    skills = compose_system_prompt(
+    skills = get_skills_runtime().compose_skills_prompt(
         *stage2_skills,
         symbol="the target asset",
         SYMBOL="the target asset",

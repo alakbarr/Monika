@@ -47,10 +47,15 @@ from monika.infrastructure.providers.llm_factory import create_client, get_clien
 
 logger = logging.getLogger("TradingAgent.FundamentalStage")
 
-# Muat system prompt dari file skill, fallback jika gagal
+# Muat system prompt melalui UnifiedSkillsRuntime, fallback jika gagal
+_compose: Optional[Callable[..., str]]
 try:
-    from monika.application.skills.loader import compose_system_prompt as _compose
+    from monika.application.skills.unified_runtime import get_skills_runtime
 
+    def _compose_runtime_skills(*skill_names: str, **kwargs: Any) -> str:
+        return get_skills_runtime().compose_skills_prompt(*skill_names, **kwargs)
+
+    _compose = _compose_runtime_skills
     _SYSTEM_PROMPT_BUILT = False  # build lazily
 except ImportError:
     _compose = None
@@ -317,12 +322,13 @@ class FundamentalStage:
         ctx_lines = []
         # Dynamic performance notes loaded into user message (preserves static system prompt KV-cache)
         try:
-            from monika.application.skills.loader import load_skill
+            from monika.application.skills.unified_runtime import get_skills_runtime
 
-            p_notes = load_skill("performance_notes")
+            skills_runtime = get_skills_runtime()
+            p_notes = skills_runtime.load_skill_content("performance_notes")
             if p_notes and len(p_notes.strip()) > 20:
                 ctx_lines.append(f"\n--- HISTORICAL PERFORMANCE DIRECTIVES ---\n{p_notes.strip()}")
-            f_notes = load_skill("fundamental_performance_notes")
+            f_notes = skills_runtime.load_skill_content("fundamental_performance_notes")
             if f_notes and len(f_notes.strip()) > 20:
                 ctx_lines.append(f"\n--- FUNDAMENTAL PERFORMANCE EVALUATION ---\n{f_notes.strip()}")
         except Exception as p_err:

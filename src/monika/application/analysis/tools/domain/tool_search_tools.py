@@ -132,7 +132,43 @@ async def handle_load_tool_category(
 ) -> str:
     """Mount all tools in a specific category pack into active session context."""
     engine = get_tool_search_engine()
-    loaded = engine.load_category(params.category)
-    if not loaded:
+    cat_upper = params.category.upper()
+    loaded = list(engine.load_category(cat_upper))
+
+    schemas = []
+    seen_names: set[str] = set()
+    try:
+        from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
+
+        for sch in ProgressiveToolRegistry().load_category(cat_upper):
+            if isinstance(sch, dict):
+                sname = str(sch.get("name", ""))
+                if sname and sname not in seen_names:
+                    schemas.append(sch)
+                    seen_names.add(sname)
+                    if sname not in loaded:
+                        loaded.append(sname)
+    except Exception:
+        pass
+
+    for name in loaded:
+        if name not in seen_names:
+            entry = unified_tool_registry.get_tool(name)
+            if entry is not None:
+                schemas.append(entry.get_anthropic_schema())
+                seen_names.add(name)
+
+    if not loaded and not schemas:
         return f"No tools found in category '{params.category}'."
-    return f"Successfully loaded {len(loaded)} tools for category '{params.category.upper()}': {', '.join(loaded)}"
+
+    return json.dumps(
+        {
+            "status": "success",
+            "category": cat_upper,
+            "loaded_count": len(schemas) or len(loaded),
+            "tools": loaded,
+            "schemas": schemas,
+            "message": f"Successfully loaded {len(loaded)} tools for category '{cat_upper}': {', '.join(loaded)}",
+        },
+        indent=2,
+    )

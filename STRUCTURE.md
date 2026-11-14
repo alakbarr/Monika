@@ -2267,6 +2267,7 @@ Monika/
 │   │   ├── test_p5_channels_router_and_unified_migration.py
 │   │   ├── test_p6_eval_harness_and_gepa_ssot.py
 │   │   ├── test_pgvector_startup_check.py
+│   │   ├── test_phase1b_role_parity_wiring_and_cron.py
 │   │   ├── test_reactor_monitors_perf.py
 │   │   ├── test_runtime_enhancements.py
 │   │   ├── test_runtime_lifecycle.py
@@ -3440,4 +3441,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3110
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3111

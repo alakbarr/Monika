@@ -224,6 +224,115 @@ class UnifiedSkillsRuntime:
 
         return rendered
 
+    def load_skill_content(
+        self,
+        skill_name: str,
+        *,
+        strip_frontmatter: bool = True,
+        progressive: bool = False,
+        summary_max_chars: int = 400,
+        context_vars: Optional[Dict[str, str]] = None,
+        required: bool = False,
+    ) -> str:
+        """
+        Load skill markdown via unified runtime without mutating interactive session dedup state.
+        Delegates through `skills.loader.load_skill` first for unified frontmatter/runtime resolution
+        and falls back to `SkillsHub` for directory SKILL.md bundles. Supports `progressive=True`
+        compact previews for non-pinned skills.
+        """
+        content = ""
+        try:
+            from monika.application.skills.loader import load_skill as _loader_load_skill
+
+            try:
+                loaded = _loader_load_skill(skill_name, strip_frontmatter=strip_frontmatter)
+            except TypeError:
+                loaded = _loader_load_skill(skill_name)
+            content = loaded if isinstance(loaded, str) else ""
+        except FileNotFoundError:
+            from monika.application.skills import loader as _loader_mod
+
+            loader_fn = getattr(_loader_mod, "load_skill", None)
+            is_unpatched = hasattr(loader_fn, "__wrapped__")
+            meta = self.hub.get_skill(skill_name) if is_unpatched else None
+            if meta is not None and meta.path:
+                from pathlib import Path
+
+                raw = Path(meta.path).read_text(encoding="utf-8", errors="replace")
+                if strip_frontmatter:
+                    _, content = self.hub._parse_frontmatter(raw)
+                else:
+                    content = raw
+            elif required:
+                raise
+        except Exception:
+            if required:
+                raise
+            return ""
+
+        if not content:
+            return ""
+
+        meta = self.hub.get_skill(skill_name)
+        canonical_name = meta.name if meta is not None else skill_name.strip().lower().replace("_", "-")
+        self._usage_counts[canonical_name] = self._usage_counts.get(canonical_name, 0) + 1
+
+        if context_vars:
+            for k, v in context_vars.items():
+                content = content.replace(f"${{{k}}}", str(v))
+                content = content.replace(f"${k}", str(v))
+
+        pinned_names = frozenset(
+            self._CORE_TRADING_SKILLS
+            + self._CORE_GENERAL_SKILLS
+            + self._CORE_CODING_SKILLS
+            + self._CORE_RESEARCH_SKILLS
+            + self._CORE_DEVOPS_SKILLS
+            + self._CORE_CUA_SKILLS
+        )
+        if progressive and canonical_name not in pinned_names and len(content) > summary_max_chars:
+            desc = meta.description if meta is not None else "Domain procedural skill"
+            preview = content[:summary_max_chars].rstrip()
+            return (
+                f"[SKILL SUMMARY: {canonical_name}] — {desc}\n"
+                f"{preview}...\n"
+                f"(Use `skill_view(skill_name='{canonical_name}')` to load full instructions.)"
+            )
+        return content
+
+    def compose_skills_prompt(
+        self,
+        *skill_names: str,
+        separator: str = "\n\n---\n\n",
+        max_tokens: Optional[int] = None,
+        progressive: bool = False,
+        sandwich_bottom_anchor: Optional[str] = None,
+        **template_vars: Any,
+    ) -> str:
+        """Compose ordered domain skills through UnifiedSkillsRuntime with progressive disclosure support."""
+        from monika.application.skills.loader import compose_system_prompt as _compose_loader
+
+        for name in skill_names:
+            meta = self.hub.get_skill(name)
+            canonical = meta.name if meta is not None else str(name).strip().lower().replace("_", "-")
+            if canonical:
+                self._usage_counts[canonical] = self._usage_counts.get(canonical, 0) + 1
+
+        return _compose_loader(
+            *skill_names,
+            separator=separator,
+            max_tokens=max_tokens,
+            progressive=progressive,
+            sandwich_bottom_anchor=sandwich_bottom_anchor,
+            **template_vars,
+        )
+
+    def select_micro_skills(self, symbol: str, context: Optional[Dict[str, Any]] = None) -> List[str]:
+        """Select symbol- and regime-aware micro-skills through UnifiedSkillsRuntime."""
+        from monika.application.skills.loader import get_dynamic_micro_skills as _select_micro
+
+        return _select_micro(symbol, context=context)
+
     def get_usage_stats(self) -> Dict[str, int]:
         """Return per-skill load counts observed during this runtime lifecycle."""
         return dict(sorted(self._usage_counts.items()))

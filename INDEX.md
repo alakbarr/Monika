@@ -5148,6 +5148,7 @@
   - `class ChatToolRouter`: Routes Telegram queries to a precise tool subset.
     - `__init__(all_tools: List[Dict[str, Any]])`
     - `update_tools(tools: List[Dict[str, Any]]) -> None` - *Update or add new tools (e.g. dynamically loaded MCP tools) to the router.*
+    - `find_missing_referenced_tools() -> List[str]` - *Audit static tool name lists on this router and return any unmapped names.*
     - `route_tools_for_query(query: str) -> List[Dict[str, Any]]` - *Hybrid Semantic Router with strict domain isolation and hard <=16 schema cap:*
 
 #### `deadline.py` - *Unified Execution Deadlines & Suspectable Backend Lifecycle.*
@@ -8118,7 +8119,7 @@
     - `compact_schema(schema: Dict[str, Any]) -> Dict[str, Any]` - *Produce a compressed tool schema saving ~50-70% tokens.*
     - `get_core_schemas(stage: str) -> List[Dict[str, Any]]` - *Returns minimal core primitive schemas pinned at start of session (~200-400 tokens).*
     - `get_compact_core_schemas(stage: str) -> List[Dict[str, Any]]` - *Returns compact representations of core schemas for maximum context efficiency.*
-    - `load_category(category: str) -> List[Dict[str, Any]]` - *Dynamically retrieves full schemas for a tool category.*
+    - `load_category(category: str) -> List[Dict[str, Any]]` - *Dynamically retrieves full schemas for a tool category across static CATEGORY_MAP*
     - `get_prescreen_schemas() -> List[Dict[str, Any]]` - *Minimal tool schema pack for rapid prescreening (~400 tokens).*
     - `get_schemas_for_asset(symbol: str, stage: str, is_prescreen: bool) -> List[Dict[str, Any]]` - *Dynamically filters tool schemas tailored to symbol asset class and cycle phase.*
     - `get_stub_summary() -> str` - *Generates compact category stub index for prompt Tier 2.*
@@ -8180,6 +8181,7 @@
     - `unregister(name: str) -> None` - *Remove a tool and its aliases from the registry.*
     - `register(name: str, category: str, input_model: Type[BaseModel], ...) -> Callable` - *Decorator to register a tool handler function with a Pydantic model.*
     - `register_tool(name: str, category: str, handler: Callable, ...) -> ToolEntry` - *Imperative method to register a tool handler function or MCP bridge.*
+    - `get_unbound_schema_tools() -> List[str]` - *Return registered tool names backed only by fail-closed unbound schema handlers.*
     - `get_tool(name: str) -> Optional[ToolEntry]` - *Retrieve registered tool entry by canonical name or alias.*
     - `list_tools(category: Optional[str], only_available: bool) -> List[ToolEntry]` - *List all registered tools, optionally filtered by category and availability.*
     - `list_entries(category: Optional[str], only_available: bool) -> List[ToolEntry]` - *Return canonical `ToolEntry` objects filtered by category and availability.*
@@ -9417,6 +9419,8 @@
 - **Path**: [`src/monika/application/analysis/tools/mixins/system_tools.py`](src/monika/application/analysis/tools/mixins/system_tools.py)
 - **Classes**:
   - `class SystemToolsMixin(_ToolExecutorMixinBase)`: Mixin providing standard diagnostic, history, and system delegator tool methods.
+- **Top-Level Functions**:
+  - `async execute_delegate_specialist_analysis(inp: dict) -> dict`: Execute delegated specialist analysis in isolated subagent harness.
 
 ### Folder: `src/monika/application/analysis/tools/quant_sandbox` <a id="folder-srcmonikaapplicationanalysistoolsquantsandbox"></a>
 
@@ -11590,6 +11594,9 @@
     - `match_skills_for_prompt(prompt: str, domain_profile: Optional[str]) -> List[str]` - *Scans incoming prompt text for matches against skill names, categories, and tags.*
     - `view_skill_with_usage(skill_name: str, file_path: Optional[str], session_id: str, ...) -> Tuple[bool, str]` - *Load full skill instructions with dedup, usage tracking, and variable substitution.*
     - `load_skill_instructions(skill_name: str, context_vars: Optional[Dict[str, str]], file_path: Optional[str], ...) -> str` - *Tier 2 Progressive Disclosure:*
+    - `load_skill_content(skill_name: str) -> str` - *Load skill markdown via unified runtime without mutating interactive session dedup state.*
+    - `compose_skills_prompt() -> str` - *Compose ordered domain skills through UnifiedSkillsRuntime with progressive disclosure support.*
+    - `select_micro_skills(symbol: str, context: Optional[Dict[str, Any]]) -> List[str]` - *Select symbol- and regime-aware micro-skills through UnifiedSkillsRuntime.*
     - `get_usage_stats() -> Dict[str, int]` - *Return per-skill load counts observed during this runtime lifecycle.*
     - `list_skills(category: Optional[str], domain_profile: Optional[str]) -> List[Dict[str, Any]]`
     - `get_instance() -> 'UnifiedSkillsRuntime'`

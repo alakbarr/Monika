@@ -727,88 +727,105 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
 
     async def _tool_delegate_specialist_analysis(self, inp: dict) -> dict:
         """Execute delegated specialist analysis in isolated subagent harness."""
-        from monika.application.analysis.subagent.isolated_harness import (
-            IsolatedSubagentRunner,
-            _subagent_depth,
-            MAX_SUBAGENT_DEPTH,
+        return await execute_delegate_specialist_analysis(
+            inp,
+            settings=getattr(self, "settings", None),
+            session=getattr(self, "session", None),
+            parent_messages=getattr(self, "messages", None) or getattr(self, "conversation_history", None),
+            parent_sys_prompt=getattr(self, "system_prompt", None),
         )
 
-        if _subagent_depth.get() >= MAX_SUBAGENT_DEPTH:
-            logger.warning("[SystemTools] Subagent delegation depth exceeded. Failing closed.")
-            return {
-                "status": "error",
-                "specialist_role": inp.get("specialist_role", "unknown"),
-                "summary": f"Recursion blocked: maximum subagent delegation depth ({MAX_SUBAGENT_DEPTH}) reached.",
-                "tool_calls_made": 0,
-            }
 
-        role = inp.get("specialist_role", "technical_specialist")
-        prompt = inp.get("task_prompt", "")
-        symbol = inp.get("symbol", "")
-        fork_parent = inp.get("fork_parent_context", False)
+async def execute_delegate_specialist_analysis(
+    inp: dict,
+    *,
+    settings: Optional[dict] = None,
+    session: Optional[AsyncSession] = None,
+    parent_messages: Any = None,
+    parent_sys_prompt: Any = None,
+) -> dict:
+    """Execute delegated specialist analysis in isolated subagent harness."""
+    from monika.application.analysis.subagent.isolated_harness import (
+        MAX_SUBAGENT_DEPTH,
+        IsolatedSubagentRunner,
+        _subagent_depth,
+    )
 
-        from monika.application.analysis.tools.tools_definitions import MACRO_ANALYSIS_TOOLS, ASSET_CORE_TOOLS
-        from monika.infrastructure.providers.llm_factory import get_client_for_task
-
-        runner = IsolatedSubagentRunner(settings=self.settings)
-        task_role = None
-        if role == "macro_specialist":
-            client = get_client_for_task("stage1_fundamental", self.settings)
-            tools = MACRO_ANALYSIS_TOOLS
-            sys_prompt = "You are an institutional macro specialist. Deliver concise, evidence-grounded macro analysis."
-            task_role = "stage1_fundamental"
-        elif role == "sentiment_specialist":
-            client = get_client_for_task("sentiment_analyst", self.settings)
-            tools = MACRO_ANALYSIS_TOOLS
-            sys_prompt = "You are a market sentiment specialist. Deliver concise sentiment and positioning analysis."
-            task_role = "sentiment_analyst"
-        elif role == "risk_specialist":
-            from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
-
-            client = get_client_for_task("risk_gate", self.settings)
-            tools = ASSET_CORE_TOOLS
-            sys_prompt = PromptCompiler.compile_role_system_prompt(
-                RISK_GATE_BASE_SYSTEM_PROMPT,
-                task_role="risk_gate",
-                client=client,
-                settings=self.settings,
-                domain_profile="trading",
-                fallback_padded_prompt=RISK_GATE_SYSTEM_PROMPT,
-            )
-            task_role = "risk_gate"
-        else:
-            client = get_client_for_task("stage2_per_asset_primary", self.settings)
-            tools = ASSET_CORE_TOOLS
-            sys_prompt = (
-                "You are an SMC technical specialist. Analyze market structure, order blocks, and key liquidity zones."
-            )
-            task_role = "stage2_per_asset_primary"
-
-        user_content = f"Symbol: {symbol}\nTask: {prompt}" if symbol else prompt
-        messages = [{"role": "user", "content": user_content}]
-
-        parent_messages = getattr(self, "messages", None) or getattr(self, "conversation_history", None)
-        parent_sys_prompt = getattr(self, "system_prompt", None)
-        if fork_parent and parent_sys_prompt:
-            sys_prompt = parent_sys_prompt
-
-        res = await runner.run_isolated(
-            role_name=role,
-            llm_client=client,
-            system_prompt=sys_prompt,
-            messages=messages,
-            tools=tools,
-            stage_name="chat_delegation",
-            timeout=180,
-            session=self.session,
-            fork_parent_context=bool(fork_parent and parent_messages),
-            parent_messages=parent_messages,
-            task_role=task_role,
-        )
-
+    if _subagent_depth.get() >= MAX_SUBAGENT_DEPTH:
+        logger.warning("[SystemTools] Subagent delegation depth exceeded. Failing closed.")
         return {
-            "status": "success" if res.get("success") else "error",
-            "specialist_role": role,
-            "summary": res.get("final_text") or res.get("error", "No output"),
-            "tool_calls_made": res.get("tool_calls_made", 0),
+            "status": "error",
+            "specialist_role": inp.get("specialist_role", "unknown"),
+            "summary": f"Recursion blocked: maximum subagent delegation depth ({MAX_SUBAGENT_DEPTH}) reached.",
+            "tool_calls_made": 0,
         }
+
+    role = inp.get("specialist_role", "technical_specialist")
+    prompt = inp.get("task_prompt", "")
+    symbol = inp.get("symbol", "")
+    fork_parent = inp.get("fork_parent_context", False)
+
+    from monika.application.analysis.tools.tools_definitions import ASSET_CORE_TOOLS, MACRO_ANALYSIS_TOOLS
+    from monika.infrastructure.providers.llm_factory import get_client_for_task
+
+    effective_settings = settings or {}
+    runner = IsolatedSubagentRunner(settings=effective_settings)
+    task_role = None
+    if role == "macro_specialist":
+        client = get_client_for_task("stage1_fundamental", effective_settings)
+        tools = MACRO_ANALYSIS_TOOLS
+        sys_prompt = "You are an institutional macro specialist. Deliver concise, evidence-grounded macro analysis."
+        task_role = "stage1_fundamental"
+    elif role == "sentiment_specialist":
+        client = get_client_for_task("sentiment_analyst", effective_settings)
+        tools = MACRO_ANALYSIS_TOOLS
+        sys_prompt = "You are a market sentiment specialist. Deliver concise sentiment and positioning analysis."
+        task_role = "sentiment_analyst"
+    elif role == "risk_specialist":
+        from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+
+        client = get_client_for_task("risk_gate", effective_settings)
+        tools = ASSET_CORE_TOOLS
+        sys_prompt = PromptCompiler.compile_role_system_prompt(
+            RISK_GATE_BASE_SYSTEM_PROMPT,
+            task_role="risk_gate",
+            client=client,
+            settings=effective_settings,
+            domain_profile="trading",
+            fallback_padded_prompt=RISK_GATE_SYSTEM_PROMPT,
+        )
+        task_role = "risk_gate"
+    else:
+        client = get_client_for_task("stage2_per_asset_primary", effective_settings)
+        tools = ASSET_CORE_TOOLS
+        sys_prompt = (
+            "You are an SMC technical specialist. Analyze market structure, order blocks, and key liquidity zones."
+        )
+        task_role = "stage2_per_asset_primary"
+
+    user_content = f"Symbol: {symbol}\nTask: {prompt}" if symbol else prompt
+    messages = [{"role": "user", "content": user_content}]
+
+    if fork_parent and parent_sys_prompt:
+        sys_prompt = parent_sys_prompt
+
+    res = await runner.run_isolated(
+        role_name=role,
+        llm_client=client,
+        system_prompt=sys_prompt,
+        messages=messages,
+        tools=tools,
+        stage_name="chat_delegation",
+        timeout=180,
+        session=session,
+        fork_parent_context=bool(fork_parent and parent_messages),
+        parent_messages=parent_messages,
+        task_role=task_role,
+    )
+
+    return {
+        "status": "success" if res.get("success") else "error",
+        "specialist_role": role,
+        "summary": res.get("final_text") or res.get("error", "No output"),
+        "tool_calls_made": res.get("tool_calls_made", 0),
+    }

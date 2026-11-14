@@ -559,6 +559,50 @@ for t in PORTFOLIO_RISK_AND_SCANNER_TOOLS:
         PER_ASSET_ANALYSIS_TOOLS.append(t)
 
 
+if DIFF_CENTRAL_BANK_DOCUMENTS not in OPERATOR_INTERACTIVE_TOOLS:
+    OPERATOR_INTERACTIVE_TOOLS.append(DIFF_CENTRAL_BANK_DOCUMENTS)
+
+
+def _sync_unified_interactive_tools() -> list[dict]:
+    """Append canonical interactive/general-purpose tools from UnifiedToolRegistry into OPERATOR_INTERACTIVE_TOOLS."""
+    try:
+        from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+        unified_tool_registry._ensure_builtins_loaded()
+        desired_names = (
+            "apply_file_patch",
+            "search_files",
+            "lsp_query",
+            "present_deliverables",
+            "execute_code",
+            "describe_tool",
+            "load_tool_category",
+            "process_manage",
+            "enter_plan_mode",
+            "propose_plan",
+            "exit_plan_mode",
+            "skill_manage",
+            "tool_search",
+        )
+        existing_names = {str(t.get("name", "")) for t in OPERATOR_INTERACTIVE_TOOLS if isinstance(t, dict)}
+        appended: list[dict] = []
+        for tool_name in desired_names:
+            if tool_name in existing_names:
+                continue
+            entry = unified_tool_registry.get_tool(tool_name)
+            if entry is not None:
+                schema = entry.get_anthropic_schema()
+                OPERATOR_INTERACTIVE_TOOLS.append(schema)
+                existing_names.add(tool_name)
+                appended.append(schema)
+        return appended
+    except Exception:
+        return []
+
+
+_SYNCED_INTERACTIVE_DOMAIN_TOOLS = _sync_unified_interactive_tools()
+
+
 ALL_TOOLS: list[dict] = list(
     {
         t["name"]: t

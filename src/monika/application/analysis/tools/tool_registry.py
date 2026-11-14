@@ -325,15 +325,36 @@ class ProgressiveToolRegistry:
 
     def load_category(self, category: str) -> List[Dict[str, Any]]:
         """
-        Dynamically retrieves full schemas for a tool category.
+        Dynamically retrieves full schemas for a tool category across static CATEGORY_MAP
+        and canonical UnifiedToolRegistry entries.
         """
-        cat_upper = category.upper()
+        cat_upper = (category or "").strip().upper()
         tool_names = self.CATEGORY_MAP.get(cat_upper, [])
         schemas: List[Dict[str, Any]] = []
+        seen: set[str] = set()
         for name in tool_names:
             tool = self.get_tool(name)
-            if tool:
+            if tool and tool.get("name") not in seen:
                 schemas.append(tool)
+                seen.add(str(tool.get("name")))
+
+        try:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            category_aliases: Dict[str, tuple[str, ...]] = {
+                "CODING": ("CODING", "DEVELOPMENT", "COMPUTATION", "FILESYSTEM", "GIT"),
+                "SEARCH": ("FILESYSTEM", "RESEARCH", "WEB"),
+                "CUA": ("SYSTEM_AUTOMATION", "SYSTEM", "WEB"),
+                "WEB": ("WEB", "RESEARCH"),
+                "MEMORY": ("KNOWLEDGE", "MEMORY"),
+            }
+            target_cats = category_aliases.get(cat_upper, (cat_upper,))
+            for entry in unified_tool_registry.list_entries(only_available=False):
+                if (entry.category or "").upper() in target_cats and entry.name not in seen:
+                    schemas.append(entry.get_anthropic_schema())
+                    seen.add(entry.name)
+        except Exception:
+            pass
         return schemas
 
     get_tools_for_category = load_category

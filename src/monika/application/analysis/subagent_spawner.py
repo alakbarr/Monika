@@ -1034,7 +1034,7 @@ class DynamicSubagentPool:
                 f"Initiate Phase 1 now by executing your tools."
             )
 
-        # --- Load Authoritative Domain Skills for Subagents ---
+        # --- Load Authoritative Domain Skills for Subagents via UnifiedSkillsRuntime ---
         cb_framework_text = ""
         yc_skill_text = ""
         smc_skill_text = ""
@@ -1043,29 +1043,34 @@ class DynamicSubagentPool:
         ca_skill_text = ""
         news_skill_text = ""
         try:
-            from monika.application.skills.loader import load_skill
+            from monika.application.skills.unified_runtime import get_skills_runtime
 
-            cb_skill = load_skill("central-banks-framework")
-            if cb_skill:
-                cb_framework_text = f"\n\n[AUTHORITATIVE CENTRAL BANK KNOWLEDGE]\n{cb_skill}\n"
-            yc_skill = load_skill("macro-yield-curve-regimes")
-            if yc_skill:
-                yc_skill_text = f"\n\n[AUTHORITATIVE YIELD CURVE REGIMES]\n{yc_skill}\n"
-            smc_skill = load_skill("smc-ict-playbook")
-            if smc_skill:
-                smc_skill_text = f"\n\n[AUTHORITATIVE SMC PLAYBOOK]\n{smc_skill}\n"
-            ob_skill = load_skill("orderbook-liquidity-microstructure")
-            if ob_skill:
-                ob_skill_text = f"\n\n[AUTHORITATIVE ORDERBOOK & LIQUIDITY KNOWLEDGE]\n{ob_skill}\n"
-            cot_skill = load_skill("cot-positioning-playbook")
-            if cot_skill:
-                cot_skill_text = f"\n\n[AUTHORITATIVE COT POSITIONING PLAYBOOK]\n{cot_skill}\n"
-            ca_skill = load_skill("cross-asset-regime-model")
-            if ca_skill:
-                ca_skill_text = f"\n\n[AUTHORITATIVE CROSS-ASSET REGIME MODEL]\n{ca_skill}\n"
-            news_skill = load_skill("macro-intermarket-decoupling-and-adversarial-reconciliation")
-            if news_skill:
-                news_skill_text = f"\n\n[AUTHORITATIVE INTERMARKET RECONCILIATION]\n{news_skill}\n"
+            skills_runtime = get_skills_runtime()
+            loaded_sections = {
+                key: (
+                    f"\n\n[{header}]\n{content}\n" if (content := skills_runtime.load_skill_content(skill_slug)) else ""
+                )
+                for key, skill_slug, header in (
+                    ("cb", "central-banks-framework", "AUTHORITATIVE CENTRAL BANK KNOWLEDGE"),
+                    ("yc", "macro-yield-curve-regimes", "AUTHORITATIVE YIELD CURVE REGIMES"),
+                    ("smc", "smc-ict-playbook", "AUTHORITATIVE SMC PLAYBOOK"),
+                    ("ob", "orderbook-liquidity-microstructure", "AUTHORITATIVE ORDERBOOK & LIQUIDITY KNOWLEDGE"),
+                    ("cot", "cot-positioning-playbook", "AUTHORITATIVE COT POSITIONING PLAYBOOK"),
+                    ("ca", "cross-asset-regime-model", "AUTHORITATIVE CROSS-ASSET REGIME MODEL"),
+                    (
+                        "news",
+                        "macro-intermarket-decoupling-and-adversarial-reconciliation",
+                        "AUTHORITATIVE INTERMARKET RECONCILIATION",
+                    ),
+                )
+            }
+            cb_framework_text = loaded_sections["cb"]
+            yc_skill_text = loaded_sections["yc"]
+            smc_skill_text = loaded_sections["smc"]
+            ob_skill_text = loaded_sections["ob"]
+            cot_skill_text = loaded_sections["cot"]
+            ca_skill_text = loaded_sections["ca"]
+            news_skill_text = loaded_sections["news"]
         except Exception:
             pass
 

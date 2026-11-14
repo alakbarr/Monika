@@ -76,6 +76,8 @@ class ChatToolRouter:
         "terminal",
         "execute_code",
         "read_system_logs",
+        "enter_plan_mode",
+        "load_tool_category",
         "search_tools",
         "describe_tool",
     )
@@ -620,12 +622,58 @@ class ChatToolRouter:
         if changed:
             self._semantic_index = self._build_semantic_index()
 
+    def _resolve_tool_entry(self, name: str) -> Optional[Dict[str, Any]]:
+        """Resolve a tool name directly or via canonical aliases against `self.tool_map`."""
+        if name in self.tool_map:
+            return self.tool_map[name]
+        alias_map = {
+            "tool_search": "search_tools",
+            "search_tools": "tool_search",
+        }
+        alt = alias_map.get(name)
+        if alt and alt in self.tool_map:
+            return self.tool_map[alt]
+        try:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            canonical = unified_tool_registry.resolve_name(name)
+            if canonical and canonical in self.tool_map:
+                return self.tool_map[canonical]
+        except Exception:
+            pass
+        return None
+
     def _get_tools_by_names(self, names: List[str]) -> List[Dict[str, Any]]:
         result = []
+        missing: List[str] = []
         for n in names:
-            if n in self.tool_map:
-                result.append(self.tool_map[n])
+            entry = self._resolve_tool_entry(n)
+            if entry is not None:
+                result.append(entry)
+            else:
+                missing.append(n)
+        if missing:
+            logger.warning(f"ChatToolRouter: requested tool(s) not found in router catalog (no silent drop): {missing}")
         return result
+
+    def find_missing_referenced_tools(self) -> List[str]:
+        """Audit static tool name lists on this router and return any unmapped names."""
+        candidates: List[str] = [
+            *self.CODING_TOOL_NAMES,
+            *self.CUA_TOOL_NAMES,
+            *self.GENERAL_RESEARCH_TOOL_NAMES,
+        ]
+        for group in self.DOMAIN_BASELINES.values():
+            candidates.extend(group)
+        missing: List[str] = []
+        seen: set[str] = set()
+        for name in candidates:
+            if name in seen:
+                continue
+            seen.add(name)
+            if self._resolve_tool_entry(name) is None:
+                missing.append(name)
+        return missing
 
     def _finalize_selected(
         self,

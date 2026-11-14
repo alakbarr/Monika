@@ -229,9 +229,10 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
     def _inject_macro_playbooks(
         self, system_prompt: Union[str, tuple[str, str]], user_query: str = ""
     ) -> Union[str, tuple[str, str]]:
-        """Inject macro playbooks and matched skills without mutating a static prefix."""
-        from monika.application.skills.loader import load_skill
+        """Inject macro playbooks and matched skills via UnifiedSkillsRuntime without mutating static prefix."""
+        from monika.application.skills.unified_runtime import get_skills_runtime
 
+        runtime = get_skills_runtime()
         playbook_sections: list[str] = []
         loaded_skills: set[str] = set()
 
@@ -240,7 +241,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             for raw_name, header in self._MACRO_PLAYBOOK_HEADERS:
                 loaded_skills.add(raw_name.replace("_", "-"))
                 try:
-                    content = load_skill(raw_name)
+                    content = runtime.load_skill_content(raw_name, required=True)
                     if content:
                         playbook_sections.append(f"{header}\n{content}")
                 except Exception as e:
@@ -249,9 +250,6 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         # 2. Dynamic skill matching for domain-specific requests (up to 3 skills).
         if user_query:
             try:
-                from monika.application.skills.unified_runtime import get_skills_runtime
-
-                runtime = get_skills_runtime()
                 matched = runtime.match_skills_for_prompt(user_query)
                 activated = 0
                 for s_name in matched:
@@ -262,7 +260,11 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
                         continue
                     loaded_skills.add(canonical)
                     try:
-                        instr = runtime.load_skill_instructions(s_name)
+                        instr = runtime.load_skill_content(
+                            s_name,
+                            context_vars={"MONIKA_SESSION_ID": "chat_prompt_turn"},
+                            required=True,
+                        )
                         if instr:
                             playbook_sections.append(f"## ACTIVATED SPECIALIZATION SKILL: {canonical.upper()}\n{instr}")
                             activated += 1
@@ -576,11 +578,12 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         # Specialization skill catalog is appended canonically in Block 2 via include_skills_index=True,
         # while prompt-intent-disambiguation principles are covered by <execution_discipline>.
         try:
-            from monika.application.skills.loader import load_skill
+            from monika.application.skills.unified_runtime import get_skills_runtime
 
-            persona = load_skill("telegram_persona")
-            lines.append("\n---\n")
-            lines.append(persona)
+            persona = get_skills_runtime().load_skill_content("telegram_persona")
+            if persona:
+                lines.append("\n---\n")
+                lines.append(persona)
         except Exception:
             pass
 

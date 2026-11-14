@@ -524,9 +524,9 @@ class LayeredMemoryManager:
     async def _get_model_biases(self) -> str:
         """Performance notes from benchmark/skill files."""
         try:
-            from monika.application.skills.loader import load_skill
+            from monika.application.skills.unified_runtime import get_skills_runtime
 
-            notes = load_skill("fundamental_performance_notes")
+            notes = get_skills_runtime().load_skill_content("fundamental_performance_notes")
             for line in notes.split("\n"):
                 if "Accuracy" in line:
                     return line.strip()

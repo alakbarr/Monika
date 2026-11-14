@@ -176,7 +176,11 @@ _COMPAT_TOOL_ALIASES: Dict[str, str] = {
     "handle_terminal": "terminal",
     "run_terminal_command": "terminal",
     "patch_file": "patch",
+    "apply_patch": "apply_file_patch",
     "list_directory": "search_files",
+    "grep_search": "search_files",
+    "search_code": "search_files",
+    "plan_enter": "enter_plan_mode",
     "todo_write": "manage_todo",
     "update_kanban_board": "manage_kanban_board",
     "get_market_data": "get_price_history",
@@ -284,12 +288,22 @@ class ToolEntry:
         if self.input_model is not None and self.input_model is not BaseModel:
             schema = self.input_model.model_json_schema()
             schema.pop("title", None)
-            return _inline_refs(schema)
+            inlined = _inline_refs(schema)
+            if isinstance(inlined, dict):
+                inlined.setdefault("type", "object")
+                inlined.setdefault("properties", {})
+                inlined.setdefault("required", [])
+            return inlined
         if self.parameters_schema:
             schema = dict(self.parameters_schema)
             schema.pop("title", None)
-            return _inline_refs(schema)
-        return {"type": "object", "properties": {}}
+            inlined = _inline_refs(schema)
+            if isinstance(inlined, dict):
+                inlined.setdefault("type", "object")
+                inlined.setdefault("properties", {})
+                inlined.setdefault("required", [])
+            return inlined
+        return {"type": "object", "properties": {}, "required": []}
 
     def get_anthropic_schema(self) -> Dict[str, Any]:
         """Convert to Anthropic tool schema format."""
@@ -564,6 +578,52 @@ class UnifiedToolRegistry:
                     self._aliases[alias] = name
         return entry
 
+    def _make_fail_closed_or_executor_handler(self, tool_name: str, reason: str) -> Callable[..., Any]:
+        """Bind real ToolExecutor fallback where supported; otherwise fail closed instead of returning None."""
+
+        async def _unbound_or_delegated_handler(arguments: Dict[str, Any], **kwargs: Any) -> Any:
+            payload = dict(arguments) if isinstance(arguments, dict) else {}
+            executor = kwargs.get("executor") or kwargs.get("context")
+            method_name = f"_tool_{tool_name}"
+            if executor is not None:
+                bound_fn = executor.__dict__.get(method_name)
+                if callable(bound_fn):
+                    res = bound_fn(payload)
+                    return await res if inspect.isawaitable(res) else res
+                cls_fn = getattr(type(executor), method_name, None)
+                if callable(cls_fn):
+                    res = cls_fn(executor, payload)
+                    return await res if inspect.isawaitable(res) else res
+            if tool_name == "delegate_specialist_analysis":
+                from monika.application.analysis.tools.mixins.system_tools import (
+                    execute_delegate_specialist_analysis,
+                )
+
+                raw_settings = kwargs.get("settings")
+                settings_dict = raw_settings if isinstance(raw_settings, dict) else {}
+                return await execute_delegate_specialist_analysis(
+                    payload,
+                    settings=settings_dict,
+                    session=kwargs.get("session"),
+                )
+            raise RuntimeError(f"Tool '{tool_name}' has no executable handler bound in UnifiedToolRegistry ({reason}).")
+
+        setattr(
+            _unbound_or_delegated_handler, "_is_unbound_schema_handler", tool_name != "delegate_specialist_analysis"
+        )
+        return _unbound_or_delegated_handler
+
+    def get_unbound_schema_tools(self) -> List[str]:
+        """Return registered tool names backed only by fail-closed unbound schema handlers."""
+        self._ensure_builtins_loaded()
+        unbound: List[str] = []
+        with self._lock:
+            entries = list(self._tools.values())
+        for entry in entries:
+            if getattr(entry.handler, "_is_unbound_schema_handler", False):
+                unbound.append(entry.name)
+        return sorted(unbound)
+
     def get_tool(self, name: str) -> Optional[ToolEntry]:
         """Retrieve registered tool entry by canonical name or alias."""
         canonical_req = self.resolve_name(name)
@@ -597,12 +657,18 @@ class UnifiedToolRegistry:
                     except Exception:
                         pass
                 exec_attr = getattr(raw_handler, "execute", None)
+                is_async_handler = True
                 if callable(exec_attr):
                     handler: Callable[..., Any] = exec_attr
+                    is_async_handler = inspect.iscoroutinefunction(handler)
                 elif callable(raw_handler):
                     handler = raw_handler
+                    is_async_handler = inspect.iscoroutinefunction(handler)
                 else:
-                    handler = lambda **kw: None
+                    handler = self._make_fail_closed_or_executor_handler(
+                        canonical,
+                        reason="missing callable handler on default_tool_registry entry",
+                    )
                 params_schema = getattr(def_tool, "parameters", {})
                 cat = getattr(def_tool, "category", None) or getattr(def_tool, "toolset", "TRADING")
                 entry = ToolEntry(
@@ -611,7 +677,7 @@ class UnifiedToolRegistry:
                     description=desc,
                     handler=handler,
                     parameters_schema=params_schema,
-                    is_async=inspect.iscoroutinefunction(handler),
+                    is_async=is_async_handler,
                     aliases=list(getattr(def_tool, "aliases", []) or []),
                     parallel_safe=getattr(def_tool, "parallel_safe", None),
                     capability=getattr(def_tool, "capability", None),
@@ -635,9 +701,12 @@ class UnifiedToolRegistry:
                         name=sname,
                         category="TRADING",
                         description=str(schema.get("description") or ""),
-                        handler=lambda **kw: None,
+                        handler=self._make_fail_closed_or_executor_handler(
+                            sname,
+                            reason="schema-only ALL_TOOLS entry with no registered handler",
+                        ),
                         parameters_schema=schema.get("input_schema") or {"type": "object", "properties": {}},
-                        is_async=False,
+                        is_async=True,
                     )
                     with self._lock:
                         self._tools[sname] = entry
