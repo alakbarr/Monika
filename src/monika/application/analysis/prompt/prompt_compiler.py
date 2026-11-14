@@ -360,10 +360,15 @@ def compile_four_block_prompt(
 
     use_anchor = inject_cache_anchor
     if use_anchor is None:
-        use_anchor = resolved_tier != PromptCapacityTier.COMPACT and CacheBreakpointManager.should_inject_anchor(
-            model_name=model_name or None,
-            provider_name=provider_name or None,
-            current_prompt_chars=len(raw_block1),
+        # CANONICAL_TIER0_ANCHOR contains trading/MT5/SMC governance rules; never leak it into non-trading domains.
+        use_anchor = (
+            profile == "trading"
+            and resolved_tier != PromptCapacityTier.COMPACT
+            and CacheBreakpointManager.should_inject_anchor(
+                model_name=model_name or None,
+                provider_name=provider_name or None,
+                current_prompt_chars=len(raw_block1),
+            )
         )
     if use_anchor:
         anchor = CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()

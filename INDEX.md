@@ -9970,11 +9970,13 @@
   - `class GEPALiteEvolver`: Lightweight evolutionary prompt variant generator.
     - `__init__(settings: Optional[dict])`
     - `async evolve_round(session, population_size: int, generations: int, ...) -> Dict[str, Any]` - *Evolves prompt variants programmatically.*
-  - `class GEPAFullEvolver`: Full Genetic-Pareto Evolutionary Prompt Optimizer with 4-Tier Regression Protection.
+  - `class GEPAFullEvolver`: Full Genetic-Pareto Evolutionary Prompt Optimizer with 4-Tier Regression Protection,
     - `__init__(settings: Optional[dict])`
+    - `resolve_role_category(target_component: str) -> str` - *Map a target prompt identifier to its canonical GEPA role category.*
     - `check_evolution_triggers(closed_trades_count: int, rolling_drawdown_pct: float, days_since_last_evolution: int) -> Tuple[bool, str]` - *Determines whether a GEPA evolution round should be initiated.*
     - `pareto_filter(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Extracts the non-dominated Pareto frontier candidates across (quality_score, token_efficiency, invariant_score).*
-    - `verify_invariant_compliance(prompt_text: str) -> Tuple[bool, List[str]]` - *Tier 1 Regression Safety Check: Ensures candidate prompt contains all mandatory safety invariants.*
+    - `verify_kv_cache_prefix_invariance(candidate_prompt: str, required_frozen_prefix: Optional[str]) -> Tuple[bool, List[str]]` - *Ensure candidate prompt preserves frozen KV-cache prefix and contains zero volatile leaks.*
+    - `verify_invariant_compliance(prompt_text: str, role_category: str, required_frozen_prefix: Optional[str]) -> Tuple[bool, List[str]]` - *Tier 1 Regression Safety Check: Ensures candidate prompt satisfies role-specific*
   - `class GEPAEvolutionRunner`: Orchestrates scheduled Genetic-Pareto evolutionary prompt optimization
     - `__init__(settings: Optional[dict])`
     - `async evaluate_and_evolve(session, target_component: str, force: bool) -> Optional[Dict[str, Any]]` - *Checks triggers against closed trades & drawdown, loads trajectories,*

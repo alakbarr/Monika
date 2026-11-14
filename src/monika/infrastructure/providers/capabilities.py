@@ -533,7 +533,17 @@ def validate_role_token_headroom(
         "extended": 16384,
         "max": 16000,
     }
-    coding_or_analysis_hints = ("coding", "code_", "plan_", "research", "stage", "specialist", "judge", "adjudicat")
+    coding_or_analysis_hints = (
+        "coding",
+        "code_",
+        "plan_",
+        "research",
+        "cua_",
+        "stage",
+        "specialist",
+        "judge",
+        "adjudicat",
+    )
     errors: List[str] = []
     conflicts: List[Dict[str, Any]] = []
 
