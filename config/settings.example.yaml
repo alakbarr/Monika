@@ -2192,7 +2192,7 @@ llm:
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-2.5-flash
       fallback_3: openrouter/free
-    stage2_session_trigger:  # Deprecated / disabled by default in lifecycle.py:349
+    stage2_session_trigger:  # Gated by trading.schedule.session_trigger_enabled + NewsWatcher/PostReleaseAnalyzer
       primary: gemini-3.5-flash-lite
       provider: gemini
       thinking: low
@@ -2457,16 +2457,6 @@ llm:
     jev_exit_prescreen:
       primary: jev-latest
       max_tokens: 1024
-      temperature: 0.0
-      fallback_1: liquid-d1
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
-      fallback_4: gemini-3.5-flash-lite
-      fallback_5: gemini-3.1-flash-lite
-      fallback_6: openrouter/free
-    jev_thinking_router:
-      primary: jev-latest
-      max_tokens: 65536
       temperature: 0.0
       fallback_1: liquid-d1
       fallback_2: luna-decision
@@ -2986,24 +2976,6 @@ llm:
       fallback_5: deepseek-v4.1-flash
       fallback_6: gemini-2.5-flash-lite
       fallback_7: openrouter/free
-    jev_confluence_gate:
-      primary: jev-latest
-      max_tokens: 512
-      temperature: 0.0
-      fallback_1: liquid-d1
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
-      fallback_4: gemini-3.5-flash-lite
-      fallback_5: openrouter/free
-    jev_session_timing_gate:
-      primary: jev-latest
-      max_tokens: 512
-      temperature: 0.0
-      fallback_1: liquid-d1
-      fallback_2: luna-decision
-      fallback_3: mercury-decide
-      fallback_4: gemini-3.5-flash-lite
-      fallback_5: openrouter/free
     jev_debate_evaluator:
       primary: jev-latest
       thinking:
@@ -3439,7 +3411,6 @@ benchmark:
         - "jev_trigger_validator"
         - "jev_position_guard"
         - "jev_exit_prescreen"
-        - "jev_thinking_router"
         - "stage2_prescreen"
         - "stage1_shadow_check"
       models:

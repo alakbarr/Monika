@@ -548,7 +548,7 @@
 - **Classes**:
   - `class ProfileApplicator`: Generates complete 49-role LLM configuration dictionary based on profile and available keys.
     - `detect_available_providers(env_dict: dict[str, str] | None) -> dict[str, bool]` - *Detect which providers have valid API keys or subscription credentials (zero subprocesses).*
-    - `build_task_roles_config(profile_key: str, available_providers: dict[str, bool] | None) -> dict[str, Any]` - *Build complete task_roles dictionary for all 49 roles deterministically.*
+    - `build_task_roles_config(profile_key: str, available_providers: dict[str, bool] | None) -> dict[str, Any]` - *Build complete task_roles dictionary for all 61 canonical roles deterministically.*
     - `apply_profile_to_settings(settings_path: str, profile_key: str, available_providers: dict[str, bool] | None) -> bool` - *Atomically applies profile to settings.yaml, fully replacing task_roles*
 
 #### `protocols.py` - *Configuration Protocols and Decoupled Extensibility Hooks.*
@@ -571,7 +571,7 @@
   - `get_role_capability_profile(role_name: str) -> RoleCapabilityProfile`: Resolve the immutable capability profile for `role_name`, falling back to fail-closed read-only trading.
   - `validate_all_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Verify all canonical task roles, zero broker write authority, and strictly acyclic legacy aliases.
   - `validate_literal_task_roles_in_src(src_root: Optional[Path | str]) -> List[Tuple[str, int, str, str]]`: AST-scan production source files under `src/monika/` for literal task role strings passed to
-  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Deprecated backward-compatible wrapper around `validate_all_role_profiles` (64 canonical roles).
+  - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Deprecated backward-compatible wrapper around `validate_all_role_profiles` (61 canonical roles).
 
 #### `schemas.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4).*
 - **Path**: [`src/monika/core/config/schemas.py`](src/monika/core/config/schemas.py)
@@ -14175,6 +14175,7 @@
     - `is_model_paid(model_name: str, role_config: Optional[dict], slot_name: Optional[str], ...) -> bool` - *Determines whether a candidate model/slot is paid or free.*
 - **Top-Level Functions**:
   - `get_client_for_task(task_role: str, settings: Optional[dict]) -> BaseLLMClient`
+  - `resolve_task_client_or_fallback(task_role: str, settings: Optional[dict], fallback: Any) -> Any`: Resolve dedicated client for `task_role` when `llm.task_roles` is configured, else return `fallback`.
   - `create_client(model_name: str, settings: dict, role_config: Optional[dict]) -> BaseLLMClient`
 
 #### `nine_router_provider.py` - *NineRouterProvider — Provider untuk 9Router (NymRouter) AI Proxy & Gateway.*

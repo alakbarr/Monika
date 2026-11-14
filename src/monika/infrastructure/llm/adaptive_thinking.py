@@ -86,10 +86,7 @@ class PerSymbolAdaptiveThinkingAllocator:
         "jev_position_guard",
         "jev_telegram_intent",
         "jev_exit_prescreen",
-        "jev_confluence_gate",
-        "jev_session_timing_gate",
         "jev_debate_evaluator",
-        "jev_thinking_router",
         "chat_interactive_fast",
         "summarizer",
         "context_compaction",
@@ -97,7 +94,7 @@ class PerSymbolAdaptiveThinkingAllocator:
     }
 
     # Canonical role-calibrated base thinking budgets (43 non-zero canonical roles;
-    # union with 21 ZERO_THINKING_ROLES covers all 64 ALL_TASK_ROLES with zero overlap).
+    # union with 18 ZERO_THINKING_ROLES covers all 61 ALL_TASK_ROLES with zero overlap).
     ROLE_BASE_BUDGETS: Dict[str, int] = {
         # Stage 1 Macro & Fundamentals
         "stage1_fundamental": 4096,

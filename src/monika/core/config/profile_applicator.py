@@ -4,7 +4,7 @@
 
 """
 Profile Applicator for Monika LLM Task Roles.
-Deterministic, multi-provider mapping for all 64 canonical task roles across 6 operational profiles:
+Deterministic, multi-provider mapping for all 61 canonical task roles across 6 operational profiles:
   1. high_analysis_high_freq: Analisis Tinggi — Frekuensi Tinggi
   2. high_analysis_low_freq:  Analisis Tinggi — Frekuensi Rendah
   3. simple_task_high_freq:   Tugas Sederhana — Frekuensi Tinggi
@@ -72,10 +72,7 @@ ALL_TASK_ROLES = [
     "summarizer",
     "report_synthesizer",
     "pattern_context_verifier",
-    "jev_confluence_gate",
-    "jev_session_timing_gate",
     "jev_debate_evaluator",
-    "jev_thinking_router",
     "strategy_discovery",
     "voice_transcription",
     "coding_agent",
@@ -164,6 +161,13 @@ class ProfileApplicator:
             "groq": bool(env.get("GROQ_API_KEY") or env.get("GROQ_API_KEYS")),
             "deepseek": bool(env.get("DEEPSEEK_API_KEY")),
             "opencode": bool(env.get("OPENCODE_API_KEY")) or has_vault_opencode,
+            "ollama": bool(
+                env.get("OLLAMA_HOST")
+                or env.get("OLLAMA_BASE_URL")
+                or env.get("ENABLE_OLLAMA", "").lower() in ("1", "true", "yes")
+            ),
+            "zai": bool(env.get("ZAI_API_KEY") or env.get("ZAI_API_KEYS") or env.get("GLM_API_KEY")),
+            "openai_compatible": bool(env.get("OPENAI_COMPATIBLE_BASE_URL") or env.get("OPENAI_COMPATIBLE_API_KEY")),
             "codex": has_codex,
             "claude_agent": has_claude_agent,
             "9router": bool(env.get("ENABLE_9ROUTER", "true").lower() in ("1", "true", "yes")),
@@ -176,18 +180,23 @@ class ProfileApplicator:
         available_providers: dict[str, bool] | None = None,
     ) -> dict[str, Any]:
         """
-        Build complete task_roles dictionary for all 49 roles deterministically.
+        Build complete task_roles dictionary for all 61 canonical roles deterministically.
         Ensures NO orphan role falls back to an unconfigured provider.
         """
         if profile_key not in PROFILE_METADATA:
             profile_key = "low_latency_cheap"
 
-        provs = available_providers or cls.detect_available_providers()
-        has_gemini = provs.get("gemini", False)
-        has_anthropic = provs.get("anthropic", False)
-        has_openrouter = provs.get("openrouter", False)
-        has_groq = provs.get("groq", False)
-        has_9router = provs.get("9router", True)
+        provs = available_providers if available_providers is not None else cls.detect_available_providers()
+        has_gemini = bool(provs.get("gemini", False))
+        has_anthropic = bool(provs.get("anthropic", False))
+        has_openai = bool(provs.get("openai", False))
+        has_deepseek = bool(provs.get("deepseek", False))
+        has_zai = bool(provs.get("zai", False))
+        has_openrouter = bool(provs.get("openrouter", False))
+        has_groq = bool(provs.get("groq", False))
+        has_ollama = bool(provs.get("ollama", False))
+        has_openai_compatible = bool(provs.get("openai_compatible", False))
+        has_9router = bool(provs.get("9router", False))
 
         # ── Model Selection Strategy ──────────────────────────────────────────
         # Heavy reasoning models (Judges, Reflections, Macro Synthesis)
@@ -197,9 +206,27 @@ class ProfileApplicator:
         elif has_gemini:
             heavy_primary = "gemini-3.8-flash" if profile_key != "high_analysis_low_freq" else "gemini-3.7-flash"
             heavy_fallback = "gemini-3.5-flash-lite"
+        elif has_anthropic:
+            heavy_primary = "claude-3-5-sonnet"
+            heavy_fallback = "claude-3-5-haiku-20241022"
+        elif has_openai:
+            heavy_primary = "gpt-5.4"
+            heavy_fallback = "gpt-4o-mini"
+        elif has_deepseek:
+            heavy_primary = "deepseek-reasoner"
+            heavy_fallback = "deepseek-chat"
+        elif has_zai:
+            heavy_primary = "zai:glm-5"
+            heavy_fallback = "zai:glm-5.3-flash"
         elif has_openrouter:
             heavy_primary = "openrouter/anthropic/claude-3.5-sonnet"
             heavy_fallback = "openrouter/google/gemini-3.5-flash"
+        elif has_ollama:
+            heavy_primary = "ollama:qwen3:14b"
+            heavy_fallback = "ollama:llama3.2"
+        elif has_openai_compatible:
+            heavy_primary = "openai_compatible:default"
+            heavy_fallback = "openai_compatible:default"
         elif has_9router:
             heavy_primary = "kr/claude-sonnet-4.5"
             heavy_fallback = "kr/claude-sonnet-4.5-thinking"
@@ -218,12 +245,30 @@ class ProfileApplicator:
         elif has_anthropic and "high_analysis" in profile_key:
             debater_primary = "claude-3-5-haiku-20241022"
             debater_fallback = "claude-3-5-sonnet"
+        elif has_openai:
+            debater_primary = "gpt-4o"
+            debater_fallback = "gpt-4o-mini"
+        elif has_deepseek:
+            debater_primary = "deepseek-chat"
+            debater_fallback = "deepseek-reasoner"
+        elif has_zai:
+            debater_primary = "zai:glm-5.3"
+            debater_fallback = "zai:glm-5.3-flash"
         elif has_groq and profile_key in ("simple_task_high_freq", "low_latency_smart"):
             debater_primary = "groq-compound"
             debater_fallback = "groq-compound-mini"
         elif has_openrouter:
             debater_primary = "openrouter/google/gemini-3.5-flash"
             debater_fallback = "openrouter/free"
+        elif has_ollama:
+            debater_primary = "ollama:qwen3:8b"
+            debater_fallback = "ollama:llama3.2"
+        elif has_openai_compatible:
+            debater_primary = "openai_compatible:default"
+            debater_fallback = "openai_compatible:default"
+        elif has_9router:
+            debater_primary = "kr/claude-sonnet-4.5"
+            debater_fallback = "kr/claude-sonnet-4.5-thinking"
         else:
             debater_primary = "gemini-3.5-flash-lite"
             debater_fallback = "gemini-3.1-flash-lite"
@@ -235,9 +280,24 @@ class ProfileApplicator:
         elif has_gemini:
             fast_primary = "gemini-3.5-flash-lite"
             fast_fallback = "gemini-3.1-flash-lite"
+        elif has_openai:
+            fast_primary = "gpt-4o-mini"
+            fast_fallback = "gpt-5.4-nano"
+        elif has_deepseek:
+            fast_primary = "deepseek-chat"
+            fast_fallback = "deepseek-chat"
+        elif has_zai:
+            fast_primary = "zai:glm-5.3-flash"
+            fast_fallback = "zai:glm-4.7"
         elif has_openrouter:
             fast_primary = "openrouter/free"
             fast_fallback = "openrouter/google/gemini-3.5-flash"
+        elif has_ollama:
+            fast_primary = "ollama:llama3.2"
+            fast_fallback = "ollama:qwen3:8b"
+        elif has_openai_compatible:
+            fast_primary = "openai_compatible:default"
+            fast_fallback = "openai_compatible:default"
         elif has_9router:
             fast_primary = "kr/claude-sonnet-4.5"
             fast_fallback = "kr/claude-sonnet-4.5-thinking"
@@ -301,10 +361,7 @@ class ProfileApplicator:
             "jev_position_guard",
             "jev_telegram_intent",
             "jev_exit_prescreen",
-            "jev_confluence_gate",
-            "jev_session_timing_gate",
             "jev_debate_evaluator",
-            "jev_thinking_router",
         }
 
         task_roles_config: dict[str, Any] = {}

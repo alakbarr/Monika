@@ -44,6 +44,10 @@ LEGACY_ROLE_ALIASES: Dict[str, str] = {
     "stage2_second_opinion": "stage2_per_asset_secondary",
     "eval_runner": "adjudication_verifier",
     "cron_assistant": "chat_interactive_balanced",
+    "devops_agent": "coding_agent",
+    "jev_thinking_router": "stage1_shadow_check",
+    "jev_confluence_gate": "stage2_prescreen",
+    "jev_session_timing_gate": "stage2_session_trigger",
     "moa_proposer": "specialist_macro",
     "moa_aggregator": "debate_judge",
     "subagent_macro": "specialist_macro",
@@ -102,10 +106,7 @@ _ZERO_THINKING_SET = frozenset(
         "jev_position_guard",
         "jev_telegram_intent",
         "jev_exit_prescreen",
-        "jev_confluence_gate",
-        "jev_session_timing_gate",
         "jev_debate_evaluator",
-        "jev_thinking_router",
         "pattern_context_verifier",
         "summarizer",
         "context_compaction",
@@ -175,10 +176,7 @@ _JEV_SYSTEM1_ROLES = frozenset(
         "jev_position_guard",
         "jev_telegram_intent",
         "jev_exit_prescreen",
-        "jev_confluence_gate",
-        "jev_session_timing_gate",
         "jev_debate_evaluator",
-        "jev_thinking_router",
     }
 )
 
@@ -372,7 +370,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_cua=False,
             default_thinking_budget=0,
             max_turns=1,
-            max_turn_cost_usd=0.0 if role_name == "jev_thinking_router" else 0.05,
+            max_turn_cost_usd=0.05,
             min_answer_tokens=256,
         )
 
@@ -501,5 +499,5 @@ def validate_literal_task_roles_in_src(src_root: Optional[Path | str] = None) ->
 
 
 def validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]:
-    """Deprecated backward-compatible wrapper around `validate_all_role_profiles` (64 canonical roles)."""
+    """Deprecated backward-compatible wrapper around `validate_all_role_profiles` (61 canonical roles)."""
     return validate_all_role_profiles()

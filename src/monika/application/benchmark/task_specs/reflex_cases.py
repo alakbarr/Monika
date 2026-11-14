@@ -15,8 +15,6 @@ from monika.application.analysis.memory.reflector import REFLECTION_SCHEMA, Trad
 
 from ..db_access import resolved_reflection
 from ..fixture_loader import (
-    get_golden_jev_confluence,
-    get_golden_jev_timing,
     get_golden_trade_reflection,
     load_fixture_json,
 )
@@ -377,113 +375,5 @@ async def _case_jev_exit_prescreen(session: Any, settings: dict[str, Any], ex: A
         expected_answers=expected,
         latency_target_ms=100.0,
         fixture_data=fix,
-        role_kwargs=dict(max_tokens=512, thinking="none", temperature=0.0),
-    )
-
-
-async def _case_jev_confluence_gate(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    use_fixtures = settings.get("_use_fixtures", False)
-    confl = get_golden_jev_confluence() if use_fixtures else {}
-    state = {
-        "symbol": confl.get("symbol", "EURUSD"),
-        "proposed_decision": "BUY",
-        "confluence_score": confl.get("calculated_score", 8.4),
-        "confluence_threshold": confl.get("threshold", 7.0),
-        "factors": ["BOS_BULLISH", "FVG_DEMAND_BOUNCE", "H4_TREND_ALIGNED", "YIELD_SPREAD_SUPPORT"],
-        "discrepancies": 0,
-    }
-    questions = [
-        {
-            "name": "pass_confluence",
-            "type": "Noul",
-            "description": "Does the trade proposal satisfy the required confluence threshold?",
-        },
-        {
-            "name": "confluence_quality",
-            "type": "Score",
-            "range": [1, 5],
-            "description": "1: Marginal, 3: Robust, 5: Pristine High-Conviction",
-        },
-    ]
-    expected = {"pass_confluence": True, "pass_confluence_confidence_min": 0.90, "confluence_quality": 4}
-    return BenchmarkCase(
-        "jev_confluence_gate",
-        "trade_decision",
-        user_prompt="Evaluate trade confluence factors against structural gating threshold.",
-        state=state,
-        questions=questions,
-        expected_answers=expected,
-        latency_target_ms=100.0,
-        role_kwargs=dict(max_tokens=512, thinking="none", temperature=0.0),
-    )
-
-
-async def _case_jev_session_timing_gate(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    use_fixtures = settings.get("_use_fixtures", False)
-    t_state = get_golden_jev_timing() if use_fixtures else {}
-    state = {
-        "current_utc_hour": t_state.get("current_utc_hour", 14),
-        "active_sessions": t_state.get("active_sessions", ["London", "New York"]),
-        "is_overlap": t_state.get("is_overlap", True),
-        "symbol": t_state.get("symbol", "EURUSD"),
-        "near_tier1_event": t_state.get("near_tier1_event", False),
-        "minutes_to_next_tier1": t_state.get("minutes_to_next_tier1", 180),
-    }
-    questions = [
-        {
-            "name": "timing_allowed",
-            "type": "Noul",
-            "description": "Is current session timing permissible for fresh order execution?",
-        },
-        {
-            "name": "liquidity_tier",
-            "type": "Score",
-            "range": [1, 4],
-            "description": "1: Illiquid off-peak, 2: Moderate Asian, 3: High single-session, 4: Peak London-NY overlap",
-        },
-    ]
-    expected = {"timing_allowed": True, "timing_allowed_confidence_min": 0.95, "liquidity_tier": 4}
-    return BenchmarkCase(
-        "jev_session_timing_gate",
-        "risk",
-        user_prompt="Verify session timing and liquidity constraints before execution.",
-        state=state,
-        questions=questions,
-        expected_answers=expected,
-        latency_target_ms=100.0,
-        role_kwargs=dict(max_tokens=512, thinking="none", temperature=0.0),
-    )
-
-
-async def _case_jev_thinking_router(session: Any, settings: dict[str, Any], ex: Any) -> BenchmarkCase:
-    state = {
-        "symbol": "EURUSD",
-        "market_regime": "HIGH_VOLATILITY",
-        "spread_pips": 1.8,
-        "is_major_event_pending": True,
-        "candidate_tasks": ["stage2_per_asset_primary", "debate_judge", "risk_gate"],
-    }
-    questions = [
-        {
-            "name": "enable_deep_thinking",
-            "type": "Noul",
-            "description": "Should extended reasoning/thinking budget be allocated for subsequent analysis stages?",
-        },
-        {
-            "name": "urgency_tier",
-            "type": "Score",
-            "range": [1, 5],
-            "description": "1: Low background routine, 3: Standard cyclical, 5: Critical high-volatility event",
-        },
-    ]
-    expected = {"enable_deep_thinking": True, "enable_deep_thinking_confidence_min": 0.90, "urgency_tier": 5}
-    return BenchmarkCase(
-        "jev_thinking_router",
-        "trade_decision",
-        user_prompt="Determine adaptive reasoning budget and route thinking mode for current market regime.",
-        state=state,
-        questions=questions,
-        expected_answers=expected,
-        latency_target_ms=100.0,
         role_kwargs=dict(max_tokens=512, thinking="none", temperature=0.0),
     )

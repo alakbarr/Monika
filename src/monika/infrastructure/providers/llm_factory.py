@@ -776,6 +776,21 @@ def get_client_for_task(task_role: str, settings: Optional[dict] = None) -> Base
     return factory.get_client_for_task(task_role)
 
 
+def resolve_task_client_or_fallback(
+    task_role: str,
+    settings: Optional[dict] = None,
+    fallback: Any = None,
+) -> Any:
+    """Resolve dedicated client for `task_role` when `llm.task_roles` is configured, else return `fallback`."""
+    task_roles = settings.get("llm", {}).get("task_roles", {}) if isinstance(settings, dict) else {}
+    if isinstance(task_roles, dict) and task_roles:
+        try:
+            return get_client_for_task(task_role, settings)
+        except Exception as exc:
+            logger.debug(f"[LLMFactory] Task client fallback for '{task_role}': {exc}")
+    return fallback
+
+
 def create_client(model_name: str, settings: dict, role_config: Optional[dict] = None) -> BaseLLMClient:
     factory = LLMFactory(settings)
     if not role_config:
@@ -796,4 +811,5 @@ __all__ = [
     "_safe_clone",
     "create_client",
     "get_client_for_task",
+    "resolve_task_client_or_fallback",
 ]

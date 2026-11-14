@@ -11,6 +11,8 @@ and Chief Investment Judge for ad-hoc symbol analysis and trade proposals.
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import logging
 from typing import Any, Optional
 
@@ -22,6 +24,17 @@ from monika.application.analysis.debate.investment_judge import evaluate_debate
 from monika.infrastructure.providers.llm_factory import get_client_for_task
 
 logger = logging.getLogger("TradingAgent.DebateOrchestrator")
+
+_DEBATE_EVAL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "consensus_reached": {"type": "boolean"},
+        "dominant_stance": {"type": "string", "enum": ["BULLISH", "BEARISH", "NEUTRAL_WAIT"]},
+        "debate_quality": {"type": "integer", "minimum": 1, "maximum": 4},
+        "reasoning": {"type": "string"},
+    },
+    "required": ["consensus_reached", "dominant_stance", "debate_quality"],
+}
 
 
 class DebateOrchestrator:
@@ -138,6 +151,39 @@ class DebateOrchestrator:
             claim_dict=bear_dissent,
         )
 
+        jev_evaluation: Optional[dict[str, Any]] = None
+        try:
+            jev_eval_client = get_client_for_task("jev_debate_evaluator", self.settings)
+            classify_fn = getattr(jev_eval_client, "classify_json", None) if jev_eval_client else None
+            if callable(classify_fn):
+                from monika.core.primitives.jev_primitives import build_debate_evaluator_questions
+
+                jev_q = build_debate_evaluator_questions()
+                eval_prompt = (
+                    f"Symbol: {clean_symbol} | Initial Stance: {initial_decision} | "
+                    f"Regime: {original_context['market_regime']}\n"
+                    f"Bull Thesis: {b_thesis[:1000]}\n"
+                    f"Bear Dissent: {br_thesis[:1000]}"
+                )
+                call_res = classify_fn(
+                    prompt=eval_prompt,
+                    system_prompt=(
+                        "Evaluate specialist debate coherence, dominant stance, and analytical rigor "
+                        "between bull advocacy and bear dissent."
+                    ),
+                    schema=_DEBATE_EVAL_SCHEMA,
+                    jev_questions=jev_q,
+                    temperature=0.0,
+                )
+                raw_eval = await asyncio.wait_for(call_res, timeout=5.0) if inspect.isawaitable(call_res) else None
+                if isinstance(raw_eval, dict) and raw_eval:
+                    jev_evaluation = raw_eval
+                    original_context["jev_evaluation"] = jev_evaluation
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.debug(f"[{clean_symbol}] Non-fatal jev_debate_evaluator skipped: {e}")
+
         executor = None
         if session is not None:
             try:
@@ -198,6 +244,7 @@ class DebateOrchestrator:
                         "market_regime": original_context.get("market_regime"),
                         "vix": vix_val,
                         "initial_decision": initial_decision,
+                        **({"jev_evaluation": jev_evaluation} if jev_evaluation else {}),
                     },
                 )
                 session.add(t_record)
@@ -219,6 +266,7 @@ class DebateOrchestrator:
             "entry_zone": judge_verdict.get("recommended_entry_zone"),
             "stop_loss": judge_verdict.get("recommended_sl"),
             "take_profit": judge_verdict.get("recommended_tp"),
+            "jev_evaluation": jev_evaluation,
             "transcript_id": transcript_id,
             "transcript": [
                 {"role": "bull_specialist", "content": bull_summary},

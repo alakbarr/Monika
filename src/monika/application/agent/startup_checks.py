@@ -994,25 +994,19 @@ class StartupChecker:
             "stage2_per_asset_secondary",
             "chat_telegram",
             "stage2_prescreen",
+            "debate_judge",
+            "coding_agent",
+            "plan_architect",
+            "code_reviewer",
+            "repo_researcher",
+            "cua_desktop_operator",
+            "deep_research",
         ]
         task_roles_cfg = self.settings.get("llm", {}).get("task_roles", {})
-        # Tool-bearing roles must never fall back to a provider without tool calling
-        # (OllamaProvider.run_tool_agent raises NotImplementedError mid-cycle).
-        tool_bearing_roles = {
-            "stage1_fundamental",
-            "stage1_escalation",
-            "stage2_per_asset_primary",
-            "stage2_per_asset_secondary",
-            "chat_telegram",
-            "stage2_prescreen",
-            "stage2_session_trigger",
-            "specialist_technical",
-            "specialist_sentiment",
-            "specialist_macro",
-            "news_digest",
-            "cot_precompute",
-        }
+        from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES
         from monika.infrastructure.providers.llm_factory import LLMFactory
+
+        tool_bearing_roles = {r for r, prof in ROLE_CAPABILITY_PROFILES.items() if prof.allowed_tool_categories}
 
         resolver = LLMFactory(self.settings)
         for role in critical_roles:
@@ -1032,12 +1026,22 @@ class StartupChecker:
                     continue
                 if role in tool_bearing_roles:
                     provider = resolver._resolve_provider(model_name, role_cfg, slot)
-                    if provider == "ollama":
-                        logger.error(
-                            f'[STARTUP CHECK FAIL] task_roles.{role}.{slot}="{model_name}" '
-                            f'resolves to provider "ollama" which does not support tool calling.'
-                        )
-                        ok = False
+                    cat_entry = catalog.get(model_name) or catalog.get(clean_name) or {}
+                    explicit_tools = cat_entry.get("supports_tool_calling") if isinstance(cat_entry, dict) else None
+                    if explicit_tools is False:
+                        if provider == "ollama":
+                            # OllamaProvider subclasses OpenAIProvider (native tool calling + XML fallback)
+                            warnings.append(
+                                f'task_roles.{role}.{slot}="{model_name}" (provider="ollama") '
+                                f"has supports_tool_calling=false; relying on XML fallback."
+                            )
+                            logger.warning(f"  [WARN] {warnings[-1]}")
+                        else:
+                            logger.error(
+                                f'[STARTUP CHECK FAIL] task_roles.{role}.{slot}="{model_name}" '
+                                f'(provider="{provider}") has supports_tool_calling=false.'
+                            )
+                            ok = False
 
         try:
             import anthropic

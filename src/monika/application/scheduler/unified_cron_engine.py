@@ -31,6 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from monika.application.scheduler.cron_nlp_parser import MARKET_SESSIONS_UTC, parse_natural_schedule
+from monika.core.config.role_profiles import resolve_canonical_task_role
 
 logger = logging.getLogger("TradingAgent.Scheduler.UnifiedCronEngine")
 
@@ -127,7 +128,7 @@ class UnifiedCronJob:
     no_agent: bool = False
     pending_slot: bool = False
     timeout_seconds: float = 300.0
-    task_role: str = "cron_assistant"
+    task_role: str = "chat_interactive_balanced"
     capability_scope: str = "read_only"
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -381,7 +382,7 @@ class UnifiedCronEngine:
         metadata: Optional[Dict[str, Any]] = None,
         tzid: str = "UTC",
         caller_is_subagent: bool = False,
-        task_role: str = "cron_assistant",
+        task_role: str = "chat_interactive_balanced",
         capability_scope: str = "read_only",
     ) -> UnifiedCronJob:
         """
@@ -413,7 +414,8 @@ class UnifiedCronEngine:
             raise ValueError(
                 f"Invalid cron capability_scope '{capability_scope}'. Allowed: {sorted(ALLOWED_CRON_CAPABILITY_SCOPES)}"
             )
-        normalized_role = str(task_role or "cron_assistant").strip() or "cron_assistant"
+        raw_role = str(task_role or "chat_interactive_balanced").strip() or "chat_interactive_balanced"
+        normalized_role = resolve_canonical_task_role(raw_role, warn=False)
 
         next_run, desc = self.parse_schedule_expression(
             schedule_expression,
@@ -772,15 +774,20 @@ class UnifiedCronEngine:
 
                     job_meta = job.metadata if isinstance(job.metadata, dict) else {}
                     scope = str(job.capability_scope or job_meta.get("capability_scope") or "read_only").strip().lower()
-                    role = (
-                        str(job.task_role or job_meta.get("task_role") or "cron_assistant").strip() or "cron_assistant"
+                    raw_role = (
+                        str(job.task_role or job_meta.get("task_role") or "chat_interactive_balanced").strip()
+                        or "chat_interactive_balanced"
                     )
+                    role = resolve_canonical_task_role(raw_role, warn=False)
                     if scope not in ALLOWED_CRON_CAPABILITY_SCOPES:
                         raise PermissionError(
                             f"Autonomous cron job '{job.job_id}' rejected: unsupported capability_scope '{scope}'."
                         )
 
-                    if role in ("coding_agent", "plan_architect", "devops_agent") or scope == "coding_readonly":
+                    if (
+                        role in ("coding_agent", "plan_architect", "code_reviewer", "repo_researcher")
+                        or scope == "coding_readonly"
+                    ):
                         domain_profile = "coding"
                     elif "research" in role:
                         domain_profile = "research"
@@ -1322,7 +1329,9 @@ class UnifiedCronEngine:
                 no_agent=bool(d.get("no_agent", 0)),
                 pending_slot=bool(d.get("pending_slot", 0)),
                 timeout_seconds=float(d.get("timeout_seconds", 300.0)) if d.get("timeout_seconds") else 300.0,
-                task_role=str(meta.get("task_role") or "cron_assistant"),
+                task_role=resolve_canonical_task_role(
+                    str(meta.get("task_role") or "chat_interactive_balanced"), warn=False
+                ),
                 capability_scope=str(meta.get("capability_scope") or "read_only"),
                 metadata=meta,
             )
@@ -1345,7 +1354,9 @@ class UnifiedCronEngine:
             no_agent=bool(row[14]),
             pending_slot=bool(row[15]),
             timeout_seconds=float(row[16]) if row[16] else 300.0,
-            task_role=str(meta_tuple.get("task_role") or "cron_assistant"),
+            task_role=resolve_canonical_task_role(
+                str(meta_tuple.get("task_role") or "chat_interactive_balanced"), warn=False
+            ),
             capability_scope=str(meta_tuple.get("capability_scope") or "read_only"),
             metadata=meta_tuple,
         )

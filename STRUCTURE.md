@@ -3059,7 +3059,8 @@ Monika/
 │   │   │   ├── llm/
 │   │   │   │   ├── test_cache_threshold_and_capabilities.py
 │   │   │   │   ├── test_caveman_compressor.py
-│   │   │   │   └── test_kv_cache_invariance.py
+│   │   │   │   ├── test_kv_cache_invariance.py
+│   │   │   │   └── test_phase1a_thinking_and_headroom_ssot.py
 │   │   │   ├── lsp/
 │   │   │   │   └── test_lsp_service.py
 │   │   │   └── providers/
@@ -3439,4 +3440,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3109
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3110

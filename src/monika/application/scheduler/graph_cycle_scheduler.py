@@ -341,7 +341,6 @@ class GraphCycleScheduler(CycleScheduler):
     async def _should_run_session_trigger(self) -> tuple[bool, str]:
         if not self.settings.get("trading", {}).get("schedule", {}).get("session_trigger_enabled", False):
             return False, "session_trigger_disabled_by_config"
-        return False, "session_trigger_disabled"
 
         now = datetime.now(timezone.utc)
         weekday = now.weekday()

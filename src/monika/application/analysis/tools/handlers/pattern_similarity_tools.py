@@ -51,6 +51,7 @@ class ScanPatternSimilarityHandler(ToolHandler):
 
         try:
             from monika.domain.indicators.pattern_similarity import PatternSimilarityEngine
+            from monika.infrastructure.providers.llm_factory import resolve_task_client_or_fallback
 
             settings = getattr(executor, "settings", {}) or {}
             engine = PatternSimilarityEngine(session=session, settings=settings)
@@ -60,7 +61,11 @@ class ScanPatternSimilarityHandler(ToolHandler):
                 tf = timeframes[0] if timeframes else "D1"
                 return await engine.compare_specific_date(symbol=symbol, target_date_str=compare_to_date, timeframe=tf)
 
-            llm_client = getattr(executor, "llm_client", None)
+            llm_client = resolve_task_client_or_fallback(
+                "pattern_context_verifier",
+                settings,
+                fallback=getattr(executor, "llm_client", None),
+            )
             result = await engine.screen(symbol=symbol, timeframes=timeframes, llm_client=llm_client)
             return result.format_for_prompt()
         except Exception as e:
