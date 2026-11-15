@@ -3238,6 +3238,7 @@ Monika/
 │   ├── test_phase2c_playwright_aria_and_acp_cancel.py
 │   ├── test_phase2d_cron_cli_rbac_and_telegram_lifecycle.py
 │   ├── test_phase3_small_and_free_model_resilience.py
+│   ├── test_phase4_benchmark_and_fail_closed_swarm.py
 │   ├── test_phase_2_remediation.py
 │   ├── test_platform_compat.py
 │   ├── test_process_guardian.py
@@ -3460,4 +3461,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3130
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3131
