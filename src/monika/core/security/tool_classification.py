@@ -4,7 +4,128 @@ from __future__ import annotations
 
 from enum import Enum
 import re
-from typing import Any, Dict, FrozenSet, Optional
+from typing import Any, Dict, FrozenSet, Iterable, Optional, Tuple
+
+
+class ToolCategory(str, Enum):
+    """Canonical single-source-of-truth tool categories across RoleCapabilityProfile and registries."""
+
+    CORE = "CORE"
+    CODING = "CODING"
+    SHELL = "SHELL"
+    FILESYSTEM = "FILESYSTEM"
+    GIT = "GIT"
+    SEARCH = "SEARCH"
+    CUA = "CUA"
+    BROWSER = "BROWSER"
+    WEB = "WEB"
+    MACRO = "MACRO"
+    TECHNICAL = "TECHNICAL"
+    SENTIMENT = "SENTIMENT"
+    POSITION = "POSITION"
+    EXECUTION = "EXECUTION"
+    MEMORY = "MEMORY"
+    MULTI_AGENT = "MULTI_AGENT"
+    TASK_MANAGEMENT = "TASK_MANAGEMENT"
+    INTERACTIVE = "INTERACTIVE"
+    GENERAL = "GENERAL"
+
+
+TOOL_CATEGORY_ALIASES: Dict[str, str] = {
+    "DEVELOPMENT": ToolCategory.CODING.value,
+    "COMPUTATION": ToolCategory.CODING.value,
+    "SYSTEM": ToolCategory.SHELL.value,
+    "SYSTEM_AUTOMATION": ToolCategory.CUA.value,
+    "RESEARCH": ToolCategory.WEB.value,
+    "MARKET_ANALYSIS": ToolCategory.TECHNICAL.value,
+    "MARKET_DATA": ToolCategory.TECHNICAL.value,
+    "ANALYSIS": ToolCategory.TECHNICAL.value,
+    "TRADING_HOURS": ToolCategory.TECHNICAL.value,
+    "RISK": ToolCategory.POSITION.value,
+    "INTEL": ToolCategory.POSITION.value,
+    "REPORTING": ToolCategory.POSITION.value,
+    "KNOWLEDGE": ToolCategory.MEMORY.value,
+    "TRADING": ToolCategory.EXECUTION.value,
+    "GEOPOLITICAL": ToolCategory.MACRO.value,
+    "DATA_SHOCK": ToolCategory.MACRO.value,
+}
+
+# Core harness discovery, planning, telemetry, deliverable, and submission tools accessible to any role with CORE.
+CORE_META_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "tool_search",
+        "search_tools",
+        "describe_tool",
+        "load_tool_category",
+        "retrieve_spilled_context",
+        "todo_write",
+        "manage_todo",
+        "present_deliverables",
+        "ask_question",
+        "clarify",
+        "enter_plan_mode",
+        "propose_plan",
+        "exit_plan_mode",
+        "update_scratchpad",
+        "read_scratchpad",
+        "submit_asset_analysis",
+        "submit_fundamental_brief",
+        "get_market_quote",
+        "get_open_positions",
+        "calculate_position_size",
+        "calculate_margin",
+        "get_system_health",
+        "get_token_usage_and_costs",
+        "get_edge_tracker_status",
+        "get_calibration_status",
+        "get_conversation_history",
+        "get_recent_activity",
+        "get_latency_breakdown",
+    }
+)
+
+
+def normalize_tool_category(raw_category: str, *, tool_name: Optional[str] = None) -> str:
+    """Normalize any tool category or legacy synonym into its canonical ToolCategory string."""
+    if tool_name and tool_name.strip().lower() in CORE_META_TOOLS:
+        return ToolCategory.CORE.value
+    upper = (raw_category or "").strip().upper()
+    if not upper:
+        return ToolCategory.GENERAL.value
+    return TOOL_CATEGORY_ALIASES.get(upper, upper)
+
+
+def expand_category_aliases(raw_category: str) -> Tuple[str, ...]:
+    """Return a category along with its canonical target and any legacy synonyms sharing that target."""
+    canon = normalize_tool_category(raw_category)
+    raw_upper = (raw_category or "").strip().upper()
+    variants: list[str] = []
+    for candidate in (canon, raw_upper):
+        if candidate and candidate not in variants:
+            variants.append(candidate)
+    for alias, target in TOOL_CATEGORY_ALIASES.items():
+        if target == canon and alias not in variants:
+            variants.append(alias)
+    return tuple(variants)
+
+
+def is_tool_category_allowed(
+    tool_category: str,
+    allowed_categories: Iterable[str],
+    *,
+    tool_name: Optional[str] = None,
+) -> bool:
+    """Symmetrically check whether a tool category (or synonym) is permitted for a role."""
+    allowed_tuple = tuple(allowed_categories or ())
+    if not allowed_tuple:
+        return False
+    canon_tool_cat = normalize_tool_category(tool_category, tool_name=tool_name)
+    canon_allowed = {normalize_tool_category(c) for c in allowed_tuple if c}
+    if canon_tool_cat in canon_allowed:
+        return True
+    if canon_tool_cat == ToolCategory.GENERAL.value and ToolCategory.CORE.value in canon_allowed:
+        return True
+    return False
 
 
 class ToolCapability(str, Enum):

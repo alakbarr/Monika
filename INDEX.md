@@ -1066,8 +1066,12 @@
 #### `tool_classification.py` - *Canonical ToolCapability classification contract across core, domain, application, and infrastructure.*
 - **Path**: [`src/monika/core/security/tool_classification.py`](src/monika/core/security/tool_classification.py)
 - **Classes**:
+  - `class ToolCategory(str, Enum)`: Canonical single-source-of-truth tool categories across RoleCapabilityProfile and registries.
   - `class ToolCapability(str, Enum)`: Single authoritative capability classification for every tool in Monika.
 - **Top-Level Functions**:
+  - `normalize_tool_category(raw_category: str) -> str`: Normalize any tool category or legacy synonym into its canonical ToolCategory string.
+  - `expand_category_aliases(raw_category: str) -> Tuple[str, ...]`: Return a category along with its canonical target and any legacy synonyms sharing that target.
+  - `is_tool_category_allowed(tool_category: str, allowed_categories: Iterable[str]) -> bool`: Symmetrically check whether a tool category (or synonym) is permitted for a role.
   - `is_in_plan_mode(context: Optional[Any]) -> Optional[bool]`: Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode').
   - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
   - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.

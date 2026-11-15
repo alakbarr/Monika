@@ -151,6 +151,21 @@ class ProgressiveToolRegistry:
             "run_monte_carlo_simulation",
         ],
         "KNOWLEDGE": ["skills_list", "skill_view", "create_skill", "get_market_chronicle"],
+        "MEMORY": ["skills_list", "skill_view", "create_skill", "get_market_chronicle"],
+        "CORE": [
+            "search_tools",
+            "tool_search",
+            "describe_tool",
+            "load_tool_category",
+            "get_market_quote",
+            "calculate_position_size",
+        ],
+        "CODING": ["execute_code", "apply_file_patch", "patch", "lsp_query", "run_python_script"],
+        "SHELL": ["terminal", "process_manage", "terminal_interactive_start", "terminal_interactive_read"],
+        "FILESYSTEM": ["read_file", "write_file", "patch", "search_files", "list_dir"],
+        "CUA": ["computer_use"],
+        "BROWSER": ["browser_navigate", "browser_snapshot", "browser_click", "browser_type"],
+        "WEB": ["web_search", "read_url", "browser"],
     }
 
     def __init__(self, tools_list: Optional[List[Dict[str, Any]]] = None):
@@ -328,8 +343,18 @@ class ProgressiveToolRegistry:
         Dynamically retrieves full schemas for a tool category across static CATEGORY_MAP
         and canonical UnifiedToolRegistry entries.
         """
+        from monika.core.security.tool_classification import expand_category_aliases, normalize_tool_category
+
         cat_upper = (category or "").strip().upper()
-        tool_names = self.CATEGORY_MAP.get(cat_upper, [])
+        canon_cat = normalize_tool_category(cat_upper)
+        expanded_cats = expand_category_aliases(cat_upper)
+
+        tool_names: List[str] = []
+        for c_key in (cat_upper, canon_cat, *expanded_cats):
+            for tn in self.CATEGORY_MAP.get(c_key, []):
+                if tn not in tool_names:
+                    tool_names.append(tn)
+
         schemas: List[Dict[str, Any]] = []
         seen: set[str] = set()
         for name in tool_names:
@@ -341,16 +366,23 @@ class ProgressiveToolRegistry:
         try:
             from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
-            category_aliases: Dict[str, tuple[str, ...]] = {
+            unified_tool_registry._ensure_builtins_loaded()
+            extra_map: Dict[str, tuple[str, ...]] = {
                 "CODING": ("CODING", "DEVELOPMENT", "COMPUTATION", "FILESYSTEM", "GIT"),
-                "SEARCH": ("FILESYSTEM", "RESEARCH", "WEB"),
-                "CUA": ("SYSTEM_AUTOMATION", "SYSTEM", "WEB"),
+                "SHELL": ("SHELL", "SYSTEM"),
+                "SEARCH": ("SEARCH", "FILESYSTEM", "RESEARCH", "WEB"),
+                "CUA": ("CUA", "SYSTEM_AUTOMATION", "WEB"),
                 "WEB": ("WEB", "RESEARCH"),
                 "MEMORY": ("KNOWLEDGE", "MEMORY"),
+                "TECHNICAL": ("TECHNICAL", "MARKET_ANALYSIS"),
+                "EXECUTION": ("EXECUTION", "TRADING"),
             }
-            target_cats = category_aliases.get(cat_upper, (cat_upper,))
+            target_cats = set(expanded_cats) | set(extra_map.get(canon_cat, ()))
             for entry in unified_tool_registry.list_entries(only_available=False):
-                if (entry.category or "").upper() in target_cats and entry.name not in seen:
+                entry_cat = (entry.category or "").upper()
+                if (
+                    entry_cat in target_cats or normalize_tool_category(entry_cat) == canon_cat
+                ) and entry.name not in seen:
                     schemas.append(entry.get_anthropic_schema())
                     seen.add(entry.name)
         except Exception:

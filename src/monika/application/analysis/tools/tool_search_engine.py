@@ -147,11 +147,17 @@ class ToolSearchEngine:
     def load_category(self, category_name: str) -> List[str]:
         """
         Mounts all tools belonging to a category pack into the active toolset.
+        Matches both raw category names and canonical ToolCategory synonyms.
         """
-        cat_upper = category_name.upper()
+        from monika.core.security.tool_classification import expand_category_aliases, normalize_tool_category
+
+        cat_upper = (category_name or "").upper()
+        canon_cat = normalize_tool_category(cat_upper)
+        target_cats = set(expand_category_aliases(cat_upper))
         loaded = []
         for name, record in self._tools.items():
-            if record.category == cat_upper:
+            rec_cat = (record.category or "").upper()
+            if rec_cat in target_cats or normalize_tool_category(rec_cat, tool_name=name) == canon_cat:
                 self._active_tools.add(name)
                 record.is_active = True
                 loaded.append(name)

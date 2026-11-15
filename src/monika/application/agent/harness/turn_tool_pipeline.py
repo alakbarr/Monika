@@ -972,6 +972,12 @@ class TurnToolPipeline:
                 res_obj["_turn_failure_diagnostic"] = err_diag.to_dict()
                 res_obj.setdefault("diagnostic_directive", err_diag.format_directive())
 
+            if c_name == "load_tool_category":
+                if isinstance(res_obj, str):
+                    try:
+                        res_obj = json.loads(res_obj)
+                    except ValueError, TypeError:
+                        res_obj = None
             if c_name == "load_tool_category" and isinstance(res_obj, dict):
                 new_schemas = res_obj.get("schemas", [])
                 if isinstance(new_schemas, list):

@@ -84,7 +84,8 @@ class LoadToolCategoryInput(BaseModel):
 
 @unified_tool_registry.register(
     name="tool_search",
-    category="SYSTEM",
+    category="CORE",
+    aliases=["search_tools"],
     input_model=ToolSearchInput,
 )
 async def handle_tool_search(
@@ -105,7 +106,8 @@ async def handle_tool_search(
 
 @unified_tool_registry.register(
     name="describe_tool",
-    category="SYSTEM",
+    category="CORE",
+    aliases=["tool_describe"],
     input_model=DescribeToolInput,
 )
 async def handle_describe_tool(
@@ -123,7 +125,8 @@ async def handle_describe_tool(
 
 @unified_tool_registry.register(
     name="load_tool_category",
-    category="SYSTEM",
+    category="CORE",
+    aliases=["load_category"],
     input_model=LoadToolCategoryInput,
 )
 async def handle_load_tool_category(

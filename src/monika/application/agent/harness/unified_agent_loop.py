@@ -969,23 +969,65 @@ class UnifiedAgentLoop:
             return str(getattr(ve, "message", ve))
         return None
 
+    @staticmethod
+    def _resolve_registered_tool_category(tool_name: str) -> Optional[str]:
+        """Resolve canonical ToolCategory for known registered tools; returns None for ad-hoc mock tools."""
+        t_clean = (tool_name or "").strip()
+        if not t_clean:
+            return None
+        from monika.core.security.tool_classification import CORE_META_TOOLS, normalize_tool_category
+
+        if t_clean.lower() in CORE_META_TOOLS:
+            return "CORE"
+        try:
+            from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+            unified_tool_registry._ensure_builtins_loaded()
+            canon_name = unified_tool_registry.resolve_name(t_clean)
+            entry = unified_tool_registry.get_tool(canon_name or t_clean)
+            if entry is not None and entry.category:
+                return normalize_tool_category(entry.category, tool_name=entry.name)
+        except Exception:
+            pass
+        try:
+            from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
+
+            t_lower = t_clean.lower()
+            for cat_name, cat_tools in ProgressiveToolRegistry.CATEGORY_MAP.items():
+                if any(tn.lower() == t_lower for tn in cat_tools):
+                    return normalize_tool_category(cat_name, tool_name=t_clean)
+        except Exception:
+            pass
+        return None
+
     def _filter_loaded_tools_for_role(self, category: str, schemas: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Filter dynamically loaded category schemas against restricted RoleCapabilityProfile."""
         if not self.task_role:
             return schemas
         try:
             from monika.core.config.role_profiles import ROLE_CAPABILITY_PROFILES, resolve_canonical_task_role
+            from monika.core.security.tool_classification import is_tool_category_allowed, normalize_tool_category
 
             canon_role = resolve_canonical_task_role(self.task_role, warn=False)
             profile = ROLE_CAPABILITY_PROFILES.get(canon_role)
             if profile is not None:
-                allowed_cats = {c.upper() for c in profile.allowed_tool_categories}
                 cat_upper = (category or "").strip().upper()
-                if cat_upper and cat_upper not in allowed_cats:
-                    logger.warning(
-                        f"[UnifiedAgentLoop] Role '{canon_role}' blocked from loading disallowed tool category '{cat_upper}'."
-                    )
-                    return []
+                if cat_upper and cat_upper != "DYNAMIC":
+                    if not is_tool_category_allowed(cat_upper, profile.allowed_tool_categories):
+                        logger.warning(
+                            f"[UnifiedAgentLoop] Role '{canon_role}' blocked from loading disallowed tool category '{normalize_tool_category(cat_upper)}'."
+                        )
+                        return []
+                filtered: List[Dict[str, Any]] = []
+                for schema in schemas:
+                    s_name = self._schema_tool_name(schema)
+                    tool_cat = self._resolve_registered_tool_category(s_name)
+                    if tool_cat and not is_tool_category_allowed(
+                        tool_cat, profile.allowed_tool_categories, tool_name=s_name
+                    ):
+                        continue
+                    filtered.append(schema)
+                return filtered
         except Exception as exc:
             logger.debug(f"[UnifiedAgentLoop] Role tool filter skipped for '{category}': {exc}")
         return schemas
@@ -1528,6 +1570,11 @@ class UnifiedAgentLoop:
         effective_guard_ctx = guard_context if guard_context is not None else self.guard_context
         t_lower = (tool_name or "").strip().lower()
         scoped_deliverable_allowed = False
+        is_interactive_proposal = (
+            tool_name == "propose_action"
+            and effective_guard_ctx.get("interactive_chat") is True
+            and is_in_plan_mode(effective_guard_ctx) is not True
+        )
 
         # RoleCapabilityProfile fail-closed gate for configured task roles
         if self.task_role:
@@ -1539,7 +1586,46 @@ class UnifiedAgentLoop:
 
             canonical_role = resolve_canonical_task_role(self.task_role, warn=False)
             if canonical_role in ROLE_CAPABILITY_PROFILES:
+                from monika.core.security.tool_classification import is_tool_category_allowed
+
                 cap_profile = get_role_capability_profile(canonical_role)
+                if not cap_profile.allowed_tool_categories:
+                    return ToolCallOutcome(
+                        call_id=call_id,
+                        name=tool_name,
+                        content=json.dumps(
+                            {
+                                "status": "blocked_by_role_capability",
+                                "role": canonical_role,
+                                "error": f"Role '{canonical_role}' does not permit tool execution (allowed_tool_categories is empty).",
+                            }
+                        ),
+                        is_error=True,
+                        error_code="ROLE_CAPABILITY_DENIED",
+                    )
+                resolved_cat = self._resolve_registered_tool_category(tool_name)
+                if (
+                    not is_interactive_proposal
+                    and resolved_cat
+                    and not is_tool_category_allowed(
+                        resolved_cat, cap_profile.allowed_tool_categories, tool_name=tool_name
+                    )
+                ):
+                    return ToolCallOutcome(
+                        call_id=call_id,
+                        name=tool_name,
+                        content=json.dumps(
+                            {
+                                "status": "blocked_by_role_capability",
+                                "role": canonical_role,
+                                "tool": tool_name,
+                                "category": resolved_cat,
+                                "error": f"Role '{canonical_role}' is not permitted to invoke tool '{tool_name}' in category '{resolved_cat}'.",
+                            }
+                        ),
+                        is_error=True,
+                        error_code="ROLE_CAPABILITY_DENIED",
+                    )
                 if t_lower == "computer_use" and not cap_profile.allow_cua:
                     return ToolCallOutcome(
                         call_id=call_id,
