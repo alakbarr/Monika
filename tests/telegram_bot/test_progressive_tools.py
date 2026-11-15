@@ -26,13 +26,18 @@ def test_chat_tool_router_progressive_loading():
     tools_greet = router.route_tools_for_query("Halo selamat pagi")
     assert len(tools_greet) == 0
 
-    # 4. Kueri ambigu / tidak terklasifikasi -> Core Primitives (6 tools), BUKAN 36 tools!
+    # 4a. Kueri ambigu domain-netral -> Domain-neutral General Primitives (7 tools), BUKAN trading bias!
     tools_ambiguous = router.route_tools_for_query("Menurutmu bagaimana kondisi sekarang?")
-    assert len(tools_ambiguous) == 6
-    tool_names_ambiguous = [t["name"] for t in tools_ambiguous]
-    assert "get_account_info" in tool_names_ambiguous
-    assert "propose_action" in tool_names_ambiguous
-    assert "get_market_session" in tool_names_ambiguous
+    assert len(tools_ambiguous) == len(router.GENERAL_TOOL_NAMES)
+    tool_names_ambiguous = {t["name"] for t in tools_ambiguous}
+    assert {"web_search", "read_url", "read_file", "search_tools", "get_system_health"} <= tool_names_ambiguous
+    assert "propose_action" not in tool_names_ambiguous
+
+    # 4b. Kueri ambigu dengan explicit domain='trading' -> Trading Core Primitives (terbatas, bukan 36+ tools)
+    tools_ambiguous_trading = router.route_tools_for_query("Menurutmu bagaimana kondisi sekarang?", domain="trading")
+    assert 6 <= len(tools_ambiguous_trading) <= router.MAX_ROUTED_TOOLS
+    tool_names_trading_fb = {t["name"] for t in tools_ambiguous_trading}
+    assert {"get_account_info", "propose_action", "get_market_session"} <= tool_names_trading_fb
 
     # 5. Kueri kompleks multi-domain (>= 3 domain) -> bounded union, bukan full catalog
     complex_query = (
