@@ -321,8 +321,16 @@ class FundamentalStage:
             assembler = PromptAssembler(self.settings)
             is_agentic = bool(self.settings.get("analysis", {}).get("agentic", {}).get("enabled", True))
             if is_agentic:
+                s1_model = str(getattr(self.client, "model", None) or getattr(self.client, "model_name", None) or "")
+                s1_prov = str(
+                    getattr(self.client, "provider_name", None) or getattr(self.client, "provider", None) or ""
+                )
                 agentic_sys, agentic_user = assembler.assemble_stage1_agentic(
-                    core_memory=core_memory, behavioral_alert=dynamic_system_notes
+                    core_memory=core_memory,
+                    behavioral_alert=dynamic_system_notes,
+                    model_name=s1_model,
+                    provider_name=s1_prov,
+                    task_role="stage1_fundamental",
                 )
                 system_prompt = agentic_sys
                 effective_system_prompt = agentic_sys
@@ -651,6 +659,8 @@ class FundamentalStage:
                     extra_context=extra_context,
                     prefetch_satisfied_tools=prefetch_satisfied_tools,
                     max_tool_turns=stage1_max_turns,
+                    task_role="stage1_fundamental",
+                    domain_profile="trading",
                 )
                 if result.get("success"):
                     break
@@ -741,6 +751,8 @@ class FundamentalStage:
                         max_tool_turns=stage1_max_turns,
                         stage_name="fundamental",
                         prefetch_satisfied_tools=prefetch_satisfied_tools,
+                        task_role="stage1_fundamental",
+                        domain_profile="trading",
                     )
 
                     if fallback_result["success"]:
@@ -1042,6 +1054,8 @@ INSTRUCTIONS:
                             tools=tools_to_use,
                             stage_name="fundamental",
                             prefetch_satisfied_tools=prefetch_satisfied_tools,
+                            task_role="stage1_escalation",
+                            domain_profile="trading",
                         )
 
                         if esc_result["success"]:

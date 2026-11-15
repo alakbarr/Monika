@@ -84,6 +84,7 @@ class RoleCapabilityProfile:
     allowed_tool_categories: Tuple[str, ...]
     allow_broker_write: bool = False
     allow_filesystem_write: bool = False
+    allow_deliverable_write: bool = False
     allow_cua: bool = False
     default_thinking_budget: int = 1024
     max_turns: int = 15
@@ -266,6 +267,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             ),
             allow_broker_write=False,
             allow_filesystem_write=False,
+            allow_deliverable_write=role_name in ("report_synthesizer", "deep_research_synthesizer"),
             allow_cua=False,
             default_thinking_budget=res_budget,
             max_turns=30,
@@ -296,6 +298,8 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             ),
             allow_broker_write=False,
             allow_filesystem_write=False,
+            allow_deliverable_write=role_name
+            in ("chat_interactive_balanced", "chat_interactive_reasoning", "chat_interactive_pro"),
             allow_cua=False,
             default_thinking_budget=budget,
             max_turns=20 if ("complex" in role_name or "reasoning" in role_name or "pro" in role_name) else 12,
@@ -310,6 +314,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allowed_tool_categories=(),
             allow_broker_write=False,
             allow_filesystem_write=False,
+            allow_deliverable_write=False,
             allow_cua=False,
             default_thinking_budget=0,
             max_turns=1,
@@ -325,6 +330,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
                 allowed_tool_categories=("CORE", "MEMORY"),
                 allow_broker_write=False,
                 allow_filesystem_write=False,
+                allow_deliverable_write=False,
                 allow_cua=False,
                 default_thinking_budget=0,
                 max_turns=1,
@@ -337,6 +343,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allowed_tool_categories=("CORE", "MEMORY", "MACRO"),
             allow_broker_write=False,
             allow_filesystem_write=False,
+            allow_deliverable_write=False,
             allow_cua=False,
             default_thinking_budget=2048,
             max_turns=3,
@@ -373,6 +380,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allowed_tool_categories=cats,
             allow_broker_write=False,
             allow_filesystem_write=False,
+            allow_deliverable_write=False,
             allow_cua=False,
             default_thinking_budget=budget,
             max_turns=sub_max_turns,
@@ -387,6 +395,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allowed_tool_categories=(),
             allow_broker_write=False,
             allow_filesystem_write=False,
+            allow_deliverable_write=False,
             allow_cua=False,
             default_thinking_budget=0,
             max_turns=1,
@@ -403,6 +412,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allowed_tool_categories=(),
             allow_broker_write=False,
             allow_filesystem_write=False,
+            allow_deliverable_write=False,
             allow_cua=False,
             default_thinking_budget=default_budget,
             max_turns=1,
@@ -428,6 +438,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         allowed_tool_categories=("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION"),
         allow_broker_write=False,
         allow_filesystem_write=False,
+        allow_deliverable_write=False,
         allow_cua=False,
         default_thinking_budget=budget,
         max_turns=25,
@@ -452,6 +463,7 @@ def get_role_capability_profile(role_name: str) -> RoleCapabilityProfile:
         allowed_tool_categories=("CORE",),
         allow_broker_write=False,
         allow_filesystem_write=False,
+        allow_deliverable_write=False,
         allow_cua=False,
         default_thinking_budget=1024,
         max_turns=10,

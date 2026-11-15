@@ -216,6 +216,16 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         core_instructions: str = ""
         is_agentic = bool(self.settings.get("analysis", {}).get("agentic", {}).get("enabled", True))
 
+        stage2_role = (
+            "stage2_session_trigger"
+            if use_session_trigger_client
+            else "stage2_per_asset_secondary"
+            if is_secondary
+            else "stage2_per_asset_primary"
+        )
+        s2_model = str(getattr(active_client, "model", None) or getattr(active_client, "model_name", None) or "")
+        s2_prov = str(getattr(active_client, "provider_name", None) or getattr(active_client, "provider", None) or "")
+
         abort_prompt_res = None
         if is_agentic:
             try:
@@ -231,6 +241,9 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                     detected_regime=detected_regime,
                     active_playbook=active_playbook,
                     core_memory=core_memory,
+                    model_name=s2_model,
+                    provider_name=s2_prov,
+                    task_role=stage2_role,
                 )
                 system_prompt = agentic_sys
                 core_instructions = agentic_user
@@ -670,6 +683,8 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
             prefetch_satisfied_tools=prefetch_satisfied_tools,
             multimodal_images=multimodal_images,
             max_tool_turns=stage2_max_turns,
+            task_role=stage2_role,
+            domain_profile="trading",
         )
         elapsed = (_get_clock().now() - start_time).total_seconds()
 

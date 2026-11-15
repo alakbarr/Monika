@@ -562,6 +562,9 @@ for t in PORTFOLIO_RISK_AND_SCANNER_TOOLS:
 if DIFF_CENTRAL_BANK_DOCUMENTS not in OPERATOR_INTERACTIVE_TOOLS:
     OPERATOR_INTERACTIVE_TOOLS.append(DIFF_CENTRAL_BANK_DOCUMENTS)
 
+if TODO_WRITE not in OPERATOR_INTERACTIVE_TOOLS:
+    OPERATOR_INTERACTIVE_TOOLS.append(TODO_WRITE)
+
 
 def _sync_unified_interactive_tools() -> list[dict]:
     """Append canonical interactive/general-purpose tools from UnifiedToolRegistry into OPERATOR_INTERACTIVE_TOOLS."""
@@ -600,7 +603,24 @@ def _sync_unified_interactive_tools() -> list[dict]:
         return []
 
 
+def _deduplicate_tool_schemas(schemas: list[dict]) -> list[dict]:
+    """Return an order-preserving deduplicated copy of tool schemas keyed by tool name."""
+    seen_names: set[str] = set()
+    unique: list[dict] = []
+    for item in schemas:
+        if not isinstance(item, dict):
+            continue
+        t_name = str(item.get("name") or (item.get("function") or {}).get("name") or "").strip()
+        if t_name:
+            if t_name in seen_names:
+                continue
+            seen_names.add(t_name)
+        unique.append(item)
+    return unique
+
+
 _SYNCED_INTERACTIVE_DOMAIN_TOOLS = _sync_unified_interactive_tools()
+OPERATOR_INTERACTIVE_TOOLS[:] = _deduplicate_tool_schemas(OPERATOR_INTERACTIVE_TOOLS)
 
 
 ALL_TOOLS: list[dict] = list(

@@ -3,6 +3,7 @@ Base LLM Client — interface abstrak yang WAJIB diimplementasikan oleh setiap p
 """
 
 import asyncio
+import inspect
 import json
 import logging
 import time
@@ -905,6 +906,33 @@ class BaseLLMClient(LlmPort, ABC):
         """Register the AgentHarness factory to avoid infrastructure -> application cyclic imports."""
         cls._agent_harness_factory = factory
 
+    def _build_harness_instance(
+        self,
+        factory: Any,
+        *,
+        max_tool_turns: int,
+        tool_executor: Any,
+        task_role: Optional[str] = None,
+        domain_profile: str = "trading",
+    ) -> Any:
+        """Instantiate an agent loop factory while safely forwarding role/domain metadata."""
+        init_kwargs: Dict[str, Any] = {
+            "llm_client": self,
+            "settings": self.settings,
+            "max_tool_turns": max_tool_turns,
+            "tool_executor": tool_executor,
+        }
+        try:
+            sig_params = inspect.signature(factory).parameters
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+            if has_varkw or "domain_profile" in sig_params:
+                init_kwargs["domain_profile"] = domain_profile
+            if has_varkw or "task_role" in sig_params:
+                init_kwargs["task_role"] = task_role
+        except TypeError, ValueError:
+            pass
+        return factory(**init_kwargs)
+
     async def run_agent(
         self,
         session,
@@ -928,11 +956,14 @@ class BaseLLMClient(LlmPort, ABC):
             import importlib
 
             factory = importlib.import_module("monika.application.agent.harness.unified_agent_loop").UnifiedAgentLoop
-        harness = factory(
-            llm_client=self,
-            settings=self.settings,
+        task_role = kwargs.pop("task_role", None) or getattr(self, "task_role", None) or getattr(self, "role", None)
+        domain_profile = kwargs.pop("domain_profile", None) or "trading"
+        harness = self._build_harness_instance(
+            factory,
             max_tool_turns=kwargs.get("max_tool_turns", self.max_tool_turns),
             tool_executor=kwargs.get("tool_executor"),
+            task_role=task_role,
+            domain_profile=domain_profile,
         )
         res = await harness.run_agent(
             session=session,
@@ -963,11 +994,14 @@ class BaseLLMClient(LlmPort, ABC):
             import importlib
 
             factory = importlib.import_module("monika.application.agent.harness.unified_agent_loop").UnifiedAgentLoop
-        harness = factory(
-            llm_client=self,
-            settings=self.settings,
+        task_role = kwargs.pop("task_role", None) or getattr(self, "task_role", None) or getattr(self, "role", None)
+        domain_profile = kwargs.pop("domain_profile", None) or "trading"
+        harness = self._build_harness_instance(
+            factory,
             max_tool_turns=max_tool_turns or self.max_tool_turns,
             tool_executor=kwargs.get("tool_executor"),
+            task_role=task_role,
+            domain_profile=domain_profile,
         )
         res = await harness.run_agent_from_messages(
             session=session,

@@ -26,12 +26,15 @@ from monika.application.skills.unified_runtime import get_skills_runtime
 logger = logging.getLogger("TradingAgent.Tools.SkillTools")
 
 # Global singleton SkillsHub backed by UnifiedSkillsRuntime (SSoT)
-_SKILLS_HUB = get_skills_runtime().hub
+_INITIAL_HUB = get_skills_runtime().hub
+_SKILLS_HUB = _INITIAL_HUB
 
 
 def get_skills_hub() -> SkillsHub:
-    """Return the global SkillsHub singleton."""
-    return _SKILLS_HUB
+    """Return the active SkillsHub singleton (honors test monkeypatches and runtime resets)."""
+    if _SKILLS_HUB is not _INITIAL_HUB:
+        return _SKILLS_HUB
+    return get_skills_runtime().hub
 
 
 class SkillsListInput(BaseModel):
@@ -81,7 +84,7 @@ async def handle_skill_view(
 ) -> str:
     """Fetch complete instructions and templates for a specific skill."""
     runtime = get_skills_runtime()
-    if _SKILLS_HUB is runtime.hub:
+    if _SKILLS_HUB is _INITIAL_HUB or _SKILLS_HUB is runtime.hub:
         _success, content = runtime.view_skill_with_usage(
             skill_name=params.skill_name,
             file_path=params.file_path,

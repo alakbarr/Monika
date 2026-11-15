@@ -204,6 +204,8 @@ async def handle_billing_fallback(
                 tools=dynamic_tools,
                 max_tool_turns=active_client.max_tool_turns,
                 stage_name=f"per_asset_{symbol}",
+                task_role="stage2_per_asset_primary",
+                domain_profile="trading",
             )
 
             if fallback_result["success"]:

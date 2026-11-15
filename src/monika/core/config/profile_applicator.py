@@ -198,11 +198,29 @@ class ProfileApplicator:
         has_openai_compatible = bool(provs.get("openai_compatible", False))
         has_9router = bool(provs.get("9router", False))
 
+        def _first_enabled_fallback(
+            primary_model: str,
+            candidates: list[tuple[bool, str]],
+        ) -> str:
+            for enabled, model_id in candidates:
+                if enabled and model_id and model_id != primary_model:
+                    return model_id
+            return primary_model
+
         # ── Model Selection Strategy ──────────────────────────────────────────
         # Heavy reasoning models (Judges, Reflections, Macro Synthesis)
         if has_anthropic and profile_key in ("high_analysis_high_freq", "high_analysis_low_freq"):
             heavy_primary = "claude-3-5-sonnet"
-            heavy_fallback = "gemini-3.8-flash" if has_gemini else "openrouter/free"
+            heavy_fallback = _first_enabled_fallback(
+                heavy_primary,
+                [
+                    (has_gemini, "gemini-3.8-flash"),
+                    (has_openrouter, "openrouter/free"),
+                    (has_openai, "gpt-5.4"),
+                    (has_deepseek, "deepseek-reasoner"),
+                    (has_anthropic, "claude-3-5-haiku-20241022"),
+                ],
+            )
         elif has_gemini:
             heavy_primary = "gemini-3.8-flash" if profile_key != "high_analysis_low_freq" else "gemini-3.7-flash"
             heavy_fallback = "gemini-3.5-flash-lite"
@@ -230,6 +248,9 @@ class ProfileApplicator:
         elif has_9router:
             heavy_primary = "kr/claude-sonnet-4.5"
             heavy_fallback = "kr/claude-sonnet-4.5-thinking"
+        elif has_groq:
+            heavy_primary = "groq-compound"
+            heavy_fallback = "groq-gpt-oss-20b"
         else:
             heavy_primary = "gemini-3.5-flash-lite"
             heavy_fallback = "gemini-3.1-flash-lite"
@@ -242,9 +263,11 @@ class ProfileApplicator:
                 else "gemini-3.5-flash-lite"
             )
             debater_fallback = "gemini-3.5-flash-lite"
-        elif has_anthropic and "high_analysis" in profile_key:
-            debater_primary = "claude-3-5-haiku-20241022"
-            debater_fallback = "claude-3-5-sonnet"
+        elif has_anthropic:
+            debater_primary = "claude-3-5-sonnet" if "high_analysis" in profile_key else "claude-3-5-haiku-20241022"
+            debater_fallback = (
+                "claude-3-5-haiku-20241022" if debater_primary != "claude-3-5-haiku-20241022" else "claude-3-5-sonnet"
+            )
         elif has_openai:
             debater_primary = "gpt-4o"
             debater_fallback = "gpt-4o-mini"
@@ -269,6 +292,9 @@ class ProfileApplicator:
         elif has_9router:
             debater_primary = "kr/claude-sonnet-4.5"
             debater_fallback = "kr/claude-sonnet-4.5-thinking"
+        elif has_groq:
+            debater_primary = "groq-compound"
+            debater_fallback = "groq-compound-mini"
         else:
             debater_primary = "gemini-3.5-flash-lite"
             debater_fallback = "gemini-3.1-flash-lite"
@@ -276,10 +302,19 @@ class ProfileApplicator:
         # Fast screening / classification / micro-gates models (High rate-limit tolerance: 500 RPD)
         if has_groq and profile_key in ("simple_task_high_freq", "low_latency_smart", "low_latency_cheap"):
             fast_primary = "groq-compound-mini"
-            fast_fallback = "gemini-3.1-flash-lite" if has_gemini else "groq-gpt-oss-20b"
+            fast_fallback = _first_enabled_fallback(
+                fast_primary,
+                [
+                    (has_gemini, "gemini-3.1-flash-lite"),
+                    (has_groq, "groq-gpt-oss-20b"),
+                ],
+            )
         elif has_gemini:
             fast_primary = "gemini-3.5-flash-lite"
             fast_fallback = "gemini-3.1-flash-lite"
+        elif has_anthropic:
+            fast_primary = "claude-3-5-haiku-20241022"
+            fast_fallback = "claude-3-5-sonnet"
         elif has_openai:
             fast_primary = "gpt-4o-mini"
             fast_fallback = "gpt-5.4-nano"
@@ -289,6 +324,9 @@ class ProfileApplicator:
         elif has_zai:
             fast_primary = "zai:glm-5.3-flash"
             fast_fallback = "zai:glm-4.7"
+        elif has_groq:
+            fast_primary = "groq-compound-mini"
+            fast_fallback = "groq-gpt-oss-20b"
         elif has_openrouter:
             fast_primary = "openrouter/free"
             fast_fallback = "openrouter/google/gemini-3.5-flash"
@@ -388,8 +426,18 @@ class ProfileApplicator:
                 tokens = 8192
                 temp = 0.0
             elif role == "voice_transcription":
-                p_mod = "gemini-3.8-live" if has_gemini else "gemini-3.5-transcribe-live"
-                fb_mod = "gemini-3.8-live-extended-thinking" if has_gemini else "gemini-3-flash-live"
+                if has_gemini or not any(provs.values()):
+                    p_mod = "gemini-3.8-live" if has_gemini else "gemini-3.5-transcribe-live"
+                    fb_mod = "gemini-3.8-live-extended-thinking" if has_gemini else "gemini-3-flash-live"
+                elif has_openai:
+                    p_mod = "gpt-4o-transcribe"
+                    fb_mod = "whisper-1"
+                elif has_groq:
+                    p_mod = "whisper-large-v3-turbo"
+                    fb_mod = fast_fallback
+                else:
+                    p_mod = fast_primary
+                    fb_mod = fast_fallback
                 tokens = 2048
                 temp = 0.0
             elif role in heavy_roles:

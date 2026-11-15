@@ -773,10 +773,23 @@ class PromptAssembler:
         user = "\n\n".join(user_parts)
         return system, user
 
-    def assemble_stage1_agentic(self, core_memory: str = "", behavioral_alert: str = "") -> Tuple[str, str]:
-        """Assembles Agentic prompt pair for Stage 1."""
+    def assemble_stage1_agentic(
+        self,
+        core_memory: str = "",
+        behavioral_alert: str = "",
+        *,
+        model_name: Optional[str] = None,
+        provider_name: Optional[str] = None,
+        task_role: str = "stage1_fundamental",
+    ) -> Tuple[str, str]:
+        """Assembles 4-block cache-invariant Agentic prompt pair for Stage 1."""
         return build_stage1_agentic_prompt(
-            settings=self.settings, core_memory=core_memory, behavioral_alert=behavioral_alert
+            settings=self.settings,
+            core_memory=core_memory,
+            behavioral_alert=behavioral_alert,
+            model_name=model_name,
+            provider_name=provider_name,
+            task_role=task_role,
         )
 
     def assemble_stage2_agentic(
@@ -788,8 +801,12 @@ class PromptAssembler:
         detected_regime: Optional[str] = None,
         active_playbook: Optional[str] = None,
         core_memory: str = "",
+        *,
+        model_name: Optional[str] = None,
+        provider_name: Optional[str] = None,
+        task_role: str = "stage2_per_asset_primary",
     ) -> Tuple[str, str]:
-        """Assembles Agentic prompt pair for Stage 2."""
+        """Assembles 4-block cache-invariant Agentic prompt pair for Stage 2."""
         return build_stage2_agentic_prompt(
             settings=self.settings,
             symbol=symbol,
@@ -799,6 +816,9 @@ class PromptAssembler:
             detected_regime=detected_regime,
             active_playbook=active_playbook,
             core_memory=core_memory,
+            model_name=model_name,
+            provider_name=provider_name,
+            task_role=task_role,
         )
 
     @staticmethod
@@ -949,10 +969,12 @@ def build_stage1_agentic_prompt(
     *,
     model_name: Optional[str] = None,
     provider_name: Optional[str] = None,
+    task_role: str = "stage1_fundamental",
 ) -> Tuple[str, str]:
     """
-    Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 1.
-    Eliminates 76 KB pre-fetched dump; wires 100% full trading skills + Phased SOP + Bottom Anchor.
+    Compile the Stage 1 Agentic prompt pair via the 4-block cache-invariant compiler.
+    Isolates volatile behavioral alerts and timestamps to Block 3/4 user messages while
+    preserving the frozen Block 1+2 constitution, 5-phase SOP, skills, and bottom anchor.
     """
     settings = settings or {}
     skill_names = [
@@ -978,7 +1000,7 @@ def build_stage1_agentic_prompt(
 
     eff_skills, use_progressive, skill_max_tokens = _resolve_stage_skill_config(
         settings,
-        "stage1_fundamental",
+        task_role,
         skill_names,
         _COMPACT_STAGE1_SKILLS,
         model_name=model_name,
@@ -998,15 +1020,11 @@ def build_stage1_agentic_prompt(
 
         soul_id = LayeredMemoryManager(settings).get_identity()
         if soul_id:
-            soul_prefix = f"{soul_id}\n\n---\n\n"
+            soul_prefix = soul_id.strip()
     except Exception:
         pass
 
-    behavioral_part = f"\n\n[BEHAVIORAL ALERT]\n{behavioral_alert}" if behavioral_alert else ""
-    memory_part = f"\n\n[AGENT MEMORY]\n{core_memory}" if core_memory else ""
-
-    system_prompt = f"{soul_prefix}{STAGE1_PHASED_DIRECTIVE}\n\n{skills}{behavioral_part}{memory_part}".strip()
-    user_message = (
+    user_task_prompt = (
         "Please perform a complete fundamental macro analysis for the current market session using your sequential 5-phase investigation workflow and full trading skills.\n"
         "Gather your live market telemetry step-by-step, verify data integrity, escalate to web_search if any anomalies or contradictions arise, and submit the complete fundamental brief via submit_fundamental_brief.\n\n"
         "MANDATORY ANALYTICAL RUBRIC FOR `submit_fundamental_brief`:\n"
@@ -1016,7 +1034,32 @@ def build_stage1_agentic_prompt(
         "4. `invalidation_conditions`: REQUIRED (>= 40 chars per non-neutral currency) specifying exact price, yield, or macro-release triggers that would flip each bias.\n"
         "5. `per_asset_macro_matrix`: Populate explicit directional macro scores and catalysts for every active trading asset."
     )
-    return system_prompt, user_message
+
+    from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+    from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
+
+    extra_static = [sec for sec in (soul_prefix, skills.strip()) if sec]
+    volatile_items = (
+        [f"[BEHAVIORAL ALERT]\n{behavioral_alert.strip()}"] if behavioral_alert and behavioral_alert.strip() else None
+    )
+
+    compiled = compile_four_block_prompt(
+        task_role=task_role,
+        domain_profile="trading",
+        role_directive=STAGE1_PHASED_DIRECTIVE,
+        task_prompt=user_task_prompt,
+        core_memory=core_memory,
+        extra_static_sections=extra_static,
+        extra_volatile=volatile_items,
+        settings=settings,
+        symbol="DEFAULT",
+        model_name=model_name or "",
+        provider_name=provider_name or "",
+        capacity_tier=PromptCapacityTier.COMPACT if use_progressive else PromptCapacityTier.FULL,
+        include_skills_index=False,
+        include_workspace_instructions=False,
+    )
+    return compiled.system_prompt, compiled.user_message
 
 
 def build_stage2_agentic_prompt(
@@ -1031,10 +1074,12 @@ def build_stage2_agentic_prompt(
     *,
     model_name: Optional[str] = None,
     provider_name: Optional[str] = None,
+    task_role: str = "stage2_per_asset_primary",
 ) -> Tuple[str, str]:
     """
-    Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 2.
-    Eliminates 40 KB pre-fetched dump; wires 100% full trading skills + Phased SOP + Bottom Anchor.
+    Compile the Stage 2 Agentic prompt pair via the 4-block cache-invariant compiler.
+    Preserves byte-identical Block 1+2 system_prompt across all symbols while placing
+    per-symbol target metadata, SSoT risk envelope, and recency self-check in user_message.
     """
     settings = settings or {}
     eff_thresh = effective_threshold or DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
@@ -1058,7 +1103,7 @@ def build_stage2_agentic_prompt(
         stage2_skills.append("caveman_mode")
     stage2_skills, use_s2_progressive, s2_skill_max_tokens = _resolve_stage_skill_config(
         settings,
-        "stage2_per_asset_primary",
+        task_role,
         stage2_skills,
         _COMPACT_STAGE2_SKILLS,
         model_name=model_name,
@@ -1148,8 +1193,8 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
         symbol="the target asset",
         SYMBOL="the target asset",
         cot_code="the asset COT code",
-        effective_threshold=str(eff_thresh),
-        min_rr_ratio=str(min_rr),
+        effective_threshold=str(DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE),
+        min_rr_ratio=str(DEFAULT_MIN_RR_RATIO),
         tool_order_guidance=tool_guidance,
         sandwich_bottom_anchor=bottom_anchor,
     )
@@ -1160,31 +1205,48 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
 
         soul_id = LayeredMemoryManager(settings).get_identity()
         if soul_id:
-            soul_prefix = f"{soul_id}\n\n---\n\n"
+            soul_prefix = soul_id.strip()
     except Exception:
         pass
 
-    memory_part = f"\n\n[AGENT MEMORY]\n{core_memory}" if core_memory else ""
-
     from monika.application.analysis.prompt.prompt_compiler import (
+        compile_four_block_prompt,
         render_ssot_parameter_block,
         resolve_prompt_ssot_params,
     )
+    from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
 
     ssot_param_block = render_ssot_parameter_block(
         resolve_prompt_ssot_params(settings=settings, symbol=symbol),
         domain_profile="trading",
     )
 
-    system_prompt = f"{soul_prefix}{phased_directive}\n\n{skills}".strip()
-    user_message = (
+    user_task_prompt = (
         f"[ANALYSIS TARGET]\n"
         f"Symbol: {symbol} | COT Code: {cot_code or 'N/A'}\n"
         f"Effective Confluence Threshold: {eff_thresh}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
         f"Minimum R:R Ratio: {min_rr}\n"
         f"{ssot_param_block}\n"
-        f"================================{memory_part}\n"
+        f"================================\n"
         f"Please execute full per-asset analysis for {symbol} using your sequential 5-phase investigation workflow and full SMC/macro trading skills.\n"
         f"Gather live quotes and structure step-by-step, evaluate the confluence scorecard, and submit your final trade decision via submit_asset_analysis."
     )
-    return system_prompt, user_message
+
+    extra_static = [sec for sec in (soul_prefix, skills.strip()) if sec]
+    compiled = compile_four_block_prompt(
+        task_role=task_role,
+        domain_profile="trading",
+        role_directive=phased_directive,
+        task_prompt=user_task_prompt,
+        core_memory=core_memory,
+        extra_static_sections=extra_static,
+        settings=settings,
+        # Keep system_prompt byte-identical across symbols; symbol-specific SSoT lives in user_task_prompt.
+        symbol="DEFAULT",
+        model_name=model_name or "",
+        provider_name=provider_name or "",
+        capacity_tier=PromptCapacityTier.COMPACT if use_s2_progressive else PromptCapacityTier.FULL,
+        include_skills_index=False,
+        include_workspace_instructions=False,
+    )
+    return compiled.system_prompt, compiled.user_message

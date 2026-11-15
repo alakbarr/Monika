@@ -68,19 +68,19 @@ class ChatToolRouter:
 
     CODING_TOOL_NAMES = (
         "read_file",
-        "write_file",
-        "patch",
         "apply_file_patch",
+        "write_file",
         "search_files",
+        "terminal",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+        "execute_code",
         "lsp_query",
         "present_deliverables",
-        "terminal",
-        "execute_code",
-        "read_system_logs",
         "enter_plan_mode",
-        "load_tool_category",
-        "search_tools",
-        "describe_tool",
+        "todo_write",
+        "read_system_logs",
     )
 
     CUA_PATTERNS = re.compile(
@@ -93,16 +93,17 @@ class ChatToolRouter:
 
     CUA_TOOL_NAMES = (
         "computer_use",
-        "capture_terminal_screenshot",
+        "terminal",
         "browser",
         "read_url",
-        "terminal",
-        "process_manage",
         "read_file",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+        "capture_terminal_screenshot",
+        "process_manage",
         "write_file",
         "present_deliverables",
-        "search_tools",
-        "describe_tool",
     )
 
     GENERAL_RESEARCH_TOOL_NAMES = (
@@ -110,12 +111,13 @@ class ChatToolRouter:
         "read_url",
         "browser",
         "search_academic",
-        "search_social_sentiment",
         "read_file",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+        "search_social_sentiment",
         "write_file",
         "present_deliverables",
-        "search_tools",
-        "describe_tool",
     )
 
     MAX_ROUTED_TOOLS = 16
@@ -123,17 +125,18 @@ class ChatToolRouter:
     DOMAIN_BASELINES: Dict[str, tuple[str, ...]] = {
         "trading": (
             "search_tools",
+            "load_tool_category",
             "describe_tool",
             "get_market_quote",
             "get_system_health",
             "get_account_info",
             "web_search",
         ),
-        "coding": ("search_tools", "describe_tool", "present_deliverables"),
-        "cua": ("search_tools", "describe_tool", "present_deliverables"),
-        "research": ("search_tools", "describe_tool", "web_search", "present_deliverables"),
-        "workspace": ("search_tools", "describe_tool", "present_deliverables"),
-        "skill": ("search_tools", "describe_tool", "present_deliverables"),
+        "coding": ("search_tools", "load_tool_category", "describe_tool"),
+        "cua": ("search_tools", "load_tool_category", "describe_tool"),
+        "research": ("search_tools", "load_tool_category", "describe_tool"),
+        "workspace": ("search_tools", "load_tool_category", "describe_tool", "present_deliverables"),
+        "skill": ("search_tools", "load_tool_category", "describe_tool", "present_deliverables"),
     }
 
     GREETING_PATTERNS = re.compile(
@@ -691,14 +694,25 @@ class ChatToolRouter:
         domain_key = (intent_domain or "trading").strip().lower()
         baseline_names = self.DOMAIN_BASELINES.get(domain_key, self.DOMAIN_BASELINES["trading"])
 
-        # Order-preserving dedup of caller-selected tools
+        # Order-preserving dedup of caller-selected tools + canonical alias suppression
         deduped: List[Dict[str, Any]] = []
         seen: set[str] = set()
+        raw_names = {str(td.get("name") or "") for td in selected if isinstance(td, dict) and td.get("name")}
+        suppressed_aliases: set[str] = set()
+        if "execute_code" in raw_names:
+            suppressed_aliases.add("execute_analysis_code")
+        if "search_tools" in raw_names or "search_tools" in baseline_names:
+            suppressed_aliases.add("tool_search")
+        if "apply_file_patch" in raw_names:
+            suppressed_aliases.add("patch")
+        if "todo_write" in raw_names:
+            suppressed_aliases.add("manage_todo")
+
         for tool_def in selected:
             if not isinstance(tool_def, dict):
                 continue
             name = tool_def.get("name")
-            if not name or name in seen:
+            if not name or name in seen or name in suppressed_aliases:
                 continue
             deduped.append(tool_def)
             seen.add(name)
@@ -890,9 +904,14 @@ class ChatToolRouter:
                 logger.info("ChatToolRouter: Selected ZERO-TOOL mode for conversational query")
                 return []
 
-        # 2b. General-purpose coding, debugging, and test intent (isolated BEFORE skill/workspace/system)
-        if self.CODING_PATTERNS.search(q_clean) and not re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.I):
-            selected = self._get_tools_by_names(list(self.CODING_TOOL_NAMES))
+        # 2b. General-purpose coding, MQL5 EA authoring, debugging, and test intent (isolated BEFORE skill/workspace/system)
+        if self.CODING_PATTERNS.search(q_clean) or re.search(
+            r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE
+        ):
+            coding_names: List[str] = list(self.CODING_TOOL_NAMES)
+            if re.search(r"\b(mql5|expert\s*advisor|\.mq5)\b", q_clean, re.IGNORECASE):
+                coding_names = ["compile_mql5_ea", *coding_names]
+            selected = self._get_tools_by_names(coding_names)
             if selected:
                 logger.info(f"ChatToolRouter: Selected CODING intent ({len(selected)} tools)")
                 return self._finalize_selected(selected, intent_domain="coding")

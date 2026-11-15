@@ -30,6 +30,8 @@ from decimal import Decimal
 import inspect
 import json
 import logging
+import os
+from pathlib import Path
 import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
@@ -1025,6 +1027,139 @@ class UnifiedAgentLoop:
             logger.debug(f"[UnifiedAgentLoop] Dynamic tool capacity cap skipped: {exc}")
         return candidates
 
+    _PROTECTED_DYNAMIC_EVICTION_TOOLS: frozenset[str] = frozenset(
+        {
+            "load_tool_category",
+            "search_tools",
+            "describe_tool",
+            "read_file",
+            "propose_action",
+            "present_deliverables",
+            "calculate_position_size",
+        }
+    )
+
+    @staticmethod
+    def _schema_tool_name(schema: Any) -> str:
+        """Return canonical tool name from OpenAI or flat tool schema dicts."""
+        if not isinstance(schema, dict):
+            return ""
+        return str(schema.get("name") or (schema.get("function") or {}).get("name") or "")
+
+    @classmethod
+    def _is_protected_from_dynamic_eviction(cls, tool_name: str) -> bool:
+        """Identify core discovery, read, and terminal submission tools never evicted under LRU."""
+        if not tool_name:
+            return True
+        return tool_name in cls._PROTECTED_DYNAMIC_EVICTION_TOOLS or tool_name.startswith("submit_")
+
+    def _promote_dynamic_tools_with_lru(
+        self,
+        active_tools: List[Dict[str, Any]],
+        active_tool_name_set: Set[str],
+        candidates: List[Dict[str, Any]],
+        dynamic_promoted_lru: deque[str],
+    ) -> List[Dict[str, Any]]:
+        """Promote newly loaded schemas into active_tools, evicting oldest LRU tools under COMPACT caps."""
+        if not candidates:
+            return []
+
+        deduped_candidates: List[Dict[str, Any]] = []
+        seen_names: Set[str] = set()
+        for item in candidates:
+            t_name = self._schema_tool_name(item)
+            if t_name and t_name not in active_tool_name_set and t_name not in seen_names:
+                seen_names.add(t_name)
+                deduped_candidates.append(item)
+
+        if not deduped_candidates:
+            return []
+
+        max_cap: Optional[int] = None
+        try:
+            from monika.infrastructure.llm.prompt_tiers import (
+                PromptCapacityTier,
+                _STRICT_EIGHT_TOOL_TAG_RE,
+                resolve_adaptive_compact_tool_budget,
+                resolve_prompt_capacity_tier,
+            )
+
+            model_name_cap = self._get_client_str_attr(self.llm_client, "model", default="")
+            provider_name_cap = self._get_client_str_attr(self.llm_client, "provider", default="")
+            tier = resolve_prompt_capacity_tier(
+                model_name=model_name_cap,
+                provider_name=provider_name_cap,
+                settings=self.settings,
+            )
+            if tier == PromptCapacityTier.COMPACT or bool(_STRICT_EIGHT_TOOL_TAG_RE.search(model_name_cap.lower())):
+                explicit_cfg = (
+                    (self.settings or {}).get("max_compact_tools") if isinstance(self.settings, dict) else None
+                )
+                max_cap = resolve_adaptive_compact_tool_budget(
+                    model_name=model_name_cap,
+                    provider_name=provider_name_cap,
+                    settings=self.settings,
+                    explicit_cap=int(explicit_cfg) if explicit_cfg is not None else None,
+                )
+        except Exception as exc:
+            logger.debug(f"[UnifiedAgentLoop] Dynamic LRU tier resolution skipped: {exc}")
+
+        if max_cap is None:
+            for item in deduped_candidates:
+                t_name = self._schema_tool_name(item)
+                active_tools.append(item)
+                active_tool_name_set.add(t_name)
+                if t_name in dynamic_promoted_lru:
+                    dynamic_promoted_lru.remove(t_name)
+                dynamic_promoted_lru.append(t_name)
+            return deduped_candidates
+
+        def _remove_active_tool(evict_name: str) -> bool:
+            for idx in range(len(active_tools) - 1, -1, -1):
+                if self._schema_tool_name(active_tools[idx]) == evict_name:
+                    active_tools.pop(idx)
+                    active_tool_name_set.discard(evict_name)
+                    return True
+            return False
+
+        promoted: List[Dict[str, Any]] = []
+        for item in deduped_candidates:
+            t_name = self._schema_tool_name(item)
+            if len(active_tools) >= max_cap:
+                evicted = False
+                # 1. Evict oldest previously promoted dynamic tool first (never evict items from current batch)
+                for _ in range(len(dynamic_promoted_lru)):
+                    oldest = dynamic_promoted_lru.popleft()
+                    if oldest in seen_names or self._is_protected_from_dynamic_eviction(oldest):
+                        dynamic_promoted_lru.append(oldest)
+                        continue
+                    if _remove_active_tool(oldest):
+                        evicted = True
+                        break
+                # 2. If still full, evict least-protected tail tool from initial active set
+                if not evicted:
+                    for idx in range(len(active_tools) - 1, -1, -1):
+                        cand_name = self._schema_tool_name(active_tools[idx])
+                        if self._is_protected_from_dynamic_eviction(cand_name):
+                            continue
+                        if cand_name in seen_names:
+                            continue
+                        active_tools.pop(idx)
+                        active_tool_name_set.discard(cand_name)
+                        evicted = True
+                        break
+                if not evicted:
+                    break
+
+            active_tools.append(item)
+            active_tool_name_set.add(t_name)
+            if t_name in dynamic_promoted_lru:
+                dynamic_promoted_lru.remove(t_name)
+            dynamic_promoted_lru.append(t_name)
+            promoted.append(item)
+
+        return promoted
+
     async def _invoke_generate_content(
         self,
         gen_content_fn: Any,
@@ -1318,6 +1453,62 @@ class UnifiedAgentLoop:
         )
         return [str(raw_path).strip()] if raw_path and str(raw_path).strip() else []
 
+    @staticmethod
+    def _is_scoped_deliverable_write_allowed(
+        tool_name: str,
+        arguments: Dict[str, Any],
+        guard_context: Mapping[str, Any],
+    ) -> bool:
+        """Allow deliverable writes under reports/, deliverables/, or data/reports/ when not running in cron."""
+        if (
+            bool(guard_context.get("autonomous_cron"))
+            or bool(guard_context.get("is_cron"))
+            or "cron" in str(guard_context.get("trigger_source") or "").strip().lower()
+            or "cron" in str(guard_context.get("stage_name") or "").strip().lower()
+        ):
+            return False
+
+        target_paths = UnifiedAgentLoop._extract_target_paths(tool_name, arguments)
+        if not target_paths:
+            return False
+
+        from monika.core.security.terminal_guard import _resolve_repo_root
+
+        env_root = os.environ.get("MONIKA_WRITE_SAFE_ROOT")
+        candidate_roots = (
+            [Path(env_root).resolve()] if env_root else [Path.cwd().resolve(), _resolve_repo_root().resolve()]
+        )
+        seen_roots: List[Path] = []
+        for root in candidate_roots:
+            if root not in seen_roots:
+                seen_roots.append(root)
+
+        for raw_tp in target_paths:
+            try:
+                resolved_str = assert_safe_write_path(raw_tp)
+            except SecurityViolationError:
+                return False
+            resolved = Path(resolved_str).resolve()
+            matched_deliverable = False
+            for base_root in seen_roots:
+                try:
+                    rel = resolved.relative_to(base_root)
+                except ValueError:
+                    continue
+                parts = rel.parts
+                if not parts or any(part.startswith(".") for part in parts):
+                    continue
+                first = parts[0].lower()
+                if first in ("reports", "deliverables") and len(parts) >= 2:
+                    matched_deliverable = True
+                    break
+                if len(parts) >= 3 and first == "data" and parts[1].lower() == "reports":
+                    matched_deliverable = True
+                    break
+            if not matched_deliverable:
+                return False
+        return True
+
     async def _check_safety_fortress(
         self,
         call_id: str,
@@ -1336,6 +1527,7 @@ class UnifiedAgentLoop:
 
         effective_guard_ctx = guard_context if guard_context is not None else self.guard_context
         t_lower = (tool_name or "").strip().lower()
+        scoped_deliverable_allowed = False
 
         # RoleCapabilityProfile fail-closed gate for configured task roles
         if self.task_role:
@@ -1363,19 +1555,28 @@ class UnifiedAgentLoop:
                         error_code="ROLE_CAPABILITY_DENIED",
                     )
                 if tool_name in FILE_WRITE_TOOLS and not cap_profile.allow_filesystem_write:
-                    return ToolCallOutcome(
-                        call_id=call_id,
-                        name=tool_name,
-                        content=json.dumps(
-                            {
-                                "status": "blocked_by_role_capability",
-                                "role": canonical_role,
-                                "error": f"Role '{canonical_role}' does not have filesystem write capability (allow_filesystem_write=False).",
-                            }
-                        ),
-                        is_error=True,
-                        error_code="ROLE_CAPABILITY_DENIED",
+                    scoped_deliverable_allowed = (
+                        cap_profile.allow_deliverable_write
+                        and self._is_scoped_deliverable_write_allowed(
+                            tool_name,
+                            arguments or {},
+                            effective_guard_ctx,
+                        )
                     )
+                    if not scoped_deliverable_allowed:
+                        return ToolCallOutcome(
+                            call_id=call_id,
+                            name=tool_name,
+                            content=json.dumps(
+                                {
+                                    "status": "blocked_by_role_capability",
+                                    "role": canonical_role,
+                                    "error": f"Role '{canonical_role}' does not have filesystem write capability (allow_filesystem_write=False).",
+                                }
+                            ),
+                            is_error=True,
+                            error_code="ROLE_CAPABILITY_DENIED",
+                        )
                 if t_lower in MUTATING_ACTIONS_MAP and not cap_profile.allow_broker_write:
                     return ToolCallOutcome(
                         call_id=call_id,
@@ -1473,7 +1674,11 @@ class UnifiedAgentLoop:
             action_desc = f"MCP write tool '{tool_name}'"
         elif (
             effective_require_approval is True
-            or (effective_require_approval is None and self.domain_profile == "chat")
+            or (
+                effective_require_approval is None
+                and self.domain_profile == "chat"
+                and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
+            )
             or (
                 tool_name == "exit_plan_mode"
                 and (
@@ -2856,6 +3061,7 @@ class UnifiedAgentLoop:
         repetition_strikes = 0
         escalation_steps = 0
         dynamic_tool_schemas: Dict[str, Dict[str, Any]] = {}
+        dynamic_promoted_lru: deque[str] = deque()
         touched_thinking_snapshots: Dict[int, Tuple[Any, Dict[str, Any]]] = {}
         base_thinking_level = self._get_client_str_attr(self.llm_client, "thinking_level", default="none").lower()
         max_tool_result_chars = int((self.settings or {}).get("max_tool_result_chars", 8000))
@@ -3394,6 +3600,9 @@ class UnifiedAgentLoop:
                             escalation_steps += 1
                         if not outcome.is_error:
                             called_tools.add(outcome.name)
+                            if outcome.name in dynamic_promoted_lru:
+                                dynamic_promoted_lru.remove(outcome.name)
+                                dynamic_promoted_lru.append(outcome.name)
                             if outcome.name == mandatory_tool:
                                 unpersisted_validation_failures.discard(outcome.name)
                             if outcome.name == "load_tool_category":
@@ -3412,37 +3621,26 @@ class UnifiedAgentLoop:
                                         newly_registered: List[Dict[str, Any]] = []
                                         for s in allowed_schemas:
                                             if isinstance(s, dict):
-                                                s_name = str(
-                                                    s.get("name") or (s.get("function") or {}).get("name") or ""
-                                                )
-                                                if (
-                                                    s_name
-                                                    and s_name not in active_tool_name_set
-                                                    and s_name not in dynamic_tool_schemas
-                                                ):
+                                                s_name = self._schema_tool_name(s)
+                                                if s_name and s_name not in active_tool_name_set:
                                                     dynamic_tool_schemas[s_name] = s
-                                                    active_tool_name_set.add(s_name)
                                                     newly_registered.append(s)
                                         if newly_registered:
-                                            newly_registered.sort(
-                                                key=lambda item: str(
-                                                    item.get("name") or (item.get("function") or {}).get("name") or ""
-                                                )
-                                            )
-                                            native_additions = self._cap_dynamic_tools_for_capacity(
+                                            newly_registered.sort(key=lambda item: self._schema_tool_name(item))
+                                            native_additions = self._promote_dynamic_tools_with_lru(
+                                                active_tools,
+                                                active_tool_name_set,
                                                 newly_registered,
-                                                current_active_count=len(active_tools),
+                                                dynamic_promoted_lru,
                                             )
-                                            if native_additions:
-                                                # Append to tail to preserve index 0..N KV-cache stability while enabling native API calls
-                                                active_tools.extend(native_additions)
+                                            promoted_for_prompt = native_additions or newly_registered
                                             active_surface.append_event(
                                                 event_type="user/message",
                                                 message={
                                                     "role": "user",
                                                     "content": (
                                                         f'<loaded_tool_schemas category="{loaded_cat}">\n'
-                                                        f"{json.dumps(newly_registered)}\n"
+                                                        f"{json.dumps(promoted_for_prompt)}\n"
                                                         f"</loaded_tool_schemas>"
                                                     ),
                                                 },
