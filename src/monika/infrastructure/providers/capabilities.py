@@ -25,6 +25,7 @@ __all__ = [
     "EFFORT_TO_BUDGET",
     "EFFORT_TO_MAX_TOKENS_FLOOR",
     "MODEL_CAPABILITIES",
+    "SYSTEM_ONE_OPENROUTER_ALIASES",
     "EffectiveRoleParams",
     "ModelCapabilities",
     "budget_to_thinking_level",
@@ -34,6 +35,7 @@ __all__ = [
     "headroom_already_resolved",
     "is_max_tokens_headroom_resolved",
     "map_effort_for_model",
+    "normalize_system_one_model_alias",
     "resolve_effective_context_window",
     "resolve_effective_max_tokens",
     "resolve_effective_role_params",
@@ -874,3 +876,47 @@ def validate_role_token_headroom(
         "errors": errors,
         "conflicts": conflicts,
     }
+
+
+# Canonical OpenRouter slug mapping for System One decision models (SSoT).
+# Keeps distinct models separate (e.g. gpt-6-luna-decision stays separate from luna-decision).
+SYSTEM_ONE_OPENROUTER_ALIASES: dict[str, str] = {
+    "kev": "jaredpalmer/kev-4b",
+    "kev-4b": "jaredpalmer/kev-4b",
+    "jaredpalmer/kev-4b": "jaredpalmer/kev-4b",
+    "liquid-d1": "liquid/lfm-2.5-2.6b:free",
+    "lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
+    "liquid/lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
+    "lfm-2.5-2.6b:free": "liquid/lfm-2.5-2.6b:free",
+    "liquid/lfm-2.5-2.6b:free": "liquid/lfm-2.5-2.6b:free",
+    "luna-decision": "openai/gpt-6-luna-decisions",
+    "luna/decision": "openai/gpt-6-luna-decisions",
+    "gpt-6-luna-decisions": "openai/gpt-6-luna-decisions",
+    "openai/gpt-6-luna-decisions": "openai/gpt-6-luna-decisions",
+    "mercury-decide": "inception/mercury-2.5",
+    "mercury/decide": "inception/mercury-2.5",
+    "inception/mercury-2.5": "inception/mercury-2.5",
+}
+
+
+def normalize_system_one_model_alias(
+    model_name: str,
+    *,
+    strip_openrouter_prefix: bool = True,
+    route_jev_to_openrouter: bool = False,
+) -> str:
+    """Normalize System One model aliases to canonical OpenRouter IDs across all layers."""
+    clean = (model_name or "").strip()
+    if strip_openrouter_prefix and clean.lower().startswith("openrouter/"):
+        clean = clean[len("openrouter/") :]
+    lowered = clean.lower()
+    if lowered in SYSTEM_ONE_OPENROUTER_ALIASES:
+        return SYSTEM_ONE_OPENROUTER_ALIASES[lowered]
+    if route_jev_to_openrouter and lowered in (
+        "jev-latest",
+        "jev-router",
+        "typesafe/jev-latest",
+        "typesafe/jev-router",
+    ):
+        return "typesafe/jev-router"
+    return clean

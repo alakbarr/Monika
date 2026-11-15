@@ -14090,6 +14090,7 @@
   - `resolve_effective_max_tokens(model_name: Optional[str], provider_name: Optional[str], requested_max_tokens: Optional[int], ...) -> int`: Multi-Tier Max Output Tokens Resolution Cascade:
   - `resolve_effective_role_params() -> EffectiveRoleParams`: Resolve canonical role thinking level, quantized budget, and single-pass effective max_tokens.
   - `validate_role_token_headroom(settings: Optional[Dict[str, Any]], default_min_output_reserve: int) -> Dict[str, Any]`: Validate task_roles token budgets against thinking_budget + min_output_reserve invariant.
+  - `normalize_system_one_model_alias(model_name: str) -> str`: Normalize System One model aliases to canonical OpenRouter IDs across all layers.
 
 #### `capabilities_catalog.py` - *Static Declarative Model Capabilities Catalog.*
 - **Path**: [`src/monika/infrastructure/providers/capabilities_catalog.py`](src/monika/infrastructure/providers/capabilities_catalog.py)

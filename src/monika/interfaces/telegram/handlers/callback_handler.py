@@ -470,13 +470,36 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             return
 
         if data == "mdl:menu":
-            roles = [
-                ("jev_telegram_chat", "Chat Bot Assistant"),
+            if not self._is_admin(update):
+                await query.answer("[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.", show_alert=True)
+                return
+            from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+
+            role_labels = [
+                ("chat_telegram", "Chat Bot Assistant"),
+                ("general", "General Assistant"),
+                ("devops", "DevOps / Coding"),
                 ("debate_judge", "Debate Judge"),
-                ("bull_advocate", "Bull Specialist"),
-                ("bear_dissent", "Bear Specialist"),
+                ("debate_bull", "Bull Specialist"),
+                ("debate_bear", "Bear Specialist"),
                 ("macro_analyst", "Macro Analyst"),
             ]
+            task_roles_cfg = (self.settings or {}).get("llm", {}).get("task_roles", {})
+            overrides = RuntimeModelRegistry.get_instance().get_all_overrides()
+            roles: list[tuple[str, str]] = []
+            seen_roles: set[str] = set()
+            for r, label in role_labels:
+                if (
+                    not task_roles_cfg or r in task_roles_cfg or r in ("chat_telegram", "debate_judge", "macro_analyst")
+                ) and len(f"mdl:r:{r}".encode("utf-8")) <= 64:
+                    roles.append((r, label))
+                    seen_roles.add(r)
+            for extra_r in list(overrides.keys()) + list(task_roles_cfg.keys()):
+                if len(roles) >= 10:
+                    break
+                if extra_r not in seen_roles and len(f"mdl:r:{extra_r}".encode("utf-8")) <= 64:
+                    roles.append((extra_r, extra_r.replace("_", " ").title()))
+                    seen_roles.add(extra_r)
             kb = [[InlineKeyboardButton(label, callback_data=f"mdl:r:{r}")] for r, label in roles]
             kb.append([InlineKeyboardButton("« Kembali", callback_data="cmd:model")])
             await query.edit_message_text(
@@ -487,13 +510,50 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             return
 
         if data.startswith("mdl:r:"):
+            if not self._is_admin(update):
+                await query.answer("[AKSES DITOLAK] Penggantian model hanya diizinkan untuk Admin.", show_alert=True)
+                return
+            from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
+
             role = data.split(":", 2)[2]
-            models = [
-                "gemini-2.5-flash",
-                "gemini-2.5-pro",
-                "claude-3-7-sonnet",
-                "llama-3.3-70b-versatile",
-            ]
+            task_roles_cfg = (self.settings or {}).get("llm", {}).get("task_roles", {})
+            role_cfg = task_roles_cfg.get(role, {}) if isinstance(task_roles_cfg, dict) else {}
+            catalog_cfg = (self.settings or {}).get("model_catalog", {})
+            registry = RuntimeModelRegistry.get_instance()
+
+            raw_candidates: list[str] = []
+            active_override = registry.get_role_model(role, slot="primary")
+            if active_override:
+                raw_candidates.append(active_override)
+            for slot in ("primary", "fallback_1", "fallback_2", "fallback_3"):
+                slot_val = role_cfg.get(slot) if isinstance(role_cfg, dict) else None
+                if isinstance(slot_val, str) and slot_val:
+                    raw_candidates.append(slot_val)
+            if isinstance(catalog_cfg, dict):
+                raw_candidates.extend(str(m) for m in catalog_cfg.keys() if m)
+            raw_candidates.extend(
+                [
+                    "gemini-3.8-flash",
+                    "gemini-4-argon",
+                    "gemini-2.5-pro",
+                    "kev-4b",
+                    "liquid-d1",
+                    "mercury-decide",
+                ]
+            )
+
+            models: list[str] = []
+            seen_models: set[str] = set()
+            for m in raw_candidates:
+                if m in seen_models:
+                    continue
+                if len(f"mdl:s:{role}:{m}".encode("utf-8")) > 64:
+                    continue
+                seen_models.add(m)
+                models.append(m)
+                if len(models) >= 12:
+                    break
+
             kb = [[InlineKeyboardButton(m, callback_data=f"mdl:s:{role}:{m}")] for m in models]
             kb.append([InlineKeyboardButton("« Batal", callback_data="mdl:menu")])
             await query.edit_message_text(

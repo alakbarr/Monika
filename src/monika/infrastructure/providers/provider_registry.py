@@ -229,33 +229,21 @@ def _register_builtins():
         )
 
     def _create_typesafe(model_name, settings, role_config, task_role="default", **kwargs):
+        from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
         from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
 
         provider_config = kwargs.get("provider_config", {})
         m_lower = model_name.lower()
         is_openrouter = (
             model_name.startswith("openrouter/")
-            or any(k in m_lower for k in ("kev", "liquid", "luna", "mercury"))
+            or any(k in m_lower for k in ("kev", "liquid", "lfm-", "luna", "mercury"))
             or (model_name.startswith("typesafe/") and "openrouter" in m_lower)
             or provider_config.get("use_openrouter", False)
         )
         if is_openrouter:
             default_base = "https://openrouter.ai/api"
             default_key = os.getenv("OPENROUTER_API_KEY")
-            clean_model = model_name.replace("openrouter/", "")
-            if clean_model.lower() in ("kev", "kev-4b"):
-                clean_model = "jaredpalmer/kev-4b"
-            elif clean_model.lower() in ("liquid-d1", "lfm-7b-d1", "liquid/lfm-7b-d1"):
-                clean_model = "liquid/lfm-7b-d1"
-            elif clean_model.lower() in (
-                "luna-decision",
-                "luna/decision",
-                "gpt-6-luna-decisions",
-                "openai/gpt-6-luna-decisions",
-            ):
-                clean_model = "openai/gpt-6-luna-decisions"
-            elif clean_model.lower() in ("mercury-decide", "mercury/decide"):
-                clean_model = "mercury/decide"
+            clean_model = normalize_system_one_model_alias(model_name, strip_openrouter_prefix=True)
         else:
             default_base = "https://api.typesafe.ai"
             default_key = os.getenv("TYPESAFE_API_KEY")

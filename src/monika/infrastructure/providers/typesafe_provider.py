@@ -22,6 +22,7 @@ from monika.core.primitives.jev_primitives import (
     schema_to_jev_questions,
 )
 from monika.infrastructure.providers.base_provider import BaseLLMClient
+from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
 
 logger = logging.getLogger("TradingAgent.TypeSafeProvider")
 
@@ -45,23 +46,8 @@ class TypeSafeProvider(BaseLLMClient):
         confidence_threshold: float = 0.70,
         **kwargs: Any,
     ):
-        # Normalize model aliases
-        clean_model = model
-        if clean_model.startswith("openrouter/"):
-            clean_model = clean_model[len("openrouter/") :]
-        if clean_model.lower() in ("kev", "kev-4b"):
-            clean_model = "jaredpalmer/kev-4b"
-        elif clean_model.lower() in ("liquid-d1", "lfm-7b-d1", "liquid/lfm-7b-d1"):
-            clean_model = "liquid/lfm-7b-d1"
-        elif clean_model.lower() in (
-            "luna-decision",
-            "luna/decision",
-            "gpt-6-luna-decisions",
-            "openai/gpt-6-luna-decisions",
-        ):
-            clean_model = "openai/gpt-6-luna-decisions"
-        elif clean_model.lower() in ("mercury-decide", "mercury/decide"):
-            clean_model = "mercury/decide"
+        # Normalize model aliases via SSoT helper in capabilities.py
+        clean_model = normalize_system_one_model_alias(model, strip_openrouter_prefix=True)
 
         kwargs.setdefault("provider_name", "typesafe")
         super().__init__(
@@ -112,15 +98,7 @@ class TypeSafeProvider(BaseLLMClient):
                 return self._client
             from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
 
-            or_model = self.model
-            if or_model in ("jev-latest", "jev-router", "typesafe/jev-latest", "typesafe/jev-router"):
-                or_model = "typesafe/jev-router"
-            elif or_model in ("liquid-d1", "lfm-7b-d1", "liquid/lfm-7b-d1"):
-                or_model = "liquid/lfm-2.5-2.6b:free"
-            elif or_model in ("luna-decision", "luna/decision", "gpt-6-luna-decisions", "openai/gpt-6-luna-decisions"):
-                or_model = "openai/gpt-6-luna-decisions"
-            elif or_model in ("mercury-decide", "mercury/decide"):
-                or_model = "inception/mercury-2.5"
+            or_model = normalize_system_one_model_alias(self.model, route_jev_to_openrouter=True)
 
             self._or_client = OpenRouterProvider(
                 model=or_model,

@@ -659,16 +659,18 @@ class LLMFactory:
             cred_pool = None
             pooled_key = None
 
-        # Routing adjustments for System One models via OpenRouter (e.g. jaredpalmer/kev-4b, liquid/lfm-7b-d1, or openrouter/typesafe/jev-latest)
+        # Routing adjustments for System One models via OpenRouter (e.g. jaredpalmer/kev-4b, liquid/lfm-2.5-2.6b:free, inception/mercury-2.5, or openrouter/typesafe/jev-latest)
         if provider_name == "typesafe":
             m_lower = model_name.lower()
             is_openrouter_route = (
                 model_name.startswith("openrouter/")
-                or any(k in m_lower for k in ("kev", "liquid", "luna", "mercury"))
+                or any(k in m_lower for k in ("kev", "liquid", "lfm-", "luna", "mercury"))
                 or (model_name.startswith("typesafe/") and "openrouter" in m_lower)
                 or provider_config.get("use_openrouter", False)
             )
             if is_openrouter_route:
+                from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
+
                 if cred_pool:
                     pooled_key = cred_pool.get_key("openrouter") or pooled_key
                 if not pooled_key:
@@ -676,21 +678,7 @@ class LLMFactory:
                 provider_config = dict(provider_config)
                 provider_config["base_url"] = provider_config.get("base_url") or "https://openrouter.ai/api"
                 provider_config["use_openrouter"] = True
-                if clean_model_name.startswith("openrouter/"):
-                    clean_model_name = clean_model_name[len("openrouter/") :]
-                if clean_model_name.lower() in ("kev", "kev-4b"):
-                    clean_model_name = "jaredpalmer/kev-4b"
-                elif clean_model_name.lower() in ("liquid-d1", "lfm-7b-d1", "liquid/lfm-7b-d1"):
-                    clean_model_name = "liquid/lfm-7b-d1"
-                elif clean_model_name.lower() in (
-                    "luna-decision",
-                    "luna/decision",
-                    "gpt-6-luna-decisions",
-                    "openai/gpt-6-luna-decisions",
-                ):
-                    clean_model_name = "openai/gpt-6-luna-decisions"
-                elif clean_model_name.lower() in ("mercury-decide", "mercury/decide"):
-                    clean_model_name = "mercury/decide"
+                clean_model_name = normalize_system_one_model_alias(clean_model_name, strip_openrouter_prefix=True)
 
         from monika.infrastructure.providers.capabilities import resolve_effective_role_params
         from monika.infrastructure.providers.provider_registry import ProviderRegistry

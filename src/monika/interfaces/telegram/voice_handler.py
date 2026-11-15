@@ -338,8 +338,8 @@ class VoiceHandler:
                 for model_name in candidate_models:
                     m_lower = model_name.lower()
 
-                    # A. OpenRouter Whisper endpoint
-                    if ("whisper" in m_lower and ("openai/" in m_lower or "/" in m_lower)) or "openrouter" in m_lower:
+                    # A. OpenRouter Whisper endpoint (only explicit Whisper models via OpenRouter)
+                    if "whisper" in m_lower and "/" in m_lower and not m_lower.startswith("groq/"):
                         if not openrouter_key:
                             continue
                         clean_model = model_name
@@ -373,13 +373,14 @@ class VoiceHandler:
                             logger.warning(f"[VoiceHandler] OpenRouter transcription failed for {clean_model}: {e}")
 
                     # B. Groq Whisper endpoint
-                    elif "whisper" in m_lower and "/" not in m_lower:
+                    elif "whisper" in m_lower and ("/" not in m_lower or m_lower.startswith("groq/")):
                         if not groq_key:
                             continue
+                        groq_model = model_name[len("groq/") :] if m_lower.startswith("groq/") else model_name
                         try:
                             form = aiohttp.FormData()
                             form.add_field("file", audio, filename="audio.ogg", content_type=mime_type)
-                            form.add_field("model", model_name)
+                            form.add_field("model", groq_model)
                             form.add_field(
                                 "prompt",
                                 "Trading symbols: XAUUSD, EURUSD, GBPUSD, USDJPY, AUDUSD, XTIUSD, BTCUSD, "
@@ -403,8 +404,8 @@ class VoiceHandler:
                         except Exception as e:
                             logger.warning(f"[VoiceHandler] Groq transcription failed for {model_name}: {e}")
 
-                    # C. Gemini multimodal endpoint
-                    elif "gemini" in m_lower or not ("whisper" in m_lower):
+                    # C. Direct Gemini multimodal endpoint (never send OpenRouter or non-Gemini models here)
+                    elif "gemini" in m_lower and not m_lower.startswith("openrouter/"):
                         if not gemini_key:
                             if openrouter_key:
                                 try:

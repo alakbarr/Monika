@@ -20,6 +20,7 @@ from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import (
     get_paid_key,
     is_free_tier_model,
 )
+from monika.infrastructure.providers.capabilities import SYSTEM_ONE_OPENROUTER_ALIASES
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 
 logger = logging.getLogger("TradingAgent.OpenRouterProvider")
@@ -85,7 +86,7 @@ OPENROUTER_MODEL_ALIASES = {
     "gemini-4-argon": "google/gemini-4-argon",
     "google/gemini-4-argon": "google/gemini-4-argon",
     "gemini-3.1-pro-preview": "google/gemini-3.1-pro-preview",
-    "gemini-2.5-pro": "google/gemini-3.8-flash",
+    "gemini-2.5-pro": "google/gemini-2.5-pro",
     "gemini-2.5-flash": "google/gemini-3.5-flash",
     "gemini-3.8-flash": "google/gemini-3.8-flash",
     "google/gemini-3.8-flash": "google/gemini-3.8-flash",
@@ -232,16 +233,7 @@ OPENROUTER_MODEL_ALIASES = {
     "jev-router": "typesafe/jev-router",
     "jev-latest": "typesafe/jev-router",
     "typesafe/jev-latest": "typesafe/jev-router",
-    "liquid-d1": "liquid/lfm-2.5-2.6b:free",
-    "lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
-    "liquid/lfm-7b-d1": "liquid/lfm-2.5-2.6b:free",
-    "luna-decision": "openai/gpt-6-luna-decisions",
-    "luna/decision": "openai/gpt-6-luna-decisions",
-    "gpt-6-luna-decisions": "openai/gpt-6-luna-decisions",
-    "openai/gpt-6-luna-decisions": "openai/gpt-6-luna-decisions",
-    "mercury-decide": "inception/mercury-2.5",
-    "mercury/decide": "inception/mercury-2.5",
-    "inception/mercury-2.5": "inception/mercury-2.5",
+    **SYSTEM_ONE_OPENROUTER_ALIASES,
 }
 
 _openrouter_limiter = OpenRouterRateLimiter()
