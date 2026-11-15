@@ -90,6 +90,7 @@ export interface ChartConfigSaveRequest {
 export interface ChatCompletionRequest {
   max_tokens?: number | null;
   messages: ChatMessage[];
+  metadata?: Record<string, unknown> | null;
   model?: string;
   stream?: boolean | null;
   temperature?: number | null;
