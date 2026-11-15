@@ -1398,7 +1398,7 @@ MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
         supports_structured_output=True,
         max_output_tokens=32768,
         context_window=32768,
-        supports_native_thinking=False,
+        supports_native_thinking=True,
     ),
     "google/gemma-4-31b:free": ModelCapabilities(
         supports_caching=False,

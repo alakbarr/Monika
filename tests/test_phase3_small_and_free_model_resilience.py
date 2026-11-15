@@ -219,17 +219,28 @@ async def test_openai_capability_strictness_and_one_shot_repair() -> None:
 
 
 def test_openrouter_free_skips_paid_provider_order_and_floor_bloat() -> None:
-    """`:free` OpenRouter models must not be locked to paid vendor slugs or forced min_floor expansion."""
-    free_prov = OpenRouterProvider(
-        model="deepseek/deepseek-r1:free",
+    """`:free` OpenRouter models skip paid vendor lock-in and skip floor bloat when not native-thinking or opted out."""
+    free_non_thinking = OpenRouterProvider(
+        model="meta-llama/llama-3.3-70b-instruct:free",
         api_key="sk-or-test",
         thinking_level="high",
     )
     kw: dict = {"max_tokens": 1024}
-    free_prov._apply_reasoning_params(kw)
+    free_non_thinking._apply_reasoning_params(kw)
     prov_cfg = kw["extra_body"]["provider"]
     assert "order" not in prov_cfg
-    assert kw["max_tokens"] < 8192
+    assert kw["max_tokens"] == 1024
+
+    free_opt_out = OpenRouterProvider(
+        model="deepseek/deepseek-r1:free",
+        api_key="sk-or-test",
+        thinking_level="high",
+        settings={"llm": {"providers": {"openrouter": {"enforce_thinking_floor": False}}}},
+    )
+    kw_r1: dict = {"max_tokens": 1024}
+    free_opt_out._apply_reasoning_params(kw_r1)
+    assert "order" not in kw_r1["extra_body"]["provider"]
+    assert kw_r1["max_tokens"] == 1024
 
     opt_out_paid = OpenRouterProvider(
         model="deepseek/deepseek-chat",

@@ -239,9 +239,6 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
         best_key = max(matching_keys, key=len)
         return MODEL_CAPABILITIES[best_key]
 
-    if ":free" in raw_clean or raw_clean.endswith("-free") or clean_name == "free":
-        return MODEL_CAPABILITIES["free"]
-
     # 3. Comprehensive family heuristics fallbacks
     if "whisper" in clean_name:
         return ModelCapabilities(
@@ -387,6 +384,9 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
             supports_caching=False,
             supports_native_thinking=False,
         )
+
+    if ":free" in raw_clean or raw_clean.endswith("-free") or clean_name == "free":
+        return MODEL_CAPABILITIES["free"]
 
     return DEFAULT_CAPABILITIES
 

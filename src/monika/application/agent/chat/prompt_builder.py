@@ -163,6 +163,8 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
                 ChatToolRouter.INTEL_PATTERNS,
                 ChatToolRouter.TIMESFM_PATTERNS,
             )
+        ) or bool(
+            re.search(r"\b(?:pause|jeda|hentikan|stop|resume|lanjutkan|start)\s+(?:aktivitas\s+)?trading\b", text_lower)
         )
         if has_trading_signal:
             return ("trading", default_role)

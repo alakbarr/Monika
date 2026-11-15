@@ -436,7 +436,14 @@ class OpenRouterProvider(OpenAIProvider):
             )
 
             or_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("openrouter", {})
-            enforce_floor = bool(or_cfg.get("enforce_thinking_floor", False))
+            caps = get_model_capabilities(self.model)
+            explicit_floor_cfg = or_cfg.get("enforce_thinking_floor")
+            has_native_thinking_profile = bool(caps is not DEFAULT_CAPABILITIES and caps.supports_native_thinking)
+            should_enforce_floor = (
+                bool(explicit_floor_cfg)
+                if explicit_floor_cfg is not None
+                else (not getattr(self, "is_free", False) or has_native_thinking_profile)
+            )
             min_floor = EFFORT_TO_MAX_TOKENS_FLOOR.get(lvl, 2048)
             current_max = kwargs.get("max_tokens")
             if not current_max:
@@ -452,14 +459,13 @@ class OpenRouterProvider(OpenAIProvider):
                     settings=self.settings,
                     max_tokens_includes_thinking=already_resolved,
                 )
-                if getattr(self, "is_free", False) and not enforce_floor:
+                if getattr(self, "is_free", False) and not should_enforce_floor:
                     resolved_max = int(current_max)
                 else:
                     resolved_max = (
                         effective_tokens if already_resolved else max(current_max, min_floor, effective_tokens)
                     )
                 if getattr(self, "is_free", False):
-                    caps = get_model_capabilities(self.model)
                     model_safe_cap = (
                         caps.max_output_tokens if caps is not DEFAULT_CAPABILITIES and caps.max_output_tokens else 32768
                     )

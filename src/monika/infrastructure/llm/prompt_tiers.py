@@ -470,19 +470,18 @@ def _split_semantic_prompt_sections(text: str) -> List[Tuple[str, str]]:
 
 def _classify_section_priority(idx: int, total: int, header: str, body: str) -> int:
     """Assign semantic priority 0 (never drop) .. 3 (elastic/droppable) to a prompt section."""
-    combined = f"{header}\n{body[:600]}"
-    if "[MUST_KEEP]" in body or _P0_SECTION_RE.search(header) or (idx == 0 and total > 1):
+    if "[MUST_KEEP]" in body or _P0_SECTION_RE.search(header):
         return 0
-    if idx == total - 1 and _P0_SECTION_RE.search(combined):
+    if idx == total - 1 and _P0_SECTION_RE.search(body[:800]):
         return 0
-    if _P3_SECTION_RE.search(header) or (len(body) > 2500 and not _CRITICAL_LINE_RE.search(body)):
-        return 3
-    if _P1_SECTION_RE.search(header) or _CRITICAL_LINE_RE.search(combined):
+    if _P1_SECTION_RE.search(header) or _CRITICAL_LINE_RE.search(body):
         return 1
+    if _P3_SECTION_RE.search(header) or len(body) > 2500:
+        return 3
     return 2
 
 
-def _compact_section_lines(section_text: str, budget: int) -> str:
+def _compact_section_lines(section_text: str, budget: int, *, include_fallback: bool = True) -> str:
     """Compact an oversized section on line boundaries while keeping MUST_KEEP and critical rules."""
     if len(section_text) <= budget:
         return section_text
@@ -513,11 +512,17 @@ def _compact_section_lines(section_text: str, budget: int) -> str:
         else:
             fallback_lines.append(clipped)
 
-    for ln in fallback_lines:
-        if used + len(ln) + 1 > budget:
-            break
-        selected.append(ln)
-        used += len(ln) + 1
+    if include_fallback:
+        for ln in fallback_lines:
+            if used + len(ln) + 1 > budget:
+                break
+            selected.append(ln)
+            used += len(ln) + 1
+    elif header and len(selected) == 1 and fallback_lines:
+        first_line = fallback_lines[0]
+        if len(first_line) <= 200 and used + len(first_line) + 1 <= budget:
+            selected.append(first_line)
+            used += len(first_line) + 1
 
     joined = "\n".join(selected).strip()
     if len(joined) <= budget:
@@ -555,22 +560,48 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
     used = 0
     sep_len = 2  # "\n\n"
 
-    # Pack whole sections strictly by semantic tier P0 -> P1 -> P2 -> P3
-    for tier in (0, 1, 2, 3):
+    # Pass 1: Allocate P0 and P1 sections with fair reservation so bloated prose cannot starve tail invariants.
+    for tier in (0, 1):
+        tier_indices = [idx for idx, prio, _ in rendered_sections if prio == tier]
+        for pos, (idx, prio, sec_txt) in enumerate([item for item in rendered_sections if item[1] == tier]):
+            remaining_count = len(tier_indices) - pos
+            remaining_budget = char_limit - used - (sep_len if chosen else 0)
+            if remaining_budget <= 0:
+                break
+            fair_budget = remaining_budget if remaining_count <= 1 else max(320, remaining_budget // remaining_count)
+            if len(sec_txt) <= min(remaining_budget, fair_budget):
+                chosen[idx] = sec_txt
+                used += len(sec_txt) + (sep_len if len(chosen) > 1 else 0)
+            else:
+                compacted_sec = _compact_section_lines(
+                    sec_txt, min(remaining_budget, fair_budget), include_fallback=False
+                )
+                if not compacted_sec and remaining_budget >= 160:
+                    compacted_sec = _compact_section_lines(
+                        sec_txt, min(remaining_budget, fair_budget), include_fallback=True
+                    )
+                if compacted_sec:
+                    cost = len(compacted_sec) + (sep_len if chosen else 0)
+                    if used + cost <= char_limit:
+                        chosen[idx] = compacted_sec
+                        used += cost
+
+    # Pass 2: Fill remaining budget with elastic P2 and P3 sections
+    for tier in (2, 3):
         for idx, prio, sec_txt in rendered_sections:
             if prio != tier or idx in chosen:
                 continue
-            cost = len(sec_txt) + (sep_len if chosen else 0)
-            if used + cost <= char_limit:
+            remaining_budget = char_limit - used - (sep_len if chosen else 0)
+            if remaining_budget < 120:
+                break
+            if len(sec_txt) <= remaining_budget:
                 chosen[idx] = sec_txt
-                used += cost
-            elif tier in (0, 1):
-                remaining = char_limit - used - (sep_len if chosen else 0)
-                if remaining >= 160:
-                    compacted_sec = _compact_section_lines(sec_txt, remaining)
-                    if compacted_sec:
-                        chosen[idx] = compacted_sec
-                        used += len(compacted_sec) + (sep_len if chosen else 0)
+                used += len(sec_txt) + (sep_len if chosen else 0)
+            else:
+                compacted_sec = _compact_section_lines(sec_txt, remaining_budget, include_fallback=True)
+                if compacted_sec and len(compacted_sec) <= remaining_budget:
+                    chosen[idx] = compacted_sec
+                    used += len(compacted_sec) + (sep_len if chosen else 0)
 
     if not chosen:
         return _compact_section_lines(collapsed.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", ""), char_limit)

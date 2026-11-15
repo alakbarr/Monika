@@ -28,6 +28,7 @@ from monika.interfaces.cli.sparklines import braille_sparkline
 from monika.interfaces.cli.theme import get_theme
 from monika.interfaces.cli.tui_app.base import _TuiMixinBase
 from monika.interfaces.cli.tui_app.constants import DETERMINISTIC_RISK_CHECKS
+from monika.interfaces.cli.tui_app.market_formatters import build_calendar_rows, build_market_rates_rows
 from monika.interfaces.cli.tui_app.widgets import LiveTickerBanner, StatusBar
 
 logger = logging.getLogger("TradingAgent.TUI")
@@ -700,48 +701,7 @@ class DataSyncMixin(_TuiMixinBase):
             elif yields_info or fg_info:
                 self._last_table_snapshots["market_rates_table"] = rates_snap
                 m_rates.clear()
-                spread = yields_info.get("spread_2s10s")
-                is_inv = yields_info.get("is_inverted")
-                spread_txt = f"{spread:+.2f}%" if spread is not None else "N/A"
-                if is_inv is True:
-                    curve_bias = f"[bold {t.loss}]INVERTED (RECESSION)[/]"
-                elif is_inv is False and spread is not None:
-                    curve_bias = f"[bold {t.profit}]NORMAL CURVE[/]"
-                else:
-                    curve_bias = "[dim]UNAVAILABLE[/]"
-
-                fg_raw = fg_info.get("current_value")
-                fg_cls = str(fg_info.get("classification") or "UNAVAILABLE").upper()
-                if isinstance(fg_raw, (int, float)):
-                    fg_val = int(fg_raw)
-                    fg_txt = f"{fg_val} / 100"
-                    fg_style = (
-                        f"[bold {t.loss}]{fg_cls}[/]"
-                        if fg_val <= 30
-                        else (f"[bold {t.profit}]{fg_cls}[/]" if fg_val >= 70 else f"[dim]{fg_cls}[/]")
-                    )
-                else:
-                    fg_txt = "N/A"
-                    fg_style = "[dim]UNAVAILABLE[/]"
-
-                fomc_rate = yields_info.get("fed_funds_rate") or data.get("fed_funds_rate")
-                fomc_txt = str(fomc_rate) if fomc_rate else "N/A"
-                fomc_bias = "[dim]POLICY BENCHMARK[/]" if fomc_rate else "[dim]UNAVAILABLE[/]"
-
-                m_rates.add_rows(
-                    [
-                        ("FOMC Target Rate", fomc_txt, "Policy Stance", fomc_bias),
-                        ("US 2s10s Spread", spread_txt, "Recession Gauge", curve_bias),
-                        ("Fear & Greed Index", fg_txt, "Market Sentiment", fg_style),
-                    ]
-                )
-                for y in yields_info.get("treasury_yields", [])[:3]:
-                    m_rates.add_row(
-                        f"US Treasury {y.get('tenor')}",
-                        Text(f"{float(y.get('yield_percent', 0.0)):.2f}%", justify="right"),
-                        "Yield Benchmark",
-                        "[dim]BENCHMARK[/]",
-                    )
+                m_rates.add_rows(build_market_rates_rows(data, yields_info, fg_info, t))
         except Exception as m_err:
             logger.debug(f"[TUI] Market rates update error: {m_err}")
 
@@ -750,34 +710,10 @@ class DataSyncMixin(_TuiMixinBase):
             m_cal = self.query_one("#market_table", DataTable)
             cal_events = data.get("calendar", [])
             cal_snap = tuple((ev.get("event_time"), ev.get("currency"), ev.get("actual")) for ev in cal_events)
-            if self._last_table_snapshots.get("market_table") == cal_snap and m_cal.row_count > 0:
-                pass
-            elif cal_events:
+            if cal_events and not (self._last_table_snapshots.get("market_table") == cal_snap and m_cal.row_count > 0):
                 self._last_table_snapshots["market_table"] = cal_snap
                 m_cal.clear()
-                for ev in cal_events:
-                    raw_time = str(ev.get("event_time", ""))
-                    time_display = (
-                        (raw_time.split("T")[1][:5] + " UTC")
-                        if "T" in raw_time
-                        else (raw_time[:10] if raw_time else "—")
-                    )
-                    curr = str(ev.get("currency", "USD")).upper()
-                    event_name = str(ev.get("event_name", "Macro Event"))
-                    imp = str(ev.get("impact", "LOW")).upper()
-                    imp_styled = (
-                        f"[bold {t.loss}]HIGH[/]"
-                        if imp in ("HIGH", "RED")
-                        else (f"[bold {t.warning}]MED[/]" if imp in ("MED", "MEDIUM", "ORANGE") else "[dim]LOW[/]")
-                    )
-                    m_cal.add_row(
-                        time_display,
-                        curr,
-                        event_name,
-                        imp_styled,
-                        str(ev.get("forecast") or "—"),
-                        str(ev.get("actual") or "—"),
-                    )
+                m_cal.add_rows(build_calendar_rows(cal_events, t))
         except Exception as cal_err:
             logger.debug(f"[TUI] Calendar table update error: {cal_err}")
 
