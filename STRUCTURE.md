@@ -2250,6 +2250,7 @@ Monika/
 │   │   ├── test_chat_memory_budget.py
 │   │   ├── test_chat_router_tiers.py
 │   │   ├── test_core_and_error_taxonomy.py
+│   │   ├── test_epistemic_cognitive_overhaul.py
 │   │   ├── test_file_write_approval.py
 │   │   ├── test_harness_effort_recovery_and_antislop.py
 │   │   ├── test_mandatory_tool_enforcement.py
@@ -2267,9 +2268,13 @@ Monika/
 │   │   ├── test_p5_channels_router_and_unified_migration.py
 │   │   ├── test_p6_eval_harness_and_gepa_ssot.py
 │   │   ├── test_pgvector_startup_check.py
+│   │   ├── test_phase1_wiring_and_safety_fixes.py
 │   │   ├── test_phase1b_role_parity_wiring_and_cron.py
+│   │   ├── test_phase2_audit_fixes.py
 │   │   ├── test_phase2_tools_roles_and_skills_convergence.py
+│   │   ├── test_phase3_audit_fixes.py
 │   │   ├── test_phase3_small_model_amplification.py
+│   │   ├── test_phase4_audit_fixes.py
 │   │   ├── test_reactor_monitors_perf.py
 │   │   ├── test_runtime_enhancements.py
 │   │   ├── test_runtime_lifecycle.py
@@ -3444,4 +3449,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3114
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3119

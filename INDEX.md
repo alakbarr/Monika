@@ -277,7 +277,7 @@
   - `async get_per_asset_bias_report(session: AsyncSession, days_back: int) -> dict`: Deteksi bias terarah sistematis per aset.
   - `async analyze_debate_impact(session: AsyncSession, days_back: int) -> dict`: (Phase 3): Analyzes the impact of the multi-agent debate stage.
   - `async compute_factor_effectiveness(session: AsyncSession, days_back: int) -> dict`: Analisa efektivitas faktor konfluensi dari confluence_factors_json.
-  - `async get_confluence_calibration_status(session: AsyncSession) -> dict`: Cek kalibrasi threshold konfluensi (misal 7/14) berdasarkan tingkat keberhasilan skor secara riil.
+  - `async get_confluence_calibration_status(session: AsyncSession) -> dict`: Cek kalibrasi threshold konfluensi (misal 7/20) berdasarkan tingkat keberhasilan skor secara riil.
   - `async get_direction_accuracy_report(session: AsyncSession, days_back: int) -> dict`: Menghitung akurasi prediksi arah market (ground truth), terlepas dari hit SL/TP.
   - `async detect_score_inflation(session: AsyncSession, days_back: int) -> dict`: Deteksi apakah model secara sistematis meningkatkan/menurunkan
   - `async compute_factor_weights_recommendation(session: AsyncSession, min_trades: int) -> dict`: Berdasarkan historical paper trade data, hitung:
@@ -1068,10 +1068,13 @@
 - **Classes**:
   - `class ToolCapability(str, Enum)`: Single authoritative capability classification for every tool in Monika.
 - **Top-Level Functions**:
+  - `is_in_plan_mode(context: Optional[Any]) -> Optional[bool]`: Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode').
   - `is_broker_write_tool(name: str, capability: ToolCapability | None) -> bool`: Return True if tool must be protected by asyncio.shield & TurnJournal crash barrier.
   - `is_parallel_safe_capability(capability: ToolCapability | None) -> bool`: Only READ and PURE_COMPUTE capabilities may ever opt in to parallel execution.
   - `is_safe_read_only_terminal(cmd: str) -> bool`: Classify shell commands as safe read-only queries versus mutating or dangerous actions.
   - `is_mutating_mcp_tool(tool_name: str) -> bool`: Classify MCP tools for approval; unknown tools fail closed (require approval).
+  - `is_autonomous_cron_safe_tool(name: str) -> bool`: Return True only for read-only / non-mutating tools safe in unattended cron runs.
+  - `is_tool_error_payload(res: Any) -> bool`: Determine if a tool return payload (dict or str) represents an error or block.
 
 ### Folder: `src/monika/core/serialization` <a id="folder-srcmonikacoreserialization"></a>
 
@@ -5809,6 +5812,7 @@
   - `deep_repair_tool_arguments(tool_name: str, args: Dict[str, Any], schema: Dict[str, Any], ...) -> bool`: Attempt intelligent, self-healing repair of tool arguments when jsonschema.validate() fails.
   - `canonicalize_tool_arguments(value: Any) -> Any`: Recursively sorts dictionary keys and formats nested collections so identical
   - `compute_canonical_tool_signature(tool_name: str, tool_args: Any) -> str`: Computes a deterministic MD5 hash signature for a tool name and argument payload.
+  - `build_diagnostic_error_feedback(tool_name: str, tool_args: Optional[Dict[str, Any]], error_msg: str, ...) -> Dict[str, Any]`: Build structured diagnostic feedback (failed fields, expected constraints, minimal valid example)
 
 #### `tool_scheduler.py` - *Ordered concurrency pool and tool call recovery for tool execution.*
 - **Path**: [`src/monika/application/agent/harness/tool_scheduler.py`](src/monika/application/agent/harness/tool_scheduler.py)
@@ -7176,16 +7180,16 @@
     - `build_target_user_message(symbol: str, cot_code: str, effective_threshold: int, ...) -> str` - *Asset-specific context as initial user message (preserves system prompt cache).*
     - `assemble_stage2_system_tuple(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Returns (static_system_prompt, dynamic_target_note) for Stage 2.*
     - `assemble_stage2(symbol: str, data_bundle: str, cot_code: str, ...) -> Tuple[str, str]` - *Returns (system_prompt, user_message) for Stage 2 Per-Asset Analysis.*
-    - `assemble_stage1_agentic(core_memory: str, behavioral_alert: str) -> Tuple[str, str]` - *Assembles Agentic prompt pair for Stage 1.*
-    - `assemble_stage2_agentic(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Assembles Agentic prompt pair for Stage 2.*
+    - `assemble_stage1_agentic(core_memory: str, behavioral_alert: str) -> Tuple[str, str]` - *Assembles 4-block cache-invariant Agentic prompt pair for Stage 1.*
+    - `assemble_stage2_agentic(symbol: str, cot_code: str, effective_threshold: Optional[int], ...) -> Tuple[str, str]` - *Assembles 4-block cache-invariant Agentic prompt pair for Stage 2.*
     - `assemble_3zone_prompt(zone_a_anchor: str, zone_b_context: str, zone_c_volatile_tail: str, ...) -> Dict[str, str]` - *Structured 3-Zone prompt pack:*
     - `compile_four_block() -> 'FourBlockCompiledPrompt'` - *Compile a 4-block cache-invariant prompt using SSoT settings on this assembler.*
 - **Top-Level Functions**:
   - `get_canonical_constitution(domain_profile: str) -> str`: Return the immutable Zone A constitution for the active domain profile.
   - `compare_sections(a: PromptSection, b: PromptSection) -> int`: Sparse numeric order comparison with code-unit name tie-breaking.
   - `compose_ordered_prompt(sections: List[PromptSection], separator: str) -> str`: Sort prompt sections deterministically by order then code-unit name.
-  - `build_stage1_agentic_prompt(settings: Optional[Dict[str, Any]], core_memory: str, behavioral_alert: str) -> Tuple[str, str]`: Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 1.
-  - `build_stage2_agentic_prompt(settings: Optional[Dict[str, Any]], symbol: str, cot_code: str, ...) -> Tuple[str, str]`: Builds the complete Agentic prompt pair (system_prompt, user_message) for Stage 2.
+  - `build_stage1_agentic_prompt(settings: Optional[Dict[str, Any]], core_memory: str, behavioral_alert: str) -> Tuple[str, str]`: Compile the Stage 1 Agentic prompt pair via the 4-block cache-invariant compiler.
+  - `build_stage2_agentic_prompt(settings: Optional[Dict[str, Any]], symbol: str, cot_code: str, ...) -> Tuple[str, str]`: Compile the Stage 2 Agentic prompt pair via the 4-block cache-invariant compiler.
 
 #### `prompt_compiler.py` - *Four-Block Prompt Compiler & SSoT Parameter Renderer.*
 - **Path**: [`src/monika/application/analysis/prompt/prompt_compiler.py`](src/monika/application/analysis/prompt/prompt_compiler.py)
@@ -7285,6 +7289,7 @@
   - `class ProbeResult`: The outcome of probing a single candidate harness.
   - `class ScenarioBasedProbeRunner`: Evaluates candidate harness trees using paired scenario analysis.
     - `__init__(settings: Optional[dict])`
+    - `async evaluate_parity_analysis_async(session: Any, analysis_items: Sequence[Any], initial_equity: float) -> dict[str, Any]` - *Execute full production-parity replay through PointInTimeBacktestEngine.execute_trade_parity.*
   - `class HarnessProber`: Evaluates candidate harnesses by executing simulated scenario runs.
     - `__init__(custom_runner: Optional[ProbeRunner])`
     - `probe_candidates(base_tree: HarnessTree, candidates: Sequence[CandidateProposal], scenario_data: Mapping[str, Any]) -> Sequence[ProbeResult]` - *Runs probe evaluations across base and all candidate proposals.*
@@ -7950,7 +7955,7 @@
     - `read_file(path: str, offset: int, limit: int) -> Tuple[bool, str]` - *Reads file content with 1-indexed line numbers and records read timestamp.*
     - `write_file(path: str, content: str, allow_overwrite: bool) -> Tuple[bool, str]` - *Safely writes full file content under stale-overwrite and large-file wipeout protection.*
     - `patch_file(path: str, old_string: str, new_string: str, ...) -> Tuple[bool, str]` - *Applies a targeted find-and-replace using 9-stage fuzzy matching.*
-    - `apply_multi_patch(patch_text: str, dry_run: bool) -> Tuple[bool, str, List[Dict[str, Any]]]` - *Two-phase transactional multi-file patch execution.*
+    - `apply_multi_patch(patch_text: str, dry_run: bool, workspace_root: Optional[str]) -> Tuple[bool, str, List[Dict[str, Any]]]` - *Two-phase transactional multi-file patch execution.*
   - `class PatchOperation`
   - `class V4APatchParser`: Parses unified multi-file patches with syntax:
     - `parse(patch_text: str) -> List[PatchOperation]`
@@ -8414,7 +8419,7 @@
 - **Top-Level Functions**:
   - `async handle_enter_plan_mode(params: EnterPlanModeInput, context: Optional[Any]) -> Dict[str, Any]`: Activate read-only Plan Mode so mutating tools are blocked until plan approval.
   - `async handle_propose_plan(params: ProposePlanInput, context: Optional[Any]) -> Dict[str, Any]`: Submit a structured plan for user review before exiting Plan Mode.
-  - `async handle_exit_plan_mode(params: ExitPlanModeInput, context: Optional[Any]) -> Dict[str, Any]`: Exit Plan Mode when approved, restoring full tool execution.
+  - `async handle_exit_plan_mode(params: ExitPlanModeInput, context: Optional[Any]) -> Dict[str, Any]`: Exit Plan Mode when approved by operator HITL, restoring full tool execution.
 
 #### `position_handlers.py` - *Position, portfolio, and risk inspection tool handlers.*
 - **Path**: [`src/monika/application/analysis/tools/domain/position_handlers.py`](src/monika/application/analysis/tools/domain/position_handlers.py)
@@ -8445,7 +8450,7 @@
   - `class SkillViewInput(BaseModel)`: Input parameters for viewing specific skill instructions.
   - `class SkillManageInput(BaseModel)`: Input parameters for managing skill definitions.
 - **Top-Level Functions**:
-  - `get_skills_hub() -> SkillsHub`: Return the global SkillsHub singleton.
+  - `get_skills_hub() -> SkillsHub`: Return the active SkillsHub singleton (honors test monkeypatches and runtime resets).
   - `async handle_skills_list(params: SkillsListInput, context: Optional[Any]) -> str`: List available skills with categories and concise descriptions.
   - `async handle_skill_view(params: SkillViewInput, context: Optional[Any]) -> str`: Fetch complete instructions and templates for a specific skill.
   - `async handle_skill_manage(params: SkillManageInput, context: Optional[Any]) -> str`: Manage domain skills lifecycle: create, edit, delete, inspect info, or hot-reload.
@@ -9868,7 +9873,7 @@
 - **Path**: [`src/monika/application/benchmark/model_registry.py`](src/monika/application/benchmark/model_registry.py)
 - **Top-Level Functions**:
   - `get_candidate_models(settings: Optional[dict], tier: Optional[str]) -> list[str]`: Mengambil daftar model kandidat aktif berdasarkan tier atau config settings.yaml.
-  - `get_tier_models(tier_name: str, settings: Optional[dict]) -> list[str]`: Mengambil daftar model untuk tier spesifik (system_one, cheap_smart, cheap_efficient, high_intelligence).
+  - `get_tier_models(tier_name: str, settings: Optional[dict]) -> list[str]`: Mengambil daftar model untuk tier spesifik (small_free_local, system_one, cheap_smart, cheap_efficient, high_intelligence).
   - `get_router_matrix(settings: Optional[dict]) -> dict[str, list[str]]`: Mengambil matriks perbandingan model yang sama lewat berbagai router (mis. direct vs openrouter vs 9router).
   - `make_role_config(max_tokens: int, max_tool_turns: int, temperature: float, ...) -> dict`: role_config generik yang diterima create_client() -> _create_client_instance().
 
@@ -9901,7 +9906,7 @@
     - `verify_invariant_compliance(prompt_text: str, role_category: str, required_frozen_prefix: Optional[str]) -> Tuple[bool, List[str]]` - *Tier 1 Regression Safety Check: Ensures candidate prompt satisfies role-specific*
   - `class GEPAEvolutionRunner`: Orchestrates scheduled Genetic-Pareto evolutionary prompt optimization
     - `__init__(settings: Optional[dict])`
-    - `async evaluate_and_evolve(session, target_component: str, force: bool) -> Optional[Dict[str, Any]]` - *Checks triggers against closed trades & drawdown, loads trajectories,*
+    - `async evaluate_and_evolve(session, target_component: str, force: bool, ...) -> Optional[Dict[str, Any]]` - *Checks triggers against closed trades & drawdown, loads trajectories,*
 
 #### `report.py`
 - **Path**: [`src/monika/application/benchmark/report.py`](src/monika/application/benchmark/report.py)
@@ -10077,6 +10082,7 @@
     - `load_all_fixtures() -> List[Dict[str, Any]]` - *Loads all golden scenario fixtures from disk.*
     - `evaluate_decision(fixture: Dict[str, Any], decision_data: Dict[str, Any]) -> Dict[str, Any]` - *Runs all deterministic oracles against a single decision for a given fixture.*
     - `run_suite(candidate_decisions: Dict[str, Dict[str, Any]]) -> Dict[str, Any]` - *Runs full test suite against provided dictionary of {scenario_id: decision_data}.*
+    - `evaluate_small_model_amplification_suite(model_names: Optional[List[str]]) -> Dict[str, Any]` - *Zero-LLM offline eval suite verifying that small/free/local (<=14B, :free, Ollama, Groq)*
 - **Top-Level Functions**:
   - `get_default_golden_candidates() -> Dict[str, Dict[str, Any]]`: Golden candidate decisions that satisfy all scenario constraints 100%.
 
@@ -11567,8 +11573,10 @@
   - `class SkillMetadata`
   - `class SkillsHub`: Discovers, validates, caches, and formats skills across local directories.
     - `__init__(search_directories: Optional[List[str]])`
-    - `discover_skills() -> int` - *Recursively scans configured directories for SKILL.md or <name>.md skill definitions.*
-    - `get_skill(name: str) -> Optional[SkillMetadata]` - *Retrieve full SkillMetadata object by name with alias tolerance.*
+    - `discover_skills() -> int` - *Recursively scans configured directories for SKILL.md or <name>.md skill definitions,*
+    - `discover_playbooks() -> int` - *Index micro-playbooks (*.md inside playbooks directories) into a dedicated searchable*
+    - `get_skill(name: str) -> Optional[SkillMetadata]` - *Retrieve full SkillMetadata object by name with alias tolerance (including indexed playbooks).*
+    - `list_playbooks(symbol: Optional[str], regime: Optional[str], limit: int) -> List[Dict[str, Any]]` - *List active indexed micro-playbooks filtered by symbol and/or regime (zero prompt bloat).*
     - `list_skills(category: Optional[str]) -> List[Dict[str, Any]]` - *Tier 1 Progressive Disclosure: returns compact metadata list.*
     - `view_skill(name: str, file_path: Optional[str], session_id: str) -> Tuple[bool, str]` - *Tier 2 Progressive Disclosure: reads full content, executes inline preprocessing,*
     - `audit_skill(name: str) -> Optional[AuditReport]` - *Runs static AST security audit on a registered skill.*
@@ -11597,7 +11605,8 @@
     - `load_skill_instructions(skill_name: str, context_vars: Optional[Dict[str, str]], file_path: Optional[str], ...) -> str` - *Tier 2 Progressive Disclosure:*
     - `load_skill_content(skill_name: str) -> str` - *Load skill markdown via unified runtime without mutating interactive session dedup state.*
     - `compose_skills_prompt() -> str` - *Compose ordered domain skills through UnifiedSkillsRuntime with progressive disclosure support.*
-    - `select_micro_skills(symbol: str, context: Optional[Dict[str, Any]]) -> List[str]` - *Select symbol- and regime-aware micro-skills through UnifiedSkillsRuntime.*
+    - `select_micro_skills(symbol: str, context: Optional[Dict[str, Any]]) -> List[str]` - *Select symbol- and regime-aware micro-skills through UnifiedSkillsRuntime without prompt bloat.*
+    - `get_playbook_index(symbol: Optional[str], regime: Optional[str], max_playbooks: int) -> str` - *Return a bounded, symbol/regime-filtered Tier 1 micro-playbook index for on-demand skill_view.*
     - `get_usage_stats() -> Dict[str, int]` - *Return per-skill load counts observed during this runtime lifecycle.*
     - `list_skills(category: Optional[str], domain_profile: Optional[str]) -> List[Dict[str, Any]]`
     - `get_instance() -> 'UnifiedSkillsRuntime'`
@@ -14086,6 +14095,8 @@
 - **Path**: [`src/monika/infrastructure/providers/capabilities_catalog.py`](src/monika/infrastructure/providers/capabilities_catalog.py)
 - **Classes**:
   - `class ModelCapabilities`: Declarative capability flags for a model or family of models.
+    - `supports_tool_calling() -> bool` - *Backward/catalog alias for supports_tool_choice.*
+    - `supports_structured_outputs() -> bool` - *Plural alias matching startup_checks / catalog naming.*
 
 #### `circuit_breaker.py` - *Provider Circuit Breaker & Endpoint Blackhole Cache.*
 - **Path**: [`src/monika/infrastructure/providers/circuit_breaker.py`](src/monika/infrastructure/providers/circuit_breaker.py)
