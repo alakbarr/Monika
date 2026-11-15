@@ -683,22 +683,24 @@ class PlanModeGuard:
     def evaluate(
         self, tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]] = None
     ) -> GuardrailVerdict:
-        if not self.is_plan_mode:
+        from monika.core.security.tool_classification import (
+            PLAN_MODE_EXTRA_TOOLS,
+            PLAN_MODE_READONLY_TOOLS,
+            is_in_plan_mode,
+        )
+
+        ctx_plan = is_in_plan_mode(context)
+        if ctx_plan is False:
+            return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode disabled in context")
+        effective_plan = self.is_plan_mode or (ctx_plan is True)
+        if not effective_plan:
             return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode inactive")
 
-        if context and context.get("is_plan_mode") is False:
-            return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode disabled in context")
-
-        # Plan control tools
-        if tool_name in (
-            "enter_plan_mode",
-            "propose_plan",
-            "exit_plan_mode",
-            "chat_response",
-            "ask_question",
-            "update_scratchpad",
-        ):
-            return GuardrailVerdict(allowed=True, guard_name="PlanModeGuard", reason="Plan Mode control tool allowed")
+        # Plan control tools & explicitly vetted read-only exploration tools
+        if tool_name in PLAN_MODE_EXTRA_TOOLS or tool_name in PLAN_MODE_READONLY_TOOLS:
+            return GuardrailVerdict(
+                allowed=True, guard_name="PlanModeGuard", reason="Plan Mode control or read-only tool allowed"
+            )
 
         # Pure data reads and exploration
         if any(

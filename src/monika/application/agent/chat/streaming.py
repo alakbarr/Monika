@@ -16,12 +16,13 @@ from typing import Any, Optional
 
 from monika.application.agent.chat.base import _ChatAgentMixinBase, logger
 from monika.core.security.tool_classification import (
+    FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
     is_mutating_mcp_tool,
     is_safe_read_only_terminal,
 )
 
-_FILE_WRITE_TOOLS = frozenset({"write_file", "patch"})
+_FILE_WRITE_TOOLS = FILE_WRITE_TOOLS
 
 
 class StreamingMixin(_ChatAgentMixinBase):
@@ -107,6 +108,33 @@ class StreamingMixin(_ChatAgentMixinBase):
                     "action_type": "file_write",
                     "message": (
                         f"File write tool '{tool_name}' requires operator authorization. "
+                        f"Proposal #{pending.action_id} generated for operator confirmation."
+                    ),
+                }
+
+            # Safety Fortress Gate: Exiting Plan Mode requires explicit operator approval (HITL)
+            if tool_name == "exit_plan_mode":
+                pending = self._create_pending_action(
+                    {
+                        "action_type": "exit_plan_mode",
+                        "params": {"tool_name": tool_name, "args": tool_input or {}},
+                        "description": "Keluar dari Plan Mode dan mengaktifkan eksekusi mutasi penuh",
+                    }
+                )
+                if pending is None:
+                    logger.warning("[SafetyFortress] exit_plan_mode blocked: approval channel unavailable.")
+                    return {
+                        "status": "blocked_by_safety_fortress",
+                        "error": ("exit_plan_mode requires operator approval, but no approval channel is available."),
+                    }
+                self._last_intercepted_pending = pending
+                logger.info(f"[SafetyFortress] Intercepted exit_plan_mode -> PendingAction #{pending.action_id}")
+                return {
+                    "status": "pending_operator_approval",
+                    "action_id": pending.action_id,
+                    "action_type": "exit_plan_mode",
+                    "message": (
+                        f"exit_plan_mode requires operator confirmation. "
                         f"Proposal #{pending.action_id} generated for operator confirmation."
                     ),
                 }
@@ -404,6 +432,7 @@ class StreamingMixin(_ChatAgentMixinBase):
                 domain_profile=domain_profile,
                 task_role=domain_task_role,
                 task_prompt=effective_message,
+                client=stream_client,
             )
             if domain_profile == "trading":
                 system_prompt = self._inject_macro_playbooks(system_prompt, user_query=clean_message)

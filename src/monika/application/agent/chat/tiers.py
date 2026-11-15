@@ -204,6 +204,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             "allow_broker_write": False,
             "domain_profile": normalized_domain,
             "task_role": task_role,
+            "is_plan_mode": plan_mode,
             "plan_mode": plan_mode,
             "interactive_chat": True,
             "user_id": str(getattr(self, "user_id", "")),
@@ -275,7 +276,30 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
 
         all_mapped = {t.get("name"): t for t in OPERATOR_INTERACTIVE_TOOLS if t.get("name")}
-        all_tools = sorted(all_mapped.values(), key=lambda t: str(t.get("name", "")))
+        if is_trading_research:
+            all_tools = sorted(all_mapped.values(), key=lambda t: str(t.get("name", "")))
+        else:
+            from monika.application.agent.chat_tool_router import ChatToolRouter
+
+            router = getattr(self, "_tool_router", None) or ChatToolRouter(list(all_mapped.values()))
+            domain_routed = router.route_tools_for_query(message, domain=domain_profile)
+            routed_names = {str(t.get("name", "")) for t in domain_routed if isinstance(t, dict)}
+            readonly_extras = [
+                all_mapped[n]
+                for n in (
+                    "read_file",
+                    "search_files",
+                    "lsp_query",
+                    "web_search",
+                    "read_url",
+                    "retrieve_spilled_context",
+                    "skills_list",
+                    "skill_view",
+                    "present_deliverables",
+                )
+                if n in all_mapped and n not in routed_names
+            ]
+            all_tools = sorted(list(domain_routed) + readonly_extras, key=lambda t: str(t.get("name", "")))
 
         async def _notify_progress(text: str):
             if status_callback:
@@ -387,7 +411,14 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             )
 
         synth_client = self._client_research or self._client_deep
-        synth_tools = [PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE] if is_trading_research else []
+        if is_trading_research:
+            synth_tools = [PROPOSE_ACTION, SAVE_MARKET_INTELLIGENCE]
+        else:
+            synth_tools = [
+                all_mapped[n]
+                for n in ("web_search", "read_url", "read_file", "search_files", "lsp_query", "present_deliverables")
+                if n in all_mapped
+            ]
         synth_response = await self._execute_tier_via_harness(
             client=synth_client,
             system_prompt=synthesizer_sys,

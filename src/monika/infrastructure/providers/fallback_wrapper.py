@@ -624,31 +624,42 @@ class FallbackClientWrapper(BaseLLMClient):
             any(p in clean_prov for p in ("ollama", "groq", "vllm", "local", "deepseek")) or "deepseek" in clean_mod
         )
         if slot_tier == PromptCapacityTier.COMPACT or is_free_model or is_non_anchor_slot:
-            for sys_k in ("system", "system_prompt"):
-                sys_v = safe_kwargs.get(sys_k)
-                if isinstance(sys_v, str) and sys_v.strip():
-                    safe_kwargs[sys_k] = compile_system_prompt_for_capacity(
-                        sys_v,
+
+            def _compact_sys_val(val: Any) -> Any:
+                if isinstance(val, str) and val.strip():
+                    return compile_system_prompt_for_capacity(
+                        val,
                         model_name=model,
                         provider_name=provider,
                         settings=wrapper_settings,
                         max_tokens=prepared.max_tokens,
                         tier=slot_tier,
                     )
-            if (
-                method_name == "run_tool_agent"
-                and len(safe_args) >= 3
-                and isinstance(safe_args[2], str)
-                and safe_args[2].strip()
-            ):
-                safe_args[2] = compile_system_prompt_for_capacity(
-                    safe_args[2],
-                    model_name=model,
-                    provider_name=provider,
-                    settings=wrapper_settings,
-                    max_tokens=prepared.max_tokens,
-                    tier=slot_tier,
-                )
+                if isinstance(val, tuple) and val:
+                    head = (
+                        compile_system_prompt_for_capacity(
+                            val[0],
+                            model_name=model,
+                            provider_name=provider,
+                            settings=wrapper_settings,
+                            max_tokens=prepared.max_tokens,
+                            tier=slot_tier,
+                        )
+                        if isinstance(val[0], str) and val[0].strip()
+                        else val[0]
+                    )
+                    tail = val[1] if len(val) > 1 else ""
+                    if isinstance(tail, str) and len(tail) > 2000:
+                        tail = tail[:2000]
+                    return (head, tail, *val[2:])
+                return val
+
+            for sys_k in ("system", "system_prompt"):
+                sys_v = safe_kwargs.get(sys_k)
+                if sys_v is not None:
+                    safe_kwargs[sys_k] = _compact_sys_val(sys_v)
+            if method_name == "run_tool_agent" and len(safe_args) >= 3 and safe_args[2] is not None:
+                safe_args[2] = _compact_sys_val(safe_args[2])
         if slot_tier == PromptCapacityTier.COMPACT:
             eff_role = canonical_slot_role or self.task_role
             if isinstance(safe_kwargs.get("tools"), list):

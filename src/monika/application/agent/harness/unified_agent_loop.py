@@ -46,8 +46,10 @@ from monika.core.security.tool_classification import (
     FILE_WRITE_TOOLS,
     MUTATING_ACTIONS_MAP,
     is_broker_write_tool,
+    is_in_plan_mode,
     is_mutating_mcp_tool,
     is_safe_read_only_terminal,
+    is_tool_error_payload,
 )
 
 from monika.application.agent.harness.fs_observation_policy import ObservedStateGate
@@ -195,6 +197,7 @@ class AgentExecutionResult(Mapping[str, Any]):
     interrupted_tools: List[Dict[str, Any]] = field(default_factory=list)
     proposed_actions: List[Dict[str, Any]] = field(default_factory=list)
     surface: Optional[SessionSurface] = None
+    termination_reason: str = "completed"
 
     @property
     def proposed_action(self) -> Optional[Dict[str, Any]]:
@@ -221,6 +224,7 @@ class AgentExecutionResult(Mapping[str, Any]):
             "length_truncated": self.length_truncated,
             "phase_latencies": self.phase_latencies,
             "interrupted_tools": self.interrupted_tools,
+            "termination_reason": self.termination_reason,
         }
 
     def __getitem__(self, key: str) -> Any:
@@ -337,6 +341,7 @@ class UnifiedAgentLoop:
             )
         self._surface_node_0: Optional[Any] = None
         self._active_surface: Optional[SessionSurface] = None
+        self._active_tools_ref: Optional[List[Dict[str, Any]]] = None
         self._fallback_used: bool = False
         self._active_turn_task: Optional[asyncio.Task[Any]] = None
         self.todo_state: Optional[Any] = None
@@ -407,6 +412,14 @@ class UnifiedAgentLoop:
         if "fundamental" in s or "stage_1" in s or "stage1" in s:
             return "submit_fundamental_brief"
         return None
+
+    @classmethod
+    def _is_mandatory_stage_tool(cls, tool_name: str, stage_name: str) -> bool:
+        """Return True if tool_name is the mandatory submission tool for the active stage."""
+        mandatory = cls.get_mandatory_tool_for_stage(stage_name)
+        if mandatory:
+            return tool_name == mandatory
+        return tool_name in ("submit_fundamental_brief", "submit_asset_analysis")
 
     def _is_tool_concurrency_safe(self, tool_name: str) -> bool:
         """
@@ -667,7 +680,73 @@ class UnifiedAgentLoop:
         except Exception as conv_err:
             return {"__raw_args__": str(raw_args), "__parse_error__": str(conv_err)}
 
-    def _try_fallback_swap(self, stage_name: str, exc: Optional[Exception] = None) -> bool:
+    def _adapt_surface_and_tools_for_client(
+        self,
+        *,
+        stage_name: str,
+        target_client: Any,
+        active_tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        """Recompile system prompt and prune active tools to match swapped client capacity."""
+        from monika.infrastructure.llm.prompt_tiers import (
+            PromptCapacityTier,
+            compile_system_prompt_for_capacity,
+            filter_tool_schemas_for_capacity,
+            resolve_prompt_capacity_tier,
+        )
+
+        tgt_prov = self._get_client_str_attr(target_client, "provider", "provider_name", default="")
+        tgt_model = self._get_client_str_attr(target_client, "model", "model_name", default="")
+        target_tier = resolve_prompt_capacity_tier(
+            model_name=tgt_model,
+            provider_name=tgt_prov,
+            settings=self.settings,
+        )
+
+        if isinstance(self._surface_node_0, str) and self._surface_node_0.strip():
+            self._surface_node_0 = compile_system_prompt_for_capacity(
+                self._surface_node_0,
+                model_name=tgt_model,
+                provider_name=tgt_prov,
+                settings=self.settings,
+                tier=target_tier,
+            )
+
+        if self._active_surface is not None:
+            for evt in self._active_surface._event_by_seq.values():
+                if evt.event_type == "system/message" and isinstance(evt.message, dict):
+                    sys_txt = evt.message.get("content")
+                    if isinstance(sys_txt, str) and sys_txt.strip():
+                        compacted = compile_system_prompt_for_capacity(
+                            sys_txt,
+                            model_name=tgt_model,
+                            provider_name=tgt_prov,
+                            settings=self.settings,
+                            tier=target_tier,
+                        )
+                        evt.message["content"] = compacted
+                        if self._surface_node_0 is None:
+                            self._surface_node_0 = compacted
+
+        tools_target = active_tools if active_tools is not None else getattr(self, "_active_tools_ref", None)
+        if isinstance(tools_target, list) and tools_target:
+            pruned = filter_tool_schemas_for_capacity(
+                tools_target,
+                model_name=tgt_model,
+                provider_name=tgt_prov,
+                settings=self.settings,
+                task_role=self.task_role or stage_name,
+                domain_profile=self.domain_profile,
+            )
+            if len(pruned) != len(tools_target) or pruned != tools_target:
+                tools_target[:] = pruned
+
+    def _try_fallback_swap(
+        self,
+        stage_name: str,
+        exc: Optional[Exception] = None,
+        active_tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> bool:
         """Swap primary client to configured fallback_client or next FallbackClientWrapper slot."""
         if self._fallback_used:
             return False
@@ -715,6 +794,11 @@ class UnifiedAgentLoop:
                     if transformed:
                         evt.message.clear()
                         evt.message.update(transformed[0])
+        self._adapt_surface_and_tools_for_client(
+            stage_name=stage_name,
+            target_client=target_client,
+            active_tools=active_tools,
+        )
         logger.warning(
             f"[UnifiedAgentLoop] Stage '{stage_name}' swapped to fallback client "
             f"(provider={tgt_prov or 'unknown'}, model={tgt_model or 'unknown'}): {exc}"
@@ -1214,7 +1298,13 @@ class UnifiedAgentLoop:
             try:
                 from monika.application.analysis.tools.file_patch_engine import V4APatchParser
 
-                return [str(op.path) for op in V4APatchParser.parse(patch_text) if op.path]
+                extracted: List[str] = []
+                for op in V4APatchParser.parse(patch_text):
+                    if op.path:
+                        extracted.append(str(op.path))
+                    if op.new_path:
+                        extracted.append(str(op.new_path))
+                return extracted
             except Exception:
                 return []
         raw_path = (
@@ -1304,7 +1394,7 @@ class UnifiedAgentLoop:
         is_interactive_proposal = (
             tool_name == "propose_action"
             and effective_guard_ctx.get("interactive_chat") is True
-            and not bool(effective_guard_ctx.get("plan_mode"))
+            and is_in_plan_mode(effective_guard_ctx) is not True
         )
         if (
             effective_guard_ctx.get("allow_broker_write") is False
@@ -1381,12 +1471,25 @@ class UnifiedAgentLoop:
         elif is_mutating_mcp_tool(tool_name):
             action_type = "mcp_write"
             action_desc = f"MCP write tool '{tool_name}'"
-        elif effective_require_approval is True or (
-            effective_require_approval is None and self.domain_profile == "chat"
+        elif (
+            effective_require_approval is True
+            or (effective_require_approval is None and self.domain_profile == "chat")
+            or (
+                tool_name == "exit_plan_mode"
+                and (
+                    effective_guard_ctx.get("interactive_chat") is True
+                    or effective_guard_ctx.get("gateway_api") is True
+                    or effective_guard_ctx.get("require_operator_approval") is True
+                    or effective_approval_cb is not None
+                )
+            )
         ):
             if tool_name in FILE_WRITE_TOOLS:
                 action_type = "file_write"
                 action_desc = f"File write tool '{tool_name}'"
+            elif tool_name == "exit_plan_mode":
+                action_type = "exit_plan_mode"
+                action_desc = "Exit Plan Mode and enable workspace mutations"
             elif tool_name in MUTATING_ACTIONS_MAP:
                 action_type = MUTATING_ACTIONS_MAP[tool_name]
                 action_desc = f"Mutating tool '{tool_name}' ({action_type})"
@@ -1726,14 +1829,14 @@ class UnifiedAgentLoop:
             else:
                 res = await _run()
 
+            is_err = is_tool_error_payload(res)
             res_dict = res if isinstance(res, dict) else {"content": str(res)}
-            self.verification_ledger.record_tool_execution(
-                tool_name,
-                arguments if isinstance(arguments, dict) else {},
-                res_dict,
-            )
-            status_val = str(res_dict.get("status", "")).lower() if isinstance(res_dict, dict) else ""
-            is_err = status_val in ("validation_failed", "error", "failed", "rejected")
+            if not is_err:
+                self.verification_ledger.record_tool_execution(
+                    tool_name,
+                    arguments if isinstance(arguments, dict) else {},
+                    res_dict,
+                )
             content_str = json.dumps(res) if isinstance(res, (dict, list)) else str(res)
             return ToolCallOutcome(
                 call_id=call_id,
@@ -1970,7 +2073,7 @@ class UnifiedAgentLoop:
                         break
 
             if (step_error is not None or response is None) and not self._fallback_used:
-                if self._try_fallback_swap(stage_name, step_error):
+                if self._try_fallback_swap(stage_name, step_error, active_tools=active_tools):
                     msgs_for_fb = repair_message_history(active_surface.derive_messages(include_system=False))
                     sys_prompt_for_llm = self._surface_node_0 if self._surface_node_0 is not None else system_prompt
                     step_error = None
@@ -2297,7 +2400,7 @@ class UnifiedAgentLoop:
         if isinstance(call.arguments, dict) and "__parse_error__" in call.arguments:
             recovery.mark_dispatched(call.call_id)
             recovery.mark_completed(call.call_id)
-            if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+            if self._is_mandatory_stage_tool(call.name, str(merged_guard_ctx.get("stage_name", "general"))):
                 unpersisted_validation_failures.add(call.name)
             else:
                 self.guardrail_controller.record_denial()
@@ -2394,7 +2497,7 @@ class UnifiedAgentLoop:
                     is_error=False,
                 )
             if guard_verdict.action in ("reject", "nudge"):
-                if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+                if self._is_mandatory_stage_tool(call.name, str(merged_guard_ctx.get("stage_name", "general"))):
                     unpersisted_validation_failures.add(call.name)
                 else:
                     self.guardrail_controller.record_denial()
@@ -2486,7 +2589,7 @@ class UnifiedAgentLoop:
                 )
                 recovery.mark_dispatched(call.call_id)
                 recovery.mark_completed(call.call_id)
-                if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+                if self._is_mandatory_stage_tool(call.name, str(merged_guard_ctx.get("stage_name", "general"))):
                     unpersisted_validation_failures.add(call.name)
                 else:
                     self.guardrail_controller.record_denial()
@@ -2594,7 +2697,7 @@ class UnifiedAgentLoop:
                 repeat_suppress_threshold=repeat_suppress_threshold,
             )
         else:
-            if call.name in ("submit_fundamental_brief", "submit_asset_analysis"):
+            if self._is_mandatory_stage_tool(call.name, stage_ctx):
                 unpersisted_validation_failures.add(call.name)
             else:
                 self.guardrail_controller.record_denial()
@@ -2730,11 +2833,13 @@ class UnifiedAgentLoop:
         slop_retry_done = False
         phase2_schema_synthesized = False
         loop_completed_cleanly = False
+        termination_reason = "completed"
         called_tools: Set[str] = set()
         seen_signatures: Set[str] = set()
         signature_counts: Dict[str, int] = {}
         repeat_suppress_threshold = int((self.settings or {}).get("repeat_tool_suppress_threshold", 2))
         active_tools: List[Dict[str, Any]] = list(tools or [])
+        self._active_tools_ref = active_tools
         dedup_refunds_used = 0
         prefetch_tools: Set[str] = set(getattr(self, "_active_prefetch_tools", set()) or set())
         if not prefetch_tools and self.tool_executor is not None:
@@ -2815,11 +2920,13 @@ class UnifiedAgentLoop:
             while turns < effective_max_turns and total_steps < max_total_steps:
                 now = time.monotonic()
                 if now >= deadline:
+                    termination_reason = "timeout"
                     error_msg = f"Turn loop timed out after {effective_timeout:.1f}s at turn {turns}"
                     break
 
                 # Financial & Freshness Governor checks (EGM Safeguard; 0/None disables ceiling)
                 if effective_turn_cost_limit is not None and turn_cost_usd >= effective_turn_cost_limit:
+                    termination_reason = "cost_governor"
                     logger.warning(
                         f"[UnifiedAgentLoop] Turn {turns} hit financial governor limit "
                         f"(${turn_cost_usd:.4f} >= ${effective_turn_cost_limit:.2f}). Halting micro-steps."
@@ -2831,6 +2938,7 @@ class UnifiedAgentLoop:
                     and (now - start_time) >= effective_wall_clock_limit
                     and stage_name not in ("offline", "test")
                 ):
+                    termination_reason = "wall_clock_governor"
                     logger.warning(
                         f"[UnifiedAgentLoop] Turn {turns} hit freshness wall-clock limit "
                         f"({now - start_time:.1f}s >= {effective_wall_clock_limit:.1f}s). Halting micro-steps."
@@ -2881,6 +2989,7 @@ class UnifiedAgentLoop:
                 )
 
                 if step_error is not None or response is None:
+                    termination_reason = "step_error"
                     error_msg = f"LLM generation failed on turn {turns} step {total_steps}: {step_error}"
                     break
 
@@ -2895,6 +3004,7 @@ class UnifiedAgentLoop:
                         cached_tok,
                     ) = self._normalize_llm_response(response)
                 except ValueError as val_err:
+                    termination_reason = "malformed_response"
                     error_msg = str(val_err)
                     logger.error(f"[UnifiedAgentLoop] Malformed LLM response on turn {turns}: {val_err}")
                     break
@@ -2905,6 +3015,7 @@ class UnifiedAgentLoop:
                 total_cached_tokens += cached_tok
 
                 if (stop_reason or "").strip().lower() in ("error", "failed", "provider_error"):
+                    termination_reason = "provider_error"
                     error_msg = extracted_text or f"Provider returned terminal error stop_reason={stop_reason!r}"
                     logger.error(
                         f"[UnifiedAgentLoop] Failing closed on provider error stop_reason={stop_reason!r}: {error_msg}"
@@ -2967,8 +3078,13 @@ class UnifiedAgentLoop:
                             surface_op="append",
                         )
                         if repetition_strikes >= 2:
-                            self._try_fallback_swap(stage_name, RuntimeError(f"Repetition loop: {rep_snippet}"))
+                            self._try_fallback_swap(
+                                stage_name,
+                                RuntimeError(f"Repetition loop: {rep_snippet}"),
+                                active_tools=active_tools,
+                            )
                         if repetition_strikes >= 3 or turns >= effective_max_turns:
+                            termination_reason = "repetition_guard"
                             error_msg = f"RepetitionGuard halted repeated generation loop ({rep_snippet})"
                             break
                         active_surface.append_event(
@@ -3009,7 +3125,7 @@ class UnifiedAgentLoop:
                         task_role=self.task_role or stage_name,
                     )
                     if not eligible or ladder_action.step >= 6:
-                        self._try_fallback_swap(stage_name, RuntimeError(retry_reason))
+                        self._try_fallback_swap(stage_name, RuntimeError(retry_reason), active_tools=active_tools)
                     if turns < effective_max_turns:
                         if ladder_action.temperature_override is not None:
                             empty_recovery_temp_override = float(ladder_action.temperature_override)
@@ -3177,10 +3293,12 @@ class UnifiedAgentLoop:
                     )
                     if audit_err is not None:
                         error_msg = audit_err
+                        termination_reason = "stop_gate_failed"
                     if action == "continue":
                         continue
                     if audit_err is None:
                         loop_completed_cleanly = True
+                        termination_reason = "completed"
                     break
 
                 # Refuse truncated tool calls safely when output hit max_tokens/length
@@ -3516,21 +3634,33 @@ class UnifiedAgentLoop:
                     metadata={"turn": turns, "status": "continue"},
                 )
 
-            if turns >= effective_max_turns or total_steps >= effective_max_steps:
+            if total_steps >= max_total_steps:
+                if termination_reason == "completed":
+                    termination_reason = "max_total_steps"
                 active_surface.append_event(
                     event_type="turn/end",
                     metadata={"turn": turns, "steps": total_steps, "status": "max_steps"},
+                )
+            elif turns >= effective_max_turns and not loop_completed_cleanly:
+                if termination_reason == "completed":
+                    termination_reason = "max_turns"
+                active_surface.append_event(
+                    event_type="turn/end",
+                    metadata={"turn": turns, "steps": total_steps, "status": "max_turns"},
                 )
 
             if not loop_completed_cleanly and error_msg is None:
                 if self.domain_profile == "trading":
                     mandatory_final = self.get_mandatory_tool_for_stage(stage_name)
                     if mandatory_final and mandatory_final not in called_tools:
+                        termination_reason = "mandatory_tool_missing"
                         error_msg = (
                             f"Mandatory submission tool '{mandatory_final}' was never called before max turns "
                             f"({effective_max_turns})."
                         )
                 if error_msg is None and turn_state.stop_gate_context.has_unverified_file_edits:
+                    if termination_reason == "completed":
+                        termination_reason = "unverified_file_edits"
                     error_msg = (
                         f"Task reached turn/step limit ({turns}/{effective_max_turns}) with unverified file edits "
                         "pending verification."
@@ -3541,21 +3671,27 @@ class UnifiedAgentLoop:
                     and self.todo_state.has_items()
                     and not self.todo_state.audit_completion()[0]
                 ):
+                    if termination_reason == "completed":
+                        termination_reason = "unfinished_todos"
                     error_msg = (
                         f"Task reached turn/step limit ({turns}/{effective_max_turns}) with unfinished TODO items."
                     )
-                if error_msg is None and (turns >= effective_max_turns or total_steps >= effective_max_steps):
+                if error_msg is None and (turns >= effective_max_turns or total_steps >= max_total_steps):
+                    if termination_reason == "completed":
+                        termination_reason = "max_total_steps" if total_steps >= max_total_steps else "max_turns"
                     error_msg = (
                         f"Agent loop exhausted max turns/steps ({turns}/{effective_max_turns}, "
-                        f"steps={total_steps}/{effective_max_steps}) without completing cleanly."
+                        f"steps={total_steps}/{max_total_steps}) without completing cleanly."
                     )
 
         except asyncio.CancelledError:
             logger.warning(f"[UnifiedAgentLoop] Turn loop cancelled on turn {turns}.")
+            termination_reason = "cancelled"
             error_msg = "Execution cancelled."
             raise
         finally:
             streamed_already = bool(getattr(self, "_active_streamed_deltas", False))
+            self._active_tools_ref = None
             self._active_response_schema = None
             self._active_temperature = None
             self._active_max_tokens = None
@@ -3657,6 +3793,7 @@ class UnifiedAgentLoop:
             interrupted_tools=interrupted_tools,
             proposed_actions=list(turn_state.stop_gate_context.proposed_actions),
             surface=active_surface,
+            termination_reason=termination_reason,
         )
 
     async def run_agent(

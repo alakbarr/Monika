@@ -118,9 +118,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
                 )
                 return ("trading" if is_market else "research", "deep_research")
 
-        if ChatToolRouter.CODING_PATTERNS.search(text) and not re.search(
-            r"\b(mql5|expert\s*advisor|\.mq5)\b", text, re.I
-        ):
+        if ChatToolRouter.CODING_PATTERNS.search(text):
             if effective_plan:
                 return ("coding", "plan_architect")
             if re.search(r"\b(code\s*review|review\s+(?:diff|pr|code|kode)|audit\s+(?:diff|code))\b", text_lower):

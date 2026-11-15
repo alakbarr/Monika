@@ -725,7 +725,24 @@ class FilePatchEngine:
             except Exception as exc:
                 return False, f"Error patching '{path}': {exc}"
 
-    def apply_multi_patch(self, patch_text: str, dry_run: bool = False) -> Tuple[bool, str, List[Dict[str, Any]]]:
+    @staticmethod
+    def _resolve_op_path(raw_path: Optional[str], workspace_root: Optional[str]) -> str:
+        """Resolve patch operation path against workspace_root when relative, falling back to CWD."""
+        if not raw_path:
+            return ""
+        cleaned = str(raw_path).strip()
+        if not cleaned:
+            return ""
+        if workspace_root and not os.path.isabs(cleaned):
+            return os.path.normpath(os.path.abspath(os.path.join(workspace_root, cleaned)))
+        return os.path.normpath(os.path.abspath(cleaned))
+
+    def apply_multi_patch(
+        self,
+        patch_text: str,
+        dry_run: bool = False,
+        workspace_root: Optional[str] = None,
+    ) -> Tuple[bool, str, List[Dict[str, Any]]]:
         """
         Two-phase transactional multi-file patch execution.
         Phase 1: In-memory simulation and full AST / syntax lint verification.
@@ -742,7 +759,7 @@ class FilePatchEngine:
 
         # Phase 1: In-memory simulation & linting
         for idx, op in enumerate(ops):
-            norm_path = os.path.normpath(os.path.abspath(op.path)) if op.path else ""
+            norm_path = self._resolve_op_path(op.path, workspace_root)
 
             if op.action == "UPDATE":
                 if not norm_path:
@@ -840,7 +857,7 @@ class FilePatchEngine:
                 can_mod_src, reason_src = self.guard.verify_can_modify(norm_path)
                 if not can_mod_src:
                     return False, f"Phase 1 Dry-run rejected MOVE source '{op.path}': {reason_src}", op_summaries
-                norm_new_path = os.path.normpath(os.path.abspath(op.new_path))
+                norm_new_path = self._resolve_op_path(op.new_path, workspace_root)
                 can_mod_dst, reason_dst = self.guard.verify_can_modify(norm_new_path)
                 if not can_mod_dst:
                     return False, f"Phase 1 Dry-run rejected MOVE target '{op.new_path}': {reason_dst}", op_summaries

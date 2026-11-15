@@ -169,10 +169,12 @@ async def handle_apply_file_patch(
 ) -> str:
     """Apply multi-file V4A patch atomically with CRLF/Unicode fuzzy matching and syntax linting."""
     engine = get_file_patch_engine(context=context)
+    workspace_root = resolve_workspace_path(".", context=context)
     success, message, summaries = await asyncio.to_thread(
         engine.apply_multi_patch,
         patch_text=params.patch_text,
         dry_run=params.dry_run,
+        workspace_root=workspace_root,
     )
     status_tag = "[SUCCESS]" if success else "[REJECTED/ERROR]"
     return f"{status_tag} {message} (ops={len(summaries)})"

@@ -77,12 +77,23 @@ async def handle_propose_plan(params: ProposePlanInput, context: Optional[Any] =
     input_model=ExitPlanModeInput,
 )
 async def handle_exit_plan_mode(params: ExitPlanModeInput, context: Optional[Any] = None) -> Dict[str, Any]:
-    """Exit Plan Mode when approved, restoring full tool execution."""
+    """Exit Plan Mode when approved by operator HITL, restoring full tool execution."""
     if not params.approved:
         return {
             "success": False,
             "is_plan_mode": True,
             "error": "Plan was not approved; remaining in Plan Mode.",
+        }
+    ctx = context if isinstance(context, dict) else {}
+    requires_operator_approval = bool(
+        ctx.get("interactive_chat") or ctx.get("gateway_api") or ctx.get("require_operator_approval")
+    )
+    if requires_operator_approval and not bool(ctx.get("operator_approved")):
+        return {
+            "success": False,
+            "is_plan_mode": True,
+            "status": "pending_operator_approval",
+            "error": "exit_plan_mode requires explicit operator confirmation before unlocking mutating tools.",
         }
     guard = _resolve_plan_guard(context)
     if guard is not None and hasattr(guard, "is_plan_mode"):

@@ -495,14 +495,20 @@ class TurnToolPipeline:
                         "is_error": True,
                     }
 
+            mandatory_fn = getattr(harness, "get_mandatory_tool_for_stage", None)
+            mandatory_stage_tool = mandatory_fn(stage_name) if callable(mandatory_fn) else None
+
             if call_item.get("_schema_error"):
                 tracking.tool_calls_made += 1
                 direct_calls.append(c_name)
-                if c_name not in ("submit_fundamental_brief", "submit_asset_analysis"):
-                    harness.guardrail_controller.record_denial()
-                else:
+                if mandatory_stage_tool and c_name == mandatory_stage_tool:
                     tracking.unpersisted_validation_failures.add(c_name)
                     tracking.persisted_mandatory_tools.discard(c_name)
+                elif not mandatory_stage_tool and c_name in ("submit_fundamental_brief", "submit_asset_analysis"):
+                    tracking.unpersisted_validation_failures.add(c_name)
+                    tracking.persisted_mandatory_tools.discard(c_name)
+                else:
+                    harness.guardrail_controller.record_denial()
                 return call_item["_schema_error"]
 
             # Guardrail Controller validation
@@ -515,10 +521,12 @@ class TurnToolPipeline:
                     f"[{stage_name}][AgentHarness] Guardrail blocked '{c_name}' ({guard_verdict.guard_name}): {guard_verdict.reason}"
                 )
                 tracking.tool_calls_made += 1
-                tracking.called_tools.add(c_name)
                 direct_calls.append(c_name)
                 if guard_verdict.action in ("reject", "nudge"):
-                    if c_name not in ("submit_fundamental_brief", "submit_asset_analysis"):
+                    is_mandatory = bool(mandatory_stage_tool and c_name == mandatory_stage_tool) or (
+                        not mandatory_stage_tool and c_name in ("submit_fundamental_brief", "submit_asset_analysis")
+                    )
+                    if not is_mandatory:
                         harness.guardrail_controller.record_denial()
                 status_val = (
                     "already_executed"
@@ -861,7 +869,6 @@ class TurnToolPipeline:
 
             await harness._log_tool_call(session, stage_name, c_name, c_input, {"status": "PENDING_EXECUTION"})
             tracking.tool_calls_made += 1
-            tracking.called_tools.add(c_name)
 
             is_read_tool = (
                 c_name.startswith(("get_", "fetch_", "calc_", "calculate_")) and c_name not in REALTIME_FINANCIAL_TOOLS
@@ -926,24 +933,15 @@ class TurnToolPipeline:
                     logger.error(f"[{stage_name}][AgentHarness] Tool execution exception in '{c_name}': {ex}")
                     res_obj = {"error": f"Tool execution failed: {str(ex)}", "tool": c_name}
 
+            from monika.core.security.tool_classification import is_tool_error_payload
+
             await harness._log_tool_call(session, stage_name, c_name, c_input, res_obj)
             harness.guardrail_controller.record_tool_call(c_name, c_input, res_obj)
-            is_tool_err = bool(
-                (
-                    isinstance(res_obj, dict)
-                    and (
-                        bool(res_obj.get("error"))
-                        or res_obj.get("status") in ("error", "failed", "rejected", "blocked", "validation_error")
-                        or res_obj.get("valid") is False
-                    )
-                )
-                or (
-                    isinstance(res_obj, str)
-                    and res_obj.lstrip().startswith(("Error:", "ERROR:", "Exit code ", "[FAILED", "[ERROR"))
-                )
-            )
+            is_tool_err = is_tool_error_payload(res_obj)
             if not is_tool_err:
+                tracking.called_tools.add(c_name)
                 harness.guardrail_controller.record_success()
+                harness.verification_ledger.record_tool_execution(c_name, c_input, res_obj)
             if journal:
                 journal.record_tool_completed(
                     turn_state.turn_id,
@@ -954,7 +952,6 @@ class TurnToolPipeline:
                     res_obj,
                 )
             harness.stall_guard.record_call(c_name, res_obj, turn_idx=turns, tool_args=c_input)
-            harness.verification_ledger.record_tool_execution(c_name, c_input, res_obj)
 
             if is_tool_err and isinstance(res_obj, dict) and "_turn_failure_diagnostic" not in res_obj:
                 err_msg_val = str(

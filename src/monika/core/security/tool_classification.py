@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 import re
-from typing import Dict, FrozenSet
+from typing import Any, Dict, FrozenSet, Optional
 
 
 class ToolCapability(str, Enum):
@@ -71,6 +71,7 @@ AUDITED_PARALLEL_SAFE_READ_TOOLS: FrozenSet[str] = frozenset(
 
 PLAN_MODE_EXTRA_TOOLS: FrozenSet[str] = frozenset(
     {
+        "enter_plan_mode",
         "propose_plan",
         "exit_plan_mode",
         "ask_question",
@@ -78,6 +79,43 @@ PLAN_MODE_EXTRA_TOOLS: FrozenSet[str] = frozenset(
         "update_scratchpad",
     }
 )
+
+PLAN_MODE_READONLY_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "lsp_query",
+        "web_search",
+        "retrieve_spilled_context",
+        "skill_view",
+        "skills_list",
+        "manage_todo",
+        "search_tools",
+        "describe_tool",
+        "load_tool_category",
+        "git_show",
+        "terminal_interactive_read",
+        "read_url",
+        "fetch_web_page",
+        "web_fetch",
+    }
+)
+
+PLAN_MODE_CONTEXT_KEY: str = "is_plan_mode"
+
+
+def is_in_plan_mode(context: Optional[Any]) -> Optional[bool]:
+    """Resolve canonical Plan Mode flag from context dict/object ('is_plan_mode' or legacy 'plan_mode')."""
+    if context is None:
+        return None
+    if isinstance(context, dict):
+        for key in (PLAN_MODE_CONTEXT_KEY, "plan_mode"):
+            if key in context and context[key] is not None:
+                return bool(context[key])
+        return None
+    for attr in (PLAN_MODE_CONTEXT_KEY, "plan_mode"):
+        val = getattr(context, attr, None)
+        if val is not None:
+            return bool(val)
+    return None
 
 
 def is_broker_write_tool(name: str, capability: ToolCapability | None = None) -> bool:
@@ -391,3 +429,61 @@ def is_autonomous_cron_safe_tool(name: str) -> bool:
         or is_broker_write_tool(clean)
         or is_mutating_mcp_tool(clean)
     )
+
+
+_ERROR_STATUS_VALUES: FrozenSet[str] = frozenset(
+    {
+        "validation_failed",
+        "validation_error",
+        "error",
+        "failed",
+        "rejected",
+        "blocked",
+        "schema_validation_error",
+        "denied",
+        "blocked_by_safety_fortress",
+        "blocked_by_role_capability",
+        "guardrail_reject",
+        "guardrail_nudge",
+        "read_tools_disabled",
+        "execution_error",
+        "serialization_error",
+        "invalid_tool_arguments",
+        "rejected_verification_required",
+        "rejected_confluence_too_low",
+    }
+)
+
+_NON_ERROR_WITH_TEXT_STATUSES: FrozenSet[str] = frozenset(
+    {
+        "saved",
+        "success",
+        "updated",
+        "ok",
+        "already_executed",
+        "superseded",
+        "quota_exceeded",
+        "pending_operator_approval",
+        "anti_laziness_nudge",
+    }
+)
+
+
+def is_tool_error_payload(res: Any) -> bool:
+    """Determine if a tool return payload (dict or str) represents an error or block."""
+    if isinstance(res, dict):
+        status_val = str(res.get("status", "")).strip().lower()
+        if status_val in _ERROR_STATUS_VALUES:
+            return True
+        if res.get("is_error") is True or res.get("valid") is False or res.get("success") is False:
+            return True
+        err_val = res.get("error")
+        if err_val and status_val not in _NON_ERROR_WITH_TEXT_STATUSES:
+            return True
+        return False
+    if isinstance(res, str):
+        low = res.strip().lower()
+        return low.startswith(
+            ("[error]", "[blocked]", "[failed", "[rejected", "error:", "exit code ", "tool execution failed:")
+        )
+    return False

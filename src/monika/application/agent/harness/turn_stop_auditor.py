@@ -293,7 +293,7 @@ class TurnStopAuditor:
                             "content": (
                                 f"[CRITICAL TODO AUDIT]: You have unfinished items in your TODO list:\n"
                                 f"{todo_audit_msg}\n"
-                                f"Please finish the in-progress tasks or mark them completed/cancelled using 'todo_write'.\n\n"
+                                f"Please finish the in-progress tasks or mark them completed/cancelled using 'manage_todo'.\n\n"
                                 f"{diag.format_directive()}"
                             ),
                         }

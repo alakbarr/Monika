@@ -556,9 +556,11 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
         elif action.action_type == "file_write":
             if not getattr(self, "is_admin", False):
                 return "[GAGAL] Akses Ditolak: File write hanya diizinkan untuk Admin."
+            from monika.core.security.tool_classification import FILE_WRITE_TOOLS
+
             tool_name = str(params.get("tool_name") or "")
             tool_args = params.get("args") or {}
-            if tool_name not in {"write_file", "patch"}:
+            if tool_name not in FILE_WRITE_TOOLS:
                 return "[ERROR] File write proposal is missing a valid file tool name."
             if not isinstance(tool_args, dict):
                 return "[ERROR] File write proposal args must be an object."
@@ -568,6 +570,29 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                 executor = ToolExecutor(session, settings=self.settings)
                 res = await executor.execute(tool_name, tool_args)
                 return f"[FILE WRITE OUTPUT]\n{res}"
+
+        elif action.action_type == "exit_plan_mode":
+            if not getattr(self, "is_admin", False):
+                return "[GAGAL] Akses Ditolak: exit_plan_mode hanya diizinkan untuk Admin."
+            from monika.application.analysis.tools.tool_executor import ToolExecutor
+
+            raw_args = params.get("args")
+            tool_args: Dict[str, Any] = dict(raw_args) if isinstance(raw_args, dict) else {}
+            async with get_session() as session:
+                executor = ToolExecutor(session, settings=self.settings)
+                guard_obj = getattr(getattr(self, "guardrail_controller", None), "plan_mode", None)
+                exec_ctx: Dict[str, Any] = {"operator_approved": True}
+                if guard_obj is not None:
+                    exec_ctx["plan_mode_guard"] = guard_obj
+                from monika.application.analysis.tools.unified_registry import unified_tool_registry
+
+                res = await unified_tool_registry.dispatch(
+                    "exit_plan_mode",
+                    {"approved": True, **tool_args},
+                    context=exec_ctx,
+                    session=session,
+                )
+                return f"[PLAN MODE EXITED]\n{res}"
 
         elif action.action_type == "partial_close_and_breakeven":
             from monika.infrastructure.database.models import Position

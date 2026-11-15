@@ -290,7 +290,14 @@ async def _execute_gateway_unified_agent(
         from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
 
         router = getattr(agent, "_tool_router", None) or ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS))
-        routed_tools = list(router.route_tools_for_query(user_text, domain=domain_profile))[:16]
+        routed_tools = list(
+            router.route_tools_for_query(
+                user_text,
+                domain=domain_profile,
+                model_name=model_str,
+                provider_name=prov_str,
+            )
+        )[:16]
 
     compiled = compile_four_block_prompt(
         task_role=resolved_role,
@@ -323,6 +330,7 @@ async def _execute_gateway_unified_agent(
                 "allow_broker_write": False,
                 "gateway_api": True,
                 "interactive_chat": True,
+                "is_plan_mode": plan_mode,
                 "plan_mode": plan_mode,
                 "domain_profile": domain_profile,
                 "task_role": resolved_role,

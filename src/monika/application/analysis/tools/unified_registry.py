@@ -13,6 +13,7 @@ import asyncio
 import inspect
 import json
 import logging
+import re
 import threading
 from typing import Any, Callable, Dict, List, Optional, Set, Type, Union
 
@@ -397,23 +398,35 @@ def run_security_interceptors(name: str, arguments: Dict[str, Any]) -> None:
 
     # Stage 4: Path Read / Write Guard
     try:
-        from monika.core.security.nt_guard import SecurityViolationError
         from monika.core.security.terminal_guard import assert_safe_read_path, assert_safe_write_path
+        from monika.core.security.tool_classification import FILE_WRITE_TOOLS
+
+        is_write_tool = name in FILE_WRITE_TOOLS or name in ("delete_file", "append_file", "save_file")
+        if name == "apply_file_patch":
+            patch_text = str(arguments.get("patch_text") or "")
+            if patch_text.strip():
+                from monika.application.analysis.tools.file_patch_engine import V4APatchParser
+
+                for op in V4APatchParser.parse(patch_text):
+                    if op.path:
+                        assert_safe_write_path(op.path)
+                    if op.new_path:
+                        assert_safe_write_path(op.new_path)
+                # Defense-in-depth: also inspect unbracketed patch/move header paths
+                for header_m in re.finditer(
+                    r"^\*{3}\s+(?:Update File|Add File|Delete File|Move File|Move to):\s*(.+?)(?:\s*\*{3})?$",
+                    patch_text,
+                    re.MULTILINE,
+                ):
+                    raw_target = header_m.group(1).strip()
+                    for part in raw_target.split("->"):
+                        cand = part.strip()
+                        if cand:
+                            assert_safe_write_path(cand)
 
         for k, v in arguments.items():
             if isinstance(v, str) and k in ("path", "file_path", "filepath", "source_path", "target_path"):
-                if name in (
-                    "write_file",
-                    "patch",
-                    "patch_file",
-                    "edit_file",
-                    "modify_file",
-                    "patch_source_file",
-                    "write_source_file",
-                    "delete_file",
-                    "append_file",
-                    "save_file",
-                ):
+                if is_write_tool:
                     assert_safe_write_path(v)
                 elif name in ("read_file", "view_file", "inspect_file", "get_file"):
                     assert_safe_read_path(v)

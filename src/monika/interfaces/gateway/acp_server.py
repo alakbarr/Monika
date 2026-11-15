@@ -260,6 +260,7 @@ class AcpServer:
                 from pathlib import Path
 
                 from monika.application.agent.chat_tool_router import ChatToolRouter
+                from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
                 from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
                 from monika.application.analysis.tools.definitions.groups import OPERATOR_INTERACTIVE_TOOLS
                 from monika.application.analysis.tools.unified_registry import unified_tool_registry
@@ -275,16 +276,17 @@ class AcpServer:
                     sess_cwd = str(sess.get("cwd") or os.getcwd())
                     prior_history = list(sess.get("history", []))
 
-                if hasattr(self.unified_loop, "task_role") and not getattr(self.unified_loop, "task_role", None):
-                    self.unified_loop.task_role = acp_role
-                if not getattr(self.unified_loop, "llm_client", None):
+                llm_client = getattr(self.unified_loop, "llm_client", None)
+                if llm_client is None:
                     try:
                         from monika.infrastructure.providers.llm_factory import get_client_for_task
 
-                        self.unified_loop.llm_client = get_client_for_task(acp_role, settings)
+                        llm_client = get_client_for_task(acp_role, settings)
                     except Exception as cli_err:
                         logger.warning(f"[ACPServer] Failed to resolve LLM client for '{acp_role}': {cli_err}")
-                if not getattr(self.unified_loop, "tool_executor", None):
+
+                session_executor = getattr(self.unified_loop, "tool_executor", None)
+                if session_executor is None:
 
                     class _AcpRegistryExecutor:
                         """Workspace-scoped registry tool executor for ACP IDE sessions (no broker writes)."""
@@ -306,25 +308,51 @@ class AcpServer:
                                 session=session,
                             )
 
-                    self.unified_loop.tool_executor = _AcpRegistryExecutor(sess_cwd)
+                    session_executor = _AcpRegistryExecutor(sess_cwd)
 
-                llm_client = getattr(self.unified_loop, "llm_client", None)
+                if isinstance(self.unified_loop, UnifiedAgentLoop):
+                    run_loop_target = UnifiedAgentLoop(
+                        llm_client=llm_client,
+                        tool_executor=session_executor,
+                        fallback_client=getattr(self.unified_loop, "fallback_client", None),
+                        max_tool_turns=int(getattr(self.unified_loop, "max_tool_turns", 5) or 5),
+                        max_steps_per_turn=int(getattr(self.unified_loop, "max_steps_per_turn", 12) or 12),
+                        per_turn_timeout_seconds=float(
+                            getattr(self.unified_loop, "per_turn_timeout_seconds", 180.0) or 180.0
+                        ),
+                        settings=settings,
+                        execution_service=getattr(self.unified_loop, "execution_service", None),
+                        guardrail_controller=getattr(self.unified_loop, "guardrail_controller", None),
+                        order_reconciler=getattr(self.unified_loop, "order_reconciler", None),
+                        domain_profile="coding",
+                        task_role=acp_role,
+                    )
+                else:
+                    run_loop_target = self.unified_loop
+
                 raw_model = getattr(llm_client, "model_name", None) or getattr(llm_client, "model", None)
-                raw_prov = getattr(llm_client, "provider_name", None)
+                raw_prov = getattr(llm_client, "provider_name", None) or getattr(llm_client, "provider", None)
+                model_str = raw_model if isinstance(raw_model, str) else ""
+                prov_str = raw_prov if isinstance(raw_prov, str) else ""
                 compiled = compile_four_block_prompt(
                     task_role=acp_role,
                     domain_profile="coding",
                     task_prompt=prompt,
                     extra_volatile=[f"Workspace CWD: {sess_cwd}"],
                     settings=settings,
-                    model_name=raw_model if isinstance(raw_model, str) else "",
-                    provider_name=raw_prov if isinstance(raw_prov, str) else "",
+                    model_name=model_str,
+                    provider_name=prov_str,
                     include_skills_index=True,
                     include_workspace_instructions=True,
                     workspace_cwd=Path(sess_cwd),
                 )
                 acp_tools = list(
-                    ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(prompt, domain="coding")
+                    ChatToolRouter(list(OPERATOR_INTERACTIVE_TOOLS)).route_tools_for_query(
+                        prompt,
+                        domain="coding",
+                        model_name=model_str or None,
+                        provider_name=prov_str or None,
+                    )
                 )[:16]
 
                 messages_payload = compiled.apply_to_messages(prior_history, task_text=prompt)
@@ -358,8 +386,10 @@ class AcpServer:
                     "stage_name": "acp_ide",
                     "guard_context": {
                         "allow_broker_write": False,
+                        "interactive_chat": True,
                         "task_role": acp_role,
                         "domain_profile": "coding",
+                        "is_plan_mode": bool(acp_role == "plan_architect"),
                         "plan_mode": bool(acp_role == "plan_architect"),
                         "workspace_cwd": sess_cwd,
                     },
@@ -379,9 +409,9 @@ class AcpServer:
                     import concurrent.futures
 
                     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _acp_pool:
-                        res = _acp_pool.submit(asyncio.run, self.unified_loop.run_loop(**run_kwargs)).result()
+                        res = _acp_pool.submit(asyncio.run, run_loop_target.run_loop(**run_kwargs)).result()
                 else:
-                    res = asyncio.run(self.unified_loop.run_loop(**run_kwargs))
+                    res = asyncio.run(run_loop_target.run_loop(**run_kwargs))
                 final_reply = str(getattr(res, "final_text", "") or "")
                 if not emitted_deltas:
                     self.send_notification("text_delta", {"session_id": session_id, "delta": final_reply})
