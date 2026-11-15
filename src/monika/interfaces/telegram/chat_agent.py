@@ -105,7 +105,7 @@ class TelegramChatAgent(CoreChatAgent, metaclass=_TelegramChatAgentMeta):
                 clean_message,
                 explicit_domain=explicit_domain,
             )
-            if domain_profile == "trading":
+            if domain_profile in ("trading", "general"):
                 preference = await self._resolve_tier_with_sticky(clean_message, preference)
             elif preference == "auto":
                 preference = "tier_deep"

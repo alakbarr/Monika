@@ -133,6 +133,13 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             return ("cua", "cua_desktop_operator")
 
         if (
+            ChatToolRouter.DEVOPS_PATTERNS.search(text)
+            and not ChatToolRouter.SYMBOL_PATTERNS.search(text)
+            and not ChatToolRouter.TRADE_KEYWORDS.search(text)
+        ):
+            return ("devops", "plan_architect" if plan_mode else "coding_agent")
+
+        if (
             ChatToolRouter.RESEARCH_PATTERNS.search(text)
             and not ChatToolRouter.MACRO_PATTERNS.search(text)
             and not ChatToolRouter.SYMBOL_PATTERNS.search(text)
@@ -143,7 +150,23 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             return ("research", "deep_research")
 
         default_role = "chat_interactive_balanced" if is_cli else "chat_telegram"
-        return ("trading", default_role)
+        has_trading_signal = any(
+            pat.search(text)
+            for pat in (
+                ChatToolRouter.MACRO_PATTERNS,
+                ChatToolRouter.SYMBOL_PATTERNS,
+                ChatToolRouter.TRADE_KEYWORDS,
+                ChatToolRouter.PORTFOLIO_PATTERNS,
+                ChatToolRouter.TECHNICAL_PATTERNS,
+                ChatToolRouter.SENTIMENT_PATTERNS,
+                ChatToolRouter.REPORT_PATTERNS,
+                ChatToolRouter.INTEL_PATTERNS,
+                ChatToolRouter.TIMESFM_PATTERNS,
+            )
+        )
+        if has_trading_signal:
+            return ("trading", default_role)
+        return ("general", default_role)
 
     def _augment_with_session_plan(self, session_id: Optional[str], message: str) -> str:
         """Attach active SessionPlan summary and sync WorkingScratchpad before turn execution."""
@@ -343,18 +366,26 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         ):
             return "simple"
 
-        # Exact match or starts with a simple command (only if no analytical/causal intent)
-        if re.match(
-            r"^(status|posisi|positions|vix|balance|equity|pnl|drawdown|stats|performa|triggers?|history|riwayat|health|kesehatan|biaya|token)\b",
-            msg_lower,
-        ) and not re.search(
-            r"\b(mengapa|kenapa|gimana|bagaimana|kok|analisis|analisa|review|evaluasi|strategi|outlook|prediksi|audit|diagnosa|bedah|prospek)\b",
-            msg_lower,
-        ):
-            return "simple"
-
         if len(msg) > 300:
             return "complex"
+
+        # Multi-step / analytical compound tasks must never short-circuit as 'simple'
+        has_multistep_or_analytical = bool(
+            re.search(
+                r"\b(mengapa|kenapa|gimana|bagaimana|kok|analisis|analisa|review|evaluasi|strategi|outlook|prediksi|audit|diagnosa|bedah|prospek|lalu|kemudian|bandingkan|compare|debug|fix|perbaiki|implement|refactor|jelaskan|explain)\b",
+                msg_lower,
+            )
+        )
+
+        # Exact match or starts with a simple command (only if no analytical/causal/multi-step intent)
+        if (
+            re.match(
+                r"^(status|posisi|positions|vix|balance|equity|pnl|drawdown|stats|performa|triggers?|history|riwayat|health|kesehatan|biaya|token)\b",
+                msg_lower,
+            )
+            and not has_multistep_or_analytical
+        ):
+            return "simple"
 
         # Jev System One Intent & Model Tier Routing
         try:

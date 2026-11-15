@@ -185,6 +185,8 @@ class ChatAgent(
             "deep_research": "deep_research",
             "deep_research_synthesis": "deep_research_synthesizer",
             "deep_research_synthesizer": "deep_research_synthesizer",
+            "devops": "coding_agent",
+            "general": "chat_interactive_balanced",
             "trading": "chat_interactive_balanced",
             "chat": "chat_interactive_balanced",
             "chat_interactive_fast": "chat_interactive_fast",
@@ -562,7 +564,7 @@ class ChatAgent(
                     return f"{reply_text}\n\n_[SystemAgentLoop | LangGraph Isolated Pipeline]_", None
 
         self._last_intercepted_pending = None
-        if domain_profile == "trading":
+        if domain_profile in ("trading", "general"):
             preference = await self._resolve_tier_with_sticky(clean_message, preference)
         elif preference == "auto":
             preference = "tier_deep"
@@ -570,7 +572,7 @@ class ChatAgent(
         is_cli = getattr(self, "interface", "telegram") in ("cli", "interactive") or (
             isinstance(self.user_id, str) and (self.user_id.startswith("cli") or self.user_id == "api_client")
         )
-        if domain_profile in ("coding", "cua"):
+        if domain_profile in ("coding", "devops", "cua"):
             resolved_task_role = domain_task_role
             client = self.get_domain_client(resolved_task_role)
         elif domain_profile == "research":

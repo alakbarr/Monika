@@ -335,7 +335,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         await _notify_progress(f" Menjalankan riset paralel ({len(specs)} spesialis: {roles_list})...")
 
         # Asymmetric Tiering: Fast subagent execution workers + Flagship Chief Synthesizer
-        worker_client = self._client_medium or self._client_lite or self._client_research
+        worker_client = self._client_research or self._client_medium or self._client_lite
 
         results = await pool.run_parallel(
             specs=specs,
@@ -571,7 +571,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         resolved_role = task_role or "chat_telegram_medium"
         client = (
             self.get_domain_client(resolved_role)
-            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
             else self._client_medium
         )
         selected_tools = self._select_tools_for_turn(
@@ -614,7 +614,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             system_prompt = self._inject_macro_playbooks(system_prompt, user_query=message)
         client = (
             self.get_domain_client(resolved_role)
-            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
             else (self._client_research if domain_profile == "research" else self._client_deep)
         )
         selected_tools = self._select_tools_for_turn(
@@ -797,7 +797,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         resolved_role = task_role or "chat_telegram_medium"
         client = (
             self.get_domain_client(resolved_role)
-            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
             else self._client_medium
         )
         async for chunk in self._run_client_stream(
@@ -830,7 +830,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             system_prompt = self._inject_macro_playbooks(system_prompt, user_query=str(message))
         client = (
             self.get_domain_client(resolved_role)
-            if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+            if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
             else (self._client_research if domain_profile == "research" else self._client_deep)
         )
         from monika.core.config.role_profiles import get_role_capability_profile

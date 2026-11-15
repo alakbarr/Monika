@@ -341,14 +341,14 @@ class StreamingMixin(_ChatAgentMixinBase):
                 clean_message,
                 explicit_domain=explicit_domain,
             )
-            if domain_profile == "trading":
+            if domain_profile in ("trading", "general"):
                 preference = await self._resolve_tier_with_sticky(clean_message, preference)
             elif preference == "auto":
                 preference = "tier_deep"
 
             stream_client = (
                 self.get_domain_client(domain_task_role or domain_profile)
-                if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
+                if domain_profile in ("coding", "devops", "cua", "research") and hasattr(self, "get_domain_client")
                 else (
                     getattr(self, "_client_research", None) or getattr(self, "_client_deep", None)
                     if domain_profile == "research"

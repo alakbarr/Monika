@@ -91,6 +91,7 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: Optional[int] = 4096
     tools: Optional[List[Dict[str, Any]]] = None
     tool_choice: Optional[Any] = None
+    metadata: Optional[Dict[str, Any]] = None
 
 
 @gateway_router.get("/health")
@@ -278,7 +279,18 @@ async def _execute_gateway_unified_agent(
         conversation_msgs = [{"role": "user", "content": user_text}]
 
     plan_mode = bool((metadata or {}).get("plan_mode", False))
-    domain_profile, resolved_role = agent._resolve_domain_intent(user_text, plan_mode=plan_mode)
+    raw_explicit_dom = (metadata or {}).get("explicit_domain")
+    explicit_domain = str(raw_explicit_dom).strip().lower() if isinstance(raw_explicit_dom, str) else None
+    requested_tier = str((metadata or {}).get("requested_tier") or "").strip().lower()
+    domain_profile, resolved_role = agent._resolve_domain_intent(
+        user_text, explicit_domain=explicit_domain, plan_mode=plan_mode
+    )
+    if requested_tier == "tier_lite" and domain_profile in ("trading", "general"):
+        resolved_role = "chat_interactive_fast"
+    elif requested_tier == "tier_deep" and domain_profile in ("trading", "general"):
+        resolved_role = "chat_interactive_reasoning"
+    elif requested_tier == "tier_medium" and domain_profile in ("trading", "general"):
+        resolved_role = "chat_interactive_balanced"
     client = agent.get_domain_client(resolved_role, plan_mode=plan_mode)
     model_str = str(metadata.get("model") or getattr(client, "model", "") or "")
     prov_str = str(getattr(client, "provider_name", "") or "")
@@ -455,16 +467,21 @@ async def chat_completions(req: ChatCompletionRequest, request: Request):
         "is_admin": role == Role.ADMIN,
     }
 
-    # Preserve tier prefix mapping when model explicitly selects fast/deep/medium
+    # Forward safe client metadata and resolve model-hint tier without mutating user_text
+    req_meta = req.metadata if isinstance(req.metadata, dict) else {}
+    for safe_key in ("explicit_domain", "plan_mode", "requested_tier"):
+        if safe_key in req_meta and req_meta[safe_key] is not None:
+            metadata[safe_key] = req_meta[safe_key]
+
     clean_user_msg = last_user_msg
     model_lower = (req.model or "").lower()
-    if not clean_user_msg.startswith("/"):
+    if "requested_tier" not in metadata and not clean_user_msg.startswith("/"):
         if any(k in model_lower for k in ["haiku", "flash", "lite"]):
-            clean_user_msg = f"/fast {clean_user_msg}"
+            metadata["requested_tier"] = "tier_lite"
         elif any(k in model_lower for k in ["claude", "sonnet", "opus"]):
-            clean_user_msg = f"/analyze {clean_user_msg}"
+            metadata["requested_tier"] = "tier_deep"
         elif any(k in model_lower for k in ["deepseek", "qwen"]):
-            clean_user_msg = f"/medium {clean_user_msg}"
+            metadata["requested_tier"] = "tier_medium"
 
     if req.stream:
         runner_active = GatewayAgentRuntime.get_runner() is not None
@@ -681,7 +698,7 @@ async def general_webhook_ingress(request: Request):
 # ---------------------------------------------------------------------------
 # Interactive PTY Terminal WebSocket Endpoint
 # ---------------------------------------------------------------------------
-@gateway_router.websocket("/ws/terminal")
+@app.websocket("/ws/terminal")
 async def terminal_websocket(websocket: WebSocket):
     """
     WebSocket endpoint for bidirectional interactive terminal console streaming.

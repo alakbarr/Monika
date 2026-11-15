@@ -83,6 +83,38 @@ class ChatToolRouter:
         "read_system_logs",
     )
 
+    DEVOPS_PATTERNS = re.compile(
+        r"\b(docker|compose|kubernetes|k8s|kubectl|helm|terraform|ansible|nginx|caddy|"
+        r"systemd|systemctl|journalctl|ci/cd|github\s+actions|pipeline|deploy|deployment|"
+        r"container|pod|service\s+logs|server\s+logs|reverse\s+proxy|ssl\s+cert|port\s+listening|"
+        r"cron\s*job|health\s*check|uvicorn|gunicorn|supervisor)\b",
+        re.IGNORECASE,
+    )
+
+    DEVOPS_TOOL_NAMES = (
+        "read_file",
+        "terminal",
+        "apply_file_patch",
+        "write_file",
+        "search_files",
+        "read_system_logs",
+        "process_manage",
+        "get_system_health",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+    )
+
+    GENERAL_TOOL_NAMES = (
+        "web_search",
+        "read_url",
+        "read_file",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+        "get_system_health",
+    )
+
     CUA_PATTERNS = re.compile(
         r"\b(desktop|gui|mouse|computer_use|aplikasi\s*desktop|buka\s+aplikasi|open\s+app|"
         r"klik\s+(?:tombol|button|menu|koordinat)|click\s+(?:on|button|menu|coordinate)|"
@@ -133,8 +165,10 @@ class ChatToolRouter:
             "web_search",
         ),
         "coding": ("search_tools", "load_tool_category", "describe_tool"),
+        "devops": ("search_tools", "load_tool_category", "describe_tool", "get_system_health"),
         "cua": ("search_tools", "load_tool_category", "describe_tool"),
         "research": ("search_tools", "load_tool_category", "describe_tool"),
+        "general": ("search_tools", "load_tool_category", "describe_tool", "web_search", "get_system_health"),
         "workspace": ("search_tools", "load_tool_category", "describe_tool", "present_deliverables"),
         "skill": ("search_tools", "load_tool_category", "describe_tool", "present_deliverables"),
     }
@@ -692,7 +726,7 @@ class ChatToolRouter:
 
         cap = max(1, min(int(max_tools or self.MAX_ROUTED_TOOLS), self.MAX_ROUTED_TOOLS))
         domain_key = (intent_domain or "trading").strip().lower()
-        baseline_names = self.DOMAIN_BASELINES.get(domain_key, self.DOMAIN_BASELINES["trading"])
+        baseline_names = self.DOMAIN_BASELINES.get(domain_key, self.DOMAIN_BASELINES["general"])
 
         # Order-preserving dedup of caller-selected tools + canonical alias suppression
         deduped: List[Dict[str, Any]] = []
@@ -801,6 +835,14 @@ class ChatToolRouter:
                 selected = self._get_tools_by_names(list(self.CODING_TOOL_NAMES))
                 if selected:
                     return self._finalize_selected(selected, intent_domain="coding")
+            elif dom == "devops":
+                selected = self._get_tools_by_names(list(self.DEVOPS_TOOL_NAMES))
+                if selected:
+                    return self._finalize_selected(selected, intent_domain="devops")
+            elif dom == "general":
+                selected = self._get_tools_by_names(list(self.GENERAL_TOOL_NAMES))
+                if selected:
+                    return self._finalize_selected(selected, intent_domain="general")
             elif dom == "cua":
                 cua_names = list(self.CUA_TOOL_NAMES)
                 if query and isinstance(query, str) and re.search(r"\b(mt5|metatrader|chart)\b", query, re.I):
@@ -918,6 +960,13 @@ class ChatToolRouter:
             if selected:
                 logger.info(f"ChatToolRouter: Selected CODING intent ({len(selected)} tools)")
                 return self._finalize_selected(selected, intent_domain="coding")
+
+        # 2c. DevOps, container, CI/CD, and infrastructure troubleshooting intent
+        if self.DEVOPS_PATTERNS.search(q_clean):
+            selected = self._get_tools_by_names(list(self.DEVOPS_TOOL_NAMES))
+            if selected:
+                logger.info(f"ChatToolRouter: Selected DEVOPS intent ({len(selected)} tools)")
+                return self._finalize_selected(selected, intent_domain="devops")
 
         # 3. Market Intelligence Direct Intent (P5.2 / Q62)
         if self.INTEL_PATTERNS.search(q_clean):
@@ -1553,19 +1602,36 @@ class ChatToolRouter:
                 logger.info(f"ChatToolRouter: Routed to tools ({len(selected)} tools, cap={max_cap})")
                 return self._finalize_selected(selected, intent_domain="trading", max_tools=max_cap)
 
-        # 13. Default Fallback: Core Primitives Bundle (6 tools)
-        core_primitive_names = [
-            "get_account_info",
-            "get_open_positions",
-            "get_asset_analysis",
-            "get_market_session",
-            "get_system_health",
-            "propose_action",
-        ]
-        core_tools = self._get_tools_by_names(core_primitive_names)
+        # 13. Default Fallback: Trading Primitives ONLY when trading signal exists; else domain-neutral General pack
+        is_trading_fallback = (
+            domain == "trading"
+            or has_sentiment
+            or has_report
+            or has_portfolio
+            or has_macro
+            or has_tech
+            or has_symbol
+            or bool(self.TRADE_KEYWORDS.search(q_clean))
+        )
+        fallback_names: List[str] = (
+            [
+                "get_account_info",
+                "get_open_positions",
+                "get_asset_analysis",
+                "get_market_session",
+                "get_system_health",
+                "propose_action",
+            ]
+            if is_trading_fallback
+            else list(self.GENERAL_TOOL_NAMES)
+        )
+        core_tools = self._get_tools_by_names(fallback_names)
         if core_tools:
             logger.info(f"ChatToolRouter: Defaulting to Core Primitives ({len(core_tools)} tools).")
-            return core_tools
+            return self._finalize_selected(
+                core_tools,
+                intent_domain="trading" if is_trading_fallback else "general",
+            )
 
         logger.info("ChatToolRouter: Defaulting to full toolset.")
         return self.all_tools

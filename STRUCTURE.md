@@ -3185,6 +3185,7 @@ Monika/
 │   ├── test_cycle0a_security_safety_regressions.py
 │   ├── test_cycle0b_real_metrics_regressions.py
 │   ├── test_cycle0c_providers_voice_telegram_regressions.py
+│   ├── test_cycle1a_tool_category_and_loop_enforcement.py
 │   ├── test_dashboard_action_endpoints.py
 │   ├── test_data_compactor.py
 │   ├── test_database_concurrency.py
@@ -3452,4 +3453,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3122
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3123
