@@ -16,7 +16,7 @@ def test_chat_tool_router_intent_matching():
     # 2. Scripting & sandbox intent ("Buatkan script python korelasi rolling")
     script_bundle = router.route_tools_for_query("Buatkan script python untuk hitung korelasi rolling 14 hari")
     script_tool_names = [t.get("name") for t in script_bundle if isinstance(t, dict)]
-    assert "execute_analysis_code" in script_tool_names
+    assert "execute_code" in script_tool_names
 
     # 3. Conditional Analysis Intent ("XAUUSD aman gak buat buy?")
     buy_bundle = router.route_tools_for_query("XAUUSD aman gak buat buy?")

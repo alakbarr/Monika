@@ -232,3 +232,25 @@ def test_small_free_local_benchmark_tier_and_offline_eval_suite():
     suite = runner.evaluate_small_model_amplification_suite()
     assert suite["all_passed"] is True
     assert suite["passed_count"] == suite["total_models"]
+
+
+def test_empty_model_tier_and_debate_prefix_cache_preservation():
+    """Unspecified empty model/provider clients stay STANDARD and canonical debate anchors stay byte-identical."""
+    from types import SimpleNamespace
+    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+    from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+
+    assert resolve_prompt_capacity_tier("", "") == PromptCapacityTier.STANDARD
+    assert resolve_prompt_capacity_tier("custom-unknown-local-8b", "") == PromptCapacityTier.COMPACT
+
+    canonical_sys = CacheBreakpointManager.get_canonical_debate_system_prompt()
+    capable_client = SimpleNamespace(model="claude-sonnet-4-6", provider="anthropic")
+    judge_sys = PromptCompiler.compile_role_system_prompt(
+        canonical_sys,
+        task_role="debate_judge",
+        client=capable_client,
+        domain_profile="trading",
+        force_anchor_for_capable=True,
+        fallback_padded_prompt=canonical_sys,
+    )
+    assert judge_sys == canonical_sys

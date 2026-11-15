@@ -60,7 +60,7 @@ def test_multi_domain_fallback(router):
 def test_coding_intent_routes_to_file_tools(router):
     tools = router.route_tools_for_query("fix the failing pytest test in src/monika/domain/risk/risk_gate.py")
     tool_names = {t["name"] for t in tools}
-    assert {"read_file", "write_file", "patch"} <= tool_names
+    assert {"read_file", "write_file", "apply_file_patch"} <= tool_names
     assert "terminal" in tool_names
     assert "restart_mt5_service" not in tool_names
 
