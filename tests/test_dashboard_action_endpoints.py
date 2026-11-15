@@ -288,15 +288,50 @@ def test_manual_order_submit_paper(client):
 
 
 def test_market_candles_endpoint(client):
-    """Verify GET /api/market/candles/{symbol} returns synthetic or live OHLCV bars."""
-    resp = client.get("/api/v1/market/candles/EURUSD?timeframe=H4&count=20")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["symbol"] == "EURUSD"
-    assert data["timeframe"] == "H4"
-    assert len(data["candles"]) == 20
-    assert "open" in data["candles"][0]
-    assert "close" in data["candles"][0]
+    """Verify GET /api/market/candles/{symbol} fails closed without synthetic bars and serves live/DB OHLCV bars when available."""
+    with patch("monika.infrastructure.database.db.AsyncSessionLocal") as mock_session_ctx:
+        mock_session = create_mock_async_session()
+        empty_res = MagicMock()
+        empty_res.scalars.return_value.all.return_value = []
+        mock_session.execute = AsyncMock(return_value=empty_res)
+        mock_session_ctx.return_value.__aenter__.return_value = mock_session
+
+        resp = client.get("/api/v1/market/candles/EURUSD?timeframe=H4&count=20")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["symbol"] == "EURUSD"
+        assert data["timeframe"] == "H4"
+        assert data["status"] == "unavailable"
+        assert data["is_synthetic"] is False
+        assert data["candles"] == []
+
+        import pandas as pd
+
+        mock_mt5 = MagicMock(spec=["get_ohlcv"])
+        mock_mt5.get_ohlcv = AsyncMock(
+            return_value=pd.DataFrame(
+                [
+                    {
+                        "time": 1700000000 + i * 14400,
+                        "open": 1.08,
+                        "high": 1.09,
+                        "low": 1.07,
+                        "close": 1.085,
+                        "volume": 100.0,
+                    }
+                    for i in range(20)
+                ]
+            )
+        )
+        set_dashboard_dependencies(mt5_client=mock_mt5)
+        live_resp = client.get("/api/v1/market/candles/EURUSD?timeframe=H4&count=20")
+        assert live_resp.status_code == 200
+        live_data = live_resp.json()
+        assert live_data["status"] == "ok"
+        assert live_data["is_synthetic"] is False
+        assert len(live_data["candles"]) == 20
+        assert "open" in live_data["candles"][0]
+        assert "close" in live_data["candles"][0]
 
 
 def test_market_structure_with_timesfm(client):
