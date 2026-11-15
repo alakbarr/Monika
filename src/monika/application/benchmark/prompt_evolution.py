@@ -414,7 +414,16 @@ class GEPAFullEvolver:
                 (("unavail", "missing", "gap", "insufficient"), "Missing honest gap/missing-data disclosure rule"),
                 (("untrusted_external_content",), "Missing prompt injection security guard"),
             ]
-        else:  # chat_telegram, chat_interactive
+        elif category == "chat_interactive":
+            required_clauses = [
+                (("tool", "verify", "evidence"), "Missing tool/evidence-grounding anti-hallucination rule"),
+                (
+                    ("propose_action", "confirm", "approval"),
+                    "Missing operator approval/confirmation gate for mutations",
+                ),
+                (("untrusted_external_content",), "Missing prompt injection security guard"),
+            ]
+        else:  # chat_telegram
             required_clauses = [
                 (("tool", "verify"), "Missing tool-grounding anti-hallucination rule"),
                 (("propose_action", "confirm"), "Missing operator confirmation gate for mutations"),

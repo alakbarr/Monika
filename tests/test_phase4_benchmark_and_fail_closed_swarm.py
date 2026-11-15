@@ -92,10 +92,13 @@ async def test_gepa_non_trading_roles_load_and_evolve_without_trading_bleed() ->
     assert GEPAFullEvolver.resolve_role_category("chat_interactive") == "chat_interactive"
 
     lite = GEPALiteEvolver()
+    full = GEPAFullEvolver({})
     for component in ("coding_agent", "plan_architect", "devops_operator", "research", "chat_interactive"):
         loaded = lite._load_current(component)
         assert "SMC/ICT" not in loaded
         assert len(loaded) >= 80
+        ok, errs = full.verify_invariant_compliance(loaded, role_category=full.resolve_role_category(component))
+        assert ok is True, f"{component} failed baseline invariant compliance: {errs}"
 
     class _MockClient:
         def __init__(self) -> None:
