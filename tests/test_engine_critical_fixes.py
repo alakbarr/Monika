@@ -20,9 +20,13 @@ def test_voice_safety_gate_lot_parsing_does_not_capture_price():
     assert proposal.is_trade_command is True
     assert proposal.symbol == "XAUUSD"
     assert proposal.action == "BUY"
-    assert proposal.lots == 0.01  # Safe fallback, NOT 2350.0!
-    assert proposal.stop_loss == 2340.0
-    assert proposal.take_profit == 2370.0
+    assert proposal.lots is None  # Fail-closed when explicit lot is omitted (never 0.01 or 2350.0)
+    assert proposal.error is not None
+
+    with_lot = VoiceSafetyGate.extract_trade_intent("beli XAUUSD 0.05 lot di 2350 sl 2340 tp 2370")
+    assert with_lot.lots == 0.05
+    assert with_lot.stop_loss == 2340.0
+    assert with_lot.take_profit == 2370.0
 
 
 def test_voice_safety_gate_valid_lot_parsing():
@@ -39,9 +43,10 @@ def test_voice_safety_gate_valid_lot_parsing():
     prop3 = VoiceSafetyGate.extract_trade_intent("beli GBPUSD 0,5 lot")
     assert prop3.lots == 0.5
 
-    # Pattern 4: absurd values (>100 lots) are rejected to safe fallback
+    # Pattern 4: absurd values (>100 lots) are rejected fail-closed
     prop4 = VoiceSafetyGate.extract_trade_intent("beli XAUUSD 500 lot")
-    assert prop4.lots == 0.01
+    assert prop4.lots is None
+    assert prop4.error is not None
 
 
 @pytest.mark.asyncio
