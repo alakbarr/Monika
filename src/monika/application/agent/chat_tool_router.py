@@ -876,8 +876,11 @@ class ChatToolRouter:
                 if cmd_pattern.search(q_clean):
                     selected = self._get_tools_by_names(tool_names)
                     if selected:
+                        cmd_domain = (
+                            "research" if re.match(r"^/(research|riset)\b", q_clean, re.IGNORECASE) else "trading"
+                        )
                         logger.info(f"ChatToolRouter: Command matched ({len(selected)} tools)")
-                        return self._finalize_selected(selected, intent_domain="trading")
+                        return self._finalize_selected(selected, intent_domain=cmd_domain)
             if re.match(r"^/help\b", q_clean, re.IGNORECASE):
                 return []
 
@@ -1335,6 +1338,25 @@ class ChatToolRouter:
                     seen_names.add(item)
                     ordered_names.append(item)
 
+        def _add_round1_anchors() -> None:
+            if has_portfolio:
+                _add_names(["get_open_positions", "get_pnl_summary"])
+            if has_macro:
+                _add_names(["get_fedwatch_probabilities", "get_interest_rates", "get_treasury_yields"])
+            if has_tech:
+                _add_names(["get_chart", "get_smc_zones", "get_technical_indicators"])
+            if has_sentiment:
+                _add_names(["get_fear_greed_index", "get_retail_sentiment"])
+            if has_report:
+                _add_names(["get_paper_trading_performance", "query_signal_performance"])
+            if has_system:
+                _add_names(["get_system_health", "get_token_usage_and_costs"])
+            if has_database:
+                _add_names(["read_database_records", "run_analytical_query"])
+
+        if domain_count >= 3:
+            _add_round1_anchors()
+
         # Round 0: Explicit query-specific triggers
         if has_workspace:
             _add_names(
@@ -1442,20 +1464,8 @@ class ChatToolRouter:
                 _add_names(["compile_mql5_ea", "get_mt5_broker_logs", "get_mt5_terminal_info", "terminal"])
 
         # Round 1: Core domain anchors (fair 2-3 per domain)
-        if has_portfolio:
-            _add_names(["get_open_positions", "get_pnl_summary"])
-        if has_macro:
-            _add_names(["get_fedwatch_probabilities", "get_interest_rates", "get_treasury_yields"])
-        if has_tech:
-            _add_names(["get_chart", "get_smc_zones", "get_technical_indicators"])
-        if has_sentiment:
-            _add_names(["get_fear_greed_index", "get_retail_sentiment"])
-        if has_report:
-            _add_names(["get_paper_trading_performance", "query_signal_performance"])
-        if has_system:
-            _add_names(["get_system_health", "get_token_usage_and_costs"])
-        if has_database:
-            _add_names(["read_database_records", "run_analytical_query"])
+        if domain_count < 3:
+            _add_round1_anchors()
 
         # Round 2: Secondary domain depth (ordered to fit useful depth into remaining slots)
         if has_macro:

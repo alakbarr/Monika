@@ -1396,7 +1396,7 @@ MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
     "z-ai/glm-5.2:free": ModelCapabilities(
         supports_caching=False,
         supports_structured_output=True,
-        max_output_tokens=4096,
+        max_output_tokens=32768,
         context_window=32768,
         supports_native_thinking=False,
     ),

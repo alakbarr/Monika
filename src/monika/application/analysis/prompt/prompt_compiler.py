@@ -848,6 +848,8 @@ class PromptCompiler:
             return fallback_padded_prompt
 
         if force_anchor_for_capable:
+            if base_prompt.strip().startswith(CacheBreakpointManager.CANONICAL_TIER0_ANCHOR.strip()[:60]):
+                return base_prompt
             prepared_base = cls.ensure_verification_self_check(
                 base_prompt,
                 task_role=task_role,

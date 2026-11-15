@@ -319,6 +319,11 @@ def resolve_prompt_capacity_tier(
     clean_model = str(model_name or "").strip().lower()
     clean_prov = str(provider_name or "").strip().lower()
 
+    if not clean_model and not clean_prov:
+        if isinstance(max_tokens, int) and 0 < max_tokens <= 2048:
+            return PromptCapacityTier.COMPACT
+        return PromptCapacityTier.STANDARD
+
     if (
         clean_model in ("openrouter/free", "free")
         or ":free" in clean_model

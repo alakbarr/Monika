@@ -286,7 +286,7 @@
                 "type": "null"
               }
             ],
-            "description": "Tier filter: system_one, cheap_efficient, cheap_smart, high_intelligence",
+            "description": "Tier filter: small_free_local, system_one, cheap_efficient, cheap_smart, high_intelligence",
             "title": "Tier"
           },
           "use_fixtures": {

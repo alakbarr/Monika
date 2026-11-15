@@ -63,7 +63,7 @@ export interface BenchmarkRunRequest {
   task_id?: string | null;
   /** Subset task IDs to evaluate */
   tasks?: string[] | null;
-  /** Tier filter: system_one, cheap_efficient, cheap_smart, high_intelligence */
+  /** Tier filter: small_free_local, system_one, cheap_efficient, cheap_smart, high_intelligence */
   tier?: string | null;
   /** Use synthetic September 2026 market fixtures */
   use_fixtures?: boolean | null;
