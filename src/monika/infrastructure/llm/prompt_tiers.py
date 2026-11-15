@@ -266,12 +266,13 @@ _MUST_KEEP_SECTION_HEADERS = (
     "=== SSoT EXECUTION INVARIANTS",
     "=== NEGATIVE CONSTRAINTS ===",
     "=== OUTPUT CONTRACT ===",
+    "=== COMPACT EXECUTION SCAFFOLD",
     "=== PRE-ANSWER 3-POINT SELF-CHECK ===",
     "MONIKA TRADING CONSTITUTION",
 )
 _CRITICAL_LINE_RE = re.compile(
     r"(^###\s*PHASE\s+\d|riskgate|calculate_position_size|execute_analysis_code|outputverifier|read_file|fail[- ]closed|"
-    r"submit_fundamental_brief|submit_asset_analysis|"
+    r"submit_fundamental_brief|submit_asset_analysis|adopted_bracket|LONG_OPTION_A|SHORT_OPTION_B|zero-arithmetic|"
     r"role directive|constitution|schema|json|stop[- ]condition|mandatory|never\b|must\b|prohibit|r:r)",
     re.IGNORECASE,
 )

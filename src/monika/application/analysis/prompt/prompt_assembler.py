@@ -1028,7 +1028,7 @@ def build_stage1_agentic_prompt(
         "Please perform a complete fundamental macro analysis for the current market session using your sequential 5-phase investigation workflow and full trading skills.\n"
         "Gather your live market telemetry step-by-step, verify data integrity, escalate to web_search if any anomalies or contradictions arise, and submit the complete fundamental brief via submit_fundamental_brief.\n\n"
         "MANDATORY ANALYTICAL RUBRIC FOR `submit_fundamental_brief`:\n"
-        "1. `key_data_points_used`: Ground every reported VIX, DXY, yield, and spread metric strictly in observed tool outputs (never fabricate or extrapolate).\n"
+        "1. `key_data_points_used`: Copy observed VIX, DXY, yield, spread, and `spot_quotes` figures verbatim from tool outputs (ZERO mental arithmetic, never fabricate or extrapolate).\n"
         "2. `macro_narrative`: Cover the 5-part macro transmission chain (rates/yield curve, systemic liquidity, FX/commodity/crypto cross-asset transmission, event/priced-in risk, and regime classification).\n"
         "3. `strongest_counter_thesis`: REQUIRED (>= 50 chars with concrete numbers/levels/data) detailing the strongest empirical argument against your primary macro thesis.\n"
         "4. `invalidation_conditions`: REQUIRED (>= 40 chars per non-neutral currency) specifying exact price, yield, or macro-release triggers that would flip each bias.\n"
@@ -1152,6 +1152,8 @@ Do NOT skip phases or jump to conclusions prematurely. Reason about each layer b
 
 ### PHASE 5: Confluence Scorecard, Sizing & Submission
 - Evaluate Confluence Scorecard (0-{DEFAULT_MAX_CONFLUENCE_SCORE}: 14 base structural + up to 6 bonus/synergy points) from the SMC/ICT Playbook below.
+- Zero-Arithmetic Bracket Adoption:
+  * If pre-computed deterministic brackets (`LONG_OPTION_A` or `SHORT_OPTION_B`) appear in tool output, select the highest-confluence valid option and copy its exact `entry`, `stop_loss`, and `take_profit` verbatim into `adopted_bracket` (`"LONG_OPTION_A"` or `"SHORT_OPTION_B"`), `entry_condition`, `stop_loss`, and `take_profit`. NEVER invent or hand-compute drifted decimals when a valid deterministic bracket meets `>= 1.0x H4 ATR` and `R:R >= min_rr_ratio`.
 - Sizing Protocol:
   * If setup is actionable (BUY at Discount, SELL at Premium, or confirmed breakout with score >= configured confluence threshold):
     You MUST call `calculate_position_size` first with `entry_price`, `stop_loss`, and `direction` to register deterministic risk evidence.
@@ -1183,6 +1185,7 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
 14. `reevaluation_trigger`: REQUIRED object with {{'type': 'price_level'|'time', 'detail': '...', 'price': float, 'direction': 'above'|'below'}}.
 15. `confidence`: float between 0.0 and 1.0 (e.g. 0.85).
 16. `decision`: 'wait', 'buy', 'sell', or 'avoid' — choose BUY/SELL only when structural, R:R, and confluence gates are met; choose WAIT with discipline when in equilibrium chop or sub-threshold confluence.
+17. `adopted_bracket`: REQUIRED when adopting a pre-computed bracket (`'LONG_OPTION_A'` or `'SHORT_OPTION_B'`); copy its exact `entry`, `stop_loss`, and `take_profit` verbatim without mental arithmetic.
 """
 
     tool_guidance = "Execute your sequential 5-phase investigation SOP step-by-step via your available tools."
@@ -1228,6 +1231,9 @@ When you complete Phase 5 and call `submit_asset_analysis`, provide your evidenc
         f"Minimum R:R Ratio: {min_rr}\n"
         f"{ssot_param_block}\n"
         f"================================\n"
+        f"ZERO-ARITHMETIC BRACKET ADOPTION: When `LONG_OPTION_A` or `SHORT_OPTION_B` appears in tool output, "
+        f'adopt it verbatim via `adopted_bracket` (`"LONG_OPTION_A"` or `"SHORT_OPTION_B"`) with SL >= 1.0x H4 ATR and R:R >= {min_rr}. '
+        f"Copy live spot, ATR, ADR, and bracket numbers verbatim — never hand-calculate drifted decimals.\n"
         f"Please execute full per-asset analysis for {symbol} using your sequential 5-phase investigation workflow and full SMC/macro trading skills.\n"
         f"Gather live quotes and structure step-by-step, evaluate the confluence scorecard, and submit your final trade decision via submit_asset_analysis."
     )

@@ -584,25 +584,21 @@ class FallbackClientWrapper(BaseLLMClient):
             prepared.thinking_enabled and provider.lower() == "anthropic"
         ):
             safe_kwargs["temperature"] = prepared.temperature
-        from monika.infrastructure.providers.capabilities import DEFAULT_CAPABILITIES, get_model_capabilities
+        from monika.infrastructure.providers.capabilities import get_model_capabilities
 
         model_caps = get_model_capabilities(model)
         clean_mod_tb = str(model or "").strip().lower()
         is_free_tb = (
             clean_mod_tb in ("openrouter/free", "free") or ":free" in clean_mod_tb or clean_mod_tb.endswith("-free")
         )
-        native_thinking_supported = model_caps.supports_native_thinking or (
-            model_caps is DEFAULT_CAPABILITIES and not is_free_tb
-        )
+        native_thinking_supported = bool(model_caps.supports_native_thinking) and not is_free_tb
         if prepared.thinking_enabled and prepared.thinking_budget > 0 and native_thinking_supported:
             safe_kwargs.setdefault("thinking_budget", prepared.thinking_budget)
-        elif (
-            (prepared.thinking_budget == 0 or not native_thinking_supported)
-            and isinstance(client_tb, int)
-            and not isinstance(client_tb, bool)
-            and client_tb != 0
-        ):
-            safe_kwargs.setdefault("thinking_budget", 0)
+        elif not native_thinking_supported or prepared.thinking_budget == 0:
+            if isinstance(client_tb, int) and not isinstance(client_tb, bool) and client_tb != 0:
+                safe_kwargs["thinking_budget"] = 0
+            else:
+                safe_kwargs.pop("thinking_budget", None)
 
         from monika.infrastructure.llm.prompt_tiers import (
             PromptCapacityTier,

@@ -976,3 +976,155 @@ def compute_canonical_tool_signature(tool_name: str, tool_args: Any) -> str:
 
     digest = hashlib.md5(serialized.encode("utf-8")).hexdigest()
     return f"{clean_name}:{digest}"
+
+
+def _sample_value_for_prop(key: str, prop_spec: Dict[str, Any]) -> Any:
+    """Return a minimal valid placeholder value conforming to a JSON Schema property spec."""
+    enum_vals = prop_spec.get("enum")
+    if isinstance(enum_vals, list) and enum_vals:
+        return enum_vals[0]
+    p_type = prop_spec.get("type")
+    if isinstance(p_type, list) and p_type:
+        non_null = [t for t in p_type if t != "null"]
+        p_type = non_null[0] if non_null else p_type[0]
+    if p_type in ("integer", "number"):
+        min_val = prop_spec.get("minimum")
+        max_val = prop_spec.get("maximum")
+        if isinstance(min_val, (int, float)) and isinstance(max_val, (int, float)):
+            mid = (min_val + max_val) / 2
+            return int(mid) if p_type == "integer" else round(float(mid), 4)
+        if isinstance(min_val, (int, float)):
+            return int(min_val) if p_type == "integer" else float(min_val)
+        return 1 if p_type == "integer" else 1.0
+    if p_type == "boolean":
+        return True
+    if p_type == "array":
+        items_spec = prop_spec.get("items")
+        if isinstance(items_spec, dict):
+            return [_sample_value_for_prop(f"{key}_item", items_spec)]
+        return []
+    if p_type == "object":
+        return {}
+    min_len = prop_spec.get("minLength")
+    sample = f"<{key}>"
+    if isinstance(min_len, int) and min_len > len(sample):
+        sample = sample + ("_" * (min_len - len(sample)))
+    return sample
+
+
+def build_diagnostic_error_feedback(
+    tool_name: str,
+    tool_args: Optional[Dict[str, Any]],
+    error_msg: str,
+    schema: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Build structured diagnostic feedback (failed fields, expected constraints, minimal valid example)
+    for failed tool calls so small/cheap/free models can self-correct in one retry turn.
+    """
+    actual = dict(tool_args) if isinstance(tool_args, dict) else {}
+    schema_dict = schema if isinstance(schema, dict) else {}
+    raw_props = schema_dict.get("properties")
+    props: Dict[str, Any] = raw_props if isinstance(raw_props, dict) else {}
+    required = [str(k) for k in (schema_dict.get("required") or []) if isinstance(k, str)]
+
+    failed_fields: list[str] = []
+    invalid_values: Dict[str, Any] = {}
+    expected_constraints: Dict[str, str] = {}
+
+    # 1. Missing required fields
+    for req_key in required:
+        if req_key not in actual or actual.get(req_key) is None:
+            if req_key not in failed_fields:
+                failed_fields.append(req_key)
+
+    # 2. Field-level type/enum/range checks against schema properties
+    type_map = {
+        "string": str,
+        "integer": int,
+        "number": (int, float),
+        "boolean": bool,
+        "array": list,
+        "object": dict,
+    }
+    err_lower = str(error_msg or "").lower()
+    for key, prop_spec in props.items():
+        if not isinstance(prop_spec, dict):
+            continue
+        p_type = prop_spec.get("type")
+        enum_vals = prop_spec.get("enum")
+        min_val = prop_spec.get("minimum")
+        max_val = prop_spec.get("maximum")
+        min_len = prop_spec.get("minLength")
+
+        constraint_parts: list[str] = []
+        if p_type:
+            constraint_parts.append(f"type={p_type}")
+        if isinstance(enum_vals, list) and enum_vals:
+            constraint_parts.append(f"enum={enum_vals}")
+        if min_val is not None or max_val is not None:
+            constraint_parts.append(f"range=[{min_val}, {max_val}]")
+        if min_len is not None:
+            constraint_parts.append(f"minLength={min_len}")
+        constraint_str = ", ".join(constraint_parts) if constraint_parts else "valid JSON value"
+
+        is_failing = False
+        if key in actual:
+            val = actual[key]
+            if isinstance(p_type, str) and p_type in type_map:
+                if p_type == "integer" and isinstance(val, bool):
+                    is_failing = True
+                elif p_type == "number" and isinstance(val, bool):
+                    is_failing = True
+                elif not isinstance(val, type_map[p_type]):
+                    is_failing = True
+            if isinstance(enum_vals, list) and enum_vals and val not in enum_vals:
+                is_failing = True
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                if isinstance(min_val, (int, float)) and val < min_val:
+                    is_failing = True
+                if isinstance(max_val, (int, float)) and val > max_val:
+                    is_failing = True
+            if isinstance(val, str) and isinstance(min_len, int) and len(val) < min_len:
+                is_failing = True
+        elif f"'{key.lower()}'" in err_lower or f'"{key.lower()}"' in err_lower:
+            is_failing = True
+
+        if is_failing:
+            if key not in failed_fields:
+                failed_fields.append(key)
+            if key in actual:
+                invalid_values[key] = actual[key]
+            expected_constraints[key] = constraint_str
+        elif key in failed_fields:
+            expected_constraints[key] = constraint_str
+
+    # 3. Build minimal valid JSON example preserving valid fields and repairing failing/missing ones
+    minimal_valid_example: Dict[str, Any] = {}
+    for key in required:
+        spec = props.get(key, {}) if isinstance(props.get(key), dict) else {}
+        if key in actual and key not in invalid_values and actual[key] is not None:
+            minimal_valid_example[key] = actual[key]
+        else:
+            minimal_valid_example[key] = _sample_value_for_prop(key, spec)
+    for key in failed_fields:
+        if key not in minimal_valid_example:
+            spec = props.get(key, {}) if isinstance(props.get(key), dict) else {}
+            minimal_valid_example[key] = _sample_value_for_prop(key, spec)
+
+    constraint_summary = "; ".join(f"{k}: {v}" for k, v in expected_constraints.items())
+    hint = (
+        f"Fix fields [{', '.join(failed_fields)}] for '{tool_name}'"
+        + (f" ({constraint_summary})" if constraint_summary else "")
+        + f". Minimal valid payload shape: {json.dumps(minimal_valid_example, ensure_ascii=False)}"
+        if failed_fields
+        else f"Ensure '{tool_name}' matches expected schema: {error_msg}"
+    )
+
+    return {
+        "failed_fields": failed_fields,
+        "invalid_values": invalid_values,
+        "expected_constraints": expected_constraints,
+        "minimal_valid_example": minimal_valid_example,
+        "hint": hint,
+    }

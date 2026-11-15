@@ -28,6 +28,16 @@ class ModelCapabilities:
     normalize_content: bool = False
     supports_native_thinking: bool = False
 
+    @property
+    def supports_tool_calling(self) -> bool:
+        """Backward/catalog alias for supports_tool_choice."""
+        return self.supports_tool_choice
+
+    @property
+    def supports_structured_outputs(self) -> bool:
+        """Plural alias matching startup_checks / catalog naming."""
+        return self.supports_structured_output
+
 
 # Known model capability registry
 MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
@@ -440,55 +450,87 @@ MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
     # Groq / OpenRouter
     "groq-compound": ModelCapabilities(
         max_output_tokens=8192,
+        context_window=32768,
         supports_caching=False,
+        supports_native_thinking=False,
     ),
     "groq/compound": ModelCapabilities(
         max_output_tokens=8192,
+        context_window=32768,
         supports_caching=False,
+        supports_native_thinking=False,
     ),
     "groq-compound-mini": ModelCapabilities(
         max_output_tokens=8192,
+        context_window=32768,
         supports_caching=False,
+        supports_native_thinking=False,
     ),
     "groq/compound-mini": ModelCapabilities(
         max_output_tokens=8192,
+        context_window=32768,
         supports_caching=False,
+        supports_native_thinking=False,
     ),
     "llama-3.3-70b": ModelCapabilities(
         max_output_tokens=32768,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "llama-3.1-8b": ModelCapabilities(
         max_output_tokens=8192,
+        context_window=32768,
         supports_structured_output=True,
+        supports_native_thinking=False,
+    ),
+    "llama3.1:8b": ModelCapabilities(
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "qwen3.8-27b": ModelCapabilities(
         max_output_tokens=32768,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "groq-qwen3.8-27b": ModelCapabilities(
         max_output_tokens=32768,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "qwen/qwen3.8-27b": ModelCapabilities(
         max_output_tokens=32768,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "qwen3.6-27b": ModelCapabilities(
         max_output_tokens=32768,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "groq-qwen3.6-27b": ModelCapabilities(
         max_output_tokens=32768,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "groq-gpt-oss-120b": ModelCapabilities(
         max_output_tokens=65536,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     "groq-gpt-oss-20b": ModelCapabilities(
         max_output_tokens=65536,
+        context_window=128000,
         supports_structured_output=True,
+        supports_native_thinking=False,
     ),
     # Zhipu / GLM Frontier
     "glm-5.3": ModelCapabilities(
@@ -1339,8 +1381,116 @@ MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
     "free": ModelCapabilities(
         supports_caching=False,
         supports_structured_output=True,
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "openrouter/free": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    # Small / Local (Ollama) / OpenRouter :free Explicit Safe Bounds
+    "z-ai/glm-5.2:free": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "google/gemma-4-31b:free": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
         max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "nvidia/nemotron-3-ultra:free": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=32768,
         context_window=128000,
+        supports_native_thinking=False,
+    ),
+    "meta-llama/north-mini-code:free": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "cohere/laguna-xs-2.1:free": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "qwen3:8b": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "qwen3:14b": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "qwen3:32b": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "qwen/qwen3-32b": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "qwen2.5:7b": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "qwen2.5:7b-instruct": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "qwen2.5:14b": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "deepseek-r1:8b": ModelCapabilities(
+        supports_caching=False,
+        supports_tool_choice=False,
+        supports_structured_output=True,
+        max_output_tokens=8192,
+        context_window=32768,
+        supports_native_thinking=False,
+    ),
+    "mistral:7b": ModelCapabilities(
+        supports_caching=False,
+        supports_structured_output=True,
+        max_output_tokens=4096,
+        context_window=32768,
+        supports_native_thinking=False,
     ),
     # OpenCode Go models without native structured_output JSON-schema support
     "hy3": ModelCapabilities(
@@ -1417,4 +1567,8 @@ MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
     ),
 }
 
-DEFAULT_CAPABILITIES = ModelCapabilities()
+DEFAULT_CAPABILITIES = ModelCapabilities(
+    max_output_tokens=4096,
+    context_window=32768,
+    supports_native_thinking=False,
+)

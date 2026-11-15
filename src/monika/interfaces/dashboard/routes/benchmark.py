@@ -41,7 +41,8 @@ class BenchmarkRunRequest(BaseModel):
         default=None, description="Provider router/prefix: direct, openrouter, 9router, groq, gemini, etc."
     )
     tier: Optional[str] = Field(
-        default=None, description="Tier filter: system_one, cheap_efficient, cheap_smart, high_intelligence"
+        default=None,
+        description="Tier filter: small_free_local, system_one, cheap_efficient, cheap_smart, high_intelligence",
     )
     symbols: Optional[List[str]] = Field(default=None, description="Asset symbols for per-asset analysis")
     judge_model: Optional[str] = Field(default=None, description="Judge model name")

@@ -130,7 +130,11 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
     if not model_name:
         return DEFAULT_CAPABILITIES
 
-    clean_name = model_name.strip().lower()
+    raw_clean = model_name.strip().lower()
+    if raw_clean in MODEL_CAPABILITIES:
+        return MODEL_CAPABILITIES[raw_clean]
+
+    clean_name = raw_clean
 
     # Repeatedly strip known router and vendor prefixes
     router_prefixes = (
@@ -157,6 +161,9 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
         "z-ai/",
         "zhipu/",
         "meta/",
+        "meta-llama/",
+        "mistralai/",
+        "qwen/",
         "moonshotai/",
         "moonshot/",
         "minimax/",
@@ -169,9 +176,26 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
         "typesafe/",
         "jaredpalmer/",
         "dots-studio/",
+        "ollama:",
+        "groq:",
+        "groq/",
     )
     suffixes = (":free", "-free", "-preview", "-thinking", "-contributor", "-opencode", "-openrouter")
 
+    # Stage 1: Strip router prefixes first (so provider-qualified keys like 'openrouter/free' or 'groq/compound' match)
+    changed = True
+    while changed:
+        changed = False
+        for p in router_prefixes:
+            if clean_name.startswith(p):
+                clean_name = clean_name[len(p) :]
+                changed = True
+                break
+
+    if clean_name in MODEL_CAPABILITIES:
+        return MODEL_CAPABILITIES[clean_name]
+
+    # Stage 2: Strip vendor / local-runtime prefixes while preserving ':free' / ':8b' tags for exact lookup
     changed = True
     while changed:
         changed = False
@@ -186,6 +210,11 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
                 changed = True
                 break
 
+    after_vendor = clean_name
+    if after_vendor in MODEL_CAPABILITIES:
+        return MODEL_CAPABILITIES[after_vendor]
+
+    # Stage 3: Strip known suffixes and trailing date stamps
     changed = True
     while changed:
         changed = False
@@ -201,11 +230,15 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
     if clean_name in MODEL_CAPABILITIES:
         return MODEL_CAPABILITIES[clean_name]
 
-    # 2. Substring / longest matching key lookup
-    matching_keys = [k for k in MODEL_CAPABILITIES if k in clean_name]
+    # 2. Substring / longest matching key lookup across vendor-stripped and suffix-stripped names
+    # Avoid matching the ultra-short generic 'free' key unless explicitly free-suffixed/prefixed
+    matching_keys = [k for k in MODEL_CAPABILITIES if k != "free" and (k in after_vendor or k in clean_name)]
     if matching_keys:
         best_key = max(matching_keys, key=len)
         return MODEL_CAPABILITIES[best_key]
+
+    if ":free" in raw_clean or raw_clean.endswith("-free") or clean_name == "free":
+        return MODEL_CAPABILITIES["free"]
 
     # 3. Comprehensive family heuristics fallbacks
     if "whisper" in clean_name:
@@ -267,7 +300,7 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
             context_window=128000,
             supports_native_thinking=True,
         )
-    if "deepseek-r1" in clean_name or "r1" in clean_name:
+    if "deepseek-r1" in clean_name or bool(re.search(r"(?:^|[-_/:])r1(?:$|[-_/:])", clean_name)):
         return ModelCapabilities(
             supports_caching=True,
             supports_structured_output=True,
@@ -293,12 +326,13 @@ def get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities:
             context_window=128000,
         )
     if any(k in clean_name for k in ("qwen3", "smart-code")):
+        is_small_param = bool(re.search(r"[:\-_](?:0\.5|1\.5|3|4|7|8|9|14)b\b", after_vendor))
         return ModelCapabilities(
-            supports_caching=True,
+            supports_caching=not is_small_param,
             supports_structured_output=True,
-            max_output_tokens=32768,
-            context_window=128000,
-            supports_native_thinking=True,
+            max_output_tokens=4096 if is_small_param else 32768,
+            context_window=32768 if is_small_param else 128000,
+            supports_native_thinking=not is_small_param,
         )
     if any(k in clean_name for k in ("glm-5", "grok", "kimi", "minimax")):
         return ModelCapabilities(

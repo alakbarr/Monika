@@ -62,16 +62,64 @@ CANDIDATE_MODELS: list[str] = [
 ]
 
 
+DEFAULT_TIER_MODELS: Dict[str, List[str]] = {
+    "small_free_local": [
+        "ollama:qwen3:8b",
+        "ollama:qwen3:14b",
+        "ollama:qwen2.5:7b",
+        "ollama:llama3.1:8b",
+        "ollama:deepseek-r1:8b",
+        "ollama:mistral:7b",
+        "openrouter/free",
+        "z-ai/glm-5.2:free",
+        "google/gemma-4-31b:free",
+        "meta-llama/north-mini-code:free",
+        "cohere/laguna-xs-2.1:free",
+        "groq-compound-mini",
+        "groq-qwen3.6-27b",
+    ],
+    "system_one": [
+        "jev-latest",
+        "kev-4b",
+        "gemini-3.5-flash-lite",
+        "google/gemma-4-31b:free",
+    ],
+    "cheap_efficient": [
+        "gemini-3.5-flash-lite",
+        "google/gemma-4-31b:free",
+        "groq-qwen3.8-27b",
+        "groq-compound-mini",
+    ],
+    "cheap_smart": [
+        "gemini-3.8-flash",
+        "gemini-3.7-flash",
+        "qwen3.8-max",
+        "deepseek-chat",
+    ],
+    "high_intelligence": [
+        "claude-3-5-sonnet",
+        "gemini-3.1-pro-preview",
+        "gpt-5.6-sol",
+    ],
+}
+
+
 def get_candidate_models(settings: Optional[dict] = None, tier: Optional[str] = None) -> list[str]:
     """Mengambil daftar model kandidat aktif berdasarkan tier atau config settings.yaml."""
+    if settings:
+        bench_cfg = settings.get("benchmark", {})
+        if tier and "tiers" in bench_cfg and tier in bench_cfg["tiers"]:
+            tier_cfg = bench_cfg["tiers"][tier]
+            if isinstance(tier_cfg, dict) and "models" in tier_cfg:
+                return list(tier_cfg["models"])
+
+    if tier and tier in DEFAULT_TIER_MODELS:
+        return list(DEFAULT_TIER_MODELS[tier])
+
     if not settings:
         return CANDIDATE_MODELS
 
     bench_cfg = settings.get("benchmark", {})
-    if tier and "tiers" in bench_cfg and tier in bench_cfg["tiers"]:
-        tier_cfg = bench_cfg["tiers"][tier]
-        if isinstance(tier_cfg, dict) and "models" in tier_cfg:
-            return list(tier_cfg["models"])
 
     if "candidates" in bench_cfg and bench_cfg["candidates"]:
         models = []
@@ -87,7 +135,7 @@ def get_candidate_models(settings: Optional[dict] = None, tier: Optional[str] = 
 
 
 def get_tier_models(tier_name: str, settings: Optional[dict] = None) -> list[str]:
-    """Mengambil daftar model untuk tier spesifik (system_one, cheap_smart, cheap_efficient, high_intelligence)."""
+    """Mengambil daftar model untuk tier spesifik (small_free_local, system_one, cheap_smart, cheap_efficient, high_intelligence)."""
     return get_candidate_models(settings, tier=tier_name)
 
 

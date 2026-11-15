@@ -121,6 +121,16 @@ class TurnFailureDiagnosticBuilder:
         focus = missing_keys if missing_keys else required_keys
         schema_summary = cls.summarize_schema(schema, focus_fields=focus if focus else None)
 
+        from monika.application.agent.harness.tool_repair import build_diagnostic_error_feedback
+
+        feedback = build_diagnostic_error_feedback(
+            tool_name=tool_name,
+            tool_args=dict(actual_input),
+            error_msg=error_msg,
+            schema=dict(schema) if isinstance(schema, dict) else None,
+        )
+        feedback_hint = str(feedback.get("hint") or "").strip()
+
         if missing_keys:
             root_cause = (
                 f"Tool call to '{tool_name}' omitted mandatory schema properties: {missing_keys}. "
@@ -131,14 +141,19 @@ class TurnFailureDiagnosticBuilder:
                 f"({', '.join(missing_keys)}) with grounded values conforming to the schema."
             )
         else:
+            invalid_vals = feedback.get("invalid_values")
+            invalid_note = f" Invalid values: {invalid_vals}." if invalid_vals else ""
             root_cause = (
                 f"Tool call to '{tool_name}' failed parameter type/enum validation: {error_msg}. "
-                f"Provided keys: {provided_keys}."
+                f"Provided keys: {provided_keys}.{invalid_note}"
             )
             remediation = (
                 f"Inspect the Expected Schema Contract for '{tool_name}', correct the invalid parameter type or "
                 f"enum value, and re-invoke '{tool_name}'."
             )
+
+        if feedback_hint:
+            remediation = f"{remediation} {feedback_hint}"
 
         return TurnFailureDiagnostic(
             turn_number=turn_number,

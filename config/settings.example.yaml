@@ -3420,6 +3420,22 @@ benchmark:
   default_symbol: "EURUSD"
   use_fixtures: false
   tiers:
+    small_free_local:
+      name: "Small / Free / Local (<=14B / :free / Ollama / Groq)"
+      description: "Verification tier for <=14B local Ollama, OpenRouter :free, and Groq free-tier amplification"
+      target_tasks:
+        - "stage1_fundamental"
+        - "stage2_per_asset_primary"
+        - "chat_interactive_balanced"
+        - "coding_implement"
+      models:
+        - "ollama:qwen3:8b"
+        - "ollama:qwen3:14b"
+        - "ollama:llama3.1:8b"
+        - "openrouter/free"
+        - "z-ai/glm-5.2:free"
+        - "google/gemma-4-31b:free"
+        - "groq:groq-compound-mini"
     system_one:
       name: "System One Fast Deciders (<100ms)"
       description: "Sub-100ms deterministic classification for realtime market shocks

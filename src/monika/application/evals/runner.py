@@ -146,6 +146,92 @@ class OfflineEvalRunner:
             "results": results,
         }
 
+    def evaluate_small_model_amplification_suite(
+        self,
+        model_names: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Zero-LLM offline eval suite verifying that small/free/local (<=14B, :free, Ollama, Groq)
+        models receive accurate COMPACT capability bounds, zero-arithmetic scaffolding,
+        and diagnostic schema feedback without regressions.
+        """
+        from monika.application.agent.harness.tool_repair import build_diagnostic_error_feedback
+        from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+        from monika.infrastructure.llm.prompt_tiers import PromptCapacityTier
+        from monika.infrastructure.providers.capabilities import get_model_capabilities
+
+        candidates = list(
+            model_names
+            or [
+                "ollama:qwen3:8b",
+                "ollama:qwen3:14b",
+                "ollama:llama3.1:8b",
+                "openrouter/free",
+                "z-ai/glm-5.2:free",
+                "groq-compound-mini",
+            ]
+        )
+
+        checks: List[Dict[str, Any]] = []
+        passed = 0
+        sample_schema = {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "minLength": 3},
+                "decision": {"type": "string", "enum": ["buy", "sell", "wait", "avoid"]},
+                "confidence": {"type": "number", "minimum": 0.0, "maximum": 1.0},
+            },
+            "required": ["symbol", "decision", "confidence"],
+        }
+
+        for model_name in candidates:
+            caps = get_model_capabilities(model_name)
+            compiled = compile_four_block_prompt(
+                task_role="stage2_per_asset_primary",
+                domain_profile="trading",
+                task_prompt=f"Analyze EURUSD for {model_name}",
+                model_name=model_name,
+                provider_name="ollama" if model_name.startswith("ollama:") else "openrouter",
+            )
+            diag = build_diagnostic_error_feedback(
+                "submit_asset_analysis",
+                {"symbol": "EURUSD", "decision": "hold", "confidence": 1.5},
+                "Invalid enum/range",
+                sample_schema,
+            )
+            tier_ok = compiled.capacity_tier == PromptCapacityTier.COMPACT
+            caps_ok = (caps.context_window <= 32768) and (not caps.supports_native_thinking)
+            scaffold_ok = "=== COMPACT EXECUTION SCAFFOLD" in compiled.block4_scaffold
+            diag_ok = (
+                "decision" in diag["failed_fields"]
+                and "confidence" in diag["failed_fields"]
+                and bool(diag["minimal_valid_example"])
+            )
+            ok = bool(tier_ok and caps_ok and scaffold_ok and diag_ok)
+            if ok:
+                passed += 1
+            checks.append(
+                {
+                    "model_name": model_name,
+                    "passed": ok,
+                    "tier": compiled.capacity_tier.value,
+                    "context_window": caps.context_window,
+                    "supports_native_thinking": caps.supports_native_thinking,
+                    "has_compact_scaffold": scaffold_ok,
+                    "diag_failed_fields": diag["failed_fields"],
+                }
+            )
+
+        total = len(checks)
+        return {
+            "total_models": total,
+            "passed_count": passed,
+            "failed_count": total - passed,
+            "pass_rate_pct": round((passed / total) * 100, 1) if total > 0 else 0.0,
+            "all_passed": (passed == total and total > 0),
+            "checks": checks,
+        }
+
 
 def get_default_golden_candidates() -> Dict[str, Dict[str, Any]]:
     """Golden candidate decisions that satisfy all scenario constraints 100%."""

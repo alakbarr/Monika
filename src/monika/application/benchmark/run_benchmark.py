@@ -28,7 +28,7 @@ def parse_args():
     p.add_argument("--models", nargs="*", default=None, help="Subset model id.")
     p.add_argument(
         "--tier",
-        choices=["system_one", "cheap_efficient", "cheap_smart", "high_intelligence"],
+        choices=["small_free_local", "system_one", "cheap_efficient", "cheap_smart", "high_intelligence"],
         default=None,
         help="Pilih kelompok tier model & task.",
     )

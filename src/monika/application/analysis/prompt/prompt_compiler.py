@@ -406,6 +406,84 @@ def _build_self_check(domain_profile: str, params: PromptSSoTParameters) -> str:
     return _RESEARCH_SELF_CHECK
 
 
+def _build_compact_execution_scaffold(
+    profile: str,
+    *,
+    task_role: str = "",
+    task_prompt: str = "",
+    params: PromptSSoTParameters,
+) -> str:
+    """Build deterministic 3-step execution checklist + 1 domain-exact JSON exemplar for COMPACT (:free/<=14B/local) models."""
+    role_lower = str(task_role or "").strip().lower()
+    prompt_lower = str(task_prompt or "").strip().lower()
+
+    if profile == "trading":
+        if "stage1" in role_lower or "submit_fundamental_brief" in prompt_lower:
+            return (
+                "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+                "Checklist:\n"
+                "1. Call get_macro_rates, get_macro_sentiment, and get_macro_events sequentially.\n"
+                "2. Copy exact live numbers into key_data_points_used (ZERO mental arithmetic).\n"
+                "3. Submit all required fields via submit_fundamental_brief.\n"
+                "Exemplar JSON arguments (submit_fundamental_brief):\n"
+                '{"macro_narrative":"...","currency_bias":{"USD":"bullish","EUR":"bearish","XAU":"neutral"},'
+                '"currency_confidence":{"USD":0.78,"EUR":0.72,"XAU":0.5},"key_data_points_used":{"VIX":18.4,"DXY":104.2},'
+                '"strongest_counter_thesis":"Soft payroll print shifts Fed cut pricing forward and breaks DXY below 103.50.",'
+                '"invalidation_conditions":{"USD":"DXY closes H4 below 103.50 or US10Y drops under 4.10%.",'
+                '"EUR":"EURUSD reclaims 1.0920 on H4 close."},'
+                '"per_asset_macro_matrix":{"EURUSD":{"bias":"bearish","score":6,"catalyst":"Yield spread widening"}}}'
+            )
+        return (
+            "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+            f"Checklist (Min R:R={params.min_rr_ratio:.2f}, Confluence Threshold={params.auto_execute_min_confluence}/20):\n"
+            "1. Call get_price_data and get_institutional_data; copy live spot/ATR/ADR verbatim.\n"
+            "2. If actionable, call calculate_position_size(entry_price, stop_loss, direction) FIRST.\n"
+            "3. Zero-Arithmetic Bracket Rule: copy LONG_OPTION_A or SHORT_OPTION_B exact entry/stop/tp into adopted_bracket and submit_asset_analysis.\n"
+            "Exemplar JSON arguments (submit_asset_analysis):\n"
+            '{"symbol":"EURUSD","decision":"buy","adopted_bracket":"LONG_OPTION_A","entry_condition":"1.08250",'
+            '"stop_loss":1.07850,"take_profit":1.09050,"invalidation":"H4 close below 1.07800",'
+            '"invalidation_price":1.078,"invalidation_direction":"below","priced_in_score":4,'
+            '"confluence_factors":["HTF bullish bias","Discount zone 0.29","Sweep + BOS"],'
+            '"confluence_score":15,"confidence":0.82,'
+            '"strongest_counter_thesis":"USD yield surge pushes price through 1.07800 H4 invalidation.",'
+            '"specialist_adjudication":"Macro USD softness aligns with D1/H4 discount OB and positive retail fade.",'
+            '"reevaluation_trigger":{"type":"price_level","detail":"Break below SL floor","price":1.078,"direction":"below"},'
+            '"rationale":"D1/H4 discount setup at 0.29 range with >=1.0x H4 ATR stop and R:R 2.00."}'
+        )
+
+    if profile in {"coding", "devops"}:
+        return (
+            "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+            "Checklist:\n"
+            "1. Read exact target lines with read_file before editing.\n"
+            "2. Apply minimal surgical edit via apply_file_patch or edit_file (no stubs/suppressions).\n"
+            "3. Run targeted verification command before reporting completion.\n"
+            "Exemplar JSON arguments (apply_file_patch):\n"
+            '{"path":"src/example.py","target":"def old_fn():\\n    return False","replacement":"def old_fn():\\n    return True"}'
+        )
+
+    if profile == "os_cua":
+        return (
+            "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+            "Checklist:\n"
+            "1. Observe current UI/terminal state first.\n"
+            "2. Execute one atomic, reversible action.\n"
+            "3. Capture post-action observation to confirm effect.\n"
+            "Exemplar JSON arguments (computer_use):\n"
+            '{"action":"screenshot","reason":"Verify initial desktop state before interacting"}'
+        )
+
+    return (
+        "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+        "Checklist:\n"
+        "1. Gather primary facts via tools before synthesizing.\n"
+        "2. Cross-verify conflicting metrics and never invent missing values.\n"
+        "3. State exact observed evidence and confidence bounds clearly.\n"
+        "Exemplar JSON arguments (web_search):\n"
+        '{"query":"exact primary source query term","max_results":5}'
+    )
+
+
 def compile_four_block_prompt(
     *,
     task_role: str = "general",
@@ -566,10 +644,20 @@ def compile_four_block_prompt(
     # Block 3: Volatile Payload (Placed in User Message so System Prefix stays invariant)
     block3_volatile = f"[VOLATILE RUNTIME CONTEXT]\n{volatile_tail}" if volatile_tail else ""
 
-    # Block 4: Task Instruction + 3-Point Pre-Answer Self-Check at Tail
+    # Block 4: Task Instruction + COMPACT Scaffolding (for small/free/local) + 3-Point Self-Check at Tail
     self_check = _build_self_check(profile, params)
     clean_task = task_prompt.strip() if task_prompt else ""
-    block4_parts = [part for part in (clean_task, self_check) if part]
+    compact_scaffold = (
+        _build_compact_execution_scaffold(
+            profile,
+            task_role=task_role,
+            task_prompt=clean_task,
+            params=params,
+        )
+        if resolved_tier == PromptCapacityTier.COMPACT
+        else ""
+    )
+    block4_parts = [part for part in (clean_task, compact_scaffold, self_check) if part]
     block4_scaffold = "\n\n".join(block4_parts).strip()
 
     user_sections = [s for s in (block3_volatile, block4_scaffold) if s]
