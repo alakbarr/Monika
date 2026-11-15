@@ -466,6 +466,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
 
         sym = args[0].strip().upper().replace("/", "")
         factor_name = args[1].strip().lower()
+        tf = args[2].strip().upper() if len(args) > 2 else "H1"
 
         from monika.domain.indicators.micro_alpha_zoo import MicroAlphaZoo
 
@@ -481,7 +482,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
                     (
                         await session.execute(
                             select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol == sym)
+                            .where(PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == tf)
                             .order_by(PriceOHLCV.timestamp.desc())
                             .limit(100)
                         )
@@ -492,7 +493,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
 
             if not rows:
                 await update.message.reply_text(
-                    f"[GAGAL] Data OHLCV untuk <code>{sym}</code> tidak ditemukan di database.",
+                    f"[GAGAL] Data OHLCV untuk <code>{sym}</code> ({tf}) tidak ditemukan di database.",
                     parse_mode=ParseMode.HTML,
                 )
                 return
@@ -719,20 +720,21 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
             vix_row = (
                 await session.execute(select(VIXData).order_by(desc(VIXData.date)).limit(1))
             ).scalar_one_or_none()
-            vix_val = vix_row.close if vix_row else 15.0
+            vix_val = vix_row.close if vix_row else None
 
             brief_row = (
                 await session.execute(select(FundamentalBrief).order_by(desc(FundamentalBrief.generated_at)).limit(1))
             ).scalar_one_or_none()
             macro_sentiment = (brief_row.risk_sentiment or "neutral") if brief_row else "neutral"
 
+        vix_str = f"{vix_val:.2f}" if vix_val is not None else "N/A"
         lines = [
             f"[LAPORAN] *Rezim Pasar & Volatilitas* — `{symbol}`",
             f"• *Rezim Komposit:* `{final_regime}`",
             f"• *Kualitas Sinyal:* `{quality:.2f}`",
             f"• *ADX Trend Strength:* `{adx if adx is not None else 'N/A'}`",
             f"• *Rasio Ekspansi Volatilitas:* `{vol_ratio:.2f}`" if vol_ratio else "• *Rasio Volatilitas:* `N/A`",
-            f"• *VIX Indeks:* `{vix_val:.2f}`",
+            f"• *VIX Indeks:* `{vix_str}`",
             f"• *Sentimen Makro Global:* `{macro_sentiment.upper()}`",
         ]
         await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)

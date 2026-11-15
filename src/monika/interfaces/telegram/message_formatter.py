@@ -16,7 +16,6 @@ Converts trading agent outputs into clean monospace banking ledgers / dispatch s
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
-DEFAULT_USD_IDR_RATE = 16250.0
 DEFAULT_SLIP_WIDTH = 34
 
 
@@ -38,12 +37,14 @@ def get_fintech_badge(text: str) -> str:
     return f"[ {t} ]"
 
 
-def convert_usd_to_idr(usd_amount: float, exchange_rate: float = DEFAULT_USD_IDR_RATE) -> float:
-    """Convert USD amount to Indonesian Rupiah (IDR)."""
+def convert_usd_to_idr(usd_amount: float, exchange_rate: Optional[float] = None) -> Optional[float]:
+    """Convert USD amount to Indonesian Rupiah (IDR) when a valid live exchange rate is provided."""
+    if exchange_rate is None or exchange_rate <= 0:
+        return None
     try:
         return float(usd_amount) * float(exchange_rate)
     except Exception:
-        return 0.0
+        return None
 
 
 def format_idr_currency(idr_amount: float) -> str:
@@ -56,13 +57,16 @@ def format_idr_currency(idr_amount: float) -> str:
         return f"Rp {idr_amount}"
 
 
-def format_currency_dual(usd_amount: float, exchange_rate: float = DEFAULT_USD_IDR_RATE) -> str:
-    """Format USD amount with dual IDR representation (e.g. '$150.00 (~Rp 2.437.500)')."""
+def format_currency_dual(usd_amount: float, exchange_rate: Optional[float] = None) -> str:
+    """Format USD amount with dual IDR representation when a live exchange rate is provided."""
     try:
         usd_val = float(usd_amount)
-        idr_str = format_idr_currency(convert_usd_to_idr(usd_val, exchange_rate))
         sign = "-" if usd_val < 0 else ""
         abs_usd = abs(usd_val)
+        idr_val = convert_usd_to_idr(usd_val, exchange_rate)
+        if idr_val is None:
+            return f"{sign}${abs_usd:,.2f} (IDR unavailable)"
+        idr_str = format_idr_currency(idr_val)
         return f"{sign}${abs_usd:,.2f} (~{idr_str})"
     except Exception:
         return f"${usd_amount}"
@@ -731,10 +735,11 @@ def format_crystallized_slip(skills: List[Dict[str, Any]], width: int = DEFAULT_
             name = s.get("name", "Unknown")[:22]
             sym = s.get("symbol", "-")
             st = "DEP" if s.get("is_deprecated") or s.get("status") == "deprecated" else "ACT"
-            wr = s.get("win_rate", 0.0)
+            wr = s.get("win_rate")
             pnl = s.get("total_pnl_usd", 0.0)
+            wr_str = f"{wr:.1%}" if isinstance(wr, (int, float)) else "N/A"
             lines.append(f"{name:<22} ({sym}) [{st}]")
-            lines.append(f"  WinRate: {wr:.1%} | PnL: ${pnl:+,.2f}")
+            lines.append(f"  WinRate: {wr_str} | PnL: ${pnl:+,.2f}")
             lines.append("-" * width)
     lines.append(make_footer(width))
     lines.append("```")
@@ -766,8 +771,8 @@ def format_pipeline_slip(data: Dict[str, Any], width: int = DEFAULT_SLIP_WIDTH) 
     stage = data.get("current_stage", "STAGE 1").upper()
     last_cycle = data.get("last_cycle", "N/A")
     duration = data.get("duration", "-")
-    active_nodes = data.get("active_nodes", "5/5")
-    health = data.get("health", "OPTIMAL").upper()
+    active_nodes = data.get("active_nodes", "N/A")
+    health = data.get("health", "UNKNOWN").upper()
 
     lines = [
         "```",

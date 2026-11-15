@@ -15666,9 +15666,9 @@
 - **Path**: [`src/monika/interfaces/telegram/message_formatter.py`](src/monika/interfaces/telegram/message_formatter.py)
 - **Top-Level Functions**:
   - `get_fintech_badge(text: str) -> str`: Format market state or direction with recognizable smart fintech badges.
-  - `convert_usd_to_idr(usd_amount: float, exchange_rate: float) -> float`: Convert USD amount to Indonesian Rupiah (IDR).
+  - `convert_usd_to_idr(usd_amount: float, exchange_rate: Optional[float]) -> Optional[float]`: Convert USD amount to Indonesian Rupiah (IDR) when a valid live exchange rate is provided.
   - `format_idr_currency(idr_amount: float) -> str`: Format numeric IDR value with Indonesian thousand separators (e.g. 'Rp 2.450.000').
-  - `format_currency_dual(usd_amount: float, exchange_rate: float) -> str`: Format USD amount with dual IDR representation (e.g. '$150.00 (~Rp 2.437.500)').
+  - `format_currency_dual(usd_amount: float, exchange_rate: Optional[float]) -> str`: Format USD amount with dual IDR representation when a live exchange rate is provided.
   - `make_header(title: str, width: int) -> str`: Create a telegraph dispatch slip header.
   - `make_footer(width: int) -> str`
   - `format_status_slip(status_text: str, pos_count: int, daily_pnl: str, ...) -> str`: Format agent status as teletype slip.

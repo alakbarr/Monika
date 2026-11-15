@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, AsyncGenerator, Dict, List, Literal, Optional
@@ -83,59 +82,6 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
 
 
 _DB_SESSION = Depends(get_db_session)
-
-
-def _build_synthetic_preview_candles(
-    sym: str,
-    timeframe: str,
-    count: int,
-    base_price_override: Optional[float] = None,
-) -> list[dict[str, Any]]:
-    """Build realistic synthetic preview OHLCV bars when broker/database bars are unavailable."""
-    now_ts = int(time.time())
-    step_sec = _TF_DURATION_MAP.get(timeframe.upper(), 14400)
-
-    if base_price_override is not None and base_price_override > 0:
-        base_price = float(base_price_override)
-    else:
-        base_price = (
-            1.0850
-            if "EUR" in sym
-            else 1.2850
-            if "GBP" in sym
-            else 2650.0
-            if "XAU" in sym
-            else 67000.0
-            if "BTC" in sym
-            else 152.0
-            if "JPY" in sym
-            else 100.0
-        )
-
-    p = base_price
-    start_ts = now_ts - (count * step_sec)
-    candles: list[dict[str, Any]] = []
-    for i in range(count):
-        t = start_ts + (i * step_sec)
-        noise = (math.sin(i * 0.18) + math.cos(i * 0.09)) * (base_price * 0.0012)
-        drift = (i - count / 2) * (base_price * 0.00008)
-        open_p = p
-        close_p = p + noise + drift
-        high_p = max(open_p, close_p) + abs(noise * 0.5)
-        low_p = min(open_p, close_p) - abs(noise * 0.5)
-        vol = abs(100.0 + math.sin(i * 0.5) * 50.0)
-        candles.append(
-            {
-                "time": t,
-                "open": round(open_p, 5),
-                "high": round(high_p, 5),
-                "low": round(low_p, 5),
-                "close": round(close_p, 5),
-                "volume": round(vol, 2),
-            }
-        )
-        p = close_p
-    return candles
 
 
 @market_data_router.get("/api/v1/market/indicators/{symbol}", tags=["Market Data"])
@@ -357,27 +303,23 @@ async def get_market_candles(
         except Exception as e:
             logger.debug(f"Live candle fetch for {sym} failed: {e}")
 
-    is_synthetic = False
     if not candles:
-        is_synthetic = True
-        logger.warning(
-            f"[MarketData] Broker candles unavailable for {sym} ({timeframe}). Providing preview bars (is_synthetic=True)."
-        )
-        base_override = None
-        if mt5_client and hasattr(mt5_client, "get_current_price"):
-            try:
-                curr_quote = await mt5_client.get_current_price(sym)
-                if curr_quote and curr_quote.get("bid"):
-                    base_override = float(curr_quote["bid"])
-            except Exception:
-                pass
-        candles = _build_synthetic_preview_candles(sym, timeframe, count, base_override)
+        logger.warning(f"[MarketData] Broker & DB candles unavailable for {sym} ({timeframe}); failing closed.")
+        return {
+            "symbol": sym,
+            "timeframe": timeframe.upper(),
+            "count": 0,
+            "status": "unavailable",
+            "is_synthetic": False,
+            "candles": [],
+        }
 
     return {
         "symbol": sym,
         "timeframe": timeframe.upper(),
         "count": len(candles),
-        "is_synthetic": is_synthetic,
+        "status": "ok",
+        "is_synthetic": False,
         "candles": candles,
     }
 
@@ -537,34 +479,33 @@ async def get_chart_workspace(
                 )
 
     if not candles:
-        source = "synthetic"
-        base_override = None
-        if mt5_client and hasattr(mt5_client, "get_current_price"):
-            try:
-                curr_quote = await mt5_client.get_current_price(sym)
-                if curr_quote and curr_quote.get("bid"):
-                    base_override = float(curr_quote["bid"])
-            except Exception:
-                pass
-        candles = _build_synthetic_preview_candles(sym, tf, fetch_count, base_override)
+        source = "unavailable"
+        visible_candles = []
+        eval_res: dict[str, Any] = {
+            "workspace_config": workspace_config,
+            "series": {},
+            "pivot_points": {},
+            "summary": {},
+            "overall": "UNAVAILABLE",
+        }
+    else:
+        visible_candles = candles[-count:]
 
-    visible_candles = candles[-count:]
-
-    # Evaluate indicators on full series for warm-up, returning last `count` bars
-    full_df = pd.DataFrame(
-        [
-            {
-                "timestamp": c["time"],
-                "open": c["open"],
-                "high": c["high"],
-                "low": c["low"],
-                "close": c["close"],
-                "volume": c["volume"],
-            }
-            for c in candles
-        ]
-    )
-    eval_res = await asyncio.to_thread(evaluate_workspace_indicators, full_df, workspace_config, count)
+        # Evaluate indicators on full series for warm-up, returning last `count` bars
+        full_df = pd.DataFrame(
+            [
+                {
+                    "timestamp": c["time"],
+                    "open": c["open"],
+                    "high": c["high"],
+                    "low": c["low"],
+                    "close": c["close"],
+                    "volume": c["volume"],
+                }
+                for c in candles
+            ]
+        )
+        eval_res = await asyncio.to_thread(evaluate_workspace_indicators, full_df, workspace_config, count)
 
     # SMC market structure queries
     ob_rows = (

@@ -192,7 +192,7 @@ class DataSyncMixin(_TuiMixinBase):
                 vix_row = (
                     await session.execute(select(VIXData).order_by(VIXData.date.desc()).limit(1))
                 ).scalar_one_or_none()
-                vix_val = vix_row.close if vix_row else 14.5
+                vix_val = vix_row.close if vix_row else None
 
                 # 5. Activity logs
                 logs = (
@@ -701,25 +701,38 @@ class DataSyncMixin(_TuiMixinBase):
                 self._last_table_snapshots["market_rates_table"] = rates_snap
                 m_rates.clear()
                 spread = yields_info.get("spread_2s10s")
-                is_inv = yields_info.get("is_inverted", False)
-                spread_txt = f"{spread:+.2f}%" if spread is not None else "+0.23%"
-                curve_bias = (
-                    f"[bold {t.loss}]INVERTED (RECESSION)[/]" if is_inv else f"[bold {t.profit}]NORMAL CURVE[/]"
-                )
+                is_inv = yields_info.get("is_inverted")
+                spread_txt = f"{spread:+.2f}%" if spread is not None else "N/A"
+                if is_inv is True:
+                    curve_bias = f"[bold {t.loss}]INVERTED (RECESSION)[/]"
+                elif is_inv is False and spread is not None:
+                    curve_bias = f"[bold {t.profit}]NORMAL CURVE[/]"
+                else:
+                    curve_bias = "[dim]UNAVAILABLE[/]"
 
-                fg_val = fg_info.get("current_value", 50)
-                fg_cls = fg_info.get("classification", "Neutral").upper()
-                fg_style = (
-                    f"[bold {t.loss}]{fg_cls}[/]"
-                    if fg_val <= 30
-                    else (f"[bold {t.profit}]{fg_cls}[/]" if fg_val >= 70 else f"[dim]{fg_cls}[/]")
-                )
+                fg_raw = fg_info.get("current_value")
+                fg_cls = str(fg_info.get("classification") or "UNAVAILABLE").upper()
+                if isinstance(fg_raw, (int, float)):
+                    fg_val = int(fg_raw)
+                    fg_txt = f"{fg_val} / 100"
+                    fg_style = (
+                        f"[bold {t.loss}]{fg_cls}[/]"
+                        if fg_val <= 30
+                        else (f"[bold {t.profit}]{fg_cls}[/]" if fg_val >= 70 else f"[dim]{fg_cls}[/]")
+                    )
+                else:
+                    fg_txt = "N/A"
+                    fg_style = "[dim]UNAVAILABLE[/]"
+
+                fomc_rate = yields_info.get("fed_funds_rate") or data.get("fed_funds_rate")
+                fomc_txt = str(fomc_rate) if fomc_rate else "N/A"
+                fomc_bias = "[dim]POLICY BENCHMARK[/]" if fomc_rate else "[dim]UNAVAILABLE[/]"
 
                 m_rates.add_rows(
                     [
-                        ("FOMC Target Rate", "5.25% - 5.50%", "Policy Stance", "[dim]HOLD / NEUTRAL[/]"),
+                        ("FOMC Target Rate", fomc_txt, "Policy Stance", fomc_bias),
                         ("US 2s10s Spread", spread_txt, "Recession Gauge", curve_bias),
-                        ("Fear & Greed Index", f"{fg_val} / 100", "Market Sentiment", fg_style),
+                        ("Fear & Greed Index", fg_txt, "Market Sentiment", fg_style),
                     ]
                 )
                 for y in yields_info.get("treasury_yields", [])[:3]:

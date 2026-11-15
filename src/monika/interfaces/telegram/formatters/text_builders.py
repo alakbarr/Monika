@@ -358,7 +358,9 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
             status = "IDLE"
             stage = "AWAITING TRIGGER"
             last_run = "N/A"
-            dur = "38.2s (avg)"
+            dur = "N/A"
+            active_nodes = "N/A"
+            health = "UNKNOWN"
 
             if self.cycle_scheduler:
                 is_running = getattr(self.cycle_scheduler, "_is_running", False)
@@ -366,12 +368,24 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
                 if cycle_lock and cycle_lock.locked():
                     status = "RUNNING"
                     stage = "STAGE 2 (PER-ASSET DEBATE)"
+                    health = "ACTIVE"
                 elif is_running:
                     status = "ACTIVE (SCHEDULED)"
                     stage = "READY FOR NEXT CYCLE"
+                    health = "HEALTHY"
+                else:
+                    health = "PAUSED"
                 last_time = getattr(self.cycle_scheduler, "_last_cycle_time", None)
                 if last_time:
                     last_run = last_time.strftime("%Y-%m-%d %H:%M UTC")
+                telemetry = getattr(self.cycle_scheduler, "_last_cycle_telemetry", None)
+                if isinstance(telemetry, dict):
+                    raw_dur = telemetry.get("duration_sec") or telemetry.get("duration_s")
+                    if isinstance(raw_dur, (int, float)) and raw_dur >= 0:
+                        dur = f"{float(raw_dur):.1f}s"
+                    raw_nodes = telemetry.get("active_nodes")
+                    if raw_nodes is not None:
+                        active_nodes = str(raw_nodes)
 
             try:
                 from sqlalchemy import select
@@ -392,8 +406,8 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
                 "current_stage": stage,
                 "last_cycle": last_run,
                 "duration": dur,
-                "active_nodes": "5/5",
-                "health": "OPTIMAL",
+                "active_nodes": active_nodes,
+                "health": health,
             }
             return format_pipeline_slip(data)
         except Exception as e:
@@ -675,14 +689,24 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
                             if len(parts) >= 3:
                                 meta = yaml.safe_load(parts[1]) or {}
                         clean_name = f.stem.lower()
+                        raw_wr = meta.get("win_rate")
+                        raw_wins = meta.get("win_count", meta.get("wins"))
+                        raw_total = meta.get("total_trades") or meta.get("times_triggered")
+                        if isinstance(raw_wr, (int, float)):
+                            computed_wr: Optional[float] = float(raw_wr)
+                        elif (
+                            isinstance(raw_wins, (int, float)) and isinstance(raw_total, (int, float)) and raw_total > 0
+                        ):
+                            computed_wr = float(raw_wins) / float(raw_total)
+                        else:
+                            computed_wr = None
                         items.append(
                             {
                                 "name": meta.get("name", clean_name),
                                 "symbol": meta.get("symbol", "-"),
                                 "status": meta.get("status", "active"),
                                 "is_deprecated": meta.get("is_deprecated", False),
-                                "win_rate": float(meta.get("win_count", 1.0))
-                                / max(1.0, float(meta.get("win_count", 1.0))),
+                                "win_rate": computed_wr,
                                 "total_pnl_usd": float(meta.get("total_pnl_usd", 0.0)),
                             }
                         )

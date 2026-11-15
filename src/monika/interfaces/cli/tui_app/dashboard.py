@@ -279,27 +279,24 @@ class TradingDashboard(
             ]
         )
 
-        # Setup Market Table
+        # Setup Market Table (populated dynamically by DataSyncMixin)
         market_table = self.query_one("#market_table", DataTable)
         market_table.add_columns("Time", "Currency", "Macro Event", "Impact", "Forecast", "Actual")
         market_table.add_rows(
             [
-                ("03:00 UTC", "JPY", "Bank of Japan (BoJ) Interest Rate Decision", "HIGH", "1.25%", "—"),
-                ("06:00 UTC", "GBP", "UK Core Retail Sales (MoM)", "MEDIUM", "-0.2%", "—"),
-                ("13:15 UTC", "USD", "US Industrial Production (MoM)", "MEDIUM", "0.3%", "—"),
-                ("14:00 UTC", "USD", "US Leading Economic Index (MoM)", "MEDIUM", "0.1%", "—"),
+                ("—", "—", "Awaiting live macro calendar sync...", "—", "—", "—"),
             ]
         )
 
-        # Setup Market Rates Table
+        # Setup Market Rates Table (populated dynamically by DataSyncMixin)
         market_rates_table = self.query_one("#market_rates_table", DataTable)
         market_rates_table.add_columns("Benchmark", "Rate / Yield", "Spread / Bias", "Outlook")
         market_rates_table.add_rows(
             [
-                ("FOMC Fed Funds", "5.25% - 5.50%", "Hold: 85.2%", "Dovish Pause"),
-                ("US Treasury 2Y", "4.15%", "Tenor Benchmark", "Neutral"),
-                ("US Treasury 10Y", "4.38%", "2s10s: +0.23%", "Normal Curve"),
-                ("Fear & Greed Index", "50 / 100", "Neutral", "Balanced"),
+                ("FOMC Fed Funds", "N/A", "Awaiting sync", "—"),
+                ("US Treasury 2Y", "N/A", "Tenor Benchmark", "—"),
+                ("US Treasury 10Y", "N/A", "2s10s: N/A", "—"),
+                ("Fear & Greed Index", "N/A", "Unavailable", "—"),
             ]
         )
 
