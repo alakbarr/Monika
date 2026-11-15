@@ -37,7 +37,7 @@ logger = logging.getLogger("TradingAgent.TeamCompiler")
 PRESETS_DIR = Path(__file__).resolve().parent / "presets"
 
 _DESK_ROLE_TO_TASK_ROLE: Dict[str, str] = {
-    "funding_basis_analyst": "specialist_technical",
+    "funding_basis_analyst": "stage1_fundamental",
     "orderbook_liquidity_analyst": "specialist_technical",
     "onchain_flow_analyst": "specialist_sentiment",
     "crypto_risk_manager": "risk_gate_conservative",
@@ -51,7 +51,7 @@ _DESK_ROLE_TO_TASK_ROLE: Dict[str, str] = {
     "investment_judge": "debate_judge",
     "yield_curve_strategist": "specialist_macro",
     "central_bank_hawk_dove": "stage1_fundamental",
-    "fx_carry_analyst": "specialist_technical",
+    "fx_carry_analyst": "stage1_fundamental",
     "macro_pm": "debate_judge",
 }
 
