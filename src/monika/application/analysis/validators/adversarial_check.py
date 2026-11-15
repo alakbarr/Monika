@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.core.primitives import clock
 from monika.infrastructure.database.models import AssetAnalysis, SystemConfig
 from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
@@ -229,7 +230,7 @@ EVALUATION CHECKLIST & INSTRUCTIONS:
 Trade Setup & Invalidation Parameters:
 Symbol: {analysis.symbol}
 Direction: {analysis.decision.upper()}
-Confluence Score: {analysis.confluence_score}/14
+Confluence Score: {analysis.confluence_score}/{DEFAULT_MAX_CONFLUENCE_SCORE}
 Priced-In Score: {analysis.priced_in_score}/10
 Invalidation (structured): {analysis.invalidation_price} / {analysis.invalidation_direction}
 Invalidation (text): {analysis.invalidation}

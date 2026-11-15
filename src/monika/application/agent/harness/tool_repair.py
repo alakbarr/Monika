@@ -8,7 +8,19 @@ import logging
 import re
 from typing import Any, Dict, Optional
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
 logger = logging.getLogger("TradingAgent.ToolRepair")
+
+
+def _clamp_integer_score_field(key: str, value: int) -> int:
+    """Clamp scorecard integer fields to their canonical bounds."""
+    if key == "confluence_score":
+        return max(0, min(DEFAULT_MAX_CONFLUENCE_SCORE, value))
+    if key == "priced_in_score":
+        return max(1, min(10, value))
+    return value
+
 
 TOOL_NAME_ALIASES: Dict[str, str] = {
     # Shell & Execution
@@ -498,11 +510,7 @@ def coerce_tool_arguments(
                 try:
                     f = float(val)
                     if f.is_integer():
-                        args[key] = int(f)
-                        if key == "confluence_score":
-                            args[key] = max(0, min(14, args[key]))
-                        elif key == "priced_in_score":
-                            args[key] = max(1, min(10, args[key]))
+                        args[key] = _clamp_integer_score_field(key, int(f))
                 except ValueError, TypeError, OverflowError:
                     pass
             elif isinstance(val, str):
@@ -510,11 +518,7 @@ def coerce_tool_arguments(
                 try:
                     f = float(s)
                     if f.is_integer():
-                        args[key] = int(f)
-                        if key == "confluence_score":
-                            args[key] = max(0, min(14, args[key]))
-                        elif key == "priced_in_score":
-                            args[key] = max(1, min(10, args[key]))
+                        args[key] = _clamp_integer_score_field(key, int(f))
                 except ValueError, TypeError, OverflowError:
                     pass
         elif "number" in expected_types:

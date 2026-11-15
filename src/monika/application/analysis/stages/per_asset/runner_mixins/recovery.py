@@ -15,6 +15,7 @@ from monika.application.analysis.stages.per_asset.runner_mixins.base import (
     _RunnerMixinBase,
     _get_clock,
 )
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.infrastructure.database.models import AssetAnalysis
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
@@ -46,7 +47,7 @@ class RecoveryMixin(_RunnerMixinBase):
                 f"You MUST call 'submit_asset_analysis' NOW with 'symbol': '{symbol}', 'decision' (buy/sell/wait/avoid), "
                 f"'confidence' (0.0 to 1.0), and 'rationale' based on your previous findings. "
                 f"If decision is 'buy' or 'sell', you MUST also include: 'stop_loss', 'take_profit', 'invalidation' (detailed string), "
-                f"'invalidation_price', 'invalidation_direction', 'entry_condition', 'reevaluation_trigger', 'confluence_score' (int 0-14), "
+                f"'invalidation_price', 'invalidation_direction', 'entry_condition', 'reevaluation_trigger', 'confluence_score' (int 0-{DEFAULT_MAX_CONFLUENCE_SCORE}), "
                 f"and 'priced_in_score' (int 1-10). Do not respond with plain text."
             )
             messages = [

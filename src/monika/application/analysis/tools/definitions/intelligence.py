@@ -9,6 +9,7 @@ Market intelligence, web research, sentiment, notes, and memory tool definitions
 from __future__ import annotations
 
 from monika.application.analysis.tools.definitions.base import _tool
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 
 GET_MARKET_CORRELATIONS = _tool(
     name="get_market_correlations",
@@ -279,7 +280,10 @@ UPDATE_SCRATCHPAD = _tool(
         "structural_sl": {"type": "object", "properties": {"price": {"type": "number"}, "basis": {"type": "string"}}},
         "target_tp": {"type": "object", "properties": {"price": {"type": "number"}, "basis": {"type": "string"}}},
         "rr_ratio": {"type": "number", "description": "Projected Reward-to-Risk ratio (must be >= 1.50)"},
-        "confluence_score": {"type": "number", "description": "Composite confluence score out of 14"},
+        "confluence_score": {
+            "type": "number",
+            "description": f"Composite confluence score out of {DEFAULT_MAX_CONFLUENCE_SCORE} (14 core + up to 6 bonus)",
+        },
         "verified_confluences": {
             "type": "array",
             "items": {"type": "string"},

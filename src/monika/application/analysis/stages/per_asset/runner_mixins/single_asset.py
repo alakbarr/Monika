@@ -29,6 +29,7 @@ from monika.application.analysis.tools.tools_definitions import (
     ASSET_RESTRICTED_TOOLS,
     minify_tool_definitions,
 )
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.infrastructure.database.models import ActivityLog, AssetAnalysis
 
 logger = logging.getLogger("TradingAgent.PerAssetStage")
@@ -119,7 +120,9 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         adaptive_policy = AdaptiveRiskPolicy(self.settings)
         effective_threshold, threshold_reason = await adaptive_policy.get_effective_threshold(session, symbol)
         self._last_threshold_reason = threshold_reason  # Store for debugging if needed
-        logger.info(f"[{symbol}] Adaptive Threshold: {effective_threshold}/14 ({threshold_reason})")
+        logger.info(
+            f"[{symbol}] Adaptive Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE} ({threshold_reason})"
+        )
 
         # Fetch bundle DULU (sebelum skill compose)
         from monika.domain.market.instrument_identity import resolve_instrument_identity
@@ -590,8 +593,6 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                 f_data = raw_bundle_data.get("get_fundamental_brief")
                 if isinstance(f_data, dict):
                     regime_val = f_data.get("macro_narrative") or f_data.get("risk_sentiment")
-
-            from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 
             adaptive_budget = PerSymbolAdaptiveThinkingAllocator.compute_symbol_budget(
                 symbol=symbol,

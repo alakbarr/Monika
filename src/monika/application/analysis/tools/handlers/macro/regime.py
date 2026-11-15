@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.tools.handlers.macro.base import _get_macro_context, logger
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.infrastructure.database.models import TechnicalIndicator
 
 
@@ -134,7 +135,7 @@ async def handle_get_market_regime(args: dict, **ctx) -> dict:
                 "adx": None,
                 "implication": (
                     "ADX data not available. This means technical indicators haven't been computed yet. "
-                    "MANDATORY: Use conservative threshold of 9/14 for this cycle. "
+                    f"MANDATORY: Use conservative threshold of 9/{DEFAULT_MAX_CONFLUENCE_SCORE} for this cycle. "
                     "Do NOT enter BUY/SELL without exceptional confluence when regime is unknown."
                 ),
             }

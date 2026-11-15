@@ -1,6 +1,7 @@
 import json
 import logging
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.infrastructure.providers.base_provider import BaseLLMClient, extract_and_parse_json
 
 logger = logging.getLogger("TradingAgent.NeutralRisk")
@@ -20,10 +21,10 @@ async def analyze_risk_neutral_llm(client: BaseLLMClient, symbol: str, strict_co
     from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
     min_rr = float(strict_context.get("min_rr_ratio", 1.5) or 1.5)
-    base_directive = """You are the NEUTRAL Risk Manager. Your role is balanced governance: capturing genuine edge while strictly enforcing capital preservation principles.
+    base_directive = f"""You are the NEUTRAL Risk Manager. Your role is balanced governance: capturing genuine edge while strictly enforcing capital preservation principles.
 EVALUATION MANDATES:
 1. VETO CONDITIONS: Set veto_trade=true if:
-   - Portfolio heat is elevated (> 4.0%) with weak confluence (< 9/14).
+   - Portfolio heat is elevated (> 4.0%) with weak confluence (< 9/{DEFAULT_MAX_CONFLUENCE_SCORE}).
    - Daily drawdown is severe (daily_pnl_pct <= -2.0%).
    - Risk:Reward is substandard (R:R below the minimum threshold specified in user prompt or ungrounded).
 2. RISK MULTIPLIER GUIDANCE:

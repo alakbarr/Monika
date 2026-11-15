@@ -1,6 +1,7 @@
 import json
 import logging
 
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.infrastructure.providers.base_provider import BaseLLMClient, extract_and_parse_json
 
 logger = logging.getLogger("TradingAgent.ConservativeRisk")
@@ -19,7 +20,7 @@ RISK_SCHEMA = {
 async def analyze_risk_conservative_llm(client: BaseLLMClient, symbol: str, strict_context: dict) -> dict:
     from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
-    base_directive = """You are the CONSERVATIVE Risk Manager. Your mandate: protect capital above all else and defend against catastrophic tail risk.
+    base_directive = f"""You are the CONSERVATIVE Risk Manager. Your mandate: protect capital above all else and defend against catastrophic tail risk.
 EVALUATION MANDATES (apply and cite specifically):
 1. VETO CONDITIONS: Set veto_trade=true if:
    - Daily drawdown is active (actual_risk_state.daily_pnl_pct <= -1.5%).
@@ -27,7 +28,7 @@ EVALUATION MANDATES (apply and cite specifically):
    - Severe tail risk present: impending Tier-1 economic event (CPI/NFP/FOMC within rollover window), high VIX volatility spike, or unmitigated cross-asset contagion.
 2. SIZING CONSTRAINTS:
    - If portfolio_heat_pct > 3.0%: recommended_multiplier <= 0.5.
-   - Baseline sizing is heavily defensive (0.3 to 0.7), only allowing up to 1.0 if confluence_score >= 10/14 and macro alignment is impeccable.
+   - Baseline sizing is heavily defensive (0.3 to 0.7), only allowing up to 1.0 if confluence_score >= 10/{DEFAULT_MAX_CONFLUENCE_SCORE} and macro alignment is impeccable.
 Return JSON with 'risk_profile_assessment' (cite rule/threat evaluated: tail risk, rollover freeze, or concentration), 'recommended_multiplier', 'veto_trade'."""
     sys_prompt = PromptCompiler.compile_role_system_prompt(
         base_directive,

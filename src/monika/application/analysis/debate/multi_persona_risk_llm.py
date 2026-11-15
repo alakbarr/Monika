@@ -3,6 +3,7 @@ import logging
 from typing import Any, Dict, Tuple
 
 from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.infrastructure.providers.base_provider import BaseLLMClient, extract_and_parse_json
 
 logger = logging.getLogger("TradingAgent.MultiPersonaRisk")
@@ -41,22 +42,22 @@ MULTI_PERSONA_RISK_SCHEMA = {
     "required": ["conservative", "aggressive", "neutral"],
 }
 
-MULTI_PERSONA_SYS_PROMPT = """You are a collegiate Risk Evaluation Board analyzing a proposed trade setup from 3 distinct risk perspectives simultaneously.
+MULTI_PERSONA_SYS_PROMPT = f"""You are a collegiate Risk Evaluation Board analyzing a proposed trade setup from 3 distinct risk perspectives simultaneously.
 
 1. CONSERVATIVE RISK PERSONA (Mandate: Capital protection above all):
    - If actual_risk_state.daily_pnl_pct <= -1.5%: veto_trade=true.
    - If actual_risk_state.open_positions >= 3: veto_trade=true (over-concentration).
    - If actual_risk_state.portfolio_heat_pct > 3.0%: recommended_multiplier <= 0.5.
-   - Otherwise: recommended_multiplier in range 0.3-1.0, biased LOW unless confluence_score >= 10/14.
+   - Otherwise: recommended_multiplier in range 0.3-1.0, biased LOW unless confluence_score >= 10/{DEFAULT_MAX_CONFLUENCE_SCORE}.
 
 2. AGGRESSIVE RISK PERSONA (Mandate: Alpha capture & opportunity cost):
-   - If confluence_score >= 10/14 and priced_in_score < 0.40: recommended_multiplier >= 1.0 (conviction setup).
-   - If confluence_score >= 7/14 and rr_ratio >= 2.0: recommended_multiplier in 0.8-1.0.
+   - If confluence_score >= 10/{DEFAULT_MAX_CONFLUENCE_SCORE} and priced_in_score < 0.40: recommended_multiplier >= 1.0 (conviction setup).
+   - If confluence_score >= 7/{DEFAULT_MAX_CONFLUENCE_SCORE} and rr_ratio >= 2.0: recommended_multiplier in 0.8-1.0.
    - veto_trade=true ONLY if daily_pnl_pct <= -2.5% (hard emergency kill switch).
 
 3. NEUTRAL RISK PERSONA (Mandate: Objective statistical balance):
    - Assess asymmetric R:R (must be >= 1.5).
-   - Calculate objective multiplier based on confluence / 14.0 adjusted for current market regime.
+   - Calculate objective multiplier based on confluence / {float(DEFAULT_MAX_CONFLUENCE_SCORE)} adjusted for current market regime.
    - veto_trade=true if confluence < 5.0 or structural stop-loss invalidated.
 
 Return JSON strictly adhering to schema with all 3 personas evaluated in a single structured response."""

@@ -23,6 +23,43 @@ def _get_clock():
     return clock
 
 
+_STAGE2_SYNERGY_AND_EXECUTION_RULES = (
+    "\nINSTITUTIONAL SYNERGY, SPATIAL BOUNDS & ZERO-ARITHMETIC BRACKET PROTOCOL:\n"
+    '- ZERO-ARITHMETIC BRACKET ADOPTION (`adopted_bracket`): When proposing `BUY` or `SELL`, pass `adopted_bracket="LONG_OPTION_A"` (for `BUY`) or `adopted_bracket="SHORT_OPTION_B"` (for `SELL`) from the pre-computed `DETERMINISTIC INVARIANT ENGINE` block so verified `entry_condition`, `stop_loss`, and `take_profit` are populated automatically without mental floating-point arithmetic errors (or call `calculate_position_size` with exact entry, stop_loss, and take_profit FIRST).\n'
+    "- DETERMINISTIC REGIME & SYNERGY EXECUTION RULES:\n"
+    "  * `EQUILIBRIUM_DEAD_ZONE_CHOP` (`0.40 <= pos <= 0.60` with 3-bar H4 displacement `< 0.25x ATR`) -> `WAIT`.\n"
+    "  * `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.25x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.\n"
+    "  * `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.25x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.25x ATR` H4 breakout).\n"
+    "  * `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) -> 71.4% empirical reversal trap; favor the `macro` specialist direction.\n"
+    "  * `DISCOUNT_ACCUMULATION_ZONE` (`pos <= 0.38`) -> institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).\n"
+    "- SPECIALIST SYNERGY & CROWDING STATE:\n"
+    "  1. Uncrowded Institutional Synergy (`Tech == Macro` and `Sentiment != Tech`): Prioritize execution when `Technical` and `Macro` specialists agree while `Sentiment` is uncrowded (neutral or contrarian) within valid spatial bounds (`pos <= 0.85` for `BUY`, `pos >= 0.15` for `SELL`).\n"
+    "  2. Equilibrium Continuation (`0.35 < pos < 0.65`): Allow `BUY` or `SELL` when `Technical == Macro` (or strong structural confluence `>= 10`) and H4/H1 momentum aligns; output `WAIT` if `Technical != Macro` or if structure is directionless chop (`ADX < 20`).\n"
+    "  3. Crowded 3-of-3 Exhaustion (`CROWDED_UNANIMOUS_EXHAUSTION`) & Spatial Anti-Chasing: Empirical data proves 3/3 unanimous bearish (`all 3 == bearish`) at `pos <= 0.45` reverses upward `72.7%` of the time, and 3/3 unanimous bullish (`all 3 == bullish`) at `pos >= 0.55` reverses downward `80.0%` of the time. When `CROWDED_UNANIMOUS_EXHAUSTION` is active (`pos <= 0.45` for unanimous bearish or `pos >= 0.55` for unanimous bullish), PROHIBIT trend-chasing market entries in the unanimous direction (output `WAIT` in mid-range `0.30 < pos < 0.70`, or contrarian fade ONLY at deep extremes `pos <= 0.30` for `BUY` / `pos >= 0.70` for `SELL`). NEVER chase `BUY` at `pos > 0.85` or `SELL` at `pos < 0.15` unless price broke out of the 20-day range.\n"
+    "\nCRITICAL MANDATORY REQUIREMENT:\n"
+    '- If proposing BUY or SELL: adopt `adopted_bracket="LONG_OPTION_A"` or `"SHORT_OPTION_B"` (or call `calculate_position_size` FIRST before submitting). Direct unverified BUY/SELL is blocked by TradeStopGate.\n'
+    "- For BUY or SELL decisions, you MUST supply ALL 9 execution fields in `submit_asset_analysis` (or let `adopted_bracket` populate the price levels):\n"
+    "  1. `stop_loss` (float)\n"
+    "  2. `take_profit` (float)\n"
+    "  3. `invalidation` (detailed string >= 40 chars with specific price level)\n"
+    "  4. `invalidation_price` (float level)\n"
+    "  5. `invalidation_direction` ('above' or 'below')\n"
+    "  6. `entry_condition` (dict e.g. {'type': 'market', 'detail': '...'})\n"
+    "  7. `reevaluation_trigger` (dict e.g. {'type': 'price_level', 'symbol': '{SYMBOL}', 'price': ..., 'detail': '...'})\n"
+    f"  8. `confluence_score` (integer 0-{DEFAULT_MAX_CONFLUENCE_SCORE})\n"
+    "  9. `priced_in_score` (integer 1-10)\n"
+    "- If concluding WAIT on Turn 1: cite the pre-loaded SMC zones, Dealing Range position, and H4 displacement impulse directly from the bundle (only call `get_smc_zones` or `get_structure_breaks` if the pre-fetched bundle is absent).\n"
+    "- You MUST conclude your analysis by invoking the `submit_asset_analysis` tool with your decision (buy/sell/wait/avoid) "
+    'and full structured parameters for {SYMBOL} (ensure argument "symbol": "{SYMBOL}" is included).\n'
+    "DO NOT output conversational text or a markdown-only response before calling the tool. Call 'submit_asset_analysis' directly as your final action."
+)
+
+
+def _format_stage2_synergy_and_execution_rules(symbol: str) -> str:
+    """Render shared Stage 2 synergy, spatial bounds, and 9-field execution contract for a symbol."""
+    return _STAGE2_SYNERGY_AND_EXECUTION_RULES.replace("{SYMBOL}", symbol)
+
+
 from monika.application.analysis.tools.tools_definitions import (
     ASSET_CORE_TOOLS,
     ASSET_EXPANDED_TOOLS,
@@ -554,7 +591,7 @@ class ContextBuilderMixin:
                     infl_note = (
                         f"\n[EMERGENCY] SCORE INFLATION CORRECTION ACTIVE (Valid for next {expires_days - age_days} days):\n"
                         f"System detected historical score inflation in recent cycles.\n"
-                        f"MINIMUM CONFLUENCE SCORE REQUIRED FOR ENTRY: {infl_threshold}/14\n"
+                        f"MINIMUM CONFLUENCE SCORE REQUIRED FOR ENTRY: {infl_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
                         f"Scores below {infl_threshold} will be AUTOMATICALLY REJECTED upon submission.\n"
                         f"Submit BUY/SELL only if your verified score is strictly >= {infl_threshold}. Otherwise, submit WAIT."
                     )
@@ -831,10 +868,10 @@ class ContextBuilderMixin:
                 "- Liquidity is reduced (typically 30-50% of weekday volume)\n"
                 "- Spreads are wider than normal (factor 1.5-3x)\n"
                 "- Gap risk exists when forex/commodity markets reopen Sunday ~21:00 UTC\n"
-                "- MANDATORY: Minimum confluence score for BUY/SELL = 10/14 (increased from 7)\n"
+                f"- MANDATORY: Minimum confluence score for BUY/SELL = 10/{DEFAULT_MAX_CONFLUENCE_SCORE} (increased from 7)\n"
                 "- MANDATORY: Do NOT enter new BTC positions within 4 hours of Sunday 21:00 UTC\n"
                 "  (gap risk from forex/commodity market reopening correlating with BTC)\n"
-                '- If you cannot achieve 10/14 confluence, submit WAIT with trigger: "Weekday session"'
+                f'- If you cannot achieve 10/{DEFAULT_MAX_CONFLUENCE_SCORE} confluence, submit WAIT with trigger: "Weekday session"'
             )
             context_blocks.append(("WEEKEND MODE", weekend_override_note))
 
@@ -1149,7 +1186,7 @@ class ContextBuilderMixin:
 
         note += (
             f"\n\n[PERINGATAN] MANDATORY THRESHOLD: "
-            f"Only submit BUY/SELL if confluence score ≥ {final_threshold}/14. "
+            f"Only submit BUY/SELL if confluence score ≥ {final_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}. "
             f"Otherwise submit WAIT. This is NOT optional. "
             f"Reasoning: {reasoning}"
         )
@@ -1247,7 +1284,7 @@ class ContextBuilderMixin:
                             f"[PERINGATAN] PERFORMANCE ALERT: Win rate {wr:.0f}% is below breakeven threshold (33%)."
                         )
                         lines.append(
-                            f"You MUST identify what has been systematically wrong. Consider WAIT unless exceptional setup (10+/14)."
+                            f"You MUST identify what has been systematically wrong. Consider WAIT unless exceptional setup (10+/{DEFAULT_MAX_CONFLUENCE_SCORE})."
                         )
                     elif wr < 45 and trades >= 5:
                         lines.append(f"[WASPADA] Moderate performance. Apply standard threshold but be selective.")
@@ -1297,7 +1334,9 @@ class ContextBuilderMixin:
                         f"[STOP] CONSECUTIVE LOSS ALERT: Last {consecutive_losses} {symbol} trades all hit SL."
                     )
                     lines.append(f"• Automatic Risk Mitigation: Position sizing scaled down by -{scale_pct}%.")
-                    lines.append(f"• Mandatory Requirement: Require confluence score >= 8/14.")
+                    lines.append(
+                        f"• Mandatory Requirement: Require confluence score >= 8/{DEFAULT_MAX_CONFLUENCE_SCORE}."
+                    )
                     lines.append(
                         f"• Reflection Objective: Identify specifically what invalidation mechanism failed in recent trades before entering."
                     )
@@ -1361,37 +1400,7 @@ MANDATORY FIRST STEP:
 Inspect the pre-loaded market regime, Dealing Range position, SMC zones, and H4 displacement impulse in the context (or call get_market_regime(symbols=["{symbol}"], timeframe="D1") if not pre-loaded).
 Read STEP 0 in your SMC/ICT playbook. You MUST adjust your confluence threshold based on the ADX value returned.
 """
-        msg += (
-            f"\nINSTITUTIONAL SYNERGY, SPATIAL BOUNDS & ZERO-ARITHMETIC BRACKET PROTOCOL:\n"
-            f'- ZERO-ARITHMETIC BRACKET ADOPTION (`adopted_bracket`): When proposing `BUY` or `SELL`, pass `adopted_bracket="LONG_OPTION_A"` (for `BUY`) or `adopted_bracket="SHORT_OPTION_B"` (for `SELL`) from the pre-computed `DETERMINISTIC INVARIANT ENGINE` block so verified `entry_condition`, `stop_loss`, and `take_profit` are populated automatically without mental floating-point arithmetic errors.\n'
-            f"- DETERMINISTIC REGIME & SYNERGY EXECUTION RULES:\n"
-            f"  * `EQUILIBRIUM_DEAD_ZONE_CHOP` (`0.40 <= pos <= 0.60` with 3-bar H4 displacement `< 0.25x ATR`) -> `WAIT`.\n"
-            f"  * `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.25x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.\n"
-            f"  * `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.25x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.25x ATR` H4 breakout).\n"
-            f"  * `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) -> 71.4% empirical reversal trap; favor the `macro` specialist direction.\n"
-            f"  * `DISCOUNT_ACCUMULATION_ZONE` (`pos <= 0.38`) -> institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).\n"
-            f"- SPECIALIST SYNERGY & CROWDING STATE:\n"
-            f"  1. Uncrowded Institutional Synergy (`Tech == Macro` and `Sentiment != Tech`): Prioritize execution when `Technical` and `Macro` specialists agree while `Sentiment` is uncrowded (neutral or contrarian) within valid spatial bounds (`pos <= 0.85` for `BUY`, `pos >= 0.15` for `SELL`).\n"
-            f"  2. Equilibrium Continuation (`0.35 < pos < 0.65`): Allow `BUY` or `SELL` when `Technical == Macro` (or strong structural confluence `>= 10`) and H4/H1 momentum aligns; output `WAIT` if `Technical != Macro` or if structure is directionless chop (`ADX < 20`).\n"
-            f"  3. Crowded 3-of-3 Exhaustion (`CROWDED_UNANIMOUS_EXHAUSTION`) & Spatial Anti-Chasing: Empirical data proves 3/3 unanimous bearish (`all 3 == bearish`) at `pos <= 0.45` reverses upward `72.7%` of the time, and 3/3 unanimous bullish (`all 3 == bullish`) at `pos >= 0.55` reverses downward `80.0%` of the time. When `CROWDED_UNANIMOUS_EXHAUSTION` is active (`pos <= 0.45` for unanimous bearish or `pos >= 0.55` for unanimous bullish), PROHIBIT trend-chasing market entries in the unanimous direction (output `WAIT` in mid-range `0.30 < pos < 0.70`, or contrarian fade ONLY at deep extremes `pos <= 0.30` for `BUY` / `pos >= 0.70` for `SELL`). NEVER chase `BUY` at `pos > 0.85` or `SELL` at `pos < 0.15` unless price broke out of the 20-day range.\n"
-            f"\nCRITICAL MANDATORY REQUIREMENT:\n"
-            f'- If proposing BUY or SELL: adopt `adopted_bracket="LONG_OPTION_A"` or `"SHORT_OPTION_B"` (or call `calculate_position_size` FIRST before submitting). Direct unverified BUY/SELL is blocked by TradeStopGate.\n'
-            f"- For BUY or SELL decisions, you MUST supply ALL 9 execution fields in `submit_asset_analysis` (or let `adopted_bracket` populate the price levels):\n"
-            f"  1. `stop_loss` (float)\n"
-            f"  2. `take_profit` (float)\n"
-            f"  3. `invalidation` (detailed string >= 40 chars with specific price level)\n"
-            f"  4. `invalidation_price` (float level)\n"
-            f"  5. `invalidation_direction` ('above' or 'below')\n"
-            f"  6. `entry_condition` (dict e.g. {{'type': 'market', 'detail': '...'}})\n"
-            f"  7. `reevaluation_trigger` (dict e.g. {{'type': 'price_level', 'symbol': '{symbol}', 'price': ..., 'detail': '...'}})\n"
-            f"  8. `confluence_score` (integer 0-20)\n"
-            f"  9. `priced_in_score` (integer 1-10)\n"
-            f"- If concluding WAIT on Turn 1: cite the pre-loaded SMC zones, Dealing Range position, and H4 displacement impulse directly from the bundle (only call `get_smc_zones` or `get_structure_breaks` if the pre-fetched bundle is absent).\n"
-            f"- You MUST conclude your analysis by invoking the `submit_asset_analysis` tool with your decision (buy/sell/wait/avoid) "
-            f'and full structured parameters for {symbol} (ensure argument "symbol": "{symbol}" is included).\n'
-            f"DO NOT output conversational text or a markdown-only response before calling the tool. Call 'submit_asset_analysis' directly as your final action."
-        )
-
+        msg += _format_stage2_synergy_and_execution_rules(symbol)
         return msg
 
     def _build_trimmed_user_message(self, symbol: str) -> str:
@@ -1400,15 +1409,7 @@ Read STEP 0 in your SMC/ICT playbook. You MUST adjust your confluence threshold 
 
 HYPOTHESIS-DRIVEN REASONING DIRECTIVE (Max 2-3 Iterative Turns):
 1. Review the baseline H4 trend, ATR, Dealing Range position, H4 displacement impulse, and macro context in the pre-loaded bundle above.
-2. Apply the DETERMINISTIC REGIME & SYNERGY EXECUTION RULES:
-   - `EQUILIBRIUM_DEAD_ZONE_CHOP` (`0.40 <= pos <= 0.60` with 3-bar H4 displacement `< 0.25x ATR`) -> `WAIT`.
-   - `PREMIUM_DISTRIBUTION_ZONE` (`pos >= 0.62` without `>= 1.25x ATR` runaway impulse) -> institutional Premium value zone favoring `SELL` (`[SHORT_OPTION_B]`); DO NOT market-chase BUY at the range ceiling.
-   - `BULLISH_IMPULSE_BREAKOUT` / `BEARISH_IMPULSE_BREAKOUT` (`|3-bar H4 impulse| >= 1.25x ATR` at range extreme) -> Engine 1 Trend Continuation (never fade an active `>= 1.25x ATR` H4 breakout).
-   - `CROWDED_TECH_SENT_TRAP_VS_MACRO` (`technical == sentiment != macro`) -> 71.4% empirical reversal trap; favor the `macro` specialist direction.
-   - `DISCOUNT_ACCUMULATION_ZONE` (`pos <= 0.38`) -> institutional Discount value zone favoring `BUY` (`[LONG_OPTION_A]`).
-   - Prioritize execution when `Technical` and `Macro` specialists agree (`Tech == Macro`) while `Sentiment` is uncrowded (`Sentiment != Tech`) within valid spatial bounds (`pos <= 0.85` for BUY, `pos >= 0.15` for SELL).
-   - Beware **Crowded 3-of-3 Exhaustion (`CROWDED_UNANIMOUS_EXHAUSTION`)**: Empirical production data proves 3/3 unanimous bearish (`all 3 == bearish`) at `pos <= 0.45` reverses upward `72.7%` of the time, and 3/3 unanimous bullish (`all 3 == bullish`) at `pos >= 0.55` reverses downward `80.0%` of the time; PROHIBIT trend-chasing market entries in the unanimous direction (output `WAIT` in mid-range `0.30 < pos < 0.70`, or contrarian fade ONLY at deep extremes `pos <= 0.30` for `BUY` / `pos >= 0.70` for `SELL`), and forbid **Spatial Chasing** (`BUY` at `pos > 0.85` or `SELL` at `pos < 0.15` unless price broke out of the 20-day range).
-3. Do NOT re-call `get_smc_zones` or `get_structure_breaks` for H4/H1/D1 data already pre-loaded in `[PRE-FETCHED SYMBOL DATA]`. Only invoke M15 tools if granular sub-bar precision is needed:
+2. Do NOT re-call `get_smc_zones` or `get_structure_breaks` for H4/H1/D1 data already pre-loaded in `[PRE-FETCHED SYMBOL DATA]`. Only invoke M15 tools if granular sub-bar precision is needed:
    - `get_smc_zones(symbol="{symbol}", timeframe="M15")` to verify M15 order blocks.
    - `get_structure_breaks(symbol="{symbol}", timeframe="M15")` to confirm M15 CHoCH/BOS.
    - `get_price_history(symbol="{symbol}", timeframe="M15", limit=20)` to inspect M15 price action.
@@ -1417,17 +1418,7 @@ HYPOTHESIS-DRIVEN REASONING DIRECTIVE (Max 2-3 Iterative Turns):
         if symbol == "XTIUSD":
             msg += "   - `get_eia_oil_inventory()` — CRITICAL for oil analysis.\n"
 
-        msg += f"""4. If the setup lacks confluence or structure is violated, conclude 'wait' or 'avoid' directly by citing the pre-loaded SMC zones, Dealing Range position, and H4 displacement impulse from the bundle (no redundant tool calls required).
-5. ZERO-ARITHMETIC BRACKET ADOPTION & SIZING: If proposing a directional trade (BUY/SELL), pass `adopted_bracket="LONG_OPTION_A"` (for BUY) or `adopted_bracket="SHORT_OPTION_B"` (for SELL) from the pre-computed `DETERMINISTIC INVARIANT ENGINE` block so verified `entry_condition`, `stop_loss`, and `take_profit` are populated without mental floating-point arithmetic (or call `calculate_position_size` with exact entry, stop_loss, and take_profit FIRST).
-6. For BUY or SELL decisions, you MUST supply ALL 9 execution fields in `submit_asset_analysis` (or let `adopted_bracket` populate the price levels):
-   stop_loss (float), take_profit (float), invalidation (detailed string), invalidation_price (float),
-   invalidation_direction ('above'/'below'), entry_condition (dict), reevaluation_trigger (dict),
-   confluence_score (integer 0-20), and priced_in_score (integer 1-10).
-7. Once verified, invoke `submit_asset_analysis` with your decision (buy/sell/wait/avoid) and full structured parameters for {symbol} (ensure argument "symbol": "{symbol}" is included).
-
-CRITICAL MANDATORY REQUIREMENT:
-You MUST conclude your analysis by invoking the `submit_asset_analysis` tool.
-DO NOT output conversational text or a markdown-only response before calling the tool. Call 'submit_asset_analysis' directly as your final action."""
+        msg += _format_stage2_synergy_and_execution_rules(symbol)
         return msg
 
 
