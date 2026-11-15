@@ -5,12 +5,53 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict, dataclass, field
 import importlib
+import inspect
 import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
 
 logger = logging.getLogger("TradingAgent.Infrastructure.Browser.Playwright")
+
+_ARIA_REF_PATTERN = re.compile(r"^@?(e\d+)$")
+_ARIA_DISCOVERY_JS = """
+() => {
+  const candidates = Array.from(
+    document.querySelectorAll(
+      'a[href], button, input, select, textarea, [role="button"], [role="link"], [role="textbox"], [tabindex]'
+    )
+  );
+  const out = [];
+  for (const el of candidates) {
+    if (out.length >= 100) break;
+    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    if (rect && rect.width === 0 && rect.height === 0) continue;
+    const idx = out.length + 1;
+    const ref = 'e' + idx;
+    try { el.setAttribute('data-monika-aria-ref', ref); } catch (e) {}
+    const label = (
+      el.getAttribute('aria-label')
+      || el.innerText
+      || el.value
+      || el.getAttribute('placeholder')
+      || el.getAttribute('name')
+      || ''
+    ).trim().slice(0, 120);
+    out.push({
+      tag: (el.tagName || '').toLowerCase(),
+      role: el.getAttribute('role') || (el.tagName || '').toLowerCase(),
+      label: label,
+      name: el.getAttribute('name') || '',
+      id: el.id || '',
+      placeholder: el.getAttribute('placeholder') || '',
+      href: el.getAttribute('href') || '',
+      selector: "[data-monika-aria-ref='" + ref + "']",
+    });
+  }
+  return out;
+}
+"""
 
 
 @dataclass
@@ -39,6 +80,7 @@ class PlaywrightBrowserController:
 
     def __init__(self) -> None:
         self._pages: Dict[str, Any] = {}
+        self._session_aria_selectors: Dict[str, Dict[str, str]] = {}
         self._playwright: Any = None
         self._browser: Any = None
         self._proxy: Optional[SSRFEnforcingProxy] = None
@@ -80,13 +122,26 @@ class PlaywrightBrowserController:
             await page.goto(url, wait_until="domcontentloaded", timeout=15000)
         return page
 
+    def resolve_selector(self, session_id: str, selector: str) -> str:
+        """Resolve an ARIA ref token (`e1` or `@e1`) to a CSS selector when registered."""
+        cleaned = (selector or "").strip()
+        match = _ARIA_REF_PATTERN.fullmatch(cleaned)
+        if not match:
+            return selector
+        ref_key = match.group(1)
+        stored = self._session_aria_selectors.get(session_id, {}).get(ref_key)
+        if stored:
+            return stored
+        return f"[data-monika-aria-ref='{ref_key}']"
+
     async def click(self, session_id: str, selector: str) -> bool:
         page = self._pages.get(session_id)
         if page is None:
             raise PlaywrightUnavailableError(
                 f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
             )
-        await page.click(selector, timeout=10000)
+        target_selector = self.resolve_selector(session_id, selector)
+        await page.click(target_selector, timeout=10000)
         return True
 
     async def type_text(self, session_id: str, selector: str, text: str) -> bool:
@@ -95,11 +150,13 @@ class PlaywrightBrowserController:
             raise PlaywrightUnavailableError(
                 f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
             )
-        await page.fill(selector, text, timeout=10000)
+        target_selector = self.resolve_selector(session_id, selector)
+        await page.fill(target_selector, text, timeout=10000)
         return True
 
     async def close_session(self, session_id: str) -> bool:
         page = self._pages.pop(session_id, None)
+        self._session_aria_selectors.pop(session_id, None)
         if page is None:
             return False
         try:
@@ -138,35 +195,60 @@ class PlaywrightBrowserController:
             out.append(item)
         return out
 
-    async def navigate(self, session_id: str, url: str) -> BrowserPageSnapshot:
-        """Navigate session page to `url` and return a semantic snapshot."""
-        page = await self.get_or_open_page(session_id, url=url)
+    async def _extract_aria_refs(self, session_id: str, page: Any) -> List[Dict[str, Any]]:
+        """Discover visible interactive DOM elements and cache their selector mappings."""
+        if not hasattr(page, "evaluate"):
+            self._session_aria_selectors[session_id] = {}
+            return []
+        try:
+            raw_elements = page.evaluate(_ARIA_DISCOVERY_JS)
+            if inspect.isawaitable(raw_elements):
+                raw_elements = await raw_elements
+        except Exception as exc:
+            logger.debug(f"[Playwright] Interactive DOM extraction skipped for '{session_id}': {exc}")
+            self._session_aria_selectors[session_id] = {}
+            return []
+        if not isinstance(raw_elements, list):
+            self._session_aria_selectors[session_id] = {}
+            return []
+        normalized_inputs = [el for el in raw_elements if isinstance(el, dict)]
+        refs = self.build_aria_refs(normalized_inputs)
+        selector_map: Dict[str, str] = {}
+        for item in refs:
+            ref_id = str(item.get("ref") or "")
+            if not ref_id:
+                continue
+            css_sel = str(item.get("selector") or "").strip() or f"[data-monika-aria-ref='{ref_id}']"
+            item.setdefault("selector", css_sel)
+            selector_map[ref_id] = css_sel
+        self._session_aria_selectors[session_id] = selector_map
+        return refs
+
+    async def _build_snapshot(self, session_id: str, page: Any, default_url: str = "") -> BrowserPageSnapshot:
+        """Build a semantic snapshot with populated ARIA refs for an active page."""
         title = await page.title() if hasattr(page, "title") else ""
         text = await page.inner_text("body") if hasattr(page, "inner_text") else ""
+        aria_refs = await self._extract_aria_refs(session_id, page)
         return BrowserPageSnapshot(
-            url=getattr(page, "url", url),
+            url=getattr(page, "url", default_url) or default_url,
             title=str(title or ""),
             status_code=200,
             text_excerpt=str(text or "")[:4000],
-            interactive_elements_count=0,
-            aria_refs=[],
+            interactive_elements_count=len(aria_refs),
+            aria_refs=aria_refs,
         )
+
+    async def navigate(self, session_id: str, url: str) -> BrowserPageSnapshot:
+        """Navigate session page to `url` and return a semantic snapshot."""
+        page = await self.get_or_open_page(session_id, url=url)
+        return await self._build_snapshot(session_id, page, default_url=url)
 
     async def get_snapshot(self, session_id: str) -> Optional[BrowserPageSnapshot]:
         """Return semantic snapshot of an active browser session page, or None."""
         page = self._pages.get(session_id)
         if page is None:
             return None
-        title = await page.title() if hasattr(page, "title") else ""
-        text = await page.inner_text("body") if hasattr(page, "inner_text") else ""
-        return BrowserPageSnapshot(
-            url=getattr(page, "url", ""),
-            title=str(title or ""),
-            status_code=200,
-            text_excerpt=str(text or "")[:4000],
-            interactive_elements_count=0,
-            aria_refs=[],
-        )
+        return await self._build_snapshot(session_id, page, default_url="")
 
 
 _GLOBAL_PLAYWRIGHT_CONTROLLER: Optional[PlaywrightBrowserController] = None

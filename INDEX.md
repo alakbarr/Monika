@@ -12089,6 +12089,7 @@
   - `class PlaywrightBrowserController`: Real Playwright browser session controller for interactive click and type actions.
     - `__init__() -> None`
     - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
+    - `resolve_selector(session_id: str, selector: str) -> str` - *Resolve an ARIA ref token (`e1` or `@e1`) to a CSS selector when registered.*
     - `async click(session_id: str, selector: str) -> bool`
     - `async type_text(session_id: str, selector: str, text: str) -> bool`
     - `async close_session(session_id: str) -> bool`

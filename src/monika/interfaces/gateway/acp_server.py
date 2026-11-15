@@ -394,6 +394,7 @@ class AcpServer:
                         "workspace_cwd": sess_cwd,
                     },
                     "on_text_delta": _emit_delta,
+                    "cancel_event": cancel_event,
                 }
                 if getattr(self, "enable_permission_prompts", False):
                     run_kwargs["require_approval"] = True

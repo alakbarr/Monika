@@ -3152,6 +3152,14 @@ class UnifiedAgentLoop:
             return new_turns, max(max_total_steps, new_turns * 3)
         return effective_max_turns, max_total_steps
 
+    @staticmethod
+    def _is_cancel_requested(cancel_event: Optional[Any]) -> bool:
+        """Return True if an optional threading.Event / asyncio.Event cancellation token is set."""
+        if cancel_event is None:
+            return False
+        is_set_fn = getattr(cancel_event, "is_set", None)
+        return bool(callable(is_set_fn) and is_set_fn())
+
     async def run_loop(
         self,
         session: Optional[AsyncSession],
@@ -3178,6 +3186,7 @@ class UnifiedAgentLoop:
         max_tokens: Optional[int] = None,
         tool_choice: Optional[Any] = None,
         on_text_delta: Optional[Callable[[str], Any]] = None,
+        cancel_event: Optional[Any] = None,
     ) -> AgentExecutionResult:
         """
         Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).
@@ -3339,6 +3348,10 @@ class UnifiedAgentLoop:
 
         try:
             while turns < effective_max_turns and total_steps < max_total_steps:
+                if self._is_cancel_requested(cancel_event):
+                    termination_reason = "cancelled"
+                    error_msg = "Execution cancelled by cancel_event."
+                    break
                 now = time.monotonic()
                 if now >= deadline:
                     termination_reason = "timeout"
@@ -3762,6 +3775,17 @@ class UnifiedAgentLoop:
                 recovery = ToolCallRecovery()
                 recovery.register_assistant_tool_calls(tool_calls)
 
+                if self._is_cancel_requested(cancel_event):
+                    termination_reason = "cancelled"
+                    error_msg = "Execution cancelled by cancel_event."
+                    for synth in recovery.synthesize_missing_results(aborted=True):
+                        active_surface.append_event(
+                            event_type="tool/result",
+                            message={"role": "tool", "tool_call_id": synth.call_id, "content": synth.content},
+                            surface_op="append",
+                        )
+                    break
+
                 tool_start_time = time.monotonic()
                 try:
                     scheduler = OrderedToolScheduler(
@@ -3779,6 +3803,14 @@ class UnifiedAgentLoop:
                     planned_calls = self._detect_intra_batch_dependencies(raw_planned)
 
                     async def _execute_single_call(call: PlannedToolCall) -> ToolCallOutcome:
+                        if self._is_cancel_requested(cancel_event):
+                            return ToolCallOutcome(
+                                call_id=call.call_id,
+                                name=call.name,
+                                content=json.dumps({"status": "cancelled", "error": "Execution cancelled."}),
+                                is_error=True,
+                                error_code="CANCELLED",
+                            )
                         return await self._execute_planned_tool_call(
                             call=call,
                             recovery=recovery,
