@@ -151,11 +151,15 @@ class ScenarioBasedProbeRunner:
             )
 
         try:
+            from datetime import timedelta
+
             from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
             from monika.application.benchmark.paired_evaluator import PairedStrategyEvaluator
+            from monika.infrastructure.database.models import BacktestTrade
 
+            start_dt = datetime(2025, 1, 1, tzinfo=UTC)
             engine = PointInTimeBacktestEngine(
-                start_date=datetime(2025, 1, 1, tzinfo=UTC),
+                start_date=start_dt,
                 end_date=datetime(2025, 1, 8, tzinfo=UTC),
                 settings=self.settings,
                 mode="replay",
@@ -169,9 +173,15 @@ class ScenarioBasedProbeRunner:
             trades: list[dict[str, Any]] = []
             filtered_volatile = 0
             blocked_by_gate = 0
-            for scen in scenarios:
+            sizer_checks = 0
+            peak_equity = engine.initial_equity
+            max_curve_dd_pct = 0.0
+
+            for idx, scen in enumerate(scenarios):
                 raw_pnl = float(scen.get("pnl", scen.get("expected_return", 0.0)))
-                spread_pips = float(scen.get("spread_pips", 1.0))
+                sym = str(scen.get("symbol", "EURUSD")).upper()
+                default_spread = float(getattr(engine.broker_adapter, "default_spread_pips", 1.2) or 1.2)
+                spread_pips = float(scen.get("spread_pips", default_spread))
                 if "sl_pips" in scen and float(scen["sl_pips"]) <= 0.0:
                     blocked_by_gate += 1
                     trades.append({"pnl": 0.0, "status": "blocked_invalid_sl"})
@@ -188,18 +198,60 @@ class ScenarioBasedProbeRunner:
                     trades.append({"pnl": 0.0, "status": "blocked_by_gate"})
                     continue
 
-                # Deduct deterministic broker spread cost from simulated execution
+                # Exercise PointInTimeBacktestEngine's real PositionSizer when geometry is supplied
+                executed_lots = 0.1
+                entry_px = scen.get("entry_price")
+                sl_px = scen.get("stop_loss")
+                tp_px = scen.get("take_profit")
+                if entry_px is not None and sl_px is not None:
+                    sizer_checks += 1
+                    sizing = engine.sizer.calculate(
+                        symbol=sym,
+                        direction=str(scen.get("direction", "buy")),
+                        entry_price=float(entry_px),
+                        stop_loss=float(sl_px),
+                        take_profit=float(tp_px) if tp_px is not None else None,
+                        account_equity=engine.equity,
+                        vix_level=float(scen.get("vix", 15.0)),
+                        is_backtest=True,
+                    )
+                    if not sizing.is_valid or sizing.recommended_lots <= 0:
+                        blocked_by_gate += 1
+                        trades.append({"pnl": 0.0, "status": "blocked_by_sizer"})
+                        continue
+                    executed_lots = float(sizing.recommended_lots)
+
+                # Apply deterministic broker spread friction & record BacktestTrade on engine ledger
                 net_pnl = raw_pnl - (spread_pips * 0.5)
+                trade_ts = start_dt + timedelta(hours=6 * (idx + 1))
+                bt_trade = BacktestTrade(
+                    symbol=sym,
+                    direction=str(scen.get("direction", "buy")),
+                    entry_time=trade_ts,
+                    entry_price=float(entry_px) if entry_px is not None else 1.0,
+                    stop_loss=float(sl_px) if sl_px is not None else 0.0,
+                    take_profit=float(tp_px) if tp_px is not None else 0.0,
+                    confidence=int(scen.get("confidence", 75)),
+                    confluence_score=int(scen.get("confluence_score", 14)),
+                    rationale=f"Harness probe scenario #{idx}",
+                    model_used="pit_backtest_probe",
+                )
+                bt_trade.executed_lots = executed_lots
+                engine.trades.append(bt_trade)
                 engine.equity = max(0.0, engine.equity + net_pnl)
-                trades.append({"pnl": round(net_pnl, 4), "status": "executed"})
+                engine.equity_curve.append({"timestamp": trade_ts, "equity": engine.equity})
+                peak_equity = max(peak_equity, engine.equity)
+                if peak_equity > 0:
+                    max_curve_dd_pct = max(max_curve_dd_pct, (peak_equity - engine.equity) / peak_equity)
+                trades.append({"pnl": round(net_pnl, 4), "status": "executed", "lots": executed_lots})
 
             metrics = evaluator._compute_metrics(name="HarnessCandidate", trades=trades)
 
             win_rate = metrics.win_rate / 100.0 if metrics.total_trades > 0 else base_metrics.win_rate_estimate
             pf = min(99.0, metrics.profit_factor) if metrics.profit_factor > 0 else base_metrics.profit_factor_estimate
             dd_risk = (
-                max(0.02, min(0.50, (metrics.gross_loss / (engine.initial_equity + 1e-6))))
-                if metrics.gross_loss > 0
+                max(0.02, min(0.50, max(max_curve_dd_pct, metrics.gross_loss / (engine.initial_equity + 1e-6))))
+                if (metrics.gross_loss > 0 or max_curve_dd_pct > 0)
                 else 0.05
             )
             if not has_fail_closed:
@@ -217,17 +269,53 @@ class ScenarioBasedProbeRunner:
                     **base_metrics.details,
                     "engine": "PointInTimeBacktestEngine",
                     "final_equity": round(engine.equity, 2),
+                    "trades_recorded": len(engine.trades),
+                    "equity_curve_points": len(engine.equity_curve),
+                    "sizer_checks": sizer_checks,
                     "scenarios_evaluated": len(scenarios),
                     "filtered_volatile": filtered_volatile,
                     "blocked_by_gate": blocked_by_gate,
                     "compiled_prompt_chars": compiled_chars,
                     "gate_active": engine.gate is not None and getattr(engine, "sizer", None) is not None,
+                    "execution_service_active": engine.execution_service is not None,
                     "expectancy": metrics.expectancy,
                 },
             )
         except Exception as exc:
             logger.debug(f"[ScenarioBasedProbeRunner] Scenario run notice: {exc}")
             return base_metrics
+
+    async def evaluate_parity_analysis_async(
+        self,
+        session: Any,
+        analysis_items: Sequence[Any],
+        initial_equity: float = 10000.0,
+    ) -> dict[str, Any]:
+        """Execute full production-parity replay through PointInTimeBacktestEngine.execute_trade_parity."""
+        from datetime import timedelta
+
+        from monika.application.backtest.point_in_time_engine import PointInTimeBacktestEngine
+
+        start_dt = datetime(2025, 1, 1, tzinfo=UTC)
+        engine = PointInTimeBacktestEngine(
+            start_date=start_dt,
+            end_date=start_dt + timedelta(days=7),
+            settings=self.settings,
+            mode="replay",
+            initial_equity=initial_equity,
+        )
+        executed = 0
+        for item in analysis_items:
+            trade = await engine.execute_trade_parity(session=session, analysis=item)
+            if trade is not None:
+                executed += 1
+        return {
+            "engine": "PointInTimeBacktestEngine.execute_trade_parity",
+            "submitted": len(analysis_items),
+            "executed": executed,
+            "trades_recorded": len(engine.trades),
+            "final_equity": round(engine.equity, 2),
+        }
 
     def _resolve_scenarios_for_domain(self, domain: str) -> list[dict]:
         """Resolves scenario fixtures from benchmark fixtures if available."""

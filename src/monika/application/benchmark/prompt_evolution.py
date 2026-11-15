@@ -329,11 +329,53 @@ class GEPAEvolutionRunner:
         self.settings = settings or {}
         self.evolver = GEPAFullEvolver(settings)
 
+    def _build_default_evaluator(
+        self,
+        role_category: str = "trading",
+    ) -> Callable[[str, List[Dict[str, Any]]], float]:
+        """Build deterministic evaluator scoring invariant compliance, SSoT fidelity, and trajectory outcomes."""
+
+        def _evaluate_candidate(prompt_text: str, scenario_list: List[Dict[str, Any]]) -> float:
+            is_safe, violations = self.evolver.verify_invariant_compliance(
+                prompt_text,
+                role_category=role_category,
+            )
+            if not is_safe:
+                return 0.0
+
+            base_score = 7.5 if len(violations) == 0 else 4.0
+            lower_p = str(prompt_text or "").lower()
+            structural_bonuses = sum(
+                1
+                for kw in (
+                    "calculate_position_size",
+                    "long_option_a",
+                    "invalidation",
+                    "counter",
+                    "fail-closed",
+                )
+                if kw in lower_p
+            )
+            structure_pts = min(1.5, structural_bonuses * 0.3)
+
+            if scenario_list:
+                pnls = [float(s.get("pnl_pct", s.get("pnl", 0.0)) or 0.0) for s in scenario_list if isinstance(s, dict)]
+                wins = sum(1 for p in pnls if p > 0)
+                win_ratio = (wins / len(pnls)) if pnls else 0.5
+                traj_pts = min(1.0, win_ratio * 1.0)
+            else:
+                traj_pts = 0.5
+
+            return round(min(10.0, base_score + structure_pts + traj_pts), 4)
+
+        return _evaluate_candidate
+
     async def evaluate_and_evolve(
         self,
         session=None,
         target_component: str = "stage2_system_prompt",
         force: bool = False,
+        evaluator_fn: Optional[Callable[[str, List[Dict[str, Any]]], float]] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Checks triggers against closed trades & drawdown, loads trajectories,
@@ -381,15 +423,18 @@ class GEPAEvolutionRunner:
 
         logger.info(f"[GEPA] Starting prompt evolution round: {trigger_reason}")
 
+        role_category = GEPAFullEvolver.resolve_role_category(target_component)
+        effective_evaluator = evaluator_fn or self._build_default_evaluator(role_category=role_category)
+
         result = await self.evolver.lite_evolver.evolve_round(
             session=session,
             population_size=3,
             generations=2,
             target_component=target_component,
+            evaluator_fn=effective_evaluator,
             scenarios=trajectories[-10:] if trajectories else None,
         )
 
-        role_category = GEPAFullEvolver.resolve_role_category(target_component)
         is_safe, violations = self.evolver.verify_invariant_compliance(
             result.get("prompt", ""),
             role_category=role_category,
@@ -397,6 +442,8 @@ class GEPAEvolutionRunner:
         if not is_safe:
             logger.warning(f"[GEPA] Evolved candidate failed safety invariants: {violations}")
             return None
+
+        result["evaluator_used"] = True
 
         result["role_category"] = role_category
         result["trigger_reason"] = trigger_reason

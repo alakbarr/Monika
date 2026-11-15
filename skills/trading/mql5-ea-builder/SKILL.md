@@ -29,15 +29,34 @@ When generating MetaTrader 5 (MQL5) code for Expert Advisors (EAs), custom scrip
 
 #include <Trade\Trade.mqh>
 #include <Trade\SymbolInfo.mqh>
+#include <Trade\AccountInfo.mqh>
 
 input group "=== Risk Management ==="
 input double InpRiskPercent    = 1.0;    // Risk per trade (% of equity)
 input double InpMaxDailyLoss   = 3.0;    // Max daily drawdown kill-switch (%)
+input double InpMinRRRatio     = 1.50;   // Contractual minimum R:R ratio
 input int    InpMagicNumber    = 108823; // Magic Number
 input int    InpSlippagePoints = 10;     // Max allowable slippage
 
 CTrade trade;
 CSymbolInfo sym;
+CAccountInfo acc;
+
+double CalculateRiskLots(const double entry_price, const double stop_loss) {
+   double sl_dist = MathAbs(entry_price - stop_loss);
+   double tick_size = sym.TickSize();
+   double tick_value = sym.TickValue();
+   double stops_level_px = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * sym.Point();
+   if(sl_dist <= 0.0 || tick_size <= 0.0 || tick_value <= 0.0 || sl_dist < stops_level_px)
+      return 0.0; // Fail closed
+
+   double risk_money = acc.Equity() * (InpRiskPercent / 100.0);
+   double raw_lots = risk_money / ((sl_dist / tick_size) * tick_value);
+   double step = sym.LotsStep();
+   double rounded = (step > 0.0) ? MathFloor(raw_lots / step) * step : 0.0; // Always round DOWN
+   if(rounded < sym.LotsMin()) return 0.0;
+   return MathMin(rounded, sym.LotsMax());
+}
 
 int OnInit() {
    if(!sym.Name(_Symbol)) return INIT_FAILED;
@@ -53,7 +72,7 @@ void OnDeinit(const int reason) {
 
 void OnTick() {
    if(!sym.RefreshRates()) return;
-   
+
    // Ensure bar close check if evaluating higher timeframe signals
    static datetime last_bar = 0;
    datetime current_bar = iTime(_Symbol, _Period, 0);

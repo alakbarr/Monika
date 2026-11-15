@@ -80,15 +80,18 @@ class SkillsHub:
             str(rt_dir / "crystallized"),
         ]
         self._skills: Dict[str, SkillMetadata] = {}
+        self._playbooks: Dict[str, SkillMetadata] = {}
         self._loaded_fingerprints: collections.OrderedDict[str, float] = collections.OrderedDict()
         self._max_fingerprints: int = 512
         self.discover_skills()
 
     def discover_skills(self) -> int:
         """
-        Recursively scans configured directories for SKILL.md or <name>.md skill definitions.
+        Recursively scans configured directories for SKILL.md or <name>.md skill definitions,
+        and indexes micro-playbooks separately to avoid inflating Tier 1 prompt indices.
         """
         self._skills.clear()
+        self._playbooks.clear()
         for base_dir in self.search_directories:
             p = Path(base_dir)
             if not p.exists():
@@ -106,8 +109,63 @@ class SkillsHub:
                         continue
                     self._load_skill_file(skill_file)
 
-        logger.info(f"[SkillsHub] Discovered {len(self._skills)} skills across {len(self.search_directories)} paths.")
+        self.discover_playbooks()
+        logger.info(
+            f"[SkillsHub] Discovered {len(self._skills)} skills and {len(self._playbooks)} active playbooks "
+            f"across {len(self.search_directories)} paths."
+        )
         return len(self._skills)
+
+    def discover_playbooks(self) -> int:
+        """
+        Index micro-playbooks (*.md inside playbooks directories) into a dedicated searchable
+        registry without polluting Tier 1 system prompt indices.
+        """
+        from monika.core.paths import get_runtime_playbooks_dir
+
+        self._playbooks.clear()
+        playbook_dirs: List[Path] = []
+        base_dir = get_skills_dir()
+        for candidate in (base_dir / "trading" / "playbooks", get_runtime_playbooks_dir()):
+            if candidate.exists() and candidate not in playbook_dirs:
+                playbook_dirs.append(candidate)
+
+        for pb_dir in playbook_dirs:
+            for pb_file in sorted(pb_dir.glob("*.md")):
+                if pb_file.name.startswith(".") or pb_file.name.startswith("_"):
+                    continue
+                try:
+                    content = pb_file.read_text(encoding="utf-8", errors="replace")
+                    frontmatter, _ = self._parse_frontmatter(content)
+                    status = str(frontmatter.get("status", "active")).strip().lower()
+                    if status == "archived":
+                        continue
+                    pb_name = str(frontmatter.get("name") or pb_file.stem).strip()
+                    desc = str(frontmatter.get("description") or f"Micro-playbook for {pb_name}.").strip()
+                    pb_sym = str(frontmatter.get("symbol") or "").strip().upper()
+                    pb_regime = str(frontmatter.get("regime") or "").strip().lower()
+                    pb_tf = str(frontmatter.get("timeframe") or "").strip().upper()
+                    conditions = {
+                        "symbol": pb_sym,
+                        "regime": pb_regime,
+                        "timeframe": pb_tf,
+                        "status": status,
+                        "min_rr": frontmatter.get("min_rr"),
+                    }
+                    tags = [t for t in (pb_sym.lower(), pb_regime, pb_tf.lower()) if t]
+                    self._playbooks[pb_name] = SkillMetadata(
+                        name=pb_name,
+                        description=desc[:MAX_DESCRIPTION_LENGTH],
+                        category="PLAYBOOK",
+                        path=str(pb_file.absolute()),
+                        version=str(frontmatter.get("version", "1.0.0")),
+                        conditions=conditions,
+                        tags=tags,
+                    )
+                except Exception as exc:
+                    logger.debug(f"[SkillsHub] Error indexing playbook '{pb_file}': {exc}")
+
+        return len(self._playbooks)
 
     def _load_skill_file(self, path: Path) -> None:
         """Parses frontmatter and inspects linked directories for a skill."""
@@ -196,21 +254,54 @@ class SkillsHub:
         return meta, body
 
     def get_skill(self, name: str) -> Optional[SkillMetadata]:
-        """Retrieve full SkillMetadata object by name with alias tolerance."""
+        """Retrieve full SkillMetadata object by name with alias tolerance (including indexed playbooks)."""
         if not name:
             return None
-        if name in self._skills:
-            return self._skills[name]
-        alt = name.replace("_", "-")
-        if alt in self._skills:
-            return self._skills[alt]
-        alt2 = name.replace("-", "_")
-        if alt2 in self._skills:
-            return self._skills[alt2]
-        for k, v in self._skills.items():
-            if k.lower() in (name.lower(), alt.lower(), alt2.lower()):
-                return v
+        for registry in (self._skills, self._playbooks):
+            if name in registry:
+                return registry[name]
+            alt = name.replace("_", "-")
+            if alt in registry:
+                return registry[alt]
+            alt2 = name.replace("-", "_")
+            if alt2 in registry:
+                return registry[alt2]
+            for k, v in registry.items():
+                if k.lower() in (name.lower(), alt.lower(), alt2.lower()):
+                    return v
         return None
+
+    def list_playbooks(
+        self,
+        symbol: Optional[str] = None,
+        regime: Optional[str] = None,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """List active indexed micro-playbooks filtered by symbol and/or regime (zero prompt bloat)."""
+        sym_filter = symbol.strip().upper().replace("/", "") if symbol else ""
+        reg_filter = regime.strip().lower() if regime else ""
+        output: List[Dict[str, Any]] = []
+        for name, meta in sorted(self._playbooks.items()):
+            pb_sym = str(meta.conditions.get("symbol", "")).upper()
+            pb_reg = str(meta.conditions.get("regime", "")).lower()
+            if sym_filter and pb_sym != sym_filter and not name.upper().startswith(sym_filter):
+                continue
+            if reg_filter and reg_filter not in pb_reg and reg_filter not in name.lower():
+                continue
+            output.append(
+                {
+                    "name": meta.name,
+                    "category": meta.category,
+                    "description": meta.description,
+                    "symbol": pb_sym,
+                    "regime": pb_reg,
+                    "timeframe": meta.conditions.get("timeframe"),
+                    "tags": meta.tags,
+                }
+            )
+            if len(output) >= limit:
+                break
+        return output
 
     def list_skills(self, category: Optional[str] = None) -> List[Dict[str, Any]]:
         """Tier 1 Progressive Disclosure: returns compact metadata list."""

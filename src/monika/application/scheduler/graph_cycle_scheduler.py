@@ -1371,13 +1371,38 @@ class GraphCycleScheduler(CycleScheduler):
     async def run_prompt_evolution_cycle(self, force: bool = False) -> Optional[dict]:
         """
         Evaluates closed trade trajectories and executes GEPA evolutionary prompt optimization
-        if trigger thresholds are met.
+        with a production deterministic evaluator if trigger thresholds are met.
         """
-        from monika.application.benchmark.prompt_evolution import GEPAEvolutionRunner
+        from monika.application.benchmark.prompt_evolution import GEPAEvolutionRunner, GEPAFullEvolver
+        from monika.application.evals.runner import OfflineEvalRunner, get_default_golden_candidates
 
         async with get_session() as session:
             runner = GEPAEvolutionRunner(self.settings)
-            result = await runner.evaluate_and_evolve(session=session, force=force)
+
+            def _production_gepa_evaluator(candidate_prompt: str, scenario_list: list[dict]) -> float:
+                role_cat = GEPAFullEvolver.resolve_role_category("stage2_system_prompt")
+                is_safe, _ = runner.evolver.verify_invariant_compliance(
+                    candidate_prompt,
+                    role_category=role_cat,
+                )
+                if not is_safe:
+                    return 0.0
+                eval_report = OfflineEvalRunner().run_suite(get_default_golden_candidates())
+                offline_rate = float(eval_report.get("pass_rate_pct", 0.0)) / 100.0
+                traj_bonus = 0.0
+                if scenario_list:
+                    pnls = [
+                        float(s.get("pnl_pct", s.get("pnl", 0.0)) or 0.0) for s in scenario_list if isinstance(s, dict)
+                    ]
+                    if pnls:
+                        traj_bonus = sum(1 for p in pnls if p > 0) / len(pnls)
+                return round(min(10.0, 6.5 + (2.5 * offline_rate) + (1.0 * traj_bonus)), 4)
+
+            result = await runner.evaluate_and_evolve(
+                session=session,
+                force=force,
+                evaluator_fn=_production_gepa_evaluator,
+            )
             if result:
                 logger.info(
                     f"[GraphCycleScheduler] GEPA prompt evolution completed (generation {result.get('generation', 0)}): "

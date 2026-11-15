@@ -328,10 +328,37 @@ class UnifiedSkillsRuntime:
         )
 
     def select_micro_skills(self, symbol: str, context: Optional[Dict[str, Any]] = None) -> List[str]:
-        """Select symbol- and regime-aware micro-skills through UnifiedSkillsRuntime."""
+        """Select symbol- and regime-aware micro-skills through UnifiedSkillsRuntime without prompt bloat."""
         from monika.application.skills.loader import get_dynamic_micro_skills as _select_micro
 
-        return _select_micro(symbol, context=context)
+        selected = list(_select_micro(symbol, context=context))
+        ctx = context or {}
+        regime = str(ctx.get("regime") or ctx.get("macro_regime") or "").strip().lower() or None
+        matched_pbs = self.hub.list_playbooks(symbol=symbol, regime=regime, limit=3)
+        for pb in matched_pbs:
+            pb_name = pb.get("name")
+            if isinstance(pb_name, str) and pb_name and pb_name not in selected:
+                selected.append(pb_name)
+        return selected
+
+    def get_playbook_index(
+        self,
+        symbol: Optional[str] = None,
+        regime: Optional[str] = None,
+        max_playbooks: int = 8,
+    ) -> str:
+        """Return a bounded, symbol/regime-filtered Tier 1 micro-playbook index for on-demand skill_view."""
+        pbs = self.hub.list_playbooks(symbol=symbol, regime=regime, limit=max_playbooks)
+        if not pbs:
+            return ""
+        lines = [
+            "### Matching Micro-Playbooks (Load on demand with `skill_view`):",
+        ]
+        for pb in pbs:
+            lines.append(
+                f"- **{pb['name']}** [{pb.get('symbol') or 'ANY'} | {pb.get('regime') or 'any'}]: {pb['description']}"
+            )
+        return "\n".join(lines)
 
     def get_usage_stats(self) -> Dict[str, int]:
         """Return per-skill load counts observed during this runtime lifecycle."""

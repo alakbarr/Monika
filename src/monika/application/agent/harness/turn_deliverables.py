@@ -72,7 +72,7 @@ class TurnDeliverablesTracker:
             return
         try:
             res = subprocess.run(
-                ["git", "status", "--porcelain"],
+                ["git", "status", "--porcelain", "-uall"],
                 cwd=str(self.workspace_root),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -84,7 +84,7 @@ class TurnDeliverablesTracker:
             for line in res.stdout.splitlines():
                 if len(line) >= 4:
                     status_code = line[:2].strip()
-                    file_path = line[3:].strip()
+                    file_path = line[3:].strip().strip('"')
                     self._initial_status[file_path] = status_code
         except Exception as e:
             logger.debug(f"[TurnDeliverablesTracker] Failed to capture git status: {e}")
@@ -96,9 +96,9 @@ class TurnDeliverablesTracker:
 
         hunks: List[FileDiffHunk] = []
         try:
-            # 1. Identify changed files via git status
+            # 1. Identify changed files via git status (including untracked files inside new dirs)
             res = subprocess.run(
-                ["git", "status", "--porcelain"],
+                ["git", "status", "--porcelain", "-uall"],
                 cwd=str(self.workspace_root),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -110,7 +110,7 @@ class TurnDeliverablesTracker:
             for line in res.stdout.splitlines():
                 if len(line) >= 4:
                     code = line[:2].strip()
-                    f_path = line[3:].strip()
+                    f_path = line[3:].strip().strip('"')
                     current_status[f_path] = code
 
             candidates = set(current_status.keys())

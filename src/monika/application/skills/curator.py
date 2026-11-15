@@ -23,6 +23,7 @@ class SkillCurator:
 
     PROTECTED_SKILLS: FrozenSet[str] = frozenset(
         {
+            # Core trading, macro, risk, and operator skills
             "smc_ict_playbook",
             "macro_analysis_framework",
             "risk_management_principles",
@@ -31,6 +32,41 @@ class SkillCurator:
             "central_banks_framework",
             "market_dynamics_framework",
             "caveman_mode",
+            "cot_positioning_playbook",
+            "mql5_ea_builder",
+            "intent_resolution",
+            "prompt_intent_disambiguation",
+            "telegram_persona",
+            "trading_tutor",
+            # All 16 general-purpose agentic capabilities (protected from archival)
+            "academic_literature",
+            "code_optimization",
+            "codebase_inspection",
+            "data_science_modeling",
+            "database_analytics_and_reporting",
+            "desktop_gui_computer_use",
+            "devops_automation",
+            "financial_research",
+            "institutional_document_reporting",
+            "os_terminal_automation",
+            "quant_math_verification",
+            "research_analysis",
+            "software_development",
+            "system_devops_lifecycle",
+            "systematic_debugging",
+            "web_research_fallback",
+        }
+    )
+
+    _NON_CURATABLE_SUBDIRS: FrozenSet[str] = frozenset(
+        {
+            ".archive",
+            "archive",
+            "references",
+            "templates",
+            "scripts",
+            "assets",
+            "playbooks",
         }
     )
 
@@ -65,10 +101,10 @@ class SkillCurator:
         if not self.skills_dir.exists():
             return results
 
-        # Scan for markdown skill files (excluding .archive)
+        # Scan for markdown skill files (excluding .archive, playbooks, and linked resource subdirs)
         for skill_file in self.skills_dir.glob("**/*.md"):
-            # Skip files inside .archive
-            if ".archive" in skill_file.parts:
+            rel_parts = set(skill_file.relative_to(self.skills_dir).parts)
+            if rel_parts & self._NON_CURATABLE_SUBDIRS:
                 continue
 
             stem = skill_file.parent.name if skill_file.name == "SKILL.md" else skill_file.stem

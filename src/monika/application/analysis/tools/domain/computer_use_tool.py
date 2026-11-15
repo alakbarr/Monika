@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+import json
 import logging
 import sys
 import tempfile
@@ -137,7 +138,7 @@ class ComputerUseInput(BaseModel):
 
     action: str = Field(
         ...,
-        description="The action to perform: 'screenshot', 'mouse_move', 'left_click', 'right_click', 'type_text', or 'key_press'.",
+        description="The action to perform: 'list_windows', 'screenshot', 'mouse_move', 'left_click', 'double_click', 'right_click', 'type_text', or 'key_press'.",
     )
     coordinate: Optional[List[int]] = Field(
         None,
@@ -371,9 +372,41 @@ async def handle_computer_use(
     """Execute desktop GUI interaction or capture screen state."""
     action = params.action.lower().strip()
 
+    if action == "list_windows":
+        if sys.platform != "win32":
+            return json.dumps({"status": "ok", "windows": [], "note": "Window enumeration available on win32 hosts."})
+
+        def _enum_visible_windows() -> List[str]:
+            import ctypes
+
+            titles: List[str] = []
+            windll = getattr(ctypes, "windll", None)
+            winfunc = getattr(ctypes, "WINFUNCTYPE", None)
+            if not windll or not winfunc:
+                return titles
+            user32 = windll.user32
+
+            def _cb(hwnd: int, extra: Any) -> bool:
+                if user32.IsWindowVisible(hwnd):
+                    length = user32.GetWindowTextLengthW(hwnd)
+                    if length > 0:
+                        buff = ctypes.create_unicode_buffer(length + 1)
+                        user32.GetWindowTextW(hwnd, buff, length + 1)
+                        title = buff.value.strip()
+                        if title:
+                            titles.append(title)
+                return True
+
+            WNDENUMPROC = winfunc(ctypes.c_bool, ctypes.c_int, ctypes.c_int)
+            user32.EnumWindows(WNDENUMPROC(_cb), 0)
+            return titles[:50]
+
+        win_titles = await asyncio.to_thread(_enum_visible_windows)
+        return json.dumps({"status": "ok", "windows": win_titles}, ensure_ascii=False)
+
     # Mutating GUI actions (clicks, cursor moves, typing, keystrokes) require Level-2 ApprovalHub gate.
     # Read-only 'screenshot' remains available without blocking.
-    if action in {"mouse_move", "left_click", "right_click", "type_text", "key_press"}:
+    if action in {"mouse_move", "left_click", "double_click", "right_click", "type_text", "key_press"}:
         if params.snapshot_id:
             cur_hwnd = _get_foreground_hwnd()
             cur_rect = get_window_visual_rect(cur_hwnd) if cur_hwnd else None
@@ -430,7 +463,15 @@ async def handle_computer_use(
 
         # Resolve target window bounding rect if requested or available
         window_rect: Optional[Tuple[int, int, int, int]] = None
-        if action in {"screenshot", "mouse_move", "left_click", "right_click", "type_text", "key_press"}:
+        if action in {
+            "screenshot",
+            "mouse_move",
+            "left_click",
+            "double_click",
+            "right_click",
+            "type_text",
+            "key_press",
+        }:
             try:
                 window_rect = await asyncio.to_thread(find_and_focus_window, params.target_window)
             except PermissionError as uipi_err:
@@ -463,7 +504,7 @@ async def handle_computer_use(
             target_desc = f" window '{params.target_window}'" if params.target_window else ""
             return f"[SCREENSHOT CAPTURED]: Saved{target_desc} to {file_path} ({cap_w}x{cap_h}) snapshot_id={snap_id}"
 
-        if action in {"mouse_move", "left_click", "right_click"}:
+        if action in {"mouse_move", "left_click", "double_click", "right_click"}:
             if not params.coordinate or len(params.coordinate) != 2:
                 return f"Error: Action '{action}' requires [x, y] coordinates."
 
@@ -480,6 +521,9 @@ async def handle_computer_use(
             elif action == "left_click":
                 await asyncio.to_thread(pyautogui.click, phys_x, phys_y, button="left")
                 return f"Left clicked at [{phys_x}, {phys_y}]."
+            elif action == "double_click":
+                await asyncio.to_thread(pyautogui.doubleClick, phys_x, phys_y, button="left")
+                return f"Double clicked at [{phys_x}, {phys_y}]."
             elif action == "right_click":
                 await asyncio.to_thread(pyautogui.click, phys_x, phys_y, button="right")
                 return f"Right clicked at [{phys_x}, {phys_y}]."
