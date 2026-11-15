@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from monika.application.agent.estop import get_estop_details, is_estop_active
+from monika.application.agent.harness.tool_scheduler import extract_media_blocks_from_tool_result
 
 logger = logging.getLogger("TradingAgent.Agent.TurnToolRound")
 
@@ -268,14 +269,18 @@ class TurnToolRoundCoordinator:
                 logger.info(f"[TurnToolRound] Executing tool: {call.name} (call_id={call.id})")
                 async with asyncio.timeout(60.0):
                     res = await tool_executor_fn(call.name, call.arguments)
-                content_str = res if isinstance(res, str) else json.dumps(res, default=str)
-                return {
+                cleaned_res, media_blocks = extract_media_blocks_from_tool_result(res, tool_name=call.name)
+                content_str = cleaned_res if isinstance(cleaned_res, str) else json.dumps(cleaned_res, default=str)
+                result_item: Dict[str, Any] = {
                     "role": "tool",
                     "tool_call_id": call.id,
                     "name": call.name,
                     "content": content_str,
                     "is_error": False,
                 }
+                if media_blocks:
+                    result_item["media_blocks"] = media_blocks
+                return result_item
             except Exception as e:
                 logger.error(f"[TurnToolRound] Error executing tool {call.name}: {e}", exc_info=True)
                 return {

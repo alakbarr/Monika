@@ -32,6 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from monika.application.agent.estop import is_estop_active
 from monika.application.agent.harness.tool_batch_planner import ToolBatchPlanner
+from monika.application.agent.harness.tool_scheduler import extract_media_blocks_from_tool_result
 from monika.application.agent.harness.tool_repair import (
     coerce_tool_arguments,
     deep_repair_tool_arguments,
@@ -1058,6 +1059,9 @@ class TurnToolPipeline:
                 turn_state.stop_gate_context.proposed_actions.append(c_input)
                 turn_state.stop_gate_context.has_unregistered_trade_proposals = False
 
+            # Extract multimodal image blocks before spillover/pruning so vision payloads survive intact
+            res_obj, extracted_media_blocks = extract_media_blocks_from_tool_result(res_obj, tool_name=c_name)
+
             # Disk spillover check
             try:
                 from monika.application.analysis.tools.tool_result_storage import get_tool_result_storage
@@ -1162,13 +1166,16 @@ class TurnToolPipeline:
                     )
                 tool_res_content = f"{tool_res_content}{advisory_note}"
 
-            return {
+            tool_result_entry: Dict[str, Any] = {
                 "type": "tool_result",
                 "tool_use_id": c_id,
                 "name": c_name,
                 "content": tool_res_content,
                 "is_error": is_tool_err,
             }
+            if extracted_media_blocks:
+                tool_result_entry["media_blocks"] = extracted_media_blocks
+            return tool_result_entry
 
         # 2. Plan segments into [Parallel Safe] -> [Barrier] -> [Parallel Safe]
         tool_results: List[dict] = []

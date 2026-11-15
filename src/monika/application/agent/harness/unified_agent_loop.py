@@ -76,6 +76,7 @@ from monika.application.agent.harness.tool_scheduler import (
     PlannedToolCall,
     ToolCallOutcome,
     ToolCallRecovery,
+    extract_media_blocks_from_tool_result,
 )
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.agent.harness.turn_tool_pipeline import (
@@ -2121,19 +2122,21 @@ class UnifiedAgentLoop:
                 res = await _run()
 
             is_err = is_tool_error_payload(res)
-            res_dict = res if isinstance(res, dict) else {"content": str(res)}
+            cleaned_res, media_blocks = extract_media_blocks_from_tool_result(res, tool_name=tool_name)
+            res_dict = cleaned_res if isinstance(cleaned_res, dict) else {"content": str(cleaned_res)}
             if not is_err:
                 self.verification_ledger.record_tool_execution(
                     tool_name,
                     arguments if isinstance(arguments, dict) else {},
                     res_dict,
                 )
-            content_str = json.dumps(res) if isinstance(res, (dict, list)) else str(res)
+            content_str = json.dumps(cleaned_res) if isinstance(cleaned_res, (dict, list)) else str(cleaned_res)
             return ToolCallOutcome(
                 call_id=call_id,
                 name=tool_name,
                 content=content_str,
                 is_error=is_err,
+                media_blocks=media_blocks,
             )
         except asyncio.CancelledError:
             logger.warning(
@@ -2574,6 +2577,132 @@ class UnifiedAgentLoop:
             metadata={"turn": turns, "steps": total_steps, "status": "completed"},
         )
         return "break", updated_final, None, effective_max_turns, new_slop_done, new_recovery_used
+
+    def _process_and_append_tool_outcomes(
+        self,
+        *,
+        outcomes: List[ToolCallOutcome],
+        active_surface: SessionSurface,
+        active_tools: List[Dict[str, Any]],
+        active_tool_name_set: Set[str],
+        dynamic_tool_schemas: Dict[str, Dict[str, Any]],
+        dynamic_promoted_lru: deque[str],
+        called_tools: Set[str],
+        unpersisted_validation_failures: Set[str],
+        mandatory_tool: Optional[str],
+        turns: int,
+        call_args_by_id: Dict[str, Any],
+        max_tool_result_chars: int,
+        tool_calls_made: int,
+        escalation_steps: int,
+    ) -> Tuple[int, int]:
+        """Process tool outcomes, append tool/result events, and forward multimodal image blocks."""
+        turn_media_blocks: List[Dict[str, Any]] = []
+        turn_media_sources: List[str] = []
+        for outcome in outcomes:
+            tool_calls_made += 1
+            if outcome.is_error:
+                escalation_steps += 1
+            if not outcome.is_error:
+                called_tools.add(outcome.name)
+                if outcome.name in dynamic_promoted_lru:
+                    dynamic_promoted_lru.remove(outcome.name)
+                    dynamic_promoted_lru.append(outcome.name)
+                if outcome.name == mandatory_tool:
+                    unpersisted_validation_failures.discard(outcome.name)
+                if outcome.name == "load_tool_category":
+                    try:
+                        loaded_payload = json.loads(outcome.content)
+                        new_schemas = loaded_payload.get("schemas") if isinstance(loaded_payload, dict) else None
+                        loaded_cat = (
+                            str(loaded_payload.get("category", "dynamic"))
+                            if isinstance(loaded_payload, dict)
+                            else "dynamic"
+                        )
+                        if isinstance(new_schemas, list):
+                            allowed_schemas = self._filter_loaded_tools_for_role(loaded_cat, new_schemas)
+                            newly_registered: List[Dict[str, Any]] = []
+                            for s in allowed_schemas:
+                                if isinstance(s, dict):
+                                    s_name = self._schema_tool_name(s)
+                                    if s_name and s_name not in active_tool_name_set:
+                                        dynamic_tool_schemas[s_name] = s
+                                        newly_registered.append(s)
+                            if newly_registered:
+                                newly_registered.sort(key=lambda item: self._schema_tool_name(item))
+                                native_additions = self._promote_dynamic_tools_with_lru(
+                                    active_tools,
+                                    active_tool_name_set,
+                                    newly_registered,
+                                    dynamic_promoted_lru,
+                                )
+                                promoted_for_prompt = native_additions or newly_registered
+                                active_surface.append_event(
+                                    event_type="user/message",
+                                    message={
+                                        "role": "user",
+                                        "content": (
+                                            f'<loaded_tool_schemas category="{loaded_cat}">\n'
+                                            f"{json.dumps(promoted_for_prompt)}\n"
+                                            "</loaded_tool_schemas>"
+                                        ),
+                                    },
+                                    surface_op="append",
+                                )
+                    except Exception:
+                        pass
+            self.stall_guard.record_call(
+                outcome.name,
+                outcome.content,
+                turn_idx=turns,
+                tool_args=call_args_by_id.get(outcome.call_id),
+            )
+            pruned_content = self.general_tool_pruner.prune_by_tool_type(
+                outcome.name,
+                outcome.content,
+                max_chars=max_tool_result_chars,
+            )
+            if outcome.name in UNTRUSTED_EXTERNAL_TOOLS and "<untrusted_external_content" not in pruned_content:
+                try:
+                    pruned_content = PromptInjectionScanner.sanitize_or_block(pruned_content, source=outcome.name)
+                except Exception as ex:
+                    logger.warning(f"Prompt injection scanner failed for '{outcome.name}': {ex}. Quarantining content.")
+                    pruned_content = (
+                        f"[SECURITY WARNING: External content from '{outcome.name}' "
+                        "quarantined due to safety scanner exception]"
+                    )
+                pruned_content = (
+                    f'<untrusted_external_content source="{outcome.name}">\n'
+                    f"{pruned_content}\n"
+                    "</untrusted_external_content>"
+                )
+            active_surface.append_event(
+                event_type="tool/result",
+                message={
+                    "role": "tool",
+                    "tool_call_id": outcome.call_id,
+                    "content": pruned_content,
+                },
+                surface_op="append",
+            )
+            if outcome.media_blocks:
+                turn_media_blocks.extend(outcome.media_blocks)
+                turn_media_sources.append(outcome.name)
+
+        if turn_media_blocks:
+            sources_label = ", ".join(dict.fromkeys(turn_media_sources))
+            active_surface.append_event(
+                event_type="user/message",
+                message={
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": f"[Visual tool output attached from {sources_label}]"},
+                        *turn_media_blocks,
+                    ],
+                },
+                surface_op="append",
+            )
+        return tool_calls_made, escalation_steps
 
     def _record_tool_success_side_effects(
         self,
@@ -3680,101 +3809,22 @@ class UnifiedAgentLoop:
 
                     call_args_by_id = {c.call_id: c.arguments for c in raw_planned}
                     mandatory_tool = self.get_mandatory_tool_for_stage(stage_name)
-                    for outcome in outcomes:
-                        tool_calls_made += 1
-                        if outcome.is_error:
-                            escalation_steps += 1
-                        if not outcome.is_error:
-                            called_tools.add(outcome.name)
-                            if outcome.name in dynamic_promoted_lru:
-                                dynamic_promoted_lru.remove(outcome.name)
-                                dynamic_promoted_lru.append(outcome.name)
-                            if outcome.name == mandatory_tool:
-                                unpersisted_validation_failures.discard(outcome.name)
-                            if outcome.name == "load_tool_category":
-                                try:
-                                    loaded_payload = json.loads(outcome.content)
-                                    new_schemas = (
-                                        loaded_payload.get("schemas") if isinstance(loaded_payload, dict) else None
-                                    )
-                                    loaded_cat = (
-                                        str(loaded_payload.get("category", "dynamic"))
-                                        if isinstance(loaded_payload, dict)
-                                        else "dynamic"
-                                    )
-                                    if isinstance(new_schemas, list):
-                                        allowed_schemas = self._filter_loaded_tools_for_role(loaded_cat, new_schemas)
-                                        newly_registered: List[Dict[str, Any]] = []
-                                        for s in allowed_schemas:
-                                            if isinstance(s, dict):
-                                                s_name = self._schema_tool_name(s)
-                                                if s_name and s_name not in active_tool_name_set:
-                                                    dynamic_tool_schemas[s_name] = s
-                                                    newly_registered.append(s)
-                                        if newly_registered:
-                                            newly_registered.sort(key=lambda item: self._schema_tool_name(item))
-                                            native_additions = self._promote_dynamic_tools_with_lru(
-                                                active_tools,
-                                                active_tool_name_set,
-                                                newly_registered,
-                                                dynamic_promoted_lru,
-                                            )
-                                            promoted_for_prompt = native_additions or newly_registered
-                                            active_surface.append_event(
-                                                event_type="user/message",
-                                                message={
-                                                    "role": "user",
-                                                    "content": (
-                                                        f'<loaded_tool_schemas category="{loaded_cat}">\n'
-                                                        f"{json.dumps(promoted_for_prompt)}\n"
-                                                        f"</loaded_tool_schemas>"
-                                                    ),
-                                                },
-                                                surface_op="append",
-                                            )
-                                except Exception:
-                                    pass
-                        self.stall_guard.record_call(
-                            outcome.name,
-                            outcome.content,
-                            turn_idx=turns,
-                            tool_args=call_args_by_id.get(outcome.call_id),
-                        )
-                        pruned_content = self.general_tool_pruner.prune_by_tool_type(
-                            outcome.name,
-                            outcome.content,
-                            max_chars=max_tool_result_chars,
-                        )
-                        if (
-                            outcome.name in UNTRUSTED_EXTERNAL_TOOLS
-                            and "<untrusted_external_content" not in pruned_content
-                        ):
-                            try:
-                                pruned_content = PromptInjectionScanner.sanitize_or_block(
-                                    pruned_content, source=outcome.name
-                                )
-                            except Exception as ex:
-                                logger.warning(
-                                    f"Prompt injection scanner failed for '{outcome.name}': {ex}. Quarantining content."
-                                )
-                                pruned_content = (
-                                    f"[SECURITY WARNING: External content from '{outcome.name}' "
-                                    "quarantined due to safety scanner exception]"
-                                )
-                            pruned_content = (
-                                f'<untrusted_external_content source="{outcome.name}">\n'
-                                f"{pruned_content}\n"
-                                "</untrusted_external_content>"
-                            )
-                        active_surface.append_event(
-                            event_type="tool/result",
-                            message={
-                                "role": "tool",
-                                "tool_call_id": outcome.call_id,
-                                "content": pruned_content,
-                            },
-                            surface_op="append",
-                        )
+                    tool_calls_made, escalation_steps = self._process_and_append_tool_outcomes(
+                        outcomes=outcomes,
+                        active_surface=active_surface,
+                        active_tools=active_tools,
+                        active_tool_name_set=active_tool_name_set,
+                        dynamic_tool_schemas=dynamic_tool_schemas,
+                        dynamic_promoted_lru=dynamic_promoted_lru,
+                        called_tools=called_tools,
+                        unpersisted_validation_failures=unpersisted_validation_failures,
+                        mandatory_tool=mandatory_tool,
+                        turns=turns,
+                        call_args_by_id=call_args_by_id,
+                        max_tool_result_chars=max_tool_result_chars,
+                        tool_calls_made=tool_calls_made,
+                        escalation_steps=escalation_steps,
+                    )
 
                     is_stalled, should_abort, stall_reason = self.stall_guard.check_stall()
                     if should_abort:

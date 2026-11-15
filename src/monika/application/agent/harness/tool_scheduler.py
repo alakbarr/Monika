@@ -10,10 +10,12 @@ Provides the 3-stage ordered concurrency pool and 3-layer ToolCallRecovery:
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 import inspect
 import json
+from pathlib import Path
 from typing import Any
 
 
@@ -76,6 +78,141 @@ class ToolCallOutcome:
     is_error: bool = False
     error_code: str | None = None
     additional_contexts: list[dict[str, Any]] = field(default_factory=list)
+    media_blocks: list[dict[str, Any]] = field(default_factory=list)
+
+
+_VISUAL_FILE_TOOL_NAMES = frozenset(
+    {
+        "capture_terminal_screenshot",
+        "capture_mt5_chart_screenshot",
+        "chart_vision_analyze",
+        "computer_use",
+        "plot_price_chart",
+    }
+)
+_IMAGE_MIME_BY_SUFFIX = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+
+
+def _normalize_image_block(block: dict[str, Any]) -> dict[str, Any] | None:
+    b_type = str(block.get("type") or "").strip().lower()
+    if b_type == "image":
+        src = block.get("source")
+        if isinstance(src, dict) and src.get("data"):
+            return {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": str(src.get("media_type") or "image/png"),
+                    "data": str(src["data"]),
+                },
+            }
+    elif b_type == "image_url":
+        img = block.get("image_url")
+        url = str(img.get("url") if isinstance(img, dict) else (img or ""))
+        if url.startswith("data:image/") and ";base64," in url:
+            header, b64 = url.split(";base64,", 1)
+            mime = header[5:] or "image/png"
+            if b64:
+                return {
+                    "type": "image",
+                    "source": {"type": "base64", "media_type": mime, "data": b64},
+                }
+    return None
+
+
+def extract_media_blocks_from_tool_result(
+    res: Any,
+    *,
+    tool_name: str = "",
+) -> tuple[Any, list[dict[str, Any]]]:
+    """Extract native image blocks from a tool result and strip base64 bloat from text payloads."""
+    parsed = res
+    was_json_str = False
+    if isinstance(res, str):
+        stripped = res.strip()
+        if stripped.startswith("{"):
+            try:
+                loaded = json.loads(stripped)
+                if isinstance(loaded, dict):
+                    parsed = loaded
+                    was_json_str = True
+            except ValueError, TypeError:
+                return res, []
+        else:
+            return res, []
+
+    if not isinstance(parsed, dict):
+        return res, []
+
+    media_blocks: list[dict[str, Any]] = []
+    cleaned = dict(parsed)
+
+    for key in ("content_blocks", "media_blocks"):
+        raw_blocks = cleaned.get(key)
+        if not isinstance(raw_blocks, list):
+            continue
+        remaining: list[Any] = []
+        for blk in raw_blocks:
+            if isinstance(blk, dict):
+                norm = _normalize_image_block(blk)
+                if norm is not None:
+                    media_blocks.append(norm)
+                    continue
+            remaining.append(blk)
+        if len(remaining) != len(raw_blocks):
+            cleaned[key] = remaining
+
+    uri = cleaned.get("image_data_uri")
+    if isinstance(uri, str) and uri.startswith("data:image/") and ";base64," in uri:
+        if not media_blocks:
+            header, b64 = uri.split(";base64,", 1)
+            mime = header[5:] or "image/png"
+            if b64:
+                media_blocks.append({"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}})
+        cleaned["image_data_uri"] = "[image attached natively for multimodal inference]"
+
+    if not media_blocks:
+        t_low = (tool_name or "").strip().lower()
+        fpath = cleaned.get("file_path") or cleaned.get("screenshot_path") or cleaned.get("image_path")
+        if (
+            isinstance(fpath, str)
+            and fpath.strip()
+            and (t_low in _VISUAL_FILE_TOOL_NAMES or "screenshot" in t_low or "vision" in t_low)
+        ):
+            p = Path(fpath)
+            mime = _IMAGE_MIME_BY_SUFFIX.get(p.suffix.lower())
+            if mime and p.is_file() and p.stat().st_size <= 2_000_000:
+                raw_bytes = p.read_bytes()
+                if raw_bytes:
+                    if len(raw_bytes) > 256 * 1024:
+                        try:
+                            from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
+
+                            clamped, clamped_mime = VisionImageProcessor.clamp_image_to_budget(raw_bytes)
+                            raw_bytes = clamped
+                            if clamped_mime and clamped_mime != "application/octet-stream":
+                                mime = clamped_mime
+                        except Exception:
+                            pass
+                    media_blocks.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": mime,
+                                "data": base64.b64encode(raw_bytes).decode("ascii"),
+                            },
+                        }
+                    )
+
+    if was_json_str:
+        return json.dumps(cleaned, default=str), media_blocks
+    return cleaned, media_blocks
 
 
 @dataclass

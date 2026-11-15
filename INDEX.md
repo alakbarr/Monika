@@ -5836,6 +5836,7 @@
     - `async execute_batch(calls: Sequence[PlannedToolCall], prepare_fn: Callable[[PlannedToolCall], Awaitable[None] | None] | None, execute_fn: Callable[[PlannedToolCall], Awaitable[ToolCallOutcome]] | None, ...) -> list[ToolCallOutcome]`
 - **Top-Level Functions**:
   - `normalize_tool_outcome(raw: Any) -> ToolOutcome`: Normalize legacy string/dict tool returns into a structured ToolOutcome.
+  - `extract_media_blocks_from_tool_result(res: Any) -> tuple[Any, list[dict[str, Any]]]`: Extract native image blocks from a tool result and strip base64 bloat from text payloads.
 
 #### `trade_stop_gates.py` - *Trade Stop Gates for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/trade_stop_gates.py`](src/monika/application/agent/harness/trade_stop_gates.py)

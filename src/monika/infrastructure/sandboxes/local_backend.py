@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from monika.infrastructure.sandboxes.base import BaseTerminalBackend
 logger = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
+_WINDOWS_POWERSHELL_BUILTINS = frozenset({"ls", "cat", "pwd", "head", "tail", "wc", "which", "grep", "ps", "kill"})
 MAX_OUTPUT_CHARS = 2_000_000
 
 if _IS_WINDOWS:
@@ -167,6 +169,11 @@ class LocalTerminalBackend(BaseTerminalBackend):
                     args = [
                         a.strip('"') if (len(a) >= 2 and a.startswith('"') and a.endswith('"')) else a for a in args
                     ]
+                    if args and shutil.which(args[0]) is None and not (Path(target_cwd) / args[0]).exists():
+                        if args[0].lower() in _WINDOWS_POWERSHELL_BUILTINS and shutil.which("powershell.exe"):
+                            args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd]
+                        elif shutil.which("cmd.exe"):
+                            args = ["cmd.exe", "/d", "/c", cmd]
                 proc = subprocess.Popen(
                     args,
                     shell=False,
