@@ -56,7 +56,7 @@ class SubagentSpec:
     coordinator: Optional[Any] = None
     parent_session_id: Optional[str] = None
     allow_broker_write: bool = False
-    max_turns: int = 8
+    max_turns: int = 15
     domain_profile: Optional[str] = None
 
 
@@ -281,7 +281,7 @@ class SubagentWorker:
                         llm_client=client,
                         tool_executor=self.spec.tool_executor,
                         settings=self.settings,
-                        max_tool_turns=max(1, int(self.spec.max_turns or 8)),
+                        max_tool_turns=max(1, int(self.spec.max_turns or 15)),
                         domain_profile=resolved_domain,
                         task_role=canonical_role or self.spec.task_role,
                         guard_context=sub_guard_ctx,
@@ -858,6 +858,7 @@ class DynamicSubagentPool:
                     ),
                     tools=code_tools,
                     timeout_seconds=self.default_timeout,
+                    max_turns=20,
                     tool_executor=tool_executor,
                 ),
                 SubagentSpec(
@@ -886,6 +887,7 @@ class DynamicSubagentPool:
                     ),
                     tools=web_tools,
                     timeout_seconds=self.default_timeout,
+                    max_turns=18,
                     tool_executor=tool_executor,
                 ),
                 SubagentSpec(
@@ -913,6 +915,7 @@ class DynamicSubagentPool:
                     ),
                     tools=verifier_tools,
                     timeout_seconds=self.default_timeout,
+                    max_turns=18,
                     tool_executor=tool_executor,
                 ),
             ]

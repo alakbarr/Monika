@@ -579,11 +579,13 @@ class ChecklistVerification(BaseModel):
 
 
 class KeyDataPointsUsed(BaseModel):
-    dxy_trend_5d: str = Field(
-        default="strengthening",
+    dxy_trend_5d: Optional[str] = Field(
+        default=None,
         description="e.g. 'strengthening +0.8%' or 'weakening -0.4%', persis seperti dibaca dari get_dxy()",
     )
-    vix_close: float = Field(default=16.7, description="Nilai VIX close terbaru, persis seperti dibaca dari get_vix()")
+    vix_close: Optional[float] = Field(
+        default=None, description="Nilai VIX close terbaru, persis seperti dibaca dari get_vix()"
+    )
     fedwatch_dominant_pct: Optional[float] = Field(
         None, description="Probabilitas dominan FedWatch jika ada meeting dalam window analisis"
     )
@@ -602,10 +604,9 @@ class KeyDataPointsUsed(BaseModel):
     @field_validator("vix_close", mode="before")
     @classmethod
     def validate_vix_close(cls, v):
-        res = coerce_float(v)
-        if res is None:
-            return 16.7
-        return res
+        if v is None:
+            return None
+        return coerce_float(v)
 
     @field_validator(
         "fedwatch_dominant_pct",

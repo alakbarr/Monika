@@ -58,13 +58,26 @@ class InvariantTrajectoryCompressor:
         )
 
     def extract_mechanical_invariants(self, messages: List[Dict[str, Any]]) -> List[str]:
-        """Extracts any protected <mechanical-invariants> tags found across messages."""
+        """Extracts any protected <mechanical-invariants> tags and critical trading epistemic anchors across messages."""
         invariants: List[str] = []
+        epistemic_anchors: List[str] = []
+        _epistemic_re = re.compile(
+            r"(?:invalidation_price|strongest_counter_thesis|priced_in_score|confluence_score|\bvix\b|\bdxy\b|\batr\b)\s*[:=]\s*[^\n,;]{1,120}",
+            re.IGNORECASE,
+        )
         for m in messages:
             content = m.get("content")
             if isinstance(content, str):
                 matches = INVARIANT_PATTERN.findall(content)
                 invariants.extend(matches)
+                for ep_m in _epistemic_re.findall(content):
+                    clean_ep = ep_m.strip()
+                    if clean_ep and clean_ep not in epistemic_anchors:
+                        epistemic_anchors.append(clean_ep)
+        if epistemic_anchors:
+            invariants.append(
+                "<mechanical-invariants>\n" + "\n".join(epistemic_anchors[:20]) + "\n</mechanical-invariants>"
+            )
         return list(dict.fromkeys(invariants))  # Preserve order, unique
 
     def compress(

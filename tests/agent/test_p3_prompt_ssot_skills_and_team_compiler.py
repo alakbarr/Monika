@@ -138,7 +138,7 @@ def test_p3_four_block_prompt_kv_cache_invariance_and_capacity_tiers() -> None:
     assert "HEAT:" not in c1.system_prompt
     assert "10:00:00Z" in c1.block3_volatile_user
     assert "10:07:00Z" in c2.block3_volatile_user
-    assert "PRE-ANSWER 3-POINT SELF-CHECK" in c1.block4_scaffold
+    assert "epistemic_verification_and_stopping_rubric" in c1.block4_scaffold
 
     compact_prompt = compile_four_block_prompt(
         task_role="coding_agent",

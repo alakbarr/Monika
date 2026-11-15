@@ -66,13 +66,11 @@ class GEPALiteEvolver:
 
                     if evaluator_fn is not None:
                         raw_eval = float(evaluator_fn(mutation, scenario_list))
-                        evaluated_score = round(0.7 * raw_eval + 0.3 * compression_score, 2)
-                        should_select = (
-                            evaluated_score > best_result["score"] or tok_len < best_result["tokens"]
-                        ) and len(mutation) > 200
+                        evaluated_score = round(0.85 * raw_eval + 0.15 * compression_score, 2)
+                        should_select = evaluated_score > best_result["score"] and len(mutation) > 200
                     else:
                         evaluated_score = round(0.5 * compression_score + 0.5 * 10.0, 2)
-                        should_select = tok_len < best_result["tokens"] and len(mutation) > 200
+                        should_select = False
 
                     if should_select:
                         best_result = {

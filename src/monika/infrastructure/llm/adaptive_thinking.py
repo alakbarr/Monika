@@ -47,7 +47,7 @@ class QuantizedThinkingAllocator:
             return cls.BUCKETS["XHIGH"]
         elif raw_budget >= 7000:
             return cls.BUCKETS["HIGH"]
-        elif raw_budget >= 2500:
+        elif raw_budget >= 2000:
             return cls.BUCKETS["MEDIUM"]
         else:
             return cls.BUCKETS["LOW"]
@@ -385,8 +385,12 @@ def resolve_turn_thinking_budget(
     if has_macro_bundles:
         return ceiling_budget
 
-    # Phase 2: intermediate verification for per-asset trade decisions
-    if domain_profile == "trading" and not ("submit_fundamental_brief" in called or "submit_asset_analysis" in called):
+    # Phase 2: intermediate verification for per-asset trade decisions (only cap before data is gathered)
+    if (
+        domain_profile == "trading"
+        and not has_gathered_data
+        and not ("submit_fundamental_brief" in called or "submit_asset_analysis" in called)
+    ):
         if "calculate_position_size" not in called and "validate_trade_risk" not in called:
             return min(4096, ceiling_budget)
 

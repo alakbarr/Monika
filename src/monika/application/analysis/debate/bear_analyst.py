@@ -97,14 +97,13 @@ async def generate_bear_dissent(
     schema = {
         "type": "object",
         "properties": {
-            "bear_dissent": {"type": "string"},
-            "risk_severity": {"type": "integer", "minimum": 1, "maximum": 10},
             "evidence_cited": {
                 "type": "array",
                 "minItems": 2,
                 "items": {"type": "string"},
                 "description": "MANDATORY: List of exact numerical data points from the Fact Sheet that support your thesis. Example: ['ATR_14(H4)=2.45', 'DXY_trend=strengthening +0.4%', 'VIX=28.5', 'CVD_divergence=BEARISH', 'Book_imbalance=-0.45']. Minimum 2 items.",
             },
+            "bear_dissent": {"type": "string"},
             "key_levels": {
                 "type": "array",
                 "items": {"type": "number"},
@@ -126,8 +125,9 @@ async def generate_bear_dissent(
                 "description": "Risk to reward ratio (|entry - tp| / |sl - entry|). Target >= 1.5.",
             },
             "bull_rebuttal": {"type": "string", "description": "Direct refutation of opposing bullish claims."},
+            "risk_severity": {"type": "integer", "minimum": 1, "maximum": 10},
         },
-        "required": ["bear_dissent", "risk_severity", "evidence_cited"],
+        "required": ["evidence_cited", "bear_dissent", "risk_severity"],
     }
 
     task_directive = (
@@ -218,8 +218,6 @@ async def generate_bear_rebuttal(
     schema = {
         "type": "object",
         "properties": {
-            "rebuttal_thesis": {"type": "string"},
-            "rebuttal_strength": {"type": "integer", "minimum": 1, "maximum": 10},
             "rebuttal_evidence": {
                 "type": "array",
                 "minItems": 2,
@@ -231,8 +229,10 @@ async def generate_bear_rebuttal(
                 "items": {"type": "string"},
                 "description": "List of valid points conceded to the Bull Analyst, if any.",
             },
+            "rebuttal_thesis": {"type": "string"},
+            "rebuttal_strength": {"type": "integer", "minimum": 1, "maximum": 10},
         },
-        "required": ["rebuttal_thesis", "rebuttal_strength", "rebuttal_evidence"],
+        "required": ["rebuttal_evidence", "rebuttal_thesis", "rebuttal_strength"],
     }
 
     task_directive = (

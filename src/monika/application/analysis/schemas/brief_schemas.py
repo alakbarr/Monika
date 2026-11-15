@@ -38,17 +38,10 @@ logger = logging.getLogger("TradingAgent.Schemas")
 
 
 class SubmitFundamentalBriefSchema(BaseModel):
-    checklist: ChecklistVerification = Field(
-        default_factory=lambda: ChecklistVerification(
-            bias_vs_narrative_match=True,
-            contradiction_existed=False,
-        ),
-        description="Wajib diisi sebelum submit. Verifikasi kelengkapan dan konsistensi internal.",
-    )
     key_data_points_used: KeyDataPointsUsed = Field(
         default_factory=lambda: KeyDataPointsUsed(
-            dxy_trend_5d="strengthening",
-            vix_close=16.7,
+            dxy_trend_5d=None,
+            vix_close=None,
             cot_leveraged_long_pct=None,
             fedwatch_dominant_pct=None,
             fedwatch_repricing_delta_pct=None,
@@ -70,19 +63,6 @@ class SubmitFundamentalBriefSchema(BaseModel):
         ),
     )
     key_drivers: List[str] = Field(default_factory=list, description="Key macro drivers identified in the brief.")
-    per_asset_macro_matrix: Dict[str, AssetMacroContext] = Field(
-        default_factory=dict,
-        description=(
-            "WAJIB: Matriks analisis makro spesifik per aset/simbol (mis. 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'XAUUSD', 'BTCUSD', 'XTIUSD'). "
-            "Membedakan pendorong struktural vs katalis sesi taktis serta level invalidasi harga spesifik."
-        ),
-    )
-    asset_priced_in_scores: Dict[str, int] = Field(
-        default_factory=dict,
-        description=(
-            "WAJIB: Skor priced-in spesifik (1-10) per simbol aset. Memungkinkan pembedaan aset yang sudah fully priced-in vs yang masih lagging."
-        ),
-    )
     yield_curve_regime: Optional[
         Literal["bull_steepener", "bear_steepener", "bull_flattener", "bear_flattener", "neutral"]
     ] = Field(
@@ -93,15 +73,26 @@ class SubmitFundamentalBriefSchema(BaseModel):
         default="neutral",
         description="WAJIB: Tren likuiditas Fed: 'expanding', 'contracting', atau 'neutral'.",
     )
-    currency_bias: Dict[str, Literal["strong_bullish", "bullish", "bearish", "strong_bearish", "neutral"]] = Field(
+    priced_in_assessment: PricedInAssessment = Field(
         ...,
+        description="WAJIB DIISI. Structured assessment of what is currently priced in to market levels. Use data from get_fedwatch_probabilities, get_cot_report, and get_price_momentum.",
+    )
+    asset_priced_in_scores: Dict[str, int] = Field(
+        default_factory=dict,
         description=(
-            "Directional bias for each major currency/asset. "
-            "REQUIRED keys: USD, EUR, GBP, JPY, AUD, XAU. "
-            "STRONGLY RECOMMENDED additional keys: OIL (for WTI crude analysis), BTC (for Bitcoin). "
-            "Values: 'bullish', 'bearish', or 'neutral'. "
-            "Example: {'USD': 'bullish', 'EUR': 'bearish', 'XAU': 'bullish', 'OIL': 'bearish', 'BTC': 'neutral'}"
+            "WAJIB: Skor priced-in spesifik (1-10) per simbol aset. Memungkinkan pembedaan aset yang sudah fully priced-in vs yang masih lagging."
         ),
+    )
+    strongest_counter_thesis: str = Field(
+        ...,
+        min_length=50,
+        description="WAJIB: Argumen TERKUAT yang berlawanan dengan tesis makro utama Anda saat ini. "
+        "Harus mengutip data/faktor konkret yang jika benar akan membalikkan bias Anda. "
+        "Contoh: 'Jika NFP Jumat >250k, tesis USD bearish saya batal karena Fed hawkish "
+        "repricing akan terjadi cepat.' Bukan pernyataan generik seperti 'pasar bisa berubah.'",
+    )
+    key_upcoming_risks: Optional[List[UpcomingRiskEvent]] = Field(
+        None, description="List of key upcoming risk events that could invalidate or amplify your thesis."
     )
     invalidation_conditions: Dict[str, str] = Field(
         default_factory=dict,
@@ -112,38 +103,6 @@ class SubmitFundamentalBriefSchema(BaseModel):
             "'OIL': 'Bias OIL bearish batal jika WTI close di atas 78.50 USD ATAU EIA inventory draw > 3.5M barrels', "
             "'BTC': 'Bias BTC bullish batal jika BTCUSD drop di bawah 58500 USD ATAU net ETF outflow > 200M USD'}."
         ),
-    )
-    currency_confidence: Dict[str, float] = Field(
-        default_factory=dict,
-        description="REQUIRED: confidence (0.0-1.0) untuk setiap currency di currency_bias yang BUKAN 'neutral'. "
-        "Contoh: {'USD': 0.75, 'EUR': 0.6}. Bias directional dengan confidence RENDAH memberi sinyal "
-        "ke Stage 2 untuk menimbang input makro currency tsb lebih ringan.",
-    )
-    key_upcoming_risks: Optional[List[UpcomingRiskEvent]] = Field(
-        None, description="List of key upcoming risk events that could invalidate or amplify your thesis."
-    )
-    risk_sentiment: Literal["risk-on", "risk-off", "mixed"] = Field(..., description="Overall market risk sentiment.")
-    macro_regime: MacroRegime = Field(
-        ...,
-        description="Klasifikasi regime makro eksplisit â€” lebih luas dari risk_sentiment (mis. mendeteksi stagflasi).",
-    )
-    confidence: float = Field(
-        ...,
-        ge=0.0,
-        le=1.0,
-        description="Your confidence in this brief (0.0 to 1.0). Be honest - lower confidence if data is sparse or contradictory.",
-    )
-    priced_in_assessment: PricedInAssessment = Field(
-        ...,
-        description="WAJIB DIISI. Structured assessment of what is currently priced in to market levels. Use data from get_fedwatch_probabilities, get_cot_report, and get_price_momentum.",
-    )
-    strongest_counter_thesis: str = Field(
-        ...,
-        min_length=50,
-        description="WAJIB: Argumen TERKUAT yang berlawanan dengan tesis makro utama Anda saat ini. "
-        "Harus mengutip data/faktor konkret yang jika benar akan membalikkan bias Anda. "
-        "Contoh: 'Jika NFP Jumat >250k, tesis USD bearish saya batal karena Fed hawkish "
-        "repricing akan terjadi cepat.' Bukan pernyataan generik seperti 'pasar bisa berubah.'",
     )
     bias_continuity_justification: Optional[Dict[str, str]] = Field(
         default_factory=dict,
@@ -158,6 +117,47 @@ class SubmitFundamentalBriefSchema(BaseModel):
     bias_change_justification: Optional[Dict[str, str]] = Field(
         default_factory=dict,
         description="Alias untuk bias_continuity_justification (backward compatibility).",
+    )
+    per_asset_macro_matrix: Dict[str, AssetMacroContext] = Field(
+        default_factory=dict,
+        description=(
+            "WAJIB: Matriks analisis makro spesifik per aset/simbol (mis. 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'XAUUSD', 'BTCUSD', 'XTIUSD'). "
+            "Membedakan pendorong struktural vs katalis sesi taktis serta level invalidasi harga spesifik."
+        ),
+    )
+    checklist: ChecklistVerification = Field(
+        default_factory=lambda: ChecklistVerification(
+            bias_vs_narrative_match=True,
+            contradiction_existed=False,
+        ),
+        description="Wajib diisi sebelum submit. Verifikasi kelengkapan dan konsistensi internal.",
+    )
+    currency_bias: Dict[str, Literal["strong_bullish", "bullish", "bearish", "strong_bearish", "neutral"]] = Field(
+        ...,
+        description=(
+            "Directional bias for each major currency/asset. "
+            "REQUIRED keys: USD, EUR, GBP, JPY, AUD, XAU. "
+            "STRONGLY RECOMMENDED additional keys: OIL (for WTI crude analysis), BTC (for Bitcoin). "
+            "Values: 'bullish', 'bearish', or 'neutral'. "
+            "Example: {'USD': 'bullish', 'EUR': 'bearish', 'XAU': 'bullish', 'OIL': 'bearish', 'BTC': 'neutral'}"
+        ),
+    )
+    currency_confidence: Dict[str, float] = Field(
+        default_factory=dict,
+        description="REQUIRED: confidence (0.0-1.0) untuk setiap currency di currency_bias yang BUKAN 'neutral'. "
+        "Contoh: {'USD': 0.75, 'EUR': 0.6}. Bias directional dengan confidence RENDAH memberi sinyal "
+        "ke Stage 2 untuk menimbang input makro currency tsb lebih ringan.",
+    )
+    macro_regime: MacroRegime = Field(
+        ...,
+        description="Klasifikasi regime makro eksplisit — lebih luas dari risk_sentiment (mis. mendeteksi stagflasi).",
+    )
+    risk_sentiment: Literal["risk-on", "risk-off", "mixed"] = Field(..., description="Overall market risk sentiment.")
+    confidence: float = Field(
+        ...,
+        ge=0.0,
+        le=1.0,
+        description="Your confidence in this brief (0.0 to 1.0). Be honest - lower confidence if data is sparse or contradictory.",
     )
 
     @model_validator(mode="before")
@@ -304,14 +304,6 @@ class SubmitFundamentalBriefSchema(BaseModel):
                     synth = f"Tesis makro berisiko batal jika skenario invalidasi berikut terwujud: {'; '.join(candidates)}."
                     if len(synth) >= 50:
                         data["strongest_counter_thesis"] = synth
-                if (
-                    not data.get("strongest_counter_thesis")
-                    or len(str(data.get("strongest_counter_thesis")).strip()) < 50
-                ):
-                    data["strongest_counter_thesis"] = (
-                        "Risiko skenario berlawanan: Jika kejutan data ekonomi riil berbalik "
-                        "arah drastis dari konsensus ekspektasi kebijakan moneter."
-                    )
 
             # Auto-heal yield_curve_regime and systemic_liquidity_trend if omitted
             if not data.get("yield_curve_regime"):

@@ -731,7 +731,8 @@ async def test_role_configured_thinking_low_end_to_end():
     call_kwargs = mock_create.call_args.kwargs
     extra_body = call_kwargs.get("extra_body", {})
     assert "reasoning" in extra_body
-    assert extra_body["reasoning"] == {"effort": "low"}
+    # 2048 >= 2000 quantizes to MEDIUM (4096) under Phase 1 QuantizedThinkingAllocator threshold
+    assert extra_body["reasoning"] == {"effort": "medium"}
 
 
 @pytest.mark.asyncio

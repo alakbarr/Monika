@@ -354,31 +354,30 @@ async def evaluate_debate_candidate_and_levels(
     if analysis:
         if str(decision).strip().lower() in ("buy", "sell"):
             is_candidate_for_debate = True
-        elif str(decision).strip().lower() == "wait" and cs_val is not None and cs_val >= 6:
+        elif str(decision).strip().lower() == "wait" and cs_val is not None and cs_val >= 7:
             p_in = _safe_float(getattr(analysis, "priced_in_score", None)) or 0.0
             exh = _safe_float(getattr(analysis, "exhaustion_risk", None)) or 0.0
             # Bug #64: Never promote WAIT to debate candidate if market is already priced in or exhausted
             if p_in >= 8.0 or exh >= 9.0:
                 is_candidate_for_debate = False
             else:
-                rat = str(getattr(analysis, "rationale", "") or "").lower()
-                conflict_keywords = (
-                    "conflict",
-                    "diverg",
-                    "macro",
-                    "opposing",
-                    "brief",
-                    "ssvp",
-                    "headwind",
-                    "bias",
-                    "discount",
-                    "premium",
-                    "order block",
-                    "fvg",
-                    "pullback",
-                    "retest",
+                adj_raw = getattr(analysis, "specialist_adjudication", None)
+                has_explicit_adj_conflict = isinstance(adj_raw, dict) and bool(adj_raw.get("conflict_detected"))
+                tech_b = str((specialist_biases or {}).get("technical") or "").lower()
+                macro_b = str((specialist_biases or {}).get("macro") or "").lower()
+                tech_dir = (
+                    "bull"
+                    if ("bull" in tech_b or "buy" in tech_b)
+                    else ("bear" if ("bear" in tech_b or "sell" in tech_b) else "")
                 )
-                has_structural_setup = any(kw in rat for kw in conflict_keywords)
+                macro_dir = (
+                    "bull"
+                    if ("bull" in macro_b or "buy" in macro_b)
+                    else ("bear" if ("bear" in macro_b or "sell" in macro_b) else "")
+                )
+                has_real_specialist_disagreement = bool(tech_dir and macro_dir and tech_dir != macro_dir)
+                rat = str(getattr(analysis, "rationale", "") or "").lower()
+                has_structural_setup = has_explicit_adj_conflict or has_real_specialist_disagreement
 
                 # Auto-recover structural SL/TP if model omitted them on WAIT decision
                 if (sl_val is None or tp_val is None) and has_structural_setup:

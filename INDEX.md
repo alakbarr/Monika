@@ -5340,7 +5340,7 @@
 - **Classes**:
   - `class InvariantTrajectoryCompressor`: Unified Trajectory Compression Engine.
     - `__init__(default_mode: str, threshold_tokens: int, protect_first_n: int, ...)`
-    - `extract_mechanical_invariants(messages: List[Dict[str, Any]]) -> List[str]` - *Extracts any protected <mechanical-invariants> tags found across messages.*
+    - `extract_mechanical_invariants(messages: List[Dict[str, Any]]) -> List[str]` - *Extracts any protected <mechanical-invariants> tags and critical trading epistemic anchors across messages.*
     - `compress(messages: List[Dict[str, Any]], mode: Optional[str], summarizer_fn: Optional[Callable[[str], str]], ...) -> List[Dict[str, Any]]` - *Compresses conversation trajectory.*
 
 #### `turn_lease_manager.py` - *File: src/monika/application/agent/turn_lease_manager.py*
@@ -7197,7 +7197,7 @@
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `resolve_params(symbol: str) -> PromptSSoTParameters`
     - `compile() -> FourBlockCompiledPrompt`
-    - `ensure_verification_self_check(prompt: str) -> str` - *Append the single-slot 3-point self-check checklist for non-zero-thinking coding/devops/research roles.*
+    - `ensure_verification_self_check(prompt: str) -> str` - *Append the calibrated epistemic skepticism & stopping rubric for non-zero-thinking roles.*
     - `compile_role_system_prompt(base_prompt: str) -> str` - *Compile a role system prompt adapted to the runtime client's capacity & caching tier.*
 - **Top-Level Functions**:
   - `resolve_prompt_ssot_params(settings: Optional[Dict[str, Any]], symbol: str) -> PromptSSoTParameters`: Resolve authoritative numerical parameters from risk_defaults, RiskContract, and runtime settings.
@@ -8207,7 +8207,7 @@
 #### `base.py` - *Base schema helpers and JSON definition minifiers for LLM tools.*
 - **Path**: [`src/monika/application/analysis/tools/definitions/base.py`](src/monika/application/analysis/tools/definitions/base.py)
 - **Top-Level Functions**:
-  - `minify_tool_definitions(tools: list[dict]) -> list[dict]`: Minimal Tool Schemas: Strips superfluous narrative prose while preserving
+  - `minify_tool_definitions(tools: list[dict]) -> list[dict]`: Minimal Tool Schemas: Compresses excess whitespace while preserving full rubric
   - `make_strict_tool_definitions(tools: list[dict]) -> list[dict]`: DeepSeek / OpenAI strict schema compliance:
 
 #### `files.py` - *Filesystem tool schemas for general-purpose coding and workspace tasks.*

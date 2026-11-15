@@ -576,8 +576,8 @@ claude:
   fundamental_escalation_threshold: 0.6
   fundamental_max_retries: 3
   fundamental_retry_base_delay: 5
-  stage2_max_tool_turns: 18
-  stage2_max_tool_turns_fallback: 25
+  stage2_max_tool_turns: 25
+  stage2_max_tool_turns_fallback: 30
 database:
   backup:
     enabled: true
@@ -651,10 +651,10 @@ backtest:
       slippage_pips: 10.0
 analysis:
   stage2_max_bundle_chars: 50000
-  stage2_recovery_max_tool_turns: 4
+  stage2_recovery_max_tool_turns: 8
   agentic:
     enabled: true
-    max_turns: 25
+    max_turns: 30
     allow_web_search_escalation: true
 agent_architecture:
   specialist_decomposition: true
@@ -2146,7 +2146,7 @@ llm:
       thinking: medium
       thinking_budget: 4096
       max_tokens: 8192
-      max_tool_turns: 5
+      max_tool_turns: 12
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
@@ -2157,7 +2157,7 @@ llm:
       provider: gemini
       thinking: high
       max_tokens: 16384
-      max_tool_turns: 8
+      max_tool_turns: 15
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-3.8-flash
@@ -2177,7 +2177,7 @@ llm:
       thinking: medium
       thinking_budget: 4096
       max_tokens: 8192
-      max_tool_turns: 5
+      max_tool_turns: 15
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-2.5-flash
@@ -2187,7 +2187,7 @@ llm:
       provider: gemini
       thinking: high
       max_tokens: 16384
-      max_tool_turns: 5
+      max_tool_turns: 12
       temperature: 0.0
       fallback_1: gemini-3.1-flash-lite
       fallback_2: gemini-2.5-flash
@@ -3026,7 +3026,7 @@ llm:
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
-      max_tool_turns: 30
+      max_tool_turns: 45
       temperature: 0.0
       fallback_1: glm-5.3
       fallback_2: gemini-3.8-flash
@@ -3046,7 +3046,7 @@ llm:
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
-      max_tool_turns: 15
+      max_tool_turns: 30
       temperature: 0.0
       fallback_1: glm-5.3
       fallback_2: gemini-3.8-flash
@@ -3066,7 +3066,7 @@ llm:
         ollama: low
         openai_compatible: medium
       max_tokens: 16384
-      max_tool_turns: 15
+      max_tool_turns: 30
       temperature: 0.0
       fallback_1: gemini-3.8-flash
       fallback_2: deepseek-v4.1-flash
@@ -3085,7 +3085,7 @@ llm:
         ollama: low
         openai_compatible: medium
       max_tokens: 16384
-      max_tool_turns: 15
+      max_tool_turns: 30
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: gemini-2.5-flash
@@ -3104,7 +3104,7 @@ llm:
         ollama: low
         openai_compatible: medium
       max_tokens: 16384
-      max_tool_turns: 25
+      max_tool_turns: 35
       temperature: 0.0
       fallback_1: glm-5.3
       fallback_2: gemini-3.8-flash
@@ -3123,7 +3123,7 @@ llm:
         ollama: medium
         openai_compatible: high
       max_tokens: 16384
-      max_tool_turns: 20
+      max_tool_turns: 30
       temperature: 0.1
       fallback_1: glm-5.3
       fallback_2: gemini-3.8-flash

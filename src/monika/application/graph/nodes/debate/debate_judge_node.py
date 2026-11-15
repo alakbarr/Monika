@@ -140,13 +140,16 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                     )
                     logger.warning(f"[{sym}] Enforcing Swarm Desk Risk Veto (Majority/Hard Risk): {veto_reasons}")
                     verdict["final_decision"] = "avoid"
+                    verdict["risk_multiplier"] = 0.0
                     verdict["recommended_multiplier"] = 0.0
                     verdict["reason"] = (verdict.get("reason") or "") + f" [DESK VETO: {veto_reasons}]"
                 elif desk_verdict.get("caution_flag"):
                     caution_reasons = "; ".join(desk_verdict.get("veto_reasons") or ["Minority desk dissent recorded"])
                     logger.info(f"[{sym}] Swarm Desk Minority Caution Flag: {caution_reasons}")
-                    curr_mult = float(verdict.get("recommended_multiplier", 1.0) or 1.0)
-                    verdict["recommended_multiplier"] = min(curr_mult, 0.50)
+                    curr_mult = float(verdict.get("risk_multiplier") or verdict.get("recommended_multiplier") or 1.0)
+                    halved = min(curr_mult, 0.50)
+                    verdict["risk_multiplier"] = halved
+                    verdict["recommended_multiplier"] = halved
                     verdict["reason"] = (
                         verdict.get("reason") or ""
                     ) + f" [DESK CAUTION (Risk halved): {caution_reasons}]"
@@ -193,7 +196,11 @@ async def debate_judge_node(state: TradingState, config: Optional[RunnableConfig
                                 if isinstance(r, dict):
                                     r["take_profit"] = float(adj_tp)
 
-                        adj_rm = verdict.get("risk_multiplier")
+                        adj_rm = (
+                            verdict.get("risk_multiplier")
+                            if verdict.get("risk_multiplier") is not None
+                            else verdict.get("recommended_multiplier")
+                        )
                         if adj_rm is not None:
                             new_rm = float(adj_rm)
                             if abs(new_rm - (getattr(ana, "risk_multiplier", 1.0) or 1.0)) > 1e-4:

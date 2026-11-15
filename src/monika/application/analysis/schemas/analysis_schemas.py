@@ -41,41 +41,70 @@ class SubmitAssetAnalysisSchema(BaseModel):
         ...,
         description="Trading symbol this analysis is for (e.g. 'EURUSD', 'XAUUSD', 'BTCUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'XTIUSD'). REQUIRED.",
     )
-    decision: Literal["buy", "sell", "avoid", "wait"] = Field(
-        ...,
-        description="'buy'/'sell' = set up a trade. 'wait' = thesis valid but entry not ready yet. 'avoid' = do not trade this asset this cycle.",
-    )
-    confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence in this decision (0.0 to 1.0).")
     rationale: str = Field(
         ...,
         description=(
             "Top-down structured reasoning for the decision: "
             "(1) Macro & Sentiment alignment with Stage 1 brief, "
             "(2) Technical & SMC trigger levels (exact numerical anchors, ATR multiples, R:R), "
-            "(3) Confluence factors, historical pattern similarity, and quantitative edge."
+            "(3) Confluence factors, historical pattern similarity, and quantitative edge, "
+            "(4) Falsification & Counter-Thesis defense."
         ),
     )
-
+    strongest_counter_thesis: Optional[str] = Field(
+        None,
+        description="REQUIRED for buy/sell/wait: The strongest concrete data-backed argument against your primary thesis (citing specific price levels, macro/yield divergence, or positioning extremes) and why your setup either survives it or waits.",
+    )
     specialist_adjudication: Optional[SpecialistAdjudication] = Field(
         None,
         description="Structured conflict resolution. MANDATORY if technical, sentiment, and macro specialists disagree on direction, or if SMC setup diverges from Stage 1 Fundamental Brief macro bias. Must include conflict_detected=true, resolution_path, and resolution_justification.",
     )
-
-    entry_condition: Optional[EntryCondition] = Field(
-        None, description="Entry condition. Required if decision is 'buy' or 'sell'."
+    invalidation: str = Field(
+        ...,
+        description=(
+            "REQUIRED: Specific condition that completely invalidates this thesis. "
+            "MUST include a specific price level and direction. "
+            "EXAMPLE GOOD: 'Thesis invalid if XAUUSD D1 closes above 2420 (breaks bullish structure)'. "
+            "EXAMPLE BAD: 'If market changes direction'. "
+            "DO NOT submit a dict or list — must be a plain string. "
+            "Also fill invalidation_price and invalidation_direction fields separately for monitoring."
+        ),
+    )
+    invalidation_price: Optional[float] = Field(
+        None,
+        description='REQUIRED for buy/sell decisions: The specific price level that invalidates your thesis. Example: if BUY and thesis invalid below 2420, set invalidation_price=2420, invalidation_direction="below". Used for automated monitoring of open positions.',
+    )
+    invalidation_direction: Optional[Literal["above", "below"]] = Field(
+        None,
+        description='REQUIRED for buy/sell decisions: "above" = thesis invalid if price closes ABOVE invalidation_price. "below" = thesis invalid if price closes BELOW invalidation_price.',
+    )
+    priced_in_score: Optional[int] = Field(
+        None,
+        ge=1,
+        le=10,
+        description="REQUIRED for buy/sell decisions: Asset-specific priced-in score (1-10 scale). Sum of applicable sub-scores: FedWatch (0-3) + COT extreme positioning (0-3) + price run-up vs ATR from get_price_momentum (0-3) + news saturation (0-1). 1=not priced in, 10=fully priced in. Score >= 8 with major event within 12h: MANDATORY WAIT. Score 5-7: increase confluence threshold +2, reduce lot size 30-50%. Score <= 4: standard thresholds apply.",
     )
     priced_in_override_justification: Optional[PricedInOverrideJustification] = Field(
         None,
         description="ONLY fill if you are overriding a priced_in_score >= 8 guard. Must provide: override_reason (string), why_stage1_wrong (string), post_event_evidence (string). If null, standard rules apply.",
     )
-
-    stop_loss: Optional[float] = Field(
-        None, description="Stop loss price level. Required if decision is 'buy' or 'sell'."
+    key_news_events_considered: Optional[List[str]] = Field(
+        None,
+        description="Optional list of news events considered in this analysis (e.g. ['US CPI 3.1%', 'FOMC Rate Decision']). Must be a list of plain strings.",
     )
-    take_profit: Optional[float] = Field(
-        None, description="Take profit price level. Required if decision is 'buy' or 'sell'."
+    news_impact_assessment: Optional[str] = Field(
+        None, description="Optional assessment of how the news impacts the setup."
     )
-
+    confluence_factors: Optional[List[str]] = Field(
+        None,
+        description='REQUIRED for buy/sell: List of confluence factor IDs that are ACTIVE (scoring points) for this setup. Use these exact IDs: "fundamental_bias", "dxy_confirms", "d1_trend", "rsi_neutral", "near_fvg", "near_order_block", "in_ote_zone", "near_sr_zone", "cot_aligned", "vix_ok", "post_event_entry", "session_prime", "liquidity_sweep_confirmed", "microstructure_ok", "microstructure_confirmed", "historical_pattern_consensus", "pattern_consensus", "quant_strategy_edge", "rr_ratio_bonus", "adr_target_bonus", "uncrowded_institutional_synergy", "institutional_contrarian_synergy". Example: ["fundamental_bias", "d1_trend", "near_fvg", "near_order_block"]',
+    )
+    confluence_score: Optional[int] = Field(
+        None,
+        ge=0,
+        le=20,
+        description="REQUIRED for buy/sell decisions: Total confluence score (integer 0-20) based on SMC/ICT framework (core 14 points + valid bonus factors up to 20).",
+    )
     playbook_id: Optional[str] = Field(
         None,
         description=(
@@ -92,17 +121,22 @@ class SubmitAssetAnalysisSchema(BaseModel):
             "and automatically populates entry, stop_loss, and take_profit."
         ),
     )
-
-    invalidation: str = Field(
+    entry_condition: Optional[EntryCondition] = Field(
+        None, description="Entry condition. Required if decision is 'buy' or 'sell'."
+    )
+    stop_loss: Optional[float] = Field(
+        None, description="Stop loss price level. Required if decision is 'buy' or 'sell'."
+    )
+    take_profit: Optional[float] = Field(
+        None, description="Take profit price level. Required if decision is 'buy' or 'sell'."
+    )
+    reevaluation_trigger: Optional[ReevaluationTrigger] = Field(
+        None, description="Condition that should trigger re-analysis. Required if decision is 'buy', 'sell', or 'wait'."
+    )
+    confidence: float = Field(..., ge=0.0, le=1.0, description="Confidence in this decision (0.0 to 1.0).")
+    decision: Literal["buy", "sell", "avoid", "wait"] = Field(
         ...,
-        description=(
-            "REQUIRED: Specific condition that completely invalidates this thesis. "
-            "MUST include a specific price level and direction. "
-            "EXAMPLE GOOD: 'Thesis invalid if XAUUSD D1 closes above 2420 (breaks bullish structure)'. "
-            "EXAMPLE BAD: 'If market changes direction'. "
-            "DO NOT submit a dict or list â€” must be a plain string. "
-            "Also fill invalidation_price and invalidation_direction fields separately for monitoring."
-        ),
+        description="'buy'/'sell' = set up a trade. 'wait' = thesis valid but entry not ready yet. 'avoid' = do not trade this asset this cycle.",
     )
 
     @field_validator("playbook_id", mode="before")
@@ -129,7 +163,7 @@ class SubmitAssetAnalysisSchema(BaseModel):
             return clean[:50]
         return str(v).strip()[:50]
 
-    @field_validator("invalidation", "news_impact_assessment", "rationale", mode="before")
+    @field_validator("invalidation", "news_impact_assessment", "rationale", "strongest_counter_thesis", mode="before")
     @classmethod
     def coerce_string_fields(cls, v):
         """Coerce dict/list/non-string to string for LLMs that return structured data."""
@@ -273,44 +307,6 @@ class SubmitAssetAnalysisSchema(BaseModel):
                 return None
             return v
         return v
-
-    invalidation_price: Optional[float] = Field(
-        None,
-        description='REQUIRED for buy/sell decisions: The specific price level that invalidates your thesis. Example: if BUY and thesis invalid below 2420, set invalidation_price=2420, invalidation_direction="below". Used for automated monitoring of open positions.',
-    )
-    invalidation_direction: Optional[Literal["above", "below"]] = Field(
-        None,
-        description='REQUIRED for buy/sell decisions: "above" = thesis invalid if price closes ABOVE invalidation_price. "below" = thesis invalid if price closes BELOW invalidation_price.',
-    )
-
-    reevaluation_trigger: Optional[ReevaluationTrigger] = Field(
-        None, description="Condition that should trigger re-analysis. Required if decision is 'buy', 'sell', or 'wait'."
-    )
-
-    priced_in_score: Optional[int] = Field(
-        None,
-        ge=1,
-        le=10,
-        description="REQUIRED for buy/sell decisions: Asset-specific priced-in score (1-10 scale). Sum of applicable sub-scores: FedWatch (0-3) + COT extreme positioning (0-3) + price run-up vs ATR from get_price_momentum (0-3) + news saturation (0-1). 1=not priced in, 10=fully priced in. Score >= 8 with major event within 12h: MANDATORY WAIT. Score 5-7: increase confluence threshold +2, reduce lot size 30-50%. Score <= 4: standard thresholds apply.",
-    )
-    confluence_score: Optional[int] = Field(
-        None,
-        ge=0,
-        le=20,
-        description="REQUIRED for buy/sell decisions: Total confluence score (integer 0-20) based on SMC/ICT framework (core 14 points + valid bonus factors up to 20).",
-    )
-    confluence_factors: Optional[List[str]] = Field(
-        None,
-        description='REQUIRED for buy/sell: List of confluence factor IDs that are ACTIVE (scoring points) for this setup. Use these exact IDs: "fundamental_bias", "dxy_confirms", "d1_trend", "rsi_neutral", "near_fvg", "near_order_block", "in_ote_zone", "near_sr_zone", "cot_aligned", "vix_ok", "post_event_entry", "session_prime", "liquidity_sweep_confirmed", "microstructure_ok", "microstructure_confirmed", "historical_pattern_consensus", "pattern_consensus", "quant_strategy_edge", "rr_ratio_bonus", "adr_target_bonus", "uncrowded_institutional_synergy", "institutional_contrarian_synergy". Example: ["fundamental_bias", "d1_trend", "near_fvg", "near_order_block"]',
-    )
-
-    key_news_events_considered: Optional[List[str]] = Field(
-        None,
-        description="Optional list of news events considered in this analysis (e.g. ['US CPI 3.1%', 'FOMC Rate Decision']). Must be a list of plain strings.",
-    )
-    news_impact_assessment: Optional[str] = Field(
-        None, description="Optional assessment of how the news impacts the setup."
-    )
 
     @model_validator(mode="before")
     @classmethod
@@ -464,16 +460,12 @@ class SubmitAssetAnalysisSchema(BaseModel):
 
         if data.get("priced_in_score") is None and decision in ("buy", "sell"):
             rationale_txt = str(data.get("rationale") or "")
-            m_pi = re.search(
-                r"(?:priced_in_score|priced in score|priced_in)[:\s=]+([0-9]+)", rationale_txt, re.IGNORECASE
-            )
+            m_pi = re.search(r"(?:priced[-_ ]in(?:[-_ ]score)?)[:\s=]+([0-9]+)", rationale_txt, re.IGNORECASE)
             if m_pi:
                 try:
                     data["priced_in_score"] = max(1, min(10, int(m_pi.group(1))))
                 except ValueError, TypeError:
-                    data["priced_in_score"] = 3
-            else:
-                data["priced_in_score"] = 3
+                    pass
 
         # 6. Clean priced_in_override_justification for non-directional decisions if non-substantive
         if decision in ("wait", "avoid"):

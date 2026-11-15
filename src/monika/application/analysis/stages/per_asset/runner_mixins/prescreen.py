@@ -299,8 +299,9 @@ class PrescreenMixin(_RunnerMixinBase):
             llm_false_skip_rate = llm_quality.get("false_skip_rate_pct", 0) if isinstance(llm_quality, dict) else 0
             if llm_false_skip_rate > 35:
                 bias_note = (
-                    "\nNOTE: Recent calibration shows this prescreen has been too conservative (missing real "
-                    "moves). When uncertain, lean YES."
+                    "\nNOTE: Recent calibration shows high false-skip rate. Evaluate strictly on structural proximity "
+                    "and volatility evidence: return YES when price is near an active structural POI or momentum "
+                    "is expanding; return NO only when confirmed in low-volatility range chop far from structural levels."
                 )
         except Exception as e:
             logger.debug(f"Prescreen calibration extraction failed: {e}")
@@ -376,8 +377,8 @@ class PrescreenMixin(_RunnerMixinBase):
 
         PRESCREEN_SCHEMA = {
             "type": "object",
-            "properties": {"decision": {"type": "string", "enum": ["YES", "NO"]}, "reason": {"type": "string"}},
-            "required": ["decision", "reason"],
+            "properties": {"reason": {"type": "string"}, "decision": {"type": "string", "enum": ["YES", "NO"]}},
+            "required": ["reason", "decision"],
         }
 
         prompt = f"""Quick trading opportunity check for {symbol}. Evaluate whether we should proceed with full Stage 2 analysis.

@@ -541,9 +541,9 @@ def test_coding_research_single_slot_checklist_and_verifier_budgets() -> None:
         client=ollama_client,
         domain_profile="research",
     )
-    assert compact_coding.count("=== PRE-ANSWER 3-POINT SELF-CHECK ===") == 1
-    assert standard_coding.count("=== PRE-ANSWER 3-POINT SELF-CHECK ===") == 1
-    assert compact_research.count("=== PRE-ANSWER 3-POINT SELF-CHECK ===") == 1
+    assert compact_coding.count("<epistemic_verification_and_stopping_rubric>") == 1
+    assert standard_coding.count("<epistemic_verification_and_stopping_rubric>") == 1
+    assert compact_research.count("<epistemic_verification_and_stopping_rubric>") == 1
 
     # SubagentWorker single-slot checklist injection for compact coding subagent (both 4-block and raw-compact paths)
     async def _run_subagent_check(custom_sys_prompt: str) -> str:
@@ -570,10 +570,10 @@ def test_coding_research_single_slot_checklist_and_verifier_budgets() -> None:
         return captured_combined[0]
 
     sub_four_block = asyncio.run(_run_subagent_check("You inspect code files."))
-    assert sub_four_block.count("=== PRE-ANSWER 3-POINT SELF-CHECK ===") == 1
+    assert sub_four_block.count("<epistemic_verification_and_stopping_rubric>") == 1
 
     sub_precompiled = asyncio.run(_run_subagent_check("=== CANONICAL SYSTEM GOVERNANCE ===\nYou inspect code files."))
-    assert sub_precompiled.count("=== PRE-ANSWER 3-POINT SELF-CHECK ===") == 1
+    assert sub_precompiled.count("<epistemic_verification_and_stopping_rubric>") == 1
 
     # Verifier thinking budgets remain minimal=1024 and schemas enforce evidence_trace first
     assert get_role_capability_profile("adjudication_verifier").default_thinking_budget == 1024

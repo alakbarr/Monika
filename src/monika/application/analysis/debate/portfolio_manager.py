@@ -39,11 +39,11 @@ async def make_portfolio_decision(
     schema = {
         "type": "object",
         "properties": {
-            "approval": {"type": "boolean"},
-            "recommended_risk_multiplier": {"type": "number"},
             "reason": {"type": "string"},
+            "recommended_risk_multiplier": {"type": "number"},
+            "approval": {"type": "boolean"},
         },
-        "required": ["approval", "recommended_risk_multiplier", "reason"],
+        "required": ["reason", "recommended_risk_multiplier", "approval"],
     }
 
     try:

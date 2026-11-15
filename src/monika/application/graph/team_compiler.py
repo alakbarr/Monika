@@ -516,11 +516,38 @@ class TeamCompiler:
                 "veto_reasons": [f"Fail-closed: no roles configured for desk '{desk_id}'"],
             }
 
-        logger.info(
-            f"[TeamCompiler] Executing desk swarm '{cfg.desk_name}' ({len(cfg.roles)} roles) for {symbol} concurrently..."
-        )
-        tasks = [cls.execute_role_analysis(r, symbol, fact_sheet, settings) for r in cfg.roles]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        logger.info(f"[TeamCompiler] Executing desk swarm '{cfg.desk_name}' ({len(cfg.roles)} roles) for {symbol}...")
+        analyst_roles = [
+            r
+            for r in cfg.roles
+            if "lead" not in r.role_id.lower() and "chief" not in r.role_id.lower() and "head" not in r.role_id.lower()
+        ]
+        lead_roles = [
+            r
+            for r in cfg.roles
+            if "lead" in r.role_id.lower() or "chief" in r.role_id.lower() or "head" in r.role_id.lower()
+        ]
+
+        role_results_map: Dict[str, Any] = {}
+        if analyst_roles:
+            analyst_tasks = [cls.execute_role_analysis(r, symbol, fact_sheet, settings) for r in analyst_roles]
+            analyst_results = await asyncio.gather(*analyst_tasks, return_exceptions=True)
+            for r_def, r_res in zip(analyst_roles, analyst_results):
+                role_results_map[r_def.role_id] = r_res
+
+        if lead_roles:
+            lead_fact_sheet: Dict[str, Any] = (
+                dict(fact_sheet) if isinstance(fact_sheet, dict) else {"raw_fact_sheet": fact_sheet}
+            )
+            lead_fact_sheet["desk_analyst_reports"] = {
+                rid: res for rid, res in role_results_map.items() if isinstance(res, dict)
+            }
+            lead_tasks = [cls.execute_role_analysis(r, symbol, lead_fact_sheet, settings) for r in lead_roles]
+            lead_results = await asyncio.gather(*lead_tasks, return_exceptions=True)
+            for r_def, r_res in zip(lead_roles, lead_results):
+                role_results_map[r_def.role_id] = r_res
+
+        results = [role_results_map[r.role_id] for r in cfg.roles]
 
         valid_roles: Dict[str, Any] = {}
         bull_count = 0

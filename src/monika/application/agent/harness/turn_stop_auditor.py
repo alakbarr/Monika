@@ -312,7 +312,7 @@ class TurnStopAuditor:
             slop_verdict = AntiSlopQualityGate.evaluate(
                 final_text,
                 stage_name=stage_name,
-                require_quantitative_grounding=(domain_profile == "trading" and not has_schema),
+                require_quantitative_grounding=(domain_profile in ("trading", "subagent") and not has_schema),
                 forbid_emojis=(domain_profile in ("trading", "coding")),
             )
             if not slop_verdict.passed:

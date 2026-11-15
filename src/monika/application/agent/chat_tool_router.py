@@ -59,6 +59,7 @@ class ChatToolRouter:
         r"ruff|pyright|mypy|lint|merge\s*conflict|pull\s*request|"
         r"python\s*(?:script|file|module|test)|"
         r"git\s+(?:status|diff|log|show|commit|add|checkout|branch|stash)|"
+        r"(?:review|audit|periksa|analisis|cek|debug|trace)\s+(?:kode|code|fungsi|function|modul|module|class|file|arsitektur|architecture|implementasi)|"
         r"perbaiki\s+(?:kode|code|test|pytest|error|bug|file)|"
         r"benerin\s+(?:kode|code|test|pytest|error|bug|file))\b"
         r"|(?:^|[\s(/])(?:src|tests|scripts)/|\.py\b",

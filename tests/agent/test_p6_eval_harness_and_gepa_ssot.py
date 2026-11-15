@@ -109,7 +109,7 @@ def test_p6_small_and_free_model_parity_across_domains() -> None:
         assert f"{DEFAULT_MIN_RR_RATIO:.2f}" in compiled.system_prompt
         assert f"{DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT:.1f}%" in compiled.system_prompt
         assert "OUTPUT CONTRACT" in compiled.system_prompt
-        assert "PRE-ANSWER 3-POINT SELF-CHECK" in compiled.block4_scaffold
+        assert "<epistemic_verification_and_stopping_rubric>" in compiled.block4_scaffold
 
     # 2. Non-trading isolation across coding, research, and os_cua on BOTH FULL and COMPACT models
     for role, domain in (

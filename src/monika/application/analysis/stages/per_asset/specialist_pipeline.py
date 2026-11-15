@@ -299,8 +299,9 @@ class SpecialistPipelineMixin:
             SPECIALIST_RESPONSE_SCHEMA_EXTENDED = {
                 "type": "object",
                 "properties": {
-                    "directional_bias": {"type": "string", "enum": ["BULLISH", "BEARISH", "NEUTRAL"]},
-                    "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"]},
+                    "analysis": {"type": "string"},
+                    "key_evidence": {"type": "array", "items": {"type": "string"}},
+                    "invalidation_condition": {"type": "string"},
                     "recommended_entry_zone": {
                         "type": "object",
                         "properties": {
@@ -340,11 +341,10 @@ class SpecialistPipelineMixin:
                     "quote_currency_bias": {"type": "string"},
                     "dxy_alignment": {"type": "string"},
                     "priced_in_risk": {"type": "string"},
-                    "key_evidence": {"type": "array", "items": {"type": "string"}},
-                    "invalidation_condition": {"type": "string"},
-                    "analysis": {"type": "string"},
+                    "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"]},
+                    "directional_bias": {"type": "string", "enum": ["BULLISH", "BEARISH", "NEUTRAL"]},
                 },
-                "required": ["directional_bias", "confidence", "key_evidence", "invalidation_condition", "analysis"],
+                "required": ["analysis", "key_evidence", "invalidation_condition", "confidence", "directional_bias"],
             }
 
             async def run_specialist_with_schema(client, role_desc, data_view, *, spec_task_role: str = ""):
@@ -597,13 +597,18 @@ class SpecialistPipelineMixin:
             # Specialist Distillation Contract: compact reports to prevent context bloat
             from monika.application.agent.harness.anti_slop_gate import smart_distill_text
 
-            def _distill_specialist_report(rep: Any, max_chars: int = 500) -> str:
+            def _distill_specialist_report(rep: Any, max_chars: int = 900) -> str:
                 if not isinstance(rep, dict):
                     return smart_distill_text(str(rep), max_chars=max_chars)
                 raw_summary = str(rep.get("analysis") or rep.get("summary") or rep.get("rationale") or "")
                 distilled = {
                     "bias": rep.get("directional_bias", "NEUTRAL"),
                     "conf": rep.get("confidence", "LOW"),
+                    "invalidation": rep.get("invalidation_condition"),
+                    "dxy_alignment": rep.get("dxy_alignment"),
+                    "priced_in_risk": rep.get("priced_in_risk"),
+                    "cot": rep.get("cot_net_position"),
+                    "retail": rep.get("retail_positioning"),
                     "zone": rep.get("recommended_entry_zone") or rep.get("nearest_entry_zone"),
                     "sl": rep.get("structural_sl"),
                     "signals": (rep.get("key_signals") or rep.get("signals") or rep.get("key_evidence") or [])[:5],
@@ -840,7 +845,7 @@ class SpecialistPipelineMixin:
             SECOND_OPINION_SCHEMA = {
                 "type": "object",
                 "properties": {
-                    "agree": {"type": "boolean"},
+                    "reason": {"type": "string"},
                     "disagreement_category": {
                         "type": "string",
                         "enum": [
@@ -853,18 +858,18 @@ class SpecialistPipelineMixin:
                             "other",
                         ],
                     },
-                    "reason": {"type": "string"},
+                    "agree": {"type": "boolean"},
                 },
-                "required": ["agree", "disagreement_category", "reason"],
+                "required": ["reason", "disagreement_category", "agree"],
             }
             from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
 
             min_rr = float(self.settings.get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5))
             base_sys = (
                 "You are a skeptical second-opinion risk reviewer. Independently sanity-check "
-                f"this trade using ONLY the structured facts given. disagree=true if: R:R < {min_rr:.1f}, "
+                f"this trade using ONLY the structured facts given. Set agree=false (and specify the exact disagreement_category and quantitative reason) if: R:R < {min_rr:.1f}, "
                 "confluence_score seems unsupported by listed factors, priced_in_score >= 7 without "
-                "clear justification in rationale, or rationale contradicts SL/TP direction."
+                "clear justification in rationale, or rationale contradicts SL/TP direction. Otherwise set agree=true and disagreement_category='none'."
             )
             anchored_sys = PromptCompiler.compile_role_system_prompt(
                 base_sys,

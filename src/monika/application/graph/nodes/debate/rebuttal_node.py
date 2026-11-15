@@ -127,8 +127,8 @@ async def rebuttal_node(state: TradingState, config: Optional[RunnableConfig] = 
 
                 rebuttal_res = bear_reb if is_sell else bull_reb
                 return sym, {
-                    "bull_rebuttal": rebuttal_res,
-                    "bear_rebuttal": rebuttal_res,
+                    "bull_rebuttal": bull_reb,
+                    "bear_rebuttal": bear_reb,
                     "rebuttal": rebuttal_res,
                     "pro_rebuttal": rebuttal_res,
                     "turn": new_turn,

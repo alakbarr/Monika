@@ -52,17 +52,24 @@ LESSON_TAG_TAXONOMY = [
 REFLECTION_SCHEMA = {
     "type": "object",
     "properties": {
-        "reflection_text": {"type": "string"},
-        "lesson_tags": {"type": "array", "items": {"type": "string", "enum": LESSON_TAG_TAXONOMY}},
-        "specific_lesson": {"type": "string"},
-        "next_trade_adjustment": {"type": "string"},
-        "alpha_lesson": {"type": "string"},
         "process_was_sound": {
             "type": "boolean",
             "description": (
                 "TRUE if the original decision was logical based on information available AT THAT TIME, "
                 "REGARDLESS of the final outcome. FALSE if the decision was process-flawed (e.g. "
                 "confluence was actually weak, ignored evident red flags)."
+            ),
+        },
+        "macro_thesis_correct": {
+            "type": "boolean",
+            "description": "True if core macro thesis proved correct, regardless of trade result",
+        },
+        "synthesis_adjudication_sound": {
+            "type": "boolean",
+            "description": (
+                "TRUE if final synthesis (specialist conflict adjudication, trust_weight assignment, "
+                "debate judge decision) was logical based on specialist reports available AT THAT TIME -- "
+                "separate from whether the raw underlying data was accurate."
             ),
         },
         "outcome_process_classification": {
@@ -80,18 +87,11 @@ REFLECTION_SCHEMA = {
                 "outcome MUST be '*_bad_outcome' ('good_process_bad_outcome' or 'bad_process_bad_outcome')."
             ),
         },
-        "macro_thesis_correct": {
-            "type": "boolean",
-            "description": "True if core macro thesis proved correct, regardless of trade result",
-        },
-        "synthesis_adjudication_sound": {
-            "type": "boolean",
-            "description": (
-                "TRUE if final synthesis (specialist conflict adjudication, trust_weight assignment, "
-                "debate judge decision) was logical based on specialist reports available AT THAT TIME -- "
-                "separate from whether the raw underlying data was accurate."
-            ),
-        },
+        "reflection_text": {"type": "string"},
+        "specific_lesson": {"type": "string"},
+        "next_trade_adjustment": {"type": "string"},
+        "alpha_lesson": {"type": "string"},
+        "lesson_tags": {"type": "array", "items": {"type": "string", "enum": LESSON_TAG_TAXONOMY}},
     },
     "required": [
         "reflection_text",
@@ -614,10 +614,17 @@ class TradeReflector:
                         tags = json.loads(getattr(reflection, "lesson_tags", "[]") or "[]")
                         primary_tag = tags[0] if tags else "execution_flaw"
 
-                        if is_breakeven_or_flat or primary_tag == "well_executed_setup":
+                        if (
+                            is_breakeven_or_flat
+                            or primary_tag == "well_executed_setup"
+                            or getattr(reflection, "process_was_sound", False) is True
+                            or getattr(reflection, "outcome_process_classification", "") == "good_process_bad_outcome"
+                        ):
                             logger.info(
                                 f"[TradeReflector] Skipping negative constraint for {reflection.symbol} "
-                                f"due to neutral/breakeven outcome (pnl_r={pnl_r_val}, primary_tag={primary_tag})"
+                                f"(pnl_r={pnl_r_val}, primary_tag={primary_tag}, "
+                                f"process_was_sound={getattr(reflection, 'process_was_sound', None)}, "
+                                f"classification={getattr(reflection, 'outcome_process_classification', None)})"
                             )
                         else:
                             constraint_text = (

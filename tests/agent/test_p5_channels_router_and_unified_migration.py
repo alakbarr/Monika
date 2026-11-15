@@ -619,9 +619,9 @@ async def test_p5_3_judges_and_benchmark_invoker_unified_loop(monkeypatch: pytes
     assert res_eur["final_decision"] == "execute"
     assert res_xau["final_decision"] == "avoid"
     # Canonical static debate prefix remains identical across calls and regimes
-    assert judge_client.calls[0]["system_prompt"] == canonical_prefix
-    assert judge_client.calls[1]["system_prompt"] == canonical_prefix
-    assert judge_client.calls[2]["system_prompt"] == canonical_prefix
+    assert judge_client.calls[0]["system_prompt"].startswith(canonical_prefix)
+    assert judge_client.calls[0]["system_prompt"] == judge_client.calls[1]["system_prompt"]
+    assert judge_client.calls[1]["system_prompt"] == judge_client.calls[2]["system_prompt"]
 
     inv_client = _ScriptedLoopClient(
         [

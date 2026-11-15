@@ -627,7 +627,7 @@ class FundamentalStage:
                 "- `get_crypto_context`: fetch crypto derivatives and funding rates.\n"
                 "You can execute these bundle tools in Turn 1, then immediately synthesize and call `submit_fundamental_brief`."
             )
-            agentic_max_turns = self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 25)
+            agentic_max_turns = self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 30)
             stage1_max_turns = agentic_max_turns
             prefetch_satisfied_tools = set()
         else:
@@ -637,8 +637,8 @@ class FundamentalStage:
             pruned_tools = prune_stage1_tools(base_tools, prefetch_satisfied_tools)
             tools_to_use = minify_tool_definitions(pruned_tools)
 
-            # Turn budget: 4 turns when prefetch is complete (synthesis + validation handling), 6 turns if fallback tools required.
-            stage1_max_turns = 4 if is_prefetch_healthy else 6
+            # Turn budget: 8 turns when prefetch is complete (synthesis + validation handling), 12 turns if fallback tools required.
+            stage1_max_turns = 8 if is_prefetch_healthy else 12
 
         for attempt in range(max_retries):
             try:
@@ -751,6 +751,16 @@ class FundamentalStage:
                 logger.error(msg)
                 await self._log(session, msg, category="error")
                 if self.settings.get("analysis", {}).get("enable_fallback_brief", True):
+                    if not prefetched_json:
+                        try:
+                            bundler = Stage1DataBundler(session, self.settings)
+                            prefetch_res = await bundler.prefetch_all_data()
+                            if isinstance(prefetch_res, tuple) and len(prefetch_res) >= 1:
+                                prefetched_json = prefetch_res[0]
+                            elif isinstance(prefetch_res, str):
+                                prefetched_json = prefetch_res
+                        except Exception as pf_err:
+                            logger.warning(f"Fallback prefetch failed: {pf_err}")
                     brief = await self._generate_deterministic_fallback_brief(
                         session, prefetched_json, weekend_btc_only_mode
                     )
@@ -778,6 +788,16 @@ class FundamentalStage:
         if brief is None and not result.get("is_deterministic_fallback"):
             logger.warning("LLM run completed but no fresh brief was saved. Generating deterministic fallback brief.")
             if self.settings.get("analysis", {}).get("enable_fallback_brief", True):
+                if not prefetched_json:
+                    try:
+                        bundler = Stage1DataBundler(session, self.settings)
+                        prefetch_res = await bundler.prefetch_all_data()
+                        if isinstance(prefetch_res, tuple) and len(prefetch_res) >= 1:
+                            prefetched_json = prefetch_res[0]
+                        elif isinstance(prefetch_res, str):
+                            prefetched_json = prefetch_res
+                    except Exception as pf_err:
+                        logger.warning(f"Fallback prefetch failed: {pf_err}")
                 brief = await self._generate_deterministic_fallback_brief(
                     session, prefetched_json, weekend_btc_only_mode
                 )
@@ -792,6 +812,22 @@ class FundamentalStage:
         _debate_outcome = {}
         if brief and not result.get("is_deterministic_fallback"):
             _debate_outcome = await self._run_macro_debate(session, brief, prefetched_data=prefetched_json)
+
+        # Independent Verification ALWAYS runs on every non-fallback brief
+        verifier_result: Dict[str, Any] = {}
+        if brief and not result.get("is_deterministic_fallback"):
+            try:
+                verifier_result = await verify_fundamental_brief(session, brief, self.settings)
+                if verifier_result.get("unjustified_confidence"):
+                    cap = verifier_result.get("recommended_confidence_cap", 0.75)
+                    brief.confidence = min(brief.confidence or 0.7, cap)
+                    b_data = json.loads(brief.structured_json) if brief.structured_json else {}
+                    b_data["confidence"] = brief.confidence
+                    brief.structured_json = json.dumps(b_data)
+                    await session.commit()
+                    logger.info(f"Fundamental Stage confidence adjusted to {brief.confidence} by verifier (cap={cap})")
+            except Exception as e:
+                logger.debug(f"Verifier step failed: {e}")
 
         # Logika Eskalasi: Panggil model lebih pintar jika confidence rendah
         escalation_model = analysis_cfg.get("fundamental_model_escalation", "")
@@ -817,39 +853,24 @@ class FundamentalStage:
                 should_escalate = True
                 escalation_trigger_reason = "Macro Debate detected internal hallucination in initial brief"
 
-            # [NEW] Independent Verification
-            try:
-                verifier_result = await verify_fundamental_brief(session, brief, self.settings)
-                if not verifier_result.get("internally_consistent", True):
-                    should_escalate = True
-                    escalation_trigger_reason = (
-                        f"Verifier flagged contradictions: {', '.join(verifier_result.get('contradictions_found', []))}"
-                    )
-                elif not verifier_result.get("counter_thesis_is_substantive", True):
-                    should_escalate = True
-                    escalation_trigger_reason = (
-                        "Verifier flagged that counter thesis is NOT substantive or falsifiable."
-                    )
+            if not verifier_result.get("internally_consistent", True):
+                should_escalate = True
+                escalation_trigger_reason = (
+                    f"Verifier flagged contradictions: {', '.join(verifier_result.get('contradictions_found', []))}"
+                )
+            elif not verifier_result.get("counter_thesis_is_substantive", True):
+                should_escalate = True
+                escalation_trigger_reason = "Verifier flagged that counter thesis is NOT substantive or falsifiable."
 
-                if (
-                    brief
-                    and brief.content_markdown
-                    and "[SYSTEM FLAG: Brief force-accepted with unresolved errors" in brief.content_markdown
-                ):
-                    should_escalate = True
-                    escalation_trigger_reason = (
-                        "Tool Executor flagged the brief as force-accepted with unresolved completeness/schema errors."
-                    )
-                elif verifier_result.get("unjustified_confidence"):
-                    cap = verifier_result.get("recommended_confidence_cap", 0.75)
-                    brief.confidence = min(brief.confidence or 0.7, cap)
-                    b_data = json.loads(brief.structured_json) if brief.structured_json else {}
-                    b_data["confidence"] = brief.confidence
-                    brief.structured_json = json.dumps(b_data)
-                    await session.commit()
-                    logger.info(f"Fundamental Stage confidence adjusted to {brief.confidence} by verifier (cap={cap})")
-            except Exception as e:
-                logger.debug(f"Verifier step failed: {e}")
+            if (
+                brief
+                and brief.content_markdown
+                and "[SYSTEM FLAG: Brief force-accepted with unresolved errors" in brief.content_markdown
+            ):
+                should_escalate = True
+                escalation_trigger_reason = (
+                    "Tool Executor flagged the brief as force-accepted with unresolved completeness/schema errors."
+                )
 
             if not should_escalate:
                 try:

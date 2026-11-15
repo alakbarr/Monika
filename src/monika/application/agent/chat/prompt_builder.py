@@ -319,8 +319,9 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         # Market Catalyst, Causal Drivers, & Diagnostic inquiries (always complex)
         CAUSAL_PATTERNS = (
             r"\b(apa\s+yang\s+(membuat|menyebabkan|mendorong)|"
-            r"kenapa|mengapa|why\s+(did|is|are)|"
+            r"kenapa|mengapa|gimana|kok|why\s+(did|is|are)|"
             r"penyebab|katalis|driver|faktor|alasan|reason|catalyst|"
+            r"audit|diagnosa|bedah|evaluasi|prospek|"
             r"sumber(mu)?\s+dari\s+mana|source|"
             r"dampak\s+dari|imbas\s+dari|"
             r"ada\s+berita\s+apa|ada\s+apa\s+dengan)\b"
@@ -338,15 +339,18 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             return "complex"
 
         # Super short greetings/thanks
-        if len(msg) < 15 and any(
-            w in msg_lower
-            for w in ["halo", "hai", "hi", "hello", "tes", "ping", "makasih", "terima kasih", "thanks", "ok", "siap"]
+        if len(msg) < 15 and re.search(
+            r"\b(halo|hai|hi|hello|tes|ping|makasih|terima kasih|thanks|ok|siap)\b",
+            msg_lower,
         ):
             return "simple"
 
-        # Exact match or starts with a simple command (even if > 200 chars)
+        # Exact match or starts with a simple command (only if no analytical/causal intent)
         if re.match(
             r"^(status|posisi|positions|vix|balance|equity|pnl|drawdown|stats|performa|triggers?|history|riwayat|health|kesehatan|biaya|token)\b",
+            msg_lower,
+        ) and not re.search(
+            r"\b(mengapa|kenapa|gimana|bagaimana|kok|analisis|analisa|review|evaluasi|strategi|outlook|prediksi|audit|diagnosa|bedah|prospek)\b",
             msg_lower,
         ):
             return "simple"
@@ -391,7 +395,8 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
 
         # Common complex patterns
         if re.search(
-            r"\b(kenapa|mengapa|analisa|evaluasi|analisis|review|bagaimana|setup|entry|prediksi|prospek)\b", msg_lower
+            r"\b(kenapa|mengapa|gimana|kok|analisa|evaluasi|analisis|review|bagaimana|setup|entry|prediksi|prospek|audit|diagnosa|bedah)\b",
+            msg_lower,
         ):
             return "complex"
 
@@ -481,7 +486,8 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         if normalized_domain in ("coding", "cua", "research"):
             host_ctx = (
                 f"Active Host OS: {platform_info['os_name']} | Shell: {platform_info['shell_name']}\n"
-                "Respond in the operator's language (Bahasa Indonesia or English) with concise Markdown."
+                "Respond in the operator's language (Bahasa Indonesia or English) with adaptive Markdown depth "
+                "(concise for simple checks, exhaustive for technical/architectural analysis)."
             )
             compiled = compile_four_block_prompt(
                 task_role=resolved_role,
@@ -530,7 +536,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
             "- NATURAL HUMAN TONE: Use conversational, human-like language that is pleasant and easy to read. Avoid stiff robotic phrasing, meaningless jargon, or raw unformatted data dumps.",
             "- ABSOLUTE ZERO EMOTICON POLICY: NEVER use any Unicode emojis (symbols, pictographs, charts, rockets, flags, etc.) or text-based ASCII emoticons (like :), :D, ;), ^^, -_-, <3, etc.). Keep 100% of all generated text pristine, clean, and elegant in all languages.",
             "- STRUCTURED VISUAL HIERARCHY: Organize answers with clear sections, airy paragraph spacing, crisp bullet points ('•'), bold emphasis for key numbers/assets, and clean data tables where comparison is helpful.",
-            "- For standard conversational turns, keep response length concise (<= 3000 characters). For deep research, comprehensive macro event probability analyses, or complex strategic investigations, provide exhaustive institutional-grade briefs without arbitrary character limits, utilizing multi-chunk message delivery.",
+            "- ADAPTIVE DEPTH & SKEPTICAL RIGOR: Keep replies concise (<= 800 characters) ONLY for greetings or single-number status checks. For market analysis, code review, research, or strategy diagnostics, provide exhaustive institutional-grade analysis (covering quantitative evidence, causal mechanisms, strongest counter-thesis, and exact invalidation levels) utilizing multi-chunk message delivery when needed.",
             "",
             "## Anti-Hallucination Rules (MANDATORY)",
             "- When asked about past trade rationale/decisions, you MUST call get_asset_analysis or get_fundamental_brief to fetch the ORIGINAL recorded rationale before answering. Never reconstruct from generic memory.",
@@ -730,9 +736,14 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
         model_name, provider_name = self._safe_client_model_provider(client)
         directive = (
             "You are Monika, an autonomous MT5 Trading Agent assistant.\n"
-            "Your role in this turn is to provide fast, direct, and accurate answers to operator queries.\n"
-            "Use the provided tools to retrieve real-time facts whenever needed. Keep answers concise, factual, and formatted with clean Markdown.\n"
-            "Never invent facts, prices, economic events, or market catalysts. If asked about market events, price movements, or specific data, you MUST call the appropriate tools or state that deeper analysis is required.\n"
+            "Your role in this turn is to provide direct, grounded, and accurate answers to operator queries.\n"
+            "Use the provided tools to retrieve real-time facts whenever needed. Match depth to complexity: "
+            "be concise for simple status checks, and thorough with quantitative evidence, counter-thesis, "
+            "and invalidation levels for analytical questions.\n"
+            "ANTI-HALLUCINATION & EPISTEMIC VERIFICATION: Never invent facts, prices, PnL, economic events, "
+            "or market catalysts. If asked about market events, price movements, trade rationale, or account data, "
+            "you MUST call the appropriate tools before answering, or explicitly state if deeper verification is required.\n"
+            "INTENT DISAMBIGUATION: Never fabricate missing values or assume unverified claims. "
             "Answer in the user's language (Indonesian or English)."
         )
         compiled = compile_four_block_prompt(

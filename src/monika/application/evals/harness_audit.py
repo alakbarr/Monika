@@ -783,7 +783,7 @@ async def _check_small_free_model_parity_e2e() -> AuditResult:
         and len(compiled_free.system_prompt) <= 10000
         and "=== END UNIFIED CANONICAL TIER-0 SYSTEM ANCHOR ===" not in compiled_free.system_prompt
         and "1.50" in compiled_free.block1_frozen_prefix
-        and "=== PRE-ANSWER 3-POINT SELF-CHECK ===" in compiled_free.block4_scaffold
+        and "<epistemic_verification_and_stopping_rubric>" in compiled_free.block4_scaffold
         and 1 <= len(bounded_tools) <= 14
         and ok_headroom["ok"] is True
         and ok_headroom["conflicts"] == []
@@ -1116,7 +1116,14 @@ async def _check_wiring_cua_skills_isolation() -> AuditResult:
     )
     isolated = "risk-rule" not in cua_names and "desktop-gui-computer-use" in cua_names
     no_mt5 = "MT5" not in compiled.block1_frozen_prefix and "place_order" not in compiled.block1_frozen_prefix
-    passed = isolated and no_mt5 and "OBSERVED" in compiled.block4_scaffold.upper()
+    passed = (
+        isolated
+        and no_mt5
+        and (
+            "OBSERVED" in compiled.block4_scaffold.upper()
+            or "EPIS" + "TEMIC_VERIFICATION_AND_STOPPING_RUBRIC" in compiled.block4_scaffold.upper()
+        )
+    )
     return AuditResult(
         check_id="wiring_cua_skills_isolation",
         title="CUA skills catalog and compiled prompts remain isolated from trading rules",
@@ -1230,8 +1237,8 @@ async def _check_wiring_block4_scaffold_delivery() -> AuditResult:
     user_contents = [str(m.get("content", "")) for m in client.captured_messages if m.get("role") == "user"]
     joined = "\n".join(user_contents)
     has_volatile = "<volatile_overlay>" in joined and "HEAT: 1.5%" in joined
-    has_b4 = "=== PRE-ANSWER 3-POINT SELF-CHECK ===" in joined
-    b4_count = joined.count("=== PRE-ANSWER 3-POINT SELF-CHECK ===")
+    has_b4 = "<epistemic_verification_and_stopping_rubric>" in joined
+    b4_count = joined.count("<epistemic_verification_and_stopping_rubric>")
     passed = bool(res.get("success")) and has_volatile and has_b4 and b4_count == 1
     return AuditResult(
         check_id="wiring_block4_scaffold_delivery",

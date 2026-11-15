@@ -1128,7 +1128,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
         )
         CONTAMINATION_HARD_BLOCK_THRESHOLD = 0.4  # Hard block ceiling lowered from 0.5 to 0.4 for strict risk isolation
 
-        if not is_safe and contamination_risk >= CONTAMINATION_HARD_BLOCK_THRESHOLD:
+        if not is_safe or contamination_risk >= CONTAMINATION_HARD_BLOCK_THRESHOLD:
             self.submit_attempts += 1
             logger.warning(
                 f"Brief REJECTED (contamination_risk={contamination_risk:.2f}, attempt {self.submit_attempts}): "

@@ -651,9 +651,9 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         )
 
         stage2_max_turns = (
-            self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 25)
+            self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 30)
             if is_agentic
-            else getattr(active_client, "max_tool_turns", 10)
+            else getattr(active_client, "max_tool_turns", 15)
         )
 
         result = await active_client.run_agent(

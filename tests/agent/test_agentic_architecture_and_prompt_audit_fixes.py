@@ -244,8 +244,8 @@ def test_model_discipline_and_execution_discipline_domain_isolation() -> None:
             include_skills_index=False,
         )
         assert "14-point" not in compiled.block1_frozen_prefix
-        assert "PRE-ANSWER 3-POINT SELF-CHECK" in compiled.block4_scaffold
-        assert "PRE-ANSWER 3-POINT SELF-CHECK" in compiled.user_message
+        assert "<epistemic_verification_and_stopping_rubric>" in compiled.block4_scaffold
+        assert "<epistemic_verification_and_stopping_rubric>" in compiled.user_message
         assert compiled.domain_profile == profile_name
 
 

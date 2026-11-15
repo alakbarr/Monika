@@ -11,6 +11,10 @@ logger = logging.getLogger("TradingAgent.MacroJudge")
 JUDGE_SCHEMA = {
     "type": "object",
     "properties": {
+        "rationale": {
+            "type": "string",
+            "description": "Detailed explanation of why one thesis prevailed over the other based on macro data.",
+        },
         "bull_arguments_score": {
             "type": "integer",
             "minimum": 1,
@@ -22,10 +26,6 @@ JUDGE_SCHEMA = {
             "minimum": 1,
             "maximum": 10,
             "description": "Objective score (1-10) for the Risk-Off / Dollar-Bull thesis based on empirical data quality.",
-        },
-        "rationale": {
-            "type": "string",
-            "description": "Detailed explanation of why one thesis prevailed over the other based on macro data.",
         },
         "winner": {
             "type": "string",
@@ -48,9 +48,9 @@ JUDGE_SCHEMA = {
         },
     },
     "required": [
+        "rationale",
         "bull_arguments_score",
         "bear_arguments_score",
-        "rationale",
         "winner",
         "dxy_bias",
         "risk_asset_bias",

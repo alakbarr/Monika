@@ -445,12 +445,19 @@ class ChatAgent(
 
         # Trading interceptors (pause/resume/ad-hoc LangGraph rerun) apply strictly in trading domain
         if preference == "auto" and domain_profile == "trading":
-            # Check for direct conversational pause / resume command
-            pause_match = re.search(
-                r"\b(?:pause|jeda|hentikan\s+trading|stop\s+trading)\b", clean_message, re.IGNORECASE
+            is_question_msg = "?" in clean_message or bool(
+                re.match(r"^\s*(?:apakah|kenapa|mengapa|gimana|bagaimana|kapan|apa)\b", clean_message, re.I)
             )
-            resume_match = re.search(
-                r"\b(?:resume|lanjutkan\s+trading|start\s+trading)\b", clean_message, re.IGNORECASE
+            # Check for direct conversational pause / resume command (never trigger on questions)
+            pause_match = (
+                None
+                if is_question_msg
+                else re.search(r"\b(?:pause|jeda|hentikan\s+trading|stop\s+trading)\b", clean_message, re.IGNORECASE)
+            )
+            resume_match = (
+                None
+                if is_question_msg
+                else re.search(r"\b(?:resume|lanjutkan\s+trading|start\s+trading)\b", clean_message, re.IGNORECASE)
             )
             if pause_match:
                 pending = self._create_pending_action(
@@ -699,8 +706,9 @@ class ChatAgent(
                 except asyncio.CancelledError:
                     pass
 
+        active_interface = str(getattr(self, "interface", "telegram") or "telegram").lower()
         reply_text = response.get("reply", "Maaf, saya tidak dapat memproses permintaan ini.")
-        reply_text = _sanitize_chat_format(reply_text)
+        reply_text = _sanitize_chat_format(reply_text, interface=active_interface)
         pending = None
         proposed_call = response.get("proposed_action")
 
@@ -871,7 +879,7 @@ class ChatAgent(
 
             if retry_response.get("tool_calls_made", 0) > 0:
                 response = retry_response
-                reply_text = _sanitize_chat_format(response.get("reply", reply_text))
+                reply_text = _sanitize_chat_format(response.get("reply", reply_text), interface=active_interface)
                 proposed_call = response.get("proposed_action")
             else:
                 # Retry tetap tidak memanggil tool — jangan biarkan klaim tanpa dasar sampai ke user.

@@ -17,11 +17,11 @@ MAX_HISTORY_CHARS = 32000  # ~8k tokens at ~4 characters/token
 SESSION_TIMEOUT_HOURS = 24  # Jeda >24 jam memutus rantai riwayat sesi lama
 
 
-def _sanitize_chat_format(text: str) -> str:
-    return _sanitize_telegram_format_impl(text)
+def _sanitize_chat_format(text: str, *, interface: str = "telegram") -> str:
+    return _sanitize_telegram_format_impl(text, interface=interface)
 
 
-def _sanitize_telegram_format_impl(text: str) -> str:
+def _sanitize_telegram_format_impl(text: str, *, interface: str = "telegram") -> str:
     """
     Sanitasi respon teks agar 100% bebas dari emoticon dan kompatibel dengan Telegram/Web Markdown:
     1. Konversi heading markdown (#, ##, ###, ####) menjadi *Judul* (Bold) untuk Telegram fallback.
@@ -51,8 +51,9 @@ def _sanitize_telegram_format_impl(text: str) -> str:
     except Exception:
         pass
 
-    # 2. Konversi heading markdown (#, ##, ###) menjadi *Judul* (Bold)
-    text = re.sub(r"(?m)^#{1,6}\s*(.+?)\s*$", r"*\1*", text)
+    # 2. Konversi heading markdown (#, ##, ###) menjadi *Judul* (Bold) hanya untuk Telegram
+    if interface == "telegram":
+        text = re.sub(r"(?m)^#{1,6}\s*(.+?)\s*$", r"*\1*", text)
 
     # 3. Bersihkan tag model yang mungkin dihalusinasikan oleh LLM di akhir teks
     text = re.sub(

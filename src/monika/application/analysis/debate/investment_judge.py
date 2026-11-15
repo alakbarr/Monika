@@ -188,9 +188,10 @@ BRIER SCORE CALIBRATION WEIGHING (Subsystem 4):
 - The analyst with lower Brier score has superior empirical calibration; give their arguments proportionally higher weight.
 
 DIRECTIONAL ADJUDICATION RULES:
-- ANTI-FENCE-SITTING MANDATE:
-  * Do not default to 'avoid' simply because of market uncertainty or opposing views in debate. A valid edge with positive expected value and favorable R:R must be executed.
-  * 'avoid' is strictly reserved for: 1) direct conflict with hard macro regime shifts, 2) incoherent bracket geometry, 3) equilibrium chop dead-zones, or 4) risk multiplier < 0.20.
+- CALIBRATED EXPECTED-VALUE & FALSIFICATION ADJUDICATION PROTOCOL:
+  * Evaluate Bull and Bear arguments symmetrically on empirical evidence, structural geometry, and expected value.
+  * APPROVE ('buy'/'sell') with calibrated risk_multiplier (0.50-1.0) when the primary thesis demonstrates verified structural edge (R:R >= 1.50, SL >= 1.0x H4 ATR outside noise floor) and the dissenter's critique reflects minor macro uncertainty already compensated by position sizing.
+  * REJECT ('avoid', risk_multiplier = 0.0) decisively when the dissenter proves a structural or factual defect: invalidation level already breached, entry inside EQUILIBRIUM_DEAD_ZONE_CHOP, net R:R after spread < 1.50, priced-in exhaustion >= 8 without post-release sweep confirmation, or Tier-1 news release within < 60 minutes.
 - INTRADAY ADR GEOMETRY & R:R COMPLIANCE (CRITICAL):
   * Any bracket with net R:R >= 1.50 (including LONG_OPTION_A and SHORT_OPTION_B with R:R = 1.50 - 1.65) and SL >= 1.0x H4 ATR (or ADR-harmonized floor >= 0.95x ATR / <= 0.50x ADR) is 100% COMPLIANT with Monika's intraday ADR geometry.
   * NEVER reject or downgrade a trade solely because R:R is 1.50 - 1.70 instead of R:R >= 1.75 or R:R >= 2.00.
@@ -258,12 +259,11 @@ Before adjusting any risk multiplier or proposing level adjustments, verify:
 2. Does the proposed Stop Loss violate the 1.0x ATR minimum distance from entry?
 3. If the counter-argument is purely rhetorical without factual data basis, do NOT penalize the trade — maintain risk_multiplier = 1.0.
 
-ASYMMETRIC EDGE & RISK-SCALING PROTOCOL (DO NOT DEFAULT TO AVOID):
-Financial markets inherently carry risk and dissenting arguments can always be made. If the trade proposal satisfies canonical structural criteria (R:R >= 1.50, structural SL outside 1.0x ATR noise floor, clear dealing range discount/premium alignment):
-- DO NOT DEFAULT TO AVOID simply because Bull and Bear are evenly matched or macro uncertainty exists.
-- If the thesis has a positive structural edge but carries macroeconomic or timing uncertainty, you MUST APPROVE the trade with scaled-down risk (risk_multiplier between 0.50 and 0.75).
-- You are ONLY permitted to declare final_decision = 'avoid' (risk_multiplier = 0.0) if the dissenter proves a catastrophic factual failure: e.g. key market structure level already broken, major high-impact CPI/NFP event in < 1 hour, or extreme orderbook illiquidity.
-- Preserving profitable expectancy: Capturing high-probability R:R >= 1.50 setups with controlled position sizing is superior to paralyzing the system into 100% avoid.
+CALIBRATED EXPECTED-VALUE & RISK-SCALING PROTOCOL:
+Evaluate the trade proposal objectively against structural criteria (R:R >= 1.50, structural SL >= 1.0x H4 ATR noise floor, clear dealing range discount/premium alignment, and priced-in risk):
+- APPROVE with calibrated risk (risk_multiplier between 0.50 and 1.0) when structural edge is verified and dissenting concerns are non-fatal macro or timing uncertainties compensated by sizing.
+- REJECT ('avoid', risk_multiplier = 0.0) when the dissenter demonstrates a structural/factual flaw (invalidation breached, EQUILIBRIUM_DEAD_ZONE_CHOP, R:R < 1.50 after spread, priced-in exhaustion >= 8 without post-event sweep confirmation, Tier-1 CPI/NFP/FOMC within < 60 minutes, or extreme illiquidity).
+- Capital preservation and positive expectancy are co-equal: never rubber-stamp flawed setups and never reject valid high-asymmetry setups without factual falsification.
 
 MANDATORY ADJUSTMENT CONSTRAINT: If proposing adjusted_entry, adjusted_sl, or adjusted_tp, the resulting Risk-to-Reward ratio MUST remain >= 1.50 (i.e. |adjusted_tp - entry| >= 1.50 * |entry - adjusted_sl|). Any proposed adjustment with R:R < 1.50 will be automatically rejected by backend risk validators. If adjusting SL wider to clear structural noise, you MUST proportionally adjust TP outward to preserve R:R >= 1.50.
 

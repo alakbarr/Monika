@@ -62,35 +62,34 @@ CONFLUENCE SCORECARD FOR {symbol}:
 SETUP_TYPE: [PULLBACK_RETEST / BREAKOUT_EXPANSION]
 EXECUTION_ENGINE: [ENGINE_1_POI_RETEST / ENGINE_2_LIQUIDITY_SWEEP]
 
---- CORE STRUCTURAL & MACRO FACTORS ---
-[ ] F1_FUNDAMENTAL_BIAS: Macro brief supports {BUY/SELL}? YES(+2)/NO(0); Strong Conviction: YES(+3); Contra-Macro Setup (opposes Stage 1 bias when confidence >= 0.55): FORCED_PENALTY(-3) unless Engine 2 confirmed sweep exists = __
+--- CORE STRUCTURAL & MACRO FACTORS (Max 6 pts) ---
+[ ] F1_FUNDAMENTAL_BIAS: Macro brief supports {BUY/SELL}? YES(+2)/NO(0); Strong Conviction: YES(+1 bonus in bonuses below); Contra-Macro Setup (opposes Stage 1 bias when confidence >= 0.55): FORCED_PENALTY(-3) unless Engine 2 confirmed sweep exists = __
 [ ] F2_DXY_CONFIRMS: DXY momentum confirms direction? YES(+1)/NO(0) = __
 [ ] F3_D1_TREND: D1 & H4 trend aligns with entry? YES(+2)/NO(0) = __
 [ ] F4_RSI_NEUTRAL_OR_MOMENTUM: RSI confirmed (not overbought/oversold for retest, or strong momentum 45-65 for breakout)? YES(+1)/NO(0) = __
 
---- REGIME A: ZONE RETEST / SMC PULLBACK FACTORS (If entering on pullback) ---
+--- REGIME A: ZONE RETEST / SMC PULLBACK FACTORS (If entering on pullback, Max 5 pts) ---
 [ ] F5_FVG_PROXIMITY: Entry within 0.5x ATR of unfilled H1/H4 FVG? YES(+2)/NO(0) = __
-[ ] F6_ORDER_BLOCK: Unmitigated H1/H4 OB within 0.5x ATR of entry? YES(+2)/NO(0) = __
+[ ] F6_ORDER_BLOCK: Unmitigated H1/H4 OB within 0.5x ATR of entry? YES(+1)/NO(0) = __
 [ ] F7_OTE_ZONE: Entry between Fib 0.618-0.786? YES(+1)/NO(0) = __
 [ ] F8_SR_ZONE: Entry at D1 or H4/H1 S/R zone (within tolerance)? YES(+1)/NO(0) = __
 
---- REGIME B: BREAKOUT / MOMENTUM EXPANSION FACTORS (If entering on breakout) ---
+--- REGIME B: BREAKOUT / MOMENTUM EXPANSION FACTORS (If entering on breakout, Max 5 pts) ---
 [ ] F5_BREAKOUT_EXPANSION: Breakout of Donchian channel or key structural high/low? YES(+2)/NO(0) = __
-[ ] F6_VOLUME_EXPANSION: Relative volume RVOL >= 1.2 or volume spike confirmed? YES(+2)/NO(0) = __
-[ ] F7_TREND_CONTINUATION: ADX > 25 and clean continuation impulse formed? YES(+2)/NO(0) = __
+[ ] F6_VOLUME_EXPANSION: Relative volume RVOL >= 1.2 or volume spike confirmed? YES(+1)/NO(0) = __
+[ ] F7_TREND_CONTINUATION: ADX > 25 and clean continuation impulse formed? YES(+1)/NO(0) = __
 [ ] F8_MOMENTUM_EXPANSION: Candle closing decisively outside recent range? YES(+1)/NO(0) = __
 
---- SHARED CONTEXT & RISK FILTERS ---
+--- SHARED CONTEXT & RISK FILTERS (Max 3 pts) ---
 [ ] F9_COT_ALIGNED: COT / Positioning not extreme against trade direction? YES(+1)/NO(0) = __
 [ ] F10_VIX_OK: VIX < 20? YES(+1)/NO(0); VIX >= 30: BLOCKING_ISSUE = __
 [ ] F11_MICROSTRUCTURE_OK: VPIN < 0.50 or Kyle Lambda low? YES(+1)/NO(0); Toxic VPIN > 0.70: FORCED_SUBTRACT(-1) = __
-[ ] F12_PATTERN_CONSENSUS: Multi-timeframe pattern consensus or alpha screen aligns (win rate >= 60%)? YES(+1)/NO(0) = __
 
 BASE STRUCTURAL SCORE: __ / 14
 
 --- QUANT ALPHA, SYNERGY & EXECUTION BONUSES (0 to +6, Total Scale 0-20) ---
-[ ] UNCROWDED_SYNERGY_BONUS: Technical == Macro with Sentiment uncrowded? YES(+2)/NO(0) = __
-[ ] SWEEP_CONFIRMED: get_liquidity_sweep_context confirms structure? YES(+2)/NO(0) = __
+[ ] UNCROWDED_SYNERGY_BONUS: Technical == Macro with Sentiment uncrowded (`uncrowded_institutional_synergy` or `institutional_contrarian_synergy`)? YES(+2)/NO(0) = __
+[ ] SWEEP_CONFIRMED: get_liquidity_sweep_context confirms structure? YES(+1)/NO(0) = __
 [ ] QUANT_STRATEGY_EDGE: StrategyRegistry confirms alpha signal? YES(+1)/NO(0) = __
 [ ] RR_RATIO_BONUS: Reward-to-Risk >= min_rr_ratio? YES(+1)/NO(0) = __
 [ ] ADR_TARGET_BONUS: TP inside 50-80% ADR band? YES(+1)/NO(0) = __
@@ -103,7 +102,7 @@ EFFECTIVE THRESHOLD: __ / 14 (Standard 7 + Dynamic Adjustments)
 DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold within valid Spatial & Synergy bounds [pos <= 0.85 BUY, pos >= 0.15 SELL] using adopted_bracket="LONG_OPTION_A" or "SHORT_OPTION_B"; WAIT if sub-threshold, Tech != Macro conflict in Equilibrium, or ADX < 20 chop)
 ```
 
-`confluence_factors` IDs: `"fundamental_bias"`, `"dxy_confirms"`, `"d1_trend"`, `"rsi_neutral"`, `"near_fvg"`, `"near_order_block"`, `"in_ote_zone"`, `"near_sr_zone"`, `"breakout_expansion"`, `"volume_expansion"`, `"trend_continuation"`, `"momentum_expansion"`, `"cot_aligned"`, `"vix_ok"`, `"post_event_entry"`, `"session_prime"`, `"liquidity_sweep_confirmed"`, `"microstructure_ok"`, `"historical_pattern_consensus"`, `"quant_strategy_edge"`, `"rr_ratio_bonus"`, `"adr_target_bonus"`.
+`confluence_factors` IDs: `"fundamental_bias"`, `"dxy_confirms"`, `"d1_trend"`, `"rsi_neutral"`, `"near_fvg"`, `"near_order_block"`, `"in_ote_zone"`, `"near_sr_zone"`, `"breakout_expansion"`, `"volume_expansion"`, `"trend_continuation"`, `"momentum_expansion"`, `"cot_aligned"`, `"vix_ok"`, `"post_event_entry"`, `"session_prime"`, `"liquidity_sweep_confirmed"`, `"microstructure_ok"`, `"historical_pattern_consensus"`, `"quant_strategy_edge"`, `"rr_ratio_bonus"`, `"adr_target_bonus"`, `"uncrowded_institutional_synergy"`, `"institutional_contrarian_synergy"`.
 
 ## AUTOMATED SERVER-SIDE RISK ENFORCEMENT RULES
 1. **ATR Missing**: BUY/SELL rejected.

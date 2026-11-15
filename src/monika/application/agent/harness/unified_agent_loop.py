@@ -102,15 +102,15 @@ MAX_IN_STEP_RETRIES: int = 3
 DEFAULT_TURN_TIMEOUT_SECONDS: float = 360.0
 DEFAULT_MAX_STEPS_PER_TURN: int = 20
 DEFAULT_MAX_TURN_COST_USD: Optional[float] = 0.35
-DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: Optional[float] = 45.0
+DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: Optional[float] = 360.0
 DEFAULT_MAX_PARALLEL_TOOL_CALLS: int = 8
 
 _DOMAIN_BUDGET_FALLBACKS: Dict[str, tuple[Optional[float], Optional[float]]] = {
-    "trading": (0.35, 45.0),
-    "coding": (3.50, 600.0),
-    "research": (2.00, 300.0),
-    "cua": (2.00, 300.0),
-    "chat": (1.00, 120.0),
+    "trading": (0.50, 360.0),
+    "coding": (3.50, 900.0),
+    "research": (2.00, 600.0),
+    "cua": (2.00, 600.0),
+    "chat": (1.00, 360.0),
 }
 
 
@@ -2110,7 +2110,7 @@ class UnifiedAgentLoop:
             turn_state=turn_state,
             tool_calls_made=tool_calls_made,
             emergency_recovery_turns_used=emergency_recovery_turns_used,
-            max_emergency_recovery_turns=1,
+            max_emergency_recovery_turns=min(3, max(1, effective_max_turns - emergency_recovery_turns_used)),
             slop_retry_done=slop_retry_done,
         )
         new_slop_done = slop_retry_done or bool(getattr(stop_verdict, "slop_retried", False))
@@ -2600,6 +2600,34 @@ class UnifiedAgentLoop:
         recovery.mark_completed(call.call_id)
         return outcome
 
+    def _maybe_extend_elastic_turns(
+        self,
+        *,
+        is_stalled: bool,
+        base_max_turns: int,
+        turns: int,
+        effective_max_turns: int,
+        elastic_max_turns_ceiling: int,
+        max_total_steps: int,
+        unpersisted_validation_failures: Set[str],
+        has_unverified_edits: bool = False,
+    ) -> Tuple[int, int]:
+        """Extend turn horizon by +2 when making non-stalled progress near the turn boundary."""
+        if (
+            is_stalled
+            or base_max_turns < 4
+            or turns < effective_max_turns - 1
+            or effective_max_turns >= elastic_max_turns_ceiling
+        ):
+            return effective_max_turns, max_total_steps
+        has_pending_todos = bool(
+            self.todo_state and self.todo_state.has_items() and not self.todo_state.audit_completion()[0]
+        )
+        if unpersisted_validation_failures or has_unverified_edits or has_pending_todos:
+            new_turns = min(effective_max_turns + 2, elastic_max_turns_ceiling)
+            return new_turns, max(max_total_steps, new_turns * 3)
+        return effective_max_turns, max_total_steps
+
     async def run_loop(
         self,
         session: Optional[AsyncSession],
@@ -2631,7 +2659,10 @@ class UnifiedAgentLoop:
         Execute the unified ReAct loop with decoupled Macro Turns and Micro Steps (EGM approved).
         """
         effective_max_turns = max_turns or self.max_tool_turns
+        base_max_turns = effective_max_turns
+        elastic_max_turns_ceiling = min(base_max_turns + 8, 60)
         effective_max_steps = max_steps_per_turn or self.max_steps_per_turn
+        max_total_steps = max(effective_max_steps * 3, effective_max_turns * 3, 60)
         effective_timeout = timeout_seconds or self.per_turn_timeout_seconds
         if max_turn_cost_usd is not None:
             effective_turn_cost_limit = None if max_turn_cost_usd <= 0 else float(max_turn_cost_usd)
@@ -2780,7 +2811,7 @@ class UnifiedAgentLoop:
             state.mark_running()
 
         try:
-            while turns < effective_max_turns and total_steps < effective_max_steps:
+            while turns < effective_max_turns and total_steps < max_total_steps:
                 now = time.monotonic()
                 if now >= deadline:
                     error_msg = f"Turn loop timed out after {effective_timeout:.1f}s at turn {turns}"
@@ -3236,6 +3267,7 @@ class UnifiedAgentLoop:
                         execute_fn=_execute_single_call,
                     )
 
+                    call_args_by_id = {c.call_id: c.arguments for c in raw_planned}
                     mandatory_tool = self.get_mandatory_tool_for_stage(stage_name)
                     for outcome in outcomes:
                         tool_calls_made += 1
@@ -3299,7 +3331,12 @@ class UnifiedAgentLoop:
                                             )
                                 except Exception:
                                     pass
-                        self.stall_guard.record_call(outcome.name, outcome.content, turn_idx=turns)
+                        self.stall_guard.record_call(
+                            outcome.name,
+                            outcome.content,
+                            turn_idx=turns,
+                            tool_args=call_args_by_id.get(outcome.call_id),
+                        )
                         pruned_content = self.general_tool_pruner.prune_by_tool_type(
                             outcome.name,
                             outcome.content,
@@ -3358,6 +3395,17 @@ class UnifiedAgentLoop:
                         error_msg = f"StallGuard blocked no-progress loop after 3 reminders: {stall_reason}"
                         break
 
+                    effective_max_turns, max_total_steps = self._maybe_extend_elastic_turns(
+                        is_stalled=is_stalled,
+                        base_max_turns=base_max_turns,
+                        turns=turns,
+                        effective_max_turns=effective_max_turns,
+                        elastic_max_turns_ceiling=elastic_max_turns_ceiling,
+                        max_total_steps=max_total_steps,
+                        unpersisted_validation_failures=unpersisted_validation_failures,
+                        has_unverified_edits=bool(turn_state.stop_gate_context.has_unverified_file_edits),
+                    )
+
                     if dedup_refunds_used < 2 and any(
                         o.name in prefetch_tools or "already satisfied in prefetch bundle" in (o.content or "")
                         for o in outcomes
@@ -3411,7 +3459,7 @@ class UnifiedAgentLoop:
                             total_steps=total_steps,
                             effective_max_turns=effective_max_turns,
                             slop_retry_done=slop_retry_done,
-                            min_chars=80,
+                            min_chars=160,
                         )
                         if should_retry:
                             continue

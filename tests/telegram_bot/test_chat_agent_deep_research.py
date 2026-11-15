@@ -26,7 +26,7 @@ async def test_run_tier_deep_research_parallel_workers():
 
         async def _dispatch(messages, tools, system_prompt, **kwargs):
             sys_txt = str(system_prompt)
-            msg_txt = str(messages)
+            msg_txt = str(messages).split("<epistemic_verification_and_stopping_rubric>")[0]
             if "SYNTHESIZER ROLE" in sys_txt:
                 return MockResponse(
                     content=[MockBlock("text", text="Executive Brief: Strong bullish confluence on XAUUSD.")],
@@ -314,10 +314,8 @@ async def test_system_prompt_relaxed_character_limit():
         assert "- Limit response length <= 3000 characters." not in static_prompt
 
         # Verify relaxed institutional-grade multi-chunk phrasing is present
-        assert "For standard conversational turns, keep response length concise (<= 3000 characters)" in static_prompt
-        assert (
-            "For deep research, comprehensive macro event probability analyses, or complex strategic investigations"
-            in static_prompt
-        )
-        assert "exhaustive institutional-grade briefs without arbitrary character limits" in static_prompt
+        assert "ADAPTIVE DEPTH & SKEPTICAL RIGOR" in static_prompt
+        assert "concise (<= 800 characters) ONLY for greetings or single-number status checks" in static_prompt
+        assert "exhaustive institutional-grade analysis" in static_prompt
+        assert "utilizing multi-chunk message delivery when needed" in static_prompt
         assert "multi-chunk message delivery" in static_prompt

@@ -77,7 +77,7 @@ class PerAssetRunner(
         analysis_cfg = settings.get("analysis", {}) or settings.get("claude", {})
 
         # Batas turn tool dikurangi karena data sudah dibundel (pre-bundled)
-        _stage2_tool_turns = analysis_cfg.get("stage2_max_tool_turns", 8)
+        _stage2_tool_turns = analysis_cfg.get("stage2_max_tool_turns", 15)
 
         self.primary_client = get_client_for_task("stage2_per_asset_primary", settings)
         self.session_trigger_client = get_client_for_task("stage2_session_trigger", settings)

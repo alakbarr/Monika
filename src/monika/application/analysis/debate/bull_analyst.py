@@ -76,14 +76,13 @@ async def generate_bull_advocacy(
     schema = {
         "type": "object",
         "properties": {
-            "bull_thesis": {"type": "string"},
-            "strength_score": {"type": "integer", "minimum": 1, "maximum": 10},
             "evidence_cited": {
                 "type": "array",
                 "minItems": 2,
                 "items": {"type": "string"},
                 "description": "MANDATORY: List of exact numerical data points from the Fact Sheet that support your thesis. Example: ['ATR_14(H4)=2.45', 'DXY_trend=weakening -0.4%', 'VIX=18.5', 'CVD_divergence=BULLISH', 'Book_imbalance=0.35']. Minimum 2 items.",
             },
+            "bull_thesis": {"type": "string"},
             "key_levels": {
                 "type": "array",
                 "items": {"type": "number"},
@@ -108,8 +107,9 @@ async def generate_bull_advocacy(
                 "type": "string",
                 "description": "Direct refutation of opposing macro/sentiment concerns.",
             },
+            "strength_score": {"type": "integer", "minimum": 1, "maximum": 10},
         },
-        "required": ["bull_thesis", "strength_score", "evidence_cited"],
+        "required": ["evidence_cited", "bull_thesis", "strength_score"],
     }
 
     task_directive = (
@@ -196,8 +196,6 @@ async def generate_bull_rebuttal(
     schema = {
         "type": "object",
         "properties": {
-            "rebuttal_thesis": {"type": "string"},
-            "rebuttal_strength": {"type": "integer", "minimum": 1, "maximum": 10},
             "rebuttal_evidence": {
                 "type": "array",
                 "minItems": 2,
@@ -209,8 +207,10 @@ async def generate_bull_rebuttal(
                 "items": {"type": "string"},
                 "description": "List of valid points conceded to the Bear Analyst, if any.",
             },
+            "rebuttal_thesis": {"type": "string"},
+            "rebuttal_strength": {"type": "integer", "minimum": 1, "maximum": 10},
         },
-        "required": ["rebuttal_thesis", "rebuttal_strength", "rebuttal_evidence"],
+        "required": ["rebuttal_evidence", "rebuttal_thesis", "rebuttal_strength"],
     }
 
     task_directive = (

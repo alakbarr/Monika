@@ -55,7 +55,7 @@ class RecoveryMixin(_RunnerMixinBase):
                 {"role": "user", "content": recovery_nudge},
             ]
             if hasattr(active_client, "run_agent_from_messages"):
-                rec_turns = int((getattr(self, "settings", {}) or {}).get("stage2_recovery_max_tool_turns", 4))
+                rec_turns = int((getattr(self, "settings", {}) or {}).get("stage2_recovery_max_tool_turns", 8))
                 rec_result = await active_client.run_agent_from_messages(
                     session=session,
                     system_prompt=system_prompt,

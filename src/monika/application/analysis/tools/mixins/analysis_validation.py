@@ -367,11 +367,14 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
             min_dist = float(adr_ctx.get("target_tp_min_distance", 0) or 0)
             max_dist = float(adr_ctx.get("target_tp_max_distance", 0) or 0)
             tol = float(adr_ctx.get("band_tolerance_pct", 0.15) or 0.15)
-            if min_dist > 0 and max_dist > 0:
-                found, basis = (
-                    True,
-                    f"ADR expansion target band [{min_dist * (1 - tol):.5f}, {max_dist * (1 + tol):.5f}]",
-                )
+            entry_px = float(adr_ctx.get("entry_price") or 0)
+            if min_dist > 0 and max_dist > 0 and entry_px > 0:
+                tp_dist = abs(tp_price - entry_px)
+                if min_dist * (1 - tol) <= tp_dist <= max_dist * (1 + tol):
+                    found, basis = (
+                        True,
+                        f"ADR expansion target band [{min_dist * (1 - tol):.5f}, {max_dist * (1 + tol):.5f}]",
+                    )
 
         if not found:
             adr_info = adr_ctx or {}
@@ -1288,7 +1291,11 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                     should_auto_adjudicate = True
                     auto_reason_tag = "H4 Dealing Range extreme value zone"
 
-                if should_auto_adjudicate:
+                if (
+                    should_auto_adjudicate
+                    and adopted_val in ("LONG_OPTION_A", "SHORT_OPTION_B")
+                    and len(str(rationale or "").strip()) >= 120
+                ):
                     adjudication = inp.get("specialist_adjudication")
                     if (
                         not adjudication

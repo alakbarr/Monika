@@ -139,6 +139,46 @@ class AntiSlopQualityGate:
                     "price levels, percentages, or structural indicators (found < 2 anchors)."
                 )
 
+        # 5. Check trading directional recommendations (>= 250 chars) for falsification/invalidation terms
+        stage_low = (stage_name or "").lower()
+        is_trading_stage = require_quantitative_grounding or any(
+            k in stage_low for k in ("trading", "fundamental", "per_asset", "stage1", "stage2", "debate", "tier_")
+        )
+        if is_trading_stage and len(text.strip()) >= 250 and re.search(r"\b(?:buy|sell)\b", text_lower):
+            anchors = _QUANT_ANCHOR_RE.findall(text)
+            if len(anchors) < 2:
+                violations.append(
+                    "Directional trading recommendation lacks >= 2 quantitative anchors (price/ATR/ADR/level)."
+                )
+            if not any(
+                term in text_lower
+                for term in (
+                    "invalidation",
+                    "invalid",
+                    "batal",
+                    "stop loss",
+                    "stop_loss",
+                    "sl",
+                    "counter-thesis",
+                    "risiko",
+                    "risk",
+                )
+            ):
+                violations.append(
+                    "Directional trading recommendation lacks explicit falsification/invalidation or risk boundary terminology."
+                )
+
+        # 6. Check ungrounded completion claims on coding/research domains
+        is_coding_or_research = any(k in stage_low for k in ("coding", "code", "research", "subagent", "review"))
+        if is_coding_or_research and len(text.strip()) < 220:
+            if re.search(
+                r"\b(?:all tests pass|tests passed|verified|fixed|semua tes lulus|terverifikasi)\b", text_lower
+            ):
+                if not re.search(r"(?:\.py\b|\.ts\b|\.rs\b|pytest|ruff|pyright|cargo|npm|/|\\)", text_lower):
+                    violations.append(
+                        "Ungrounded completion claim: claimed 'verified'/'all tests pass' without citing concrete file path, test name, or command."
+                    )
+
         if not violations:
             return AntiSlopVerdict(passed=True)
 

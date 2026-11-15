@@ -367,7 +367,6 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
     for raw_line in middle.splitlines():
         line = raw_line.strip()
         if not line:
-            in_must_keep_section = False
             continue
         if "[MUST_KEEP]" in line:
             in_must_keep_tag = True
@@ -385,7 +384,7 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
             clean_line = line.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", "").strip()
             if not clean_line:
                 continue
-            compact_line = clean_line if len(clean_line) <= 240 else clean_line[:237] + "..."
+            compact_line = clean_line if len(clean_line) <= 600 else clean_line[:597] + "..."
             if compact_line in head or compact_line in tail:
                 continue
             if used + len(compact_line) + 1 >= char_limit:
@@ -400,8 +399,17 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
         compiled = f"{head}\n\n[...compact mode omitted verbose examples...]\n\n{tail}"
 
     if len(compiled) > char_limit:
-        head_only = max(1200, char_limit - len(tail) - 48)
-        compiled = f"{head[:head_only].rstrip()}\n\n[...compact trimmed...]\n\n{tail}"
+        if critical_lines:
+            core_mid = "\n".join(critical_lines)
+            avail = max(400, char_limit - len(tail) - 48)
+            head_budget = min(len(head), max(200, avail // 2))
+            mid_budget = max(200, avail - head_budget)
+            compiled = (
+                f"{head[:head_budget].rstrip()}\n\n[COMPACT INVARIANTS]\n{core_mid[:mid_budget].rstrip()}\n\n{tail}"
+            )
+        else:
+            head_only = max(1200, char_limit - len(tail) - 48)
+            compiled = f"{head[:head_only].rstrip()}\n\n[...compact trimmed...]\n\n{tail}"
     return compiled[:char_limit]
 
 
@@ -432,7 +440,7 @@ def compile_system_prompt_for_capacity(
         resolved_tier == PromptCapacityTier.COMPACT
         or (resolved_tier == PromptCapacityTier.STANDARD and len(text) > _STANDARD_CHAR_LIMIT)
         or is_free
-        or (clean_prov and "gemini" not in clean_prov)
+        or (clean_prov and not any(p in clean_prov for p in ("gemini", "anthropic", "openai", "deepseek")))
     ):
         text = strip_cache_anchor_padding(text)
 

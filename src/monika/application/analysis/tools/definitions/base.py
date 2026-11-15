@@ -8,6 +8,7 @@ Base schema helpers and JSON definition minifiers for LLM tools.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 
@@ -26,19 +27,30 @@ def _tool(name: str, description: str, properties: dict, required: list[str]) ->
 
 def minify_tool_definitions(tools: list[dict]) -> list[dict]:
     """
-    Minimal Tool Schemas: Strips superfluous narrative prose while preserving
-    exact parameter keys, types, enums, required constraints, and primary description.
-    Saves up to 60% declaration tokens across multi-turn agent loops.
+    Minimal Tool Schemas: Compresses excess whitespace while preserving full rubric
+    descriptions, exact parameter keys, types, enums, and required constraints.
+    Terminal submission tools (`submit_asset_analysis`, `submit_fundamental_brief`)
+    never have their descriptions truncated.
     """
+    _TERMINAL_TOOLS = frozenset({"submit_asset_analysis", "submit_fundamental_brief"})
     minified = []
     for t in tools:
         if not isinstance(t, dict):
             continue
         m_tool = dict(t)
+        tool_name = str(m_tool.get("name") or "")
+        is_terminal = tool_name in _TERMINAL_TOOLS
         raw_desc = m_tool.get("description", "")
         if raw_desc:
-            first_line = raw_desc.strip().split("\n")[0].split(". ")[0].strip()
-            m_tool["description"] = first_line if first_line.endswith(".") else f"{first_line}."
+            clean_desc = re.sub(r"[ \t]+", " ", str(raw_desc)).strip()
+            if not is_terminal:
+                if ". " in clean_desc:
+                    clean_desc = clean_desc.split(". ")[0].strip()
+                    if not clean_desc.endswith("."):
+                        clean_desc += "."
+                elif len(clean_desc) > 600:
+                    clean_desc = clean_desc[:597].rstrip() + "..."
+            m_tool["description"] = clean_desc
 
         schema = m_tool.get("input_schema")
         if isinstance(schema, dict):
@@ -50,8 +62,11 @@ def minify_tool_definitions(tools: list[dict]) -> list[dict]:
                     if isinstance(p_val, dict):
                         cp = dict(p_val)
                         p_desc = cp.get("description", "")
-                        if p_desc and len(p_desc) > 80:
-                            cp["description"] = p_desc.split(". ")[0].split("\n")[0].strip()
+                        if p_desc:
+                            clean_p = re.sub(r"[ \t]+", " ", str(p_desc)).strip()
+                            if not is_terminal and len(clean_p) > 450:
+                                clean_p = clean_p[:447].rstrip() + "..."
+                            cp["description"] = clean_p
                         new_props[p_name] = cp
                     else:
                         new_props[p_name] = p_val

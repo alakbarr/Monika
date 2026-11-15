@@ -55,7 +55,7 @@ class HistoryMixin(_ChatAgentMixinBase):
                 TelegramConversation(
                     telegram_user_id=uid_str,  # DB field is String
                     role=role,
-                    message=message[:4000],
+                    message=message[:16000],
                 )
             )
             await session.commit()

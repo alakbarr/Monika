@@ -8,7 +8,9 @@ from monika.infrastructure.providers.openai_provider import OpenAIProvider
 def test_quantized_thinking_allocator_buckets():
     assert QuantizedThinkingAllocator.quantize(500) == 1024
     assert QuantizedThinkingAllocator.quantize(1024) == 1024
-    assert QuantizedThinkingAllocator.quantize(2400) == 1024
+    assert QuantizedThinkingAllocator.quantize(1999) == 1024
+    assert QuantizedThinkingAllocator.quantize(2000) == 4096
+    assert QuantizedThinkingAllocator.quantize(2400) == 4096
     assert QuantizedThinkingAllocator.quantize(2500) == 4096
     assert QuantizedThinkingAllocator.quantize(4000) == 4096
     assert QuantizedThinkingAllocator.quantize(6999) == 4096
@@ -57,5 +59,9 @@ def test_providers_set_thinking_budget_quantization():
 
     openai_p = OpenAIProvider(model="gpt-4o", settings={})
     openai_p.set_thinking_budget(2100)
+    assert openai_p.thinking_budget == 4096
+    assert openai_p.thinking_level == "medium"
+
+    openai_p.set_thinking_budget(1500)
     assert openai_p.thinking_budget == 1024
     assert openai_p.thinking_level == "low"

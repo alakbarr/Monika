@@ -43,7 +43,7 @@ class ThreePartContextCompressor:
         self,
         protect_first_n: int = 2,
         protect_last_n: int = 8,
-        max_tool_output_chars: int = 600,
+        max_tool_output_chars: int = 1200,
         compression_threshold_tokens: int = 32000,
         target_summary_tokens: int = 1200,
         domain_profile: Optional[str] = None,
@@ -217,8 +217,21 @@ class ThreePartContextCompressor:
                 for m in pruned_middle:
                     r = m.get("role", "unknown")
                     c = m.get("content", "")
-                    if isinstance(c, str):
-                        middle_text_fragments.append(f"[{r}]: {c}")
+                    tc_summary = ""
+                    if r == "assistant" and isinstance(m.get("tool_calls"), list) and m["tool_calls"]:
+                        tc_parts = []
+                        for tc in m["tool_calls"]:
+                            if isinstance(tc, dict):
+                                fn_raw = tc.get("function")
+                                fn = fn_raw if isinstance(fn_raw, dict) else tc
+                                t_name = fn.get("name") or tc.get("name") or "tool"
+                                t_args = fn.get("arguments") or tc.get("input") or ""
+                                t_args_str = str(t_args)[:120]
+                                tc_parts.append(f"{t_name}({t_args_str})")
+                        if tc_parts:
+                            tc_summary = " [tool_calls: " + ", ".join(tc_parts) + "]"
+                    if isinstance(c, str) and (c or tc_summary):
+                        middle_text_fragments.append(f"[{r}]{tc_summary}: {c}")
 
                 middle_text_corpus = "\n".join(middle_text_fragments)
                 try:

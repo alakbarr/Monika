@@ -415,7 +415,7 @@ class OpenRouterProvider(OpenAIProvider):
             self.thinking_level = "xhigh"
         elif quantized >= 7000:
             self.thinking_level = "high"
-        elif quantized >= 2500:
+        elif budget >= 2500 and quantized >= 2500:
             self.thinking_level = "medium"
         else:
             self.thinking_level = "low"

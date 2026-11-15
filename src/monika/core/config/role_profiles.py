@@ -223,7 +223,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_filesystem_write=can_write,
             allow_cua=False,
             default_thinking_budget=10000 if role_name in ("coding_agent", "plan_architect") else 4096,
-            max_turns=30 if role_name == "coding_agent" else 15,
+            max_turns=45 if role_name == "coding_agent" else 30,
             max_turn_cost_usd=3.50,
             min_answer_tokens=2048,
         )
@@ -237,7 +237,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_filesystem_write=True,
             allow_cua=True,
             default_thinking_budget=4096,
-            max_turns=25,
+            max_turns=35,
             max_turn_cost_usd=2.50,
             min_answer_tokens=2048,
         )
@@ -268,7 +268,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_filesystem_write=False,
             allow_cua=False,
             default_thinking_budget=res_budget,
-            max_turns=20,
+            max_turns=30,
             max_turn_cost_usd=2.00,
             min_answer_tokens=2048,
         )
@@ -298,7 +298,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             allow_filesystem_write=False,
             allow_cua=False,
             default_thinking_budget=budget,
-            max_turns=12,
+            max_turns=20 if ("complex" in role_name or "reasoning" in role_name or "pro" in role_name) else 12,
             max_turn_cost_usd=1.00,
             min_answer_tokens=2048 if budget >= 4096 else 1024,
         )
@@ -346,7 +346,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
 
     if role_name in _SUBAGENT_ROLES:
         budget = 0 if role_name in _ZERO_THINKING_SET else 4096
-        sub_max_turns = 10
+        sub_max_turns = 15
         if role_name == "specialist_technical":
             cats: Tuple[str, ...] = ("CORE", "TECHNICAL")
             budget = 2048
@@ -364,7 +364,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
             budget = 2048
         elif role_name in ("risk_gate_conservative", "risk_gate_aggressive", "risk_gate_neutral"):
             cats = ("CORE", "MACRO", "POSITION")
-            sub_max_turns = 5
+            sub_max_turns = 8
         else:
             cats = ("CORE", "MACRO", "TECHNICAL", "SENTIMENT", "POSITION")
         return RoleCapabilityProfile(
@@ -430,7 +430,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         allow_filesystem_write=False,
         allow_cua=False,
         default_thinking_budget=budget,
-        max_turns=15,
+        max_turns=25,
         max_turn_cost_usd=0.35,
         min_answer_tokens=2048
         if (budget >= 2048 or "stage" in role_name or "judge" in role_name or "adjudicat" in role_name)

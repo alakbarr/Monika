@@ -60,9 +60,9 @@ Return JSON with 'risk_profile_assessment' (terse qualitative breakdown of heat,
 
         # If evaluated via Jev System One, map typed fields to expected schema
         if "overall_approval" in data or "_jev_model" in data:
-            approval = data.get("overall_approval", "approve")
-            timing_ok = data.get("timing_acceptable", True)
-            sizing_ok = data.get("position_sizing_appropriate", True)
+            approval = data.get("overall_approval", "defer")
+            timing_ok = data.get("timing_acceptable", False)
+            sizing_ok = data.get("position_sizing_appropriate", False)
             rr_score = data.get("risk_reward_balance", 1)
 
             veto = (approval == "reject") or (timing_ok is False) or (rr_score is not None and rr_score >= 3)
@@ -84,7 +84,12 @@ Return JSON with 'risk_profile_assessment' (terse qualitative breakdown of heat,
                 )
 
         if "veto_trade" not in data:
-            data["veto_trade"] = False
+            raw_mult = data.get("recommended_multiplier")
+            try:
+                parsed_mult = float(raw_mult) if raw_mult is not None else 0.0
+            except TypeError, ValueError:
+                parsed_mult = 0.0
+            data["veto_trade"] = parsed_mult <= 0.0
         mult = data.get("recommended_multiplier")
         if mult is not None and not data.get("veto_trade") and (not 0.4 <= float(mult) <= 1.5):
             logger.warning(

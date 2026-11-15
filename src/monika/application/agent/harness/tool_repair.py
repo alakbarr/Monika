@@ -311,11 +311,16 @@ def coerce_tool_arguments(
                     "sell_the_news_risk": "high",
                 }
             elif req_key == "strongest_counter_thesis":
-                args["strongest_counter_thesis"] = "Counter-thesis unstated by model; risk held high."
+                if str(args.get("decision", "")).lower() in ("buy", "sell"):
+                    args["decision"] = "wait"
+                    args["rationale"] = (
+                        str(args.get("rationale") or "")
+                        + " [FAIL-CLOSED]: Proposal forced to WAIT due to omitted strongest_counter_thesis."
+                    ).strip()
             elif req_key == "risk_sentiment":
                 args["risk_sentiment"] = "mixed"
             elif req_key == "macro_narrative":
-                args["macro_narrative"] = "Macro narrative omitted by model; holding baseline mixed assumptions."
+                pass
             elif req_key == "reevaluation_trigger":
                 args["reevaluation_trigger"] = {
                     "type": "time",
@@ -333,9 +338,16 @@ def coerce_tool_arguments(
                         + " [FAIL-CLOSED]: Proposal forced to WAIT due to omitted entry condition."
                     ).strip()
             elif req_key == "rationale":
-                args["rationale"] = "Model rationale omitted; evaluated under fail-closed safety policy."
+                if str(args.get("decision", "")).lower() in ("buy", "sell"):
+                    args["decision"] = "wait"
+                    args["rationale"] = "[FAIL-CLOSED]: Proposal forced to WAIT due to omitted rationale."
             elif req_key == "invalidation":
-                args["invalidation"] = "Invalidated on price structure shift or extreme reversal."
+                if str(args.get("decision", "")).lower() in ("buy", "sell"):
+                    args["decision"] = "wait"
+                    args["rationale"] = (
+                        str(args.get("rationale") or "")
+                        + " [FAIL-CLOSED]: Proposal forced to WAIT due to omitted invalidation."
+                    ).strip()
             elif req_key == "confluence_score":
                 args["confluence_score"] = 0
                 if str(args.get("decision", "")).lower() in ("buy", "sell"):

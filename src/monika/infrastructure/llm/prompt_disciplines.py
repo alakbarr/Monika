@@ -81,8 +81,9 @@ CODING_EXECUTION_DISCIPLINE = """<execution_discipline>
 
 <effort_and_anti_slop_rubric>
 - MAXIMUM EFFORT & COMPLETENESS: Trace callers, edge cases, and failure modes across all touched interfaces; diagnose [TURN FAILURE DIAGNOSTIC] errors and fix root causes rather than symptoms.
+- SKEPTICAL ROOT-CAUSE & BLAST-RADIUS AUDIT: Challenge your initial hypothesis by tracing every producer, consumer, schema, boundary condition (null/empty/NaN/zero), and fail-closed error path; prove every claim via executed tool/test output.
 - ZERO AI SLOP: Never emit filler preambles, sycophancy, unfinished placeholders ('TODO', 'pass', '...'), or Unicode emojis.
-- ENGINEERING PRECISION: Keep responses concise, concrete, and anchored to exact file paths and observed verification outputs.
+- ENGINEERING PRECISION: Deliver comprehensive, evidence-backed Markdown citing exact file paths, line numbers, causal mechanisms, and observed verification outputs.
 </effort_and_anti_slop_rubric>
 </execution_discipline>"""
 
@@ -108,6 +109,7 @@ RESEARCH_EXECUTION_DISCIPLINE = """<execution_discipline>
 
 <effort_and_anti_slop_rubric>
 - MAXIMUM EFFORT & COMPLETENESS: Resolve contradictions systematically and disclose evidence gaps or tool failures explicitly.
+- COMPETING HYPOTHESES & DISCONFIRMING EVIDENCE: Actively test counter-hypotheses and search for disconfirming primary data before synthesizing conclusions.
 - ZERO AI SLOP: Eliminate filler intros, rhetorical padding, fabricated citations, unfinished placeholders, or Unicode emojis.
 - EVIDENCE DENSITY: Anchor every conclusion to verifiable numbers, timestamps, and primary source references.
 </effort_and_anti_slop_rubric>

@@ -398,7 +398,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             stage_name="deep_research_synthesizer",
             task_role=task_role or "deep_research_synthesizer",
             domain_profile=domain_profile,
-            max_turns=6,
+            max_turns=12,
             session=session,
         )
 
@@ -520,7 +520,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             stage_name="tier_lite",
             task_role=resolved_role,
             domain_profile=domain_profile,
-            max_turns=6,
+            max_turns=10,
             session=session,
         )
 
@@ -561,7 +561,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             stage_name="tier_medium",
             task_role=resolved_role,
             domain_profile=domain_profile,
-            max_turns=10,
+            max_turns=16,
             session=session,
         )
 
@@ -594,7 +594,9 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         )
         sys_prompt, user_msg = self._prepare_cache_invariant_prompt(system_prompt, message)
         payload = self._format_user_message_payload(user_msg, image_bytes)
-        max_turns = 14 if domain_profile in ("coding", "cua") else 12
+        from monika.core.config.role_profiles import get_role_capability_profile
+
+        max_turns = max(20, get_role_capability_profile(resolved_role).max_turns)
         return await self._execute_tier_via_harness(
             client=client,
             system_prompt=sys_prompt,
@@ -746,7 +748,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             domain_profile=domain_profile,
             task_role=resolved_role,
             fallback_tools=TIER_LITE_TOOLS,
-            max_tool_turns=6,
+            max_tool_turns=10,
         ):
             yield chunk
 
@@ -777,7 +779,7 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             domain_profile=domain_profile,
             task_role=resolved_role,
             fallback_tools=TIER_MEDIUM_TOOLS,
-            max_tool_turns=10,
+            max_tool_turns=16,
         ):
             yield chunk
 
@@ -800,7 +802,9 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
             if domain_profile in ("coding", "cua") and hasattr(self, "get_domain_client")
             else (self._client_research if domain_profile == "research" else self._client_deep)
         )
-        max_turns = 14 if domain_profile in ("coding", "cua") else 12
+        from monika.core.config.role_profiles import get_role_capability_profile
+
+        max_turns = max(20, get_role_capability_profile(resolved_role).max_turns)
         async for chunk in self._run_client_stream(
             client,
             self._run_tier_deep,
