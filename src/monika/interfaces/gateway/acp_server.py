@@ -353,7 +353,7 @@ class AcpServer:
                         model_name=model_str or None,
                         provider_name=prov_str or None,
                     )
-                )[:16]
+                )
 
                 messages_payload = compiled.apply_to_messages(prior_history, task_text=prompt)
 

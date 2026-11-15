@@ -1091,40 +1091,37 @@ class OpenAIProvider(OpenAIChatMixin):
                     kwargs["messages"][-1]["content"].append({"type": "text", "text": json_hint})
             else:
                 from monika.infrastructure.llm.constrained_sampling import can_use_strict_schema
+                from monika.infrastructure.providers.capabilities import get_model_capabilities
 
-                is_strict_capable = (self._get_provider_name() == "openai") or any(
-                    m in str(self.model).lower() for m in ("gpt-4o", "gpt-4.1", "o1", "o3")
+                caps = get_model_capabilities(self.model)
+                supports_structured = bool(getattr(caps, "supports_structured_output", True))
+                is_strict_capable = (self._get_provider_name() == "openai") or supports_structured
+
+                target_schema = (
+                    {"type": "object", "properties": {"items": response_schema}, "required": ["items"]}
+                    if is_array_schema
+                    else response_schema
                 )
-
-                if is_array_schema:
-                    wrapped_schema = {"type": "object", "properties": {"items": response_schema}, "required": ["items"]}
-                    strict_ok = is_strict_capable and can_use_strict_schema(wrapped_schema)
-                    final_schema = make_openai_strict_schema(wrapped_schema) if is_strict_capable else wrapped_schema
+                strict_ok = is_strict_capable and (
+                    not isinstance(target_schema, dict) or can_use_strict_schema(target_schema)
+                )
+                if supports_structured or self._get_provider_name() == "openai":
+                    final_schema = make_openai_strict_schema(target_schema) if is_strict_capable else target_schema
                     kwargs["response_format"] = {
                         "type": "json_schema",
                         "json_schema": {
                             "name": "structured_response",
                             "schema": final_schema,
-                            "strict": strict_ok or is_strict_capable,
+                            "strict": strict_ok,
                         },
                     }
+                elif not is_array_schema:
+                    kwargs["response_format"] = {"type": "json_object"}
+                if is_array_schema:
                     json_hint = "\n\nYou MUST return a JSON object with key 'items' containing the array."
                     user_msg = kwargs["messages"][-1]["content"]
                     if isinstance(user_msg, str):
                         kwargs["messages"][-1]["content"] += json_hint
-                else:
-                    strict_ok = is_strict_capable and (
-                        not isinstance(response_schema, dict) or can_use_strict_schema(response_schema)
-                    )
-                    final_schema = make_openai_strict_schema(response_schema) if is_strict_capable else response_schema
-                    kwargs["response_format"] = {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": "structured_response",
-                            "schema": final_schema,
-                            "strict": strict_ok or is_strict_capable,
-                        },
-                    }
 
             with headroom_already_resolved():
                 self._apply_reasoning_params(kwargs)
@@ -1165,23 +1162,12 @@ class OpenAIProvider(OpenAIChatMixin):
                     )
                 content = _extract_message_text(choice)
                 if response_schema:
-                    if not content or not content.strip():
-                        return None
-                    try:
-                        cleaned = content.strip()
-                        if cleaned.startswith("```"):
-                            lines = cleaned.split("\n")
-                            if lines[0].startswith("```"):
-                                lines = lines[1:]
-                            if lines and lines[-1].startswith("```"):
-                                lines = lines[:-1]
-                            cleaned = "\n".join(lines).strip()
-                        json.loads(cleaned)
-                    except Exception as je:
-                        logger.warning(
-                            f"[{self.model}] generate_content schema JSON parse failed ({je}): {content[:100]}"
-                        )
-                        return None
+                    return await self._validate_or_repair_structured_content(
+                        content=content,
+                        response_schema=response_schema,
+                        base_kwargs=kwargs,
+                        is_array_schema=is_array_schema,
+                    )
                 return content
             except (StreamTimeoutError, StreamSafetyTimeoutError) as e:
                 logger.warning(f"[{self.model}] generate_content streaming timeout: {e}")
@@ -1306,23 +1292,12 @@ class OpenAIProvider(OpenAIChatMixin):
                             return None if response_schema else ""
                         content = _extract_message_text(response.choices[0])
                         if response_schema:
-                            if not content or not content.strip():
-                                return None
-                            try:
-                                cleaned = content.strip()
-                                if cleaned.startswith("```"):
-                                    lines = cleaned.split("\n")
-                                    if lines[0].startswith("```"):
-                                        lines = lines[1:]
-                                    if lines and lines[-1].startswith("```"):
-                                        lines = lines[:-1]
-                                    cleaned = "\n".join(lines).strip()
-                                json.loads(cleaned)
-                            except Exception as je:
-                                logger.warning(
-                                    f"[{self.model}] generate_content fallback schema JSON parse failed ({je}): {content[:100]}"
-                                )
-                                return None
+                            return await self._validate_or_repair_structured_content(
+                                content=content,
+                                response_schema=response_schema,
+                                base_kwargs=kwargs,
+                                is_array_schema=is_array_schema,
+                            )
                         return content
                     except (StreamTimeoutError, StreamSafetyTimeoutError) as fb_to:
                         logger.warning(f"[{self.model}] generate_content fallback streaming timeout: {fb_to}")
@@ -1345,6 +1320,87 @@ class OpenAIProvider(OpenAIChatMixin):
                 max_tokens=max_tokens,
                 **kwargs,
             )
+
+    @staticmethod
+    def _validate_parsed_json_against_schema(
+        parsed: Any,
+        response_schema: dict,
+        *,
+        is_array_schema: bool,
+    ) -> Optional[str]:
+        """Validate parsed JSON structurally against required keys/root type and return error or None."""
+        if parsed is None:
+            return "Output could not be parsed as valid JSON."
+        if is_array_schema:
+            if isinstance(parsed, dict) and isinstance(parsed.get("items"), list):
+                return None
+            if isinstance(parsed, list):
+                return None
+            return "Expected JSON array or object with 'items' array."
+        if not isinstance(parsed, dict):
+            return f"Expected JSON object, got {type(parsed).__name__}."
+        required = response_schema.get("required") if isinstance(response_schema, dict) else None
+        if isinstance(required, list):
+            missing = [str(k) for k in required if isinstance(k, str) and k not in parsed]
+            if missing:
+                return f"Missing required schema keys: {', '.join(missing)}"
+        return None
+
+    async def _validate_or_repair_structured_content(
+        self,
+        *,
+        content: str,
+        response_schema: dict,
+        base_kwargs: dict[str, Any],
+        is_array_schema: bool,
+    ) -> Optional[str]:
+        """Extract/validate structured JSON and run 1-shot micro-repair on malformed/incomplete small-model output."""
+        from monika.infrastructure.providers.base_provider import extract_and_parse_json
+
+        raw_text = (content or "").strip()
+        if raw_text:
+            parsed = extract_and_parse_json(raw_text)
+            validation_err = self._validate_parsed_json_against_schema(
+                parsed, response_schema, is_array_schema=is_array_schema
+            )
+            if validation_err is None:
+                return raw_text if raw_text.startswith(("{", "[")) else json.dumps(parsed)
+        else:
+            validation_err = "Empty response when structured JSON was required."
+
+        # 1-shot deterministic micro-repair without strict response_format overhead
+        repair_kwargs: dict[str, Any] = {
+            k: v for k, v in base_kwargs.items() if k not in ("response_format", "extra_body", "temperature")
+        }
+        orig_msgs = list(base_kwargs.get("messages") or [])
+        repair_instruction = (
+            "Your previous output failed JSON schema validation.\n"
+            f"Validation Error: {validation_err}\n"
+            f"Previous Output Snippet:\n{(raw_text or '<empty>')[:1200]}\n\n"
+            f"Target JSON Schema:\n{json.dumps(response_schema)}\n\n"
+            "Repair the output and return ONLY a syntactically valid raw JSON value matching every required key."
+        )
+        repair_kwargs["messages"] = orig_msgs + [
+            {"role": "assistant", "content": raw_text or "{}"},
+            {"role": "user", "content": repair_instruction},
+        ]
+        repair_kwargs["temperature"] = 0.0
+        try:
+            repair_resp = await self._create_chat_completion(repair_kwargs)
+            if repair_resp and getattr(repair_resp, "choices", None):
+                repaired_text = _extract_message_text(repair_resp.choices[0]).strip()
+                repaired_parsed = extract_and_parse_json(repaired_text)
+                repair_err = self._validate_parsed_json_against_schema(
+                    repaired_parsed, response_schema, is_array_schema=is_array_schema
+                )
+                if repair_err is None and repaired_parsed is not None:
+                    return json.dumps(repaired_parsed)
+                logger.warning(
+                    f"[{self.model}] generate_content 1-shot micro-repair still invalid ({repair_err}): {repaired_text[:100]}"
+                )
+        except Exception as repair_exc:
+            logger.warning(f"[{self.model}] generate_content micro-repair failed ({repair_exc})")
+        return None
 
     async def classify_json(
         self,

@@ -23,7 +23,9 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from monika.core.analytics.pricing import cost_usd, is_paid_model
+from monika.core.primitives.prompt_primitives import _flatten_system_prompt
 from monika.core.security.credential_vault import vault
+from monika.infrastructure.llm.constrained_sampling import can_use_strict_schema
 from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamConfig,
@@ -42,6 +44,7 @@ from monika.infrastructure.providers.gemini_protocol import (
     _gemini_stream_parser,
     _sanitize_schema_for_gemini,
 )
+from monika.infrastructure.providers.openai_protocol import make_openai_strict_schema
 from monika.infrastructure.providers.responses_protocol import (
     build_responses_payload,
     execute_responses_request,
@@ -642,8 +645,8 @@ class OpenCodeProvider(BaseLLMClient):
             raise APIStatusError(status=401, message="OPENCODE_API_KEY is missing.", url=f"{self.base_root}/openai/v1")
 
         wire_messages: list[dict[str, Any]] = []
-        if system_prompt:
-            sys_text = system_prompt if isinstance(system_prompt, str) else json.dumps(system_prompt)
+        sys_text = self._format_system_prompt_text(system_prompt)
+        if sys_text:
             wire_messages.append({"role": "system", "content": sys_text})
 
         for msg in messages:
@@ -873,7 +876,7 @@ class OpenCodeProvider(BaseLLMClient):
         payload = build_responses_payload(
             model=self.model,
             messages=messages,
-            system_prompt=system_prompt,
+            system_prompt=self._format_system_prompt_text(system_prompt) or None,
             tools=tools,
             tool_choice=clamped_tc,
             thinking_level=effort,
@@ -968,8 +971,9 @@ class OpenCodeProvider(BaseLLMClient):
             "max_tokens": self.max_tokens,
             "extra_headers": self._default_headers(),
         }
-        if system_prompt:
-            req_kwargs["system"] = system_prompt if isinstance(system_prompt, str) else json.dumps(system_prompt)
+        formatted_sys = self._format_anthropic_system_payload(system_prompt)
+        if formatted_sys:
+            req_kwargs["system"] = formatted_sys
         if self.model_spec.supports_temperature and temperature is not None:
             req_kwargs["temperature"] = float(temperature)
         elif self.model_spec.supports_temperature and getattr(self, "default_temperature", None) is not None:
@@ -1127,8 +1131,8 @@ class OpenCodeProvider(BaseLLMClient):
                 gen_config["responseSchema"] = _sanitize_schema_for_gemini(schema)
 
         payload: dict[str, Any] = {"contents": contents, "generationConfig": gen_config}
-        if system_prompt:
-            sys_text = system_prompt if isinstance(system_prompt, str) else json.dumps(system_prompt)
+        sys_text = self._format_system_prompt_text(system_prompt)
+        if sys_text:
             payload["systemInstruction"] = {"parts": [{"text": sys_text}]}
         if tools:
             payload["tools"] = ToolSchemaNormalizer.to_gemini(tools)
@@ -1275,6 +1279,31 @@ class OpenCodeProvider(BaseLLMClient):
             task_name=task_name,
         )
 
+    @staticmethod
+    def _format_system_prompt_text(system_prompt: Any) -> str:
+        """Flatten strings, (static, dynamic) tuples, or dict blocks cleanly without JSON-dumping tuples."""
+        return _flatten_system_prompt(system_prompt).strip()
+
+    @staticmethod
+    def _format_anthropic_system_payload(system_prompt: Any) -> Any:
+        """Preserve Anthropic ephemeral cache blocks for 2-tuple/list prompts, else flatten cleanly."""
+        if not system_prompt:
+            return None
+        if isinstance(system_prompt, list) and all(isinstance(b, dict) for b in system_prompt):
+            return system_prompt
+        if isinstance(system_prompt, tuple):
+            blocks: list[dict[str, Any]] = []
+            for idx, part in enumerate(system_prompt):
+                txt = _flatten_system_prompt(part).strip()
+                if not txt:
+                    continue
+                blk: dict[str, Any] = {"type": "text", "text": txt}
+                if idx == 0:
+                    blk["cache_control"] = {"type": "ephemeral"}
+                blocks.append(blk)
+            return blocks or None
+        return _flatten_system_prompt(system_prompt).strip() or None
+
     async def _generate_structured(
         self,
         system_prompt: Any,
@@ -1285,26 +1314,47 @@ class OpenCodeProvider(BaseLLMClient):
         task_name: str = "opencode_structured",
         **kwargs: Any,
     ) -> tuple[dict, Any]:
+        sys_text = self._format_system_prompt_text(system_prompt)
+        schema_hint = f"\nReturn ONLY valid JSON matching schema '{schema_name}':\n{json.dumps(json_schema)}"
+        eff_sys = f"{sys_text}\n{schema_hint}".strip() if sys_text else schema_hint.strip()
+
         if self.model_spec.supports_structured_output and self.model_spec.dialect in (
             "chat-completions",
             "responses",
             "generate-content",
         ):
+            is_openai_dialect = self.model_spec.dialect in ("chat-completions", "responses")
+            strict_ok = is_openai_dialect and can_use_strict_schema(json_schema)
+            final_schema = make_openai_strict_schema(json_schema) if is_openai_dialect else json_schema
             response_format = {
                 "type": "json_schema",
-                "json_schema": {"name": schema_name, "strict": True, "schema": json_schema},
+                "json_schema": {"name": schema_name, "strict": strict_ok, "schema": final_schema},
             }
-            resp = await self._generate_raw(
-                messages=[{"role": "user", "content": user_message}],
-                system_prompt=system_prompt,
-                response_format=response_format,
-                temperature=temperature,
-                task_name=task_name,
-                **kwargs,
-            )
+            try:
+                resp = await self._generate_raw(
+                    messages=[{"role": "user", "content": user_message}],
+                    system_prompt=system_prompt,
+                    response_format=response_format,
+                    temperature=temperature,
+                    task_name=task_name,
+                    **kwargs,
+                )
+            except APIStatusError as exc:
+                if exc.status not in (400, 422):
+                    raise
+                logger.warning(
+                    "[OpenCode:%s] Structured response_format rejected (%s); falling back to prompt-only JSON.",
+                    self.model,
+                    exc.status,
+                )
+                resp = await self._generate_raw(
+                    messages=[{"role": "user", "content": user_message}],
+                    system_prompt=eff_sys,
+                    temperature=temperature,
+                    task_name=task_name,
+                    **kwargs,
+                )
         else:
-            schema_hint = f"\nReturn ONLY valid JSON matching schema '{schema_name}':\n{json.dumps(json_schema)}"
-            eff_sys = f"{system_prompt or ''}{schema_hint}".strip()
             resp = await self._generate_raw(
                 messages=[{"role": "user", "content": user_message}],
                 system_prompt=eff_sys,
@@ -1313,9 +1363,29 @@ class OpenCodeProvider(BaseLLMClient):
                 **kwargs,
             )
 
-        text = "\n".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
-        parsed = extract_and_parse_json(text) or {}
-        return parsed, resp.usage
+        text = self._extract_text_from_response(resp)
+        parsed = extract_and_parse_json(text)
+        if isinstance(parsed, dict) and parsed:
+            return parsed, resp.usage
+
+        # Deterministic 1-shot micro-repair when model emitted malformed JSON or empty object
+        repair_prompt = (
+            f"Original request:\n{user_message}\n\n"
+            f"Previous invalid output:\n{(text or '<empty>')[:1200]}\n\n"
+            f"Validation error: output was not a valid non-empty JSON object matching schema '{schema_name}'.\n"
+            f"Schema:\n{json.dumps(json_schema)}\n\n"
+            "Return ONLY a syntactically valid raw JSON object (no markdown fences or commentary)."
+        )
+        repair_resp = await self._generate_raw(
+            messages=[{"role": "user", "content": repair_prompt}],
+            system_prompt=sys_text or None,
+            temperature=0.0,
+            task_name=f"{task_name}_repair",
+            **kwargs,
+        )
+        repaired_text = self._extract_text_from_response(repair_resp)
+        repaired = extract_and_parse_json(repaired_text) or {}
+        return (repaired if isinstance(repaired, dict) else {}), repair_resp.usage
 
     @staticmethod
     def _extract_text_from_response(resp: MockResponse) -> str:

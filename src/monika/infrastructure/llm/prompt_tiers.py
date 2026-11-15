@@ -165,11 +165,8 @@ _STRICT_EIGHT_TOOL_TAG_RE = re.compile(
     r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|tiny|micro|nano|flash[-_]lite)(?:$|[:/\-_])",
     re.IGNORECASE,
 )
-_ESSENTIAL_TOOL_PREFIXES = (
+_GENERAL_ESSENTIAL_PREFIXES = (
     "load_tool_category",
-    "submit_",
-    "calculate_position_size",
-    "validate_trade_risk",
     "execute_analysis_code",
     "inspect_workspace",
     "read_file",
@@ -181,10 +178,16 @@ _ESSENTIAL_TOOL_PREFIXES = (
     "search_",
     "web_search",
     "fetch_url",
+)
+_TRADING_ESSENTIAL_PREFIXES = (
+    "submit_",
+    "calculate_position_size",
+    "validate_trade_risk",
     "get_asset_bundle",
     "get_macro_rates",
     "get_price_history",
 )
+_ESSENTIAL_TOOL_PREFIXES = _GENERAL_ESSENTIAL_PREFIXES + _TRADING_ESSENTIAL_PREFIXES
 _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
     "coding": (
         "read_file",
@@ -258,6 +261,45 @@ _ROLE_DOMAIN_PRIORITY_TOOLS: Dict[str, Tuple[str, ...]] = {
         "get_price_history",
         "get_technical_indicators",
         "get_smc_zones",
+    ),
+    "general": (
+        "web_search",
+        "read_url",
+        "read_file",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+        "get_system_health",
+        "present_deliverables",
+        "apply_file_patch",
+        "write_file",
+        "search_files",
+        "execute_code",
+    ),
+    "chat": (
+        "web_search",
+        "read_url",
+        "read_file",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+        "get_system_health",
+        "present_deliverables",
+        "get_market_quote",
+        "get_account_info",
+    ),
+    "subagent": (
+        "read_file",
+        "search_files",
+        "apply_file_patch",
+        "write_file",
+        "terminal",
+        "web_search",
+        "read_url",
+        "search_tools",
+        "load_tool_category",
+        "describe_tool",
+        "present_deliverables",
     ),
 }
 _MUST_KEEP_SECTION_HEADERS = (
@@ -365,8 +407,126 @@ def resolve_prompt_capacity_tier(
     return PromptCapacityTier.STANDARD
 
 
+_SECTION_HEADER_RE = re.compile(
+    r"^(?:===\s+.+?\s*===|#{1,3}\s+\S.*|\[[A-Z0-9_ -]{3,}\](?:\s*:)?)$",
+    re.MULTILINE,
+)
+_P0_SECTION_RE = re.compile(
+    r"(?:role\s*directive|constitution|ssot\s*risk|ssot\s*execution|negative\s*constraints|"
+    r"output\s*contract|compact\s*execution\s*scaffold|pre-answer|self[- ]check|\[MUST_KEEP\]|"
+    r"fail[- ]closed|riskgate|schema|structured\s+response)",
+    re.IGNORECASE,
+)
+_P1_SECTION_RE = re.compile(
+    r"(?:workflow|verification|phase\s+\d|tool\s+usage|capabilities|execution|deliverable|invariant|rules?)",
+    re.IGNORECASE,
+)
+_P3_SECTION_RE = re.compile(
+    r"(?:example|examples|sample|few[- ]shot|verbose|historical|chronicle|filler|changelog|appendix)",
+    re.IGNORECASE,
+)
+
+
+def _split_semantic_prompt_sections(text: str) -> List[Tuple[str, str]]:
+    """Split prompt text into ordered (header, body) sections without mid-sentence slicing."""
+    sections: List[Tuple[str, str]] = []
+    cur_header = ""
+    cur_lines: List[str] = []
+
+    def _flush() -> None:
+        nonlocal cur_header, cur_lines
+        block = "\n".join(cur_lines).strip()
+        if cur_header or block:
+            if len(block) > 1600 and "[MUST_KEEP]" not in block and "\n\n" in block:
+                paras = [p.strip() for p in block.split("\n\n") if p.strip()]
+                for p_idx, para in enumerate(paras):
+                    sections.append((cur_header if p_idx == 0 else "", para))
+            else:
+                sections.append((cur_header, block))
+        cur_header = ""
+        cur_lines = []
+
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped == "---":
+            _flush()
+            continue
+        if stripped == "[MUST_KEEP]":
+            _flush()
+            cur_lines.append(raw_line)
+            continue
+        if stripped == "[/MUST_KEEP]":
+            cur_lines.append(raw_line)
+            _flush()
+            continue
+        if _SECTION_HEADER_RE.match(stripped):
+            _flush()
+            cur_header = stripped
+            continue
+        cur_lines.append(raw_line)
+    _flush()
+    return sections
+
+
+def _classify_section_priority(idx: int, total: int, header: str, body: str) -> int:
+    """Assign semantic priority 0 (never drop) .. 3 (elastic/droppable) to a prompt section."""
+    combined = f"{header}\n{body[:600]}"
+    if "[MUST_KEEP]" in body or _P0_SECTION_RE.search(header) or (idx == 0 and total > 1):
+        return 0
+    if idx == total - 1 and _P0_SECTION_RE.search(combined):
+        return 0
+    if _P3_SECTION_RE.search(header) or (len(body) > 2500 and not _CRITICAL_LINE_RE.search(body)):
+        return 3
+    if _P1_SECTION_RE.search(header) or _CRITICAL_LINE_RE.search(combined):
+        return 1
+    return 2
+
+
+def _compact_section_lines(section_text: str, budget: int) -> str:
+    """Compact an oversized section on line boundaries while keeping MUST_KEEP and critical rules."""
+    if len(section_text) <= budget:
+        return section_text
+    lines = [ln.strip() for ln in section_text.splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    header = lines[0] if _SECTION_HEADER_RE.match(lines[0]) else ""
+    body_lines = lines[1:] if header else lines
+    selected: List[str] = [header] if header else []
+    used = len(header) + (1 if header else 0)
+    in_must_keep = False
+    fallback_lines: List[str] = []
+
+    for ln in body_lines:
+        if "[MUST_KEEP]" in ln:
+            in_must_keep = True
+        if "[/MUST_KEEP]" in ln:
+            in_must_keep = False
+            continue
+        clean = ln.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", "").strip()
+        if not clean:
+            continue
+        clipped = clean if len(clean) <= 600 else clean[:597].rstrip() + "..."
+        if in_must_keep or _CRITICAL_LINE_RE.search(clean) or clean.startswith(("-", "*", "1.", "2.", "3.")):
+            if used + len(clipped) + 1 <= budget:
+                selected.append(clipped)
+                used += len(clipped) + 1
+        else:
+            fallback_lines.append(clipped)
+
+    for ln in fallback_lines:
+        if used + len(ln) + 1 > budget:
+            break
+        selected.append(ln)
+        used += len(ln) + 1
+
+    joined = "\n".join(selected).strip()
+    if len(joined) <= budget:
+        return joined
+    return joined[: max(1, budget)].rsplit("\n", 1)[0].strip() or joined[:budget]
+
+
 def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
-    """Compact long prompts to char_limit while preserving head identity, critical rules, and tail schema."""
+    """Compact long prompts via semantic P0-P3 block priority without blind mid-section slicing."""
     if len(text) <= char_limit:
         return text
 
@@ -378,63 +538,48 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
     if len(collapsed) <= char_limit:
         return collapsed
 
-    head_budget = min(2800, int(char_limit * 0.30))
-    tail_budget = min(2800, int(char_limit * 0.30))
-    head = collapsed[:head_budget].rstrip()
-    tail = collapsed[-tail_budget:].lstrip()
-    middle = collapsed[head_budget : len(collapsed) - tail_budget]
+    raw_sections = _split_semantic_prompt_sections(collapsed)
+    if not raw_sections:
+        return collapsed[:char_limit]
 
-    critical_lines: List[str] = []
-    used = len(head) + len(tail) + 64
-    in_must_keep_section = False
-    in_must_keep_tag = False
-    for raw_line in middle.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if "[MUST_KEEP]" in line:
-            in_must_keep_tag = True
-        if "[/MUST_KEEP]" in line:
-            in_must_keep_tag = False
-            continue
-        if line.startswith(_MUST_KEEP_SECTION_HEADERS):
-            in_must_keep_section = True
-        elif line.startswith("==="):
-            in_must_keep_section = False
-        if line.startswith("---"):
-            continue
-        is_structural = in_must_keep_tag or in_must_keep_section or "[MUST_KEEP]" in line
-        if is_structural or _CRITICAL_LINE_RE.search(line):
-            clean_line = line.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", "").strip()
-            if not clean_line:
+    total = len(raw_sections)
+    rendered_sections: List[Tuple[int, int, str]] = []
+    for idx, (hdr, body) in enumerate(raw_sections):
+        prio = _classify_section_priority(idx, total, hdr, body)
+        clean_body = body.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", "").strip()
+        full_sec = f"{hdr}\n{clean_body}".strip() if (hdr and clean_body) else (hdr or clean_body)
+        if full_sec:
+            rendered_sections.append((idx, prio, full_sec))
+
+    chosen: Dict[int, str] = {}
+    used = 0
+    sep_len = 2  # "\n\n"
+
+    # Pack whole sections strictly by semantic tier P0 -> P1 -> P2 -> P3
+    for tier in (0, 1, 2, 3):
+        for idx, prio, sec_txt in rendered_sections:
+            if prio != tier or idx in chosen:
                 continue
-            compact_line = clean_line if len(clean_line) <= 600 else clean_line[:597] + "..."
-            if compact_line in head or compact_line in tail:
-                continue
-            if used + len(compact_line) + 1 >= char_limit:
-                break
-            critical_lines.append(compact_line)
-            used += len(compact_line) + 1
+            cost = len(sec_txt) + (sep_len if chosen else 0)
+            if used + cost <= char_limit:
+                chosen[idx] = sec_txt
+                used += cost
+            elif tier in (0, 1):
+                remaining = char_limit - used - (sep_len if chosen else 0)
+                if remaining >= 160:
+                    compacted_sec = _compact_section_lines(sec_txt, remaining)
+                    if compacted_sec:
+                        chosen[idx] = compacted_sec
+                        used += len(compacted_sec) + (sep_len if chosen else 0)
 
-    if critical_lines:
-        core_mid = "\n".join(critical_lines)
-        compiled = f"{head}\n\n[COMPACT INVARIANTS]\n{core_mid}\n\n{tail}"
-    else:
-        compiled = f"{head}\n\n[...compact mode omitted verbose examples...]\n\n{tail}"
+    if not chosen:
+        return _compact_section_lines(collapsed.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", ""), char_limit)
 
-    if len(compiled) > char_limit:
-        if critical_lines:
-            core_mid = "\n".join(critical_lines)
-            avail = max(400, char_limit - len(tail) - 48)
-            head_budget = min(len(head), max(200, avail // 2))
-            mid_budget = max(200, avail - head_budget)
-            compiled = (
-                f"{head[:head_budget].rstrip()}\n\n[COMPACT INVARIANTS]\n{core_mid[:mid_budget].rstrip()}\n\n{tail}"
-            )
-        else:
-            head_only = max(1200, char_limit - len(tail) - 48)
-            compiled = f"{head[:head_only].rstrip()}\n\n[...compact trimmed...]\n\n{tail}"
-    return compiled[:char_limit]
+    ordered = [chosen[idx] for idx in sorted(chosen.keys())]
+    compiled = "\n\n".join(ordered).strip()
+    if len(compiled) <= char_limit:
+        return compiled
+    return _compact_section_lines(compiled, char_limit)[:char_limit]
 
 
 def compile_system_prompt_for_capacity(
@@ -564,8 +709,13 @@ def filter_tool_schemas_for_capacity(
         resolved_domain = "coding"
     elif resolved_domain in ("research_web",):
         resolved_domain = "research"
+    elif resolved_domain in ("chat_assistant", "interactive", "telegram"):
+        resolved_domain = "chat"
+    elif resolved_domain in ("worker", "subagent_worker"):
+        resolved_domain = "subagent"
 
-    domain_priority = _ROLE_DOMAIN_PRIORITY_TOOLS.get(resolved_domain, _ROLE_DOMAIN_PRIORITY_TOOLS["trading"])
+    fallback_domain = "general" if resolved_domain else "trading"
+    domain_priority = _ROLE_DOMAIN_PRIORITY_TOOLS.get(resolved_domain, _ROLE_DOMAIN_PRIORITY_TOOLS[fallback_domain])
     domain_priority_set = set(domain_priority)
 
     def _tool_name(tool_def: Dict[str, Any]) -> str:
@@ -573,6 +723,9 @@ def filter_tool_schemas_for_capacity(
         if isinstance(fn, dict) and fn.get("name"):
             return str(fn["name"])
         return str(tool_def.get("name", ""))
+
+    allow_trading_prefixes = fallback_domain == "trading" or resolved_domain in ("", "trading", "macro", "risk")
+    active_prefixes = _ESSENTIAL_TOOL_PREFIXES if allow_trading_prefixes else _GENERAL_ESSENTIAL_PREFIXES
 
     caller_priority: List[Dict[str, Any]] = []
     domain_essential: List[Dict[str, Any]] = []
@@ -584,7 +737,7 @@ def filter_tool_schemas_for_capacity(
             caller_priority.append(t)
         elif t_name in domain_priority_set:
             domain_essential.append(t)
-        elif t_name.startswith(_ESSENTIAL_TOOL_PREFIXES):
+        elif t_name.startswith(active_prefixes):
             prefix_essential.append(t)
         else:
             remaining.append(t)

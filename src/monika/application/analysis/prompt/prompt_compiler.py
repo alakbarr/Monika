@@ -433,6 +433,50 @@ def _build_compact_execution_scaffold(
                 '"EUR":"EURUSD reclaims 1.0920 on H4 close."},'
                 '"per_asset_macro_matrix":{"EURUSD":{"bias":"bearish","score":6,"catalyst":"Yield spread widening"}}}'
             )
+        if any(k in role_lower for k in ("debate", "bull", "bear")):
+            return (
+                "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+                "Checklist:\n"
+                "1. Ground every thesis point strictly in observed prices, ATR, levels, or macro metrics in context.\n"
+                "2. Address the strongest opposing counter-thesis and concrete price invalidation trigger.\n"
+                "3. Return concise evidence-grounded structured JSON (zero fabricated numbers, no direct order submission).\n"
+                "Exemplar JSON response:\n"
+                '{"stance":"bullish","evidence_trace":["H4 BOS at 1.0840","DXY -0.45% at 103.80"],'
+                '"core_arguments":["Discount liquidity sweep completed at 1.0805"],'
+                '"strongest_counter_thesis":"Unexpected US CPI beat invalidates long above 1.0800",'
+                '"invalidation_level":1.0785,"confidence":0.74}'
+            )
+        if any(k in role_lower for k in ("risk", "verifier", "adjudicat", "adversarial")):
+            return (
+                "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+                f"Checklist (Fail-Closed Audit, Min R:R={params.min_rr_ratio:.2f}):\n"
+                "1. Populate evidence_trace FIRST by verifying numeric SL/TP/entry/R:R against observed prices.\n"
+                "2. Reject immediately (is_valid=false / verdict=FAIL) if data is missing, SL invalid, or R:R < threshold.\n"
+                "3. Output strict verification JSON matching the schema.\n"
+                "Exemplar JSON response:\n"
+                '{"evidence_trace":["Entry 1.08250, SL 1.07850 (40 pips), TP 1.09050 (80 pips) -> R:R=2.00"],'
+                '"is_valid":true,"verdict":"PASS","violations":[],"confidence":0.92}'
+            )
+        if any(k in role_lower for k in ("reflect", "crystalliz", "learning", "eval", "memory")):
+            return (
+                "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+                "Checklist:\n"
+                "1. Compare predicted invalidation vs actual observed market/execution outcome.\n"
+                "2. Isolate one concrete falsifiable root cause and actionable rule delta.\n"
+                "3. Output strict concise JSON summary without fabricated metrics.\n"
+                "Exemplar JSON response:\n"
+                '{"outcome_summary":"Stopped below H4 demand zone after NY open volatility spike",'
+                '"root_cause":"Entered prior to post-NFP spread normalization",'
+                '"preventive_rule":"Require spread <= 1.2x median before M15 CHoCH confirmation"}'
+            )
+        if "specialist" in role_lower:
+            return (
+                "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+                "Checklist:\n"
+                "1. Call read-only domain data tools first; copy observed metrics verbatim.\n"
+                "2. Synthesize directional bias, key structural levels, and concrete invalidation.\n"
+                "3. Emit concise domain analysis grounded 100% in tool outputs."
+            )
         return (
             "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
             f"Checklist (Min R:R={params.min_rr_ratio:.2f}, Confluence Threshold={params.auto_execute_min_confluence}/20):\n"
@@ -471,6 +515,15 @@ def _build_compact_execution_scaffold(
             "3. Capture post-action observation to confirm effect.\n"
             "Exemplar JSON arguments (computer_use):\n"
             '{"action":"screenshot","reason":"Verify initial desktop state before interacting"}'
+        )
+
+    if profile in {"general", "chat"}:
+        return (
+            "=== COMPACT EXECUTION SCAFFOLD (FOLLOW EXACTLY) ===\n"
+            "Checklist:\n"
+            "1. Answer directly if static/conceptual; use search_tools or web_search/read_file ONLY when live verification is needed.\n"
+            "2. Cite only observed tool outputs and exact values (never fabricate URLs, files, or metrics).\n"
+            "3. Keep final answer concise, structured, and accurate."
         )
 
     return (

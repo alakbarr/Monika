@@ -435,6 +435,8 @@ class OpenRouterProvider(OpenAIProvider):
                 resolve_effective_max_tokens,
             )
 
+            or_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("openrouter", {})
+            enforce_floor = bool(or_cfg.get("enforce_thinking_floor", False))
             min_floor = EFFORT_TO_MAX_TOKENS_FLOOR.get(lvl, 2048)
             current_max = kwargs.get("max_tokens")
             if not current_max:
@@ -450,7 +452,12 @@ class OpenRouterProvider(OpenAIProvider):
                     settings=self.settings,
                     max_tokens_includes_thinking=already_resolved,
                 )
-                resolved_max = effective_tokens if already_resolved else max(current_max, min_floor, effective_tokens)
+                if getattr(self, "is_free", False) and not enforce_floor:
+                    resolved_max = int(current_max)
+                else:
+                    resolved_max = (
+                        effective_tokens if already_resolved else max(current_max, min_floor, effective_tokens)
+                    )
                 if getattr(self, "is_free", False):
                     caps = get_model_capabilities(self.model)
                     model_safe_cap = (
@@ -474,9 +481,15 @@ class OpenRouterProvider(OpenAIProvider):
         sort_pref = str(or_cfg.get("sort", "latency"))
         provider_order = or_cfg.get("order")
 
-        # Sticky cache routing: if order is not specified in config, resolve deterministic primary provider
-        # based on model family to prevent multi-host KV cache destruction across consecutive calls.
-        if not provider_order or not isinstance(provider_order, list):
+        # Sticky cache routing: derive primary provider only for non-free paid models when
+        # sticky_routing is enabled (default True) and explicit order is omitted, avoiding
+        # paid vendor lock-ins on `:free` routes that are served by dynamic free pools.
+        sticky_routing = bool(or_cfg.get("sticky_routing", True))
+        if (
+            sticky_routing
+            and not getattr(self, "is_free", False)
+            and (not provider_order or not isinstance(provider_order, list))
+        ):
             model_lower = (self.model or "").lower()
             if "deepseek" in model_lower:
                 provider_order = ["DeepSeek", "Together", "Fireworks", "DeepInfra"]

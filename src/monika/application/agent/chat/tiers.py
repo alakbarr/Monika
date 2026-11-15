@@ -146,25 +146,27 @@ class ExecutionTiersMixin(_ChatAgentMixinBase):
         provider_name = self._safe_client_str(client, "provider_name", "provider") if client is not None else None
         router = getattr(self, "_tool_router", None)
         if router is not None:
-            routed = router.route_tools_for_query(
-                message,
-                domain=domain_profile,
-                model_name=model_name,
-                provider_name=provider_name,
+            return list(
+                router.route_tools_for_query(
+                    message,
+                    domain=domain_profile,
+                    model_name=model_name,
+                    provider_name=provider_name,
+                )
             )
-            return list(routed)[:16]
-        raw_fb = list(fallback_tools or TIER_LITE_TOOLS)[:16]
+        raw_fb = list(fallback_tools or TIER_LITE_TOOLS)
         if model_name or provider_name:
             from monika.infrastructure.llm.prompt_tiers import filter_tool_schemas_for_capacity
 
-            return filter_tool_schemas_for_capacity(
+            filtered = filter_tool_schemas_for_capacity(
                 raw_fb,
                 model_name=model_name or "",
                 provider_name=provider_name or "",
                 settings=getattr(self, "settings", None),
                 domain_profile=domain_profile,
             )
-        return raw_fb
+            return list(filtered)[:16]
+        return raw_fb[:16]
 
     async def _execute_tier_via_harness(
         self,
