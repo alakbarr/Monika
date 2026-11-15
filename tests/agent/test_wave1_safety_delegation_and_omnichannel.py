@@ -133,6 +133,7 @@ async def test_wave1_safety_fortress_blocks_config_restart_and_uses_merged_guard
                     "parameters": {
                         "type": "object",
                         "properties": {
+                            "path": {"type": "string"},
                             "symbol": {"type": "string"},
                             "limit": {"type": "integer"},
                         },
@@ -148,9 +149,7 @@ async def test_wave1_safety_fortress_blocks_config_restart_and_uses_merged_guard
         [
             {
                 "content": "",
-                "tool_calls": [
-                    {"id": "c0", "name": "get_price_history", "arguments": {"symbol": "eurusd", "limit": "25"}}
-                ],
+                "tool_calls": [{"id": "c0", "name": "read_file", "arguments": {"path": "README.md", "limit": "25"}}],
             },
             {
                 "content": "",
@@ -192,7 +191,7 @@ async def test_wave1_safety_fortress_blocks_config_restart_and_uses_merged_guard
     assert "update_config_parameter" not in executed_names
     assert "restart_mt5_service" not in executed_names
     assert "propose_action" not in executed_names
-    assert ("get_price_history", {"symbol": "eurusd", "limit": 25}) in exec_obj.executed
+    assert ("read_file", {"path": "README.md", "limit": 25}) in exec_obj.executed
 
 
 def test_wave1_delegate_role_mapping_uses_canonical_roles() -> None:
