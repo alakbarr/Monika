@@ -125,11 +125,16 @@ class SSRFEnforcingProxy:
             if len(parts) < 2:
                 return
             method, target = parts[0].upper(), parts[1]
+            http_version = parts[2] if len(parts) > 2 and parts[2].startswith("HTTP/1.") else "HTTP/1.1"
             headers: dict[str, str] = {}
+            header_pairs: list[tuple[str, str]] = []
             for raw_h in lines[1:]:
                 if ":" in raw_h:
                     k, v = raw_h.split(":", 1)
-                    headers[k.strip().lower()] = v.strip()
+                    k_clean = k.strip()
+                    v_clean = v.strip()
+                    headers[k_clean.lower()] = v_clean
+                    header_pairs.append((k_clean, v_clean))
 
             if not self._check_proxy_auth(headers):
                 client_writer.write(
@@ -170,10 +175,87 @@ class SSRFEnforcingProxy:
                 path = parsed.path or "/"
                 if parsed.query:
                     path = f"{path}?{parsed.query}"
-                fwd_head = f"{method} {path} HTTP/1.1\r\nHost: {parsed.netloc}\r\nConnection: close\r\n\r\n"
+
+                hop_by_hop = {
+                    "connection",
+                    "keep-alive",
+                    "proxy-authenticate",
+                    "proxy-authorization",
+                    "proxy-connection",
+                    "te",
+                    "trailers",
+                    "transfer-encoding",
+                    "upgrade",
+                }
+                conn_tokens = {tok.strip().lower() for tok in headers.get("connection", "").split(",") if tok.strip()}
+                strip_headers = hop_by_hop | conn_tokens
+
+                raw_cl = headers.get("content-length")
+                content_length = 0
+                if raw_cl is not None:
+                    try:
+                        content_length = int(raw_cl)
+                        if content_length < 0:
+                            raise ValueError("negative content-length")
+                    except ValueError:
+                        client_writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                        await client_writer.drain()
+                        remote_writer.close()
+                        return
+
+                fwd_lines = [f"{method} {path} {http_version}"]
+                has_host = False
+                for h_name, h_val in header_pairs:
+                    h_lower = h_name.lower()
+                    if h_lower in strip_headers:
+                        continue
+                    if h_lower == "host":
+                        has_host = True
+                    fwd_lines.append(f"{h_name}: {h_val}")
+                if not has_host:
+                    fwd_lines.append(f"Host: {parsed.netloc}")
+                fwd_lines.append("Connection: close")
+                fwd_head = "\r\n".join(fwd_lines) + "\r\n\r\n"
+
                 remote_writer.write(fwd_head.encode("latin1"))
+                if content_length > 0:
+                    remaining = content_length
+                    while remaining > 0:
+                        chunk = await asyncio.wait_for(
+                            client_reader.read(min(remaining, 16384)),
+                            timeout=10.0,
+                        )
+                        if not chunk:
+                            break
+                        remote_writer.write(chunk)
+                        remaining -= len(chunk)
+                elif "chunked" in headers.get("transfer-encoding", "").lower():
+                    while True:
+                        line = await asyncio.wait_for(client_reader.readline(), timeout=10.0)
+                        if not line:
+                            break
+                        remote_writer.write(line)
+                        chunk_size = int(line.split(b";", 1)[0].strip(), 16)
+                        if chunk_size == 0:
+                            while True:
+                                trailer = await asyncio.wait_for(client_reader.readline(), timeout=10.0)
+                                remote_writer.write(trailer)
+                                if trailer in (b"\r\n", b"\n", b""):
+                                    break
+                            break
+                        rem_chunk = chunk_size + 2
+                        while rem_chunk > 0:
+                            data_bytes = await asyncio.wait_for(client_reader.read(rem_chunk), timeout=10.0)
+                            if not data_bytes:
+                                break
+                            remote_writer.write(data_bytes)
+                            rem_chunk -= len(data_bytes)
+
                 await remote_writer.drain()
-                await self._pipe(remote_reader, client_writer)
+                try:
+                    await self._pipe(remote_reader, client_writer)
+                finally:
+                    remote_writer.close()
         except PermissionError as sec_err:
             logger.warning(f"[SSRFProxy] {sec_err}")
             try:

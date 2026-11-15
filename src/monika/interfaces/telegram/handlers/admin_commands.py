@@ -266,8 +266,10 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
     async def _cmd_backup(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
             return
-        if not self._is_admin(update):
+        if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
+        if not self._is_admin(update):
+            return await self._reject_non_admin(update)
         await update.message.chat.send_action(ChatAction.TYPING)
 
         from monika.infrastructure.database.backup import create_backup
@@ -296,8 +298,10 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
     async def _cmd_rollback(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
             return
-        if not self._is_admin(update):
+        if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
+        if not self._is_admin(update):
+            return await self._reject_non_admin(update)
         await update.message.chat.send_action(ChatAction.TYPING)
         if not ctx.args:
             await update.message.reply_text(
@@ -322,6 +326,8 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             return
         if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
+        if not self._is_admin(update):
+            return await self._reject_non_admin(update)
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:
@@ -396,6 +402,8 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
             return
         if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
+        if not self._is_admin(update):
+            return await self._reject_non_admin(update)
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:

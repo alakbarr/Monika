@@ -13,6 +13,7 @@ import asyncio
 import html
 import json
 import logging
+import math
 import re
 import secrets
 import time
@@ -288,7 +289,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         try:
             from monika.infrastructure.brokers.mt5_client import _get_orders
 
-            orders = _get_orders()
+            orders = await asyncio.to_thread(_get_orders)
         except Exception:
             orders = []
 
@@ -654,7 +655,37 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
                             )
                         ).scalar_one_or_none()
                         if pos and pos.volume:
-                            volume = round(float(pos.volume) * pct, 2)
+                            if not math.isfinite(pct) or pct <= 0 or pct > 1.0:
+                                await update.message.reply_text(
+                                    "[GAGAL] Persentase partial close harus antara 1% dan 100%."
+                                )
+                                return
+                            raw_vol = float(pos.volume) * pct
+                            vol_step = 0.01
+                            vol_min = 0.01
+                            try:
+                                from monika.infrastructure.brokers.mt5_compat import get_mt5_module
+
+                                mt5 = get_mt5_module()
+                                info = await asyncio.to_thread(mt5.symbol_info, pos.symbol)
+                                if info is not None:
+                                    raw_step = getattr(info, "volume_step", 0.01)
+                                    if isinstance(raw_step, (int, float)) and raw_step > 0:
+                                        vol_step = float(raw_step)
+                                    raw_min = getattr(info, "volume_min", 0.01)
+                                    if isinstance(raw_min, (int, float)) and raw_min > 0:
+                                        vol_min = float(raw_min)
+                            except Exception:
+                                pass
+                            steps = math.floor((raw_vol / vol_step) + 1e-9)
+                            decimals = 2 if vol_step >= 0.01 else (3 if vol_step >= 0.001 else 0)
+                            floored_vol = round(steps * vol_step, decimals)
+                            if steps <= 0 or floored_vol < vol_min:
+                                await update.message.reply_text(
+                                    f"[DITOLAK] Volume partial close ({raw_vol:.4f}) berada di bawah minimum {vol_min} untuk {pos.symbol}."
+                                )
+                                return
+                            volume = floored_vol
                 except Exception:
                     volume = None
             else:
@@ -941,7 +972,11 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
 
         await update.message.reply_text("[SINKRONISASI] Menjalankan siklus analisis manual...")
         if self.cycle_scheduler:
-            asyncio.create_task(self._run_cycle_and_notify(update))
+            task = asyncio.create_task(self._run_cycle_and_notify(update))
+            bg_tasks = getattr(self, "_background_tasks", None)
+            if isinstance(bg_tasks, set):
+                bg_tasks.add(task)
+                task.add_done_callback(bg_tasks.discard)
         else:
             await update.message.reply_text("[PERINGATAN] Scheduler tidak terhubung.")
 

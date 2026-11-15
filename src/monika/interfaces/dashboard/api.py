@@ -336,7 +336,7 @@ async def serve_setup_page():
 
 
 @app.post("/api/v1/setup/submit")
-@require_role(Role.VIEWER)
+@require_role(Role.ADMIN)
 async def submit_setup_configuration(request: Request):
     """Receive and persist configuration submitted from Web Onboarding Wizard."""
     try:

@@ -51,6 +51,7 @@ class _TelegramBotMixinBase:
         _active_nonces: Dict[str, Any]
         _fallback_events: Dict[str, Any]
         _fallback_results: Dict[str, dict]
+        _background_tasks: Set[Any]
 
         # Auth & Helper predicates
         def _is_authorized(self, update: Any) -> bool: ...

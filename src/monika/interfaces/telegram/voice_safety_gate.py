@@ -52,7 +52,7 @@ class VoiceSafetyGate:
     """Safely parses voice transcripts and converts trade requests into interactive approval cards."""
 
     @staticmethod
-    def extract_trade_intent(transcript: str, strict: bool = False) -> VoiceTradeProposal:
+    def extract_trade_intent(transcript: str, strict: bool = True) -> VoiceTradeProposal:
         text = transcript.lower().strip()
 
         # Analytical questions must NEVER be misclassified as imperative execution commands
@@ -146,15 +146,14 @@ class VoiceSafetyGate:
             )
 
         if not lots and action != "CLOSE":
-            if strict:
-                return VoiceTradeProposal(
-                    is_trade_command=True,
-                    action=action,
-                    symbol=symbol,
-                    raw_transcript=transcript,
-                    error="Volume lot tidak terdeteksi atau tidak valid dari perintah suara. Wajib sebutkan jumlah lot secara eksplisit (contoh: 0.05 lot).",
-                )
-            lots = 0.01  # Safe fallback for non-strict legacy evaluation
+            # Always fail closed for BUY/SELL when explicit valid lot size is missing
+            return VoiceTradeProposal(
+                is_trade_command=True,
+                action=action,
+                symbol=symbol,
+                raw_transcript=transcript,
+                error="Volume lot tidak terdeteksi atau tidak valid dari perintah suara. Wajib sebutkan jumlah lot secara eksplisit (contoh: 0.05 lot).",
+            )
 
         return VoiceTradeProposal(
             is_trade_command=True,

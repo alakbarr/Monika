@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -593,7 +594,13 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                             )
                             return
 
-                        effective_lots = lots if lots > 0 else 0.01
+                        if not math.isfinite(lots) or lots <= 0:
+                            await query.edit_message_text(
+                                "[DITOLAK] Volume lot tidak valid atau tidak ditentukan pada proposal order. Eksekusi dibatalkan."
+                            )
+                            return
+
+                        effective_lots = lots
                         sl = float(trade["stop_loss"]) if trade.get("stop_loss") is not None else None
                         tp = float(trade["take_profit"]) if trade.get("take_profit") is not None else None
 
