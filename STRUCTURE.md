@@ -2000,6 +2000,7 @@ Monika/
 │       │   │   │   ├── constants.py
 │       │   │   │   ├── dashboard.py
 │       │   │   │   ├── entrypoints.py
+│       │   │   │   ├── market_formatters.py
 │       │   │   │   └── widgets.py
 │       │   │   ├── __init__.py
 │       │   │   ├── analysis_tree.py
@@ -3461,4 +3462,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3131
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3132

@@ -14976,6 +14976,12 @@
 - **Top-Level Functions**:
   - `run_tui(api_url: str, api_key: Optional[str], refresh_interval: int, ...) -> None`: Entrypoint function to run the Textual TUI dashboard.
 
+#### `market_formatters.py`
+- **Path**: [`src/monika/interfaces/cli/tui_app/market_formatters.py`](src/monika/interfaces/cli/tui_app/market_formatters.py)
+- **Top-Level Functions**:
+  - `build_market_rates_rows(data: dict[str, Any], yields_info: dict[str, Any], fg_info: dict[str, Any], ...) -> list[tuple[Any, ...]]`: Build display rows for the TUI market rates and sentiment table.
+  - `build_calendar_rows(cal_events: list[dict[str, Any]], theme: Any) -> list[tuple[Any, ...]]`: Build display rows for the TUI macro calendar table.
+
 #### `widgets.py`
 - **Path**: [`src/monika/interfaces/cli/tui_app/widgets.py`](src/monika/interfaces/cli/tui_app/widgets.py)
 - **Classes**:
