@@ -11,6 +11,7 @@ with isolated git worktrees, streaming live transcripts, and strict financial gu
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import uuid
 from pathlib import Path
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from monika.application.analysis.subagent.isolated_harness import _subagent_depth
 from monika.application.analysis.subagent_spawner import SubagentResult, SubagentSpec, SubagentWorker
+from monika.application.analysis.tools.session_scope import bind_workspace_cwd, reset_workspace_cwd
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.config.role_profiles import (
     ROLE_CAPABILITY_PROFILES,
@@ -106,6 +108,56 @@ class _RegistrySubagentToolExecutor:
         )
 
     async def execute_tool(self, tool_name: str, arguments: Dict[str, Any]) -> str:
+        return await self.execute(tool_name, arguments)
+
+
+class _WorkspaceBoundExecutor:
+    """Wrap an injected ToolExecutor so file and shell calls run inside the assigned worktree."""
+
+    _TERMINAL_TOOLS = frozenset({"terminal", "run_command", "bash", "shell", "execute_command"})
+
+    def __init__(self, inner: Any, workspace_cwd: Path) -> None:
+        self._inner = inner
+        self._workspace_cwd = Path(workspace_cwd).resolve()
+
+    def get_tool_schema(self, tool_name: str) -> Optional[Dict[str, Any]]:
+        getter = getattr(self._inner, "get_tool_schema", None)
+        schema = getter(tool_name) if callable(getter) else None
+        return schema if isinstance(schema, dict) else None
+
+    async def execute(self, tool_name: str, arguments: Dict[str, Any], session: Any = None) -> Any:
+        if is_broker_write_tool(tool_name):
+            return f"[BLOCKED] Broker-write tool '{tool_name}' is forbidden in delegated subagents."
+
+        args = dict(arguments or {})
+        cwd_str = str(self._workspace_cwd)
+        if tool_name in self._TERMINAL_TOOLS and not any(
+            k in args for k in ("cwd", "working_dir", "working_directory")
+        ):
+            args["cwd"] = cwd_str
+        else:
+            for key in ("cwd", "working_dir", "working_directory"):
+                raw_val = args.get(key)
+                if isinstance(raw_val, str) and raw_val.strip() and not Path(raw_val).is_absolute():
+                    args[key] = str((self._workspace_cwd / raw_val).resolve())
+
+        tok = bind_workspace_cwd(self._workspace_cwd)
+        try:
+            exec_fn = getattr(self._inner, "execute", None) or getattr(self._inner, "execute_tool", None)
+            if exec_fn is None:
+                raise AttributeError(f"Wrapped executor {type(self._inner).__name__} lacks execute/execute_tool")
+            sig = inspect.signature(exec_fn)
+            params = sig.parameters
+            accepts_session = "session" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+            if accepts_session:
+                return await exec_fn(tool_name, args, session=session)
+            return await exec_fn(tool_name, args)
+        finally:
+            reset_workspace_cwd(tok)
+
+    async def execute_tool(self, tool_name: str, arguments: Dict[str, Any]) -> Any:
         return await self.execute(tool_name, arguments)
 
 
@@ -272,11 +324,38 @@ async def handle_delegate_task(
             if not is_broker_write_tool(str((t.get("function") or {}).get("name", t.get("name", ""))))
             and (current_depth + 1 < coordinator.max_depth or (t.get("function") or {}).get("name") != "delegate_task")
         ]
-        injected_executor = getattr(context, "tool_executor", None) if context is not None else None
-        effective_executor = injected_executor or _RegistrySubagentToolExecutor(
-            context=context,
+        injected_executor = (
+            context.get("tool_executor")
+            if isinstance(context, dict)
+            else (getattr(context, "tool_executor", None) if context is not None else None)
+        )
+        if injected_executor is not None and worktree_path is not None:
+            effective_executor: Any = _WorkspaceBoundExecutor(injected_executor, worktree_path)
+        elif injected_executor is not None:
+            effective_executor = injected_executor
+        else:
+            effective_executor = _RegistrySubagentToolExecutor(
+                context=context,
+                workspace_cwd=worktree_path,
+                session_id=subagent_id,
+            )
+
+        from monika.application.analysis.prompt.prompt_compiler import compile_four_block_prompt
+
+        compiled_prompt = compile_four_block_prompt(
+            task_role=resolved_task_role,
+            domain_profile=resolved_domain,
+            role_directive=(
+                f"You are an autonomous Monika subagent operating in role '{params.role}' "
+                f"(canonical profile '{resolved_task_role}'). Execute the delegated task thoroughly "
+                "using verified tool calls and concrete workspace evidence."
+            ),
+            negative_constraints=(
+                "Never invoke broker-write tools or bypass RiskGate.",
+                "Never report unverified file edits, skipped checks, or fabricated outputs.",
+            ),
+            task_prompt=full_prompt,
             workspace_cwd=worktree_path,
-            session_id=subagent_id,
         )
 
         # Execute using unified SubagentWorker -> UnifiedAgentLoop + SubagentCoordinator
@@ -286,7 +365,7 @@ async def handle_delegate_task(
         spec = SubagentSpec(
             worker_id=subagent_id,
             role=params.role,
-            system_prompt=f"You are a specialized autonomous subagent ({params.role}) for Monika.",
+            system_prompt=compiled_prompt.system_prompt,
             query=full_prompt,
             tools=scoped_tools,
             task_role=resolved_task_role,
@@ -322,8 +401,14 @@ async def handle_delegate_task(
 
         live_writer.emit_event("progress", "Analyzing directives and finalizing solution")
 
+        landing_info: Optional[Dict[str, Any]] = None
         if worktree_mgr:
             diff_summary = worktree_mgr.get_diff()
+            land_fn = getattr(worktree_mgr, "land_changes", None)
+            if diff_summary.strip() and callable(land_fn):
+                landed = land_fn(apply=is_success)
+                if isinstance(landed, dict):
+                    landing_info = landed
 
         status_label = "Success" if is_success else "Failed"
         result_text = (
@@ -333,6 +418,16 @@ async def handle_delegate_task(
             f"Status: {status_label}\n"
             f"Worktree: {worktree_path if worktree_path else 'Shared Root'}\n"
         )
+        if landing_info and landing_info.get("status") != "no_changes":
+            land_status = landing_info.get("status", "unknown")
+            if landing_info.get("applied"):
+                landed_files = landing_info.get("files") or []
+                result_text += f"Worktree Landing: {land_status} ({len(landed_files)} file(s) merged to workspace)\n"
+            else:
+                patch_path = landing_info.get("patch_path", "unknown")
+                detail = landing_info.get("check_output") or landing_info.get("error") or ""
+                suffix = f" — {detail}" if detail else ""
+                result_text += f"Worktree Landing: {land_status} (patch saved at {patch_path}{suffix})\n"
         if diff_summary.strip():
             result_text += f"\nFile Changes / Git Diff:\n{diff_summary.strip()}\n"
 

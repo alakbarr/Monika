@@ -924,6 +924,7 @@
     - `__init__(subagent_id: str | None, base_dir: Path | None, use_git: bool, ...)`
     - `setup() -> Path` - *Create the worktree directory and branch.*
     - `get_diff() -> str` - *Return git diff plus untracked/created file summary inside the worktree.*
+    - `land_changes() -> Dict[str, Any]` - *Land clean worktree edits onto `base_dir` or save a `.patch` artifact before cleanup.*
     - `cleanup() -> None` - *Prune and safely delete the worktree and temporary branch.*
 
 ### Folder: `src/monika/core/risk` <a id="folder-srcmonikacorerisk"></a>

@@ -16,9 +16,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.Utils.Worktree")
 
@@ -156,6 +157,200 @@ class SubagentWorktree:
         if created:
             return "Created files in isolated workspace:\n" + "\n".join(f"- {f}" for f in created)
         return ""
+
+    def _collect_git_changed_files(self) -> Tuple[List[str], List[str]]:
+        """Return `(all_changed_files, untracked_files)` relative paths inside the git worktree."""
+        tracked: List[str] = []
+        untracked: List[str] = []
+        diff_names = subprocess.run(
+            ["git", "diff", "--name-only", "HEAD"],
+            cwd=str(self.worktree_dir),
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+        if diff_names.returncode == 0 and diff_names.stdout.strip():
+            tracked = [ln.strip() for ln in diff_names.stdout.splitlines() if ln.strip()]
+
+        untracked_proc = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard"],
+            cwd=str(self.worktree_dir),
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+        if untracked_proc.returncode == 0 and untracked_proc.stdout.strip():
+            untracked = [ln.strip() for ln in untracked_proc.stdout.splitlines() if ln.strip()]
+
+        combined = list(dict.fromkeys([*tracked, *untracked]))
+        return combined, untracked
+
+    def _run_targeted_checks(self, changed_files: List[str]) -> Tuple[bool, str]:
+        """Run lightweight syntax and lint verification on modified Python files in the worktree."""
+        py_files = [f for f in changed_files if f.endswith(".py") and (self.worktree_dir / f).is_file()]
+        if not py_files:
+            return True, ""
+
+        compile_proc = subprocess.run(
+            [sys.executable, "-m", "py_compile", *py_files],
+            cwd=str(self.worktree_dir),
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+        if compile_proc.returncode != 0:
+            msg = (compile_proc.stderr or compile_proc.stdout).strip()
+            return False, f"py_compile failed: {msg}"
+
+        ruff_proc = subprocess.run(
+            [sys.executable, "-m", "ruff", "check", *py_files],
+            cwd=str(self.worktree_dir),
+            capture_output=True,
+            text=True,
+            timeout=30.0,
+            check=False,
+        )
+        if ruff_proc.returncode != 0 and "No module named ruff" not in (ruff_proc.stderr or ""):
+            msg = (ruff_proc.stdout or ruff_proc.stderr).strip()
+            return False, f"ruff check failed: {msg}"
+
+        return True, ""
+
+    def _save_patch_file(self, patch_text: str, patch_dir: Optional[Path]) -> Path:
+        target_dir = (patch_dir or (self.base_dir / "scratch" / "subagent_patches")).resolve()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        patch_path = target_dir / f"{self.subagent_id}.patch"
+        patch_path.write_text(patch_text, encoding="utf-8")
+        return patch_path
+
+    def land_changes(
+        self,
+        *,
+        apply: bool = True,
+        require_clean_checks: bool = True,
+        patch_dir: Optional[Path] = None,
+        check_runner: Optional[Callable[[Path, List[str]], Tuple[bool, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Land clean worktree edits onto `base_dir` or save a `.patch` artifact before cleanup."""
+        if not self._created or not self.worktree_dir.exists():
+            return {"status": "no_changes", "applied": False, "files": []}
+
+        if self._is_git_worktree:
+            changed_files, untracked_files = self._collect_git_changed_files()
+            if not changed_files:
+                return {"status": "no_changes", "applied": False, "files": []}
+
+            if untracked_files:
+                subprocess.run(
+                    ["git", "add", "-N", "--", *untracked_files],
+                    cwd=str(self.worktree_dir),
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+
+            diff_proc = subprocess.run(
+                ["git", "diff", "HEAD", "--no-color"],
+                cwd=str(self.worktree_dir),
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+                check=False,
+            )
+            patch_text = diff_proc.stdout if diff_proc.returncode == 0 else ""
+            if not patch_text.strip():
+                return {"status": "no_changes", "applied": False, "files": changed_files}
+
+            if not apply:
+                saved = self._save_patch_file(patch_text, patch_dir)
+                return {
+                    "status": "patch_saved",
+                    "applied": False,
+                    "patch_path": str(saved),
+                    "files": changed_files,
+                }
+
+            if require_clean_checks:
+                checks_ok, check_out = (
+                    check_runner(self.worktree_dir, changed_files)
+                    if check_runner is not None
+                    else self._run_targeted_checks(changed_files)
+                )
+                if not checks_ok:
+                    saved = self._save_patch_file(patch_text, patch_dir)
+                    return {
+                        "status": "check_failed",
+                        "applied": False,
+                        "patch_path": str(saved),
+                        "check_output": check_out,
+                        "files": changed_files,
+                    }
+
+            dry = subprocess.run(
+                ["git", "apply", "--check", "-"],
+                cwd=str(self.base_dir),
+                input=patch_text,
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+                check=False,
+            )
+            if dry.returncode != 0:
+                saved = self._save_patch_file(patch_text, patch_dir)
+                return {
+                    "status": "apply_conflict",
+                    "applied": False,
+                    "patch_path": str(saved),
+                    "error": (dry.stderr or dry.stdout).strip(),
+                    "files": changed_files,
+                }
+
+            applied = subprocess.run(
+                ["git", "apply", "-"],
+                cwd=str(self.base_dir),
+                input=patch_text,
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+                check=False,
+            )
+            if applied.returncode != 0:
+                saved = self._save_patch_file(patch_text, patch_dir)
+                return {
+                    "status": "apply_conflict",
+                    "applied": False,
+                    "patch_path": str(saved),
+                    "error": (applied.stderr or applied.stdout).strip(),
+                    "files": changed_files,
+                }
+
+            logger.info(
+                f"[SubagentWorktree] Applied {len(changed_files)} file(s) from {self.branch_name} onto {self.base_dir}"
+            )
+            return {"status": "applied", "applied": True, "files": changed_files}
+
+        # Fallback non-git workspace: preserve files in scratch snapshot rather than deleting silently
+        created = [
+            p.relative_to(self.worktree_dir).as_posix() for p in sorted(self.worktree_dir.rglob("*")) if p.is_file()
+        ]
+        if not created:
+            return {"status": "no_changes", "applied": False, "files": []}
+        target_dir = (patch_dir or (self.base_dir / "scratch" / "subagent_patches")) / self.subagent_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for rel in created:
+            dest = target_dir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.worktree_dir / rel, dest)
+        return {
+            "status": "patch_saved",
+            "applied": False,
+            "patch_path": str(target_dir),
+            "files": created,
+        }
 
     def cleanup(self) -> None:
         """Prune and safely delete the worktree and temporary branch."""
