@@ -10426,6 +10426,7 @@
     - `load_desk_config(desk_id: str) -> Optional[DeskConfig]` - *Loads and validates desk configuration from YAML.*
     - `async execute_role_analysis(role: DeskRole, symbol: str, fact_sheet: Dict[str, Any], ...) -> Dict[str, Any]` - *Executes a specialized desk analyst role via PromptCompiler + UnifiedAgentLoop*
     - `async execute_desk_swarm(desk_id: str, symbol: str, fact_sheet: Dict[str, Any], ...) -> Dict[str, Any]` - *Executes all roles within a specialized desk concurrently via asyncio.gather.*
+    - `build_default_node_executor_factory(settings: Optional[Dict[str, Any]]) -> Callable[[DeskRole], Any]` - *Build a real LLM-backed desk node executor factory with fail-closed missing-symbol handling.*
     - `compile_desk_subgraph(desk_id: str, state_cls: Any, node_executor_factory: Optional[Callable[[DeskRole], Any]]) -> Any` - *Compiles the desk into a LangGraph StateGraph executable.*
 - **Top-Level Functions**:
   - `resolve_desk_for_symbol(symbol: str) -> str`: Dynamically maps a traded instrument to its specialized institutional desk preset.

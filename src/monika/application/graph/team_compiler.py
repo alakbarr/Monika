@@ -605,23 +605,105 @@ class TeamCompiler:
         }
 
     @classmethod
+    def build_default_node_executor_factory(
+        cls,
+        settings: Optional[Dict[str, Any]] = None,
+        *,
+        strict: bool = False,
+    ) -> Callable[[DeskRole], Any]:
+        """Build a real LLM-backed desk node executor factory with fail-closed missing-symbol handling."""
+        resolved_settings = settings or {}
+
+        def _factory(role: DeskRole) -> Any:
+            async def _role_executor(state: Any, r: DeskRole = role) -> Dict[str, Any]:
+                logger.debug(f"Executing desk node [{r.name}]")
+                raw_meta = state.get("metadata", {}) if isinstance(state, dict) else getattr(state, "metadata", {})
+                meta = dict(raw_meta or {})
+                desk_logs = dict(meta.get("desk_analyses") or {})
+
+                raw_symbol = state.get("symbol") if isinstance(state, dict) else getattr(state, "symbol", None)
+                if not raw_symbol:
+                    raw_symbols = state.get("symbols") if isinstance(state, dict) else getattr(state, "symbols", None)
+                    if isinstance(raw_symbols, (list, tuple)) and raw_symbols:
+                        raw_symbol = raw_symbols[0]
+                if not raw_symbol:
+                    raw_symbol = meta.get("symbol") or meta.get("target_symbol")
+
+                clean_symbol = str(raw_symbol or "").strip()
+                if not clean_symbol:
+                    if strict:
+                        raise ValueError(
+                            f"TeamCompiler fail-closed: cannot execute desk role '{r.role_id}' without a symbol in state."
+                        )
+                    desk_logs[r.role_id] = {
+                        "role_name": r.name,
+                        "status": "unexecuted_missing_symbol",
+                        "error": "No symbol provided in state; role analysis was not executed.",
+                        "tools": r.required_tools,
+                    }
+                    meta["desk_analyses"] = desk_logs
+                    return {"metadata": meta}
+
+                fact_sheet = (
+                    state.get("fact_sheet", {}) if isinstance(state, dict) else getattr(state, "fact_sheet", {})
+                )
+                if not isinstance(fact_sheet, dict) or not fact_sheet:
+                    fact_sheet = meta.get("fact_sheet")
+                if not isinstance(fact_sheet, dict) or not fact_sheet:
+                    asset_analyses = (
+                        state.get("asset_analyses", {})
+                        if isinstance(state, dict)
+                        else getattr(state, "asset_analyses", {})
+                    )
+                    if isinstance(asset_analyses, dict):
+                        fact_sheet = asset_analyses.get(clean_symbol, {})
+                if not isinstance(fact_sheet, dict):
+                    fact_sheet = {}
+
+                analysis = await cls.execute_role_analysis(r, clean_symbol, fact_sheet, resolved_settings)
+                desk_logs[r.role_id] = {
+                    "role_name": r.name,
+                    "status": "executed" if not analysis.get("risk_veto") else "executed_with_veto",
+                    "analysis": analysis,
+                    "tools": r.required_tools,
+                }
+                meta["desk_analyses"] = desk_logs
+                return {"metadata": meta}
+
+            return _role_executor
+
+        return _factory
+
+    @classmethod
     def compile_desk_subgraph(
         cls,
         desk_id: str,
         state_cls: Any = None,
         node_executor_factory: Optional[Callable[[DeskRole], Any]] = None,
+        *,
+        settings: Optional[Dict[str, Any]] = None,
+        strict: bool = False,
     ) -> Any:
         """
         Compiles the desk into a LangGraph StateGraph executable.
-        If LangGraph is unavailable or mock mode is requested, returns compiled pipeline.
+        If LangGraph is unavailable, returns declarative configuration (unless strict=True).
+        When node_executor_factory is None and strict=False, wires build_default_node_executor_factory().
         """
+        if strict and node_executor_factory is None:
+            raise ValueError(
+                f"TeamCompiler fail-closed: compile_desk_subgraph('{desk_id}', strict=True) "
+                "requires an explicit node_executor_factory."
+            )
+
         cfg = cls.load_desk_config(desk_id)
         if not cfg:
             raise ValueError(f"Unknown desk preset: {desk_id}")
 
         try:
             from langgraph.graph import END, StateGraph
-        except ImportError:
+        except ImportError as exc:
+            if strict:
+                raise RuntimeError("TeamCompiler fail-closed: langgraph is required when strict=True.") from exc
             logger.warning("LangGraph not installed; returning declarative configuration.")
             return cfg
 
@@ -629,6 +711,10 @@ class TeamCompiler:
             from monika.application.graph.state import TradingState
 
             state_cls = TradingState
+
+        effective_factory = node_executor_factory or cls.build_default_node_executor_factory(
+            settings=settings, strict=False
+        )
 
         builder = StateGraph(state_cls)
 
@@ -638,25 +724,7 @@ class TeamCompiler:
             node_name = f"{desk_id}_{role.role_id}"
             role_node_names.append(node_name)
 
-            if node_executor_factory:
-                handler = node_executor_factory(role)
-            else:
-                # Default pass-through role node annotator
-                async def _default_role_handler(state: Any, r=role) -> Dict[str, Any]:
-                    logger.debug(f"Executing desk node [{r.name}] for desk [{desk_id}]")
-                    # Store desk analysis into state metadata
-                    raw_meta = state.get("metadata", {}) if isinstance(state, dict) else getattr(state, "metadata", {})
-                    meta = dict(raw_meta or {})
-                    desk_logs = meta.setdefault("desk_analyses", {})
-                    desk_logs[r.role_id] = {
-                        "role_name": r.name,
-                        "status": "ready",
-                        "tools": r.required_tools,
-                    }
-                    return {"metadata": meta}
-
-                handler = _default_role_handler
-
+            handler = effective_factory(role)
             builder.add_node(node_name, handler)
 
         # Connect nodes in sequence leading to END

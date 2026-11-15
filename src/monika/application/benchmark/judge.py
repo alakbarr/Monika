@@ -97,6 +97,22 @@ RUBRICS: dict[str, str] = {
         "consistency_score: analisis dan perubahan konsisten satu sama lain. "
         "hallucination_risk: file, symbol, atau klaim tes fiktif."
     ),
+    "devops": (
+        "Nilai output DevOps/CLI/infrastructure/cron/automation. grounding_score: setiap "
+        "command, path, config key, dan exit status berdasar observasi tool nyata. "
+        "accuracy_score: langkah operasional aman, fail-closed, kompatibel Windows/POSIX, dan idempoten. "
+        "actionability_score: perintah/konfigurasi lengkap, terverifikasi, tanpa placeholder. "
+        "consistency_score: diagnosa, aksi, dan hasil verifikasi konsisten. "
+        "hallucination_risk: klaim command/service/health check yang tidak dijalankan."
+    ),
+    "general": (
+        "Nilai output asisten general-purpose (Q&A, analisis, dokumen, multimodal, ringkasan). "
+        "grounding_score: fakta, kutipan, angka, dan isi media bersumber langsung dari konteks/tool. "
+        "accuracy_score: jawaban tepat, bernalar jernih, mengakui keterbatasan jika data kurang. "
+        "actionability_score: terstruktur jelas dan langsung menjawab kebutuhan user. "
+        "consistency_score: tidak kontradiktif antar bagian dan tidak mengarang referensi. "
+        "hallucination_risk: klaim fakta/URL/tool/file yang tidak ada di sumber."
+    ),
 }
 
 
@@ -125,6 +141,22 @@ JUDGE_PERSONAS = {
         "on already-overexposed currency blocks without idiosyncratic justification."
     ),
     "general": "You are a strict, skeptical trading-desk QA reviewer.",
+    "principal_engineer": (
+        "You are a Principal Software Engineer and Production Reliability Auditor. "
+        "Evaluate coding, architecture, debugging, and patch outputs for correctness, fail-closed edge cases, "
+        "repository integration, and strict evidence grounding (only citing verified files, symbols, and test runs). "
+        "Penalize stubs, hallucinated APIs, silent fallbacks, or unverified pass claims."
+    ),
+    "security_auditor": (
+        "You are a Senior Application Security and DevSecOps Auditor. "
+        "Evaluate DevOps, automation, RBAC, SSRF, secret handling, shell execution, and sandboxing outputs "
+        "for privilege escalation risks, fail-open defaults, unvalidated external input, and operational safety."
+    ),
+    "general_assistant_qa": (
+        "You are a Rigorous General-Purpose QA Evaluator. "
+        "Evaluate non-trading assistant outputs (research, summarization, document/image analysis, planning, Q&A) "
+        "for factual grounding, clarity, completeness, honest disclosure of gaps, and absence of trading-domain bleed."
+    ),
 }
 
 
@@ -206,6 +238,9 @@ async def judge_output_ensemble(
         "specialist": ["technical_analyst", "macro_economist", "risk_officer"],
         "chat": ["general", "macro_economist", "technical_analyst"],
         "reflection": ["risk_officer", "general", "portfolio_risk_assessor"],
+        "coding": ["principal_engineer", "security_auditor", "general_assistant_qa"],
+        "devops": ["security_auditor", "principal_engineer", "general_assistant_qa"],
+        "general": ["general_assistant_qa", "principal_engineer", "security_auditor"],
     }
     if not personas:
         available_personas = CATEGORY_PERSONA_MAP.get(
