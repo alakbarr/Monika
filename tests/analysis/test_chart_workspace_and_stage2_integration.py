@@ -777,6 +777,37 @@ async def test_fastapi_chart_config_and_workspace_endpoints() -> None:
         assert "XAUUSD" not in bundle_resp3["symbols"]
 
         # 4. GET /api/v1/market/chart-workspace/EURUSD?timeframe=H4&count=60
+        # Offline/empty DB must fail closed (never fabricate synthetic preview candles)
+        ws_empty = await get_chart_workspace(
+            symbol="EURUSD",
+            request=mock_req,
+            timeframe="H4",
+            count=60,
+            session=session,
+        )
+        assert ws_empty["symbol"] == "EURUSD"
+        assert ws_empty["timeframe"] == "H4"
+        assert ws_empty["candles"] == []
+        assert ws_empty["source"] == "unavailable"
+
+        # Seed real H4 PriceOHLCV bars and verify full workspace payload
+        now = datetime.now(UTC)
+        seeded_bars = [
+            PriceOHLCV(
+                symbol="EURUSD",
+                timeframe="H4",
+                timestamp=now - timedelta(hours=4 * (60 - i)),
+                open=1.1000 + (i * 0.0005),
+                high=1.1010 + (i * 0.0005),
+                low=1.0995 + (i * 0.0005),
+                close=1.1005 + (i * 0.0005),
+                volume=1000.0,
+            )
+            for i in range(60)
+        ]
+        session.add_all(seeded_bars)
+        await session.commit()
+
         ws_resp = await get_chart_workspace(
             symbol="EURUSD",
             request=mock_req,
@@ -786,6 +817,7 @@ async def test_fastapi_chart_config_and_workspace_endpoints() -> None:
         )
         assert ws_resp["symbol"] == "EURUSD"
         assert ws_resp["timeframe"] == "H4"
+        assert ws_resp["source"] == "database"
         assert len(ws_resp["candles"]) > 0
         assert "workspace_config" in ws_resp
         assert "indicator_series" in ws_resp
