@@ -17,11 +17,13 @@ from monika.application.analysis.prompt.prompt_assembler import (
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
+    DEFAULT_CORE_CONFLUENCE_SCORE,
+    DEFAULT_MAX_CONFLUENCE_SCORE,
     DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
     DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT,
     DEFAULT_MIN_RR_RATIO,
 )
-from monika.core.config.schemas import RiskConfig, TradingConfig
+from monika.core.config.schemas import HarnessConfig, RiskConfig, TradingConfig
 
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "settings.example.yaml"
 
@@ -57,6 +59,8 @@ class TestCanonicalContract:
         assert DEFAULT_MIN_RR_RATIO == 1.5
         assert DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT == 4.0
         assert DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT == 15.0
+        assert DEFAULT_CORE_CONFLUENCE_SCORE == 14
+        assert DEFAULT_MAX_CONFLUENCE_SCORE == 20
         assert DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE == 7
         assert DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE == 0.60
 
@@ -72,19 +76,19 @@ class TestPromptFollowsConfig:
         assembler = PromptAssembler(settings=example_settings)
         threshold, min_rr = assembler._resolve_stage2_thresholds(None, None)
         rules = assembler._mandatory_rules(threshold, min_rr)
-        assert f">= {threshold}/14.0" in rules
+        assert f">= {threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}.0" in rules
         assert f"R:R {min_rr:.2f}" in rules
         assert "5.0 to 7.0" not in rules
 
     def test_default_mandatory_rules_use_canonical_contract(self):
-        assert f">= {DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE}/14.0" in MANDATORY_RULES
+        assert f">= {DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE}/{DEFAULT_MAX_CONFLUENCE_SCORE}.0" in MANDATORY_RULES
         assert f"R:R {DEFAULT_MIN_RR_RATIO:.2f}" in MANDATORY_RULES
 
     def test_assembled_stage2_prompt_embeds_config_values(self, example_settings):
         assembler = PromptAssembler(settings=example_settings)
         tier1, _tier2, _tier3 = assembler.assemble_stage2_tiers("EURUSD", include_target_in_system=True)
         assert f"R:R {DEFAULT_MIN_RR_RATIO:.2f}" in tier1
-        assert f">= {DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE}/14.0" in tier1
+        assert f">= {DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE}/{DEFAULT_MAX_CONFLUENCE_SCORE}.0" in tier1
 
 
 class TestAdaptiveThresholdBounds:
@@ -107,3 +111,24 @@ class TestAdaptiveThresholdBounds:
     def test_default_base_comes_from_canonical_constant(self):
         policy = AdaptiveRiskPolicy({})
         assert policy.base_min_confluence == DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
+
+class TestHarnessBudgetsAndCronSecuritySync:
+    def test_domain_budgets_include_subagent_and_non_choking_trading_wall_clock(self, example_settings):
+        harness_cfg = HarnessConfig()
+        assert harness_cfg.domain_budgets["trading"].max_wall_clock_seconds == 180.0
+        assert "subagent" in harness_cfg.domain_budgets
+        assert harness_cfg.domain_budgets["subagent"].max_wall_clock_seconds == 180.0
+
+        yaml_budgets = example_settings["harness"]["domain_budgets"]
+        assert yaml_budgets["trading"]["max_wall_clock_seconds"] == 180.0
+        assert "subagent" in yaml_budgets
+        assert yaml_budgets["subagent"]["max_wall_clock_seconds"] == 180.0
+
+    def test_cron_safety_blocks_execute_analysis_code(self):
+        from monika.core.security.tool_classification import is_autonomous_cron_safe_tool
+
+        for blocked in ("execute_analysis_code", "execute_code", "terminal", "apply_file_patch", "place_order"):
+            assert is_autonomous_cron_safe_tool(blocked) is False
+        for safe in ("get_market_quote", "get_vix", "get_dxy", "search_tools"):
+            assert is_autonomous_cron_safe_tool(safe) is True

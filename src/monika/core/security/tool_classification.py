@@ -354,3 +354,40 @@ def is_mutating_mcp_tool(tool_name: str) -> bool:
     if tokens & _MCP_READ_ONLY_TOKENS:
         return False
     return True
+
+
+AUTONOMOUS_CRON_BLOCKED_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "terminal",
+        "terminal_interactive_open",
+        "terminal_interactive_send",
+        "terminal_interactive_close",
+        "execute_code",
+        "execute_analysis_code",
+        "computer_use",
+        "browser",
+        "propose_plan",
+        "exit_plan_mode",
+        "ask_question",
+        "spawn_subagent",
+        "delegate_task",
+        "remove_file",
+        "delete_file",
+        "update_config_parameter",
+        "restart_mt5_service",
+    }
+)
+
+
+def is_autonomous_cron_safe_tool(name: str) -> bool:
+    """Return True only for read-only / non-mutating tools safe in unattended cron runs."""
+    clean = (name or "").strip().lower()
+    if not clean:
+        return False
+    return not (
+        clean in AUTONOMOUS_CRON_BLOCKED_TOOLS
+        or clean in FILE_WRITE_TOOLS
+        or clean in MUTATING_ACTIONS_MAP
+        or is_broker_write_tool(clean)
+        or is_mutating_mcp_tool(clean)
+    )

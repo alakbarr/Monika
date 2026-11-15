@@ -61,7 +61,7 @@ def test_stage2_agentic_prompt_structure_and_skills():
     # 1. Zero prefetch dump in user message
     assert "[PRE-FETCHED SYMBOL DATA]" not in user_msg
     assert "Symbol: EURUSD" in user_msg
-    assert "Threshold: 9/14" in user_msg
+    assert "Threshold: 9/20" in user_msg
 
     # 2. 5-Phase Sequential Investigation Directive
     assert "PHASE 1: Macro Alignment & Core Market Context" in sys_prompt

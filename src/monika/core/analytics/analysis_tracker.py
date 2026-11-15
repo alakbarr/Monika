@@ -348,7 +348,7 @@ async def compute_factor_effectiveness(session: AsyncSession, days_back: int = 6
 
 async def get_confluence_calibration_status(session: AsyncSession) -> dict:
     """
-    Cek kalibrasi threshold konfluensi (misal 7/14) berdasarkan tingkat keberhasilan skor secara riil.
+    Cek kalibrasi threshold konfluensi (misal 7/20) berdasarkan tingkat keberhasilan skor secara riil.
 
     Returns: Rekomendasi apakah threshold perlu dinaikkan atau diturunkan.
     """

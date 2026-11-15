@@ -9,7 +9,7 @@ tags: [smc, ict, order_block, fvg, market_structure, liquidity, stage2, bos, cho
 
 # SMC/ICT Playbook (smc_ict_playbook) — Stage 2 Per-Asset Analysis
 
-> **Runtime Variable Resolution**: Placeholders like `{symbol}`, `{cot_code}`, `{effective_threshold}`, `{tool_order_guidance}` are dynamically populated at analysis runtime from the active execution cycle. When viewing raw documentation, default threshold is `7/14` (on the 0–20 rubric: 14 core + up to 6 bonus/synergy points).
+> **Runtime Variable Resolution**: Placeholders like `{symbol}`, `{cot_code}`, `{effective_threshold}`, `{tool_order_guidance}` are dynamically populated at analysis runtime from the active execution cycle. When viewing raw documentation, default threshold is `7/20` (on the 0–20 rubric: 14 core + up to 6 bonus/synergy points).
 
 ## ABSOLUTE FIRST — TOOL CALL ORDER ENFORCEMENT
 
@@ -29,7 +29,7 @@ Evaluate market regime via D1 and H4 ADX, and inspect the 20-day D1 dealing rang
 | **ADX 20–25 (Moderate Trend)** | Threshold = `{effective_threshold}`. Uncrowded Institutional Synergy (`Tech == Macro != Sentiment`) or POI retest. | Valid at OB/FVG retest within $0.15 \le pos \le 0.85$ when `Tech == Macro`. |
 | **ADX < 20 (Ranging / Chop)** | Threshold = `{effective_threshold} + 1`. Outer Discount ($pos \le 0.38$) or Premium ($pos \ge 0.62$) extremes only. | In Equilibrium ($0.38 < pos < 0.62$) with ADX < 20 chop $\rightarrow$ `WAIT`. |
 
-*State explicitly in rationale*: `"D1 ADX={value}, regime={regime_label}, range_pos={pos:.2f}, threshold adjusted to {n}/14"`
+*State explicitly in rationale*: `"D1 ADX={value}, regime={regime_label}, range_pos={pos:.2f}, threshold adjusted to {n}/20"`
 
 ## STEP 0.2: DUAL-ENGINE INSTITUTIONAL SETUP & SPECIALIST ANTI-CROWDING PROTOCOL
 Before scoring, classify the setup, deterministic regime telemetry, and specialist synergy:
@@ -98,7 +98,7 @@ SESSION MODIFIER: NY-London Overlap (13:00-16:00 UTC)? +1. Off-peak (22:00-00:00
 REGIME MODIFIER: ADX < 20 (ranging)? +1 to threshold. ADX > 40? -1 to threshold.
 
 TOTAL CONFLUENCE SCORE: __ / 20 (Base Score + Synergy/Quant Bonuses + Session Modifier)
-EFFECTIVE THRESHOLD: __ / 14 (Standard 7 + Dynamic Adjustments)
+EFFECTIVE THRESHOLD: __ / 20 (Standard 7 + Dynamic Adjustments on 0-20 Scale)
 DECISION: __ (BUY/SELL if Total Confluence >= Effective Threshold within valid Spatial & Synergy bounds [pos <= 0.85 BUY, pos >= 0.15 SELL] using adopted_bracket="LONG_OPTION_A" or "SHORT_OPTION_B"; WAIT if sub-threshold, Tech != Macro conflict in Equilibrium, or ADX < 20 chop)
 ```
 

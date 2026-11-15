@@ -36,7 +36,7 @@ def test_assemble_stage2():
         core_memory="Sample Symbol Memory",
     )
     assert "XAUUSD" in user
-    assert "Effective Confluence Threshold: 8/14" in user
+    assert "Effective Confluence Threshold: 8/20" in user
     assert "Minimum R:R Ratio: 1.4" in user
     assert "[AGENT MEMORY]" in system
     assert "AVAILABLE TOOL CATEGORIES" in system

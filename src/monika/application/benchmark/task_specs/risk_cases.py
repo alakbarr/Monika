@@ -152,7 +152,7 @@ async def _case_portfolio_synthesis(session: Any, settings: dict[str, Any], ex: 
             summaries = [
                 f"- {p['symbol']} {p['decision']}: confidence={int(p.get('confidence', 0.8) * 100)}% "
                 f"(Entry {p.get('entry_price')}, SL {p.get('stop_loss')}, TP {p.get('take_profit')}, "
-                f"Risk ${p.get('risk_amount_usd', 400)} / {p.get('risk_pct', 0.5)}%, Confluence {p.get('confluence_score', 10)}/14)"
+                f"Risk ${p.get('risk_amount_usd', 400)} / {p.get('risk_pct', 0.5)}%, Confluence {p.get('confluence_score', 10)}/20)"
                 for p in proposals
             ]
         else:
@@ -251,7 +251,7 @@ async def _case_adversarial_check(session: Any, settings: dict[str, Any], ex: An
                 pass
     prompt = (
         f"Symbol: {symbol}\nDirection: {decision}\n"
-        f"Confluence Score: {confluence}/14\nPriced-In Score: {priced_in}/10\n"
+        f"Confluence Score: {confluence}/20\nPriced-In Score: {priced_in}/10\n"
         f"Invalidation: {invalidation}\nEntry context: {entry_zone}\n"
         f"SL: {sl}  TP: {tp}\n\n"
         f"Full Rationale:\n{rationale[:3500]}\n\n"

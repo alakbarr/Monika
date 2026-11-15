@@ -29,5 +29,5 @@ tags: [caveman, compression, token_efficiency, prompt_density, cot]
 - Never summarize numbers into vague adjectives (use *"RSI 72.4 at 0.786 Fib"* instead of *"RSI is relatively high near resistance"*).
 
 ## 4. Early-Exit Thinking Directive (Anti-Deliberation Loop):
-- If initial scan shows confluence clearly below threshold ($< 5/14$) or market is in unmitigated high-volatility event blackout, terminate extended deliberation immediately.
+- If initial scan shows confluence clearly below threshold ($< 5/20$) or market is in unmitigated high-volatility event blackout, terminate extended deliberation immediately.
 - Submit `WAIT` / `AVOID`. Do not burn excess tokens rationalizing non-viable market noise.

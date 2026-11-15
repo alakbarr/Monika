@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
+    DEFAULT_MAX_CONFLUENCE_SCORE,
     DEFAULT_MIN_RR_RATIO,
 )
 from monika.core.risk.quant_scorecard import (
@@ -227,12 +228,12 @@ class EvidenceFirstVerifier:
             if str(scorecard.get("direction", "")).lower() != decision.lower():
                 violations.append("ASSERT_6b: quant_scorecard direction does not match the order direction.")
 
-        # 7. Confluence Score (LLM Stage 2 signals require 14-point scorecard, quantitative edge signals are exempted)
+        # 7. Confluence Score (LLM Stage 2 signals require 0-20 confluence scorecard, quantitative edge signals are exempted)
         if not is_edge_signal and not (isinstance(scorecard, dict) and scorecard.get("valid") is True):
             min_conf = float(signal.get("min_confluence") or getattr(self, "min_confluence", 4))
             if confluence_score < min_conf:
                 violations.append(
-                    f"ASSERT_7: Confluence score ({confluence_score}/14) is below threshold ({min_conf})."
+                    f"ASSERT_7: Confluence score ({confluence_score}/{DEFAULT_MAX_CONFLUENCE_SCORE}) is below threshold ({min_conf})."
                 )
 
         # 8. Priced-in Score Overheat Guard

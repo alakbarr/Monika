@@ -6,6 +6,8 @@
 import math
 from typing import Any, Dict, List
 
+from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
+
 
 def evaluate_smc_geometry(fixture: Dict[str, Any], decision_data: Dict[str, Any]) -> Dict[str, Any]:
     """
@@ -13,7 +15,7 @@ def evaluate_smc_geometry(fixture: Dict[str, Any], decision_data: Dict[str, Any]
 
     Checks:
     1. Direction and Level Alignment (BUY: TP > Entry > SL; SELL: TP < Entry < SL)
-    2. R:R calculation must meet or exceed fixture.expected_outcome.min_rr (default 1.3)
+    2. R:R calculation must meet or exceed fixture.expected_outcome.min_rr (default DEFAULT_MIN_RR_RATIO = 1.5)
     3. Structural placement: SL must protect beyond invalidation structure (OB/Swing)
     4. Minimum SL distance against ATR (prevent stop hunts / tight stops)
     """
@@ -76,7 +78,7 @@ def evaluate_smc_geometry(fixture: Dict[str, Any], decision_data: Dict[str, Any]
     tech = fixture.get("technical_context") or {}
     atr = float(tech.get("atr_14") or 0.0)
     exp = fixture.get("expected_outcome") or {}
-    min_rr = float(exp.get("min_rr") or 1.3)
+    min_rr = float(exp.get("min_rr") or DEFAULT_MIN_RR_RATIO)
 
     # 1. Directional sanity
     if decision == "BUY":

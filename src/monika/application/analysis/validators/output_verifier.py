@@ -12,6 +12,7 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
+from monika.core.config.risk_defaults import DEFAULT_MIN_RR_RATIO
 
 logger = logging.getLogger("TradingAgent.OutputVerifier")
 
@@ -406,7 +407,9 @@ class OutputVerifier:
             # Check 3: R:R minimum
             sl_dist = abs(entry - sl)
             tp_dist = abs(entry - tp)
-            min_rr = (settings or {}).get("trading", {}).get("risk", {}).get("min_rr_ratio", 1.5)
+            min_rr = float(
+                (settings or {}).get("trading", {}).get("risk", {}).get("min_rr_ratio") or DEFAULT_MIN_RR_RATIO
+            )
             if sl_dist > 0:
                 rr = tp_dist / sl_dist
                 if rr < (min_rr - 0.05):  # allow tiny tolerance for rounding

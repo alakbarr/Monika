@@ -9,7 +9,7 @@ tags: [crypto, btcusd, etf_flows, funding_rate, fear_greed, digital_assets]
 
 # Cryptocurrency Analysis Framework — BTCUSD
 
-> **Runtime Variable Resolution**: Placeholders like `{effective_threshold}` are dynamically injected by the skill loader at execution time from active settings. Default confluence threshold: `7/14`.
+> **Runtime Variable Resolution**: Placeholders like `{effective_threshold}` are dynamically injected by the skill loader at execution time from active settings. Default confluence threshold: `7/20`.
 
 ## Institutional Driver Hierarchy
 1. **US Spot ETF Net Inflow Dynamics**:
@@ -40,4 +40,4 @@ tags: [crypto, btcusd, etf_flows, funding_rate, fear_greed, digital_assets]
 - **Mandatory Position Sizing & SL Buffer**:
   - Reduce risk sizing to $0.60\%$ equity (down $40\%$ from FX baseline).
   - Stop Loss distance MUST maintain $\ge 1.2\times$ verified H4 ATR(14) to survive crypto stop sweeps.
-  - Confluence threshold: `{effective_threshold}/14`.
+  - Confluence threshold: `{effective_threshold}/20`.

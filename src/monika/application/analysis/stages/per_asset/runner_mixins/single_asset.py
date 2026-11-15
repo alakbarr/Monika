@@ -578,11 +578,15 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                 if isinstance(f_data, dict):
                     regime_val = f_data.get("macro_narrative") or f_data.get("risk_sentiment")
 
+            from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
             adaptive_budget = PerSymbolAdaptiveThinkingAllocator.compute_symbol_budget(
                 symbol=symbol,
                 context={
                     "vix": vix_val,
-                    "confluence_score": (stage1_confidence * 14.0) if stage1_confidence else None,
+                    "confluence_score": (
+                        (stage1_confidence * float(DEFAULT_MAX_CONFLUENCE_SCORE)) if stage1_confidence else None
+                    ),
                     "regime": regime_val,
                 },
             )

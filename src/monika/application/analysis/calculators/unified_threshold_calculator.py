@@ -122,9 +122,13 @@ async def compute_unified_confluence_threshold(
     except Exception:
         pass
 
+    from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
     final_threshold = max(5, min(final_threshold, 7))  # FIX: hard ceiling 7 (was 8)
 
-    reasoning = f"Base=6, adjustments=[{', '.join(reasons)}], FINAL THRESHOLD={final_threshold}/14"
+    reasoning = (
+        f"Base=6, adjustments=[{', '.join(reasons)}], FINAL THRESHOLD={final_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}"
+    )
     if is_backtest or as_of is not None:
         logger.debug(f"[{symbol}] Unified threshold: {reasoning}")
     else:

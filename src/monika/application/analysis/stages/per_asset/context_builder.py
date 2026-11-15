@@ -13,6 +13,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 
 
 def _get_clock():
@@ -429,7 +430,7 @@ class ContextBuilderMixin:
                     f"NOT template examples) ===\n"
                     f"Symbol: {symbol}\n"
                     f"COT Code: {cot_code or 'N/A'}\n"
-                    f"Effective Confluence Threshold: {effective_threshold}/14\n"
+                    f"Effective Confluence Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
                     f"Tool Guidance: {tool_order_guidance}\n"
                     f"{risk_contract_block}"
                     f"{ssot_param_block}\n"
@@ -470,7 +471,7 @@ class ContextBuilderMixin:
                     f"\n\n=== CURRENT ANALYSIS TARGET ===\n"
                     f"Symbol: {symbol}\n"
                     f"COT Code: {cot_code or 'N/A'}\n"
-                    f"Effective Confluence Threshold: {effective_threshold}/14\n"
+                    f"Effective Confluence Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
                     f"Minimum R:R Ratio (Intraday Range Strategy): {_min_rr_val}\n"
                     f"=== END TARGET INFO ===\n"
                 )
@@ -486,7 +487,7 @@ class ContextBuilderMixin:
                 f"\n\n=== CURRENT ANALYSIS TARGET ===\n"
                 f"Symbol: {symbol}\n"
                 f"COT Code: {cot_code or 'N/A'}\n"
-                f"Effective Confluence Threshold: {effective_threshold}/14\n"
+                f"Effective Confluence Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}\n"
                 f"Minimum R:R Ratio (Intraday Range Strategy): {_min_rr_val}\n"
                 f"=== END TARGET INFO ===\n"
             )

@@ -78,8 +78,10 @@ async def verify_confluence(session: AsyncSession, analysis: AssetAnalysis, sett
     )
     max_allowed_discrepancy = risk_cfg.get("max_score_discrepancy_by_symbol", {}).get(symbol, default_allowed)
     if discrepancy > max_allowed_discrepancy:
+        from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
         blocking_issues.append(
-            f"Score inflation suspected: AI reported {ai_score}/14 "
+            f"Score inflation suspected: AI reported {ai_score}/{DEFAULT_MAX_CONFLUENCE_SCORE} "
             f"but factual checks computed {computed_score}. "
             f"Discrepancy of {discrepancy} exceeds tolerance of {max_allowed_discrepancy}."
         )

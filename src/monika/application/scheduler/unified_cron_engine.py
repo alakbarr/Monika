@@ -765,10 +765,7 @@ class UnifiedCronEngine:
                     from monika.application.analysis.tools.tool_executor import ToolExecutor
                     from monika.core.config.settings import load_settings
                     from monika.core.security.tool_classification import (
-                        FILE_WRITE_TOOLS,
-                        MUTATING_ACTIONS_MAP,
-                        is_broker_write_tool,
-                        is_mutating_mcp_tool,
+                        is_autonomous_cron_safe_tool,
                     )
                     from monika.infrastructure.providers.llm_factory import get_client_for_task
 
@@ -821,25 +818,13 @@ class UnifiedCronEngine:
                             job.prompt, domain=domain_profile
                         )
                     )[:16]
-                    blocked_shell_tools = {
-                        "terminal",
-                        "terminal_interactive_open",
-                        "terminal_interactive_send",
-                        "execute_code",
-                    }
-                    safe_tools = []
-                    for t_def in routed:
-                        t_name = str(t_def.get("name") or (t_def.get("function") or {}).get("name") or "")
-                        if (
-                            not t_name
-                            or is_broker_write_tool(t_name)
-                            or is_mutating_mcp_tool(t_name)
-                            or t_name in FILE_WRITE_TOOLS
-                            or t_name in MUTATING_ACTIONS_MAP
-                            or t_name in blocked_shell_tools
-                        ):
-                            continue
-                        safe_tools.append(t_def)
+                    safe_tools = [
+                        t_def
+                        for t_def in routed
+                        if is_autonomous_cron_safe_tool(
+                            str(t_def.get("name") or (t_def.get("function") or {}).get("name") or "")
+                        )
+                    ]
 
                     cron_messages = compiled.apply_to_messages([], task_text=job.prompt)
 

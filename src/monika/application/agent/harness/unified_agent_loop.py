@@ -106,11 +106,12 @@ DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: Optional[float] = 360.0
 DEFAULT_MAX_PARALLEL_TOOL_CALLS: int = 8
 
 _DOMAIN_BUDGET_FALLBACKS: Dict[str, tuple[Optional[float], Optional[float]]] = {
-    "trading": (0.50, 360.0),
-    "coding": (3.50, 900.0),
-    "research": (2.00, 600.0),
-    "cua": (2.00, 600.0),
-    "chat": (1.00, 360.0),
+    "trading": (0.35, 180.0),
+    "coding": (3.50, 600.0),
+    "research": (2.00, 300.0),
+    "cua": (2.00, 300.0),
+    "chat": (1.00, 120.0),
+    "subagent": (1.00, 180.0),
 }
 
 

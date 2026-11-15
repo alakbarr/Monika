@@ -153,7 +153,7 @@ async def test_score_uplift_extreme_hard_block_above_6():
         res = await executor._tool_submit_asset_analysis(inp)
         assert res.get("status") == "validation_failed"
         assert any("Non-deterministic score uplift EXTREME" in e for e in res.get("errors", []))
-        assert "Max allowable reported score is 9/14" in res["errors"][0]
+        assert "Max allowable reported score is 9/20" in res["errors"][0]
         assert "SCORE UPLIFT EXTREME" in res.get("guidance", "")
 
 

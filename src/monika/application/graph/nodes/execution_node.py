@@ -338,9 +338,11 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                                         send_proposal_notifications,
                                     )
 
+                                    from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
                                     await send_proposal_notifications(
                                         [(sym, r)],
-                                        banner_notice=f"Auto-execution bypassed: Confluence score ({cs}/14) below automated threshold ({min_confluence}).",
+                                        banner_notice=f"Auto-execution bypassed: Confluence score ({cs}/{DEFAULT_MAX_CONFLUENCE_SCORE}) below automated threshold ({min_confluence}).",
                                     )
                                 except Exception as notify_err:
                                     logger.error(f"Failed to dispatch fallback proposal for {sym}: {notify_err}")

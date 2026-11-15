@@ -9,7 +9,7 @@ tags: [session_timing, tokyo, london, new_york, kill_zones, utc_windows]
 
 # Market Session Timing Rules & Liquidity Windows
 
-> **Runtime Variable Resolution**: Placeholders such as `{effective_threshold}` are dynamically substituted at analysis time by the skill loader. Default baseline threshold: `7/14`.
+> **Runtime Variable Resolution**: Placeholders such as `{effective_threshold}` are dynamically substituted at analysis time by the skill loader. Default baseline threshold: `7/20`.
 
 ## 1. UTC Trading Windows & Execution Dynamics
 

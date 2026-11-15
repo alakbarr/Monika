@@ -92,9 +92,12 @@ class CrossAgentSynchronizer:
             cs1 = float(result1.get("confluence_score") or 0)
             cs2 = float(result2.get("confluence_score") or 0)
 
-            # 70% model probability confidence, 30% checklist confluence (max 14)
-            score1 = conf1 * 0.7 + (min(max(cs1, 0.0), 14.0) / 14.0) * 0.3
-            score2 = conf2 * 0.7 + (min(max(cs2, 0.0), 14.0) / 14.0) * 0.3
+            from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
+            # 70% model probability confidence, 30% checklist confluence (canonical 0-20 scale)
+            max_conf = float(DEFAULT_MAX_CONFLUENCE_SCORE)
+            score1 = conf1 * 0.7 + (min(max(cs1, 0.0), max_conf) / max_conf) * 0.3
+            score2 = conf2 * 0.7 + (min(max(cs2, 0.0), max_conf) / max_conf) * 0.3
 
             if abs(score1 - score2) < 0.01:
                 suspect = "BOTH"

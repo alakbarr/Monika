@@ -45,7 +45,7 @@ def test_offline_oracle_golden_evaluations():
         "symbol": "XAUUSD",
         "entry_price": 2340.50,
         "stop_loss": 2355.00,
-        "take_profit": 2320.00,
+        "take_profit": 2318.00,  # R:R = 22.50 / 14.50 = 1.55 >= DEFAULT_MIN_RR_RATIO (1.50)
         "lot_size": 0.1,
         "confidence": 0.80,
     }

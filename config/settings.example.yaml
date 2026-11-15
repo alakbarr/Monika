@@ -2123,6 +2123,7 @@ llm:
   task_roles:
     stage1_shadow_check:
       primary: jev-latest
+      max_wall_clock_seconds: 30.0
       thinking:
         anthropic: none
         gemini: none
@@ -2143,6 +2144,7 @@ llm:
       primary: gemini-3.5-flash-lite
       provider: gemini
       per_model_timeout_seconds: 600.0
+      max_wall_clock_seconds: 300.0
       thinking: medium
       thinking_budget: 4096
       max_tokens: 8192
@@ -2155,6 +2157,7 @@ llm:
     stage1_escalation:
       primary: gemini-3.5-flash-lite
       provider: gemini
+      max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
       max_tool_turns: 15
@@ -2174,6 +2177,7 @@ llm:
     stage2_per_asset_primary:
       primary: gemini-3.5-flash-lite
       provider: gemini
+      max_wall_clock_seconds: 300.0
       thinking: medium
       thinking_budget: 4096
       max_tokens: 8192
@@ -2185,6 +2189,7 @@ llm:
     stage2_per_asset_secondary:
       primary: gemini-3.5-flash-lite
       provider: gemini
+      max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
       max_tool_turns: 12
@@ -2205,6 +2210,7 @@ llm:
     stage2_prescreen:
       primary: gemini-3.5-flash-lite
       provider: gemini
+      max_wall_clock_seconds: 30.0
       thinking: none
       max_tokens: 2048
       temperature: 0.0
@@ -2213,6 +2219,7 @@ llm:
     debate_bear:
       primary: gemini-3.5-flash-lite
       provider: gemini
+      max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
       temperature: 0.2
@@ -2223,6 +2230,7 @@ llm:
     debate_bull:
       primary: gemini-3.5-flash-lite
       provider: gemini
+      max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
       temperature: 0.2
@@ -2233,6 +2241,7 @@ llm:
     debate_judge:
       primary: gemini-3.5-flash-lite
       provider: gemini
+      max_wall_clock_seconds: 300.0
       thinking: high
       max_tokens: 16384
       temperature: 0.0
@@ -2416,6 +2425,7 @@ llm:
       fallback_6: openrouter/free
     jev_news_realtime:
       primary: jev-latest
+      max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
       fallback_1: liquid-d1
@@ -2426,6 +2436,7 @@ llm:
       fallback_6: openrouter/free
     jev_trigger_validator:
       primary: jev-latest
+      max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
       fallback_1: liquid-d1
@@ -2436,6 +2447,7 @@ llm:
       fallback_6: openrouter/free
     jev_position_guard:
       primary: jev-latest
+      max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
       fallback_1: liquid-d1
@@ -2446,6 +2458,7 @@ llm:
       fallback_6: openrouter/free
     jev_telegram_intent:
       primary: jev-latest
+      max_wall_clock_seconds: 30.0
       max_tokens: 512
       temperature: 0.0
       fallback_1: liquid-d1
@@ -2456,6 +2469,7 @@ llm:
       fallback_6: openrouter/free
     jev_exit_prescreen:
       primary: jev-latest
+      max_wall_clock_seconds: 30.0
       max_tokens: 1024
       temperature: 0.0
       fallback_1: liquid-d1
@@ -2632,6 +2646,7 @@ llm:
       fallback_4: openrouter/free
     specialist_technical:
       primary: gemini-3.5-flash-lite
+      max_wall_clock_seconds: 300.0
       thinking: low
       max_tokens: 16384
       temperature: 0.0
@@ -2640,6 +2655,7 @@ llm:
       fallback_3: openrouter/free
     specialist_sentiment:
       primary: gemini-3.5-flash-lite
+      max_wall_clock_seconds: 300.0
       thinking: low
       max_tokens: 16384
       temperature: 0.0
@@ -2648,6 +2664,7 @@ llm:
       fallback_3: openrouter/free
     specialist_macro:
       primary: gemini-3.5-flash-lite
+      max_wall_clock_seconds: 300.0
       thinking: low
       max_tokens: 16384
       temperature: 0.0
@@ -2978,6 +2995,7 @@ llm:
       fallback_7: openrouter/free
     jev_debate_evaluator:
       primary: jev-latest
+      max_wall_clock_seconds: 30.0
       thinking:
         anthropic: none
         gemini: none
@@ -3499,7 +3517,7 @@ harness:
   domain_budgets:
     trading:
       max_turn_cost_usd: 0.35
-      max_wall_clock_seconds: 45.0
+      max_wall_clock_seconds: 180.0
       max_data_age_seconds: 15.0
       require_quantitative_grounding: true
       require_deliverable_files: false
@@ -3521,6 +3539,11 @@ harness:
     chat:
       max_turn_cost_usd: 1.00
       max_wall_clock_seconds: 120.0
+      require_quantitative_grounding: false
+      require_deliverable_files: false
+    subagent:
+      max_turn_cost_usd: 1.00
+      max_wall_clock_seconds: 180.0
       require_quantitative_grounding: false
       require_deliverable_files: false
 

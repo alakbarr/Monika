@@ -80,6 +80,6 @@ def test_build_target_user_message():
     assert "[ANALYSIS TARGET]" in msg
     assert "Symbol: EURUSD" in msg
     assert "COT Code: 099741" in msg
-    assert "Effective Confluence Threshold: 8/14" in msg
+    assert "Effective Confluence Threshold: 8/20" in msg
     assert "Minimum R:R Ratio: 1.5" in msg
     assert "[END TARGET]" in msg

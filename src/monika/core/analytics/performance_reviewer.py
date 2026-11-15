@@ -351,14 +351,20 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
             lines.append(f"## THRESHOLD CALIBRATION RECOMMENDATION")
             lines.append(f"")
             lines.append(f"Based on {calibration.get('calibration_data', {}).keys().__len__()} data points:")
+            from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
             if optimal > current:
-                lines.append(f"- Current threshold: {current}/14 → **Recommended: {optimal}/14**")
+                lines.append(
+                    f"- Current threshold: {current}/{DEFAULT_MAX_CONFLUENCE_SCORE} → **Recommended: {optimal}/{DEFAULT_MAX_CONFLUENCE_SCORE}**"
+                )
                 lines.append(
                     f"- Reason: Trades scoring {current}-{optimal - 1} have historically underperformed breakeven"
                 )
                 lines.append(f"- Action: Model should be more selective — only enter at confluence ≥ {optimal}")
             elif optimal < current:
-                lines.append(f"- Current threshold: {current}/14 → **Could lower to: {optimal}/14**")
+                lines.append(
+                    f"- Current threshold: {current}/{DEFAULT_MAX_CONFLUENCE_SCORE} → **Could lower to: {optimal}/{DEFAULT_MAX_CONFLUENCE_SCORE}**"
+                )
                 lines.append(f"- Note: High-quality setups being missed. Consider lowering threshold.")
             lines.append("")
             lines.append(f"*Note: This is a DATA-DRIVEN recommendation. Apply judgment before implementing.*")

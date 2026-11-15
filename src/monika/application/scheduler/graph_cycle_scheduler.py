@@ -312,9 +312,11 @@ class GraphCycleScheduler(CycleScheduler):
                     session.add(SystemConfig(key=key, value=adj_data))
 
                 if adjustment > 0:
+                    from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
                     logger.warning(
                         f"[RealTimeThreshold] {symbol}: WR={recent_wr:.0f}% → "
-                        f"threshold +{adjustment} (effective: {7 + adjustment}/14)"
+                        f"threshold +{adjustment} (effective: {7 + adjustment}/{DEFAULT_MAX_CONFLUENCE_SCORE})"
                     )
 
             await session.commit()

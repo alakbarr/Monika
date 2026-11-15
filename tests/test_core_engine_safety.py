@@ -201,7 +201,7 @@ class TestDynamicMicroSkills:
         assert isinstance(static_sys, str)
         assert isinstance(dynamic_sys, str)
         assert "Symbol: EURUSD" in dynamic_sys
-        assert "Effective Confluence Threshold: 8/14" in dynamic_sys
+        assert "Effective Confluence Threshold: 8/20" in dynamic_sys
 
 
 # ==============================================================================

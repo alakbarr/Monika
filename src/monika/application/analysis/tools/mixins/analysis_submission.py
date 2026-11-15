@@ -1011,14 +1011,16 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             # state (session, RSI, etc.) which may drift while model reasons across turns.
             # Tolerance is split into soft-warn vs hard-block so natural drift does not
             # trigger false rejections, while outright hallucinated scores remain blocked.
-            HARD_BLOCK_UPLIFT = 6  # Proportional on a 14-point scale
+            from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+
+            HARD_BLOCK_UPLIFT = 6  # Uplift cap on the canonical 0-20 confluence scale
             SOFT_WARN_UPLIFT = 3
             if non_det_uplift > HARD_BLOCK_UPLIFT:
                 max_allowable_score = det_score + SOFT_WARN_UPLIFT
                 errors.append(
                     f"Non-deterministic score uplift EXTREME: reported={submitted_score}, "
                     f"verified_base={det_score} (recomputed at submission time), uplift={non_det_uplift} > "
-                    f"hard-block threshold {HARD_BLOCK_UPLIFT}. Max allowable reported score is {max_allowable_score}/14. "
+                    f"hard-block threshold {HARD_BLOCK_UPLIFT}. Max allowable reported score is {max_allowable_score}/{DEFAULT_MAX_CONFLUENCE_SCORE}. "
                     f"Review each non-deterministic factor claim, reduce confluence_score to <= {max_allowable_score}, "
                     f"or submit decision='wait'."
                 )
@@ -1037,13 +1039,13 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     )
                     if effective_score < recheck_threshold:
                         errors.append(
-                            f"Non-deterministic score uplift ({non_det_uplift}) capped effective_score to {effective_score}/14, which is BELOW the required threshold ({recheck_threshold}). Reported score {submitted_score} cannot be trusted at face value for this decision. Submit WAIT instead, or provide additional deterministic evidence."
+                            f"Non-deterministic score uplift ({non_det_uplift}) capped effective_score to {effective_score}/{DEFAULT_MAX_CONFLUENCE_SCORE}, which is BELOW the required threshold ({recheck_threshold}). Reported score {submitted_score} cannot be trusted at face value for this decision. Submit WAIT instead, or provide additional deterministic evidence."
                         )
                 except Exception as e:
                     logger.debug(f"Unified threshold recheck for uplift cap failed (non-fatal): {e}")
                 rationale = (
                     rationale
-                    + f"\n\n[SYSTEM NOTE: Deterministic re-check at submission time scored {det_score}/14 vs reported {submitted_score}/14 (delta={non_det_uplift}). Effective score capped at {effective_score}/14 for threshold validation; flagged for audit.]"
+                    + f"\n\n[SYSTEM NOTE: Deterministic re-check at submission time scored {det_score}/{DEFAULT_MAX_CONFLUENCE_SCORE} vs reported {submitted_score}/{DEFAULT_MAX_CONFLUENCE_SCORE} (delta={non_det_uplift}). Effective score capped at {effective_score}/{DEFAULT_MAX_CONFLUENCE_SCORE} for threshold validation; flagged for audit.]"
                 )
                 inp["rationale"] = rationale
         if errors:
