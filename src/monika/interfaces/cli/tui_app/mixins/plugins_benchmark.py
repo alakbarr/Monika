@@ -92,7 +92,7 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
                         )
             else:
                 async with aiohttp.ClientSession() as session:
-                    async with session.get(f"{self.api_url}/api/benchmark/leaderboard") as resp:
+                    async with session.get(f"{self.api_url}/api/v1/benchmark/leaderboard") as resp:
                         if resp.status == 200:
                             data = await resp.json()
                             leaders = data.get("leaderboard", [])

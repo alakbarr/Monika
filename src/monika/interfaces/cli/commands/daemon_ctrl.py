@@ -189,7 +189,7 @@ async def _cmd_pause(args: Any) -> None:
         port = settings.get("dashboard", {}).get("port", 8000)
         async with aiohttp.ClientSession() as http_sess:
             async with http_sess.post(
-                f"http://127.0.0.1:{port}/api/actions/pause",
+                f"http://127.0.0.1:{port}/api/v1/actions/pause",
                 timeout=aiohttp.ClientTimeout(total=2.0),
             ) as resp:
                 if resp.status in (200, 201):
@@ -226,7 +226,7 @@ async def _cmd_resume(args: Any) -> None:
         port = settings.get("dashboard", {}).get("port", 8000)
         async with aiohttp.ClientSession() as http_sess:
             async with http_sess.post(
-                f"http://127.0.0.1:{port}/api/actions/resume",
+                f"http://127.0.0.1:{port}/api/v1/actions/resume",
                 timeout=aiohttp.ClientTimeout(total=2.0),
             ) as resp:
                 if resp.status in (200, 201):
@@ -263,7 +263,7 @@ async def _cmd_unsuspend(args: Any) -> None:
         port = settings.get("dashboard", {}).get("port", 8000)
         async with aiohttp.ClientSession() as http_sess:
             async with http_sess.post(
-                f"http://127.0.0.1:{port}/api/actions/unsuspend",
+                f"http://127.0.0.1:{port}/api/v1/actions/unsuspend",
                 json={"symbol": sym if not is_all else "ALL"},
                 timeout=aiohttp.ClientTimeout(total=2.0),
             ) as resp:
@@ -317,7 +317,7 @@ async def _cmd_kill(args: Any) -> None:
         port = settings.get("dashboard", {}).get("port", 8000)
         async with aiohttp.ClientSession() as http_sess:
             async with http_sess.post(
-                f"http://127.0.0.1:{port}/api/actions/emergency-kill",
+                f"http://127.0.0.1:{port}/api/v1/actions/emergency-kill",
                 timeout=aiohttp.ClientTimeout(total=2.0),
             ) as resp:
                 if resp.status in (200, 201):
@@ -363,7 +363,7 @@ async def _cmd_stop(args: Any) -> None:
             url = getattr(args, "url", cli_main.DEFAULT_API_URL).rstrip("/")
             timeout = aiohttp.ClientTimeout(total=2.0)
             async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(f"{url}/api/actions/shutdown"):
+                async with session.post(f"{url}/api/v1/actions/shutdown"):
                     pass
         except Exception:
             pass

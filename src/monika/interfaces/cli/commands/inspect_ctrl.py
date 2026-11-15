@@ -86,7 +86,7 @@ async def _cmd_sessions(args: Any) -> None:
                 q = f"?limit={limit}"
                 if source != "all":
                     q += f"&source={source}"
-                res = await sess.get(f"{url.rstrip('/')}/api/sessions{q}")
+                res = await sess.get(f"{url.rstrip('/')}/api/v1/sessions{q}")
                 if res.status == 200:
                     sessions_data = await res.json()
         except Exception:

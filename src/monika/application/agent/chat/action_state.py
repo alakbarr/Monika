@@ -130,6 +130,19 @@ class ActionStateMixin(_ChatAgentMixinBase):
             logger.debug(f"[ChatAgent] Could not restore pending action {action_id}: {e}")
         return None
 
+    def has_pending_action_in_memory(self, action_id: str) -> bool:
+        """Return True if `action_id` is currently tracked in the in-memory pending map."""
+        return action_id in getattr(self, "_pending_actions", {})
+
+    async def expire_pending_action(self, action_id: str) -> Optional[PendingAction]:
+        """Expire an unconfirmed pending action from memory and persistent store, returning it if cleared."""
+        action = await self.get_pending_action(action_id)
+        if not action or getattr(action, "is_confirmed", False):
+            return None
+        self._pending_actions.pop(action_id, None)
+        await self._delete_persisted_pending_action(action_id)
+        return action
+
     def _get_action_lock(self) -> asyncio.Lock:
         if not hasattr(self, "_action_lock") or self._action_lock is None:
             self._action_lock = asyncio.Lock()

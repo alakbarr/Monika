@@ -3235,6 +3235,7 @@ Monika/
 │   ├── test_phase20_remediation.py
 │   ├── test_phase2a_delegate_and_worktree_parity.py
 │   ├── test_phase2b_windows_shell_and_multimodal_vision.py
+│   ├── test_phase2c_playwright_aria_and_acp_cancel.py
 │   ├── test_phase_2_remediation.py
 │   ├── test_platform_compat.py
 │   ├── test_process_guardian.py
@@ -3457,4 +3458,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3127
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3128

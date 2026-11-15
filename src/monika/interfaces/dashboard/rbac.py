@@ -46,6 +46,18 @@ ROLE_HIERARCHY: Dict[Role, int] = {
 # Standard endpoint mappings for role requirements
 ENDPOINT_ROLES: Dict[str, Role] = {
     "GET": Role.VIEWER,
+    "POST:/api/v1/actions/trigger-cycle": Role.OPERATOR,
+    "POST:/api/v1/actions/approve-trade": Role.OPERATOR,
+    "POST:/api/v1/actions/close-position": Role.OPERATOR,
+    "POST:/api/v1/actions/override-risk": Role.ADMIN,
+    "PUT:/api/v1/config/settings": Role.ADMIN,
+    "POST:/api/v1/kill": Role.ADMIN,
+    "POST:/api/v1/actions/emergency-kill": Role.ADMIN,
+    "POST:/api/v1/actions/pause": Role.ADMIN,
+    "POST:/api/v1/actions/resume": Role.ADMIN,
+    "POST:/api/v1/actions/unsuspend": Role.ADMIN,
+    "POST:/api/v1/actions/shutdown": Role.ADMIN,
+    # Legacy aliases preserved for backward compatibility
     "POST:/api/actions/trigger-cycle": Role.OPERATOR,
     "POST:/api/actions/approve-trade": Role.OPERATOR,
     "POST:/api/actions/close-position": Role.OPERATOR,

@@ -321,6 +321,18 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
         text = await self._build_crystallized_text()
         await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
 
+    @staticmethod
+    def _parse_cron_add_args(args: List[str]) -> Tuple[str, str, str]:
+        """Parse `/cron add <name> <cron_expr> <prompt>`, supporting 5-field cron expressions."""
+        name = args[1].strip()
+        if len(args) >= 8 and not args[2].startswith("@") and " " not in args[2]:
+            expr = " ".join(args[2:7]).strip()
+            prompt = " ".join(args[7:]).strip()
+        else:
+            expr = args[2].strip()
+            prompt = " ".join(args[3:]).strip()
+        return name, expr, prompt
+
     async def _cmd_cron(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not update.message:
             return
@@ -332,35 +344,72 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
 
         try:
             from monika.application.analysis.tools.domain.cron_tool import (
-                DEFAULT_CRON_FILE,
-                CronJobRecord,
-                CronRegistry,
+                CronActionInput,
+                handle_manage_cron,
             )
+            from monika.application.scheduler.unified_cron_engine import get_unified_cron_engine
 
-            registry = CronRegistry(DEFAULT_CRON_FILE)
             args = ctx.args or []
             subcmd = args[0].lower() if args else "list"
 
             if subcmd == "list":
-                jobs = registry.list_jobs()
-                if not jobs:
+                list_res = await handle_manage_cron(
+                    CronActionInput(
+                        action="list",
+                        name=None,
+                        cron_expression=None,
+                        instruction=None,
+                        description=None,
+                    )
+                )
+                jobs_data = list(list_res.get("jobs") or [])
+                seen_names = {str(j.get("name") or "") for j in jobs_data}
+                try:
+                    engine = get_unified_cron_engine()
+                    for ej in engine.list_jobs():
+                        job_name = str(getattr(ej, "name", None) or getattr(ej, "job_id", ""))
+                        if job_name and job_name not in seen_names:
+                            jobs_data.append(
+                                {
+                                    "name": job_name,
+                                    "cron_expression": getattr(ej, "schedule_expression", ""),
+                                    "instruction": getattr(ej, "prompt", ""),
+                                    "description": getattr(ej, "description", "UnifiedCronEngine job"),
+                                    "enabled": getattr(ej, "enabled", True),
+                                }
+                            )
+                            seen_names.add(job_name)
+                except Exception:
+                    pass
+                if not jobs_data:
                     await update.message.reply_text(
                         "[WAKTU] *Universal Cron Schedules*\n\nTidak ada jadwal cron aktif.",
                         parse_mode=ParseMode.MARKDOWN,
                     )
                     return
-                lines = [f"[WAKTU] *Universal Cron Schedules ({len(jobs)} Active)*\n"]
-                for j in jobs:
-                    status = "[BERHASIL]" if j.enabled else "[DIJEDA]"
+                lines = [f"[WAKTU] *Universal Cron Schedules ({len(jobs_data)} Active)*\n"]
+                for j in jobs_data:
+                    status = "[BERHASIL]" if j.get("enabled", True) else "[DIJEDA]"
+                    desc = j.get("description") or "Cron schedule"
+                    instr = str(j.get("instruction") or "")
                     lines.append(
-                        f"{status} *{j.name}* (`{j.cron_expression}`)\n  _{j.description}_\n  Prompt: `{j.instruction[:60]}...`\n"
+                        f"{status} *{j.get('name', '')}* (`{j.get('cron_expression', '')}`)\n"
+                        f"  _{desc}_\n  Prompt: `{instr[:60]}...`\n"
                     )
                 lines.append("Gunakan `/cron add <name> <expr> <prompt>` atau `/cron remove <name>`.")
                 await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
             elif subcmd == "remove" and len(args) > 1:
                 name = args[1].strip()
-                ok = registry.remove_job(name)
-                if ok:
+                res = await handle_manage_cron(
+                    CronActionInput(
+                        action="remove",
+                        name=name,
+                        cron_expression=None,
+                        instruction=None,
+                        description=None,
+                    )
+                )
+                if res.get("success"):
                     await update.message.reply_text(
                         f"[BERHASIL] Jadwal cron `{name}` berhasil dihapus.", parse_mode=ParseMode.MARKDOWN
                     )
@@ -369,21 +418,29 @@ class TelegramAdminCommandsMixin(_TelegramBotMixinBase):
                         f"[GAGAL] Jadwal cron `{name}` tidak ditemukan.", parse_mode=ParseMode.MARKDOWN
                     )
             elif subcmd == "add" and len(args) >= 4:
-                name = args[1].strip()
-                expr = args[2].strip()
-                prompt = " ".join(args[3:]).strip()
-                job = CronJobRecord(
-                    name=name,
-                    cron_expression=expr,
-                    instruction=prompt,
-                    description=f"Telegram: {prompt[:40]}",
-                    enabled=True,
-                    created_at=time.time(),
+                name, expr, prompt = self._parse_cron_add_args(args)
+                if not prompt:
+                    await update.message.reply_text(
+                        "[GAGAL] Prompt instruksi cron tidak boleh kosong.", parse_mode=ParseMode.MARKDOWN
+                    )
+                    return
+                res = await handle_manage_cron(
+                    CronActionInput(
+                        action="add",
+                        name=name,
+                        cron_expression=expr,
+                        instruction=prompt,
+                        description=f"Telegram: {prompt[:40]}",
+                    )
                 )
-                registry.add_job(job)
-                await update.message.reply_text(
-                    f"[BERHASIL] Jadwal cron `{name}` (`{expr}`) berhasil didaftarkan.", parse_mode=ParseMode.MARKDOWN
-                )
+                if res.get("success"):
+                    await update.message.reply_text(
+                        f"[BERHASIL] Jadwal cron `{name}` (`{expr}`) berhasil didaftarkan.",
+                        parse_mode=ParseMode.MARKDOWN,
+                    )
+                else:
+                    err_msg = res.get("error") or "Gagal mendaftarkan jadwal cron."
+                    await update.message.reply_text(f"[GAGAL] {err_msg}")
             else:
                 help_text = (
                     "[WAKTU] *Penggunaan Perintah Cron*\n\n"

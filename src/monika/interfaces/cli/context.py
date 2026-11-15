@@ -156,7 +156,7 @@ def is_daemon_running(api_url: Optional[str] = None) -> bool:
     import urllib.request
 
     try:
-        req = urllib.request.Request(f"{url}/api/overview", headers={"User-Agent": "Monika-CLI"})
+        req = urllib.request.Request(f"{url}/api/v1/overview", headers={"User-Agent": "Monika-CLI"})
         with urllib.request.urlopen(req, timeout=0.8) as resp:
             if resp.status == 200:
                 return True

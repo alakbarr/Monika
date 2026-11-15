@@ -68,7 +68,7 @@ async def _cmd_config_show(args: Any) -> None:
         headers = {"X-API-Key": token} if token else {}
         timeout = aiohttp.ClientTimeout(total=2.0)
         async with aiohttp.ClientSession(headers=headers, timeout=timeout) as sess:
-            res = await sess.get(f"{url.rstrip('/')}/api/config/settings")
+            res = await sess.get(f"{url.rstrip('/')}/api/v1/config/settings")
             if res.status == 200:
                 body = await res.json()
                 settings = body.get("settings")
@@ -169,7 +169,7 @@ async def _cmd_config_set(args: Any) -> None:
             timeout = aiohttp.ClientTimeout(total=3.0)
             async with aiohttp.ClientSession(headers=headers, timeout=timeout) as sess:
                 res = await sess.put(
-                    f"{url.rstrip('/')}/api/config/settings",
+                    f"{url.rstrip('/')}/api/v1/config/settings",
                     json={"settings": update_dict, "reason": reason},
                 )
                 if res.status == 200:

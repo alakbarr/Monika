@@ -870,10 +870,35 @@ class TelegramBot(
         """Monitors pending action expiration and revokes inline keyboard after timeout."""
         try:
             await asyncio.sleep(timeout)
-            action = await agent.get_pending_action(action_id)
-            if action and not getattr(action, "is_confirmed", False):
-                agent._pending_actions.pop(action_id, None)
-                await agent._delete_persisted_pending_action(action_id)
+            if agent is None:
+                try:
+                    await msg.edit_text(
+                        f"⏱️ <b>[EXPIRED] Usulan Tindakan #{html.escape(str(action_id))}</b>\n\n"
+                        "<i>Batas waktu konfirmasi telah berakhir. Keyboard dicabut demi keselamatan finansial.</i>",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=None,
+                    )
+                except Exception as edit_err:
+                    logger.debug(f"[Bot] Could not edit expired voice/orphan action msg: {edit_err}")
+                return
+
+            if hasattr(agent, "expire_pending_action"):
+                action = await agent.expire_pending_action(action_id)
+            else:
+                action = await agent.get_pending_action(action_id)
+                if action and not getattr(action, "is_confirmed", False):
+                    pending_map = getattr(agent, "_pending_actions", None)
+                    if isinstance(pending_map, dict):
+                        pending_map.pop(action_id, None)
+                    del_fn = getattr(agent, "_delete_persisted_pending_action", None)
+                    if callable(del_fn):
+                        del_res = del_fn(action_id)
+                        if asyncio.iscoroutine(del_res):
+                            await del_res
+                else:
+                    action = None
+
+            if action:
                 try:
                     await msg.edit_text(
                         f"⏱️ <b>[EXPIRED] Usulan Tindakan #{action_id}</b>\n\n"

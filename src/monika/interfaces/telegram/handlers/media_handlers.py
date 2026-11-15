@@ -175,20 +175,28 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
 
         # If AI proposed an action, send confirm keyboard with live expiry monitor
         if pending:
-            from monika.interfaces.telegram.command_router import CommandRouter
+            await self._send_pending_confirmation(update, pending, agent)
 
-            keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
-            prop_text = (
-                f"<b>AI Mengusulkan Tindakan:</b>\n\n"
-                f"{html.escape(pending.description)}\n\n"
-                f"<i>Berlaku selama 90 detik (hitung mundur otomatis).</i>"
-            )
-            sent_prop = await update.message.reply_text(
-                prop_text,
-                parse_mode=ParseMode.HTML,
-                reply_markup=keyboard,
-            )
-            asyncio.create_task(self._monitor_pending_expiry(sent_prop, pending.action_id, agent, timeout=90.0))
+    async def _send_pending_confirmation(self, update: Any, pending: Any, agent: Any) -> None:
+        """Send inline confirmation keyboard and monitor 90s pending action expiration."""
+        if not update.message or not pending:
+            return
+        keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
+        prop_text = (
+            "<b>AI Mengusulkan Tindakan:</b>\n\n"
+            f"{html.escape(pending.description)}\n\n"
+            "<i>Berlaku selama 90 detik (hitung mundur otomatis).</i>"
+        )
+        sent_prop = await update.message.reply_text(
+            prop_text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=keyboard,
+        )
+        task = asyncio.create_task(self._monitor_pending_expiry(sent_prop, pending.action_id, agent, timeout=90.0))
+        bg_tasks = getattr(self, "_background_tasks", None)
+        if isinstance(bg_tasks, set):
+            bg_tasks.add(task)
+            task.add_done_callback(bg_tasks.discard)
 
     async def _handle_photo(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle incoming image/photo from user for multimodal vision analysis."""
@@ -296,14 +304,7 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
                     logger.warning(f"Failed sending document {filename} to user {user_id}: {e}")
 
         if pending:
-            from monika.interfaces.telegram.command_router import CommandRouter
-
-            keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
-            await update.message.reply_text(
-                f"*AI Mengusulkan Tindakan:*\n\n{pending.description}\n\n_Berlaku selama 90 detik._",
-                parse_mode=ParseMode.MARKDOWN,
-                reply_markup=keyboard,
-            )
+            await self._send_pending_confirmation(update, pending, agent)
 
     async def _handle_document(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle incoming documents (especially PDF reports, economic calendars, transcripts)."""
@@ -431,14 +432,7 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
                         logger.warning(f"Failed sending document {fn} to user {user_id}: {e}")
 
             if pending:
-                from monika.interfaces.telegram.command_router import CommandRouter
-
-                keyboard = CommandRouter.build_confirm_keyboard(pending.action_id)
-                await update.message.reply_text(
-                    f"*AI Mengusulkan Tindakan:*\n\n{pending.description}\n\n_Berlaku selama 90 detik._",
-                    parse_mode=ParseMode.MARKDOWN,
-                    reply_markup=keyboard,
-                )
+                await self._send_pending_confirmation(update, pending, agent)
         except Exception as e:
             logger.error(f"ChatAgent error handling PDF document for user {user_id}: {e}", exc_info=True)
             await update.message.reply_text(f"[ERROR] Gagal memproses dokumen PDF: {e}")
@@ -458,9 +452,19 @@ class TelegramMediaHandlerMixin(_TelegramBotMixinBase):
                 agent = self._chat_agents[topic_session]
         if not agent:
             agent = self._chat_agents.get(user_id)
-        if not agent or action_id not in getattr(agent, "_pending_actions", {}):
+        has_in_mem = (
+            agent.has_pending_action_in_memory(action_id)
+            if agent and hasattr(agent, "has_pending_action_in_memory")
+            else (agent is not None and action_id in getattr(agent, "_pending_actions", {}))
+        )
+        if not agent or not has_in_mem:
             for ag in self._chat_agents.values():
-                if action_id in getattr(ag, "_pending_actions", {}):
+                ag_has = (
+                    ag.has_pending_action_in_memory(action_id)
+                    if hasattr(ag, "has_pending_action_in_memory")
+                    else (action_id in getattr(ag, "_pending_actions", {}))
+                )
+                if ag_has:
                     agent = ag
                     break
         if not agent:

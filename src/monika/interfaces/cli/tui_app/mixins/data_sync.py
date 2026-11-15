@@ -70,16 +70,16 @@ class DataSyncMixin(_TuiMixinBase):
             try:
                 timeout = aiohttp.ClientTimeout(total=2.0)
                 async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
-                    overview_res = await session.get(f"{self.api_url}/api/overview")
-                    positions_res = await session.get(f"{self.api_url}/api/positions?status=open")
-                    activity_res = await session.get(f"{self.api_url}/api/activity?limit=30")
+                    overview_res = await session.get(f"{self.api_url}/api/v1/overview")
+                    positions_res = await session.get(f"{self.api_url}/api/v1/positions?status=open")
+                    activity_res = await session.get(f"{self.api_url}/api/v1/activity?limit=30")
                     tokens_res = await session.get(f"{self.api_url}/api/v1/tokens/summary")
-                    perf_res = await session.get(f"{self.api_url}/api/paper-trading")
-                    signals_res = await session.get(f"{self.api_url}/api/signals/mt5?limit=20")
-                    scorecard_res = await session.get(f"{self.api_url}/api/risk/scorecard")
-                    yields_res = await session.get(f"{self.api_url}/api/market/yields")
-                    fg_res = await session.get(f"{self.api_url}/api/market/fear-greed")
-                    calendar_res = await session.get(f"{self.api_url}/api/calendar/events?days_ahead=3&limit=25")
+                    perf_res = await session.get(f"{self.api_url}/api/v1/paper-trading")
+                    signals_res = await session.get(f"{self.api_url}/api/v1/signals/mt5?limit=20")
+                    scorecard_res = await session.get(f"{self.api_url}/api/v1/risk/scorecard")
+                    yields_res = await session.get(f"{self.api_url}/api/v1/market/yields")
+                    fg_res = await session.get(f"{self.api_url}/api/v1/market/fear-greed")
+                    calendar_res = await session.get(f"{self.api_url}/api/v1/calendar/events?days_ahead=3&limit=25")
 
                     if overview_res.status == 200 and positions_res.status == 200:
                         ov = await overview_res.json()
