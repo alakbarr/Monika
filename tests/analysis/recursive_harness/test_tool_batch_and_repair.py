@@ -4,6 +4,7 @@
 
 import pytest
 from monika.application.agent.harness.tool_batch_planner import ToolBatchPlanner
+from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.application.agent.harness.tool_repair import (
     repair_tool_name,
     repair_tool_arguments,
@@ -190,7 +191,7 @@ def test_xml_arg_tag_repair():
 
 
 def test_coerce_tool_arguments_scores_clamping():
-    """Verify confluence_score (0-14) and priced_in_score (1-10) are clamped appropriately."""
+    """Verify confluence_score (0-20 SSoT) and priced_in_score (1-10) are clamped appropriately."""
     schema = {
         "type": "object",
         "properties": {
@@ -200,8 +201,13 @@ def test_coerce_tool_arguments_scores_clamping():
     }
     args = {"confluence_score": 16, "priced_in_score": 15}
     coerced = coerce_tool_arguments(args, schema)
-    assert coerced["confluence_score"] == 14
+    assert coerced["confluence_score"] == 16
     assert coerced["priced_in_score"] == 10
+
+    args_high = {"confluence_score": DEFAULT_MAX_CONFLUENCE_SCORE + 5, "priced_in_score": 12}
+    coerced_high = coerce_tool_arguments(args_high, schema)
+    assert coerced_high["confluence_score"] == DEFAULT_MAX_CONFLUENCE_SCORE
+    assert coerced_high["priced_in_score"] == 10
 
     args_low = {"confluence_score": -2, "priced_in_score": 0}
     coerced_low = coerce_tool_arguments(args_low, schema)
