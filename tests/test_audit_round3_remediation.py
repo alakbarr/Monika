@@ -150,12 +150,12 @@ class TestBacktestRemediation:
     """Test backtest/ domain remediations."""
 
     def test_outcome_evaluator_oil_contract_sizes(self):
-        """Verify contract size for XTI (100) vs XBR (1000)."""
+        """Verify contract size for XTI (1000 bbl/contract live MT5 parity) and XBR (1000)."""
         from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 
         evaluator = OutcomeEvaluator()
-        assert evaluator.get_contract_size("XTIUSD") == 100.0
-        assert evaluator.get_contract_size("WTI") == 100.0
+        assert evaluator.get_contract_size("XTIUSD") == 1000.0
+        assert evaluator.get_contract_size("WTI") == 1000.0
         assert evaluator.get_contract_size("XBRUSD") == 1000.0
         assert evaluator.get_contract_size("BRENT") == 1000.0
         assert evaluator.get_contract_size("EURUSD") == 100000.0

@@ -139,21 +139,25 @@ def test_resolve_config_path_and_config_manager_respect_active_profile(tmp_path,
 
 
 def test_order_creator_and_entities_propagate_strategy_attribution():
+    orig_order_cls = OrderCreator.get_order_class()
     OrderCreator.reset()
-    ent = OrderCreator.create_order(
-        symbol="#AAPL",
-        order_type="MARKET",
-        direction="BUY",
-        requested_price=200.0,
-        requested_volume=0.25,
-        is_paper=True,
-        source_strategy_id="connors_rsi2_equity",
-        decision_source="quant_profile",
-    )
-    assert isinstance(ent, OrderEntity)
-    assert ent.is_paper is True
-    assert ent.source_strategy_id == "connors_rsi2_equity"
-    assert ent.decision_source == "quant_profile"
+    try:
+        ent = OrderCreator.create_order(
+            symbol="#AAPL",
+            order_type="MARKET",
+            direction="BUY",
+            requested_price=200.0,
+            requested_volume=0.25,
+            is_paper=True,
+            source_strategy_id="connors_rsi2_equity",
+            decision_source="quant_profile",
+        )
+        assert isinstance(ent, OrderEntity)
+        assert ent.is_paper is True
+        assert ent.source_strategy_id == "connors_rsi2_equity"
+        assert ent.decision_source == "quant_profile"
+    finally:
+        OrderCreator.set_order_class(orig_order_cls)
 
     pos_ent = PositionEntity(
         symbol="#AAPL",
