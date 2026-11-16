@@ -1131,7 +1131,9 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                         lines.append("")
                         data["pattern_similarity"] = ps_result
 
-                        if ps_result.has_significant_results() or ps_result.overall_bias != "neutral":
+                        if not effective_read_only and (
+                            ps_result.has_significant_results() or ps_result.overall_bias != "neutral"
+                        ):
                             cache_entry = PatternScreeningCache(
                                 symbol=symbol,
                                 screened_at=ps_result.screening_timestamp,
@@ -1153,7 +1155,6 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                                     }
                                 ),
                             )
-                        if not effective_read_only:
                             from monika.infrastructure.database.db import get_write_session
 
                             async with get_write_session() as write_sess:

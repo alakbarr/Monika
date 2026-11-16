@@ -865,6 +865,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                 )
                 now_utc = clock.now()
                 ind_fresh = False
+                indicator_age_hours = 0.0
                 if latest_indicator_ts is not None:
                     ind_ts = latest_indicator_ts
                     if ind_ts.tzinfo is None:

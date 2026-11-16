@@ -1303,10 +1303,11 @@ class CycleScheduler:
                 .scalars()
                 .all()
             )
-            if not bars:
+            clean_bars = [b for b in bars if b is not None]
+            if not clean_bars:
                 return None
             t_utc = _ensure_utc(target_dt)
-            return min(bars, key=lambda b: abs((_ensure_utc(b.timestamp) - t_utc).total_seconds()))
+            return min(clean_bars, key=lambda b: abs((_ensure_utc(b.timestamp) - t_utc).total_seconds()))
 
         async with get_session() as session:
             pending = (

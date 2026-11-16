@@ -38,13 +38,11 @@ REGIME_WEIGHT_MATRIX = {
 
 def resolve_regime_weights(original_context: dict, fact_sheet: Optional[Any] = None) -> dict:
     """Determine dynamic calibration weights based on market regime, FactSheet classification, and VIX."""
-    fs = (
-        fact_sheet
-        if isinstance(fact_sheet, dict)
-        else (original_context.get("fact_sheet") if isinstance(original_context.get("fact_sheet"), dict) else {})
-    )
-    if isinstance(fs.get("fact_sheet"), dict):
-        fs = fs["fact_sheet"]
+    raw_fs = fact_sheet if isinstance(fact_sheet, dict) else original_context.get("fact_sheet")
+    fs: Dict[str, Any] = raw_fs if isinstance(raw_fs, dict) else {}
+    inner_fs = fs.get("fact_sheet")
+    if isinstance(inner_fs, dict):
+        fs = inner_fs
     raw_regime = str(
         original_context.get("market_regime")
         or original_context.get("regime")

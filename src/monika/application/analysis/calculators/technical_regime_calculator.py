@@ -20,14 +20,14 @@ from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
 logger = logging.getLogger("TradingAgent.TechnicalRegimeCalculator")
 
 
-async def _load_ohlcv_df(
+async def _load_ohlcv_series(
     session: AsyncSession,
     symbol: str,
     timeframe: str,
     limit: int = 80,
     as_of: Optional[datetime] = None,
-) -> Optional[pd.DataFrame]:
-    """Load ascending OHLCV DataFrame up to `as_of` for indicator fallback calculation."""
+) -> Optional[tuple[pd.Series, pd.Series, pd.Series]]:
+    """Load ascending (high, low, close) Series up to `as_of` for indicator fallback calculation."""
     stmt = select(PriceOHLCV).where(
         PriceOHLCV.symbol == symbol,
         PriceOHLCV.timeframe == timeframe,
@@ -39,13 +39,10 @@ async def _load_ohlcv_df(
     if not rows:
         return None
     asc = list(reversed(rows))
-    return pd.DataFrame(
-        {
-            "open": [float(r.open) for r in asc],
-            "high": [float(r.high) for r in asc],
-            "low": [float(r.low) for r in asc],
-            "close": [float(r.close) for r in asc],
-        }
+    return (
+        pd.Series([float(r.high) for r in asc], dtype=float),
+        pd.Series([float(r.low) for r in asc], dtype=float),
+        pd.Series([float(r.close) for r in asc], dtype=float),
     )
 
 
@@ -61,14 +58,14 @@ async def compute_ohlcv_indicator_snapshot(
     Enforces strict minimum bar requirements (never fabricates values from insufficient history).
     """
     out: Dict[str, Any] = {}
-    df = await _load_ohlcv_df(session, symbol, timeframe, limit=90, as_of=as_of)
-    if df is None or df.empty:
+    loaded = await _load_ohlcv_series(session, symbol, timeframe, limit=90, as_of=as_of)
+    if loaded is None:
         return out
 
-    n_bars = len(df)
-    close_s = df["close"]
-    high_s = df["high"]
-    low_s = df["low"]
+    high_s, low_s, close_s = loaded
+    n_bars = len(close_s)
+    if n_bars == 0:
+        return out
 
     if n_bars >= 15:
         atr_s = compute_atr(high_s, low_s, close_s, period=14)
@@ -154,9 +151,10 @@ async def _get_atr_series(
         except Exception:
             continue
     if len(out) < 8:
-        df = await _load_ohlcv_df(session, symbol, timeframe, limit=max(n + 20, 40), as_of=as_of)
-        if df is not None and len(df) >= 15:
-            atr_s = compute_atr(df["high"], df["low"], df["close"], period=14)
+        loaded = await _load_ohlcv_series(session, symbol, timeframe, limit=max(n + 20, 40), as_of=as_of)
+        if loaded is not None and len(loaded[2]) >= 15:
+            high_s, low_s, close_s = loaded
+            atr_s = compute_atr(high_s, low_s, close_s, period=14)
             computed = [float(v) for v in reversed(atr_s.tolist()) if math.isfinite(v) and v > 0]
             if len(computed) > len(out):
                 return computed[:n]
