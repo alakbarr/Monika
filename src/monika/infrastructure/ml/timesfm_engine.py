@@ -83,6 +83,7 @@ def ensure_timesfm_sidecar_running(
     if not force_in_test and (("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)):
         return False
 
+    observed_spawn_ts = _LAST_SIDECAR_SPAWN_TS
     if check_timesfm_sidecar_health(sidecar_url, timeout=0.8):
         return True
 
@@ -116,10 +117,14 @@ def ensure_timesfm_sidecar_running(
     ]
 
     with _SIDECAR_SPAWN_LOCK:
-        if check_timesfm_sidecar_health(sidecar_url, timeout=0.5):
+        if _LAST_SIDECAR_SPAWN_TS != observed_spawn_ts and check_timesfm_sidecar_health(sidecar_url, timeout=0.5):
             return True
         now_mono = time.monotonic()
-        if _LAST_SIDECAR_SPAWN_TS > 0.0 and (now_mono - _LAST_SIDECAR_SPAWN_TS) < _SIDECAR_SPAWN_COOLDOWN_SECONDS:
+        if (
+            not force_in_test
+            and _LAST_SIDECAR_SPAWN_TS > 0.0
+            and (now_mono - _LAST_SIDECAR_SPAWN_TS) < _SIDECAR_SPAWN_COOLDOWN_SECONDS
+        ):
             logger.debug("[TimesFMEngine] Sidecar spawn throttled within cooldown window.")
             return False
         _LAST_SIDECAR_SPAWN_TS = now_mono

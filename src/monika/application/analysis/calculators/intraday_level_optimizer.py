@@ -178,7 +178,7 @@ async def compute_optimal_levels(
     existing_sl: Optional[float] = None,
     existing_tp: Optional[float] = None,
     trade_style: str = "intraday",
-    min_rr: float = 1.8,
+    min_rr: float = 1.5,
 ) -> dict:
     direction = str(direction or "").strip().lower()
     atr = await _get_atr(session, symbol)
@@ -259,6 +259,14 @@ async def compute_optimal_levels(
         if "q90" in q_dict and q_dict["q90"]:
             q90_target = float(q_dict["q90"][-1])
 
+    scoring_tp_max = tp_max
+    if direction == "buy" and q90_target is not None and q90_target > entry_price:
+        scoring_tp_max = max(tp_min * 1.05, min(tp_max, q90_target - entry_price))
+    elif direction == "sell" and q10_target is not None and q10_target < entry_price:
+        scoring_tp_max = max(tp_min * 1.05, min(tp_max, entry_price - q10_target))
+    scoring_tp_mid = (tp_min + scoring_tp_max) / 2.0
+    scoring_tp_width = max(scoring_tp_max - tp_min, 1e-9)
+
     tp_candidates, sl_candidates = [], []
 
     # Priority candidate if caller provides prescribed SL
@@ -303,18 +311,18 @@ async def compute_optimal_levels(
 
         dist_to_target = (z_target_edge - entry_price) if direction == "buy" else (entry_price - z_target_edge)
         if tp_min * 0.85 <= dist_to_target <= tp_max * 1.05 and dist_to_target > 0:
-            score = _score_candidate(dist_to_target, tp_mid, tp_width, z["weight"])
+            score = _score_candidate(dist_to_target, scoring_tp_mid, scoring_tp_width, z["weight"])
             # TimesFM Reachability multiplier: boost if within Q10-Q90 cone, penalize if beyond
             if direction == "buy" and q90_target:
                 if z_target_edge <= q90_target:
                     score = round(score * 1.25, 3)
                 else:
-                    score = round(score * 0.50, 3)  # Overextended target penalty
+                    score = round(score * 0.25, 3)  # Overextended target penalty
             elif direction == "sell" and q10_target:
                 if z_target_edge >= q10_target:
                     score = round(score * 1.25, 3)
                 else:
-                    score = round(score * 0.50, 3)  # Overextended target penalty
+                    score = round(score * 0.25, 3)  # Overextended target penalty
 
             tp_candidates.append(
                 {
@@ -345,7 +353,7 @@ async def compute_optimal_levels(
     sl_candidates.sort(key=lambda x: x["score"], reverse=True)
 
     fallback_tp = entry_price + tp_mid if direction == "buy" else entry_price - tp_mid
-    fallback_sl_dist = min(sl_max, max(atr * min_sl_mult, sl_max * 0.5))
+    fallback_sl_dist = min(sl_max, atr * min_sl_mult) if atr > 0 else sl_max * 0.5
     fallback_sl = entry_price - fallback_sl_dist if direction == "buy" else entry_price + fallback_sl_dist
 
     if not tp_candidates:

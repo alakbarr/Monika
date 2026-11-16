@@ -253,12 +253,12 @@ async def compute_daily_range_context(
         if round(target_sl_max, precision) < min_sl_ceiling:
             target_sl_max = min_sl_ceiling
             atr_harmonized = True
-        if atr_harmonized:
-            target_tp_min = max(target_tp_min, round(1.50 * resolved_atr_h4, precision))
         min_tp_ceiling = round(1.65 * target_sl_max, precision)
         if round(target_tp_max, precision) < min_tp_ceiling:
             target_tp_max = min_tp_ceiling
             atr_harmonized = True
+        if atr_harmonized:
+            target_tp_min = max(target_tp_min, round(1.50 * resolved_atr_h4, precision))
 
     res_dict = {
         "symbol": symbol,

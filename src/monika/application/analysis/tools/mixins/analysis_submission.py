@@ -302,14 +302,23 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                         # Update the submitted score to effective score
                         inp["confluence_score"] = effective_score
 
-                    # Check if effective score still meets threshold
+                    # Check if effective score still meets threshold (use unified dynamic SSoT threshold)
                     from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
 
-                    min_confluence = (
-                        getattr(self, "settings", {})
-                        .get("trading", {})
-                        .get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
-                    )
+                    try:
+                        from monika.application.analysis.calculators.unified_threshold_calculator import (
+                            compute_unified_confluence_threshold,
+                        )
+
+                        min_confluence, _ = await compute_unified_confluence_threshold(
+                            self.session, symbol, getattr(self, "settings", {}) or {}
+                        )
+                    except Exception:
+                        min_confluence = (
+                            getattr(self, "settings", {})
+                            .get("trading", {})
+                            .get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
+                        )
                     if effective_score < min_confluence:
                         errors.append(
                             f"Zone overlap correction: effective confluence score "
@@ -399,8 +408,10 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
 
                 sweep_check = await detect_liquidity_sweep(self.session, symbol, self.settings)
                 if not (sweep_check.get("structure_confirmed") and sweep_check.get("valid_for_direction") == decision):
+                    from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
                     current_cs = int(inp.get("confluence_score") or 0)
-                    threshold = int(inp.get("effective_threshold") or 8)
+                    threshold = int(inp.get("effective_threshold") or DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
                     if (current_cs - 2) >= threshold:
                         logger.info(
                             f"[{symbol}] Auto-pruning unconfirmed liquidity_sweep_confirmed: "

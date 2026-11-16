@@ -456,7 +456,7 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
         decision="buy",
         decision_source="llm_consensus",
         confidence=0.82,
-        confluence_score=8,
+        confluence_score=15,
         priced_in_score=2,
         confluence_factors_json=None,
         source_strategy_id="smc_bos",
