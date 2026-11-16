@@ -1990,6 +1990,7 @@ Monika/
 │       │   │   │   ├── mcp.py
 │       │   │   │   ├── runcard.py
 │       │   │   │   ├── simulation.py
+│       │   │   │   ├── strategy.py
 │       │   │   │   ├── trading.py
 │       │   │   │   └── upgrade.py
 │       │   │   ├── tui_app/
@@ -2821,6 +2822,7 @@ Monika/
 │   │   ├── test_dashboard_observability.py
 │   │   ├── test_dashboard_observability_endpoints.py
 │   │   ├── test_dashboard_plugins_routes.py
+│   │   ├── test_fase6_strategy_interfaces.py
 │   │   ├── test_intelligence_routes.py
 │   │   ├── test_log_streamer.py
 │   │   ├── test_modular_routes.py
@@ -3480,4 +3482,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3149
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3151

@@ -14989,6 +14989,13 @@
     - `register_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
     - `async execute(args: argparse.Namespace) -> int`
 
+#### `strategy.py` - *CLI Subcommand for inspecting and switching multi-asset quantitative strategy profiles*
+- **Path**: [`src/monika/interfaces/cli/subcommands/strategy.py`](src/monika/interfaces/cli/subcommands/strategy.py)
+- **Classes**:
+  - `class StrategySubcommand(Subcommand)`: Manage multi-asset quantitative strategy profiles and individual strategy toggles.
+    - `register_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser`
+    - `async execute(args: argparse.Namespace) -> int`
+
 #### `trading.py` - *Trading Operations Subcommands (positions, unsuspend).*
 - **Path**: [`src/monika/interfaces/cli/subcommands/trading.py`](src/monika/interfaces/cli/subcommands/trading.py)
 - **Classes**:
