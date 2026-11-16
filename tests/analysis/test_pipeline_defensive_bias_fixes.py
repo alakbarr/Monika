@@ -40,11 +40,12 @@ def test_in_harness_grounding_symmetric_wait_validation():
 
 
 @pytest.mark.asyncio
-async def test_unified_threshold_hard_ceiling_7():
+async def test_unified_threshold_hard_ceiling():
     from monika.application.analysis.calculators.unified_threshold_calculator import (
-        compute_unified_confluence_threshold,
         MAX_TOTAL_ADJUSTMENT,
+        compute_unified_confluence_threshold,
     )
+    from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
 
     assert MAX_TOTAL_ADJUSTMENT == 1
 
@@ -64,10 +65,9 @@ async def test_unified_threshold_hard_ceiling_7():
 
     mock_session.execute.side_effect = mock_execute
 
-    # Compute threshold with mock
+    # Compute threshold with mock: hard ceiling = Decision A1 SSoT base + MAX_TOTAL_ADJUSTMENT
     thresh, reason = await compute_unified_confluence_threshold(mock_session, "EURUSD", {}, stage1_confidence=0.10)
-    # Threshold must not exceed ceiling of 7
-    assert thresh <= 7
+    assert thresh <= DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE + MAX_TOTAL_ADJUSTMENT
 
 
 @pytest.mark.asyncio

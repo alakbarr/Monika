@@ -660,18 +660,19 @@ class TestPerAssetStage:
         row_mock = MagicMock()
         row_mock.total_trades = 0
         row_mock.winning_trades = 0
-        ohlcv_call_count = 0
 
         def execute_side_effect(*args, **kwargs):
-            nonlocal ohlcv_call_count
-            query = str(args[0]).lower()
+            query_obj = args[0]
+            try:
+                query = str(query_obj.compile(compile_kwargs={"literal_binds": True})).lower()
+            except Exception:
+                query = str(query_obj).lower()
             res = MagicMock()
             res.first.return_value = row_mock
             if "price_ohlcv" in query:
-                ohlcv_call_count += 1
-                if ohlcv_call_count == 1:
+                if "timeframe = 'd1'" in query and "limit 20" in query:
                     res.scalars.return_value.all.return_value = d1_bars
-                elif ohlcv_call_count == 2:
+                elif "timeframe = 'h4'" in query and "limit 20" in query:
                     res.scalars.return_value.all.return_value = h4_bars
                 else:
                     res.scalars.return_value.all.return_value = []

@@ -226,7 +226,7 @@ class TestRiskGate:
             source_strategy_id=None,
             strategy_id=None,
             confidence=0.75,
-            confluence_score=9,
+            confluence_score=15,
             priced_in_score=3,
             market_regime_at_analysis=None,
             market_regime="UNKNOWN",
