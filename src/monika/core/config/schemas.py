@@ -40,10 +40,18 @@ class SubscriptableConfig(BaseModel, extra="allow"):
 
 
 class RiskConfig(SubscriptableConfig):
+    risk_percent_per_trade: float | None = Field(default=1.0, ge=0.1, le=5.0)
+    max_risk_amount_usd: float | None = Field(default=1000.0, ge=0.0)
+    dynamic_risk_scaling: bool | None = True
+    dynamic_risk_max_pct: float | None = Field(default=1.0, ge=0.1, le=5.0)
     max_daily_drawdown_percent: float | None = Field(default=DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT, ge=0.5, le=15.0)
     max_weekly_drawdown_percent: float | None = Field(default=DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT, ge=1.0, le=25.0)
     max_concurrent_positions: int | None = Field(default=5, ge=1, le=50)
-    max_portfolio_heat_pct: float | None = Field(default=4.0, ge=0.5, le=20.0)
+    us_equity_max_concurrent: int | None = Field(default=12, ge=1, le=30)
+    metals_max_concurrent: int | None = Field(default=2, ge=1, le=6)
+    metals_risk_multiplier: float | None = Field(default=1.5, ge=0.5, le=3.0)
+    slot_decay_weights: list[float] | None = None
+    max_portfolio_heat_pct: float | None = Field(default=4.0, ge=0.5, le=25.0)
     max_daily_trades: int | None = Field(default=10, ge=1, le=100)
     post_loss_cooldown_minutes: int | None = Field(default=120, ge=0, le=1440)
     post_sl_cooldown_hours: float | None = Field(default=2.0, ge=0.0, le=72.0)
@@ -56,7 +64,7 @@ class RiskConfig(SubscriptableConfig):
 class PaperTradingConfig(SubscriptableConfig):
     enabled: bool | None = True
     initial_balance: float | None = Field(default=10000.0, ge=1.0)
-    streak_loss_policy: str | None = Field(default="warn_and_scale", pattern="^(warn_and_scale|disabled|strict)$")
+    streak_loss_policy: str | None = Field(default="warn_and_scale", pattern="^(warn_and_scale|disabled|strict|block)$")
     pause_system_on_daily_sl_limit: bool | None = False
     streak_risk_scale_factor: float | None = Field(default=0.5, ge=0.1, le=1.0)
     suspension_hours: int | None = Field(default=12, ge=1, le=168)
@@ -179,6 +187,8 @@ class IndicatorsConfig(SubscriptableConfig):
 
 
 class TradingConfig(SubscriptableConfig):
+    strategy_profile: str | None = Field(default="ai_only")
+    decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="ai_only")
     cost_mode: str | None = "standard"
     auto_execute: bool | None = False
     auto_execute_min_confluence: int | None = Field(default=DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE, ge=1, le=20)
@@ -189,6 +199,8 @@ class TradingConfig(SubscriptableConfig):
     min_paper_trades_before_live: int | None = Field(default=50, ge=0, le=1000)
     min_paper_win_rate_pct: float | None = Field(default=55.0, ge=0.0, le=100.0)
     asset_universe: list[str] | None = None
+    quant_universe: list[str] | None = None
+    quant_universe_file: str | None = None
     symbols: list[str] | None = None
     lot_size: float | None = Field(default=None, ge=0.01, le=100.0)
     risk: RiskConfig | None = None

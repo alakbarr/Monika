@@ -102,6 +102,9 @@ class PositionRepository(PositionRepositoryPort):
         order_id: Optional[str] = None,
         analysis_id: Optional[int] = None,
         pair_group_id: Optional[str] = None,
+        source_strategy_id: Optional[str] = None,
+        decision_source: Optional[str] = None,
+        trailing_override_json: Optional[str] = None,
     ) -> PositionEntity:
         """Create, persist, and return a new trading position domain entity."""
         from decimal import Decimal
@@ -124,6 +127,9 @@ class PositionRepository(PositionRepositoryPort):
             order_id=order_id,
             analysis_id=analysis_id,
             pair_group_id=pair_group_id,
+            source_strategy_id=source_strategy_id,
+            decision_source=decision_source,
+            trailing_override_json=trailing_override_json,
             partially_filled=False,
             status="open",
             opened_at=datetime.now(timezone.utc),

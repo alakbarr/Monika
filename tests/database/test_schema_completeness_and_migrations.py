@@ -78,8 +78,8 @@ def test_alembic_migration_chain_continuity():
 
     assert len(visited) == len(nodes), f"Broken chain! Total nodes: {len(nodes)}, Visited in sequence: {len(visited)}"
     assert visited[0] == "t1a2b3c4d5e6", f"Expected root revision to be t1a2b3c4d5e6, got {visited[0]}"
-    assert visited[-1] == "0021_add_harness_experience_records", (
-        f"Expected head revision to be 0021_add_harness_experience_records, got {visited[-1]}"
+    assert visited[-1] == "0022_add_strategy_attribution_and_slot_scope", (
+        f"Expected head revision to be 0022_add_strategy_attribution_and_slot_scope, got {visited[-1]}"
     )
 
 
@@ -514,3 +514,102 @@ def test_migration_0016_dedup_price_ohlcv_indexes():
         assert len(created_indexes) == 1
     finally:
         sa.inspect = orig_inspect
+
+
+@pytest.mark.asyncio
+async def test_multi_strategy_scoped_unique_indexes_on_orders_and_positions():
+    """Verify 0022 unique indexes allow different strategies on same symbol+mode while blocking exact duplicates."""
+    from sqlalchemy.exc import IntegrityError
+
+    from monika.infrastructure.database.models import Order
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    async with async_session() as session:
+        # Two distinct strategies holding XAUUSD concurrently on same paper mode -> ALLOWED
+        p1 = Position(
+            symbol="XAUUSD",
+            direction="buy",
+            volume=0.10,
+            entry_price=2600.0,
+            sl=2580.0,
+            tp=2640.0,
+            is_paper=True,
+            status="open",
+            source_strategy_id="asia_brk_metals",
+            decision_source="quant_profile",
+        )
+        p2 = Position(
+            symbol="XAUUSD",
+            direction="buy",
+            volume=0.10,
+            entry_price=2605.0,
+            sl=2585.0,
+            tp=2705.0,
+            is_paper=True,
+            status="open",
+            source_strategy_id="metals_donchian_trend",
+            decision_source="quant_profile",
+        )
+        session.add_all([p1, p2])
+        await session.commit()
+
+        # Two active orders on same symbol+paper with DIFFERENT strategies -> ALLOWED
+        o1 = Order(
+            symbol="XAUUSD",
+            order_type="MARKET",
+            direction="BUY",
+            requested_price=2600.0,
+            requested_volume=0.1,
+            is_paper=True,
+            source_strategy_id="asia_brk_metals",
+        )
+        o2 = Order(
+            symbol="XAUUSD",
+            order_type="MARKET",
+            direction="BUY",
+            requested_price=2605.0,
+            requested_volume=0.1,
+            is_paper=True,
+            source_strategy_id="metals_donchian_trend",
+        )
+        session.add_all([o1, o2])
+        await session.commit()
+
+        # Exact duplicate active order (same symbol, same is_paper, same strategy) -> REJECTED
+        o_dup = Order(
+            symbol="XAUUSD",
+            order_type="MARKET",
+            direction="BUY",
+            requested_price=2610.0,
+            requested_volume=0.1,
+            is_paper=True,
+            source_strategy_id="asia_brk_metals",
+        )
+        session.add(o_dup)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+        # Exact duplicate open position (same symbol, same is_paper, same strategy) -> REJECTED
+        p_dup = Position(
+            symbol="XAUUSD",
+            direction="buy",
+            volume=0.10,
+            entry_price=2615.0,
+            sl=2595.0,
+            tp=2655.0,
+            is_paper=True,
+            status="open",
+            source_strategy_id="asia_brk_metals",
+        )
+        session.add(p_dup)
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+    await engine.dispose()

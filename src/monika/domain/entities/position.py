@@ -51,6 +51,8 @@ class PositionEntity(BaseModel):
     sl_slippage_pips: Optional[float] = 0.0
     entry_session: Optional[str] = None
     market_regime: Optional[str] = None
+    source_strategy_id: Optional[str] = None
+    decision_source: Optional[str] = None
 
     @property
     def ticket(self) -> Optional[int]:
@@ -147,6 +149,8 @@ class PositionEntity(BaseModel):
                 sl_slippage_pips=float(_clean(getattr(obj, "sl_slippage_pips", None)) or 0.0),
                 entry_session=_clean(getattr(obj, "entry_session", None)),
                 market_regime=_clean(getattr(obj, "market_regime", None)),
+                source_strategy_id=_clean(getattr(obj, "source_strategy_id", None)),
+                decision_source=_clean(getattr(obj, "decision_source", None)),
             )
 
     def to_dict(self) -> Dict[str, Any]:

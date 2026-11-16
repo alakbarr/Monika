@@ -57,6 +57,9 @@ class OrderCreator:
         requested_volume: float,
         analysis_id: Optional[int] = None,
         client_order_id: Optional[str] = None,
+        is_paper: Optional[bool] = None,
+        source_strategy_id: Optional[str] = None,
+        decision_source: Optional[str] = None,
     ) -> Any:
         """Instantiates an Order record with PENDING_SUBMIT status."""
         if not symbol or not symbol.strip():
@@ -71,6 +74,13 @@ class OrderCreator:
 
         c_id = client_order_id or f"ORD_{uuid.uuid4().hex[:12]}"
         order_cls = cls.get_order_class()
+        extra_kwargs: dict[str, Any] = {}
+        if is_paper is not None:
+            extra_kwargs["is_paper"] = is_paper
+        if source_strategy_id is not None:
+            extra_kwargs["source_strategy_id"] = source_strategy_id
+        if decision_source is not None:
+            extra_kwargs["decision_source"] = decision_source
         return order_cls(
             id=str(uuid.uuid4()),
             client_order_id=c_id,
@@ -83,6 +93,7 @@ class OrderCreator:
             status=OrderStatus.PENDING_SUBMIT,
             created_at=clock.now(),
             updated_at=clock.now(),
+            **extra_kwargs,
         )
 
     @staticmethod

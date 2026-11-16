@@ -388,9 +388,9 @@ class AgentBuilderMixin:
 
         # Hot-Reload Risk Parameters (M-4)
         from monika.core.config.hot_reload import RiskParameterReloader
-        from monika.core.paths import get_repo_root
+        from monika.core.config.settings import resolve_config_path
 
-        settings_yaml_path = os.path.join(get_repo_root(), "config", "settings.yaml")
+        settings_yaml_path = resolve_config_path()
         rg = getattr(self.execution_service, "risk_gate", None)
         if rg:
             self.risk_parameter_reloader = RiskParameterReloader(

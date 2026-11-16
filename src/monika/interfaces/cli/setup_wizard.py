@@ -842,53 +842,62 @@ class SetupWizard:
                 current_step += 1
                 continue
 
-            # ── STEP 4: RISK PROFILE & EXPOSURE GUARDRAILS ──
+            # ── STEP 4: STRATEGY & RISK PROFILE (SSOT) ──
             if current_step == 4:
                 if section not in ("all", "risk"):
                     current_step += 1
                     continue
 
-                console.print(
-                    f"\n{stamp_info('STEP 4/6')} [bold {BRASS}]Risk Profile & Exposure Guardrails[/] [{MUTED}]('b' to go back)[/]"
-                )
-                console.print(f"[{MUTED}]Select automated trading risk tolerance profile:[/]")
-                console.print(
-                    f"  1. [bold green]Conservative / Prop-Firm Safe[/]: Risk 0.5%/trade, Max Daily DD 2.0%, Max 2 Open Positions"
-                )
-                console.print(
-                    f"  2. [bold {BRASS}]Moderate / Standard Growth[/]: Risk 1.0%/trade, Max Daily DD 3.5%, Max 3 Open Positions"
-                )
-                console.print(
-                    f"  3. [bold red]Aggressive / High Yield[/]: Risk 2.0%/trade, Max Daily DD 5.0%, Max 5 Open Positions"
-                )
-                console.print(f"  4. [bold cyan]Custom Parameters[/]: Manual risk parameters input")
+                from monika.core.config.strategy_profiles import StrategyProfileService
 
-                profile_choice = _ask_step("Select risk profile (1/2/3/4)", default="2")
+                ssot_profiles = StrategyProfileService.list_profiles()
+                console.print(
+                    f"\n{stamp_info('STEP 4/6')} [bold {BRASS}]Strategy & Risk Profile Guardrails[/] [{MUTED}]('b' to go back)[/]"
+                )
+                console.print(f"[{MUTED}]Select strategy profile (SSOT from core/config/strategy_profiles.py):[/]")
+                for idx, spec in enumerate(ssot_profiles, start=1):
+                    console.print(
+                        f"  {idx}. [bold]{spec.label}[/]: CAGR {spec.expected_cagr_pct}, "
+                        f"WR {spec.expected_win_rate_pct}, Max DD {spec.expected_max_dd_pct}"
+                    )
+                custom_idx = len(ssot_profiles) + 1
+                console.print(f"  {custom_idx}. [bold cyan]Custom Parameters[/]: Manual risk parameters input")
+
+                profile_choice = _ask_step(f"Select strategy profile (1-{custom_idx})", default="2")
                 if profile_choice.lower() in ("b", "back"):
                     current_step -= 1
                     continue
 
-                if profile_choice == "1":
-                    risk_pct, max_dd, max_pos = 0.5, 2.0, 2
-                elif profile_choice == "3":
-                    risk_pct, max_dd, max_pos = 2.0, 5.0, 5
-                elif profile_choice == "4":
+                if profile_choice.isdigit() and 1 <= int(profile_choice) <= len(ssot_profiles):
+                    selected_spec = ssot_profiles[int(profile_choice) - 1]
+                    patch = StrategyProfileService.build_settings_patch(selected_spec.profile_id)["trading"]
+                    trading_sec = settings_updates.setdefault("trading", {})
+                    for k, v in patch.items():
+                        if k == "risk" and isinstance(trading_sec.get("risk"), dict):
+                            trading_sec["risk"].update(v)
+                        else:
+                            trading_sec[k] = v
+                    console.print(
+                        f"  {stamp_ok('PROFILE SET')} {selected_spec.short_name} "
+                        f"| Risk: {selected_spec.risk['risk_percent_per_trade']}% "
+                        f"| Daily DD: {selected_spec.risk['max_daily_drawdown_percent']}% "
+                        f"| Max Positions: {selected_spec.risk['max_concurrent_positions']}"
+                    )
+                else:
                     r_str = _ask_step("Max risk per trade percent (e.g. 1.0)", default="1.0")
                     risk_pct = float(r_str) if r_str.replace(".", "", 1).isdigit() else 1.0
                     dd_str = _ask_step("Max daily drawdown percent (e.g. 3.5)", default="3.5")
                     max_dd = float(dd_str) if dd_str.replace(".", "", 1).isdigit() else 3.5
                     pos_str = _ask_step("Max concurrent open positions (e.g. 3)", default="3")
                     max_pos = int(pos_str) if pos_str.isdigit() else 3
-                else:
-                    risk_pct, max_dd, max_pos = 1.0, 3.5, 3
 
-                settings_updates.setdefault("trading", {}).setdefault("risk", {})
-                settings_updates["trading"]["risk"]["risk_percent_per_trade"] = risk_pct
-                settings_updates["trading"]["risk"]["max_daily_drawdown_percent"] = max_dd
-                settings_updates["trading"]["risk"]["max_concurrent_positions"] = max_pos
-                console.print(
-                    f"  {stamp_ok('RISK SET')} Risk: {risk_pct}% | Max DD: {max_dd}% | Max Positions: {max_pos}"
-                )
+                    settings_updates.setdefault("trading", {}).setdefault("risk", {})
+                    settings_updates["trading"]["risk"]["risk_percent_per_trade"] = risk_pct
+                    settings_updates["trading"]["risk"]["max_daily_drawdown_percent"] = max_dd
+                    settings_updates["trading"]["risk"]["max_concurrent_positions"] = max_pos
+                    console.print(
+                        f"  {stamp_ok('RISK SET')} Risk: {risk_pct}% | Max DD: {max_dd}% | Max Positions: {max_pos}"
+                    )
 
                 current_step += 1
                 continue

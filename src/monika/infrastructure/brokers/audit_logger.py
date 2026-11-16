@@ -33,6 +33,9 @@ class TradeAuditLogger:
         pair_group_id: Optional[str] = None,
         auto_commit: bool = True,
         order_id: Optional[str] = None,
+        source_strategy_id: Optional[str] = None,
+        decision_source: Optional[str] = None,
+        trailing_override_json: Optional[str] = None,
     ) -> Optional[int]:
         """Create a Position and MT5Signal record in DB after successful order placement."""
         try:
@@ -49,6 +52,8 @@ class TradeAuditLogger:
             pip_size = spec.pip_size if spec and spec.pip_size > 0 else 0.0001
             slippage_pips = round(abs(exec_price - req_price) / pip_size, 2)
 
+            eff_strategy = source_strategy_id or getattr(analysis, "source_strategy_id", None)
+            eff_decision_source = decision_source or getattr(analysis, "decision_source", None)
             pos = Position(
                 order_id=order_id,
                 analysis_id=analysis.id,
@@ -67,6 +72,9 @@ class TradeAuditLogger:
                 status="open",
                 is_paper=dry_run,
                 pair_group_id=pair_group_id,
+                source_strategy_id=eff_strategy,
+                decision_source=eff_decision_source,
+                trailing_override_json=trailing_override_json,
             )
             session.add(pos)
 

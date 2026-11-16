@@ -14,8 +14,6 @@ from collections.abc import Callable
 
 import yaml
 
-from monika.core.paths import get_config_dir
-
 logger = logging.getLogger("TradingAgent.ConfigManager")
 
 
@@ -30,13 +28,10 @@ class ConfigManager:
 
     def __init__(self, config_paths: list[str] | None = None):
         if config_paths is None:
-            resolved_paths: list[str] = []
-            canonical_cfg = get_config_dir() / "settings.yaml"
-            if canonical_cfg.exists():
-                resolved_paths.append(str(canonical_cfg))
-            elif os.path.exists("config/settings.yaml"):
-                resolved_paths.append("config/settings.yaml")
-            self.config_paths = resolved_paths
+            from monika.core.config.settings import resolve_config_path
+
+            resolved_cfg = resolve_config_path()
+            self.config_paths = [resolved_cfg] if os.path.exists(resolved_cfg) else []
         else:
             self.config_paths = config_paths
         self._record_mtimes()

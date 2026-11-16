@@ -44,6 +44,9 @@ class OrderEntity(BaseModel):
     intent_committed_at: Optional[datetime] = None
     settlement_committed_at: Optional[datetime] = None
     mt5_ticket: Optional[int] = None
+    is_paper: Optional[bool] = None
+    source_strategy_id: Optional[str] = None
+    decision_source: Optional[str] = None
     created_at: datetime = Field(default_factory=clock.now)
     updated_at: datetime = Field(default_factory=clock.now)
 

@@ -134,6 +134,9 @@ class Order(Base):
     intent_committed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     settlement_committed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     mt5_ticket: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    is_paper: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    source_strategy_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    decision_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
@@ -145,9 +148,17 @@ class Order(Base):
         Index(
             "uq_orders_symbol_active",
             "symbol",
+            text("COALESCE(is_paper, true)"),
+            text("COALESCE(source_strategy_id, '')"),
             unique=True,
-            postgresql_where=text("status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted')"),
-            sqlite_where=text("status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted')"),
+            postgresql_where=text(
+                "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', "
+                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED')"
+            ),
+            sqlite_where=text(
+                "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', "
+                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED')"
+            ),
         ),
     )
 
@@ -287,6 +298,8 @@ class Position(Base):
     sl_slippage_pips: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=0.0)
     entry_session: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     market_regime: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    source_strategy_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    decision_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
 
     # Numeric expanded columns (Phase 5 dual-read)
     volume_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 4), nullable=True)
@@ -363,6 +376,7 @@ class Position(Base):
             "uq_position_symbol_open",
             "symbol",
             "is_paper",
+            text("COALESCE(source_strategy_id, '')"),
             unique=True,
             postgresql_where=text("status = 'open' AND pair_group_id IS NULL"),
             sqlite_where=text("status = 'open' AND pair_group_id IS NULL"),
@@ -401,6 +415,7 @@ class TradeOutcome(Base):
     was_profitable: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     was_debate_modified: Mapped[Optional[bool]] = mapped_column(Boolean, default=False, nullable=True)
     decision_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    source_strategy_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     mae_pips: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     mfe_pips: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     sl_slippage_pips: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=0.0)
@@ -455,6 +470,8 @@ class PaperTradeRecord(Base):
 
     # Phase 3 Context tracking
     decision_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    source_strategy_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    trailing_override_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     was_debate_modified: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True, default=False)
     was_ssvp_suppressed: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True, default=False)
     mae_pips: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
@@ -673,6 +690,8 @@ class BacktestTrade(Base):
     model_used: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     input_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     output_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    source_strategy_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    decision_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
 
 
 __all__ = [

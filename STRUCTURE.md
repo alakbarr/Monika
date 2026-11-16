@@ -2677,6 +2677,7 @@ Monika/
 │   │   │   └── test_bracket_optimizer.py
 │   │   ├── test_bracket_optimizer_buffers.py
 │   │   ├── test_candle_ring_buffer.py
+│   │   ├── test_equity_cfd_and_mt5_fixes.py
 │   │   ├── test_macro_regime_classifier.py
 │   │   ├── test_market_data_bus.py
 │   │   └── test_risk_gate_macro_regime.py
@@ -3436,6 +3437,8 @@ Monika/
 │   ├── design_system.html
 │   ├── ROADMAP_SRC_MONIKA.md
 │   └── SETUP_GUIDE.md
+│   ├── universes/
+│   │   └── us_equities_303.json
 │   ├── google_credentials.json.example
 │   ├── historical_macro_milestones.json
 │   ├── MACRO_REALITY.md
@@ -3467,4 +3470,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3137
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3139

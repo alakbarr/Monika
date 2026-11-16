@@ -71,6 +71,9 @@ class PositionRepositoryPort(Protocol):
         order_id: Optional[str] = None,
         analysis_id: Optional[int] = None,
         pair_group_id: Optional[str] = None,
+        source_strategy_id: Optional[str] = None,
+        decision_source: Optional[str] = None,
+        trailing_override_json: Optional[str] = None,
     ) -> PositionEntity:
         """Create, persist, and return a new trading position domain entity."""
         ...

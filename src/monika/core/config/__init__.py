@@ -34,12 +34,22 @@ from monika.core.config.security import BLOCKED_ENV_VARS, validate_env_mutation
 from monika.core.config.settings import (
     get_paper_trading_config,
     load_settings,
+    resolve_config_path,
+)
+from monika.core.config.strategy_profiles import (
+    STRATEGY_PROFILES,
+    StrategyProfileService,
+    StrategyProfileSpec,
 )
 
 __all__ = [
     # Settings loading
     "load_settings",
     "get_paper_trading_config",
+    "resolve_config_path",
+    "STRATEGY_PROFILES",
+    "StrategyProfileService",
+    "StrategyProfileSpec",
     # Schemas
     "TradingAgentConfig",
     "TradingConfig",

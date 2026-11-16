@@ -134,7 +134,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                         f"consecutive_losses_paper_warn_and_scale(streak={consecutive_losses}, scale={scale_factor})",
                     )
                 return (True, f"consecutive_losses_paper_ok({consecutive_losses}/{max_consecutive})")
-            elif streak_policy == "block" and consecutive_losses >= max_consecutive:
+            elif streak_policy in ("strict", "block") and consecutive_losses >= max_consecutive:
                 return (
                     False,
                     f"Consecutive loss limit reached ({consecutive_losses}/{max_consecutive}): "

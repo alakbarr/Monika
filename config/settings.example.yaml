@@ -4,6 +4,8 @@ environment: development
 learning:
   min_crystallization_wins: 5
 trading:
+  strategy_profile: ai_only
+  decision_mode: ai_only
   cost_mode: standard
   stage1_self_consistency_enabled: true
   caveman_mode: true

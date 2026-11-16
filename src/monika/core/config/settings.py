@@ -2,14 +2,49 @@
 # File: config/settings.py
 # ==============================================================================
 
+import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any, Dict, Literal, Optional, Union, overload
 
 import yaml
 
-from monika.core.paths import get_config_dir
+from monika.core.paths import get_config_dir, get_profiles_dir, get_repo_root
+
+
+def resolve_config_path() -> str:
+    """Resolve the active settings YAML path respecting ProfileManager before canonical config/."""
+    active_profile_path: str | None = None
+    marker_candidates = [Path("profiles/active_profile"), get_profiles_dir() / "active_profile"]
+    for marker in marker_candidates:
+        if marker.exists():
+            try:
+                p_name = marker.read_text(encoding="utf-8").strip()
+                if p_name and p_name != "default":
+                    cand_cfg = marker.parent / p_name / "settings.yaml"
+                    if cand_cfg.is_file():
+                        active_profile_path = str(cand_cfg)
+                        break
+            except Exception:
+                pass
+
+    if active_profile_path and os.path.isfile(active_profile_path):
+        return active_profile_path
+
+    cfg_dir = get_config_dir()
+    cfg_yaml = cfg_dir / "settings.yaml"
+    cfg_example = cfg_dir / "settings.example.yaml"
+    if cfg_yaml.is_file():
+        return str(cfg_yaml)
+    if cfg_example.is_file():
+        return str(cfg_example)
+    if os.path.isfile("config/settings.yaml"):
+        return "config/settings.yaml"
+    if os.path.isfile("config/settings.example.yaml"):
+        return "config/settings.example.yaml"
+    return str(cfg_example)
 
 
 def _resolve_env_str(val: str) -> str:
@@ -159,34 +194,7 @@ def load_settings(
         settings = dict(path)
     else:
         if path is None:
-            # Check for active profile marker first
-            active_profile_path = None
-            if os.path.exists("profiles/active_profile"):
-                try:
-                    with open("profiles/active_profile", encoding="utf-8") as pf:
-                        p_name = pf.read().strip()
-                        if p_name and p_name != "default":
-                            cand_cfg = f"profiles/{p_name}/settings.yaml"
-                            if os.path.exists(cand_cfg):
-                                active_profile_path = cand_cfg
-                except Exception:
-                    pass
-            cfg_dir = get_config_dir()
-            cfg_yaml = cfg_dir / "settings.yaml"
-            cfg_example = cfg_dir / "settings.example.yaml"
-
-            if active_profile_path and os.path.isfile(active_profile_path):
-                path = active_profile_path
-            elif cfg_yaml.is_file():
-                path = str(cfg_yaml)
-            elif cfg_example.is_file():
-                path = str(cfg_example)
-            elif os.path.isfile("config/settings.yaml"):
-                path = "config/settings.yaml"
-            elif os.path.isfile("config/settings.example.yaml"):
-                path = "config/settings.example.yaml"
-            else:
-                path = str(cfg_example)
+            path = resolve_config_path()
 
         good_backup_path = f"{path}.good"
         try:
@@ -362,6 +370,25 @@ def load_settings(
                 trading_cfg["asset_universe"] = list(syms)
             elif universe and not syms:
                 trading_cfg["symbols"] = list(universe)
+
+            # Hydrate quant_universe from quant_universe_file when not explicitly overridden
+            quf = trading_cfg.get("quant_universe_file")
+            if quf and not trading_cfg.get("quant_universe"):
+                try:
+                    q_path = Path(str(quf))
+                    if not q_path.is_absolute():
+                        q_path = get_repo_root() / q_path
+                    if q_path.is_file():
+                        raw_u = json.loads(q_path.read_text(encoding="utf-8"))
+                        entries = raw_u.get("symbols", raw_u) if isinstance(raw_u, dict) else raw_u
+                        if isinstance(entries, list):
+                            trading_cfg["quant_universe"] = [
+                                str(item["symbol"] if isinstance(item, dict) else item).strip()
+                                for item in entries
+                                if (item.get("symbol") if isinstance(item, dict) else item)
+                            ]
+                except Exception as q_err:
+                    logger.warning(f"Failed loading quant_universe_file '{quf}': {q_err}")
 
         # Sinkronisasi risk: max_daily_drawdown_percent <-> daily_drawdown_limit
         risk_cfg = None
