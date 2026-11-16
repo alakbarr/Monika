@@ -47,10 +47,10 @@ from tests.conftest import create_mock_async_session
 
 def test_adaptive_compact_tool_budgets_and_small_roles_anchor_opt_out() -> None:
     """Verify 8 vs 12 adaptive budgets and small_roles_anchor opt-out semantics."""
-    # Ollama / :free / <=14b / flash-lite strictly cap at 8
+    # Ollama / :free / <=14b strictly cap at 8; flash-lite receives 14
     assert resolve_adaptive_compact_tool_budget("qwen2.5:14b", provider_name="ollama") == 8
     assert resolve_adaptive_compact_tool_budget("qwen/qwen-2.5-72b:free", provider_name="openrouter") == 8
-    assert resolve_adaptive_compact_tool_budget("gemini-3.5-flash-lite", provider_name="gemini") == 8
+    assert resolve_adaptive_compact_tool_budget("gemini-3.5-flash-lite", provider_name="gemini") == 14
     assert resolve_adaptive_compact_tool_budget("llama3.1:8b", provider_name="ollama") == 8
 
     # 20b-32b cloud models classify as COMPACT and use adaptive budget 12 (8 if via Ollama)
@@ -72,7 +72,7 @@ def test_adaptive_compact_tool_budgets_and_small_roles_anchor_opt_out() -> None:
         model_name="qwen/qwen3-32b",
         provider_name="openrouter",
     )
-    assert len(capped_flash_lite) == 8
+    assert len(capped_flash_lite) == 25
     assert len(capped_cloud_32b) == 12
 
     # gemini-3.5-flash-lite retains 21k prefix anchor by default; small_roles_anchor=False/opt_out_roles disables it
@@ -460,7 +460,7 @@ def test_chat_tool_router_tiers_streaming_and_unified_loop_adaptive_cap() -> Non
         model_name="gemini-3.5-flash-lite",
         provider_name="gemini",
     )
-    assert 0 < len(routed_flash_lite) <= 8
+    assert 0 < len(routed_flash_lite) <= 16
 
     agent = ChatAgent(settings={"trading": {"symbols": ["EURUSD"]}}, user_id="p3_user", is_admin=True, interface="cli")
     lite_client = MagicMock(model="gemini-3.5-flash-lite", provider="gemini")
@@ -469,7 +469,7 @@ def test_chat_tool_router_tiers_streaming_and_unified_loop_adaptive_cap() -> Non
         domain_profile="trading",
         client=lite_client,
     )
-    assert 0 < len(tier_selected) <= 8
+    assert 0 < len(tier_selected) <= 16
 
     # Streaming route uses configured router + stream client capacity metadata
     async def _run_stream_check() -> list[int]:
