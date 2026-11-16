@@ -637,7 +637,6 @@ class FundamentalStage:
             )
             agentic_max_turns = self.settings.get("analysis", {}).get("agentic", {}).get("max_turns", 30)
             stage1_max_turns = agentic_max_turns
-            prefetch_satisfied_tools = set()
         else:
             # Health-Aware Conditional Tool Pruning:
             # When prefetch is 100% healthy, prune redundant read tools to force direct synthesis and eliminate turn exhaustion.

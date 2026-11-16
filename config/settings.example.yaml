@@ -650,7 +650,7 @@ backtest:
       spread_pips: 20.0
       slippage_pips: 10.0
 analysis:
-  stage2_max_bundle_chars: 50000
+  stage2_max_bundle_chars: 14000
   stage2_recovery_max_tool_turns: 8
   agentic:
     enabled: true

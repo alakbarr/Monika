@@ -50,9 +50,9 @@ SYMBOL_FETCH_TASKS = [
     ("get_technical_indicators", {"timeframe": "H1"}),
     ("get_technical_indicators", {"timeframe": "M15"}),
     ("get_atr", {"timeframe": "H4"}),
-    ("get_price_history", {"timeframe": "H4", "limit": 25}),
-    ("get_price_history", {"timeframe": "H1", "limit": 24}),
-    ("get_price_history", {"timeframe": "M15", "limit": 20}),
+    ("get_price_history", {"timeframe": "H4", "limit": 12}),
+    ("get_price_history", {"timeframe": "H1", "limit": 10}),
+    ("get_price_history", {"timeframe": "M15", "limit": 8}),
     ("get_swing_points", {"timeframe": "D1", "limit": 4}),
     ("get_swing_points", {"timeframe": "H4", "limit": 6}),
     ("get_swing_points", {"timeframe": "M15", "limit": 6}),
@@ -97,10 +97,12 @@ class Stage2DataBundler:
         session: AsyncSession,
         settings: Optional[dict] = None,
         shared_global_cache: Optional[dict[str, Any]] = None,
+        read_only: bool = False,
     ):
         self.settings = settings or {}
         self.executor = ToolExecutor(session, self.settings)
         self._shared_global_cache: dict[str, Any] = shared_global_cache if shared_global_cache is not None else {}
+        self.read_only = bool(read_only or self.settings.get("trading", {}).get("is_backtest", False))
 
     @staticmethod
     def _format_fetch_error(name: str, err: Exception) -> str:
@@ -147,7 +149,7 @@ class Stage2DataBundler:
 
         # Gunakan format CSV minimal: time,O,H,L,C,V
         lines = ["time,O,H,L,C,V"]
-        for b in bars[-30:]:  # Batasi 30 bar terakhir
+        for b in bars[-15:]:  # Batasi 15 bar terakhir untuk efisiensi token
             if not isinstance(b, dict):
                 continue
             raw_t = str(b.get("time", ""))
@@ -411,8 +413,11 @@ class Stage2DataBundler:
                         pass
         return warnings
 
-    async def fetch_bundle(self, symbol: str, cot_code: Optional[str] = None) -> tuple[str, dict]:
+    async def fetch_bundle(
+        self, symbol: str, cot_code: Optional[str] = None, read_only: Optional[bool] = None
+    ) -> tuple[str, dict]:
         """Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total."""
+        effective_read_only = self.read_only if read_only is None else bool(read_only)
         if not cot_code:
             from monika.domain.market.instrument_identity import KNOWN_INSTRUMENTS
 
@@ -1148,6 +1153,7 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                                     }
                                 ),
                             )
+                        if not effective_read_only:
                             from monika.infrastructure.database.db import get_write_session
 
                             async with get_write_session() as write_sess:
@@ -1169,36 +1175,37 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
             lines.append("  Final priced_in_score = Total Automated Score + Method 4 score (min 1, max 10).")
             lines.append("")
 
-            # Persist automated PI score for enforcement in tool_executor
-            try:
-                auto_pi_key = f"auto_pi_score_{symbol}"
-                auto_pi_data = json.dumps(
-                    {
-                        "total_auto": pi_scores["total_auto"],
-                        "breakdown": {
-                            "fedwatch": pi_scores["fedwatch"],
-                            "cot": pi_scores["cot"],
-                            "momentum": pi_scores["momentum"],
-                        },
-                        "computed_at": datetime.now(timezone.utc).isoformat(),
-                        "symbol": symbol,
-                    }
-                )
-                from sqlalchemy import select
+            # Persist automated PI score for enforcement in tool_executor (skip during read-only/backtest runs)
+            if not effective_read_only:
+                try:
+                    auto_pi_key = f"auto_pi_score_{symbol}"
+                    auto_pi_data = json.dumps(
+                        {
+                            "total_auto": pi_scores["total_auto"],
+                            "breakdown": {
+                                "fedwatch": pi_scores["fedwatch"],
+                                "cot": pi_scores["cot"],
+                                "momentum": pi_scores["momentum"],
+                            },
+                            "computed_at": datetime.now(timezone.utc).isoformat(),
+                            "symbol": symbol,
+                        }
+                    )
+                    from sqlalchemy import select
 
-                from monika.infrastructure.database.db import get_write_session
-                from monika.infrastructure.database.models import SystemConfig
+                    from monika.infrastructure.database.db import get_write_session
+                    from monika.infrastructure.database.models import SystemConfig
 
-                async with get_write_session() as write_sess:
-                    existing_pi_cfg = (
-                        await write_sess.execute(select(SystemConfig).where(SystemConfig.key == auto_pi_key))
-                    ).scalar_one_or_none()
-                    if existing_pi_cfg:
-                        existing_pi_cfg.value = auto_pi_data
-                    else:
-                        write_sess.add(SystemConfig(key=auto_pi_key, value=auto_pi_data))
-            except Exception as e:
-                logger.warning(f"[{symbol}] Failed to persist auto-PI score: {e}")
+                    async with get_write_session() as write_sess:
+                        existing_pi_cfg = (
+                            await write_sess.execute(select(SystemConfig).where(SystemConfig.key == auto_pi_key))
+                        ).scalar_one_or_none()
+                        if existing_pi_cfg:
+                            existing_pi_cfg.value = auto_pi_data
+                        else:
+                            write_sess.add(SystemConfig(key=auto_pi_key, value=auto_pi_data))
+                except Exception as e:
+                    logger.warning(f"[{symbol}] Failed to persist auto-PI score: {e}")
         except Exception as e:
             logger.error(f"Failed to calculate pre-hoc confluence: {e}")
             try:
@@ -1310,9 +1317,9 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
         # Pengecekan ukuran memori (token limit protection):
         raw_bundle = "\n".join(lines)
 
-        max_bundle_chars = 180000
+        max_bundle_chars = 14000
         if hasattr(self, "executor") and hasattr(self.executor, "settings") and self.executor.settings:
-            max_bundle_chars = self.executor.settings.get("analysis", {}).get("stage2_max_bundle_chars", 180000)
+            max_bundle_chars = self.executor.settings.get("analysis", {}).get("stage2_max_bundle_chars", 14000)
 
         if len(raw_bundle) > max_bundle_chars:
             dropped_sections = []
@@ -1435,7 +1442,7 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
             from monika.infrastructure.llm.prompt_compressor import PromptBundleCompressor as ContextCompressor
 
             compressor = ContextCompressor(self.executor.settings if hasattr(self, "executor") else self.settings)
-            bundle = compressor.compress_stage2_bundle(bundle, symbol=symbol, max_tokens=64000)
+            bundle = compressor.compress_stage2_bundle(bundle, symbol=symbol, max_tokens=16000)
         except Exception:
             pass
         logger.info(f"[{symbol}] Stage2 bundle ready: {len(data)} datasets, {len(bundle)} chars")

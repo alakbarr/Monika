@@ -36,26 +36,38 @@ REGIME_WEIGHT_MATRIX = {
 }
 
 
-def resolve_regime_weights(original_context: dict) -> dict:
-    """Determine dynamic calibration weights based on market regime and VIX."""
+def resolve_regime_weights(original_context: dict, fact_sheet: Optional[Any] = None) -> dict:
+    """Determine dynamic calibration weights based on market regime, FactSheet classification, and VIX."""
+    fs = (
+        fact_sheet
+        if isinstance(fact_sheet, dict)
+        else (original_context.get("fact_sheet") if isinstance(original_context.get("fact_sheet"), dict) else {})
+    )
+    if isinstance(fs.get("fact_sheet"), dict):
+        fs = fs["fact_sheet"]
     raw_regime = str(
         original_context.get("market_regime")
         or original_context.get("regime")
         or original_context.get("volatility_regime")
+        or fs.get("regime_classification")
+        or fs.get("market_regime")
         or ""
     ).lower()
 
+    raw_vix = original_context.get("vix")
+    if raw_vix is None:
+        raw_vix = fs.get("vix")
     try:
-        vix = float(original_context.get("vix") or 0.0)
+        vix = float(raw_vix or 0.0)
     except ValueError, TypeError:
         vix = 0.0
 
     if "volatil" in raw_regime or "shock" in raw_regime or vix >= 25.0:
         regime_key = "volatile"
-    elif "trend" in raw_regime or "bull" in raw_regime or "bear" in raw_regime:
-        regime_key = "trending"
-    elif "range" in raw_regime or "chop" in raw_regime or "sideway" in raw_regime:
+    elif any(k in raw_regime for k in ("dead_zone", "chop", "range", "sideway", "equilibrium")):
         regime_key = "ranging"
+    elif any(k in raw_regime for k in ("trend", "bull", "bear", "impulse", "breakout", "accumulation", "distribution")):
+        regime_key = "trending"
     else:
         regime_key = "unknown"
 
@@ -96,7 +108,10 @@ def compress_debate_trajectory(data: Any, max_text_len: int = 800) -> Any:
 def has_degraded_or_parse_error(payload: Any) -> bool:
     """Return True if a debate participant payload represents a fallback or parse failure."""
     return isinstance(payload, dict) and bool(
-        payload.get("parse_error") or payload.get("degraded_fallback") or payload.get("is_fallback")
+        payload.get("parse_error")
+        or payload.get("degraded_fallback")
+        or payload.get("is_fallback")
+        or payload.get("_is_fallback")
     )
 
 
@@ -121,7 +136,7 @@ async def evaluate_debate(
             "risk_multiplier": 0.0,
             "reason": f"CRITICAL: Missing debate input ({missing_name}). Trade avoided.",
             "fail_closed_triggered": True,
-            "regime_weights_used": resolve_regime_weights(original_context or {}),
+            "regime_weights_used": resolve_regime_weights(original_context or {}, fact_sheet=fact_sheet),
         }
 
     if has_degraded_or_parse_error(bull_claim) or has_degraded_or_parse_error(bear_dissent):
@@ -160,7 +175,8 @@ async def evaluate_debate(
         fallback_padded_prompt=canonical_sys,
     )
     decision = str(original_context.get("decision", "buy")).upper()
-    regime_weights = resolve_regime_weights(original_context)
+    effective_fact_sheet = fact_sheet if fact_sheet is not None else original_context.get("fact_sheet", {})
+    regime_weights = resolve_regime_weights(original_context, fact_sheet=effective_fact_sheet)
     detected_regime = regime_weights["detected_regime"]
 
     bull_brier = float(original_context.get("bull_brier_score") or original_context.get("bull_brier") or 0.25)
@@ -339,7 +355,6 @@ Proceed with evaluation based strictly on the data above. Respond in valid JSON 
     except Exception as bb_err:
         logger.debug(f"DebateBlackboard injection non-fatal: {bb_err}")
 
-    effective_fact_sheet = fact_sheet if fact_sheet is not None else original_context.get("fact_sheet", {})
     append_ledger = dict(debate_payload)
     append_ledger.pop("original_context", None)
 

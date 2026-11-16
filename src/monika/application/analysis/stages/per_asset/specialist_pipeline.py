@@ -597,7 +597,7 @@ class SpecialistPipelineMixin:
             # Specialist Distillation Contract: compact reports to prevent context bloat
             from monika.application.agent.harness.anti_slop_gate import smart_distill_text
 
-            def _distill_specialist_report(rep: Any, max_chars: int = 900) -> str:
+            def _distill_specialist_report(rep: Any, max_chars: int = 2000) -> str:
                 if not isinstance(rep, dict):
                     return smart_distill_text(str(rep), max_chars=max_chars)
                 raw_summary = str(rep.get("analysis") or rep.get("summary") or rep.get("rationale") or "")

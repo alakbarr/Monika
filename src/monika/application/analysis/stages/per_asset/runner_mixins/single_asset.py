@@ -247,6 +247,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
                     model_name=s2_model,
                     provider_name=s2_prov,
                     task_role=stage2_role,
+                    has_prefetched_bundle=bool(bundle_success and data_bundle),
                 )
                 system_prompt = agentic_sys
                 core_instructions = agentic_user

@@ -805,6 +805,7 @@ class PromptAssembler:
         model_name: Optional[str] = None,
         provider_name: Optional[str] = None,
         task_role: str = "stage2_per_asset_primary",
+        has_prefetched_bundle: bool = False,
     ) -> Tuple[str, str]:
         """Assembles 4-block cache-invariant Agentic prompt pair for Stage 2."""
         return build_stage2_agentic_prompt(
@@ -819,6 +820,7 @@ class PromptAssembler:
             model_name=model_name,
             provider_name=provider_name,
             task_role=task_role,
+            has_prefetched_bundle=has_prefetched_bundle,
         )
 
     @staticmethod
@@ -1075,6 +1077,7 @@ def build_stage2_agentic_prompt(
     model_name: Optional[str] = None,
     provider_name: Optional[str] = None,
     task_role: str = "stage2_per_asset_primary",
+    has_prefetched_bundle: bool = False,
 ) -> Tuple[str, str]:
     """
     Compile the Stage 2 Agentic prompt pair via the 4-block cache-invariant compiler.
@@ -1111,11 +1114,20 @@ def build_stage2_agentic_prompt(
         default_max_tokens=None,
     )
 
-    phased_directive = """# ROLE: MONIKA'S QUANTITATIVE & SMART MONEY CONCEPTS (SMC) SPECIALIST
+    data_preamble = (
+        "A compact pre-fetched market & range telemetry bundle is attached in the user prompt. "
+        "Verify and synthesize the pre-fetched levels first, and only call supplementary tools "
+        "when required fields are missing or cross-pillar contradictions need resolution."
+        if has_prefetched_bundle
+        else (
+            "You start with ZERO pre-fetched data. No indicator or price bundle has been injected.\n"
+            "You must gather your live market telemetry step-by-step through a rigorous 5-phase workflow before submitting your analysis."
+        )
+    )
+    phased_directive = f"""# ROLE: MONIKA'S QUANTITATIVE & SMART MONEY CONCEPTS (SMC) SPECIALIST
 
 ## CRITICAL OPERATING DIRECTIVE — SEQUENTIAL PHASED INVESTIGATION (THINKING STEP-BY-STEP)
-You start with ZERO pre-fetched data. No indicator or price bundle has been injected.
-You must gather your live market telemetry step-by-step through a rigorous 5-phase workflow before submitting your analysis.
+{data_preamble}
 Do NOT skip phases or jump to conclusions prematurely. Reason about each layer before proceeding:
 
 ### PHASE 1: Macro Alignment & Core Market Context

@@ -203,7 +203,7 @@ Step 3: Determine the BEST (recommended) entry zone using the institutional mult
   1. Discount (< 0.5) for BUY / Premium (> 0.5) for SELL dealing range location, ideally in OTE (0.618-0.786).
   2. Freshness: Unmitigated (untouched) zones have highest institutional reaction probability.
   3. Anchor: Zone anchored to a decisive BOS or ChoCH.
-  4. Reward-to-Risk: Must allow a logical invalidation stop with potential minimum R:R >= 2.0 to key liquidity target.
+  4. Reward-to-Risk: Must allow a logical invalidation stop with potential minimum R:R >= 1.5 to key liquidity target.
 Step 4: Determine directional_bias and confidence score based on multi-timeframe and indicator confluence.
 Step 5: Output valid JSON immediately. Do not speculate on fundamental news or macroeconomic events.
 
@@ -215,7 +215,7 @@ OUTPUT JSON:
 - structural_sl: {"price":X, "basis":"txt"}
 - key_evidence: 4 to 6 high-conviction quantitative bullet points with exact prices, levels, and indicators.
 - invalidation_condition: "Thesis invalid if price closes [above/below] X"
-- analysis: Detailed, structured, and dense analysis (target 500 to 600 words). Anchor every finding with concrete numbers (levels, indicators, spreads, or volumes). Do NOT repeat raw OHLCV tables from the bundle. Zero conversational pleasantries.
+- analysis: Detailed, structured, and dense analysis (target 220 to 300 words). Anchor every finding with concrete numbers (levels, indicators, spreads, or volumes). Do NOT repeat raw OHLCV tables from the bundle. Zero conversational pleasantries.
 
 GLOSSARY: OB (Order Block) = last opposing candle before impulsive move, unmitigated = untested. FVG (Fair Value Gap) = 3-candle imbalance gap, acts as price magnet. OTE = 0.618-0.786 Fibonacci retracement. BOS = trend continuation break. ChoCH = trend reversal break.
 
@@ -253,7 +253,7 @@ OUTPUT JSON:
 - retail_positioning: {"long_pct":X, "contrarian_signal":"txt"}
 - key_evidence: 4 to 6 high-conviction quantitative bullet points (exact net positioning, retail %, inventory barrels).
 - invalidation_condition: "Fails if [cond]"
-- analysis: Detailed, structured, and dense analysis (target 500 to 600 words). Anchor every finding with concrete numbers (contracts, retail crowding, inventory deltas). Zero conversational pleasantries.
+- analysis: Detailed, structured, and dense analysis (target 220 to 300 words). Anchor every finding with concrete numbers (contracts, retail crowding, inventory deltas). Zero conversational pleasantries.
 
 GROUNDING REQUIREMENT: cot_net_position, retail_positioning, and key_evidence MUST contain exact numerical data from raw input (e.g. net contracts, retail long %, inventory barrel draws/builds, or funding bps).""",
     "macro": """ROLE: MACRO_ANALYST
@@ -294,7 +294,7 @@ OUTPUT JSON:
 - macro_uncertainty_level: "HIGH/MEDIUM/LOW"
 - key_evidence: 4 to 6 high-conviction quantitative bullet points (central bank rates, yield spreads, FedWatch %).
 - invalidation_condition: "Invalid if [event]"
-- analysis: Detailed, structured, and dense analysis (target 500 to 600 words). Anchor every finding with concrete macro data (rates, spreads, FedWatch repricing). Zero conversational pleasantries.
+- analysis: Detailed, structured, and dense analysis (target 220 to 300 words). Anchor every finding with concrete macro data (rates, spreads, FedWatch repricing). Zero conversational pleasantries.
 
 MACRO UNCERTAINTY ANCHORS:
 - HIGH: brief >4h old OR Stage 1 currency_confidence <0.5 on the relevant currency.

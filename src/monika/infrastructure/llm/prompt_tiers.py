@@ -156,13 +156,13 @@ class PromptCapacityTier(str, Enum):
 
 
 _COMPACT_CHAR_LIMIT = 10000  # ~2,500-3,200 tokens (P1.1 compact upper ceiling)
-_STANDARD_CHAR_LIMIT = 24000  # ~6,000 tokens (P1.1 standard upper ceiling)
+_STANDARD_CHAR_LIMIT = 36000  # ~9,000 tokens (P1.1 standard upper ceiling)
 _COMPACT_PARAM_TAG_RE = re.compile(
     r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|20b|22b|24b|27b|30b|32b|tiny|micro|nano)(?:$|[:/\-_])",
     re.IGNORECASE,
 )
 _STRICT_EIGHT_TOOL_TAG_RE = re.compile(
-    r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|tiny|micro|nano|flash[-_]lite)(?:$|[:/\-_])",
+    r"(?:^|[:/\-_])(0\.5b|1b|1\.5b|2b|3b|4b|7b|8b|9b|12b|13b|14b|tiny|micro|nano)(?:$|[:/\-_])",
     re.IGNORECASE,
 )
 _GENERAL_ESSENTIAL_PREFIXES = (
@@ -679,6 +679,8 @@ def resolve_adaptive_compact_tool_budget(
                     ctx_win = cfg_ctx
     if ctx_win <= 16384:
         return 8
+    if "flash" in clean_model or "lite" in clean_model:
+        return 14
     return 12
 
 

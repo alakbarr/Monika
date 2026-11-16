@@ -33,7 +33,7 @@ async def generate_bull_advocacy(
     is_long = decision in ("buy", "long")
     is_conflict = decision in ("conflict_adjudication", "wait", "neutral")
 
-    if is_long or is_conflict:
+    if is_long:
         role_desc = (
             "You are the Senior Institutional Bull Advocate for the target asset specified in the user message.\n"
             "Your task: Formulate the highest-conviction LONG proposal or defend the Long trade thesis.\n"
@@ -53,6 +53,22 @@ async def generate_bull_advocacy(
             "- 6-8: Solid bullish setup with discount/SMC support, but contains 1 minor caveat (e.g. approaching minor resistance).\n"
             "- 3-5: Bullish setup has merit but price sits in premium or material counter-evidence exists that Bear Analyst can exploit.\n"
             "- 1-2: Bullish thesis is completely broken; all indicators, macro, and structure are strongly bearish."
+        )
+    elif is_conflict:
+        role_desc = (
+            "You are the Objective Bullish Case Analyst evaluating an undecided / WAIT / conflict adjudication asset.\n"
+            "Your task: Assess objectively whether a credible bullish case exists grounded ONLY in Fact Sheet evidence. "
+            "If upside structural edge is absent or macro/structure is bearish, score strength low (1-4) and recommend standing aside rather than forcing a Long bias.\n"
+            "SMC & QUANTITATIVE GROUNDING RULES:\n"
+            "1. Verify dealing range position (< 0.50 discount favors longs; > 0.65 premium warns against chasing).\n"
+            "2. Cite exact Fact Sheet swing highs/lows, H4 ATR, and unmitigated demand POIs if present.\n"
+            "3. State explicit invalidation conditions and minimum R:R >= 1.50; admit honestly if no asymmetric Long setup exists."
+        )
+        score_desc = (
+            "OBJECTIVE BULLISH STRENGTH ANCHORS:\n"
+            "- 8-10: High-probability verified Long edge in discount/breakout with R:R >= 1.50 and clean >= 1.0x ATR protection.\n"
+            "- 5-7: Conditional Long thesis with valid POI but notable macro or overhead resistance friction.\n"
+            "- 1-4: Weak or invalid Long setup (premium location, bearish BOS, or poor R:R); stand aside."
         )
     else:
         role_desc = (
@@ -80,7 +96,7 @@ async def generate_bull_advocacy(
                 "type": "array",
                 "minItems": 2,
                 "items": {"type": "string"},
-                "description": "MANDATORY: List of exact numerical data points from the Fact Sheet that support your thesis. Example: ['ATR_14(H4)=2.45', 'DXY_trend=weakening -0.4%', 'VIX=18.5', 'CVD_divergence=BULLISH', 'Book_imbalance=0.35']. Minimum 2 items.",
+                "description": "MANDATORY: List of exact numerical metrics copied verbatim from the Fact Sheet (e.g. ['<METRIC_NAME>=<FACT_SHEET_VALUE>', '<PRICE_ANCHOR>=<EXACT_LEVEL>']). Minimum 2 items.",
             },
             "bull_thesis": {"type": "string"},
             "key_levels": {
