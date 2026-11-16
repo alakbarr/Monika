@@ -16,6 +16,7 @@ import monika.application.graph.workflow
 async def test_point_in_time_langgraph_parity_mode():
     """Verify that PointInTimeBacktestEngine executes _run_langgraph_parity_mode when mode='langgraph_parity'."""
     settings = {
+        "backtest": {"enforce_risk_gate": False},
         "trading": {
             "asset_universe": ["EURUSD", "XAUUSD"],
             "risk": {
@@ -23,7 +24,7 @@ async def test_point_in_time_langgraph_parity_mode():
                 "risk_per_trade_percent": 1.0,
                 "max_drawdown_percent": 5.0,
             },
-        }
+        },
     }
 
     start = datetime(2026, 8, 1, 0, 0, tzinfo=timezone.utc)

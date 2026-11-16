@@ -18,10 +18,11 @@ async def test_point_in_time_full_mode_step_execution():
     end = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
     settings = {
+        "backtest": {"enforce_risk_gate": False},
         "trading": {
             "asset_universe": ["EURUSD"],
             "risk": {"max_risk_amount_usd": 1000.0, "risk_percent_per_trade": 1.0},
-        }
+        },
     }
 
     engine = PointInTimeBacktestEngine(

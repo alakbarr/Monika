@@ -12,7 +12,7 @@ async def test_replay_mode():
     start = datetime(2023, 1, 1, 0, 0, tzinfo=timezone.utc)
     end = datetime(2023, 1, 2, 0, 0, tzinfo=timezone.utc)
 
-    settings = {}
+    settings = {"backtest": {"enforce_risk_gate": False}}
     engine = PointInTimeBacktestEngine(start, end, settings, mode="replay")
 
     # Mock AssetAnalysis
@@ -68,7 +68,7 @@ async def test_replay_mode_with_entry_zone_fallback():
     start = datetime(2023, 1, 1, 0, 0, tzinfo=timezone.utc)
     end = datetime(2023, 1, 2, 0, 0, tzinfo=timezone.utc)
 
-    settings = {}
+    settings = {"backtest": {"enforce_risk_gate": False}}
     engine = PointInTimeBacktestEngine(start, end, settings, mode="replay")
 
     # Mock AssetAnalysis with price_at_analysis=None but valid entry_zone
@@ -122,7 +122,7 @@ async def test_point_in_time_dynamic_equity_feedback():
     t2_time = start + timedelta(hours=6)
     end = start + timedelta(days=2)
 
-    settings = {}
+    settings = {"backtest": {"enforce_risk_gate": False}}
     engine = PointInTimeBacktestEngine(start, end, settings, mode="replay", initial_equity=10000.0)
 
     # Analysis 1 at t=0h, Analysis 2 at t=6h
