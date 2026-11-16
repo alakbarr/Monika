@@ -586,22 +586,15 @@ def _compact_prose_preserving_invariants(text: str, char_limit: int) -> str:
                         chosen[idx] = compacted_sec
                         used += cost
 
-    # Pass 2: Fill remaining budget with elastic P2 and P3 sections
+    # Pass 2: Include elastic P2 and P3 sections only if they fit intact (never partially re-inject bloated P3 filler)
     for tier in (2, 3):
         for idx, prio, sec_txt in rendered_sections:
             if prio != tier or idx in chosen:
                 continue
-            remaining_budget = char_limit - used - (sep_len if chosen else 0)
-            if remaining_budget < 120:
-                break
-            if len(sec_txt) <= remaining_budget:
+            cost = len(sec_txt) + (sep_len if chosen else 0)
+            if used + cost <= char_limit:
                 chosen[idx] = sec_txt
-                used += len(sec_txt) + (sep_len if chosen else 0)
-            else:
-                compacted_sec = _compact_section_lines(sec_txt, remaining_budget, include_fallback=True)
-                if compacted_sec and len(compacted_sec) <= remaining_budget:
-                    chosen[idx] = compacted_sec
-                    used += len(compacted_sec) + (sep_len if chosen else 0)
+                used += cost
 
     if not chosen:
         return _compact_section_lines(collapsed.replace("[MUST_KEEP]", "").replace("[/MUST_KEEP]", ""), char_limit)

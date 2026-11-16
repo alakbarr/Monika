@@ -438,7 +438,12 @@ class OpenRouterProvider(OpenAIProvider):
             or_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("openrouter", {})
             caps = get_model_capabilities(self.model)
             explicit_floor_cfg = or_cfg.get("enforce_thinking_floor")
-            has_native_thinking_profile = bool(caps is not DEFAULT_CAPABILITIES and caps.supports_native_thinking)
+            base_model = str(self.model).split(":", 1)[0] if ":" in str(self.model) else str(self.model)
+            base_caps = get_model_capabilities(base_model) if base_model != self.model else caps
+            has_native_thinking_profile = bool(
+                (caps is not DEFAULT_CAPABILITIES and caps.supports_native_thinking)
+                or (base_caps is not DEFAULT_CAPABILITIES and base_caps.supports_native_thinking)
+            )
             should_enforce_floor = (
                 bool(explicit_floor_cfg)
                 if explicit_floor_cfg is not None
