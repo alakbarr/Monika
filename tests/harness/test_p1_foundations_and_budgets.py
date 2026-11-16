@@ -51,7 +51,7 @@ def test_flexible_budget_schemas_and_cost_tracker_buckets() -> None:
     cfg = TradingAgentConfig(harness=HarnessConfig())
     assert cfg.harness is not None
     assert cfg.harness.domain_budgets["coding"].max_turn_cost_usd == 3.50
-    assert cfg.harness.domain_budgets["trading"].max_turn_cost_usd == 0.35
+    assert cfg.harness.domain_budgets["trading"].max_turn_cost_usd == 1.50
 
     enforce, d, w, m = CostTracker._resolve_bucket_limits(
         {"enforce": False, "daily_budget_usd": 0.0, "general": {"daily_budget_usd": 25.0}},

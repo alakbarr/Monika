@@ -186,7 +186,7 @@ def test_elastic_turn_horizon_and_high_safety_ceilings() -> None:
     from monika.core.config.role_profiles import get_role_capability_profile
     from monika.infrastructure.llm.adaptive_thinking import QuantizedThinkingAllocator
 
-    assert _DOMAIN_BUDGET_FALLBACKS["trading"] == (0.35, 180.0)
+    assert _DOMAIN_BUDGET_FALLBACKS["trading"] == (1.50, 180.0)
     assert get_role_capability_profile("coding_agent").max_turns == 45
     assert get_role_capability_profile("code_reviewer").max_turns == 30
     assert QuantizedThinkingAllocator.quantize(2048) == 4096
