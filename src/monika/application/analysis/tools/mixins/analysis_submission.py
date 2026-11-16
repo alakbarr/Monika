@@ -46,6 +46,68 @@ from monika.infrastructure.database.models import (
 class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
     """Mixin providing full AssetAnalysis validation, confluence scoring, and persistence."""
 
+    async def _apply_zone_overlap_cap(self, symbol: str, decision: str, inp: dict, errors: list) -> list:
+        """Apply proportional zone-overlap deduction and verify unified confluence threshold."""
+        factors = inp.get("confluence_factors") or []
+        if not factors or decision not in ("buy", "sell"):
+            return factors
+        zone_factors = {"near_fvg", "near_order_block", "in_ote_zone", "near_sr_zone"}
+        active_zone_factors = set(factors) & zone_factors
+        if len(active_zone_factors) < 2:
+            return factors
+
+        zone_factor_score = sum(
+            [
+                2 if "near_fvg" in active_zone_factors else 0,
+                2 if "near_order_block" in active_zone_factors else 0,
+                1 if "in_ote_zone" in active_zone_factors else 0,
+                1 if "near_sr_zone" in active_zone_factors else 0,
+            ]
+        )
+        if zone_factor_score < 3:
+            return factors
+
+        confluence_score = inp.get("confluence_score", 0) or 0
+        effective_score = confluence_score
+        effective_zone_contribution = min(max(2, 2 + (len(active_zone_factors) - 1) * 0.5), zone_factor_score)
+        score_reduction = min(1, int(zone_factor_score - effective_zone_contribution))
+
+        if score_reduction > 0:
+            effective_score = confluence_score - score_reduction
+            logger.warning(
+                f"[{symbol}] Zone overlap cap applied: "
+                f"claimed={confluence_score}, effective={effective_score} "
+                f"(zone factors {active_zone_factors} likely describe same area, "
+                f"zone contribution capped at {effective_zone_contribution} pts)"
+            )
+            inp["confluence_score"] = effective_score
+
+        from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
+        try:
+            from monika.application.analysis.calculators.unified_threshold_calculator import (
+                compute_unified_confluence_threshold,
+            )
+
+            min_confluence, _ = await compute_unified_confluence_threshold(
+                self.session, symbol, getattr(self, "settings", {}) or {}
+            )
+        except Exception:
+            min_confluence = (
+                getattr(self, "settings", {})
+                .get("trading", {})
+                .get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
+            )
+        if effective_score < min_confluence:
+            errors.append(
+                f"Zone overlap correction: effective confluence score "
+                f"{effective_score} < threshold {min_confluence}. "
+                f"Multiple zone factors ({active_zone_factors}) likely describe "
+                f"the same price area. Capped contribution: "
+                f"{zone_factor_score} -> {effective_zone_contribution} pts."
+            )
+        return factors
+
     async def _tool_submit_asset_analysis(self, inp: dict) -> dict:
         """Persist per-asset analysis and trigger execution workflow."""
         inp.pop("submit_attempts", None)  # Tolerate supplementary attempt argument emitted by LLM
@@ -261,72 +323,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     )
 
         # === CONFLUENCE OVERLAP DETECTION ===
-        factors = inp.get("confluence_factors") or []
-        if factors and decision in ("buy", "sell"):
-            zone_factors = {"near_fvg", "near_order_block", "in_ote_zone", "near_sr_zone"}
-            active_zone_factors = set(factors) & zone_factors
-
-            if len(active_zone_factors) >= 2:
-                # Potential overlap: 2+ zone factors active simultaneously
-                # These often describe the same physical zone
-                zone_factor_score = sum(
-                    [
-                        2 if "near_fvg" in active_zone_factors else 0,
-                        2 if "near_order_block" in active_zone_factors else 0,
-                        1 if "in_ote_zone" in active_zone_factors else 0,
-                        1 if "near_sr_zone" in active_zone_factors else 0,
-                    ]
-                )
-
-                confluence_score = inp.get("confluence_score", 0) or 0
-                effective_score = confluence_score
-
-                if zone_factor_score >= 3:
-                    # Proportional cap: 1st zone full points, subsequent zones heavily discounted
-                    effective_zone_contribution = min(
-                        max(2, 2 + (len(active_zone_factors) - 1) * 0.5), zone_factor_score
-                    )
-                    # FIX: Cap deduction at -1 point (multiple zones = genuine confluence, not pure redundancy)
-                    score_reduction = min(1, int(zone_factor_score - effective_zone_contribution))
-
-                    if score_reduction > 0:
-                        effective_score = confluence_score - score_reduction
-
-                        logger.warning(
-                            f"[{symbol}] Zone overlap cap applied: "
-                            f"claimed={confluence_score}, effective={effective_score} "
-                            f"(zone factors {active_zone_factors} likely describe same area, "
-                            f"zone contribution capped at {effective_zone_contribution} pts)"
-                        )
-
-                        # Update the submitted score to effective score
-                        inp["confluence_score"] = effective_score
-
-                    # Check if effective score still meets threshold (use unified dynamic SSoT threshold)
-                    from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
-
-                    try:
-                        from monika.application.analysis.calculators.unified_threshold_calculator import (
-                            compute_unified_confluence_threshold,
-                        )
-
-                        min_confluence, _ = await compute_unified_confluence_threshold(
-                            self.session, symbol, getattr(self, "settings", {}) or {}
-                        )
-                    except Exception:
-                        min_confluence = (
-                            getattr(self, "settings", {})
-                            .get("trading", {})
-                            .get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
-                        )
-                    if effective_score < min_confluence:
-                        errors.append(
-                            f"Zone overlap correction: effective confluence score "
-                            f"{effective_score} < threshold {min_confluence}. "
-                            f"Multiple zone factors ({active_zone_factors}) likely describe "
-                            f"the same price area. Capped contribution: "
-                            f"{zone_factor_score} â†’ {effective_zone_contribution} pts."
-                        )
+        factors = await self._apply_zone_overlap_cap(symbol, decision, inp, errors)
 
         if factors and "fundamental_bias" in factors and decision in ("buy", "sell"):
             try:
