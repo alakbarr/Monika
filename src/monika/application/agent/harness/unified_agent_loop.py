@@ -106,12 +106,12 @@ logger = logging.getLogger("Monika.Application.Agent.UnifiedAgentLoop")
 MAX_IN_STEP_RETRIES: int = 3
 DEFAULT_TURN_TIMEOUT_SECONDS: float = 360.0
 DEFAULT_MAX_STEPS_PER_TURN: int = 20
-DEFAULT_MAX_TURN_COST_USD: Optional[float] = 0.35
+DEFAULT_MAX_TURN_COST_USD: Optional[float] = 1.50
 DEFAULT_MAX_TURN_WALL_CLOCK_SECONDS: Optional[float] = 360.0
 DEFAULT_MAX_PARALLEL_TOOL_CALLS: int = 8
 
 _DOMAIN_BUDGET_FALLBACKS: Dict[str, tuple[Optional[float], Optional[float]]] = {
-    "trading": (0.35, 180.0),
+    "trading": (1.50, 180.0),
     "coding": (3.50, 600.0),
     "research": (2.00, 300.0),
     "cua": (2.00, 300.0),
@@ -1850,6 +1850,16 @@ class UnifiedAgentLoop:
         thinking_tokens = 0
         cached_tokens = 0
 
+        def _attach_thought_sig(call_dict: Dict[str, Any], src: Any) -> Dict[str, Any]:
+            ts = (
+                src.get("thoughtSignature") or src.get("thought_signature")
+                if isinstance(src, dict)
+                else getattr(src, "thoughtSignature", None) or getattr(src, "thought_signature", None)
+            )
+            if isinstance(ts, str) and ts:
+                call_dict["thoughtSignature"] = ts
+            return call_dict
+
         def _extract_tool_calls(raw_calls: Any) -> None:
             for tc in raw_calls or []:
                 call_id = (
@@ -1872,7 +1882,7 @@ class UnifiedAgentLoop:
                         else tc.get("arguments", tc.get("input", {}))
                     )
                     args = UnifiedAgentLoop._parse_raw_arguments(raw_args)
-                tool_calls.append({"id": str(call_id), "name": str(name), "input": args})
+                tool_calls.append(_attach_thought_sig({"id": str(call_id), "name": str(name), "input": args}, tc))
 
         # Handle dict response (e.g. scripted/eval clients)
         if isinstance(response, dict):
@@ -1886,11 +1896,14 @@ class UnifiedAgentLoop:
                         elif b_type in ("tool_use", "tool_call"):
                             raw_block_args = block.get("input", block.get("arguments", {}))
                             tool_calls.append(
-                                {
-                                    "id": block.get("id", f"call_{len(tool_calls)}"),
-                                    "name": repair_tool_name(str(block.get("name", ""))),
-                                    "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
-                                }
+                                _attach_thought_sig(
+                                    {
+                                        "id": block.get("id", f"call_{len(tool_calls)}"),
+                                        "name": repair_tool_name(str(block.get("name", ""))),
+                                        "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
+                                    },
+                                    block,
+                                )
                             )
             elif isinstance(content, str):
                 final_text = content
@@ -1959,11 +1972,14 @@ class UnifiedAgentLoop:
                             final_text += block.text
                         elif block.type == "tool_use":
                             raw_block_args = getattr(block, "input", getattr(block, "arguments", {}))
-                            call_dict = {
-                                "id": getattr(block, "id", f"call_{len(tool_calls)}"),
-                                "name": repair_tool_name(str(getattr(block, "name", ""))),
-                                "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
-                            }
+                            call_dict = _attach_thought_sig(
+                                {
+                                    "id": getattr(block, "id", f"call_{len(tool_calls)}"),
+                                    "name": repair_tool_name(str(getattr(block, "name", ""))),
+                                    "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
+                                },
+                                block,
+                            )
                             tool_calls.append(call_dict)
                     elif isinstance(block, dict):
                         b_type = block.get("type", "")
@@ -1971,11 +1987,14 @@ class UnifiedAgentLoop:
                             final_text += block.get("text", "")
                         elif b_type in ("tool_use", "tool_call"):
                             raw_block_args = block.get("input", block.get("arguments", {}))
-                            call_dict = {
-                                "id": block.get("id", f"call_{len(tool_calls)}"),
-                                "name": repair_tool_name(str(block.get("name", ""))),
-                                "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
-                            }
+                            call_dict = _attach_thought_sig(
+                                {
+                                    "id": block.get("id", f"call_{len(tool_calls)}"),
+                                    "name": repair_tool_name(str(block.get("name", ""))),
+                                    "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
+                                },
+                                block,
+                            )
                             tool_calls.append(call_dict)
             elif isinstance(content, str):
                 final_text = content
@@ -2028,22 +2047,24 @@ class UnifiedAgentLoop:
         arguments: Dict[str, Any],
         session: Optional[AsyncSession] = None,
         interrupted_tracker: Optional[List[Dict[str, Any]]] = None,
+        loop_executor: Optional[Any] = None,
     ) -> ToolCallOutcome:
         """
         Execute tool call under financial shield if protected, returning structured outcome.
         Guarantees that broker mutations complete even if outer turn task is cancelled.
         """
         is_protected = is_broker_write_tool(tool_name)
+        active_exec = loop_executor if loop_executor is not None else self.tool_executor
 
         async def _run() -> Any:
-            if self.tool_executor is not None:
-                if hasattr(self.tool_executor, "execute"):
-                    sig = inspect.signature(self.tool_executor.execute)
+            if active_exec is not None:
+                if hasattr(active_exec, "execute"):
+                    sig = inspect.signature(active_exec.execute)
                     if "session" in sig.parameters:
-                        return await self.tool_executor.execute(tool_name, arguments, session=session)
-                    return await self.tool_executor.execute(tool_name, arguments)
-                elif callable(self.tool_executor):
-                    res_call = self.tool_executor(tool_name, arguments)
+                        return await active_exec.execute(tool_name, arguments, session=session)
+                    return await active_exec.execute(tool_name, arguments)
+                elif callable(active_exec):
+                    res_call = active_exec(tool_name, arguments)
                     if inspect.isawaitable(res_call):
                         return await res_call
                     return res_call
@@ -2065,7 +2086,7 @@ class UnifiedAgentLoop:
             if tool_name == "submit_asset_analysis" and isinstance(arguments, dict):
                 decision_val = str(arguments.get("decision") or "").lower()
                 if decision_val in ("buy", "sell", "long", "short"):
-                    target_sym = str(arguments.get("symbol") or getattr(self.tool_executor, "symbol", "") or "").upper()
+                    target_sym = str(arguments.get("symbol") or getattr(active_exec, "symbol", "") or "").upper()
                     prop_entry = arguments.get("entry_price")
                     prop_sl = arguments.get("stop_loss")
                     prop_tp = arguments.get("take_profit")
@@ -2088,7 +2109,7 @@ class UnifiedAgentLoop:
                         try:
                             from monika.domain.risk.position_sizing import calculate_lot_size
 
-                            recalc_session = session or getattr(self.tool_executor, "session", None)
+                            recalc_session = session or getattr(active_exec, "session", None)
                             sizing_res = await calculate_lot_size(
                                 symbol=target_sym,
                                 entry_price=prop_entry_f,
@@ -2815,6 +2836,7 @@ class UnifiedAgentLoop:
         dynamic_tool_schemas: Optional[Dict[str, Dict[str, Any]]] = None,
         assistant_text: str = "",
         target_symbol: Optional[str] = None,
+        loop_executor: Optional[Any] = None,
     ) -> ToolCallOutcome:
         """Validate, safety-check, execute, and record outcomes for a single PlannedToolCall."""
         if isinstance(call.arguments, dict) and "__parse_error__" in call.arguments:
@@ -2855,7 +2877,10 @@ class UnifiedAgentLoop:
 
         sig = self.compute_tool_signature(call.name, call.arguments)
         call_count = signature_counts.get(sig, 0) + 1
-        if call_count >= repeat_suppress_threshold and sig in seen_signatures:
+        effective_repeat_threshold = (
+            max(repeat_suppress_threshold, 4) if call.name in TERMINAL_ACTION_TOOLS else repeat_suppress_threshold
+        )
+        if call_count >= effective_repeat_threshold and sig in seen_signatures:
             recovery.mark_dispatched(call.call_id)
             recovery.mark_completed(call.call_id)
             return ToolCallOutcome(
@@ -2957,8 +2982,9 @@ class UnifiedAgentLoop:
                 pass
 
         schema: Any = None
-        if self.tool_executor is not None and hasattr(self.tool_executor, "get_tool_schema"):
-            schema = self.tool_executor.get_tool_schema(call.name)
+        active_exec = loop_executor if loop_executor is not None else self.tool_executor
+        if active_exec is not None and hasattr(active_exec, "get_tool_schema"):
+            schema = active_exec.get_tool_schema(call.name)
             if inspect.isawaitable(schema):
                 schema = await schema
         if not isinstance(schema, dict) and dynamic_tool_schemas:
@@ -3089,6 +3115,7 @@ class UnifiedAgentLoop:
             arguments=args_dict,
             session=session,
             interrupted_tracker=interrupted_tools,
+            loop_executor=loop_executor,
         )
         if journal is not None:
             parsed_out: Any = outcome.content
@@ -3114,7 +3141,7 @@ class UnifiedAgentLoop:
                 signature_counts=signature_counts,
                 sig=sig,
                 call_count=call_count,
-                repeat_suppress_threshold=repeat_suppress_threshold,
+                repeat_suppress_threshold=effective_repeat_threshold,
             )
         else:
             if self._is_mandatory_stage_tool(call.name, stage_ctx):
@@ -3320,6 +3347,36 @@ class UnifiedAgentLoop:
         if prefetch_tools:
             merged_guard_ctx["prefetch_satisfied_tools"] = set(prefetch_tools)
 
+        loop_executor = self.tool_executor
+        if loop_executor is None and session is not None:
+            from monika.application.analysis.tools.tool_executor import ToolExecutor
+
+            model_hint = self._get_client_str_attr(self.llm_client, "model_name", "model", default="") or None
+            loop_executor = ToolExecutor(
+                session,
+                self.settings,
+                model_name=model_hint,
+                prefetch_satisfied_tools=set(prefetch_tools) if prefetch_tools else None,
+                symbol=target_symbol_ctx,
+            )
+            if getattr(self, "verification_ledger", None) is not None:
+                loop_executor.verification_ledger = self.verification_ledger
+
+        from monika.core.analytics.pricing import is_free_tier
+
+        entry_model_id = self._get_client_str_attr(self.llm_client, "model_name", "model", default="")
+        entry_prov_name = self._get_client_str_attr(self.llm_client, "provider_name", "provider", default="")
+        has_free_pool = bool(getattr(self.llm_client, "free_api_keys", None))
+        is_currently_free_tier = (
+            is_free_tier(
+                entry_model_id,
+                provider=entry_prov_name,
+                is_direct_free_tier=(True if has_free_pool else None),
+            )
+            if (entry_model_id or has_free_pool)
+            else False
+        )
+
         from monika.application.agent.turn_phase_machine import TurnState
 
         if is_fresh_surface:
@@ -3358,8 +3415,12 @@ class UnifiedAgentLoop:
                     error_msg = f"Turn loop timed out after {effective_timeout:.1f}s at turn {turns}"
                     break
 
-                # Financial & Freshness Governor checks (EGM Safeguard; 0/None disables ceiling)
-                if effective_turn_cost_limit is not None and turn_cost_usd >= effective_turn_cost_limit:
+                # Financial & Freshness Governor checks (EGM Safeguard; 0/None disables ceiling; free tier bypasses USD cap)
+                if (
+                    effective_turn_cost_limit is not None
+                    and not is_currently_free_tier
+                    and turn_cost_usd >= effective_turn_cost_limit
+                ):
                     termination_reason = "cost_governor"
                     logger.warning(
                         f"[UnifiedAgentLoop] Turn {turns} hit financial governor limit "
@@ -3460,6 +3521,17 @@ class UnifiedAgentLoop:
                 from monika.core.analytics.pricing import cost_decimal_from_canonical
 
                 model_id = self._get_client_str_attr(self.llm_client, "model_name", "model", default="")
+                step_prov = self._get_client_str_attr(self.llm_client, "provider_name", "provider", default="")
+                resp_is_paid = getattr(response, "is_paid", None)
+                if resp_is_paid is True:
+                    is_currently_free_tier = False
+                elif resp_is_paid is False:
+                    is_currently_free_tier = is_free_tier(
+                        model_id or entry_model_id,
+                        provider=step_prov or entry_prov_name,
+                        is_direct_free_tier=True,
+                    )
+
                 step_usage = CanonicalUsage(
                     input_tokens=in_tok,
                     output_tokens=out_tok,
@@ -3471,8 +3543,9 @@ class UnifiedAgentLoop:
                     step_cost_dec = (
                         Decimal(str(in_tok)) * Decimal("1.0") + Decimal(str(out_tok)) * Decimal("3.0")
                     ) / Decimal("1000000")
-                turn_cost_dec += step_cost_dec
-                turn_cost_usd = float(turn_cost_dec)
+                if not is_currently_free_tier:
+                    turn_cost_dec += step_cost_dec
+                    turn_cost_usd = float(turn_cost_dec)
 
                 if not tool_calls and extracted_text:
                     mandatory_tool = self.get_mandatory_tool_for_stage(stage_name)
@@ -3625,14 +3698,17 @@ class UnifiedAgentLoop:
                     if isinstance(rc_val, str) and rc_val:
                         assistant_msg["reasoning_content"] = rc_val
                 if tool_calls:
-                    assistant_msg["tool_calls"] = [
-                        {
+                    serialized_tcs: List[Dict[str, Any]] = []
+                    for tc in tool_calls:
+                        tc_entry: Dict[str, Any] = {
                             "id": tc["id"],
                             "type": "function",
                             "function": {"name": tc["name"], "arguments": json.dumps(tc["input"])},
                         }
-                        for tc in tool_calls
-                    ]
+                        if isinstance(tc.get("thoughtSignature"), str) and tc["thoughtSignature"]:
+                            tc_entry["thoughtSignature"] = tc["thoughtSignature"]
+                        serialized_tcs.append(tc_entry)
+                    assistant_msg["tool_calls"] = serialized_tcs
                 active_surface.append_event(
                     event_type="assistant/message",
                     message=assistant_msg,
@@ -3832,6 +3908,7 @@ class UnifiedAgentLoop:
                             dynamic_tool_schemas=dynamic_tool_schemas,
                             assistant_text=extracted_text or "",
                             target_symbol=target_symbol_ctx,
+                            loop_executor=loop_executor,
                         )
 
                     outcomes = await scheduler.execute_batch(

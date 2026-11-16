@@ -88,7 +88,7 @@ class RoleCapabilityProfile:
     allow_cua: bool = False
     default_thinking_budget: int = 1024
     max_turns: int = 15
-    max_turn_cost_usd: float = 0.35
+    max_turn_cost_usd: float = 1.50
     min_answer_tokens: int = 1024
 
 
@@ -442,7 +442,7 @@ def _build_profile(role_name: str) -> RoleCapabilityProfile:
         allow_cua=False,
         default_thinking_budget=budget,
         max_turns=25,
-        max_turn_cost_usd=0.35,
+        max_turn_cost_usd=1.50,
         min_answer_tokens=2048
         if (budget >= 2048 or "stage" in role_name or "judge" in role_name or "adjudicat" in role_name)
         else 1024,
@@ -467,7 +467,7 @@ def get_role_capability_profile(role_name: str) -> RoleCapabilityProfile:
         allow_cua=False,
         default_thinking_budget=1024,
         max_turns=10,
-        max_turn_cost_usd=0.35,
+        max_turn_cost_usd=1.50,
     )
 
 

@@ -229,9 +229,10 @@ class AntiOscillationGuard:
         self._batch_cycle_guard = BatchCycleGuard(max_period=4, history_len=32)
 
     def evaluate(self, sig: str, tool_name: str) -> GuardrailVerdict:
-        # 1. Deteksi siklus bergantian (A->B->A->B)
+        terminal_submission_tools = ("submit_fundamental_brief", "submit_asset_analysis")
+        # 1. Deteksi siklus bergantian (A->B->A->B); kecualikan terminal submission repair retries
         cycle = self._batch_cycle_guard.detect_cycle()
-        if cycle:
+        if cycle and tool_name not in terminal_submission_tools:
             period, laps = cycle
             return GuardrailVerdict(
                 allowed=False,
@@ -259,6 +260,9 @@ class AntiOscillationGuard:
             # Sizing and intraday calculators are pure functions without side-effects;
             # allow testing different brackets/risk parameters up to 4 calls before suppressing.
             threshold = max(threshold, 5)
+        elif tool_name in terminal_submission_tools:
+            # Terminal submission tools must allow self-correction after validation rejections.
+            threshold = max(threshold, 4)
 
         if self._consecutive_count >= threshold or recent_count >= threshold or total_count >= (threshold + 1):
             return GuardrailVerdict(

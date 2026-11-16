@@ -293,9 +293,11 @@ class GeminiProvider(BaseLLMClient):
         if isinstance(error, RateLimitError):
             return True
         status = getattr(error, "status", None) or getattr(error, "status_code", None)
+        err_str = str(getattr(error, "body", "") or error).lower()
+        if status in (400, 404, 422) or "invalid_argument" in err_str or "thought_signature" in err_str:
+            return False
         if status in (429, 500, 502, 503, 504, 529):
             return True
-        err_str = str(getattr(error, "body", "") or error).lower()
         return any(
             k in err_str
             for k in [
@@ -649,8 +651,9 @@ class GeminiProvider(BaseLLMClient):
         endpoint = "streamGenerateContent?alt=sse" if use_streaming else "generateContent"
         url = f"{self.BASE_URL}/{self.resolved_model}:{endpoint}"
 
+        preselected_key = self._get_api_key(sticky=True)
         async with get_session() as session:
-            if not await GeminiRateLimiter(session).try_acquire(self.model):
+            if not await GeminiRateLimiter(session).try_acquire(self.model, api_key=preselected_key):
                 logger.warning(f"Gemini {self.model} quota exhausted.")
                 return None
 
@@ -659,7 +662,7 @@ class GeminiProvider(BaseLLMClient):
         num_free = len(self.free_api_keys) if self.free_api_keys else 0
         max_attempts = min(max(num_free + 2, 2), 6)
         for attempt in range(max_attempts):
-            api_key = self._get_api_key(sticky=True)
+            api_key = preselected_key if attempt == 0 and preselected_key else self._get_api_key(sticky=True)
             if not api_key:
                 logger.error("No Gemini API key available.")
                 return None
@@ -902,6 +905,13 @@ class GeminiProvider(BaseLLMClient):
                 logger.warning(
                     f"Gemini generate attempt {attempt + 1} failed with key ({mask_credential(api_key)}): {clean_msg}"
                 )
+                err_lower = (getattr(e, "body", "") or err_str).lower()
+                if (
+                    status_code in (400, 404, 422)
+                    or "invalid_argument" in err_lower
+                    or "thought_signature" in err_lower
+                ):
+                    return None
 
         return None
 
@@ -1057,7 +1067,18 @@ class GeminiProvider(BaseLLMClient):
                     tc_id = tc.get("id")
                     if tc_id:
                         tool_id_to_name[tc_id] = fn_name
-                    parts.append({"functionCall": {"name": fn_name, "args": fn_args}})
+                    part_fc: dict[str, Any] = {"functionCall": {"name": fn_name, "args": fn_args}}
+                    raw_ts = tc.get("thoughtSignature") or tc.get("thought_signature")
+                    if (
+                        not raw_ts
+                        and isinstance(tc_id, str)
+                        and tc_id
+                        and not tc_id.startswith(("gemini_tool_fallback_", "call_", "toolu_"))
+                    ):
+                        raw_ts = tc_id
+                    if isinstance(raw_ts, str) and raw_ts:
+                        part_fc["thoughtSignature"] = raw_ts
+                    parts.append(part_fc)
                 if m.get("content"):
                     parts.insert(0, {"text": str(m["content"])})
             else:
@@ -1184,7 +1205,10 @@ class GeminiProvider(BaseLLMClient):
                             if b64_data:
                                 parts.append({"inlineData": {"mimeType": mime_type, "data": b64_data}})
             if parts:
-                gemini_contents.append({"role": role, "parts": parts})
+                if gemini_contents and gemini_contents[-1].get("role") == role:
+                    gemini_contents[-1]["parts"].extend(parts)
+                else:
+                    gemini_contents.append({"role": role, "parts": parts})
 
         if dynamic_note:
             injected = False
@@ -1305,8 +1329,9 @@ class GeminiProvider(BaseLLMClient):
         endpoint = "streamGenerateContent?alt=sse" if use_streaming else "generateContent"
         url = f"{self.BASE_URL}/{self.resolved_model}:{endpoint}"
 
+        preselected_key = self._get_api_key(sticky=True)
         async with get_session() as session:
-            if not await GeminiRateLimiter(session).try_acquire(self.model):
+            if not await GeminiRateLimiter(session).try_acquire(self.model, api_key=preselected_key):
                 raise Exception(f"Gemini {self.model} quota exhausted.")
 
         data = None
@@ -1318,7 +1343,7 @@ class GeminiProvider(BaseLLMClient):
         timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
         max_attempts = min(max(len(self.free_api_keys) if self.free_api_keys else 1, 1), 5)
         for attempt in range(max_attempts):
-            api_key = self._get_api_key(sticky=True)
+            api_key = preselected_key if attempt == 0 and preselected_key else self._get_api_key(sticky=True)
             if not api_key:
                 break
 
@@ -1365,6 +1390,7 @@ class GeminiProvider(BaseLLMClient):
                         last_req_err = "Empty/failed response from Gemini API"
             except RateLimitError as e:
                 self._handle_rate_limit_error(api_key, e, "run_tool_agent", model_name=self.model)
+                self._sticky_session_key = None
                 last_req_err = e
             except (StreamTimeoutError, StreamSafetyTimeoutError) as e:
                 logger.warning(f"Gemini run_tool_agent streaming timeout on {self.model}: {e}")
@@ -1399,11 +1425,20 @@ class GeminiProvider(BaseLLMClient):
                 last_req_err = e
                 if self._is_transient_error(e):
                     self._handle_rate_limit_error(api_key, e, "run_tool_agent", model_name=self.model)
+                    self._sticky_session_key = None
                     continue
+                status_code = getattr(e, "status", None) or getattr(e, "status_code", None)
+                err_lower = str(getattr(e, "body", "") or e).lower()
                 clean_msg = format_api_error_summary(getattr(e, "status", 500), getattr(e, "body", "") or str(e))
                 logger.warning(
                     f"Gemini run_tool_agent attempt {attempt + 1} failed with key ({mask_credential(api_key)}): {clean_msg}"
                 )
+                if (
+                    status_code in (400, 404, 422)
+                    or "invalid_argument" in err_lower
+                    or "thought_signature" in err_lower
+                ):
+                    raise
 
         if use_streaming:
             if stream_res is None:

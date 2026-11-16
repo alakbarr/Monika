@@ -4,6 +4,7 @@ Reduces tool round-trips from 14 to 5, and shrinks schema footprint.
 """
 
 import asyncio
+import inspect
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -91,26 +92,68 @@ COMPOSITE_BUNDLE_SUBTOOLS_MAP: dict[str, tuple[str, ...]] = {
 COMPOSITE_BUNDLE_TOOLS: frozenset[str] = frozenset(COMPOSITE_BUNDLE_SUBTOOLS_MAP.keys())
 
 
-def _record_bundle_tools(executor: Any, bundle_name: str) -> None:
-    """Records the bundle tool and its constituent sub-tools into executor.called_tools."""
+_BUNDLE_KEY_TO_TOOL: Dict[str, str] = {
+    "cot_signals": "get_precomputed_cot_signals",
+    "fear_greed": "get_fear_greed_index",
+    "volume_profile": "get_volume_profile_context",
+    "liquidity_sweep": "get_liquidity_sweep_context",
+    "daily_range": "get_daily_range_context",
+    "optimal_levels": "get_optimal_intraday_levels",
+}
+
+
+def _collect_failed_bundle_subtools(results: Dict[str, Any]) -> set[str]:
+    """Identify failed sub-tool names from flat or per-timeframe composite bundle results."""
+    failed: set[str] = set()
+    for key, val in results.items():
+        if key.startswith("_") or key == "spot_quotes":
+            continue
+        if isinstance(val, dict) and any(isinstance(v, dict) for v in val.values()) and "error" not in val:
+            # Nested per-timeframe results (e.g., execute_technical_analysis)
+            failed.update(_collect_failed_bundle_subtools(val))
+            continue
+        if isinstance(val, dict) and (val.get("error") is not None or str(val.get("status", "")).lower() == "error"):
+            tool_name = _BUNDLE_KEY_TO_TOOL.get(key, f"get_{key}")
+            failed.add(tool_name)
+    return failed
+
+
+def _record_bundle_tools(
+    executor: Any,
+    bundle_name: str,
+    results: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Records the bundle tool and its successful constituent sub-tools into executor.called_tools."""
     if executor is None:
         return
     called = getattr(executor, "called_tools", None)
     if isinstance(called, set):
-        called.add(bundle_name)
         subtools = COMPOSITE_BUNDLE_SUBTOOLS_MAP.get(bundle_name, ())
-        called.update(subtools)
+        if isinstance(results, dict):
+            failed = _collect_failed_bundle_subtools(results)
+            succeeded_subs = [s for s in subtools if s not in failed]
+            if succeeded_subs or not subtools:
+                called.add(bundle_name)
+            called.update(succeeded_subs)
+        else:
+            called.add(bundle_name)
+            called.update(subtools)
 
 
 async def _run_tasks_gather(tasks: Dict[str, Any]) -> Dict[str, Any]:
     """Sequential execution inside current task to avoid SQLAlchemy AsyncSession lock deadlocks."""
-    results = {}
-    for key, coro in tasks.items():
-        try:
-            results[key] = await coro
-        except Exception as e:
-            logger.debug(f"Composite item {key} error: {e}")
-            results[key] = {"error": str(e)}
+    results: Dict[str, Any] = {}
+    try:
+        for key, coro in tasks.items():
+            try:
+                results[key] = await coro
+            except Exception as e:
+                logger.debug(f"Composite item {key} error: {e}")
+                results[key] = {"error": str(e)}
+    finally:
+        for coro in tasks.values():
+            if inspect.iscoroutine(coro) and getattr(coro, "cr_frame", None) is not None:
+                coro.close()
     return results
 
 
@@ -133,7 +176,7 @@ async def execute_macro_rates(executor, currencies: Optional[List[str]] = None, 
         "dxy": executor.execute("get_dxy", {"days_back": 5}),
     }
     res = await _run_tasks_gather(tasks)
-    _record_bundle_tools(executor, "get_macro_rates")
+    _record_bundle_tools(executor, "get_macro_rates", results=res)
     return res
 
 
@@ -178,7 +221,7 @@ async def execute_macro_sentiment(executor, symbols: Optional[List[str]] = None,
     if spot_quotes:
         res["spot_quotes"] = spot_quotes
 
-    _record_bundle_tools(executor, "get_macro_sentiment")
+    _record_bundle_tools(executor, "get_macro_sentiment", results=res)
     return res
 
 
@@ -204,7 +247,7 @@ async def execute_macro_events(executor, days_ahead: int = 3, hours_back: int = 
         "treasury_auctions": executor.execute("get_treasury_auction_results", {"tenor": "10Y", "limit": 3}),
     }
     res = await _run_tasks_gather(tasks)
-    _record_bundle_tools(executor, "get_macro_events")
+    _record_bundle_tools(executor, "get_macro_events", results=res)
     return res
 
 
@@ -227,7 +270,7 @@ async def execute_crypto_context(executor, symbols: Optional[List[str]] = None, 
         "technical_indicators": executor.execute("get_technical_indicators", {"symbol": target_sym, "timeframe": "H4"}),
     }
     res = await _run_tasks_gather(tasks)
-    _record_bundle_tools(executor, "get_crypto_context")
+    _record_bundle_tools(executor, "get_crypto_context", results=res)
     return res
 
 
@@ -248,7 +291,7 @@ async def execute_portfolio_state(executor, symbol: Optional[str] = None, **kwar
         "market_session": executor.execute("get_market_session", {}),
     }
     res = await _run_tasks_gather(tasks)
-    _record_bundle_tools(executor, "get_portfolio_state")
+    _record_bundle_tools(executor, "get_portfolio_state", results=res)
     return res
 
 
@@ -268,7 +311,7 @@ async def execute_market_context(executor, symbol: str, **kwargs) -> Dict[str, A
         "spread_snapshot": executor.execute("get_spread_snapshot", {"symbols": [symbol] if symbol else []}),
     }
     res = await _run_tasks_gather(tasks)
-    _record_bundle_tools(executor, "get_market_context")
+    _record_bundle_tools(executor, "get_market_context", results=res)
     return res
 
 
@@ -297,7 +340,7 @@ async def execute_technical_analysis(
 
         results[tf] = await _run_tasks_gather(tf_tasks)
 
-    _record_bundle_tools(executor, "get_technical_analysis")
+    _record_bundle_tools(executor, "get_technical_analysis", results=results)
     return results
 
 
@@ -327,7 +370,7 @@ async def execute_price_data(
         )
 
     res = await _run_tasks_gather(tasks)
-    _record_bundle_tools(executor, "get_price_data")
+    _record_bundle_tools(executor, "get_price_data", results=res)
     return res
 
 
@@ -361,5 +404,5 @@ async def execute_institutional_data(executor, symbol: str, cot_code: Optional[s
     tasks["market_correlations"] = executor.execute("get_market_correlations", {"symbols": [symbol]})
 
     res = await _run_tasks_gather(tasks)
-    _record_bundle_tools(executor, "get_institutional_data")
+    _record_bundle_tools(executor, "get_institutional_data", results=res)
     return res

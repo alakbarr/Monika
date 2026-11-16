@@ -212,7 +212,7 @@ class DomainBudgetConfig(SubscriptableConfig):
 def _default_domain_budgets() -> dict[str, DomainBudgetConfig]:
     return {
         "trading": DomainBudgetConfig(
-            max_turn_cost_usd=0.35,
+            max_turn_cost_usd=1.50,
             max_wall_clock_seconds=180.0,
             max_data_age_seconds=15.0,
             require_quantitative_grounding=True,

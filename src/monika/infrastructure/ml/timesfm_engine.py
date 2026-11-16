@@ -39,6 +39,10 @@ from monika.infrastructure.database.models import (
 
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
 
+_SIDECAR_SPAWN_LOCK = threading.Lock()
+_LAST_SIDECAR_SPAWN_TS: float = 0.0
+_SIDECAR_SPAWN_COOLDOWN_SECONDS: float = 60.0
+
 
 def check_timesfm_sidecar_health(sidecar_url: str = "http://127.0.0.1:8002", timeout: float = 1.0) -> bool:
     """Quick synchronous health check for TimesFM sidecar microservice."""
@@ -59,6 +63,7 @@ def ensure_timesfm_sidecar_running(
     device: str = "cpu",
     model_id: str = "google/timesfm-3.0-pytorch",
     force_in_test: bool = False,
+    enabled: bool = True,
 ) -> bool:
     """
     Ensure the local TimesFM 3.0 Sidecar microservice is running.
@@ -69,7 +74,11 @@ def ensure_timesfm_sidecar_running(
     import sys
     import time
     import urllib.parse
-    from pathlib import Path
+
+    global _LAST_SIDECAR_SPAWN_TS
+
+    if not enabled:
+        return False
 
     if not force_in_test and (("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)):
         return False
@@ -106,38 +115,47 @@ def ensure_timesfm_sidecar_running(
         str(current_pid),
     ]
 
-    logger.info(f"[TimesFMEngine] Auto-spawning TimesFM 3.0 Sidecar in background (parent_pid={current_pid})...")
+    with _SIDECAR_SPAWN_LOCK:
+        if check_timesfm_sidecar_health(sidecar_url, timeout=0.5):
+            return True
+        now_mono = time.monotonic()
+        if _LAST_SIDECAR_SPAWN_TS > 0.0 and (now_mono - _LAST_SIDECAR_SPAWN_TS) < _SIDECAR_SPAWN_COOLDOWN_SECONDS:
+            logger.debug("[TimesFMEngine] Sidecar spawn throttled within cooldown window.")
+            return False
+        _LAST_SIDECAR_SPAWN_TS = now_mono
 
-    try:
-        if os.name == "nt":
-            CREATE_NEW_PROCESS_GROUP = 0x00000200
-            DETACHED_PROCESS = 0x00000008
-            subprocess.Popen(
-                cmd,
-                creationflags=CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-                cwd=str(repo_root),
-            )
-        else:
-            subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL,
-                start_new_session=True,
-                cwd=str(repo_root),
-            )
+        logger.info(f"[TimesFMEngine] Auto-spawning TimesFM 3.0 Sidecar in background (parent_pid={current_pid})...")
 
-        start_wait = time.perf_counter()
-        while time.perf_counter() - start_wait < wait_seconds:
-            time.sleep(0.5)
-            if check_timesfm_sidecar_health(sidecar_url, timeout=0.5):
-                logger.info("[TimesFMEngine] TimesFM 3.0 Sidecar is alive and healthy.")
-                return True
-    except Exception as e:
-        logger.warning(f"[TimesFMEngine] Failed to auto-spawn TimesFM sidecar: {e}")
+        try:
+            if os.name == "nt":
+                CREATE_NEW_PROCESS_GROUP = 0x00000200
+                DETACHED_PROCESS = 0x00000008
+                subprocess.Popen(
+                    cmd,
+                    creationflags=CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    cwd=str(repo_root),
+                )
+            else:
+                subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,
+                    cwd=str(repo_root),
+                )
+
+            start_wait = time.perf_counter()
+            while time.perf_counter() - start_wait < wait_seconds:
+                time.sleep(0.5)
+                if check_timesfm_sidecar_health(sidecar_url, timeout=0.5):
+                    logger.info("[TimesFMEngine] TimesFM 3.0 Sidecar is alive and healthy.")
+                    return True
+        except Exception as e:
+            logger.warning(f"[TimesFMEngine] Failed to auto-spawn TimesFM sidecar: {e}")
 
     return False
 
@@ -172,6 +190,7 @@ class TimesFMEngine:
                         "sidecar_url": self.sidecar_url,
                         "device": str(tfm_cfg.get("device", "cpu")),
                         "model_id": str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),
+                        "enabled": bool(self.enabled),
                     },
                     daemon=True,
                     name="TimesFM-Sidecar-AutoSpawner",
