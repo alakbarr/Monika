@@ -116,7 +116,7 @@ async def filter_correlated_proposals(
         ).lower()
         p_sym = str(getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else "") or "")
         grp = get_asset_group(p_sym)
-        if grp not in ("US_EQUITIES", "METALS"):
+        if grp != "US_EQUITIES":
             net_usd_exposure += _get_usd_directional_delta(p_sym, p_dir)
         group_counts[grp] = group_counts.get(grp, 0) + 1
 
@@ -130,8 +130,8 @@ async def filter_correlated_proposals(
             continue
 
         grp = get_asset_group(sym)
-        # US Equities & Metals use dedicated cluster caps/risk multipliers and do not count toward FX USD delta
-        usd_delta = 0 if grp in ("US_EQUITIES", "METALS") else _get_usd_directional_delta(sym, direction)
+        # US Equities use dedicated cluster caps/slot-decay and do not count toward FX USD delta
+        usd_delta = 0 if grp == "US_EQUITIES" else _get_usd_directional_delta(sym, direction)
         max_grp_limit = eff_group_limits.get(grp, 2)
 
         # 1. Systemic Net USD Concentration Check (including open positions)
