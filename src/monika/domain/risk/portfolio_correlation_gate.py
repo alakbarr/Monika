@@ -25,6 +25,8 @@ async def compute_portfolio_correlation_matrix(
 GROUP_POSITION_LIMITS: dict[str, int] = {
     "USD_MAJORS": 3,
     "METALS": 2,
+    "US_EQUITIES": 12,
+    "INDICES": 2,
     "ENERGY": 1,
     "CRYPTO": 1,
 }
@@ -55,10 +57,12 @@ async def filter_correlated_proposals(
     threshold: float = 0.65,
     max_usd_exposure: int = 3,
     as_of: datetime | None = None,
+    settings: dict[str, Any] | None = None,
+    is_paper: bool | None = None,
 ) -> tuple[list, list]:
     """
     Menyaring proposal trade yang berkorelasi tinggi atau menumpuk risiko sistemik USD agregat,
-    dengan memperhitungkan posisi terbuka yang sudah ada di database.
+    dengan memperhitungkan posisi terbuka yang sudah ada di database (isolated is_paper).
     """
     if not actionable_trades:
         return ([], [])
@@ -73,6 +77,8 @@ async def filter_correlated_proposals(
             Position = resolve_model("Position")
             if Position is not None:
                 stmt = select(Position).where(Position.status == "open")
+                if is_paper is not None:
+                    stmt = stmt.where(Position.is_paper == is_paper)
                 res = await session.execute(stmt)
                 open_positions = list(res.scalars().all())
         except Exception:
@@ -81,30 +87,37 @@ async def filter_correlated_proposals(
 
                 repo = get_default_risk_data_provider(session=session)
                 if repo is not None:
-                    open_positions = await repo.get_open_positions(is_paper=False, session=session)
+                    open_positions = await repo.get_open_positions(
+                        is_paper=bool(is_paper) if is_paper is not None else False,
+                        session=session,
+                    )
             except Exception as e:
                 logger.warning(f"Correlation Gate: Failed to query open positions from repository: {e}")
 
     # Calculate starting net USD exposure and sector counts from existing open positions
-    from monika.domain.risk.portfolio_optimizer import DEFAULT_GROUP_MAP
+    from monika.domain.risk.portfolio_optimizer import get_asset_group
 
-    GROUP_POSITION_LIMITS = {
+    risk_cfg = (settings or {}).get("trading", {}).get("risk", {}) if isinstance(settings, dict) else {}
+    eff_group_limits = {
         "USD_MAJORS": 3,
-        "METALS": 2,
+        "METALS": int(risk_cfg.get("metals_max_concurrent", 2)),
+        "US_EQUITIES": int(risk_cfg.get("us_equity_max_concurrent", 12)),
+        "INDICES": 2,
         "ENERGY": 1,
         "CRYPTO": 1,
         "OTHER": 2,
     }
 
     net_usd_exposure = 0
-    group_counts: dict[str, int] = {k: 0 for k in GROUP_POSITION_LIMITS}
+    group_counts: dict[str, int] = {k: 0 for k in eff_group_limits}
     for pos in open_positions:
         p_dir = str(
             getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "") or ""
         ).lower()
         p_sym = str(getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else "") or "")
-        net_usd_exposure += _get_usd_directional_delta(p_sym, p_dir)
-        grp = DEFAULT_GROUP_MAP.get(p_sym.upper(), "OTHER")
+        grp = get_asset_group(p_sym)
+        if grp not in ("US_EQUITIES", "METALS"):
+            net_usd_exposure += _get_usd_directional_delta(p_sym, p_dir)
         group_counts[grp] = group_counts.get(grp, 0) + 1
 
     sorted_trades = sorted(actionable_trades, key=lambda x: x[1].get("confidence") or 0.0, reverse=True)
@@ -116,12 +129,13 @@ async def filter_correlated_proposals(
         if direction not in ("buy", "sell"):
             continue
 
-        usd_delta = _get_usd_directional_delta(sym, direction)
-        grp = DEFAULT_GROUP_MAP.get(sym.upper(), "OTHER")
-        max_grp_limit = GROUP_POSITION_LIMITS.get(grp, 2)
+        grp = get_asset_group(sym)
+        # US Equities & Metals use dedicated cluster caps/risk multipliers and do not count toward FX USD delta
+        usd_delta = 0 if grp in ("US_EQUITIES", "METALS") else _get_usd_directional_delta(sym, direction)
+        max_grp_limit = eff_group_limits.get(grp, 2)
 
         # 1. Systemic Net USD Concentration Check (including open positions)
-        if abs(net_usd_exposure + usd_delta) > max_usd_exposure:
+        if usd_delta != 0 and abs(net_usd_exposure + usd_delta) > max_usd_exposure:
             bias_str = "Long-USD" if (net_usd_exposure + usd_delta) > 0 else "Short-USD"
             reason = f"Systemic concentration cap: aggregate net {bias_str} positions would exceed {max_usd_exposure}."
             logger.info(f"Correlation Gate: Rejected {sym} {direction}. {reason}")
@@ -135,9 +149,13 @@ async def filter_correlated_proposals(
             rejected_trades.append((sym, r, reason))
             continue
 
-        # 2. Pairwise Dynamic Correlation Check against existing open positions
+        # 2b. Pairwise Dynamic Correlation Check against existing open positions
         conflict_found = False
         conflict_reason = ""
+        is_eq_slot_decay = grp == "US_EQUITIES" and bool(
+            r.get("slot_decay_eligible") or r.get("source_strategy_id") == "connors_rsi2_equity"
+        )
+        eq_corr_thresh = max(threshold, 0.90)
 
         for pos in open_positions:
             pos_sym = str(getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else "") or "")
@@ -146,6 +164,8 @@ async def filter_correlated_proposals(
             ).lower()
             if pos_sym.upper() == sym.upper():
                 continue
+            pos_grp = get_asset_group(pos_sym)
+            pair_thresh = eq_corr_thresh if (is_eq_slot_decay and pos_grp == "US_EQUITIES") else threshold
             if session is not None:
                 corr, source = await get_rolling_correlation(session, sym, pos_sym, as_of=as_of)
             else:
@@ -155,7 +175,7 @@ async def filter_correlated_proposals(
                 source = "neutral_fallback"
             same_dir = direction == pos_dir
             effective_corr = corr if same_dir else -corr
-            if effective_corr >= threshold:
+            if effective_corr >= pair_thresh:
                 conflict_found = True
                 conflict_reason = f"Correlated with open position {pos_sym} (effective_corr={effective_corr:.2f}, raw={corr:.2f} [{source}])"
                 break
@@ -171,6 +191,8 @@ async def filter_correlated_proposals(
 
         for kept_sym, kept_r in kept_trades:
             kept_direction = kept_r.get("decision", "wait").lower()
+            kept_grp = get_asset_group(kept_sym)
+            pair_thresh = eq_corr_thresh if (is_eq_slot_decay and kept_grp == "US_EQUITIES") else threshold
             if session is not None:
                 corr, source = await get_rolling_correlation(session, sym, kept_sym, as_of=as_of)
             else:
@@ -185,7 +207,7 @@ async def filter_correlated_proposals(
 
             same_dir = direction == kept_direction
             effective_corr = corr if same_dir else -corr
-            if effective_corr >= threshold:
+            if effective_corr >= pair_thresh:
                 conflict_found = True
                 rel_desc = (
                     f"both {direction}" if same_dir else f"{direction} vs {kept_direction} with negative correlation"

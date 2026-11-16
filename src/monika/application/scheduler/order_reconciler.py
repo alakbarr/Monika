@@ -324,6 +324,7 @@ class OrderReconciler:
 
                 created_pos = None
                 if existing_pos is None:
+                    ord_is_paper = getattr(order, "is_paper", None)
                     created_pos = Position(
                         order_id=order.id,
                         analysis_id=order.analysis_id,
@@ -336,7 +337,9 @@ class OrderReconciler:
                         tp=matched_term_pos.get("tp"),
                         opened_at=matched_term_pos.get("time") or clock.now(),
                         status="open",
-                        is_paper=self.dry_run,
+                        is_paper=bool(ord_is_paper) if ord_is_paper is not None else self.dry_run,
+                        source_strategy_id=getattr(order, "source_strategy_id", None),
+                        decision_source=getattr(order, "decision_source", None),
                     )
                     session.add(created_pos)
                     await session.flush()
@@ -439,6 +442,7 @@ class OrderReconciler:
                 existing_pos = (await session.execute(select(Position).where(or_(*pos_conds)))).scalar_one_or_none()
 
                 if existing_pos is None:
+                    ord_is_paper = getattr(order, "is_paper", None)
                     closed_pos = Position(
                         order_id=order.id,
                         analysis_id=order.analysis_id,
@@ -453,7 +457,9 @@ class OrderReconciler:
                         closed_at=clock.now(),
                         status="closed",
                         pnl=deal_pnl,
-                        is_paper=self.dry_run,
+                        is_paper=bool(ord_is_paper) if ord_is_paper is not None else self.dry_run,
+                        source_strategy_id=getattr(order, "source_strategy_id", None),
+                        decision_source=getattr(order, "decision_source", None),
                     )
                     session.add(closed_pos)
                     await session.flush()
@@ -475,6 +481,7 @@ class OrderReconciler:
                             holding_hours=0.01,
                             was_profitable=deal_pnl > 0,
                             exit_reason="external_terminal_deal_close",
+                            source_strategy_id=getattr(order, "source_strategy_id", None),
                         )
                         session.add(outcome)
                     except Exception as out_err:

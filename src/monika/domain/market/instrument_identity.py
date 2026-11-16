@@ -478,3 +478,26 @@ def get_symbol_for_cot_code(cot_code: str) -> Optional[str]:
     if not cot_code:
         return None
     return COT_CODE_TO_SYMBOL_MAP.get(str(cot_code).strip())
+
+
+def canonical_tick_symbol(symbol: str) -> str:
+    """Normalize symbol for in-memory tick/cache matching while preserving unknown tickers."""
+    clean = (symbol or "").strip().upper().replace("/", "")
+    if not clean:
+        return ""
+    if clean.startswith("#") or clean.endswith(".US") or is_equity_cfd_symbol(clean):
+        return resolve_instrument_identity(clean).canonical_symbol
+    return clean
+
+
+def symbol_query_aliases(symbol: str) -> set[str]:
+    """Return all DB lookup aliases (raw, stripped, #-prefixed, .US) for a symbol."""
+    raw = (symbol or "").strip().upper()
+    if not raw:
+        return set()
+    no_slash = raw.replace("/", "")
+    canon = canonical_tick_symbol(no_slash)
+    aliases = {raw, no_slash, canon}
+    if raw.startswith("#") or no_slash.endswith(".US") or is_equity_cfd_symbol(no_slash):
+        aliases.update({f"#{canon}", f"{canon}.US", f"#{canon}.US"})
+    return {a for a in aliases if a}

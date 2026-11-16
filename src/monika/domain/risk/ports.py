@@ -429,8 +429,17 @@ def register_strategy_factor_family_resolver(resolver: Any) -> None:
     RiskPortRegistry.strategy_factor_family_resolver = resolver
 
 
+_BUILTIN_FACTOR_FAMILIES: dict[str, str] = {
+    "connors_rsi2_equity": "mean_reversion_equity",
+    "asia_brk_metals": "breakout_metals",
+    "metals_donchian_trend": "trend_metals",
+}
+
+
 def get_strategy_factor_family(strategy_id: str | None) -> str:
-    """Resolves factor family for given strategy id via registered resolver."""
+    """Resolves factor family for given strategy id via registered resolver or builtin fallback."""
+    if strategy_id and str(strategy_id) in _BUILTIN_FACTOR_FAMILIES:
+        return _BUILTIN_FACTOR_FAMILIES[str(strategy_id)]
     if RiskPortRegistry.strategy_factor_family_resolver is not None:
         return str(RiskPortRegistry.strategy_factor_family_resolver(strategy_id))
     return "trend"

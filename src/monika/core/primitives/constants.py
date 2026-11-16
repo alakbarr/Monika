@@ -1,5 +1,22 @@
 # Exit reasons yang dianggap sebagai "market outcome" (bukan admin action)
-MARKET_OUTCOME_EXIT_REASONS = ["sl_hit", "tp_hit", "trailing_sl", "breakeven_sl", "partial_tp"]
+MARKET_OUTCOME_EXIT_REASONS = [
+    "sl_hit",
+    "tp_hit",
+    "trailing_sl",
+    "breakeven_sl",
+    "breakeven",
+    "partial_tp",
+    "equity_sma5_d1",
+    "equity_sma5_d1_close_exit",
+    "equity_sma5_d1_max_hold",
+    "max_hold_trading_days",
+    "metals_m15_be65_max_hold",
+    "metals_m15_be65_friday_close",
+    "metals_h4_ema20_trail",
+    "metals_h4_ema20_max_hold",
+    "edge_max_hold",
+    "friday_close",
+]
 
 # Exit reasons yang tidak dihitung dalam win rate
 NON_MARKET_EXIT_REASONS = ["expired_limit", "max_holding_time", "rejected_by_admin"]

@@ -590,7 +590,9 @@ class StrategyRegistry:
                     out.append(sig)
             except Exception as e:
                 logger.warning(f"[{strat_name}] evaluate_all failed for {symbol}: {e}")
-                if hasattr(session, "rollback"):
+                from sqlalchemy.exc import SQLAlchemyError
+
+                if isinstance(e, SQLAlchemyError) and hasattr(session, "rollback"):
                     try:
                         rb = session.rollback()
                         if inspect.isawaitable(rb):

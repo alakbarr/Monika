@@ -101,9 +101,9 @@ class TrailingStopManager:
                 )
 
             # Update in-memory state cache with fresh open symbols
-            open_symbols = {
-                p.symbol.strip().upper().replace("/", "") for p in open_positions if getattr(p, "symbol", None)
-            }
+            from monika.domain.market.instrument_identity import canonical_tick_symbol
+
+            open_symbols = {canonical_tick_symbol(p.symbol) for p in open_positions if getattr(p, "symbol", None)}
             self.state_cache.update_snapshot(open_symbols=open_symbols)
 
             if not open_positions:
@@ -215,41 +215,86 @@ class TrailingStopManager:
             except Exception as e:
                 logger.debug(f"TrailingStopManager: Could not get MT5 live price for ticket {pos.mt5_ticket}: {e}")
 
+        import json
+        from monika.domain.market.instrument_identity import symbol_query_aliases
+
+        override_cfg: Dict[str, Any] = {}
+        raw_ov_early = getattr(pos, "trailing_override_json", None)
+        if isinstance(raw_ov_early, dict):
+            override_cfg = raw_ov_early
+        elif isinstance(raw_ov_early, str) and raw_ov_early:
+            try:
+                parsed_ov = json.loads(raw_ov_early)
+                if isinstance(parsed_ov, dict):
+                    override_cfg = parsed_ov
+            except Exception:
+                override_cfg = {}
+
+        if override_cfg.get("disabled", False) or override_cfg.get("enabled") is False:
+            return {}
+
+        custom_mode = override_cfg.get("mode") if isinstance(override_cfg, dict) else None
+        sym_aliases = symbol_query_aliases(pos.symbol)
+
         if current_price is None:
-            last_bar = (
-                await session.execute(
-                    select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == pos.symbol)
-                    .where(PriceOHLCV.timeframe == self.check_timeframe)
-                    .order_by(PriceOHLCV.timestamp.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            last_bar = None
+            px_tfs: list[str] = []
+            for tf in (self.check_timeframe, "D1", "H4", "H1", "M15"):
+                if tf and tf not in px_tfs:
+                    px_tfs.append(tf)
+            for tf in px_tfs:
+                last_bar = (
+                    await session.execute(
+                        select(PriceOHLCV)
+                        .where(PriceOHLCV.symbol.in_(sym_aliases))
+                        .where(PriceOHLCV.timeframe == tf)
+                        .order_by(PriceOHLCV.timestamp.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if last_bar:
+                    break
 
             if not last_bar:
                 return {}
             current_price = last_bar.close
 
-        # Get ATR
-        atr_row = (
-            await session.execute(
-                select(TechnicalIndicator)
-                .where(TechnicalIndicator.symbol == pos.symbol)
-                .where(TechnicalIndicator.timeframe == self.check_timeframe)
-                .where(TechnicalIndicator.indicator_name == "ATR_14")
-                .order_by(TechnicalIndicator.timestamp.desc())
-                .limit(1)
-            )
-        ).scalar_one_or_none()
+        # Get ATR (with multi-timeframe fallback for D1-only Equity CFDs & H4 Metals)
+        atr_tfs: list[str] = []
+        pref_atr_tfs = (
+            ("D1", self.check_timeframe, "H4", "H1", "M15")
+            if custom_mode == "equity_sma5_d1"
+            else ("H4", self.check_timeframe, "D1", "H1", "M15")
+            if custom_mode == "metals_h4_ema20_trail"
+            else (self.check_timeframe, "D1", "H4", "H1", "M15")
+        )
+        for tf in pref_atr_tfs:
+            if tf and tf not in atr_tfs:
+                atr_tfs.append(tf)
 
-        if not atr_row:
-            return {}
+        atr_row = None
+        for tf in atr_tfs:
+            atr_row = (
+                await session.execute(
+                    select(TechnicalIndicator)
+                    .where(TechnicalIndicator.symbol.in_(sym_aliases))
+                    .where(TechnicalIndicator.timeframe == tf)
+                    .where(TechnicalIndicator.indicator_name == "ATR_14")
+                    .order_by(TechnicalIndicator.timestamp.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if atr_row:
+                break
 
-        import json
-
-        try:
-            atr = float(json.loads(atr_row.value_json))
-        except Exception:
+        atr = 0.0
+        if atr_row:
+            try:
+                atr = float(json.loads(atr_row.value_json))
+            except Exception:
+                if not custom_mode:
+                    return {}
+        elif not custom_mode:
             return {}
 
         entry = pos.entry_price
@@ -282,8 +327,26 @@ class TrailingStopManager:
             except Exception as e:
                 logger.debug(f"Failed to parse trailing_override_json for ticket {pos.mt5_ticket}: {e}")
 
+        custom_handled = False
+        if custom_mode in ("equity_sma5_d1", "metals_m15_be65", "metals_h4_ema20_trail"):
+            custom_handled, custom_sl, custom_reason, early_close_res = await self._evaluate_custom_exit_mode(
+                session=session,
+                pos=pos,
+                override_cfg=override_cfg,
+                current_price=float(current_price),
+                entry=float(entry),
+                current_sl=current_sl,
+                atr=float(atr),
+            )
+            if early_close_res is not None:
+                return early_close_res
+            if custom_sl is not None:
+                new_sl = custom_sl
+                reason = custom_reason
+
         if (
-            static_pips is None
+            not custom_handled
+            and static_pips is None
             and self.settings.get("timesfm", {}).get("volatility_trailing_adjustment", True)
             and not getattr(pos, "trailing_override_json", None)
         ):
@@ -302,7 +365,7 @@ class TrailingStopManager:
                 pass
 
         profit_distance = 0.0
-        if static_pips is not None and static_pips > 0:
+        if not custom_handled and static_pips is not None and static_pips > 0:
             from monika.infrastructure.brokers.broker_adapter import _get_pip_size
 
             pip_size = _get_pip_size(pos.symbol)
@@ -333,7 +396,7 @@ class TrailingStopManager:
                     if trailing_sl < current_sl and (new_sl is None or trailing_sl < new_sl):
                         new_sl = trailing_sl
                         reason = f"static_pips_trailing (profit={profit_distance / pip_size:.1f}p, trail_sl={trailing_sl:.4f})"
-        elif pos.direction == "buy":
+        elif not custom_handled and pos.direction == "buy":
             profit_distance = current_price - entry
             sl_distance = entry - current_sl if current_sl else None
 
@@ -364,7 +427,7 @@ class TrailingStopManager:
                         new_sl = lock_sl
                         reason = f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
 
-        elif pos.direction == "sell":
+        elif not custom_handled and pos.direction == "sell":
             profit_distance = entry - current_price
             sl_distance = current_sl - entry if current_sl else None
 
@@ -531,7 +594,7 @@ class TrailingStopManager:
                             try:
                                 from monika.core.analytics.paper_tracker import PaperTracker
 
-                                tracker = PaperTracker()
+                                tracker = PaperTracker(self.settings)
                                 await tracker.update_paper_trade_sl(session, pos.analysis_id, new_sl)
                             except Exception as e:
                                 logger.debug(f"Paper trade SL sync failed (non-fatal): {e}")
@@ -551,6 +614,324 @@ class TrailingStopManager:
                         tracked.is_modifying = False
 
         return {}
+
+    async def _close_position_with_paper_sync(
+        self,
+        session: AsyncSession,
+        pos: Position,
+        *,
+        requested_by: str,
+        reason: str,
+        exit_price: float,
+    ) -> bool:
+        """Close MT5/broker position cleanly and mirror exit to linked PaperTradeRecord."""
+        close_ok = False
+        if self.execution_service and pos.mt5_ticket:
+            try:
+                res = await self.execution_service.close_position_by_ticket(
+                    pos.mt5_ticket,
+                    requested_by=requested_by,
+                    reason=reason,
+                )
+                close_ok = bool(isinstance(res, dict) and res.get("success"))
+            except Exception as close_err:
+                logger.error(
+                    f"[TrailingStopManager] Close failed for {pos.symbol} ticket={pos.mt5_ticket}: {close_err}"
+                )
+                close_ok = False
+        elif getattr(pos, "is_paper", False):
+            close_ok = True
+
+        if close_ok and getattr(pos, "is_paper", False):
+            from monika.domain.risk.position_math import validated_stop_distance
+            from monika.infrastructure.database.models import PaperTradeRecord
+
+            now_utc = clock.now()
+            if now_utc.tzinfo is None:
+                now_utc = now_utc.replace(tzinfo=timezone.utc)
+            pos.status = "closed"
+            pos.closed_at = now_utc
+            if pos.analysis_id:
+                pt = (
+                    await session.execute(
+                        select(PaperTradeRecord)
+                        .where(PaperTradeRecord.analysis_id == pos.analysis_id)
+                        .where(PaperTradeRecord.status == "open")
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if pt:
+                    init_sl = pt.initial_stop_loss if pt.initial_stop_loss is not None else pt.stop_loss
+                    sl_dist = validated_stop_distance(pt.direction, pt.entry_price, init_sl)
+                    risk_pct = pt.initial_risk_pct if pt.initial_risk_pct is not None else pt.risk_pct
+                    if sl_dist and risk_pct and float(risk_pct) > 0:
+                        move = (
+                            float(exit_price) - float(pt.entry_price)
+                            if pt.direction == "buy"
+                            else float(pt.entry_price) - float(exit_price)
+                        )
+                        pt.pnl_pct = round((move / sl_dist) * float(risk_pct), 4)
+                        pt.accounting_status = "ok"
+                    else:
+                        pt.pnl_pct = None
+                        pt.accounting_status = "invalid_initial_stop"
+                    pt.status = "closed"
+                    pt.closed_at = now_utc
+                    pt.exit_price = float(exit_price)
+                    pt.exit_reason = reason[:100]
+            await session.commit()
+        elif close_ok:
+            await session.commit()
+        return close_ok
+
+    async def _evaluate_custom_exit_mode(
+        self,
+        *,
+        session: AsyncSession,
+        pos: Position,
+        override_cfg: Dict[str, Any],
+        current_price: float,
+        entry: float,
+        current_sl: Optional[float],
+        atr: float,
+    ) -> tuple[bool, Optional[float], str, Optional[dict[str, Any]]]:
+        """Handle deterministic exit modes (equity_sma5_d1, metals_m15_be65, metals_h4_ema20_trail)."""
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+
+        from monika.core.validation.data_validator import _is_nyse_holiday
+        from monika.domain.market.instrument_identity import symbol_query_aliases
+        from monika.infrastructure.database.models import AssetAnalysis
+
+        mode = str(override_cfg.get("mode") or "")
+        now_utc = clock.now()
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+
+        age_hours = 0.0
+        if getattr(pos, "opened_at", None):
+            opened = pos.opened_at.replace(tzinfo=timezone.utc) if pos.opened_at.tzinfo is None else pos.opened_at
+            age_hours = max(0.0, (now_utc - opened).total_seconds() / 3600.0)
+
+        sym_aliases = symbol_query_aliases(pos.symbol)
+
+        async def _resolve_risk_distance() -> float:
+            orig_sl = override_cfg.get("initial_sl")
+            if isinstance(orig_sl, (int, float)) and not isinstance(orig_sl, bool) and float(orig_sl) > 0:
+                return abs(entry - float(orig_sl))
+            if getattr(pos, "analysis_id", None):
+                ana_sl = (
+                    await session.execute(select(AssetAnalysis.stop_loss).where(AssetAnalysis.id == pos.analysis_id))
+                ).scalar_one_or_none()
+                if isinstance(ana_sl, (int, float)) and not isinstance(ana_sl, bool) and float(ana_sl) > 0:
+                    return abs(entry - float(ana_sl))
+            if current_sl is not None and current_sl > 0:
+                return abs(entry - float(current_sl))
+            return 0.0
+
+        if mode == "equity_sma5_d1":
+            ny_tz = ZoneInfo("America/New_York")
+            now_ny = now_utc.astimezone(ny_tz)
+            max_days = int(override_cfg.get("max_hold_trading_days", 4))
+            trading_days_held = 0
+            if getattr(pos, "opened_at", None):
+                opened = pos.opened_at.replace(tzinfo=timezone.utc) if pos.opened_at.tzinfo is None else pos.opened_at
+                opened_ny = opened.astimezone(ny_tz)
+                cur_d = opened_ny.date()
+                while cur_d < now_ny.date():
+                    cur_d += timedelta(days=1)
+                    if cur_d.weekday() < 5 and not _is_nyse_holiday(cur_d):
+                        trading_days_held += 1
+                if cur_d == now_ny.date() and now_ny.date() > opened_ny.date():
+                    if (now_ny.hour < 15 or (now_ny.hour == 15 and now_ny.minute < 55)) and trading_days_held > 0:
+                        trading_days_held -= 1
+
+            d1_rows = list(
+                (
+                    await session.execute(
+                        select(PriceOHLCV)
+                        .where(PriceOHLCV.symbol.in_(sym_aliases))
+                        .where(PriceOHLCV.timeframe == "D1")
+                        .where(PriceOHLCV.timestamp <= now_utc)
+                        .order_by(PriceOHLCV.timestamp.desc())
+                        .limit(12)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            d1_asc = list(reversed(d1_rows))
+            closed_d1: list[Any] = []
+            for bar in d1_asc:
+                bt = getattr(bar, "timestamp", None)
+                if bt is not None:
+                    bt_utc = bt.replace(tzinfo=timezone.utc) if bt.tzinfo is None else bt
+                    bt_ny = bt_utc.astimezone(ny_tz)
+                    if (
+                        bt_ny.date() == now_ny.date()
+                        and now_ny.weekday() < 5
+                        and (now_ny.hour < 15 or (now_ny.hour == 15 and now_ny.minute < 55))
+                    ):
+                        continue
+                closed_d1.append(bar)
+
+            exit_reason: Optional[str] = None
+            if trading_days_held >= max_days:
+                exit_reason = f"equity_sma5_d1_max_hold ({trading_days_held}d >= {max_days}d)"
+            elif len(closed_d1) >= 5:
+                sma5 = sum(float(b.close) for b in closed_d1[-5:]) / 5.0
+                last_d1_close = float(closed_d1[-1].close)
+                if (pos.direction == "buy" and last_d1_close > sma5) or (
+                    pos.direction == "sell" and last_d1_close < sma5
+                ):
+                    exit_reason = f"equity_sma5_d1_close_exit (close={last_d1_close:.2f} vs sma5={sma5:.2f})"
+
+            if exit_reason:
+                ok = await self._close_position_with_paper_sync(
+                    session,
+                    pos,
+                    requested_by="trailing_stop_manager_equity_sma5",
+                    reason=exit_reason,
+                    exit_price=current_price,
+                )
+                return (
+                    True,
+                    None,
+                    exit_reason,
+                    {
+                        "symbol": pos.symbol,
+                        "ticket": pos.mt5_ticket,
+                        "action": "closed",
+                        "reason": exit_reason,
+                        "success": ok,
+                    },
+                )
+            return True, None, "", None
+
+        if mode == "metals_m15_be65":
+            max_hold_hours = float(override_cfg.get("max_hold_hours", 12.0))
+            friday_cutoff = str(override_cfg.get("friday_close_utc", "20:30"))
+            min_int = now_utc.minute if isinstance(getattr(now_utc, "minute", None), int) else 0
+            is_friday_cutoff = now_utc.weekday() == 4 and f"{now_utc.hour:02d}:{min_int:02d}" >= friday_cutoff
+            if age_hours >= max_hold_hours or is_friday_cutoff:
+                close_reason = (
+                    f"metals_m15_be65_friday_close ({friday_cutoff} UTC)"
+                    if is_friday_cutoff
+                    else f"metals_m15_be65_max_hold ({age_hours:.1f}h >= {max_hold_hours:.1f}h)"
+                )
+                ok = await self._close_position_with_paper_sync(
+                    session,
+                    pos,
+                    requested_by="trailing_stop_manager_metals_be65",
+                    reason=close_reason,
+                    exit_price=current_price,
+                )
+                return (
+                    True,
+                    None,
+                    close_reason,
+                    {
+                        "symbol": pos.symbol,
+                        "ticket": pos.mt5_ticket,
+                        "action": "closed",
+                        "reason": close_reason,
+                        "success": ok,
+                    },
+                )
+
+            risk_dist = await _resolve_risk_distance()
+            be_trigger_r = float(override_cfg.get("be_trigger_r", 0.65))
+            be_lock_r = float(override_cfg.get("be_lock_r", 0.15))
+            if risk_dist > 0:
+                if pos.direction == "buy" and (current_price - entry) >= (be_trigger_r * risk_dist):
+                    be_sl = entry + (be_lock_r * risk_dist)
+                    if be_sl > (current_sl or 0.0):
+                        return True, be_sl, f"metals_m15_be65 (+{be_lock_r:.2f}R BE @ +{be_trigger_r:.2f}R)", None
+                elif pos.direction == "sell" and (entry - current_price) >= (be_trigger_r * risk_dist):
+                    be_sl = entry - (be_lock_r * risk_dist)
+                    if current_sl is None or current_sl <= 0 or be_sl < current_sl:
+                        return True, be_sl, f"metals_m15_be65 (+{be_lock_r:.2f}R BE @ +{be_trigger_r:.2f}R)", None
+            return True, None, "", None
+
+        if mode == "metals_h4_ema20_trail":
+            max_hold_hours = float(override_cfg.get("max_hold_hours", 192.0))
+            if age_hours >= max_hold_hours:
+                close_reason = f"metals_h4_ema20_max_hold ({age_hours:.1f}h >= {max_hold_hours:.1f}h)"
+                ok = await self._close_position_with_paper_sync(
+                    session,
+                    pos,
+                    requested_by="trailing_stop_manager_h4_ema20",
+                    reason=close_reason,
+                    exit_price=current_price,
+                )
+                return (
+                    True,
+                    None,
+                    close_reason,
+                    {
+                        "symbol": pos.symbol,
+                        "ticket": pos.mt5_ticket,
+                        "action": "closed",
+                        "reason": close_reason,
+                        "success": ok,
+                    },
+                )
+
+            risk_dist = await _resolve_risk_distance()
+            trail_trigger_r = float(override_cfg.get("trail_trigger_r", 1.2))
+            ema_period = int(override_cfg.get("trail_ema_period", 20))
+            trail_atr_mult = float(override_cfg.get("trail_atr_mult", 0.5))
+            profit_dist = (current_price - entry) if pos.direction == "buy" else (entry - current_price)
+            if risk_dist <= 0 or profit_dist < (trail_trigger_r * risk_dist):
+                return True, None, "", None
+
+            cur_h4_bucket = now_utc.replace(hour=(now_utc.hour // 4) * 4, minute=0, second=0, microsecond=0)
+            h4_rows = list(
+                (
+                    await session.execute(
+                        select(PriceOHLCV)
+                        .where(PriceOHLCV.symbol.in_(sym_aliases))
+                        .where(PriceOHLCV.timeframe == "H4")
+                        .where(PriceOHLCV.timestamp < cur_h4_bucket)
+                        .order_by(PriceOHLCV.timestamp.desc())
+                        .limit(ema_period + 30)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            h4_asc = list(reversed(h4_rows))
+            if len(h4_asc) < ema_period:
+                return True, None, "", None
+
+            closes = [float(b.close) for b in h4_asc]
+            alpha = 2.0 / (ema_period + 1)
+            ema_val = sum(closes[:ema_period]) / float(ema_period)
+            for c in closes[ema_period:]:
+                ema_val = alpha * c + (1.0 - alpha) * ema_val
+
+            h4_atr = atr if atr > 0 else 0.0
+            if h4_atr <= 0 and len(h4_asc) >= 15:
+                trs = []
+                for idx in range(1, len(h4_asc)):
+                    hi = float(h4_asc[idx].high)
+                    lo = float(h4_asc[idx].low)
+                    pc = float(h4_asc[idx - 1].close)
+                    trs.append(max(hi - lo, abs(hi - pc), abs(lo - pc)))
+                if trs:
+                    h4_atr = sum(trs[-14:]) / float(len(trs[-14:]))
+
+            if pos.direction == "buy":
+                trail_sl = ema_val - (trail_atr_mult * h4_atr)
+                if trail_sl > (current_sl or 0.0) and trail_sl < current_price:
+                    return True, trail_sl, f"metals_h4_ema20_trail (EMA20={ema_val:.3f}, ATR={h4_atr:.3f})", None
+            elif pos.direction == "sell":
+                trail_sl = ema_val + (trail_atr_mult * h4_atr)
+                if (current_sl is None or current_sl <= 0 or trail_sl < current_sl) and trail_sl > current_price:
+                    return True, trail_sl, f"metals_h4_ema20_trail (EMA20={ema_val:.3f}, ATR={h4_atr:.3f})", None
+            return True, None, "", None
+
+        return False, None, "", None
 
     async def start(self) -> None:
         """Looping pemantauan trailing stop (continuous)."""
@@ -619,7 +1000,9 @@ class TrailingStopManager:
         if not symbol:
             return
 
-        sym_clean = symbol.strip().upper().replace("/", "")
+        from monika.domain.market.instrument_identity import canonical_tick_symbol, symbol_query_aliases
+
+        sym_clean = canonical_tick_symbol(symbol)
 
         # If emulator is already tracking this symbol in memory and returned no adjustments,
         # the tick was fully evaluated in RAM -> return immediately (0 DB sessions).
@@ -657,7 +1040,9 @@ class TrailingStopManager:
                 positions = (
                     (
                         await session.execute(
-                            select(Position).where(Position.symbol == sym_clean).where(Position.status == "open")
+                            select(Position)
+                            .where(Position.symbol.in_(symbol_query_aliases(symbol)))
+                            .where(Position.status == "open")
                         )
                     )
                     .scalars()
@@ -695,16 +1080,20 @@ class TrailingStopManager:
                     if pos.mt5_ticket and pos.entry_price and pos.sl:
                         try:
                             pos_atr = 0.0
-                            atr_row = (
-                                await session.execute(
-                                    select(TechnicalIndicator)
-                                    .where(TechnicalIndicator.symbol == pos.symbol)
-                                    .where(TechnicalIndicator.timeframe == self.check_timeframe)
-                                    .where(TechnicalIndicator.indicator_name == "ATR_14")
-                                    .order_by(TechnicalIndicator.timestamp.desc())
-                                    .limit(1)
-                                )
-                            ).scalar_one_or_none()
+                            atr_row = None
+                            for tf in (self.check_timeframe, "H4", "D1", "H1", "M15"):
+                                atr_row = (
+                                    await session.execute(
+                                        select(TechnicalIndicator)
+                                        .where(TechnicalIndicator.symbol.in_(symbol_query_aliases(pos.symbol)))
+                                        .where(TechnicalIndicator.timeframe == tf)
+                                        .where(TechnicalIndicator.indicator_name == "ATR_14")
+                                        .order_by(TechnicalIndicator.timestamp.desc())
+                                        .limit(1)
+                                    )
+                                ).scalar_one_or_none()
+                                if atr_row:
+                                    break
                             if atr_row:
                                 import json
 
@@ -712,6 +1101,13 @@ class TrailingStopManager:
                                     pos_atr = float(json.loads(atr_row.value_json))
                                 except Exception:
                                     pass
+
+                            emu_meta: dict[str, Any] = {
+                                "initial_sl": float(pos.sl),
+                            }
+                            raw_tick_ov = getattr(pos, "trailing_override_json", None)
+                            if isinstance(raw_tick_ov, str) and raw_tick_ov:
+                                emu_meta["trailing_override_json"] = raw_tick_ov
 
                             await self.order_emulator.register_position(
                                 ticket=int(pos.mt5_ticket),
@@ -723,6 +1119,7 @@ class TrailingStopManager:
                                 current_tp=float(pos.tp) if pos.tp else None,
                                 analysis_id=pos.analysis_id,
                                 pair_group_id=pos.pair_group_id,
+                                metadata=emu_meta,
                             )
                         except Exception:
                             pass

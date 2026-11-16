@@ -191,6 +191,10 @@ class ClientOrderEmulator:
             return 2
         elif "XAG" in clean_sym or "SILVER" in clean_sym:
             return 3
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+        if is_equity_cfd_symbol(symbol):
+            return 2
         return 5
 
     def subscribe(self, event_bus: EventBus) -> None:
@@ -221,7 +225,9 @@ class ClientOrderEmulator:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> TrackedPosition:
         """Daftarkan posisi aktif ke emulator in-memory."""
-        sym_clean = symbol.strip().upper().replace("/", "")
+        from monika.domain.market.instrument_identity import canonical_tick_symbol
+
+        sym_clean = canonical_tick_symbol(symbol)
         dir_clean = direction.strip().lower()
 
         async with self._lock:
@@ -296,6 +302,8 @@ class ClientOrderEmulator:
         Sinkronkan daftar posisi dari DB/MT5 dengan posisi in-memory.
         Menghapus posisi yang sudah tutup dan memperbarui parameter posisi aktif.
         """
+        from monika.domain.market.instrument_identity import canonical_tick_symbol
+
         atr_map = atr_lookup or {}
         active_tickets = set()
 
@@ -311,12 +319,23 @@ class ClientOrderEmulator:
             tp = float(getattr(p, "tp", 0.0) or 0.0) if getattr(p, "tp", None) else None
             analysis_id = getattr(p, "analysis_id", None)
             pair_group_id = getattr(p, "pair_group_id", None)
-            atr = atr_map.get(sym.strip().upper().replace("/", ""), 0.0)
+            raw_key = sym.strip().upper().replace("/", "")
+            canon_key = canonical_tick_symbol(sym)
+            atr = atr_map.get(raw_key, atr_map.get(canon_key, 0.0))
 
             curr = self.get_tracked_position(int(t))
             pos_atr = atr if atr > 0 else (curr.atr if curr else 0.0)
 
-            await self.register_position(
+            meta_updates: Dict[str, Any] = {}
+            raw_ov = getattr(p, "trailing_override_json", None)
+            if isinstance(raw_ov, (str, dict)) and raw_ov:
+                meta_updates["trailing_override_json"] = raw_ov
+            if curr and "initial_sl" in (curr.metadata or {}):
+                meta_updates["initial_sl"] = curr.metadata["initial_sl"]
+            elif sl > 0:
+                meta_updates["initial_sl"] = sl
+
+            pos = await self.register_position(
                 ticket=int(t),
                 symbol=sym,
                 direction=direction,
@@ -326,7 +345,10 @@ class ClientOrderEmulator:
                 current_tp=tp,
                 analysis_id=analysis_id,
                 pair_group_id=pair_group_id,
+                metadata=meta_updates or None,
             )
+            if meta_updates:
+                pos.metadata.update(meta_updates)
 
         # Unregister orphaned tickets
         async with self._lock:
@@ -348,7 +370,9 @@ class ClientOrderEmulator:
         if not symbol:
             return []
 
-        sym_clean = symbol.strip().upper().replace("/", "")
+        from monika.domain.market.instrument_identity import canonical_tick_symbol
+
+        sym_clean = canonical_tick_symbol(symbol)
         bid = float(getattr(event, "bid", 0.0) or 0.0)
         ask = float(getattr(event, "ask", 0.0) or 0.0)
         last_price = float(getattr(event, "last", 0.0) or 0.0)
@@ -390,77 +414,125 @@ class ClientOrderEmulator:
             pos.high_watermark = max(pos.high_watermark, current_price)
             pos.low_watermark = min(pos.low_watermark, current_price)
 
-        atr = pos.atr
-        if atr <= 0:
-            return None
-
         entry = pos.entry_price
         current_sl = pos.current_sl
         new_sl: Optional[float] = None
         reason = ""
-        min_step = self.min_trail_step_atr * atr
 
-        if pos.direction == "buy":
-            profit_distance = current_price - entry
+        # Honor per-ticket trailing_override_json custom strategy modes before generic ATR trailing
+        override_cfg: Dict[str, Any] = {}
+        raw_meta = getattr(pos, "metadata", None)
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        raw_ov = meta.get("trailing_override") or meta.get("trailing_override_json")
+        if isinstance(raw_ov, dict):
+            override_cfg = raw_ov
+        elif isinstance(raw_ov, str) and raw_ov:
+            import json
 
-            # 1. Breakeven condition
-            if profit_distance >= (self.breakeven_atr_multiple * atr):
-                be_sl = entry + (self.spread_buffer_atr * atr)
-                if be_sl > current_sl:
-                    new_sl = be_sl
-                    reason = (
-                        f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
-                    )
+            try:
+                parsed_ov = json.loads(raw_ov)
+                if isinstance(parsed_ov, dict):
+                    override_cfg = parsed_ov
+            except Exception:
+                override_cfg = {}
 
-            # 2. Trailing stop condition
-            if profit_distance >= (self.trailing_activation_atr_multiple * atr):
-                trail_sl = pos.high_watermark - (self.trail_atr_multiple * atr)
-                if (trail_sl - current_sl) >= min_step and (new_sl is None or trail_sl > new_sl):
-                    new_sl = trail_sl
-                    reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
+        if override_cfg.get("disabled") or override_cfg.get("enabled") is False:
+            return None
 
-            # 3. Near-TP profit ratchet lock
-            curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
-            if curr_tp is not None and curr_tp > entry:
-                tp_dist = curr_tp - entry
-                if profit_distance >= (0.90 * tp_dist):
-                    lock_sl = entry + (0.45 * tp_dist)
-                    if lock_sl > (new_sl or current_sl):
-                        new_sl = lock_sl
-                        reason = f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
+        custom_mode = override_cfg.get("mode")
+        if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail"):
+            return None
 
-        elif pos.direction == "sell":
-            profit_distance = entry - current_price
+        atr = pos.atr
+        if custom_mode == "metals_m15_be65":
+            initial_sl = float(meta.get("initial_sl") or current_sl or 0.0)
+            risk_dist = abs(entry - initial_sl)
+            be_trigger_r = float(override_cfg.get("be_trigger_r", 0.65))
+            be_lock_r = float(override_cfg.get("be_lock_r", 0.15))
+            if risk_dist > 0.0 and not pos.breakeven_activated:
+                if pos.direction == "buy":
+                    profit_distance = current_price - entry
+                    if profit_distance >= (be_trigger_r * risk_dist):
+                        be_sl = entry + (be_lock_r * risk_dist)
+                        if be_sl > current_sl:
+                            new_sl = be_sl
+                            reason = f"be_triggered metals_m15_be65 (+{be_lock_r:.2f}R @ +{be_trigger_r:.2f}R)"
+                elif pos.direction == "sell":
+                    profit_distance = entry - current_price
+                    if profit_distance >= (be_trigger_r * risk_dist):
+                        be_sl = entry - (be_lock_r * risk_dist)
+                        if current_sl <= 0 or be_sl < current_sl:
+                            new_sl = be_sl
+                            reason = f"be_triggered metals_m15_be65 (+{be_lock_r:.2f}R @ +{be_trigger_r:.2f}R)"
+            if new_sl is None:
+                return None
+        else:
+            if atr <= 0:
+                return None
 
-            # 1. Breakeven condition
-            if profit_distance >= (self.breakeven_atr_multiple * atr):
-                be_sl = entry - (self.spread_buffer_atr * atr)
-                if be_sl < current_sl:
-                    new_sl = be_sl
-                    reason = (
-                        f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
-                    )
+            min_step = self.min_trail_step_atr * atr
 
-            # 2. Trailing stop condition
-            if profit_distance >= (self.trailing_activation_atr_multiple * atr):
-                trail_sl = pos.low_watermark + (self.trail_atr_multiple * atr)
-                if (current_sl - trail_sl) >= min_step and (new_sl is None or trail_sl < new_sl):
-                    new_sl = trail_sl
-                    reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
+            if pos.direction == "buy":
+                profit_distance = current_price - entry
 
-            # 3. Near-TP profit ratchet lock
-            curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
-            if curr_tp is not None and curr_tp < entry:
-                tp_dist = entry - curr_tp
-                if profit_distance >= (0.90 * tp_dist):
-                    lock_sl = entry - (0.45 * tp_dist)
-                    if lock_sl < (new_sl or current_sl):
-                        new_sl = lock_sl
-                        reason = f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
+                # 1. Breakeven condition
+                if profit_distance >= (self.breakeven_atr_multiple * atr):
+                    be_sl = entry + (self.spread_buffer_atr * atr)
+                    if be_sl > current_sl:
+                        new_sl = be_sl
+                        reason = f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
+
+                # 2. Trailing stop condition
+                if profit_distance >= (self.trailing_activation_atr_multiple * atr):
+                    trail_sl = pos.high_watermark - (self.trail_atr_multiple * atr)
+                    if (trail_sl - current_sl) >= min_step and (new_sl is None or trail_sl > new_sl):
+                        new_sl = trail_sl
+                        reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
+
+                # 3. Near-TP profit ratchet lock
+                curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
+                if curr_tp is not None and curr_tp > entry:
+                    tp_dist = curr_tp - entry
+                    if profit_distance >= (0.90 * tp_dist):
+                        lock_sl = entry + (0.45 * tp_dist)
+                        if lock_sl > (new_sl or current_sl):
+                            new_sl = lock_sl
+                            reason = (
+                                f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
+                            )
+
+            elif pos.direction == "sell":
+                profit_distance = entry - current_price
+
+                # 1. Breakeven condition
+                if profit_distance >= (self.breakeven_atr_multiple * atr):
+                    be_sl = entry - (self.spread_buffer_atr * atr)
+                    if be_sl < current_sl:
+                        new_sl = be_sl
+                        reason = f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
+
+                # 2. Trailing stop condition
+                if profit_distance >= (self.trailing_activation_atr_multiple * atr):
+                    trail_sl = pos.low_watermark + (self.trail_atr_multiple * atr)
+                    if (current_sl - trail_sl) >= min_step and (new_sl is None or trail_sl < new_sl):
+                        new_sl = trail_sl
+                        reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
+
+                # 3. Near-TP profit ratchet lock
+                curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
+                if curr_tp is not None and curr_tp < entry:
+                    tp_dist = entry - curr_tp
+                    if profit_distance >= (0.90 * tp_dist):
+                        lock_sl = entry - (0.45 * tp_dist)
+                        if lock_sl < (new_sl or current_sl):
+                            new_sl = lock_sl
+                            reason = (
+                                f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
+                            )
         if new_sl is not None:
             # Financial Fortress: Physical Directional Sanity & Minimum Breathing Room Invariant
             min_stop_distance = float(self.settings.get("stops_level", 0.0) or 0.0)
-            min_buffer = max(min_stop_distance, 0.25 * atr)
+            min_buffer = max(min_stop_distance, 0.25 * atr if atr > 0 else 0.0001)
 
             if pos.direction == "buy" and new_sl >= (current_price - min_buffer):
                 logger.error(

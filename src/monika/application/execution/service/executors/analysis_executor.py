@@ -137,6 +137,15 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
         """Create a Position record in DB after successful MT5 order via TradeAuditLogger."""
         from monika.infrastructure.brokers.audit_logger import TradeAuditLogger
 
+        t_json = getattr(analysis, "_trailing_override_json", None)
+        if not t_json:
+            t_meta = getattr(analysis, "_trade_meta", None)
+            if isinstance(t_meta, dict):
+                t_json = t_meta.get("trailing_override_json")
+                if not t_json and isinstance(t_meta.get("trailing_override"), dict):
+                    import json
+
+                    t_json = json.dumps(t_meta["trailing_override"])
         return await TradeAuditLogger.save_position(
             session=session,
             analysis=analysis,
@@ -146,6 +155,7 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
             pair_group_id=pair_group_id,
             auto_commit=auto_commit,
             order_id=order_id,
+            trailing_override_json=str(t_json) if t_json else None,
         )
 
     async def _log_result(

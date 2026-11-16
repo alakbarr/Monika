@@ -25,16 +25,7 @@ from monika.infrastructure.database.models import ActivityLog, EconomicCalendar,
 
 logger = logging.getLogger("TradingAgent.PositionGuardian")
 
-# Mata uang yang terkait dengan setiap instrumen (untuk pencocokan event kalender)
-SYMBOL_CURRENCIES = {
-    "XAUUSD": ["USD", "XAU"],
-    "EURUSD": ["USD", "EUR"],
-    "GBPUSD": ["USD", "GBP"],
-    "USDJPY": ["USD", "JPY"],
-    "AUDUSD": ["USD", "AUD"],
-    "XTIUSD": ["USD", "OIL"],
-    "BTCUSD": ["USD", "BTC"],
-}
+# Centralized currency mapping imported on-demand from monika.domain.market.currency_utils
 
 
 class PositionGuardian:
@@ -130,14 +121,16 @@ class PositionGuardian:
                 .all()
             )
 
+            from monika.domain.market.instrument_identity import canonical_tick_symbol
+
             # Update in-memory state cache snapshot
             open_syms = {
-                p.symbol.strip().upper().replace("/", "")
+                canonical_tick_symbol(p.symbol)
                 for p in all_active_positions
                 if getattr(p, "status", "") == "open" and getattr(p, "symbol", None)
             }
             orphan_syms = {
-                p.symbol.strip().upper().replace("/", "")
+                canonical_tick_symbol(p.symbol)
                 for p in all_active_positions
                 if getattr(p, "status", "") == "orphan_pending_close" and getattr(p, "symbol", None)
             }
@@ -205,6 +198,20 @@ class PositionGuardian:
 
             # Fast-path Jev Threat Assessment for active positions (sub-100ms)
             for pos in open_positions:
+                raw_ov = getattr(pos, "trailing_override_json", None)
+                if isinstance(raw_ov, str) and raw_ov:
+                    try:
+                        import json as _json
+
+                        ov = _json.loads(raw_ov)
+                        if isinstance(ov, dict) and ov.get("mode") in (
+                            "equity_sma5_d1",
+                            "metals_m15_be65",
+                            "metals_h4_ema20_trail",
+                        ):
+                            continue
+                    except Exception:
+                        pass
                 try:
                     cur_px = None
                     mt5_cli = getattr(self, "mt5", None)
@@ -230,13 +237,29 @@ class PositionGuardian:
                     logger.debug(f"[PositionGuardian] Jev position threat check skipped: {jev_threat_err}")
 
             if upcoming_events:
+                import json as _json
+
+                from monika.domain.market.currency_utils import get_symbol_currencies
+
                 # Check which positions are exposed to upcoming events
                 for pos in open_positions:
                     if pos.pair_group_id:
                         continue  # Paired positions managed by orphan check above
 
-                    pos_currencies = SYMBOL_CURRENCIES.get(pos.symbol, ["USD"])
+                    ov_cfg: dict[str, Any] = {}
+                    raw_ov = getattr(pos, "trailing_override_json", None)
+                    if isinstance(raw_ov, str) and raw_ov:
+                        try:
+                            parsed_ov = _json.loads(raw_ov)
+                            if isinstance(parsed_ov, dict):
+                                ov_cfg = parsed_ov
+                        except Exception:
+                            ov_cfg = {}
+
+                    pos_currencies = get_symbol_currencies(pos.symbol)
                     for event in upcoming_events:
+                        if ov_cfg.get("exempt_usd_news_close") and event.currency == "USD":
+                            continue
                         if event.event_time is not None and event.currency in pos_currencies:
                             minutes_to_event = (event.event_time - now).total_seconds() / 60
                             action = await self._protect_position(session, pos, event, minutes_to_event)
@@ -482,14 +505,49 @@ class PositionGuardian:
             strategy in ("close_positions", "close_if_profitable")
         )
 
+        from monika.core.config.settings import get_paper_trading_config
+
+        current_is_paper = bool(get_paper_trading_config(self.settings).get("enabled", True))
         async with get_session() as session:
-            open_positions = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+            open_positions = (
+                (
+                    await session.execute(
+                        select(Position).where(Position.status == "open").where(Position.is_paper == current_is_paper)
+                    )
+                )
+                .scalars()
+                .all()
+            )
 
             raw_exempted = weekend_cfg.get("exempted_symbols") or ["BTCUSD", "ETHUSD"]
             exempted = {s.upper() for s in raw_exempted}
             # 24/7 crypto assets trade continuously and are never subject to forex weekend gaps
             exempted.update({"BTCUSD", "ETHUSD", "SOLUSD", "LTCUSD"})
-            at_risk = [p for p in open_positions if (p.symbol or "").upper() not in exempted]
+            min_int = now.minute if isinstance(getattr(now, "minute", None), int) else 0
+            hhmm_now = f"{hour:02d}:{min_int:02d}"
+
+            import json as _json
+
+            at_risk = []
+            for p in open_positions:
+                p_is_paper = getattr(p, "is_paper", None)
+                if isinstance(p_is_paper, bool) and p_is_paper != current_is_paper:
+                    continue
+                if (p.symbol or "").upper() in exempted:
+                    continue
+                raw_ov = getattr(p, "trailing_override_json", None)
+                if isinstance(raw_ov, str) and raw_ov:
+                    try:
+                        ov = _json.loads(raw_ov)
+                        if isinstance(ov, dict):
+                            if ov.get("exempt_friday_close"):
+                                continue
+                            cutoff = ov.get("friday_close_utc")
+                            if isinstance(cutoff, str) and cutoff and hhmm_now < cutoff:
+                                continue
+                    except Exception:
+                        pass
+                at_risk.append(p)
 
             if not at_risk:
                 return {"positions_at_risk": 0}
@@ -599,7 +657,9 @@ class PositionGuardian:
         if not symbol:
             return
 
-        sym_clean = symbol.strip().upper().replace("/", "")
+        from monika.domain.market.instrument_identity import canonical_tick_symbol, symbol_query_aliases
+
+        sym_clean = canonical_tick_symbol(symbol)
 
         # Throttle checks per symbol to at most once per second to prevent DB pool thrashing
         if not hasattr(self, "_last_tick_check"):
@@ -678,7 +738,7 @@ class PositionGuardian:
                     (
                         await session.execute(
                             select(Position)
-                            .where(Position.symbol == sym_clean)
+                            .where(Position.symbol.in_(symbol_query_aliases(symbol)))
                             .where(Position.status.in_(["open", "orphan_pending_close"]))
                         )
                     )

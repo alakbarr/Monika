@@ -216,10 +216,23 @@ class FortressAdmissionValidator:
 
         # 3. Active direction checks
         if proposal.direction in ("BUY", "SELL"):
+            max_lot_ceiling = 50.0
+            try:
+                from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+                from monika.domain.risk.position_sizing import get_instrument_spec
+
+                if is_equity_cfd_symbol(proposal.symbol):
+                    spec = get_instrument_spec(proposal.symbol)
+                    max_lot_ceiling = max(50.0, float(getattr(spec, "max_lot", 500.0) or 500.0))
+            except Exception:
+                pass
+
             if proposal.lot_size <= 0.0:
                 rejections.append(f"Lot size must be positive, got {proposal.lot_size}")
-            elif proposal.lot_size > 50.0:  # Absolute safety ceiling
-                rejections.append(f"Lot size exceeds absolute fortress ceiling (50.0 lots): {proposal.lot_size}")
+            elif proposal.lot_size > max_lot_ceiling:  # Absolute safety ceiling (instrument-aware for Equity CFDs)
+                rejections.append(
+                    f"Lot size exceeds absolute fortress ceiling ({max_lot_ceiling:.1f} lots): {proposal.lot_size}"
+                )
 
             # R:R ratio check (skip for trailing stop / runner strategies)
             is_trailing = bool(

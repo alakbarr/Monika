@@ -70,14 +70,19 @@ logger = logging.getLogger("TradingAgent.ExecutionService.RiskEvaluator")
 class RiskEvaluatorMixin(_ExecutionServiceMixinBase):
     """Mixin untuk evaluasi risiko, perhitungan equity/margin, dan kuota open positions."""
 
-    async def _count_open_positions(self, session, symbol: Optional[str] = None) -> int:
-        """Count currently open positions in database."""
+    async def _count_open_positions(
+        self, session, symbol: Optional[str] = None, is_paper: Optional[bool] = None
+    ) -> int:
+        """Count currently open positions in database (isolated by is_paper when known)."""
         from sqlalchemy import func, select
 
         from monika.infrastructure.database.models import Position
 
         try:
             stmt = select(func.count(Position.id)).where(Position.status == "open")
+            eff_is_paper = is_paper if is_paper is not None else getattr(self, "dry_run", None)
+            if eff_is_paper is not None:
+                stmt = stmt.where(Position.is_paper == bool(eff_is_paper))
             if symbol:
                 stmt = stmt.where(Position.symbol == symbol)
             result = await session.execute(stmt)

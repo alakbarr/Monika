@@ -93,7 +93,10 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
 
     for symbol in asset_universe:
         # FIX INFINITE LOOP: Cek apakah simbol ini sebelumnya pernah di-suspend
-        prev_entry = next((s for s in current if s.get("symbol") == symbol), None)
+        matching_prev = [s for s in current if s.get("symbol") == symbol]
+        prev_entry = next(
+            (s for s in matching_prev if s.get("strategy_id") is None), matching_prev[0] if matching_prev else None
+        )
         last_suspended_until = None
         if prev_entry and "until" in prev_entry:
             try:
@@ -112,49 +115,80 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
             query = query.where(PaperTradeRecord.closed_at > last_suspended_until)
 
         recent = (
-            (await session.execute(query.order_by(PaperTradeRecord.closed_at.desc()).limit(max_consecutive_losses + 1)))
+            (
+                await session.execute(
+                    query.order_by(PaperTradeRecord.closed_at.desc()).limit((max_consecutive_losses + 1) * 4)
+                )
+            )
             .scalars()
             .all()
         )
 
-        consecutive_losses = 0
-        for trade in recent:
-            if trade.exit_reason == "sl_hit":
-                consecutive_losses += 1
-            else:
-                break
+        # Group consecutive streak strictly per source_strategy_id so orthogonal strategies on same symbol stay isolated
+        by_strategy: dict[Optional[str], list[PaperTradeRecord]] = {}
+        for tr in recent:
+            sid_val = getattr(tr, "source_strategy_id", None)
+            sid = sid_val if isinstance(sid_val, str) and sid_val else None
+            by_strategy.setdefault(sid, []).append(tr)
 
-        if consecutive_losses >= max_consecutive_losses:
-            # Suspend this symbol
-            until = (now + timedelta(hours=suspension_hours)).isoformat()
+        for sid, strat_trades in by_strategy.items():
+            sid_prev = next(
+                (s for s in matching_prev if s.get("strategy_id") == sid), prev_entry if sid is None else None
+            )
+            sid_until = None
+            if sid_prev and "until" in sid_prev:
+                try:
+                    sid_until = datetime.fromisoformat(sid_prev["until"])
+                except Exception:
+                    sid_until = None
 
-            # Remove old entry for this symbol if exists
-            current = [s for s in current if s.get("symbol") != symbol]
-            current.append(
-                {
+            consecutive_losses = 0
+            for trade in strat_trades:
+                t_closed = getattr(trade, "closed_at", None)
+                if (
+                    sid_until is not None
+                    and sid_until <= now
+                    and isinstance(t_closed, datetime)
+                    and t_closed <= sid_until
+                ):
+                    break
+                if trade.exit_reason == "sl_hit":
+                    consecutive_losses += 1
+                else:
+                    break
+
+            if consecutive_losses >= max_consecutive_losses:
+                until = (now + timedelta(hours=suspension_hours)).isoformat()
+                current = [s for s in current if not (s.get("symbol") == symbol and s.get("strategy_id") == sid)]
+                suspend_entry: dict = {
                     "symbol": symbol,
                     "suspended_at": now.isoformat(),
                     "until": until,
                     "reason": f"{consecutive_losses} consecutive losses",
                 }
-            )
+                if sid is not None:
+                    suspend_entry["strategy_id"] = sid
+                current.append(suspend_entry)
 
-            newly_suspended.append(symbol)
-            logger.warning(
-                f"AUTO-SUSPENDED {symbol}: {consecutive_losses} consecutive SL hits. Suspended for {suspension_hours}h."
-            )
-
-            try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                await AgentNotifier().send_warning(
-                    f"[DIJEDA] <b>{symbol} Auto-Suspended</b>\n"
-                    f"{consecutive_losses} consecutive losses detected.\n"
-                    f"Suspended for {suspension_hours}h until {until[:16]} UTC.\n"
-                    f"Review recent analyses to identify systematic issue."
+                if symbol not in newly_suspended:
+                    newly_suspended.append(symbol)
+                logger.warning(
+                    f"AUTO-SUSPENDED {symbol} (strategy={sid or 'global'}): {consecutive_losses} consecutive SL hits. "
+                    f"Suspended for {suspension_hours}h."
                 )
-            except Exception:
-                pass
+
+                try:
+                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+
+                    await AgentNotifier().send_warning(
+                        f"[DIJEDA] <b>{symbol} Auto-Suspended</b>\n"
+                        f"{consecutive_losses} consecutive losses detected"
+                        f"{f' ({sid})' if sid else ''}.\n"
+                        f"Suspended for {suspension_hours}h until {until[:16]} UTC.\n"
+                        f"Review recent analyses to identify systematic issue."
+                    )
+                except Exception:
+                    pass
 
     if newly_suspended:
         if cfg:
@@ -264,26 +298,24 @@ async def unsuspend_all(session: AsyncSession) -> list[str]:
         return []
 
 
-async def get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict] = None) -> dict:
+async def get_streak_status(
+    session: AsyncSession, symbol: str, settings: Optional[dict] = None, strategy_id: Optional[str] = None
+) -> dict:
     """Mengambil status streak loss dan suspensi untuk simbol tertentu."""
     from sqlalchemy import select
 
     from monika.infrastructure.database.models import PaperTradeRecord
 
-    recent = (
-        (
-            await session.execute(
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.symbol == symbol)
-                .where(PaperTradeRecord.status == "closed")
-                .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                .order_by(PaperTradeRecord.closed_at.desc())
-                .limit(5)
-            )
-        )
-        .scalars()
-        .all()
+    stmt = (
+        select(PaperTradeRecord)
+        .where(PaperTradeRecord.symbol == symbol)
+        .where(PaperTradeRecord.status == "closed")
+        .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
     )
+    if strategy_id:
+        stmt = stmt.where(PaperTradeRecord.source_strategy_id == strategy_id)
+
+    recent = (await session.execute(stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(5))).scalars().all()
 
     consecutive_losses = 0
     for trade in recent:

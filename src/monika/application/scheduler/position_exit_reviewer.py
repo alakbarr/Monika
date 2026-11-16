@@ -63,9 +63,26 @@ class PositionExitReviewer:
             logger.debug(f"PositionExitReviewer: cleaned up {deleted} stale review markers")
 
     async def review_open_positions(self) -> list[dict]:
+        from monika.core.config.settings import get_paper_trading_config
+
+        current_is_paper = bool(get_paper_trading_config(getattr(self, "settings", None)).get("enabled", True))
         results = []
         async with get_session() as session:
-            open_positions = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+            raw_positions = (
+                (
+                    await session.execute(
+                        select(Position).where(Position.status == "open").where(Position.is_paper == current_is_paper)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            open_positions = [
+                p
+                for p in raw_positions
+                if not isinstance(getattr(p, "is_paper", None), bool)
+                or getattr(p, "is_paper", None) == current_is_paper
+            ]
         if not open_positions:
             return results
 
@@ -89,6 +106,33 @@ class PositionExitReviewer:
         return results
 
     async def _review_single_position(self, position: Position) -> dict:
+        raw_ov = getattr(position, "trailing_override_json", None)
+        if isinstance(raw_ov, str) and raw_ov:
+            import json as _json
+
+            try:
+                ov = _json.loads(raw_ov)
+                if isinstance(ov, dict) and (
+                    ov.get("mode") in ("equity_sma5_d1", "metals_m15_be65", "metals_h4_ema20_trail")
+                    or ov.get("exempt_llm_exit_review")
+                ):
+                    return {
+                        "position_id": position.id,
+                        "action": "skipped_deterministic_exit",
+                        "reason": f"mechanical_exit_mode:{ov.get('mode') or 'exempt'}",
+                    }
+            except Exception:
+                pass
+        if getattr(position, "source_strategy_id", None) in (
+            "connors_rsi2_equity",
+            "asia_brk_metals",
+            "metals_donchian_trend",
+        ):
+            return {
+                "position_id": position.id,
+                "action": "skipped_deterministic_exit",
+                "reason": f"strategy_managed_exit:{position.source_strategy_id}",
+            }
         if not self._per_asset:
             return {"position_id": position.id, "action": "no_reviewer"}
 

@@ -153,7 +153,7 @@ class RegimeClassifier:
         env = cls.classify(dxy=dxy, us10y_yield=us10y_yield, real_yield=real_yield, nominal_yield=nominal_yield)
         sym_upper = symbol.upper()
 
-        is_commodity = any(k in sym_upper for k in ("XAU", "XTI", "XBR", "GOLD", "OIL"))
+        is_commodity = any(k in sym_upper for k in ("XAU", "XAG", "XTI", "XBR", "GOLD", "SILVER", "OIL"))
         is_crypto = any(k in sym_upper for k in ("BTC", "ETH", "SOL"))
 
         has_structural_discount = (

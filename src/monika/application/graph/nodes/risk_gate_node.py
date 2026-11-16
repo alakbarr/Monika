@@ -87,8 +87,17 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
         from monika.domain.risk.portfolio_correlation_gate import filter_correlated_proposals
         from monika.infrastructure.database.db import get_session
 
+        sched_settings = getattr(scheduler, "settings", None) if scheduler is not None else None
+        eff_is_paper = None
+        if isinstance(sched_settings, dict):
+            eff_is_paper = bool(sched_settings.get("trading", {}).get("paper_trading", {}).get("enabled", True))
         async with get_session() as session:
-            kept_actionable, rejected_actionable = await filter_correlated_proposals(session, actionable)
+            kept_actionable, rejected_actionable = await filter_correlated_proposals(
+                session,
+                actionable,
+                settings=sched_settings,
+                is_paper=eff_is_paper,
+            )
 
         if rejected_actionable:
             async with get_session() as rej_session:
@@ -131,14 +140,16 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                 or getattr(scheduler, "_mt5", None)
                 or getattr(getattr(scheduler, "execution_service", None), "mt5", None)
             )
+            sched_settings = (
+                scheduler.settings
+                if scheduler is not None and hasattr(scheduler, "settings") and isinstance(scheduler.settings, dict)
+                else {}
+            )
             risk_gate = getattr(scheduler, "risk_gate", getattr(scheduler, "_risk_gate", None)) or RiskGate(
-                scheduler.settings, mt5_client=mt5_client
+                sched_settings, mt5_client=mt5_client
             )
             gate_approved = []
 
-            sched_settings = (
-                scheduler.settings if hasattr(scheduler, "settings") and isinstance(scheduler.settings, dict) else {}
-            )
             is_paper = bool(get_paper_trading_config(sched_settings).get("enabled", True))
             equity: Optional[float] = None
             if mt5_client:
@@ -349,7 +360,12 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
             from monika.application.analysis.validators.precommit_gate import TradePreCommitGate
             from monika.infrastructure.database.db import get_session as _gs_pre
 
-            precommit_gate = TradePreCommitGate(scheduler.settings)
+            precommit_settings = (
+                scheduler.settings
+                if scheduler is not None and hasattr(scheduler, "settings") and isinstance(scheduler.settings, dict)
+                else {}
+            )
+            precommit_gate = TradePreCommitGate(precommit_settings)
             precommit_approved = []
 
             async with _gs_pre() as pre_session:

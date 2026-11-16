@@ -68,9 +68,7 @@ def get_daily_risk_cutoff(now: datetime, risk_cfg: dict) -> datetime:
 
 class _RiskGateMixinBase:
     """
-    Type-checking base class for RiskGate evaluators.
-    Attributes are only declared during static analysis.
-    At runtime, this class is an empty lightweight base.
+    Type-checking and shared settings resolution base class for RiskGate evaluators.
     """
 
     if TYPE_CHECKING:
@@ -83,6 +81,57 @@ class _RiskGateMixinBase:
         _mt5: Any
         flash_crash_detector: Any
         dynamic_correlation_matrix: Any
+
+    def _resolve_is_paper(self, is_paper: bool | None = None) -> bool:
+        """Resolve effective paper-trading mode cleanly across nested or legacy settings shapes."""
+        if is_paper is not None:
+            return bool(is_paper)
+        settings = getattr(self, "settings", None)
+        if not isinstance(settings, dict):
+            return bool(getattr(self, "dry_run", True))
+        trading_cfg = settings.get("trading", {})
+        pt_cfg = (
+            trading_cfg.get("paper_trading")
+            if isinstance(trading_cfg, dict) and "paper_trading" in trading_cfg
+            else settings.get("paper_trading")
+        )
+        if isinstance(pt_cfg, dict) and "enabled" in pt_cfg:
+            return bool(pt_cfg.get("enabled", True))
+        if isinstance(pt_cfg, bool):
+            return pt_cfg
+        return bool(getattr(self, "dry_run", True))
+
+    def _resolve_paper_initial_balance(self) -> float:
+        """Resolve paper initial balance consistently from trading.paper_trading or top-level."""
+        settings = getattr(self, "settings", None)
+        if not isinstance(settings, dict):
+            return 10000.0
+        trading_cfg = settings.get("trading", {})
+        for raw_pt in (
+            trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None,
+            settings.get("paper_trading"),
+        ):
+            if isinstance(raw_pt, dict) and raw_pt.get("initial_balance") is not None:
+                try:
+                    return float(raw_pt["initial_balance"])
+                except TypeError, ValueError:
+                    pass
+        return 10000.0
+
+    def _is_hedging_allowed(self) -> bool:
+        """Return False only if account or settings explicitly disallow simultaneous opposite positions."""
+        settings = getattr(self, "settings", None)
+        if isinstance(settings, dict):
+            trading_cfg = settings.get("trading", {})
+            if isinstance(trading_cfg, dict) and trading_cfg.get("allow_hedging") is False:
+                return False
+            if settings.get("allow_hedging") is False:
+                return False
+        mt5_client = getattr(self, "_mt5", None)
+        cached_hedge = getattr(mt5_client, "_cached_allow_hedging", None)
+        if cached_hedge is False:
+            return False
+        return True
 
 
 __all__ = [

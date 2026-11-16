@@ -371,12 +371,28 @@ def _close_position(
     # Query supported fill mode and snap partial close volume to volume_step/volume_min
     info = mt5.symbol_info(current.symbol)
     if volume is not None:
-        step = float(getattr(info, "volume_step", 0.01) or 0.01) if info else 0.01
-        vol_min = float(getattr(info, "volume_min", 0.01) or 0.01) if info else 0.01
+        raw_step = getattr(info, "volume_step", 0.01) if info else 0.01
+        step = (
+            float(raw_step)
+            if isinstance(raw_step, (int, float)) and not isinstance(raw_step, bool) and raw_step > 0
+            else 0.01
+        )
+        raw_min = getattr(info, "volume_min", 0.01) if info else 0.01
+        vol_min = (
+            float(raw_min)
+            if isinstance(raw_min, (int, float)) and not isinstance(raw_min, bool) and raw_min > 0
+            else 0.01
+        )
+        raw_curr_vol = getattr(current, "volume", close_volume)
+        curr_vol = (
+            float(raw_curr_vol)
+            if isinstance(raw_curr_vol, (int, float)) and not isinstance(raw_curr_vol, bool) and raw_curr_vol > 0
+            else float(close_volume)
+        )
         snapped = math.floor((float(close_volume) / step) + 1e-9) * step
         vol_decimals = 2 if step >= 0.01 else (3 if step >= 0.001 else 0)
-        snapped = round(min(float(current.volume), snapped), vol_decimals)
-        remaining = round(float(current.volume) - snapped, vol_decimals)
+        snapped = round(min(curr_vol, snapped), vol_decimals)
+        remaining = round(curr_vol - snapped, vol_decimals)
         if snapped < vol_min or (0.0 < remaining < vol_min):
             return {
                 "success": False,

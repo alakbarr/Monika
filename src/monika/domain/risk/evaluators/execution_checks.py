@@ -51,6 +51,8 @@ DEFAULT_SYMBOL_MAX_SPREAD_POINTS: dict[str, float] = {
     "BTCUSD": 3500.0,
     "ETHUSD": 2500.0,
     "XAUUSD": 150.0,
+    "XAGUSD": 80.0,
+    "US500": 200.0,
     "XTIUSD": 150.0,
     "XBRUSD": 150.0,
 }
@@ -271,14 +273,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         ).scalar_one_or_none() or 0
 
         # Pisahkan live vs paper (DB-14)
-        if is_paper is None:
-            pt_cfg = self.settings.get("paper_trading", {})
-            if isinstance(pt_cfg, dict):
-                is_paper = bool(pt_cfg.get("enabled", False))
-            elif isinstance(pt_cfg, bool):
-                is_paper = pt_cfg
-            else:
-                is_paper = False
+        is_paper = self._resolve_is_paper(is_paper)
 
         today_trades = paper_today if is_paper else live_today
         trade_label = "paper" if is_paper else "live"
@@ -340,9 +335,18 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             return False, "Lot size is non-finite, zero, or negative"
 
         # Check against max_lot from instrument spec
-        # (Position sizing already handles this, but double-check here)
-        # We use a hard limit of 100 lots as absolute maximum for any instrument
+        # Use 100.0 default ceiling; expand up to spec.max_lot for US Equity CFDs (contract_size=100)
         ABSOLUTE_MAX_LOTS = 100.0
+        try:
+            from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+            from monika.domain.risk.position_sizing import get_instrument_spec
+
+            sym_val = str(getattr(sizing, "symbol", "") or "")
+            if sym_val and is_equity_cfd_symbol(sym_val):
+                spec = get_instrument_spec(sym_val)
+                ABSOLUTE_MAX_LOTS = max(100.0, float(getattr(spec, "max_lot", 500.0) or 500.0))
+        except Exception:
+            pass
         if sizing.recommended_lots > ABSOLUTE_MAX_LOTS:
             return False, f"Lot size {sizing.recommended_lots} exceeds absolute maximum {ABSOLUTE_MAX_LOTS}"
 
@@ -372,16 +376,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         """Validasi batas spread pasar tidak sedang melebar (FR-4.1)."""
         if is_backtest:
             return True, "backtest_spread_ok"
-        if is_paper is not None:
-            effective_paper = is_paper
-        else:
-            pt_cfg = self.settings.get("paper_trading", {})
-            if isinstance(pt_cfg, dict):
-                effective_paper = bool(pt_cfg.get("enabled", True))
-            elif isinstance(pt_cfg, bool):
-                effective_paper = pt_cfg
-            else:
-                effective_paper = True
+        effective_paper = self._resolve_is_paper(is_paper)
         try:
             client: Any = getattr(self, "_mt5", None)
             if client is None:
@@ -412,11 +407,18 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                     ask = float(tick.get("ask", 0.0))
                     diff = max(0.0, ask - bid)
                     sym_u = symbol.upper()
-                    pip_size = (
-                        0.01
-                        if any(k in sym_u for k in ("JPY", "XAU", "GOLD", "OIL", "XTI", "XBR"))
-                        else (1.0 if any(k in sym_u for k in ("BTC", "ETH", "US30", "SPX")) else 0.0001)
-                    )
+                    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+                    if is_equity_cfd_symbol(symbol):
+                        pip_size = 0.01
+                    elif "XAG" in sym_u:
+                        pip_size = 0.001
+                    elif any(k in sym_u for k in ("JPY", "XAU", "GOLD", "OIL", "XTI", "XBR")):
+                        pip_size = 0.01
+                    elif any(k in sym_u for k in ("BTC", "ETH", "US30", "US500", "SPX")):
+                        pip_size = 1.0
+                    else:
+                        pip_size = 0.0001
                     pts = round(diff / pip_size, 1) if pip_size > 0 else 0.0
                     spread_info = {
                         "symbol": symbol,
@@ -453,10 +455,13 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             default_spread = DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, max_spread_cfg.get("default", 100.0))
             max_spread = float(max_spread_cfg.get(symbol, default_spread))
 
-            # Relative spread check: For high-nominal assets like crypto, <= 0.05% is institutional grade.
+            # Relative spread check: <= 0.05% for FX/Crypto/Metals; <= 0.15% for curated US Equity CFDs
             if current_price > 0 and spread_cost > 0:
+                from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
                 spread_pct = spread_cost / current_price
-                if spread_pct <= 0.0005:
+                rel_limit = 0.0015 if is_equity_cfd_symbol(symbol) else 0.0005
+                if spread_pct <= rel_limit:
                     return True, "ok"
 
             if spread_pts > max_spread:
@@ -492,7 +497,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             stmt = select(func.count(Position.id)).where(Position.status == "open")
         count = (await session.execute(stmt)).scalar_one_or_none() or 0
 
-        # Also account for pending/in-flight orders to prevent concurrent over-allocation
+        # Also account for pending/in-flight orders to prevent concurrent over-allocation (isolated by is_paper)
         order_stmt = select(func.count(Order.id)).where(
             Order.status.in_(
                 [
@@ -503,6 +508,8 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 ]
             )
         )
+        if is_paper is not None and hasattr(Order, "is_paper"):
+            order_stmt = order_stmt.where(Order.is_paper == is_paper)
         pending_count = (await session.execute(order_stmt)).scalar_one_or_none() or 0
         total_exposure = count + pending_count
 
@@ -520,23 +527,39 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         simulated_positions: list | None = None,
         pair_group_id: str | None = None,
         is_paper: bool | None = None,
+        direction: str | None = None,
+        source_strategy_id: str | None = None,
     ) -> tuple[bool, str]:
-        """Pastikan hanya ada SATU posisi terbuka untuk simbol ini (kecuali multi-leg/tranche dengan pair_group_id)."""
+        """Pastikan tidak ada posisi duplikat untuk tuple (symbol, is_paper, source_strategy_id)."""
+        req_dir = str(direction).lower().strip() if direction else None
+        allow_hedging = self._is_hedging_allowed()
+
         if simulated_positions is not None:
             for pos in simulated_positions:
                 pos_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
                 pos_group = getattr(pos, "pair_group_id", None) or (
                     pos.get("pair_group_id") if isinstance(pos, dict) else None
                 )
+                pos_strat = getattr(pos, "source_strategy_id", None) or (
+                    pos.get("source_strategy_id") if isinstance(pos, dict) else None
+                )
+                pos_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else None)
                 if pos_sym == symbol:
                     if pair_group_id and pos_group == pair_group_id:
+                        continue
+                    if source_strategy_id and pos_strat and str(pos_strat) != str(source_strategy_id):
+                        if req_dir and pos_dir and req_dir != str(pos_dir).lower().strip() and not allow_hedging:
+                            return (
+                                False,
+                                f"Netting account disallows opposite-direction {symbol} ({pos_strat} {pos_dir} vs {source_strategy_id} {req_dir})",
+                            )
                         continue
                     return False, f"Already have an open simulated position for {symbol}"
             return True, "no duplicate (simulated)"
 
-        from sqlalchemy import func, select
+        from sqlalchemy import func, or_, select
 
-        # Check pending/in-flight orders for this symbol first
+        # Check pending/in-flight orders scoped by is_paper and source_strategy_id
         pending_stmt = select(Order.id).where(
             Order.symbol == symbol,
             Order.status.in_(
@@ -548,22 +571,47 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 ]
             ),
         )
+        if is_paper is not None and hasattr(Order, "is_paper"):
+            pending_stmt = pending_stmt.where(Order.is_paper == is_paper)
+        if source_strategy_id and hasattr(Order, "source_strategy_id"):
+            pending_stmt = pending_stmt.where(
+                or_(Order.source_strategy_id == source_strategy_id, Order.source_strategy_id.is_(None))
+            )
         pending_order = (await session.execute(pending_stmt.limit(1))).scalar_one_or_none()
         if pending_order is not None and not pair_group_id:
             return False, f"Already have an active pending/in-flight order for {symbol} (id={pending_order})"
 
-        # Phase 0: in paper mode the PaperTradeRecord IS the exposure. Position
-        # rows are synced later, so relying on them alone allowed duplicate
-        # entries (two BTCUSD buys 74 minutes apart on 16 Oct 2026).
+        def _find_conflicting_row(res_obj: Any) -> Any | None:
+            rows = res_obj.all() if hasattr(res_obj, "all") else None
+            if isinstance(rows, (list, tuple)) and rows:
+                for row in rows:
+                    is_seq_row = isinstance(row, (tuple, list)) or hasattr(row, "_mapping")
+                    if not is_seq_row:
+                        return row
+                    rid = row[0] if len(row) > 0 else row
+                    r_strat = row[1] if len(row) > 1 else None
+                    r_dir = row[2] if len(row) > 2 else None
+                    if not source_strategy_id or not r_strat or str(r_strat) == str(source_strategy_id):
+                        return rid
+                    if req_dir and r_dir and req_dir != str(r_dir).lower().strip() and not allow_hedging:
+                        return rid
+                return None
+            if isinstance(rows, (list, tuple)) and type(res_obj).__module__.startswith("sqlalchemy"):
+                return None
+            return res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
+
+        # Phase 0: in paper mode the PaperTradeRecord IS the exposure (scoped by source_strategy_id).
         if is_paper and not pair_group_id:
-            existing_paper = (
-                await session.execute(
-                    select(PaperTradeRecord.id)
-                    .where(PaperTradeRecord.symbol == symbol)
-                    .where(PaperTradeRecord.status == "open")
-                    .limit(1)
+            paper_res = await session.execute(
+                select(
+                    PaperTradeRecord.id,
+                    PaperTradeRecord.source_strategy_id,
+                    PaperTradeRecord.direction,
                 )
-            ).scalar_one_or_none()
+                .where(PaperTradeRecord.symbol == symbol)
+                .where(PaperTradeRecord.status == "open")
+            )
+            existing_paper = _find_conflicting_row(paper_res)
             if existing_paper is not None:
                 return False, f"Already have an open paper trade for {symbol} (id={existing_paper})"
 
@@ -597,19 +645,30 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 return False, f"Pair group {pair_group_id} already has max legs ({group_count}) for {symbol}"
             return True, "no duplicate (pair group leg allowed)"
 
-        existing_stmt = select(Position.id).where(Position.symbol == symbol).where(Position.status == "open")
+        existing_stmt = (
+            select(Position.id, Position.source_strategy_id, Position.direction)
+            .where(Position.symbol == symbol)
+            .where(Position.status == "open")
+        )
         if is_paper is not None:
             existing_stmt = existing_stmt.where(Position.is_paper == is_paper)
-        existing = (await session.execute(existing_stmt.limit(1))).scalar_one_or_none()
+        existing_res = await session.execute(existing_stmt)
+        existing = _find_conflicting_row(existing_res)
 
         if existing is not None:
             return False, f"Already have an open position for {symbol} (id={existing})"
         return True, "no duplicate"
 
     async def _check_post_loss_cooldown(
-        self, session: Any, symbol: str, as_of: datetime | None = None, is_backtest: bool = False
+        self,
+        session: Any,
+        symbol: str,
+        as_of: datetime | None = None,
+        is_backtest: bool = False,
+        is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
     ) -> tuple[bool, str]:
-        """Blokir re-entry pada simbol yang sama selama N jam jika baru saja terkena Stop Loss."""
+        """Blokir re-entry pada simbol yang sama selama N jam jika baru saja terkena Stop Loss (isolated is_paper/strategy)."""
         if is_backtest:
             return True, "cooldown_backtest_ok"
         cooldown_hours = self.settings.get("trading", {}).get("risk", {}).get("post_sl_cooldown_hours", 6)
@@ -621,28 +680,33 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         now = as_of or clock.now()
         since = now - timedelta(hours=cooldown_hours)
 
-        # Check for recent SL hits on this symbol
-        recent_sl = (
-            await session.execute(
+        recent_sl = None
+        if is_paper is not True:
+            outcome_stmt = (
                 select(TradeOutcome)
                 .where(TradeOutcome.symbol == symbol)
                 .where(TradeOutcome.exit_reason == "sl_hit")
                 .where(TradeOutcome.closed_at >= since)
-                .limit(1)
             )
-        ).scalar_one_or_none()
-
-        # Also check PaperTradeRecord for sl_hit
-        if recent_sl is None:
-            recent_sl_paper = (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.symbol == symbol)
-                    .where(PaperTradeRecord.exit_reason == "sl_hit")
-                    .where(PaperTradeRecord.closed_at >= since)
-                    .limit(1)
+            if source_strategy_id and hasattr(TradeOutcome, "source_strategy_id"):
+                outcome_stmt = outcome_stmt.where(TradeOutcome.source_strategy_id == source_strategy_id)
+            recent_sl = (await session.execute(outcome_stmt.limit(1))).scalar_one_or_none()
+            if recent_sl is not None and recent_sl.closed_at is not None:
+                hours_ago = (now - recent_sl.closed_at).total_seconds() / 3600
+                return False, (
+                    f"Post-SL cooldown active for {symbol}: SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h."
                 )
-            ).scalar_one_or_none()
+
+        if is_paper is not False:
+            paper_stmt = (
+                select(PaperTradeRecord)
+                .where(PaperTradeRecord.symbol == symbol)
+                .where(PaperTradeRecord.exit_reason == "sl_hit")
+                .where(PaperTradeRecord.closed_at >= since)
+            )
+            if source_strategy_id and hasattr(PaperTradeRecord, "source_strategy_id"):
+                paper_stmt = paper_stmt.where(PaperTradeRecord.source_strategy_id == source_strategy_id)
+            recent_sl_paper = (await session.execute(paper_stmt.limit(1))).scalar_one_or_none()
             if recent_sl_paper and recent_sl_paper.closed_at is not None:
                 hours_ago = (now - recent_sl_paper.closed_at).total_seconds() / 3600
                 return False, (
@@ -650,11 +714,6 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                     f"SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h. "
                     f"Prevents immediate re-entry after loss."
                 )
-        elif recent_sl is not None and recent_sl.closed_at is not None:
-            hours_ago = (now - recent_sl.closed_at).total_seconds() / 3600
-            return False, (
-                f"Post-SL cooldown active for {symbol}: SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h."
-            )
 
         return True, "no recent SL hits"
 

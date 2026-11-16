@@ -135,82 +135,98 @@ class TriggerChecker:
                         await safe_commit(session, label="trigger_expired")
                     continue
                 elif eval_result is True:
-                    # Validate trigger freshness & validity via Jev System One before firing
-                    try:
-                        resolved_sym = getattr(getattr(trigger, "analysis", None), "symbol", None) or getattr(
-                            trigger, "symbol", None
-                        )
-                        cur_px = None
-                        if resolved_sym:
-                            try:
-                                from monika.application.services.market_snapshot_service import MarketSnapshotService
-
-                                snap = MarketSnapshotService.get_instance().get_snapshot(
-                                    resolved_sym, "M15"
-                                ) or MarketSnapshotService.get_instance().get_snapshot(resolved_sym, "H1")
-                                snap_close = getattr(snap, "close", None) if snap else None
-                                if snap_close is not None:
-                                    cur_px = float(snap_close)
-                            except Exception:
-                                pass
-                            if cur_px is None:
-                                try:
-                                    from monika.domain.market.candle_ring_buffer import RingBufferHub
-
-                                    hub = RingBufferHub.get_instance()
-                                    candles = hub.get_latest_candles(resolved_sym, "M15", 1) or hub.get_latest_candles(
-                                        resolved_sym, "H1", 1
-                                    )
-                                    if candles and "close" in candles[-1]:
-                                        cur_px = float(candles[-1]["close"])
-                                except Exception:
-                                    pass
-                            if cur_px is None:
-                                try:
-                                    async with get_session() as s_px:
-                                        lb = (
-                                            await s_px.execute(
-                                                select(PriceOHLCV)
-                                                .where(PriceOHLCV.symbol == resolved_sym)
-                                                .order_by(PriceOHLCV.timestamp.desc())
-                                                .limit(1)
-                                            )
-                                        ).scalar_one_or_none()
-                                        if lb and getattr(lb, "close", None) is not None:
-                                            cur_px = float(lb.close)
-                                except Exception:
-                                    pass
-                        macro_ctx = getattr(getattr(trigger, "analysis", None), "rationale", None) or ""
-                        jev_val = await self.validate_trigger_with_jev(
-                            trigger, symbol=resolved_sym, current_price=cur_px, macro_context=macro_ctx
-                        )
-                        if (
-                            jev_val
-                            and jev_val.get("is_still_valid") is False
-                            and jev_val.get("invalidation_risk", 0) >= 3
-                        ):
-                            logger.info(
-                                f"Trigger {trigger.id} price condition met, but invalidated by Jev System One check (risk={jev_val.get('invalidation_risk')})"
+                    # Exit / cancellation triggers must never be blocked or slowed by Jev LLM calls.
+                    is_exit_or_cancel_trigger = trigger.trigger_type in (
+                        "force_close",
+                        "cancel_pending",
+                        "order_ttl",
+                        "cancel_pending_order",
+                    )
+                    if not is_exit_or_cancel_trigger:
+                        # Validate trigger freshness & validity via Jev System One before firing
+                        try:
+                            resolved_sym = getattr(getattr(trigger, "analysis", None), "symbol", None) or getattr(
+                                trigger, "symbol", None
                             )
-                            async with get_session() as session:
-                                await session.execute(
-                                    update(TradeTrigger).where(TradeTrigger.id == trigger.id).values(status="invalid")
+                            cur_px = None
+                            if resolved_sym:
+                                try:
+                                    from monika.application.services.market_snapshot_service import (
+                                        MarketSnapshotService,
+                                    )
+
+                                    snap = MarketSnapshotService.get_instance().get_snapshot(
+                                        resolved_sym, "M15"
+                                    ) or MarketSnapshotService.get_instance().get_snapshot(resolved_sym, "H1")
+                                    snap_close = getattr(snap, "close", None) if snap else None
+                                    if snap_close is not None:
+                                        cur_px = float(snap_close)
+                                except Exception:
+                                    pass
+                                if cur_px is None:
+                                    try:
+                                        from monika.domain.market.candle_ring_buffer import RingBufferHub
+
+                                        hub = RingBufferHub.get_instance()
+                                        candles = hub.get_latest_candles(
+                                            resolved_sym, "M15", 1
+                                        ) or hub.get_latest_candles(resolved_sym, "H1", 1)
+                                        if candles and "close" in candles[-1]:
+                                            cur_px = float(candles[-1]["close"])
+                                    except Exception:
+                                        pass
+                                if cur_px is None:
+                                    try:
+                                        async with get_session() as s_px:
+                                            lb = (
+                                                await s_px.execute(
+                                                    select(PriceOHLCV)
+                                                    .where(PriceOHLCV.symbol == resolved_sym)
+                                                    .order_by(PriceOHLCV.timestamp.desc())
+                                                    .limit(1)
+                                                )
+                                            ).scalar_one_or_none()
+                                            if lb and getattr(lb, "close", None) is not None:
+                                                cur_px = float(lb.close)
+                                    except Exception:
+                                        pass
+                            macro_ctx = getattr(getattr(trigger, "analysis", None), "rationale", None) or ""
+                            jev_val = await self.validate_trigger_with_jev(
+                                trigger, symbol=resolved_sym, current_price=cur_px, macro_context=macro_ctx
+                            )
+                            if (
+                                jev_val
+                                and jev_val.get("is_still_valid") is False
+                                and jev_val.get("invalidation_risk", 0) >= 3
+                            ):
+                                logger.info(
+                                    f"Trigger {trigger.id} price condition met, but invalidated by Jev System One check (risk={jev_val.get('invalidation_risk')})"
                                 )
-                                await safe_commit(session, label="trigger_jev_invalidated")
+                                async with get_session() as session:
+                                    await session.execute(
+                                        update(TradeTrigger)
+                                        .where(TradeTrigger.id == trigger.id)
+                                        .values(status="invalid")
+                                    )
+                                    await safe_commit(session, label="trigger_jev_invalidated")
+                                continue
+                        except Exception as jev_err:
+                            logger.debug(f"Trigger Jev pre-fire validation bypassed: {jev_err}")
+
+                    if trigger.trigger_type == "force_close":
+                        # Execute close first; keep trigger pending until both broker & PaperTradeRecord succeed
+                        closed_ok = await self._handle_force_close(trigger)
+                        if not closed_ok:
                             continue
-                    except Exception as jev_err:
-                        logger.debug(f"Trigger Jev pre-fire validation bypassed: {jev_err}")
-
-                    # Kondisi terpenuhi! Fire trigger
-                    async with get_session() as session:
-                        symbol = await self._fire_trigger(session, trigger)
-                    fired_count += 1
-
-                    # FIX: If trigger_type is 'force_close', execute the position close directly
-                    if trigger.trigger_type == "force_close" and self._execution_service:
-                        await self._handle_force_close(trigger)
-                    elif trigger.trigger_type in ("cancel_pending", "order_ttl", "cancel_pending_order"):
-                        await self._handle_cancel_pending_order(trigger)
+                        async with get_session() as session:
+                            symbol = await self._fire_trigger(session, trigger)
+                        fired_count += 1
+                    else:
+                        async with get_session() as session:
+                            symbol = await self._fire_trigger(session, trigger)
+                        fired_count += 1
+                        if trigger.trigger_type in ("cancel_pending", "order_ttl", "cancel_pending_order"):
+                            await self._handle_cancel_pending_order(trigger)
 
                     # SUB-SECOND DETERMINISTIC EXECUTION (Zero-LLM latency path)
                     trigger_cond = trigger.condition_json if isinstance(trigger.condition_json, dict) else {}
@@ -633,30 +649,111 @@ class TriggerChecker:
     # DB helpers
     # ------------------------------------------------------------------
 
-    async def _handle_force_close(self, trigger: TradeTrigger) -> None:
-        if not self._execution_service:
-            return
-        from monika.infrastructure.database.models import Position
+    async def _handle_force_close(self, trigger: TradeTrigger) -> bool:
+        """Execute time-based force close and return True only when broker and paper state are closed."""
+        from monika.domain.market.instrument_identity import symbol_query_aliases
+        from monika.domain.risk.position_math import validated_stop_distance
+        from monika.infrastructure.database.models import PaperTradeRecord, Position
+
+        now_utc = clock.now()
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
 
         async with get_session() as session:
-            pos = (
-                await session.execute(
-                    select(Position)
-                    .where(Position.analysis_id == trigger.asset_analysis_id)
-                    .where(Position.status == "open")
+            open_positions = list(
+                (
+                    await session.execute(
+                        select(Position)
+                        .where(Position.analysis_id == trigger.asset_analysis_id)
+                        .where(Position.status == "open")
+                    )
                 )
-            ).scalar_one_or_none()
-        if not pos or not pos.mt5_ticket:
-            return
-        try:
-            await self._execution_service.close_position_by_ticket(
-                pos.mt5_ticket,
-                requested_by="edge_time_exit",
-                reason="max_hold_minutes reached",
+                .scalars()
+                .all()
             )
-            logger.info(f"[TriggerChecker] Force-closed {pos.symbol} ticket={pos.mt5_ticket} (edge max-hold)")
-        except Exception as e:
-            logger.error(f"[TriggerChecker] force_close failed for ticket {pos.mt5_ticket}: {e}")
+            open_papers = list(
+                (
+                    await session.execute(
+                        select(PaperTradeRecord)
+                        .where(PaperTradeRecord.analysis_id == trigger.asset_analysis_id)
+                        .where(PaperTradeRecord.status == "open")
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+            if not open_positions and not open_papers:
+                return True
+
+            for pos in open_positions:
+                is_paper_pos = bool(getattr(pos, "is_paper", False))
+                if pos.mt5_ticket:
+                    if not self._execution_service:
+                        if not is_paper_pos:
+                            return False
+                    else:
+                        try:
+                            close_res = await self._execution_service.close_position_by_ticket(
+                                pos.mt5_ticket,
+                                requested_by="edge_time_exit",
+                                reason="max_hold_minutes reached",
+                            )
+                            if isinstance(close_res, dict) and close_res.get("success") is False:
+                                logger.warning(
+                                    f"[TriggerChecker] force_close unsuccessful for {pos.symbol} "
+                                    f"ticket={pos.mt5_ticket}: {close_res.get('error')}"
+                                )
+                                return False
+                            logger.info(
+                                f"[TriggerChecker] Force-closed {pos.symbol} ticket={pos.mt5_ticket} (edge max-hold)"
+                            )
+                        except Exception as e:
+                            logger.error(f"[TriggerChecker] force_close failed for ticket {pos.mt5_ticket}: {e}")
+                            return False
+                elif not is_paper_pos and not self._execution_service:
+                    return False
+
+                if is_paper_pos:
+                    pos.status = "closed"
+                    pos.closed_at = now_utc
+
+            for pt in open_papers:
+                exit_px = None
+                sym_aliases = symbol_query_aliases(pt.symbol)
+                for tf in ("M15", "H1", "H4", "D1"):
+                    bar = (
+                        await session.execute(
+                            select(PriceOHLCV)
+                            .where(PriceOHLCV.symbol.in_(sym_aliases))
+                            .where(PriceOHLCV.timeframe == tf)
+                            .where(PriceOHLCV.timestamp <= now_utc)
+                            .order_by(PriceOHLCV.timestamp.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if bar and getattr(bar, "close", None):
+                        exit_px = float(bar.close)
+                        break
+
+                init_sl = pt.initial_stop_loss if pt.initial_stop_loss is not None else pt.stop_loss
+                sl_dist = validated_stop_distance(pt.direction, pt.entry_price, init_sl)
+                risk_pct = pt.initial_risk_pct if pt.initial_risk_pct is not None else pt.risk_pct
+                if exit_px is not None and sl_dist and risk_pct and float(risk_pct) > 0:
+                    move = exit_px - float(pt.entry_price) if pt.direction == "buy" else float(pt.entry_price) - exit_px
+                    pt.pnl_pct = round((move / sl_dist) * float(risk_pct), 4)
+                    pt.accounting_status = "ok"
+                else:
+                    pt.pnl_pct = None
+                    pt.accounting_status = "invalid_exit_price" if exit_px is None else "invalid_initial_stop"
+                pt.status = "closed"
+                pt.closed_at = now_utc
+                pt.exit_price = exit_px
+                pt.exit_reason = "edge_max_hold"
+                logger.info(f"[TriggerChecker] Force-closed PaperTradeRecord #{pt.id} ({pt.symbol})")
+
+            await safe_commit(session, label="force_close_positions")
+            return True
 
     async def _handle_cancel_pending_order(self, trigger: TradeTrigger) -> None:
         """Batalkan pending live order atau pending paper trade yang telah melewati TTL."""

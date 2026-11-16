@@ -55,8 +55,9 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         session: Any,
         analysis: Any,
         simulated_positions: list | None = None,
+        is_paper: bool | None = None,
     ) -> tuple[bool, str]:
-        """Limits portfolio concentration across strategy factor families (trend, mean_reversion, stat_arb, breakout)."""
+        """Limits portfolio concentration across strategy factor families with profile-aware capacity."""
         strat_id = getattr(analysis, "source_strategy_id", None)
         factor_family = getattr(analysis, "strategy_factor_family", None)
         if isinstance(analysis, dict):
@@ -72,11 +73,22 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             factor_family = get_strategy_factor_family(strat_id)
 
         risk_cfg = self.settings.get("trading", {}).get("risk", {})
-        limit_val = risk_cfg.get("max_positions_per_factor_family", 3)
+        family_defaults = {
+            "mean_reversion_equity": int(risk_cfg.get("us_equity_max_concurrent", 12)),
+            "breakout_metals": int(risk_cfg.get("metals_breakout_max_concurrent", 1)),
+            "trend_metals": int(risk_cfg.get("metals_trend_max_concurrent", 1)),
+        }
+        limit_val = risk_cfg.get("max_positions_per_factor_family")
         if isinstance(limit_val, dict):
-            max_family_limit = int(limit_val.get(factor_family, limit_val.get("default", 3)))
+            default_cap = family_defaults.get(factor_family, limit_val.get("default", 3))
+            max_family_limit = int(limit_val.get(factor_family, default_cap))
+        elif limit_val is not None:
+            if factor_family in family_defaults:
+                max_family_limit = int(family_defaults[factor_family])
+            else:
+                max_family_limit = int(limit_val)
         else:
-            max_family_limit = int(limit_val)
+            max_family_limit = int(family_defaults.get(factor_family, 3))
 
         current_count = 0
         if simulated_positions is not None:
@@ -95,7 +107,10 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         else:
             from sqlalchemy import select
 
-            open_positions = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+            pos_stmt = select(Position).where(Position.status == "open")
+            if is_paper is not None:
+                pos_stmt = pos_stmt.where(Position.is_paper == is_paper)
+            open_positions = (await session.execute(pos_stmt)).scalars().all()
             for pos in open_positions:
                 pos_fam = None
                 pos_strat = getattr(pos, "source_strategy_id", None)
@@ -136,11 +151,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         # the paper-mode signal. The main evaluate() path passes is_paper
         # explicitly, so this default only preserves that contract.
         is_paper_mode = is_paper if is_paper is not None else bool(getattr(self, "dry_run", False))
-        eff_equity = (
-            float(equity)
-            if (equity is not None and equity > 0)
-            else float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
-        )
+        eff_equity = float(equity) if (equity is not None and equity > 0) else self._resolve_paper_initial_balance()
         if eff_equity <= 0:
             return False, "Weekly drawdown unverifiable: equity is missing or non-positive"
 
@@ -224,14 +235,9 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             except TypeError, ValueError:
                 eff_equity = 0.0
         if eff_equity <= 0 and is_paper_mode:
-            raw_pt_bal = (self.settings.get("paper_trading") or {}).get("initial_balance")
-            if raw_pt_bal is not None:
-                try:
-                    candidate_pt = float(raw_pt_bal)
-                    if math.isfinite(candidate_pt) and candidate_pt > 0:
-                        eff_equity = candidate_pt
-                except TypeError, ValueError:
-                    eff_equity = 0.0
+            candidate_pt = self._resolve_paper_initial_balance()
+            if math.isfinite(candidate_pt) and candidate_pt > 0:
+                eff_equity = candidate_pt
         if eff_equity <= 0:
             return False, "Daily drawdown unverifiable: equity is missing or non-positive"
 
@@ -279,16 +285,29 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 .all()
             )
             for paper in open_papers:
-                last_bar = (
-                    await session.execute(
-                        select(PriceOHLCV.close)
-                        .where(PriceOHLCV.symbol == paper.symbol)
-                        .where(PriceOHLCV.timeframe == "M15")
-                        .where(PriceOHLCV.timestamp <= clock.now())
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                last_bar = None
+                for tf_cand in ("M15", "H1", "H4", "D1"):
+                    last_bar = (
+                        await session.execute(
+                            select(PriceOHLCV.close)
+                            .where(PriceOHLCV.symbol == paper.symbol)
+                            .where(PriceOHLCV.timeframe == tf_cand)
+                            .where(PriceOHLCV.timestamp <= clock.now())
+                            .order_by(PriceOHLCV.timestamp.desc())
+                            .limit(1)
+                        )
+                    ).scalar_one_or_none()
+                    if last_bar is not None:
+                        break
+                if last_bar is None and self._mt5 is not None and hasattr(self._mt5, "get_current_price"):
+                    try:
+                        q_px = await self._mt5.get_current_price(paper.symbol)
+                        if isinstance(q_px, dict):
+                            px_val = float(q_px.get("bid") or q_px.get("last") or q_px.get("ask") or 0.0)
+                            if px_val > 0:
+                                last_bar = px_val
+                    except Exception:
+                        pass
                 if last_bar is None:
                     return False, (
                         f"Daily drawdown unverifiable: no price for open paper trade {paper.symbol} id={paper.id}"
@@ -390,22 +409,76 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         as_of: datetime | None = None,
         open_positions: list | None = None,
         volume: float | None = None,
+        is_paper: bool | None = None,
+        sizing: SizingResult | None = None,
+        account_equity: float | None = None,
     ) -> tuple[bool, str]:
-        """Pastikan trade ini tidak melewati batas korelasi paparan mata uang / heat limit menggunakan DynamicCorrelationMatrix."""
+        """Pastikan trade ini tidak melewati batas korelasi paparan mata uang / risk-dollar heat limit."""
         from sqlalchemy import select
+
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
         if open_positions is None:
             if simulated_positions is not None:
                 open_positions = simulated_positions
             else:
-                open_positions = list(
-                    (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
-                )
+                stmt = select(Position).where(Position.status == "open")
+                if is_paper is not None:
+                    stmt = stmt.where(Position.is_paper == is_paper)
+                open_positions = list((await session.execute(stmt)).scalars().all())
 
         if not open_positions:
             return True, "no existing positions"
 
-        # Evaluate portfolio heat using DynamicCorrelationMatrix if open positions present
+        risk_cfg = self.settings.get("trading", {}).get("risk", {}) if isinstance(self.settings, dict) else {}
+        base_risk_pct = max(
+            0.5,
+            float(
+                risk_cfg.get("risk_percent_per_trade")
+                or risk_cfg.get("max_risk_per_trade_percent")
+                or getattr(self, "max_risk_pct", 1.5)
+                or 1.5
+            ),
+        )
+        eff_eq = float(account_equity) if (account_equity is not None and account_equity > 0) else 0.0
+        max_lot = float(risk_cfg.get("max_lot_per_symbol", 1.0) or 1.0)
+
+        def _finite_pos_float(val: Any) -> float | None:
+            if isinstance(val, bool) or not isinstance(val, (int, float, Decimal)):
+                return None
+            f_val = float(val)
+            return f_val if (math.isfinite(f_val) and f_val > 0.0) else None
+
+        def _risk_unit_for_pos(
+            sym_s: str, vol_val: float, raw_pos: Any | None = None, sz: SizingResult | None = None
+        ) -> float:
+            if sz is not None:
+                sz_rpct = _finite_pos_float(getattr(sz, "risk_percent", None))
+                if sz_rpct is not None:
+                    return max(0.05, sz_rpct / base_risk_pct)
+                sz_rusd = _finite_pos_float(getattr(sz, "risk_amount_usd", None))
+                if sz_rusd is not None and eff_eq > 0:
+                    return max(0.05, (sz_rusd / eff_eq * 100.0) / base_risk_pct)
+            if raw_pos is not None:
+                p_rpct = _finite_pos_float(
+                    getattr(raw_pos, "initial_risk_pct", None)
+                    or getattr(raw_pos, "risk_pct", None)
+                    or (raw_pos.get("risk_pct") if isinstance(raw_pos, dict) else None)
+                )
+                if p_rpct is not None:
+                    return max(0.05, p_rpct / base_risk_pct)
+                p_rusd = _finite_pos_float(
+                    getattr(raw_pos, "risk_amount_usd", None)
+                    or (raw_pos.get("risk_amount_usd") if isinstance(raw_pos, dict) else None)
+                )
+                if p_rusd is not None and eff_eq > 0:
+                    return max(0.05, (p_rusd / eff_eq * 100.0) / base_risk_pct)
+            if is_equity_cfd_symbol(sym_s):
+                # Normalized equity CFD fallback so raw equity contract shares do not inflate as FX standard lots
+                return max(0.05, min(1.0, vol_val / 25.0))
+            return vol_val / max(max_lot, 0.01)
+
+        # Evaluate portfolio heat using DynamicCorrelationMatrix weighted by risk units
         pos_list = []
         for pos in open_positions:
             p_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
@@ -417,23 +490,41 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             )
             p_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "buy")
             if p_sym:
-                pos_list.append({"symbol": str(p_sym), "volume": float(p_vol), "direction": str(p_dir)})
+                pos_list.append(
+                    {
+                        "symbol": str(p_sym),
+                        "volume": _risk_unit_for_pos(str(p_sym), float(p_vol), raw_pos=pos) * max_lot,
+                        "direction": str(p_dir),
+                    }
+                )
 
         cand_vol = float(volume) if volume is not None and float(volume) > 0 else 0.1
+        cand_risk_unit = _risk_unit_for_pos(symbol, cand_vol, sz=sizing)
+        has_slot_decay_eq = is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))
+        eff_corr_limit = (
+            max(float(self.correlation_limit), float(risk_cfg.get("max_portfolio_heat_pct", self.correlation_limit)))
+            if has_slot_decay_eq
+            else float(self.correlation_limit)
+        )
+
         if pos_list and hasattr(self, "dynamic_correlation_matrix"):
             try:
-                candidate_pos = {"symbol": symbol, "direction": direction, "volume": cand_vol}
+                candidate_pos = {
+                    "symbol": symbol,
+                    "direction": direction,
+                    "volume": cand_risk_unit * max_lot,
+                }
                 all_positions = pos_list + [candidate_pos]
                 symbols = list(set([p["symbol"] for p in all_positions]))
                 corr_matrix = await self.dynamic_correlation_matrix.get_matrix(session, symbols, as_of=as_of)
                 if corr_matrix:
                     heat = self.dynamic_correlation_matrix.calculate_portfolio_heat(all_positions, corr_matrix)
-                    if heat.get("portfolio_heat", 0.0) > float(self.correlation_limit):
+                    if heat.get("portfolio_heat", 0.0) > eff_corr_limit:
                         return False, (
                             f"Correlated exposure limit exceeded: calculated portfolio heat {heat['portfolio_heat']:.2f} "
-                            f"> limit {self.correlation_limit}"
+                            f"> limit {eff_corr_limit}"
                         )
-                    if heat.get("is_fused"):
+                    if heat.get("is_fused") and not has_slot_decay_eq:
                         return False, (
                             f"Correlation contagion fused: portfolio graph edge density {heat.get('edge_density', 0.0):.2f} "
                             f">= 0.32 critical contagion threshold"
@@ -441,8 +532,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             except Exception as exc:
                 logger.debug(f"DynamicCorrelationMatrix evaluation fallback: {exc}")
 
-        max_lot = self.settings.get("trading", {}).get("risk", {}).get("max_lot_per_symbol", 1.0)
-        correlated_exposure = max(cand_vol / max(max_lot, 0.01), 0.1)  # Normalized base exposure for the new trade
+        correlated_exposure = max(cand_risk_unit, 0.1)  # Normalized base exposure for the new trade
 
         for pos in open_positions:
             pos_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
@@ -464,19 +554,21 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 # Volatility-adjusted exposure: Aset dengan volatilitas rendah memiliki penalty lebih kecil
                 volatility_multiplier = max(std_dev * 100, 0.1)
 
-                normalized_exposure = (pos_vol / max(max_lot, 0.01)) * volatility_multiplier
+                normalized_exposure = (
+                    _risk_unit_for_pos(str(pos_sym), float(pos_vol), raw_pos=pos) * volatility_multiplier
+                )
 
                 same_dir = direction == pos_dir
                 actual_direction_factor = 1 if (corr > 0 and same_dir) or (corr < 0 and not same_dir) else -0.5
                 correlated_exposure += abs(corr) * normalized_exposure * max(0, actual_direction_factor)
 
-        if correlated_exposure > self.correlation_limit:
+        if correlated_exposure > eff_corr_limit:
             return False, (
                 f"Correlated exposure limit exceeded: calculated exposure {correlated_exposure:.2f} "
-                f"> limit {self.correlation_limit}"
+                f"> limit {eff_corr_limit}"
             )
 
-        return True, f"correlation_ok (exposure={correlated_exposure:.2f}/{self.correlation_limit})"
+        return True, f"correlation_ok (exposure={correlated_exposure:.2f}/{eff_corr_limit})"
 
     async def _check_correlation(
         self,
@@ -486,6 +578,9 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         simulated_positions: list | None = None,
         as_of: datetime | None = None,
         volume: float | None = None,
+        is_paper: bool | None = None,
+        sizing: SizingResult | None = None,
+        account_equity: float | None = None,
     ) -> tuple[bool, str]:
         """Pastikan trade ini tidak melewati batas korelasi paparan mata uang."""
         return await self.check_correlation_exposure(
@@ -495,6 +590,9 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             simulated_positions=simulated_positions,
             as_of=as_of,
             volume=volume,
+            is_paper=is_paper,
+            sizing=sizing,
+            account_equity=account_equity,
         )
 
     async def _get_dynamic_correlation(
@@ -546,18 +644,12 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         heat_cfg = self.settings.get("trading", {}).get("risk", {})
         max_heat_pct = float(heat_cfg.get("max_portfolio_heat_pct", 4.0))
-        eff_equity = (
-            equity
-            if (equity is not None and equity > 0)
-            else float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
-        )
+        eff_equity = equity if (equity is not None and equity > 0) else self._resolve_paper_initial_balance()
 
         if simulated_positions is not None:
             open_positions = simulated_positions
         else:
-            is_paper_mode = (
-                is_paper if is_paper is not None else self.settings.get("paper_trading", {}).get("enabled", True)
-            )
+            is_paper_mode = self._resolve_is_paper(is_paper)
             if is_paper_mode:
                 if PaperTradeRecord is not None:
                     open_positions = (
@@ -676,6 +768,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         simulated_positions: list | None = None,
         as_of: datetime | None = None,
         is_backtest: bool = False,
+        is_paper: bool | None = None,
     ) -> tuple[bool, str]:
         """
         Subsystem 5: Copula Tail Risk Haircut & Gate.
@@ -690,10 +783,10 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                     {p.get("symbol") for p in simulated_positions if isinstance(p, dict) and p.get("symbol") != symbol}
                 )
             else:
-                stmt = (
-                    select(Position.symbol).where(Position.symbol != symbol).where(Position.status == "open").distinct()
-                )
-                active_symbols = (await session.execute(stmt)).scalars().all()
+                stmt = select(Position.symbol).where(Position.symbol != symbol).where(Position.status == "open")
+                if is_paper is not None:
+                    stmt = stmt.where(Position.is_paper == is_paper)
+                active_symbols = (await session.execute(stmt.distinct())).scalars().all()
 
             if not active_symbols:
                 return True, "No concurrent portfolio positions for tail dependency"

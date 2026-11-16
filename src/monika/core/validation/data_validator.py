@@ -192,7 +192,8 @@ async def validate_data_freshness(
     for symbol in symbols:
         is_crypto = is_crypto_symbol(symbol)
         is_eq = is_equity_cfd_symbol(symbol)
-        for tf in timeframes:
+        sym_tfs = ["D1"] if (is_eq and "D1" in timeframes) else timeframes
+        for tf in sym_tfs:
             tf_max_age = ohlcv_thresholds.get(tf, DEFAULT_OHLCV_AGE.get(tf, 8.0))
             ts_col = func.coalesce(PriceOHLCV.canonical_timestamp, PriceOHLCV.timestamp)
             latest = (
@@ -242,7 +243,8 @@ async def validate_data_freshness(
     for symbol in symbols:
         is_crypto = is_crypto_symbol(symbol)
         is_eq = is_equity_cfd_symbol(symbol)
-        for tf in timeframes:
+        sym_tfs = ["D1"] if (is_eq and "D1" in timeframes) else timeframes
+        for tf in sym_tfs:
             if tf == "M15":
                 continue  # M15 only used for OHLCV paper trade tracking, no indicators
             tf_ind_max_age = ind_thresholds.get(tf, DEFAULT_IND_AGE.get(tf, 8.0))

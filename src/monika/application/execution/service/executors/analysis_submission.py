@@ -82,6 +82,33 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
         tp_price = ctx.tp_price
         account_equity = ctx.account_equity
         is_post_release = ctx.is_post_release
+        pt_cfg = self.settings.get("trading", {}).get("paper_trading") if isinstance(self.settings, dict) else None
+        if not isinstance(pt_cfg, dict) and isinstance(self.settings, dict):
+            pt_cfg = self.settings.get("paper_trading")
+        is_paper_mode = bool(getattr(self, "dry_run", False)) or (
+            bool(pt_cfg.get("enabled", True))
+            if isinstance(pt_cfg, dict)
+            else bool(pt_cfg if pt_cfg is not None else True)
+        )
+        ana_strat_id = getattr(analysis, "source_strategy_id", None)
+        ana_decision_src = getattr(analysis, "decision_source", None)
+        t_override_json = getattr(analysis, "_trailing_override_json", None)
+        _raw_sub_meta = getattr(analysis, "_trade_meta", None)
+        t_meta: dict[str, Any] = _raw_sub_meta if isinstance(_raw_sub_meta, dict) else {}
+        if not t_override_json and isinstance(t_meta.get("trailing_override"), dict):
+            t_override_json = json.dumps(t_meta["trailing_override"])
+        skip_trade_plan = str(ana_strat_id or "") in (
+            "connors_rsi2_equity",
+            "asia_brk_metals",
+            "metals_donchian_trend",
+        )
+        if t_override_json and not skip_trade_plan:
+            try:
+                parsed_to = json.loads(str(t_override_json))
+                if isinstance(parsed_to, dict) and parsed_to.get("skip_trade_plan"):
+                    skip_trade_plan = True
+            except Exception:
+                pass
 
         # Fase 2: Execution (dengan DB transactional advisory lock, singkat)
         async with transactional_advisory_lock(session, lock_key=f"exec_{symbol}") as is_locked:
@@ -143,18 +170,38 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
 
                 from monika.infrastructure.database.models import Position as _Position
 
-                is_paper_mode = getattr(self, "dry_run", False) or bool(
-                    self.settings.get("paper_trading", {}).get("enabled", True)
-                )
-
-                # Check for existing open position on the same symbol under the mutex
-                symbol_open_exists = (
-                    await session.execute(
-                        _select(_Position.id).where(
-                            _Position.symbol == symbol, _Position.status == "open", _Position.is_paper == is_paper_mode
-                        )
+                # Check for existing open position scoped to (symbol, is_paper, source_strategy_id) under mutex
+                pos_res = await session.execute(
+                    _select(_Position.id, _Position.source_strategy_id, _Position.direction).where(
+                        _Position.symbol == symbol, _Position.status == "open", _Position.is_paper == is_paper_mode
                     )
-                ).scalar_one_or_none()
+                )
+                pos_rows = pos_res.all() if hasattr(pos_res, "all") else None
+                symbol_open_exists = None
+                req_dir_low = str(decision or "").lower().strip()
+                allow_hedging = bool(
+                    (self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}).get(
+                        "allow_hedging", True
+                    )
+                )
+                if isinstance(pos_rows, (list, tuple)) and pos_rows:
+                    for row in pos_rows:
+                        if not isinstance(row, (tuple, list)):
+                            symbol_open_exists = row
+                            break
+                        rid = row[0] if len(row) > 0 else row
+                        r_strat = row[1] if len(row) > 1 else None
+                        r_dir = row[2] if len(row) > 2 else None
+                        if not ana_strat_id or not r_strat or str(r_strat) == str(ana_strat_id):
+                            symbol_open_exists = rid
+                            break
+                        if req_dir_low and r_dir and req_dir_low != str(r_dir).lower().strip() and not allow_hedging:
+                            symbol_open_exists = rid
+                            break
+                elif not (isinstance(pos_rows, (list, tuple)) and type(pos_res).__module__.startswith("sqlalchemy")):
+                    symbol_open_exists = (
+                        pos_res.scalar_one_or_none() if hasattr(pos_res, "scalar_one_or_none") else None
+                    )
                 if symbol_open_exists:
                     elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
                     logger.warning(
@@ -207,6 +254,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         _select(_func.count())
                         .select_from(_Order)
                         .where(
+                            _Order.is_paper == is_paper_mode,
                             _Order.status.in_(
                                 [
                                     _OrderStatus.SUBMITTED,
@@ -214,7 +262,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                                     _OrderStatus.ACCEPTED,
                                     _OrderStatus.PARTIALLY_FILLED,
                                 ]
-                            )
+                            ),
                         )
                     )
                 ).scalar_one_or_none() or 0
@@ -381,6 +429,9 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                 requested_price=float(entry_price),
                 requested_volume=float(sizing.recommended_lots),
                 analysis_id=analysis.id,
+                is_paper=is_paper_mode,
+                source_strategy_id=str(ana_strat_id) if isinstance(ana_strat_id, str) else None,
+                decision_source=str(ana_decision_src) if isinstance(ana_decision_src, str) else None,
             )
             order.replay_policy = "never"
             session.add(order)
@@ -461,6 +512,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             .select_from(Order)
                             .where(
                                 Order.id != order.id,
+                                Order.is_paper == is_paper_mode,
                                 Order.status.in_(
                                     [
                                         OrderStatus.SUBMITTED,
@@ -704,6 +756,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                                 risk_pct=eff_risk_pct,
                                 entry_price=float(fill_px) if fill_px is not None else None,
                                 requested_lot=float(sizing.recommended_lots),
+                                trailing_override_json=str(t_override_json) if t_override_json else None,
                             )
                         except Exception as e:
                             logger.debug(f"Paper trade open failed (non-fatal): {e}")
@@ -720,6 +773,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                                 entry_price=float(entry_price),
                                 entry_type=pending_type,
                                 requested_lot=float(sizing.recommended_lots),
+                                trailing_override_json=str(t_override_json) if t_override_json else None,
                             )
                         except Exception as e:
                             logger.debug(f"Paper trade open (pending) failed (non-fatal): {e}")
@@ -729,108 +783,113 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
 
             # Post-execution recording only if broker execution was successful
             if mt5_result.get("success", False):
-                # Stateful Multi-Phase Trade Plan (Probe 30%, Runner 70%)
-                try:
-                    from monika.infrastructure.database.models import TechnicalIndicator, TradePlan, TradePlanLeg
+                # Stateful Multi-Phase Trade Plan (Probe 30%, Runner 70%) — skipped when profile strategy handles exit
+                if skip_trade_plan:
+                    logger.info(
+                        f"[{symbol}] Skipping 30/70 TradePlan for {ana_strat_id or 'strategy'} (custom trailing_override active)."
+                    )
+                else:
+                    try:
+                        from monika.infrastructure.database.models import TechnicalIndicator, TradePlan, TradePlanLeg
 
-                    total_lots = sizing.recommended_lots
-                    if total_lots <= 0.01:
-                        probe_lots = round(total_lots, 2)
-                        runner_lots = 0.0
-                    else:
-                        probe_lots = round(max(0.01, round(total_lots * 0.30, 2)), 2)
-                        runner_lots = round(max(0.0, round(total_lots - probe_lots, 2)), 2)
+                        total_lots = sizing.recommended_lots
+                        if total_lots <= 0.01:
+                            probe_lots = round(total_lots, 2)
+                            runner_lots = 0.0
+                        else:
+                            probe_lots = round(max(0.01, round(total_lots * 0.30, 2)), 2)
+                            runner_lots = round(max(0.0, round(total_lots - probe_lots, 2)), 2)
 
-                    atr_val = None
-                    atr_row = (
-                        await session.execute(
-                            select(TechnicalIndicator)
-                            .where(
-                                TechnicalIndicator.symbol == symbol,
-                                TechnicalIndicator.timeframe == "H1",
-                                TechnicalIndicator.indicator_name == "ATR_14",
+                        atr_val = None
+                        atr_row = (
+                            await session.execute(
+                                select(TechnicalIndicator)
+                                .where(
+                                    TechnicalIndicator.symbol == symbol,
+                                    TechnicalIndicator.timeframe == "H1",
+                                    TechnicalIndicator.indicator_name == "ATR_14",
+                                )
+                                .order_by(TechnicalIndicator.timestamp.desc())
+                                .limit(1)
                             )
-                            .order_by(TechnicalIndicator.timestamp.desc())
-                            .limit(1)
+                        ).scalar_one_or_none()
+                        if atr_row:
+                            try:
+                                atr_val = float(json.loads(atr_row.value_json))
+                            except Exception:
+                                pass
+
+                        if not atr_val or atr_val <= 0:
+                            atr_val = entry_price * 0.005
+
+                        tp1_price = round(
+                            entry_price + (1.0 * atr_val) if decision == "buy" else entry_price - (1.0 * atr_val), 5
                         )
-                    ).scalar_one_or_none()
-                    if atr_row:
-                        try:
-                            atr_val = float(json.loads(atr_row.value_json))
-                        except Exception:
-                            pass
+                        tp2_price = tp_price or round(
+                            entry_price + (2.0 * atr_val) if decision == "buy" else entry_price - (2.0 * atr_val), 5
+                        )
 
-                    if not atr_val or atr_val <= 0:
-                        atr_val = entry_price * 0.005
+                        plan_status = "PENDING_PROBE" if is_pending else "CONFIRMED_SCALE_IN"
+                        leg_status = "pending" if is_pending else "filled"
+                        leg_actual_entry = None if is_pending else entry_price
+                        leg_filled_at = None if is_pending else datetime.now(timezone.utc)
 
-                    tp1_price = round(
-                        entry_price + (1.0 * atr_val) if decision == "buy" else entry_price - (1.0 * atr_val), 5
-                    )
-                    tp2_price = tp_price or round(
-                        entry_price + (2.0 * atr_val) if decision == "buy" else entry_price - (2.0 * atr_val), 5
-                    )
+                        trade_plan = TradePlan(
+                            analysis_id=analysis.id,
+                            symbol=symbol,
+                            direction=decision,
+                            status=plan_status,
+                            entry_price=entry_price,
+                            stop_loss=sl_price,
+                            take_profit=tp_price,
+                            take_profit_1=tp1_price,
+                            take_profit_2=tp2_price,
+                            total_volume=total_lots,
+                            atr_at_creation=atr_val,
+                            notes=f"Multi-phase trade plan: probe={probe_lots}L (30%), runner={runner_lots}L (70%), TP1={tp1_price}",
+                        )
+                        session.add(trade_plan)
+                        await session.flush()
 
-                    plan_status = "PENDING_PROBE" if is_pending else "CONFIRMED_SCALE_IN"
-                    leg_status = "pending" if is_pending else "filled"
-                    leg_actual_entry = None if is_pending else entry_price
-                    leg_filled_at = None if is_pending else datetime.now(timezone.utc)
-
-                    trade_plan = TradePlan(
-                        analysis_id=analysis.id,
-                        symbol=symbol,
-                        direction=decision,
-                        status=plan_status,
-                        entry_price=entry_price,
-                        stop_loss=sl_price,
-                        take_profit=tp_price,
-                        take_profit_1=tp1_price,
-                        take_profit_2=tp2_price,
-                        total_volume=total_lots,
-                        atr_at_creation=atr_val,
-                        notes=f"Multi-phase trade plan: probe={probe_lots}L (30%), runner={runner_lots}L (70%), TP1={tp1_price}",
-                    )
-                    session.add(trade_plan)
-                    await session.flush()
-
-                    legs_to_add = []
-                    probe_leg = TradePlanLeg(
-                        plan_id=trade_plan.id,
-                        leg_type="probe",
-                        volume=probe_lots,
-                        target_entry=entry_price,
-                        actual_entry=leg_actual_entry,
-                        stop_loss=sl_price,
-                        take_profit=tp1_price,
-                        ticket_id=mt5_result.get("ticket"),
-                        position_id=position_id,
-                        status=leg_status,
-                        filled_at=leg_filled_at,
-                    )
-                    legs_to_add.append(probe_leg)
-
-                    if runner_lots > 0:
-                        runner_leg = TradePlanLeg(
+                        legs_to_add = []
+                        probe_leg = TradePlanLeg(
                             plan_id=trade_plan.id,
-                            leg_type="runner",
-                            volume=runner_lots,
+                            leg_type="probe",
+                            volume=probe_lots,
                             target_entry=entry_price,
                             actual_entry=leg_actual_entry,
                             stop_loss=sl_price,
-                            take_profit=tp2_price,
+                            take_profit=tp1_price,
                             ticket_id=mt5_result.get("ticket"),
                             position_id=position_id,
                             status=leg_status,
                             filled_at=leg_filled_at,
                         )
-                        legs_to_add.append(runner_leg)
+                        legs_to_add.append(probe_leg)
 
-                    session.add_all(legs_to_add)
-                    await session.commit()
-                    logger.info(
-                        f"[{symbol}] Created TradePlan #{trade_plan.id}: probe={probe_lots}L (30%), runner={runner_lots}L (70%)"
-                    )
-                except Exception as tp_err:
-                    logger.debug(f"TradePlan creation non-fatal: {tp_err}")
+                        if runner_lots > 0:
+                            runner_leg = TradePlanLeg(
+                                plan_id=trade_plan.id,
+                                leg_type="runner",
+                                volume=runner_lots,
+                                target_entry=entry_price,
+                                actual_entry=leg_actual_entry,
+                                stop_loss=sl_price,
+                                take_profit=tp2_price,
+                                ticket_id=mt5_result.get("ticket"),
+                                position_id=position_id,
+                                status=leg_status,
+                                filled_at=leg_filled_at,
+                            )
+                            legs_to_add.append(runner_leg)
+
+                        session.add_all(legs_to_add)
+                        await session.commit()
+                        logger.info(
+                            f"[{symbol}] Created TradePlan #{trade_plan.id}: probe={probe_lots}L (30%), runner={runner_lots}L (70%)"
+                        )
+                    except Exception as tp_err:
+                        logger.debug(f"TradePlan creation non-fatal: {tp_err}")
 
                 # Log AI Decision (Real Trade)
                 try:

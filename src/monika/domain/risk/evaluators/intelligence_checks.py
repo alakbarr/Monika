@@ -74,12 +74,32 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         if not tfm_cfg.get("enabled", True) or not tfm_cfg.get("expectancy_gate", {}).get("enabled", True):
             return True, "TimesFM expectancy gate disabled"
 
+        # Exempt D1/H4 swing strategies whose holding window > 48h from 24h H1 cone slicing
+        _raw_pmeta = getattr(proposal, "metadata", None)
+        p_meta: dict[str, Any] = _raw_pmeta if isinstance(_raw_pmeta, dict) else {}
+        _raw_ptmeta = getattr(proposal, "_trade_meta", None)
+        p_tmeta: dict[str, Any] = _raw_ptmeta if isinstance(_raw_ptmeta, dict) else {}
+        p_strat = str(
+            getattr(proposal, "source_strategy_id", None)
+            or p_meta.get("source_strategy_id")
+            or p_tmeta.get("source_strategy_id")
+            or (proposal.get("source_strategy_id") if isinstance(proposal, dict) else "")
+            or ""
+        ).strip()
+        raw_hold_h = (
+            p_meta.get("max_hold_hours") or p_tmeta.get("max_hold_hours") or getattr(proposal, "max_hold_hours", None)
+        )
+        try:
+            hold_h_val = float(raw_hold_h) if raw_hold_h is not None else 0.0
+        except TypeError, ValueError:
+            hold_h_val = 0.0
+        if hold_h_val > 48.0 or p_strat in ("connors_rsi2_equity", "metals_donchian_trend"):
+            return True, f"TimesFM H1 24h cone bypassed for swing strategy ({p_strat or f'hold={hold_h_val:.0f}h'})"
+
         try:
             q: dict[str, Any] | None = None
-            if proposal and hasattr(proposal, "metadata") and isinstance(proposal.metadata, dict):
-                q = proposal.metadata.get("timesfm_quantiles") or proposal.metadata.get("timesfm_forecast", {}).get(
-                    "quantiles"
-                )
+            if p_meta:
+                q = p_meta.get("timesfm_quantiles") or p_meta.get("timesfm_forecast", {}).get("quantiles")
 
             if not q:
                 if is_backtest:
@@ -364,6 +384,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         sizing: Any,
         as_of: Any | None = None,
         simulated_positions: list[Any] | None = None,
+        is_paper: bool | None = None,
     ) -> tuple[bool, str]:
         """
         Subsystem 7: Bounded Mandate Contract Gate.
@@ -383,6 +404,8 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                 from sqlalchemy import func, select
 
                 stmt = select(func.count(Position.id)).where(Position.status == "open")
+                if is_paper is not None:
+                    stmt = stmt.where(Position.is_paper == is_paper)
                 res = await session.execute(stmt)
                 scalar_val = res.scalar() if hasattr(res, "scalar") else 0
                 if asyncio.iscoroutine(scalar_val):

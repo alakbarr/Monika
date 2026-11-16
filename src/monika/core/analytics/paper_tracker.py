@@ -14,12 +14,30 @@ import math
 from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import select
+import asyncio
+import json
+import logging
+import math
+from datetime import datetime, timedelta, timezone, UTC
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.core.config.settings import get_paper_trading_config
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
+from monika.domain.market.currency_utils import get_symbol_currencies
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
 from monika.domain.risk.position_math import validated_stop_distance
+from monika.domain.risk.position_sizing import get_instrument_spec
+
+
+def _get_paper_initial_balance(settings: dict[str, Any] | None) -> float:
+    raw = get_paper_trading_config(settings).get("initial_balance", 10000.0)
+    return float(raw if raw is not None else 10000.0)
+
+
 from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, Position, PriceOHLCV
 from monika.core.analytics import paper_suspension
 from monika.core.analytics.paper_analytics import (
@@ -133,7 +151,7 @@ class PaperTracker:
             # Mirror the verified paper result into Position.pnl; never fabricate a
             # number when accounting is unverifiable (fail closed, leave NULL).
             if trade.pnl_pct is not None:
-                init_bal = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0) or 10000.0)
+                init_bal = _get_paper_initial_balance(self.settings)
                 pos.pnl = round(init_bal * (trade.pnl_pct / 100.0), 2)
             else:
                 pos.pnl = None
@@ -170,6 +188,7 @@ class PaperTracker:
         """Calculate realistic spread utilizing multipliers based on settings.yaml and base spreads."""
         base_spreads = {
             "XAUUSD": 0.15,
+            "XAGUSD": 0.025,
             "EURUSD": 0.00008,
             "GBPUSD": 0.00012,
             "USDJPY": 0.012,
@@ -177,10 +196,17 @@ class PaperTracker:
             "XTIUSD": 0.03,
             "XBRUSD": 0.04,
             "BTCUSD": 15.0,
+            "US500": 0.50,
+            "US30": 2.5,
+            "USTEC": 1.2,
         }
-        spread = base_spreads.get(symbol, 0.0003)
+        if is_equity_cfd_symbol(symbol):
+            spread = 0.02
+        else:
+            spread = base_spreads.get(symbol, 0.0003)
 
-        multipliers = self.settings.get("paper_trading", {}).get("spread_multipliers", {})
+        pt_cfg = self.settings.get("trading", {}).get("paper_trading") or self.settings.get("paper_trading", {})
+        multipliers = pt_cfg.get("spread_multipliers", {}) if isinstance(pt_cfg, dict) else {}
         multiplier = multipliers.get(symbol, multipliers.get("default", 1.5))
         spread *= multiplier
         return spread
@@ -228,7 +254,7 @@ class PaperTracker:
                 other_bar = (
                     await session.execute(
                         select(PriceOHLCV)
-                        .where(PriceOHLCV.symbol == analysis.symbol)
+                        .where(PriceOHLCV.symbol.in_(symbol_query_aliases(analysis.symbol)))
                         .order_by(PriceOHLCV.timestamp.desc())
                         .limit(1)
                     )
@@ -280,6 +306,15 @@ class PaperTracker:
                 "Trade is recorded but its realized PnL will not be trusted (fail closed)."
             )
 
+        t_ov_json = kwargs.get("trailing_override_json") or getattr(analysis, "_trailing_override_json", None)
+        if not t_ov_json:
+            t_meta = getattr(analysis, "_trade_meta", None)
+            if isinstance(t_meta, dict):
+                t_ov_json = t_meta.get("trailing_override_json")
+                if not t_ov_json and isinstance(t_meta.get("trailing_override"), dict):
+                    t_ov_json = json.dumps(t_meta["trailing_override"])
+        source_strat_id = getattr(analysis, "source_strategy_id", None) or kwargs.get("source_strategy_id")
+
         trade = PaperTradeRecord(
             analysis_id=analysis.id,
             symbol=analysis.symbol,
@@ -300,6 +335,8 @@ class PaperTracker:
             requested_lot=req_lot_float,
             decision_source=getattr(analysis, "decision_source", None),
             was_debate_modified=bool(getattr(analysis, "was_debate_modified", False)),
+            source_strategy_id=str(source_strat_id) if source_strat_id else None,
+            trailing_override_json=str(t_ov_json) if t_ov_json else None,
         )
         session.add(trade)
         await session.commit()
@@ -330,6 +367,8 @@ class PaperTracker:
             limit = int(age_hours * 4) + 10
         elif timeframe == "H1":
             limit = int(age_hours) + 10
+        elif timeframe == "D1":
+            limit = int(age_hours / 24) + 10
         else:
             limit = int(age_hours / 4) + 10
 
@@ -339,7 +378,7 @@ class PaperTracker:
             (
                 await session.execute(
                     select(PriceOHLCV)
-                    .where(PriceOHLCV.symbol == trade.symbol)
+                    .where(PriceOHLCV.symbol.in_(symbol_query_aliases(trade.symbol)))
                     .where(PriceOHLCV.timeframe == timeframe)
                     .where(PriceOHLCV.timestamp >= start_time)
                     .where(PriceOHLCV.timestamp <= clock.now())
@@ -362,10 +401,9 @@ class PaperTracker:
 
             from monika.infrastructure.database.models import EconomicCalendar
 
-            # Extract base currency from symbol (e.g. EURUSD -> EUR, XAUUSD -> XAU)
-            base_ccy = trade.symbol[:3] if len(trade.symbol) >= 6 else None
-            quote_ccy = trade.symbol[3:6] if len(trade.symbol) >= 6 else None
-            currencies = [c for c in (base_ccy, quote_ccy, "USD") if c]
+            currencies = list(get_symbol_currencies(trade.symbol))
+            if "USD" not in currencies:
+                currencies.append("USD")
             events = (
                 await session.execute(
                     select(EconomicCalendar)
@@ -386,6 +424,8 @@ class PaperTracker:
     ) -> dict | None:
         SLIPPAGE_MODEL = {
             "XAUUSD": {"normal": 0.3, "news": 4.0, "weekend_open": 8.0, "off_peak": 1.0},
+            "XAGUSD": {"normal": 0.015, "news": 0.15, "weekend_open": 0.30, "off_peak": 0.04},
+            "US500": {"normal": 0.25, "news": 1.50, "weekend_open": 3.00, "off_peak": 0.50},
             "EURUSD": {"normal": 0.00012, "news": 0.0010, "weekend_open": 0.0020, "off_peak": 0.0003},
             "GBPUSD": {"normal": 0.00018, "news": 0.0015, "weekend_open": 0.0025, "off_peak": 0.0005},
             "USDJPY": {"normal": 0.06, "news": 0.30, "weekend_open": 0.50, "off_peak": 0.12},
@@ -393,6 +433,7 @@ class PaperTracker:
             "XTIUSD": {"normal": 0.15, "news": 1.20, "weekend_open": 2.50, "off_peak": 0.40},
             "BTCUSD": {"normal": 5.0, "news": 25.0, "weekend_open": 40.0, "off_peak": 15.0},
         }
+        _EQUITY_SLIPPAGE = {"normal": 0.01, "news": 0.03, "weekend_open": 0.05, "off_peak": 0.02}
         # FIX (P0): pakai model spread realistis per-simbol yang SAMA dengan
         # yang dipakai saat entry (self._get_realistic_spread). Implementasi
         # lama membaca settings.assets.symbols.<SYMBOL>.spread_tolerance --
@@ -443,7 +484,10 @@ class PaperTracker:
             if is_weekend_open:
                 slip_key = "weekend_open"
 
-            slippage = SLIPPAGE_MODEL.get(trade.symbol, {}).get(slip_key, spread)
+            slip_profile = (
+                _EQUITY_SLIPPAGE if is_equity_cfd_symbol(trade.symbol) else SLIPPAGE_MODEL.get(trade.symbol, {})
+            )
+            slippage = slip_profile.get(slip_key, spread)
             sl_hit = False
             tp_hit = False
 
@@ -563,8 +607,10 @@ class PaperTracker:
                         holding_hours=holding_hours,
                         start_time=trade.opened_at,
                         mt5_client=mt5_client,
+                        entry_price=trade.entry_price,
+                        contract_size=float(get_instrument_spec(trade.symbol).contract_size),
                     )
-                    init_bal = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0) or 10000.0)
+                    init_bal = _get_paper_initial_balance(self.settings)
                     pnl_pct += swap_abs / max(1.0, init_bal) * 100
 
             trade.status = "closed"
@@ -595,8 +641,253 @@ class PaperTracker:
             }
         return None
 
+    async def _apply_custom_mode_paper_bar_exit(
+        self,
+        session: AsyncSession,
+        trade: PaperTradeRecord,
+        override_cfg: dict[str, Any],
+        now: datetime,
+    ) -> dict | None:
+        """Apply custom strategy trailing/exit modes (equity_sma5_d1, metals_m15_be65, metals_h4_ema20_trail)."""
+        mode = str(override_cfg.get("mode") or "")
+        if not mode:
+            return None
+
+        spread = self._get_realistic_spread(trade.symbol)
+        risk_pct = trade.initial_risk_pct if trade.initial_risk_pct is not None else trade.risk_pct
+        if risk_pct is None or float(risk_pct) <= 0.0:
+            risk_pct = None
+        init_sl = await self._resolve_initial_stop_loss(session, trade)
+        sl_distance = validated_stop_distance(trade.direction, trade.entry_price, init_sl)
+        sym_aliases = symbol_query_aliases(trade.symbol)
+
+        async def _finalize_bar_close(bar_ts: datetime, exit_px: float, exit_reason: str) -> dict:
+            raw_open = trade.opened_at
+            open_utc = (
+                raw_open
+                if (raw_open and raw_open.tzinfo is not None)
+                else (raw_open.replace(tzinfo=timezone.utc) if raw_open else bar_ts)
+            )
+            close_utc = bar_ts if bar_ts.tzinfo is not None else bar_ts.replace(tzinfo=timezone.utc)
+            if close_utc < open_utc:
+                close_utc = open_utc
+            holding_hours = max(0.01, (close_utc - open_utc).total_seconds() / 3600.0)
+
+            pnl_pct: float | None = None
+            if sl_distance is not None and risk_pct is not None and trade.entry_price is not None:
+                move = (
+                    float(exit_px) - float(trade.entry_price)
+                    if trade.direction == "buy"
+                    else float(trade.entry_price) - float(exit_px)
+                )
+                pnl_pct = (move / sl_distance) * float(risk_pct)
+                trade.accounting_status = "ok"
+            else:
+                trade.accounting_status = "invalid_initial_stop"
+
+            if holding_hours > 24 and pnl_pct is not None:
+                swap_enabled = (
+                    self.settings.get("trading", {}).get("edge_strategy", {}).get("swap_modeling_enabled", True)
+                )
+                if swap_enabled:
+                    from monika.domain.market.swap_estimator import estimate_swap_cost
+
+                    lots = getattr(trade, "requested_lot", None) or getattr(trade, "volume", None) or 0.01
+                    swap_abs = await estimate_swap_cost(
+                        symbol=trade.symbol,
+                        direction=trade.direction,
+                        lots=float(lots),
+                        holding_hours=holding_hours,
+                        start_time=open_utc,
+                        mt5_client=getattr(self, "_mt5", None),
+                        entry_price=trade.entry_price,
+                        contract_size=float(get_instrument_spec(trade.symbol).contract_size),
+                    )
+                    init_bal = _get_paper_initial_balance(self.settings)
+                    pnl_pct += swap_abs / max(1.0, init_bal) * 100
+
+            trade.status = "closed"
+            trade.closed_at = close_utc
+            trade.exit_price = float(exit_px)
+            trade.exit_reason = exit_reason[:100]
+            trade.pnl_pct = round(pnl_pct, 4) if pnl_pct is not None else None
+            trade.holding_hours = holding_hours
+            trade.slippage_applied = 0.0
+            return {
+                "id": trade.id,
+                "symbol": trade.symbol,
+                "direction": trade.direction,
+                "exit_reason": trade.exit_reason,
+                "pnl_pct": trade.pnl_pct,
+                "accounting_status": trade.accounting_status,
+                "detection_tf": "D1" if mode == "equity_sma5_d1" else ("M15" if mode == "metals_m15_be65" else "H4"),
+            }
+
+        if mode == "metals_m15_be65":
+            be_trigger_r = float(override_cfg.get("be_trigger_r", 0.65))
+            be_lock_r = float(override_cfg.get("be_lock_r", 0.15))
+            friday_cutoff = str(override_cfg.get("friday_close_utc", "20:30"))
+            max_hold_hours = float(override_cfg.get("max_hold_hours", 12.0))
+            bars = []
+            for tf in ("M15", "H1", "H4"):
+                bars = await self._get_bars_since_open(session, trade, tf)
+                if bars:
+                    break
+            for bar in bars:
+                bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
+                # Conservative: check SL hit before upgrading SL to BE on the same bar
+                if (trade.direction == "buy" and bar.low <= trade.stop_loss) or (
+                    trade.direction == "sell" and bar.high >= trade.stop_loss
+                ):
+                    return None
+                if sl_distance and trade.entry_price is not None:
+                    if trade.direction == "buy" and (bar.high - trade.entry_price) >= (be_trigger_r * sl_distance):
+                        be_sl = float(trade.entry_price) + be_lock_r * sl_distance
+                        if be_sl > float(trade.stop_loss):
+                            trade.stop_loss = be_sl
+                            _SL_UPDATED_AT[trade.id] = bt
+                    elif trade.direction == "sell" and (trade.entry_price - bar.low) >= (be_trigger_r * sl_distance):
+                        be_sl = float(trade.entry_price) - be_lock_r * sl_distance
+                        if be_sl < float(trade.stop_loss):
+                            trade.stop_loss = be_sl
+                            _SL_UPDATED_AT[trade.id] = bt
+                open_utc = (
+                    trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
+                )
+                age_h = (bt - open_utc).total_seconds() / 3600.0
+                if (bt.weekday() == 4 and bt.strftime("%H:%M") >= friday_cutoff) or age_h >= max_hold_hours:
+                    exit_px = (
+                        (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
+                    )
+                    reason = "metals_m15_be65_friday_close" if bt.weekday() == 4 else "metals_m15_be65_max_hold"
+                    return await _finalize_bar_close(bt, exit_px, reason)
+            return None
+
+        if mode == "metals_h4_ema20_trail":
+            trail_trigger_r = float(override_cfg.get("trail_trigger_r", 1.2))
+            ema_period = int(override_cfg.get("trail_ema_period", 20))
+            trail_atr_mult = float(override_cfg.get("trail_atr_mult", 0.5))
+            all_h4 = list(
+                reversed(
+                    (
+                        await session.execute(
+                            select(PriceOHLCV)
+                            .where(PriceOHLCV.symbol.in_(sym_aliases))
+                            .where(PriceOHLCV.timeframe == "H4")
+                            .where(PriceOHLCV.timestamp <= now)
+                            .order_by(PriceOHLCV.timestamp.desc())
+                            .limit(ema_period + 60)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            )
+            if len(all_h4) < ema_period + 2 or sl_distance is None or trade.entry_price is None:
+                return None
+            open_utc = (
+                trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
+            )
+            alpha = 2.0 / (ema_period + 1)
+            ema_val = sum(float(b.close) for b in all_h4[:ema_period]) / float(ema_period)
+            trs: list[float] = []
+            for idx in range(1, len(all_h4)):
+                cur = all_h4[idx]
+                prev = all_h4[idx - 1]
+                tr = max(
+                    float(cur.high) - float(cur.low),
+                    abs(float(cur.high) - float(prev.close)),
+                    abs(float(cur.low) - float(prev.close)),
+                )
+                trs.append(tr)
+                if idx >= ema_period:
+                    ema_val = alpha * float(cur.close) + (1.0 - alpha) * ema_val
+                cur_ts = cur.timestamp.replace(tzinfo=timezone.utc) if cur.timestamp.tzinfo is None else cur.timestamp
+                if cur_ts <= open_utc or idx < ema_period:
+                    continue
+                if (trade.direction == "buy" and cur.low <= trade.stop_loss) or (
+                    trade.direction == "sell" and cur.high >= trade.stop_loss
+                ):
+                    return None
+                h4_atr = sum(trs[-14:]) / float(len(trs[-14:]))
+                if trade.direction == "buy" and (float(cur.high) - trade.entry_price) >= (
+                    trail_trigger_r * sl_distance
+                ):
+                    new_trail = ema_val - trail_atr_mult * h4_atr
+                    if new_trail > float(trade.stop_loss) and new_trail < float(cur.close):
+                        trade.stop_loss = new_trail
+                        _SL_UPDATED_AT[trade.id] = cur_ts
+                elif trade.direction == "sell" and (trade.entry_price - float(cur.low)) >= (
+                    trail_trigger_r * sl_distance
+                ):
+                    new_trail = ema_val + trail_atr_mult * h4_atr
+                    if new_trail < float(trade.stop_loss) and new_trail > float(cur.close):
+                        trade.stop_loss = new_trail
+                        _SL_UPDATED_AT[trade.id] = cur_ts
+            return None
+
+        if mode == "equity_sma5_d1":
+            from zoneinfo import ZoneInfo
+
+            ny_tz = ZoneInfo("America/New_York")
+            max_days = int(override_cfg.get("max_hold_trading_days", 4))
+            d1_bars = list(
+                reversed(
+                    (
+                        await session.execute(
+                            select(PriceOHLCV)
+                            .where(PriceOHLCV.symbol.in_(sym_aliases))
+                            .where(PriceOHLCV.timeframe == "D1")
+                            .where(PriceOHLCV.timestamp <= now)
+                            .order_by(PriceOHLCV.timestamp.desc())
+                            .limit(30)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            )
+            if not d1_bars:
+                return None
+            open_utc = (
+                trade.opened_at.replace(tzinfo=timezone.utc) if trade.opened_at.tzinfo is None else trade.opened_at
+            )
+            open_ny_date = open_utc.astimezone(ny_tz).date()
+            days_held = 0
+            for idx, bar in enumerate(d1_bars):
+                bt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
+                if bt <= open_utc or bt.astimezone(ny_tz).date() <= open_ny_date:
+                    continue
+                days_held += 1
+                # Conservative: if SL or TP touched on this bar before EOD, let _check_sl_tp classify it
+                if trade.direction == "buy" and (
+                    bar.low <= trade.stop_loss or (trade.take_profit and bar.high >= trade.take_profit)
+                ):
+                    return None
+                if trade.direction == "sell" and (
+                    bar.high >= trade.stop_loss or (trade.take_profit and bar.low <= trade.take_profit)
+                ):
+                    return None
+                sma5 = sum(float(b.close) for b in d1_bars[max(0, idx - 4) : idx + 1]) / float(min(5, idx + 1))
+                exit_reason = None
+                if idx >= 4 and (
+                    (trade.direction == "buy" and float(bar.close) > sma5)
+                    or (trade.direction == "sell" and float(bar.close) < sma5)
+                ):
+                    exit_reason = "equity_sma5_d1"
+                elif days_held >= max_days:
+                    exit_reason = "max_hold_trading_days"
+                if exit_reason:
+                    exit_px = (
+                        (float(bar.close) - spread / 2) if trade.direction == "buy" else (float(bar.close) + spread / 2)
+                    )
+                    return await _finalize_bar_close(bt, exit_px, exit_reason)
+            return None
+
+        return None
+
     async def check_and_close_trades(self, session: AsyncSession) -> list[dict]:
-        """Check and close paper trades using M15 data for accuracy."""
+        """Check and close paper trades using adaptive TF and strategy exit modes."""
         async with _PAPER_TRACKER_LOCK:
             closed = []
             open_trades = (
@@ -606,11 +897,31 @@ class PaperTracker:
             )
 
             now = clock.now()
-            MAX_TRADE_AGE_HOURS = float(self.settings.get("paper_trading", {}).get("max_paper_trade_holding_hours", 24))
+            pt_cfg = self.settings.get("trading", {}).get("paper_trading") or self.settings.get("paper_trading", {})
+            MAX_TRADE_AGE_HOURS = float(
+                (pt_cfg.get("max_paper_trade_holding_hours", 24) if isinstance(pt_cfg, dict) else 24)
+            )
 
             for trade in open_trades:
                 result = None
                 current_closed_item = None
+                override_cfg: dict[str, Any] = {}
+                raw_ov = getattr(trade, "trailing_override_json", None)
+                if isinstance(raw_ov, str) and raw_ov:
+                    try:
+                        parsed_ov = json.loads(raw_ov)
+                        if isinstance(parsed_ov, dict):
+                            override_cfg = parsed_ov
+                    except Exception:
+                        override_cfg = {}
+                custom_mode = str(override_cfg.get("mode") or "")
+                if "max_hold_hours" in override_cfg:
+                    effective_max_hours = float(override_cfg["max_hold_hours"])
+                elif "max_hold_trading_days" in override_cfg:
+                    effective_max_hours = max(MAX_TRADE_AGE_HOURS, float(override_cfg["max_hold_trading_days"]) * 48.0)
+                else:
+                    effective_max_hours = MAX_TRADE_AGE_HOURS
+
                 try:
                     # Step 1: Handle pending limit orders - check if price reached entry level
                     if getattr(trade, "is_pending_fill", False):
@@ -640,17 +951,26 @@ class PaperTracker:
                         else:
                             continue
 
-                    # Step 2: Try to detect SL/TP - adaptive TF based on trade age
+                    # Step 2: Apply custom mode trailing/exits, then detect SL/TP across adaptive TFs incl. D1 fallback
                     result = None
-                    trade_age_h = (clock.now() - trade.opened_at).total_seconds() / 3600
-                    tfs_to_check = ["M15", "H1"] if trade_age_h < 24 else ["H1", "H4"]
+                    if custom_mode:
+                        result = await self._apply_custom_mode_paper_bar_exit(session, trade, override_cfg, now)
 
-                    for timeframe in tfs_to_check:
-                        bars = await self._get_bars_since_open(session, trade, timeframe)
-                        if bars:
-                            result = await self._check_sl_tp(session, trade, bars, timeframe)
-                            if result:
-                                break
+                    if result is None:
+                        trade_age_h = (clock.now() - trade.opened_at).total_seconds() / 3600
+                        if custom_mode == "equity_sma5_d1":
+                            tfs_to_check = ["D1", "H4", "H1", "M15"]
+                        elif trade_age_h < 24:
+                            tfs_to_check = ["M15", "H1", "H4", "D1"]
+                        else:
+                            tfs_to_check = ["H1", "H4", "D1"]
+
+                        for timeframe in tfs_to_check:
+                            bars = await self._get_bars_since_open(session, trade, timeframe)
+                            if bars:
+                                result = await self._check_sl_tp(session, trade, bars, timeframe)
+                                if result:
+                                    break
 
                     if result:
                         current_closed_item = result
@@ -700,21 +1020,29 @@ class PaperTracker:
                                 logger.debug(f"OutcomeLinker failed (non-fatal): {e}")
                         continue
 
-                    # Step 3: Force close very old trades exceeding MAX_TRADE_AGE_HOURS (point-in-time <= now)
+                    # Step 3: Force close very old trades exceeding effective max hold (point-in-time <= now)
                     if trade.opened_at:
                         age_hours = (now - trade.opened_at).total_seconds() / 3600
-                        if age_hours > MAX_TRADE_AGE_HOURS:
-                            # Coba dapatkan current price untuk estimate P&L (point-in-time <= now)
-                            last_bar = (
-                                await session.execute(
-                                    select(PriceOHLCV)
-                                    .where(PriceOHLCV.symbol == trade.symbol)
-                                    .where(PriceOHLCV.timeframe == "H4")
-                                    .where(PriceOHLCV.timestamp <= now)
-                                    .order_by(PriceOHLCV.timestamp.desc())
-                                    .limit(1)
-                                )
-                            ).scalar_one_or_none()
+                        if age_hours > effective_max_hours:
+                            last_bar = None
+                            fallback_tfs = (
+                                ("D1", "H4", "H1", "M15")
+                                if custom_mode == "equity_sma5_d1"
+                                else ("M15", "H1", "H4", "D1")
+                            )
+                            for fb_tf in fallback_tfs:
+                                last_bar = (
+                                    await session.execute(
+                                        select(PriceOHLCV)
+                                        .where(PriceOHLCV.symbol.in_(symbol_query_aliases(trade.symbol)))
+                                        .where(PriceOHLCV.timeframe == fb_tf)
+                                        .where(PriceOHLCV.timestamp <= now)
+                                        .order_by(PriceOHLCV.timestamp.desc())
+                                        .limit(1)
+                                    )
+                                ).scalar_one_or_none()
+                                if last_bar and last_bar.close:
+                                    break
 
                             exit_price = float(last_bar.close) if last_bar and last_bar.close else None
                             initial_stop = await self._resolve_initial_stop_loss(session, trade)
@@ -768,11 +1096,10 @@ class PaperTracker:
                                         holding_hours=age_hours,
                                         start_time=trade.opened_at,
                                         mt5_client=getattr(self, "_mt5", None),
+                                        entry_price=trade.entry_price,
+                                        contract_size=float(get_instrument_spec(trade.symbol).contract_size),
                                     )
-                                    init_bal = float(
-                                        self.settings.get("paper_trading", {}).get("initial_balance", 10000.0)
-                                        or 10000.0
-                                    )
+                                    init_bal = _get_paper_initial_balance(self.settings)
                                     pnl_pct += swap_abs / max(1.0, init_bal) * 100
 
                             trade.status = "closed"
@@ -893,8 +1220,10 @@ class PaperTracker:
                 res = await session.execute(select(AssetAnalysis).where(AssetAnalysis.id == trade.analysis_id))
                 analysis = res.scalar_one_or_none()
 
-            strat_id = getattr(analysis, "source_strategy_id", None) if analysis else None
-            if analysis and strat_id is not None:
+            strat_id = (getattr(analysis, "source_strategy_id", None) if analysis else None) or getattr(
+                trade, "source_strategy_id", None
+            )
+            if strat_id is not None:
                 from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
                 mon = get_strategy_decay_monitor()
@@ -1056,12 +1385,14 @@ class PaperTracker:
         return await paper_suspension.get_streak_status(session, symbol, eff_settings)
 
     async def get_statistics(
-        self, session: AsyncSession, days_back: int | None = None, symbol: str | None = None
+        self,
+        session: AsyncSession,
+        days_back: int | None = None,
+        symbol: str | None = None,
+        strategy_ids: list[str] | set[str] | tuple[str, ...] | None = None,
     ) -> dict:
         """Hitung win rate dan statistik performa komprehensif."""
-        from datetime import datetime, timedelta, timezone
-
-        from sqlalchemy import select
+        from datetime import timedelta
 
         now = clock.now()
         query = (
@@ -1077,6 +1408,15 @@ class PaperTracker:
             query = query.where(PaperTradeRecord.closed_at >= since)
         if symbol is not None:
             query = query.where(PaperTradeRecord.symbol == symbol)
+        if strategy_ids:
+            sid_list = [str(s) for s in strategy_ids if s]
+            if sid_list:
+                query = query.where(
+                    or_(
+                        PaperTradeRecord.source_strategy_id.in_(sid_list),
+                        AssetAnalysis.source_strategy_id.in_(sid_list),
+                    )
+                )
 
         results = (await session.execute(query)).all()
         return aggregate_trade_statistics(results)

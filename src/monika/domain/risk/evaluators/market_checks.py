@@ -403,7 +403,12 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         return True, f"no high-impact events in window{stale_warning}"
 
     async def _check_schmitt_regime(
-        self, session: Any, symbol: str, simulated_positions: list | None = None, is_backtest: bool = False
+        self,
+        session: Any,
+        symbol: str,
+        simulated_positions: list | None = None,
+        is_backtest: bool = False,
+        is_paper: bool | None = None,
     ) -> tuple[bool, str]:
         """
         Check systemic correlation regime via Schmitt trigger.
@@ -414,12 +419,19 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         try:
             from sqlalchemy import func, select
             from monika.domain.indicators.regime_detector import RegimeState, get_schmitt_regime_detector
+            from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+            if is_equity_cfd_symbol(symbol) and bool(
+                self.settings.get("trading", {}).get("risk", {}).get("slot_decay_weights")
+            ):
+                return True, f"{symbol} slot-decay equity portfolio exempt from Schmitt FUSED cap"
 
             detector = get_schmitt_regime_detector()
             if detector.state == RegimeState.FUSED:
-                open_count = (
-                    await session.execute(select(func.count(Position.id)).where(Position.status == "open"))
-                ).scalar_one_or_none() or 0
+                pos_stmt = select(func.count(Position.id)).where(Position.status == "open")
+                if is_paper is not None:
+                    pos_stmt = pos_stmt.where(Position.is_paper == is_paper)
+                open_count = (await session.execute(pos_stmt)).scalar_one_or_none() or 0
                 if simulated_positions:
                     open_count += len(simulated_positions)
                 if open_count >= 2:
@@ -492,9 +504,28 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             conf_score = getattr(proposal, "confluence_score", None) or (
                 proposal.get("confluence_score") if isinstance(proposal, dict) else None
             )
+            _raw_pmeta = getattr(proposal, "metadata", None)
+            p_meta: dict[str, Any] = _raw_pmeta if isinstance(_raw_pmeta, dict) else {}
+            _raw_ptmeta = getattr(proposal, "_trade_meta", None)
+            p_tmeta: dict[str, Any] = _raw_ptmeta if isinstance(_raw_ptmeta, dict) else {}
+            p_strat = str(
+                getattr(proposal, "source_strategy_id", None)
+                or p_meta.get("source_strategy_id")
+                or p_tmeta.get("source_strategy_id")
+                or (proposal.get("source_strategy_id") if isinstance(proposal, dict) else "")
+                or ""
+            ).strip()
+            macro_gate_exempt = bool(
+                getattr(proposal, "macro_gate_exempt", False)
+                or p_meta.get("macro_gate_exempt")
+                or p_tmeta.get("macro_gate_exempt")
+                or (proposal.get("macro_gate_exempt") if isinstance(proposal, dict) else False)
+                or p_strat in ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend")
+            )
             macro_override = bool(
                 getattr(proposal, "macro_catalyst_override", False)
                 or (proposal.get("macro_catalyst_override") if isinstance(proposal, dict) else False)
+                or macro_gate_exempt
             )
 
             return RegimeClassifier.is_trade_allowed(
@@ -598,6 +629,23 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             if rows and len(rows) >= 5:
                 adv = float(sum(rows)) / len(rows)
                 if not math.isfinite(adv) or adv <= 0:
+                    from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
+
+                    is_cfd_equity_or_idx = is_equity_cfd_symbol(symbol) or strip_broker_affixes(symbol) == "US500"
+                    if adv == 0 and is_cfd_equity_or_idx:
+                        mt5_c = getattr(self, "_mt5", None)
+                        if mt5_c is not None and hasattr(mt5_c, "get_spread"):
+                            sp_info = await mt5_c.get_spread(symbol)
+                            if isinstance(sp_info, dict):
+                                bid = float(sp_info.get("bid", 0.0) or 0.0)
+                                ask = float(sp_info.get("ask", 0.0) or 0.0)
+                                cost = float(sp_info.get("spread_cost", 0.0) or max(0.0, ask - bid))
+                                mid = (bid + ask) / 2.0 if (bid > 0 and ask > 0) else 0.0
+                                if mid > 0 and (cost / mid) <= 0.0015:
+                                    return True, f"ADV CFD zero-volume validated via tight spread ({cost / mid:.4%})"
+                                if mid > 0:
+                                    return False, f"Equity/Index CFD spread {cost / mid:.4%} > 0.15% liquidity ceiling"
+                        return True, f"ADV CFD zero-volume accepted for {symbol}"
                     return False, f"Non-finite or invalid ADV volume calculated for {symbol}: {adv}"
                 if sizing.recommended_lots > (adv * 0.01):
                     return (

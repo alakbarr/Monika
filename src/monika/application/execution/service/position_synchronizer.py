@@ -659,7 +659,9 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                             tp=order_tp,
                             opened_at=datetime.now(timezone.utc),
                             status="open",
-                            is_paper=False,
+                            is_paper=bool(getattr(order, "is_paper", False)),
+                            source_strategy_id=getattr(order, "source_strategy_id", None),
+                            decision_source=getattr(order, "decision_source", None),
                         )
                         session.add(pos)
                         try:

@@ -163,8 +163,27 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             from monika.infrastructure.database.models import PaperTradeRecord
 
             try:
-                # Use the existing session passed to the function
-                raw_count = (await session.execute(select(func.count(PaperTradeRecord.id)))).scalar()
+                from monika.core.config.strategy_profiles import STRATEGY_PROFILES
+
+                profile_strat_ids = ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend")
+                ana_strat_id = getattr(analysis, "source_strategy_id", None)
+                active_profile_id = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip()
+                scope_to_profile = isinstance(ana_strat_id, str) and (
+                    ana_strat_id in profile_strat_ids
+                    or (active_profile_id in STRATEGY_PROFILES and active_profile_id != "ai_only")
+                )
+
+                total_stmt = select(func.count(PaperTradeRecord.id))
+                closed_stmt = select(func.count(PaperTradeRecord.id)).where(PaperTradeRecord.status == "closed")
+                win_stmt = select(func.count(PaperTradeRecord.id)).where(
+                    PaperTradeRecord.status == "closed", PaperTradeRecord.pnl_pct > 0
+                )
+                if scope_to_profile:
+                    total_stmt = total_stmt.where(PaperTradeRecord.source_strategy_id.in_(profile_strat_ids))
+                    closed_stmt = closed_stmt.where(PaperTradeRecord.source_strategy_id.in_(profile_strat_ids))
+                    win_stmt = win_stmt.where(PaperTradeRecord.source_strategy_id.in_(profile_strat_ids))
+
+                raw_count = (await session.execute(total_stmt)).scalar()
                 try:
                     paper_trades_count = int(raw_count) if raw_count is not None else 0
                 except TypeError, ValueError:
@@ -176,23 +195,13 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                         self.settings.get("execution", {}).get("graduation_min_win_rate", 0.55),
                     )
                 )
-                raw_closed = (
-                    await session.execute(
-                        select(func.count(PaperTradeRecord.id)).where(PaperTradeRecord.status == "closed")
-                    )
-                ).scalar()
+                raw_closed = (await session.execute(closed_stmt)).scalar()
                 try:
                     closed_count = int(raw_closed) if raw_closed is not None else 0
                 except TypeError, ValueError:
                     closed_count = 0
 
-                raw_win = (
-                    await session.execute(
-                        select(func.count(PaperTradeRecord.id)).where(
-                            PaperTradeRecord.status == "closed", PaperTradeRecord.pnl_pct > 0
-                        )
-                    )
-                ).scalar()
+                raw_win = (await session.execute(win_stmt)).scalar()
                 try:
                     win_count = int(raw_win) if raw_win is not None else 0
                 except TypeError, ValueError:
@@ -746,6 +755,8 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
         MAX_DEVIATION = {
             "XAUUSD": 0.5,
+            "XAGUSD": 0.6,
+            "US500": 0.6,
             "EURUSD": 0.2,
             "GBPUSD": 0.2,
             "USDJPY": 0.2,
@@ -756,8 +767,20 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         }
 
         if specified_price is not None and entry_price_raw:
+            from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
             current_price = float(entry_price_raw)
             threshold = MAX_DEVIATION.get(symbol, 0.5)
+            if is_equity_cfd_symbol(symbol) and specified_price > 0:
+                _raw_gap_meta = getattr(analysis, "_trade_meta", None)
+                t_meta_gap: dict[str, Any] = _raw_gap_meta if isinstance(_raw_gap_meta, dict) else {}
+                atr_val = t_meta_gap.get("atr") or getattr(analysis, "atr_at_analysis", None)
+                max_gap_atr = float(self.settings.get("trading", {}).get("risk", {}).get("max_open_gap_atr", 1.5))
+                if isinstance(atr_val, (int, float)) and float(atr_val) > 0:
+                    atr_pct = (max_gap_atr * float(atr_val) / float(specified_price)) * 100.0
+                    threshold = max(threshold, min(3.5, atr_pct))
+                else:
+                    threshold = max(threshold, 2.0)
 
             if order_type == "limit":
                 # Validasi pergeseran harga pasar sejak analisis dibuat (Market Drift), BUKAN jarak limit ke harga pasar
@@ -853,7 +876,14 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     timestamp=start,
                     elapsed_ms=elapsed,
                 ), None
-            account_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
+            raw_bal = (
+                self.settings.get("trading", {}).get("paper_trading", {}).get("initial_balance")
+                if isinstance(self.settings, dict) and isinstance(self.settings.get("trading"), dict)
+                else None
+            )
+            if raw_bal is None and isinstance(self.settings, dict):
+                raw_bal = self.settings.get("paper_trading", {}).get("initial_balance")
+            account_equity = float(raw_bal if raw_bal is not None else 10000.0)
 
         # Ambil level VIX terbaru untuk risiko dinamis
         vix_level = 18.0
@@ -870,15 +900,28 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
         # Ambil scaling risiko dinamis
         risk_cfg = self.settings.get("trading", {}).get("risk", {})
-        base_risk_pct = risk_cfg.get("risk_percent_per_trade", 1.5)
-        risk_percent_override = await self._get_dynamic_risk_percent(session, symbol, base_risk_pct)
+        base_risk_pct = float(risk_cfg.get("risk_percent_per_trade", 1.5))
+        ana_strat_id = getattr(analysis, "source_strategy_id", None)
+        _raw_meta = getattr(analysis, "_trade_meta", None)
+        t_meta: dict[str, Any] = _raw_meta if isinstance(_raw_meta, dict) else {}
+        is_profile_quant = isinstance(ana_strat_id, str) and ana_strat_id in (
+            "connors_rsi2_equity",
+            "asia_brk_metals",
+            "metals_donchian_trend",
+        )
+        is_slot_decay_eligible = bool(t_meta.get("slot_decay_eligible")) or ana_strat_id == "connors_rsi2_equity"
 
-        # NEW: fold analysis.risk_multiplier into risk_pct BEFORE sizing (defensive clamp 0.0-2.0, floor 0.30 if > 0)
+        if is_profile_quant:
+            risk_percent_override = base_risk_pct
+        else:
+            risk_percent_override = await self._get_dynamic_risk_percent(session, symbol, base_risk_pct)
+
+        # Fold analysis.risk_multiplier into risk_pct BEFORE sizing (preserve exact slot-decay weights when eligible)
         analysis_risk_multiplier = getattr(analysis, "risk_multiplier", None)
-        if analysis_risk_multiplier is not None:
+        if analysis_risk_multiplier is not None and not isinstance(analysis_risk_multiplier, bool):
             try:
                 clamped_mult = max(0.0, min(2.0, float(analysis_risk_multiplier)))
-                if 0.0 < clamped_mult < 0.30:
+                if not is_slot_decay_eligible and 0.0 < clamped_mult < 0.30:
                     clamped_mult = 0.30
             except TypeError, ValueError:
                 clamped_mult = 1.0
@@ -914,6 +957,59 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     timestamp=start,
                     elapsed_ms=0,
                 ), None
+
+            sizing_kwargs: dict[str, Any] = {}
+            if is_profile_quant:
+                from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+                from monika.infrastructure.database.models import PaperTradeRecord, Position
+
+                eff_is_paper = bool(getattr(self, "dry_run", True))
+                slot_decay_mult: float | None = None
+                if "slot_decay_multiplier" in t_meta and t_meta["slot_decay_multiplier"] is not None:
+                    slot_decay_mult = float(t_meta["slot_decay_multiplier"])
+                elif ana_strat_id == "connors_rsi2_equity":
+                    weights = [float(w) for w in (risk_cfg.get("slot_decay_weights") or [])]
+                    if weights:
+                        open_eq_count = 0
+                        try:
+                            if eff_is_paper:
+                                open_rows = (
+                                    (
+                                        await session.execute(
+                                            select(PaperTradeRecord.symbol).where(
+                                                PaperTradeRecord.status == "open",
+                                                PaperTradeRecord.source_strategy_id == "connors_rsi2_equity",
+                                            )
+                                        )
+                                    )
+                                    .scalars()
+                                    .all()
+                                )
+                            else:
+                                open_rows = (
+                                    (
+                                        await session.execute(
+                                            select(Position.symbol).where(
+                                                Position.status == "open",
+                                                Position.is_paper == False,  # noqa: E712
+                                                Position.source_strategy_id == "connors_rsi2_equity",
+                                            )
+                                        )
+                                    )
+                                    .scalars()
+                                    .all()
+                                )
+                            open_eq_count = sum(1 for sym_s in open_rows if is_equity_cfd_symbol(str(sym_s or "")))
+                        except Exception:
+                            open_eq_count = 0
+                        slot_decay_mult = weights[min(open_eq_count, len(weights) - 1)]
+                elif ana_strat_id in ("asia_brk_metals", "metals_donchian_trend"):
+                    slot_decay_mult = float(risk_cfg.get("metals_risk_multiplier", 0.85))
+                sizing_kwargs["deterministic_quant"] = True
+                sizing_kwargs["is_paper"] = eff_is_paper
+                if slot_decay_mult is not None:
+                    sizing_kwargs["slot_decay_multiplier"] = slot_decay_mult
+
             sizing = await self.sizer.calculate_with_session(
                 session=session,
                 symbol=symbol,
@@ -924,6 +1020,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 account_equity=account_equity,
                 risk_percent_override=risk_percent_override,
                 vix_level=vix_level,
+                **sizing_kwargs,
             )
 
             # 4. Validasi Risk (Risk Gate)

@@ -196,8 +196,17 @@ class CycleScheduler:
                 from monika.infrastructure.database.models import SystemConfig
 
                 async with get_session() as perf_session:
-                    tracker = PaperTracker()
-                    stats = await tracker.get_statistics(perf_session)
+                    from monika.core.config.strategy_profiles import STRATEGY_PROFILES
+
+                    tracker = PaperTracker(self.settings)
+                    active_prof = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip()
+                    if active_prof in STRATEGY_PROFILES and active_prof != "ai_only":
+                        stats = await tracker.get_statistics(
+                            perf_session,
+                            strategy_ids=("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend"),
+                        )
+                    else:
+                        stats = await tracker.get_statistics(perf_session)
                     paper_trades = stats.get("total_trades", 0)
                     paper_wr = stats.get("win_rate_pct", 0)
                     blocked_cfg = (

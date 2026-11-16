@@ -192,16 +192,28 @@ class RiskGate(
             settings.get("trading", {}).get("risk") or settings.get("risk", {}) if isinstance(settings, dict) else {}
         )
         self.settings = settings
-        self.max_daily_drawdown_pct: float = risk_cfg.get("max_daily_drawdown_percent", 4.0)
-        self.max_concurrent: int = risk_cfg.get("max_concurrent_positions", 5)
-        self.correlation_limit: int = risk_cfg.get("correlation_limit", 3)
-        self.news_window_minutes: int = risk_cfg.get("news_window_minutes", 15)
+        self.max_daily_drawdown_pct: float = float(risk_cfg.get("max_daily_drawdown_percent", 4.0))
+        raw_weekly = risk_cfg.get("max_weekly_drawdown_percent")
+        if raw_weekly is None:
+            raw_weekly = risk_cfg.get("max_weekly_drawdown_pct", 15.0)
+        self.max_weekly_drawdown_pct: float = float(raw_weekly if raw_weekly is not None else 15.0)
+        self.max_portfolio_heat_pct: float = float(risk_cfg.get("max_portfolio_heat_pct", 4.0))
+        self.max_concurrent: int = int(risk_cfg.get("max_concurrent_positions", 5))
+        self.max_daily_trades: int = int(risk_cfg.get("max_daily_trades", 3))
+        self.us_equity_max_concurrent: int = int(risk_cfg.get("us_equity_max_concurrent", 10))
+        self.metals_max_concurrent: int = int(risk_cfg.get("metals_max_concurrent", 2))
+        self.metals_risk_multiplier: float = float(risk_cfg.get("metals_risk_multiplier", 0.85))
+        self.slot_decay_weights: list[float] = list(risk_cfg.get("slot_decay_weights", []) or [])
+        self.correlation_limit: int = int(risk_cfg.get("correlation_limit", 3))
+        self.news_window_minutes: int = int(risk_cfg.get("news_window_minutes", 15))
         self.max_risk_pct: float = float(
             risk_cfg.get("risk_percent_per_trade")
             or risk_cfg.get("max_risk_per_trade_percent")
             or risk_cfg.get("risk_per_trade_pct")
             or 1.0
         )
+        self._risk_override_baseline: dict[str, Any] = {}
+        self._risk_override_expires_at: float | None = None
         self._mt5 = mt5_client
         self.flash_crash_detector = flash_crash_detector
         self._data_provider = data_provider
@@ -225,7 +237,7 @@ class RiskGate(
         return self._data_provider
 
     def update_parameters(self, new_risk_cfg: dict) -> None:
-        """Hot-reload risk parameters dynamically without restarting."""
+        """Hot-reload risk parameters dynamically without restarting (supports optional TTL override)."""
         if not new_risk_cfg or not isinstance(new_risk_cfg, dict):
             return
         cfg = (
@@ -233,10 +245,48 @@ class RiskGate(
             if "trading" in new_risk_cfg
             else new_risk_cfg.get("risk", new_risk_cfg)
         )
+        if not isinstance(cfg, dict):
+            return
+
+        # Optional TTL handling for temporary operator overrides
+        ttl_secs = cfg.get("ttl_seconds")
+        expires_at = cfg.get("expires_at")
+        if ttl_secs is not None or expires_at is not None:
+            import time
+
+            now_ts = time.time()
+            target_exp = float(expires_at) if expires_at is not None else now_ts + float(ttl_secs or 0.0)
+            if not self._risk_override_baseline:
+                cur_risk = (
+                    dict(self.settings.get("trading", {}).get("risk", {})) if isinstance(self.settings, dict) else {}
+                )
+                self._risk_override_baseline = cur_risk
+            self._risk_override_expires_at = target_exp
+
         if "max_daily_drawdown_percent" in cfg:
             self.max_daily_drawdown_pct = float(cfg["max_daily_drawdown_percent"])
+        for w_key in ("max_weekly_drawdown_percent", "max_weekly_drawdown_pct"):
+            if w_key in cfg and cfg[w_key] is not None:
+                self.max_weekly_drawdown_pct = float(cfg[w_key])
+                break
+        if "max_portfolio_heat_pct" in cfg:
+            self.max_portfolio_heat_pct = float(cfg["max_portfolio_heat_pct"])
         if "max_concurrent_positions" in cfg:
             self.max_concurrent = int(cfg["max_concurrent_positions"])
+        if "max_daily_trades" in cfg:
+            self.max_daily_trades = int(cfg["max_daily_trades"])
+        if "us_equity_max_concurrent" in cfg:
+            self.us_equity_max_concurrent = int(cfg["us_equity_max_concurrent"])
+        if "metals_max_concurrent" in cfg:
+            self.metals_max_concurrent = int(cfg["metals_max_concurrent"])
+        if "metals_risk_multiplier" in cfg:
+            self.metals_risk_multiplier = float(cfg["metals_risk_multiplier"])
+        if "slot_decay_weights" in cfg and isinstance(cfg["slot_decay_weights"], list):
+            self.slot_decay_weights = [float(w) for w in cfg["slot_decay_weights"]]
+        for r_key in ("risk_percent_per_trade", "max_risk_per_trade_percent", "risk_per_trade_pct"):
+            if r_key in cfg and cfg[r_key] is not None:
+                self.max_risk_pct = float(cfg[r_key])
+                break
         if "correlation_limit" in cfg:
             self.correlation_limit = int(cfg["correlation_limit"])
         if "news_window_minutes" in cfg:
@@ -244,14 +294,64 @@ class RiskGate(
         if "correlation_threshold" in cfg and hasattr(self, "dynamic_correlation_matrix"):
             self.dynamic_correlation_matrix.correlation_threshold = float(cfg["correlation_threshold"])
 
-        if "trading" in self.settings and "risk" in self.settings["trading"]:
-            self.settings["trading"]["risk"].update(cfg)
+        if isinstance(self.settings, dict):
+            self.settings.setdefault("trading", {}).setdefault("risk", {}).update(cfg)
         logger.info(
             f"[RiskGate] Risk parameters hot-reloaded: "
-            f"max_daily_drawdown={self.max_daily_drawdown_pct}%, "
-            f"max_concurrent={self.max_concurrent}, "
-            f"news_window={self.news_window_minutes}m"
+            f"max_risk={self.max_risk_pct}%, max_daily_dd={self.max_daily_drawdown_pct}%, "
+            f"max_weekly_dd={self.max_weekly_drawdown_pct}%, max_heat={self.max_portfolio_heat_pct}%, "
+            f"max_concurrent={self.max_concurrent}, news_window={self.news_window_minutes}m"
         )
+
+    def clear_expired_override_if_needed(self, now_ts: float | None = None) -> bool:
+        """Expire temporary TTL risk overrides automatically and restore baseline values."""
+        import time
+
+        if self._risk_override_expires_at is None:
+            return False
+        cur_ts = now_ts if now_ts is not None else time.time()
+        if cur_ts < self._risk_override_expires_at:
+            return False
+        baseline = dict(self._risk_override_baseline)
+        self._risk_override_expires_at = None
+        self._risk_override_baseline = {}
+        if baseline:
+            if isinstance(self.settings, dict):
+                self.settings.setdefault("trading", {}).setdefault("risk", {}).update(baseline)
+            self.update_parameters(baseline)
+        logger.info("[RiskGate] Expired TTL risk_override cleanly and restored baseline risk parameters.")
+        return True
+
+    async def sync_risk_override_from_db(self, session: Any) -> None:
+        """Read and enforce TTL expiration of persisted SystemConfig 'risk_override'."""
+        if not session or not hasattr(session, "execute"):
+            return
+        try:
+            import json
+            import time
+            from sqlalchemy import delete, select
+
+            cfg_model = resolve_model("SystemConfig")
+            if cfg_model is None:
+                return
+            row = (
+                await session.execute(select(cfg_model).where(cfg_model.key == "risk_override"))
+            ).scalar_one_or_none()
+            if row is None or not getattr(row, "value", None):
+                return
+            payload = json.loads(row.value)
+            if not isinstance(payload, dict):
+                return
+            expires_at = payload.get("expires_at")
+            if expires_at is not None and float(expires_at) <= time.time():
+                await session.execute(delete(cfg_model).where(cfg_model.key == "risk_override"))
+                if hasattr(session, "commit"):
+                    await session.commit()
+                self.clear_expired_override_if_needed(now_ts=time.time() + 1.0)
+                return
+            self.update_parameters(payload)
+        except Exception as exc:
+            logger.debug(f"[RiskGate] sync_risk_override_from_db non-fatal: {exc}")
 
     async def evaluate(
         self,
@@ -403,9 +503,11 @@ class RiskGate(
                 rejection_reasons=[],
             )
 
+        self.clear_expired_override_if_needed()
         effective_pair_group = pair_group_id or getattr(analysis, "pair_group_id", None)
-        effective_is_paper = (
-            is_paper if is_paper is not None else self.settings.get("paper_trading", {}).get("enabled", True)
+        effective_is_paper = self._resolve_is_paper(is_paper)
+        source_strategy_id = getattr(analysis, "source_strategy_id", None) or (
+            analysis.get("source_strategy_id") if isinstance(analysis, dict) else None
         )
 
         if not is_backtest:
@@ -437,7 +539,7 @@ class RiskGate(
                 )
             equity = account_equity
         else:
-            fallback_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
+            fallback_equity = self._resolve_paper_initial_balance()
             equity = (
                 simulated_equity
                 if (is_backtest and simulated_equity is not None)
@@ -515,6 +617,8 @@ class RiskGate(
                         simulated_positions=simulated_positions,
                         pair_group_id=effective_pair_group,
                         is_paper=effective_is_paper,
+                        direction=direction,
+                        source_strategy_id=source_strategy_id,
                     ),
                 ),
                 (
@@ -527,7 +631,14 @@ class RiskGate(
                 ("rollover_window", self._check_rollover_window(symbol, as_of=as_of)),
                 (
                     "post_sl_cooldown",
-                    self._check_post_loss_cooldown(session, symbol, as_of=as_of, is_backtest=is_backtest),
+                    self._check_post_loss_cooldown(
+                        session,
+                        symbol,
+                        as_of=as_of,
+                        is_backtest=is_backtest,
+                        is_paper=effective_is_paper,
+                        source_strategy_id=source_strategy_id,
+                    ),
                 ),
                 (
                     "news_window",
@@ -546,6 +657,9 @@ class RiskGate(
                         volume=getattr(sizing, "recommended_lots", getattr(sizing, "lot_size", None))
                         if sizing
                         else None,
+                        is_paper=effective_is_paper,
+                        sizing=sizing,
+                        account_equity=equity,
                     ),
                 ),
                 (
@@ -564,7 +678,11 @@ class RiskGate(
                 (
                     "schmitt_regime",
                     self._check_schmitt_regime(
-                        session, symbol, simulated_positions=simulated_positions, is_backtest=is_backtest
+                        session,
+                        symbol,
+                        simulated_positions=simulated_positions,
+                        is_backtest=is_backtest,
+                        is_paper=effective_is_paper,
                     ),
                 ),
                 (
@@ -586,7 +704,12 @@ class RiskGate(
                 (
                     "copula_tail_risk",
                     self._check_copula_tail_risk(
-                        session, symbol, simulated_positions=simulated_positions, as_of=as_of, is_backtest=is_backtest
+                        session,
+                        symbol,
+                        simulated_positions=simulated_positions,
+                        as_of=as_of,
+                        is_backtest=is_backtest,
+                        is_paper=effective_is_paper,
                     ),
                 ),
                 (
@@ -596,7 +719,12 @@ class RiskGate(
                 (
                     "bounded_mandate",
                     self._check_bounded_mandate(
-                        session, symbol, sizing, as_of=as_of, simulated_positions=simulated_positions
+                        session,
+                        symbol,
+                        sizing,
+                        as_of=as_of,
+                        simulated_positions=simulated_positions,
+                        is_paper=effective_is_paper,
                     ),
                 ),
                 ("min_rr_ratio", self._check_min_rr_ratio(sizing)),
@@ -617,7 +745,7 @@ class RiskGate(
                     (
                         "strategy_factor_exposure",
                         self._check_strategy_factor_exposure(
-                            session, analysis, simulated_positions=simulated_positions
+                            session, analysis, simulated_positions=simulated_positions, is_paper=effective_is_paper
                         ),
                     )
                 )
@@ -869,6 +997,7 @@ class RiskGate(
                         rejection_reasons=["Fail-Closed: Risk state database query failed during drawdown evaluation"],
                     )
             open_pos_list: list[Any] = []
+            effective_is_paper = self._resolve_is_paper(is_paper)
             if session is not None:
                 try:
                     from sqlalchemy import select
@@ -876,7 +1005,15 @@ class RiskGate(
                     pos_model = Position or resolve_model("Position")
                     if pos_model:
                         open_pos_list = list(
-                            (await session.execute(select(pos_model).where(pos_model.status == "open"))).scalars().all()
+                            (
+                                await session.execute(
+                                    select(pos_model).where(
+                                        pos_model.status == "open", pos_model.is_paper == effective_is_paper
+                                    )
+                                )
+                            )
+                            .scalars()
+                            .all()
                         )
                 except Exception as e:
                     logger.debug(f"Failed to fetch open positions for invariant check: {e}")

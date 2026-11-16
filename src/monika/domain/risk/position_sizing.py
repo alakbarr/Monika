@@ -287,7 +287,13 @@ class PositionSizer:
                         risk_percent_override if risk_percent_override is not None else self._current_risk_percent(),
                         ["Live account equity unavailable from broker (fail-closed)"],
                     )
-                raw_bal = settings_dict.get("paper_trading", {}).get("initial_balance") if settings_dict else None
+                raw_bal = (
+                    (settings_dict.get("trading", {}).get("paper_trading", {}) or {}).get("initial_balance")
+                    if isinstance(settings_dict, dict) and isinstance(settings_dict.get("trading"), dict)
+                    else None
+                )
+                if raw_bal is None and isinstance(settings_dict, dict):
+                    raw_bal = (settings_dict.get("paper_trading") or {}).get("initial_balance")
                 account_equity = float(raw_bal) if raw_bal is not None else 10000.0
         elif is_cent and account_equity > 1000 and kwargs.get("normalize_cent", True):
             account_equity = account_equity / 100.0

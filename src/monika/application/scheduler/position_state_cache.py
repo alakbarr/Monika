@@ -35,9 +35,9 @@ class ActivePositionStateCache:
 
     @staticmethod
     def _normalize(symbol: str) -> str:
-        if not symbol:
-            return ""
-        return symbol.strip().upper().replace("/", "")
+        from monika.domain.market.instrument_identity import canonical_tick_symbol
+
+        return canonical_tick_symbol(symbol)
 
     def is_fresh(self, now_mono: Optional[float] = None) -> bool:
         """Returns True if cache was refreshed within ttl_seconds."""

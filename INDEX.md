@@ -355,7 +355,7 @@
   - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict`: Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.
   - `async unsuspend_symbol(session: AsyncSession, symbol: str) -> bool`: Buka suspensi untuk simbol tertentu.
   - `async unsuspend_all(session: AsyncSession) -> list[str]`: Buka suspensi untuk semua simbol.
-  - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict]) -> dict`: Mengambil status streak loss dan suspensi untuk simbol tertentu.
+  - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: Mengambil status streak loss dan suspensi untuk simbol tertentu.
   - `async check_recent_streak(session: AsyncSession, lookback: int) -> dict`: Deteksi losing streak mendadak (misal: 5 kerugian beruntun memicu alarm).
 
 #### `paper_tracker.py` - *Paper Tracker — Melacak estimasi PnL (profit and loss) untuk mode dry_run.*
@@ -365,14 +365,14 @@
     - `__init__(settings: dict | None)`
     - `async update_paper_trade_sl(session: AsyncSession, analysis_id: int, new_sl: float) -> None` - *Update the *current* stop loss for an open paper trade (used by TrailingStopManager).*
     - `async open_paper_trade(session: AsyncSession, analysis: AssetAnalysis, risk_pct: float) -> None` - *Open a paper trade respecting the entry condition type.*
-    - `async check_and_close_trades(session: AsyncSession) -> list[dict]` - *Check and close paper trades using M15 data for accuracy.*
+    - `async check_and_close_trades(session: AsyncSession) -> list[dict]` - *Check and close paper trades using adaptive TF and strategy exit modes.*
     - `async get_suspended_symbols(session: AsyncSession) -> list[str]` - *Return list of symbols currently suspended due to poor performance*
     - `async check_and_suspend_poor_performers(session: AsyncSession, settings: dict) -> list[str]` - *Auto-suspend symbols with consecutive losses.*
     - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict` - *Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.*
     - `async unsuspend_symbol(session: AsyncSession, symbol: str) -> bool` - *Unsuspend trading for a symbol*
     - `async unsuspend_all(session: AsyncSession) -> list[str]` - *Unsuspend all symbols*
     - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict]) -> dict` - *Mengambil status streak loss dan suspensi untuk simbol tertentu.*
-    - `async get_statistics(session: AsyncSession, days_back: int | None, symbol: str | None) -> dict` - *Hitung win rate dan statistik performa komprehensif.*
+    - `async get_statistics(session: AsyncSession, days_back: int | None, symbol: str | None, ...) -> dict` - *Hitung win rate dan statistik performa komprehensif.*
     - `async check_and_alert_winrate(session: AsyncSession, settings: dict, min_trades: int) -> None` - *Kirim alert jika win rate jatuh di bawah batas minimum (breakeven).*
     - `async should_regenerate_performance_notes(session: AsyncSession) -> tuple[bool, str]` - *Returns (should_regenerate: bool, reason: str).*
     - `async check_recent_streak(session: AsyncSession, lookback: int) -> dict` - *Deteksi losing streak mendadak.*
@@ -4528,6 +4528,8 @@
   - `resolve_instrument_identity(raw_symbol: str) -> InstrumentIdentity`: Deterministically resolves any ticker, symbol, or alias into an immutable InstrumentIdentity.
   - `get_cot_code_for_symbol(symbol: str) -> Optional[str]`: Deterministically returns the CFTC COT code for any symbol or alias.
   - `get_symbol_for_cot_code(cot_code: str) -> Optional[str]`: Deterministically returns the canonical symbol for a CFTC COT code.
+  - `canonical_tick_symbol(symbol: str) -> str`: Normalize symbol for in-memory tick/cache matching while preserving unknown tickers.
+  - `symbol_query_aliases(symbol: str) -> set[str]`: Return all DB lookup aliases (raw, stripped, #-prefixed, .US) for a symbol.
 
 #### `market_data_bus.py` - *Monika In-Memory Real-Time Market Data Bus.*
 - **Path**: [`src/monika/domain/market/market_data_bus.py`](src/monika/domain/market/market_data_bus.py)
@@ -4878,6 +4880,7 @@
     - `risk_parity(cov_matrix: np.ndarray, symbols: list[str]) -> OptimizationResult`
     - `turnover_aware(expected_returns: np.ndarray, cov_matrix: np.ndarray, current_weights: np.ndarray, ...) -> OptimizationResult`
 - **Top-Level Functions**:
+  - `get_asset_group(symbol: str) -> str`: Resolve portfolio sector group for any FX, Metal, Index, Energy, Crypto, or US Equity CFD symbol.
   - `project_vector_bounded_simplex(v: np.ndarray, upper_bounds: np.ndarray) -> np.ndarray`: Project vector v onto the bounded probability simplex: sum(w) = 1, 0 <= w_i <= upper_bounds[i].
 
 #### `ports.py` - *Domain Risk Ports & Protocols.*
@@ -4933,7 +4936,7 @@
   - `register_copula_tail_risk_fitter(fitter: Any) -> None`: Register Archimedean copula tail risk fitting function from application layer.
   - `get_default_copula_tail_risk_fitter() -> Any`: Returns registered fit_clayton_copula or None.
   - `register_strategy_factor_family_resolver(resolver: Any) -> None`: Register strategy factor family resolver from application layer.
-  - `get_strategy_factor_family(strategy_id: str | None) -> str`: Resolves factor family for given strategy id via registered resolver.
+  - `get_strategy_factor_family(strategy_id: str | None) -> str`: Resolves factor family for given strategy id via registered resolver or builtin fallback.
   - `register_broker_client_factory(factory: Any) -> None`: Register factory providing broker client implementation to domain risk.
   - `get_default_broker_client(settings: Any | None) -> Any`: Returns registered default broker client or None.
   - `register_event_publisher(publisher: Any) -> None`: Register domain event publisher implementation.
@@ -4973,7 +4976,9 @@
   - `class RiskGate(RiskExecutionChecksMixin, RiskPortfolioChecksMixin, RiskMarketChecksMixin, RiskIntelligenceChecksMixin)`: Risk Gate — Layer validasi pra-eksekusi. Sistem yang memutuskan, bukan AI.
     - `__init__(settings: dict, mt5_client, flash_crash_detector, ...)` - *Args:*
     - `data_provider()` - *Lazy-load default RiskDataProvider via domain port when not explicitly injected.*
-    - `update_parameters(new_risk_cfg: dict) -> None` - *Hot-reload risk parameters dynamically without restarting.*
+    - `update_parameters(new_risk_cfg: dict) -> None` - *Hot-reload risk parameters dynamically without restarting (supports optional TTL override).*
+    - `clear_expired_override_if_needed(now_ts: float | None) -> bool` - *Expire temporary TTL risk overrides automatically and restore baseline values.*
+    - `async sync_risk_override_from_db(session: Any) -> None` - *Read and enforce TTL expiration of persisted SystemConfig 'risk_override'.*
     - `async evaluate(session: Any, symbol: str, direction: str, ...) -> RiskVerdict` - *Memvalidasi semua aturan risiko pra-eksekusi.*
     - `async evaluate_proposal(session: Any, proposal: Any, account_equity: float | None, ...) -> RiskVerdict` - *PR-14: Financial Fortress entrypoint validating an immutable TradeProposal.*
     - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None` - *Update RiskState harian setelah posisi tertutup. Trigger auto-pause jika lewat batas.*
@@ -5052,7 +5057,7 @@
 - **Path**: [`src/monika/domain/risk/evaluators/portfolio_checks.py`](src/monika/domain/risk/evaluators/portfolio_checks.py)
 - **Classes**:
   - `class RiskPortfolioChecksMixin(_RiskGateMixinBase)`: Drawdown limits, portfolio correlation, and portfolio heat validation mixin.
-    - `async check_correlation_exposure(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Pastikan trade ini tidak melewati batas korelasi paparan mata uang / heat limit menggunakan DynamicCorrelationMatrix.*
+    - `async check_correlation_exposure(session: Any, symbol: str, direction: str, ...) -> tuple[bool, str]` - *Pastikan trade ini tidak melewati batas korelasi paparan mata uang / risk-dollar heat limit.*
 
 ### Folder: `src/monika/domain/risk/instruments` <a id="folder-srcmonikadomainriskinstruments"></a>
 
@@ -7628,6 +7633,13 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/analysis/strategies/__init__.py`](src/monika/application/analysis/strategies/__init__.py)
 
+#### `asia_brk_metals.py`
+- **Path**: [`src/monika/application/analysis/strategies/asia_brk_metals.py`](src/monika/application/analysis/strategies/asia_brk_metals.py)
+- **Classes**:
+  - `class AsiaBrkMetalsStrategy(EdgeStrategy)`: Asian Session Range (01:00-05:59 UTC) London Breakout for XAUUSD and XAGUSD.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
+
 #### `asian_range_fade.py` - *Asian Session Range Fade Strategy.*
 - **Path**: [`src/monika/application/analysis/strategies/asian_range_fade.py`](src/monika/application/analysis/strategies/asian_range_fade.py)
 - **Classes**:
@@ -7686,6 +7698,14 @@
   - `class BTCUSDDynamicDonchianStrategy(EdgeStrategy)`: Empirically Promoted Dynamic Donchian Breakout Strategy for Bitcoin (BTCUSD).
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `async evaluate(session: AsyncSession, symbol: str, settings: Dict[str, Any], ...) -> EdgeSignal`
+
+#### `connors_rsi2_equity.py`
+- **Path**: [`src/monika/application/analysis/strategies/connors_rsi2_equity.py`](src/monika/application/analysis/strategies/connors_rsi2_equity.py)
+- **Classes**:
+  - `class ConnorsRsi2EquityStrategy(EdgeStrategy)`: Connors RSI(2) D1 Mean-Reversion Pullback Strategy across 303 US Equity CFDs.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `is_enabled(symbol: str) -> bool`
+    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `crude_london_breakout.py`
 - **Path**: [`src/monika/application/analysis/strategies/crude_london_breakout.py`](src/monika/application/analysis/strategies/crude_london_breakout.py)
@@ -7786,6 +7806,13 @@
   - `class LondonTrendBreakoutStrategy(EdgeStrategy)`: Empirically Promoted London Trend Breakout Strategy for GBPUSD and AUDUSD.
     - `__init__(settings: Optional[Dict[str, Any]]) -> None`
     - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[Dict[str, Any]], ...) -> EdgeSignal`
+
+#### `metals_donchian_trend.py`
+- **Path**: [`src/monika/application/analysis/strategies/metals_donchian_trend.py`](src/monika/application/analysis/strategies/metals_donchian_trend.py)
+- **Classes**:
+  - `class MetalsDonchianTrendStrategy(EdgeStrategy)`: H4 Donchian(20) Breakout Trend-Following for XAUUSD and XAGUSD.
+    - `__init__(settings: Optional[dict[str, Any]]) -> None`
+    - `async evaluate(session: AsyncSession, symbol: str, settings: Optional[dict[str, Any]], ...) -> EdgeSignal`
 
 #### `pretrade_gate.py`
 - **Path**: [`src/monika/application/analysis/strategies/pretrade_gate.py`](src/monika/application/analysis/strategies/pretrade_gate.py)

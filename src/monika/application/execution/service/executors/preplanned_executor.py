@@ -562,6 +562,16 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 else (target_price if target_price > 0 else current_price)
             )
             # Order Lifecycle: PENDING_SUBMIT -> INTENT_COMMITTED -> SUBMITTED
+            plan_strat = (
+                order_plan.get("source_strategy_id")
+                if isinstance(order_plan, dict)
+                else getattr(analysis_obj, "source_strategy_id", None)
+            )
+            plan_dec_src = (
+                order_plan.get("decision_source")
+                if isinstance(order_plan, dict)
+                else getattr(analysis_obj, "decision_source", None)
+            )
             order = OrderCreator.create_order(
                 symbol=symbol,
                 order_type=order_type,
@@ -569,6 +579,9 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 requested_price=float(planned_price),
                 requested_volume=float(sizing.recommended_lots),
                 analysis_id=eff_analysis_id if (eff_analysis_id and analysis_obj is not None) else None,
+                is_paper=self.dry_run,
+                source_strategy_id=str(plan_strat) if isinstance(plan_strat, str) else None,
+                decision_source=str(plan_dec_src) if isinstance(plan_dec_src, str) else None,
             )
             order.replay_policy = "never"
             session.add(order)
@@ -829,6 +842,8 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                             opened_at=datetime.now(timezone.utc),
                             status="open",
                             is_paper=self.dry_run,
+                            source_strategy_id=getattr(order, "source_strategy_id", None),
+                            decision_source=getattr(order, "decision_source", None),
                         )
                         session.add(pos)
                         await session.flush()

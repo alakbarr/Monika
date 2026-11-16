@@ -283,6 +283,7 @@ Monika/
 │       │   │   │   └── preflight_gate.py
 │       │   │   ├── strategies/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── asia_brk_metals.py
 │       │   │   │   ├── asian_range_fade.py
 │       │   │   │   ├── base_strategy.py
 │       │   │   │   ├── bb_volume_profile.py
@@ -290,6 +291,7 @@ Monika/
 │       │   │   │   ├── btc_donchian_breakout.py
 │       │   │   │   ├── btc_us_momentum.py
 │       │   │   │   ├── btcusd_dynamic_donchian.py
+│       │   │   │   ├── connors_rsi2_equity.py
 │       │   │   │   ├── crude_london_breakout.py
 │       │   │   │   ├── decay_monitor.py
 │       │   │   │   ├── evidence_store.py
@@ -299,6 +301,7 @@ Monika/
 │       │   │   │   ├── liquidity_sweep_edge.py
 │       │   │   │   ├── london_gold_breakout.py
 │       │   │   │   ├── london_trend_breakout.py
+│       │   │   │   ├── metals_donchian_trend.py
 │       │   │   │   ├── pretrade_gate.py
 │       │   │   │   ├── registry.py
 │       │   │   │   ├── smc_fvg.py
@@ -2370,6 +2373,7 @@ Monika/
 │   │   │   ├── test_strategy_governance_and_brackets.py
 │   │   │   ├── test_strategy_registry_summary.py
 │   │   │   ├── test_synthesized_strategy_resilience.py
+│   │   │   ├── test_three_core_strategies_and_pipeline.py
 │   │   │   ├── test_tri_convergent_alpha_levels.py
 │   │   │   └── test_xti_pairs_readiness.py
 │   │   ├── tools/
@@ -3473,4 +3477,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3142
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3146

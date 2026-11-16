@@ -49,6 +49,7 @@ DEFAULT_GROUP_MAP: dict[str, str] = {
     "NZDUSD": "USD_MAJORS",
     "XAUUSD": "METALS",
     "XAGUSD": "METALS",
+    "US500": "INDICES",
     "XTIUSD": "ENERGY",
     "XBRUSD": "ENERGY",
     "BTCUSD": "CRYPTO",
@@ -58,9 +59,22 @@ DEFAULT_GROUP_MAP: dict[str, str] = {
 DEFAULT_GROUP_CAPS: dict[str, float] = {
     "USD_MAJORS": 0.40,
     "METALS": 0.25,
+    "US_EQUITIES": 0.50,
+    "INDICES": 0.15,
     "ENERGY": 0.15,
     "CRYPTO": 0.20,
 }
+
+
+def get_asset_group(symbol: str) -> str:
+    """Resolve portfolio sector group for any FX, Metal, Index, Energy, Crypto, or US Equity CFD symbol."""
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
+
+    if is_equity_cfd_symbol(symbol):
+        return "US_EQUITIES"
+    sym_u = (symbol or "").strip().upper()
+    canon = strip_broker_affixes(sym_u)
+    return DEFAULT_GROUP_MAP.get(canon, DEFAULT_GROUP_MAP.get(sym_u, "OTHER"))
 
 
 @dataclass(frozen=True)
