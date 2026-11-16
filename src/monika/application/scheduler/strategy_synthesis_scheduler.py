@@ -500,19 +500,26 @@ class StrategySynthesisScheduler:
         strategy_cls: Type[EdgeStrategy],
         symbol: str,
         simulated_returns: Optional[List[float]] = None,
+        window_days: Optional[float] = None,
     ) -> Dict[str, float]:
         """
         Tests the strategy in an institutional backtest sandbox.
-        Calculates Annualized Sharpe, Max Drawdown %, Win Rate %, and Trade Count.
+        Calculates Annualized Sharpe via `compute_trade_statistics`, Max Drawdown %, Win Rate %, and Trade Count.
         """
+        from monika.application.backtest.performance_metrics import compute_trade_statistics
+
         returns = list(simulated_returns) if simulated_returns is not None else []
         if not returns:
             return {"sharpe": 0.0, "max_drawdown_pct": 0.0, "win_rate_pct": 0.0, "trades": 0}
 
-        mean_ret = float(np.mean(returns))
-        std_ret = float(np.std(returns, ddof=1)) if len(returns) > 1 else 1e-6
-        ann_factor = math.sqrt(252.0)
-        sharpe = round(float((mean_ret / (std_ret + 1e-9)) * ann_factor), 2)
+        eff_window = window_days
+        if eff_window is None and hasattr(self, "_last_simulation_window_days"):
+            eff_window = self._last_simulation_window_days
+        stats = compute_trade_statistics(returns, window_days=eff_window)
+        if stats["annualized_sharpe"] is not None:
+            sharpe = float(stats["annualized_sharpe"])
+        else:
+            sharpe = round(float(stats["per_trade_sharpe"] * math.sqrt(252.0)), 2)
 
         # Equity curve & Max Drawdown
         equity = 1.0
@@ -555,7 +562,9 @@ class StrategySynthesisScheduler:
         Returns list of real trade returns (pnl_pct as decimals).
         """
         from monika.application.backtest.isolated_strategy_harness import IsolatedStrategyBacktestHarness
+        from monika.application.backtest.performance_metrics import window_days_from_trades
 
+        self._last_simulation_window_days = None
         harness = IsolatedStrategyBacktestHarness(
             strategy=strategy_cls,
             symbol=symbol,
@@ -570,6 +579,7 @@ class StrategySynthesisScheduler:
                     lookback_candles=lookback_candles,
                     min_candles=min_candles,
                 )
+                self._last_simulation_window_days = window_days_from_trades(metrics.trades)
                 return [round(t.pnl_pct / 100.0, 5) for t in metrics.trades]
         except Exception as e:
             logger.warning(f"[StrategySynthesis] Historical harness simulation error for {symbol}: {e}")
@@ -951,11 +961,17 @@ class StrategySynthesisScheduler:
         # Obtain trade returns: from simulated_returns if provided (unit tests),
         # otherwise from real institutional historical simulation across PriceOHLCV candles.
         if simulated_returns is not None:
+            self._last_simulation_window_days = None
             returns = list(simulated_returns)
         else:
             returns = await self.run_historical_simulation(strat_cls, symbol)
 
-        metrics = self.run_backtest_sandbox(strat_cls, symbol, simulated_returns=returns)
+        metrics = self.run_backtest_sandbox(
+            strat_cls,
+            symbol,
+            simulated_returns=returns,
+            window_days=getattr(self, "_last_simulation_window_days", None),
+        )
         sharpe = metrics["sharpe"]
         max_dd = metrics["max_drawdown_pct"]
         trades = int(metrics["trades"])

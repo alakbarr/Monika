@@ -1278,17 +1278,49 @@ class CycleScheduler:
 
         from sqlalchemy import func, select
 
+        from sqlalchemy import func, or_
+
         from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, PriceOHLCV
 
         now = datetime.now(timezone.utc)
+
+        def _ensure_utc(dt: datetime) -> datetime:
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+        async def _find_nearest_bar(
+            sess: Any, symbol: str, target_dt: datetime, timeframes: list[str], tol_hours: int
+        ) -> Optional[Any]:
+            bars = (
+                (
+                    await sess.execute(
+                        select(PriceOHLCV)
+                        .where(PriceOHLCV.symbol == symbol)
+                        .where(PriceOHLCV.timeframe.in_(timeframes))
+                        .where(PriceOHLCV.timestamp >= target_dt - timedelta(hours=tol_hours))
+                        .where(PriceOHLCV.timestamp <= target_dt + timedelta(hours=tol_hours))
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if not bars:
+                return None
+            t_utc = _ensure_utc(target_dt)
+            return min(bars, key=lambda b: abs((_ensure_utc(b.timestamp) - t_utc).total_seconds()))
+
         async with get_session() as session:
             pending = (
                 (
                     await session.execute(
                         select(AssetAnalysis)
-                        .where(AssetAnalysis.decision.in_(["buy", "sell"]))
+                        .where(func.lower(AssetAnalysis.decision).in_(["buy", "sell"]))
                         .where(AssetAnalysis.price_at_analysis.is_not(None))
-                        .where(AssetAnalysis.direction_correct_4h.is_(None))
+                        .where(
+                            or_(
+                                AssetAnalysis.direction_correct_4h.is_(None),
+                                AssetAnalysis.direction_correct_24h.is_(None),
+                            )
+                        )
                         .where(AssetAnalysis.generated_at < now - timedelta(hours=4))
                     )
                 )
@@ -1296,39 +1328,30 @@ class CycleScheduler:
                 .all()
             )
             for analysis in pending:
-                target_time_4h = analysis.generated_at + timedelta(hours=4)
-                bars = (
-                    (
-                        await session.execute(
-                            select(PriceOHLCV)
-                            .where(PriceOHLCV.symbol == analysis.symbol)
-                            .where(PriceOHLCV.timeframe == "H4")
-                            .where(PriceOHLCV.timestamp >= target_time_4h - timedelta(hours=2))
-                            .where(PriceOHLCV.timestamp <= target_time_4h + timedelta(hours=2))
+                if not analysis.price_at_analysis:
+                    continue
+                gen_utc = _ensure_utc(analysis.generated_at)
+                dec = str(analysis.decision or "").lower()
+                if analysis.direction_correct_4h is None:
+                    price_4h_bar = await _find_nearest_bar(
+                        session, analysis.symbol, gen_utc + timedelta(hours=4), ["H4", "H1"], tol_hours=2
+                    )
+                    if price_4h_bar is not None:
+                        price_change = price_4h_bar.close - analysis.price_at_analysis
+                        analysis.price_4h_after = price_4h_bar.close
+                        analysis.direction_correct_4h = (dec == "buy" and price_change > 0) or (
+                            dec == "sell" and price_change < 0
                         )
+                if analysis.direction_correct_24h is None and gen_utc <= now - timedelta(hours=24):
+                    price_24h_bar = await _find_nearest_bar(
+                        session, analysis.symbol, gen_utc + timedelta(hours=24), ["H1", "H4"], tol_hours=3
                     )
-                    .scalars()
-                    .all()
-                )
-                if bars:
-
-                    def _time_diff(b):
-                        b_ts = b.timestamp if b.timestamp.tzinfo else b.timestamp.replace(tzinfo=timezone.utc)
-                        t_ts = target_time_4h if target_time_4h.tzinfo else target_time_4h.replace(tzinfo=timezone.utc)
-                        return abs((b_ts - t_ts).total_seconds())
-
-                    price_4h_bar = min(bars, key=_time_diff)
-                else:
-                    price_4h_bar = None
-                if price_4h_bar and analysis.price_at_analysis:
-                    price_change = price_4h_bar.close - analysis.price_at_analysis
-                    direction_correct = (
-                        analysis.decision == "buy"
-                        and price_change > 0
-                        or (analysis.decision == "sell" and price_change < 0)
-                    )
-                    analysis.price_4h_after = price_4h_bar.close
-                    analysis.direction_correct_4h = direction_correct
+                    if price_24h_bar is not None:
+                        price_change_24h = price_24h_bar.close - analysis.price_at_analysis
+                        analysis.price_24h_after = price_24h_bar.close
+                        analysis.direction_correct_24h = (dec == "buy" and price_change_24h > 0) or (
+                            dec == "sell" and price_change_24h < 0
+                        )
             await session.commit()
             closed_papers_no_price = (
                 await session.execute(
@@ -1336,14 +1359,24 @@ class CycleScheduler:
                     .outerjoin(AssetAnalysis, PaperTradeRecord.analysis_id == AssetAnalysis.id)
                     .where(PaperTradeRecord.status == "closed")
                     .where(PaperTradeRecord.exit_reason.in_(["sl_hit", "tp_hit"]))
-                    .where(AssetAnalysis.direction_correct_4h.is_(None))
+                    .where(
+                        or_(
+                            AssetAnalysis.direction_correct_4h.is_(None),
+                            AssetAnalysis.direction_correct_24h.is_(None),
+                        )
+                    )
                     .where(AssetAnalysis.price_at_analysis.is_(None))
                 )
             ).all()
             for paper, analysis in closed_papers_no_price:
                 if analysis:
-                    analysis.direction_correct_4h = paper.exit_reason == "tp_hit"
-                    analysis.price_4h_after = paper.exit_price
+                    is_win = paper.exit_reason == "tp_hit"
+                    if analysis.direction_correct_4h is None:
+                        analysis.direction_correct_4h = is_win
+                        analysis.price_4h_after = paper.exit_price
+                    if analysis.direction_correct_24h is None:
+                        analysis.direction_correct_24h = is_win
+                        analysis.price_24h_after = paper.exit_price
             await session.commit()
         logger.info(f"Ground truth updated for {len(pending)} analyses")
 

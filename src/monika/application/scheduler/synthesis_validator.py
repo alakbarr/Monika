@@ -238,6 +238,55 @@ def validate_code_safety_detailed(code_str: str) -> tuple[bool, str]:
                         logger.warning(f"[StrategySynthesis] {msg}")
                         return False, msg
 
+                typo_attrs = {
+                    "compatible_regines": "compatible_regimes",
+                    "compat_regimes": "compatible_regimes",
+                    "applicable_symbol": "applicable_symbols",
+                    "factor_familiy": "factor_family",
+                }
+                valid_families = {"trend", "momentum", "reversal", "breakout", "volatility"}
+                for item in node.body:
+                    attr_name = None
+                    val_node = None
+                    if (
+                        isinstance(item, ast.Assign)
+                        and len(item.targets) == 1
+                        and isinstance(item.targets[0], ast.Name)
+                    ):
+                        attr_name = item.targets[0].id
+                        val_node = item.value
+                    elif (
+                        isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and item.value is not None
+                    ):
+                        attr_name = item.target.id
+                        val_node = item.value
+                    if not attr_name:
+                        continue
+                    if attr_name in typo_attrs:
+                        msg = (
+                            f"Metadata validation failed: class '{node.name}' declares invalid attribute "
+                            f"'{attr_name}' (did you mean '{typo_attrs[attr_name]}'?)"
+                        )
+                        logger.warning(f"[StrategySynthesis] {msg}")
+                        return False, msg
+                    if (
+                        attr_name == "factor_family"
+                        and isinstance(val_node, ast.Constant)
+                        and isinstance(val_node.value, str)
+                        and val_node.value.strip().lower() not in valid_families
+                    ):
+                        msg = (
+                            f"Metadata validation failed: class '{node.name}' factor_family={val_node.value!r} "
+                            f"must be one of {sorted(valid_families)}"
+                        )
+                        logger.warning(f"[StrategySynthesis] {msg}")
+                        return False, msg
+                    if attr_name == "compatible_regimes" and isinstance(val_node, (ast.Set, ast.List, ast.Tuple)):
+                        if len(val_node.elts) == 0:
+                            msg = f"Metadata validation failed: class '{node.name}' compatible_regimes cannot be empty"
+                            logger.warning(f"[StrategySynthesis] {msg}")
+                            return False, msg
+
     # Static name resolution and lint validation
     lint_ok, lint_err = lint_check_code(code_str)
     if not lint_ok:

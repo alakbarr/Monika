@@ -62,6 +62,7 @@ class PointInTimeBacktestEngine:
         self.trades: List[BacktestTrade] = []
         self._evaluator: Optional[OutcomeEvaluator] = None
         self._unsettled_trades: List[tuple[BacktestTrade, Dict[str, Any]]] = []
+        self._simulated_daily_pnl: Dict[Any, float] = {}
         self.equity_curve: List[Dict[str, Any]] = [{"timestamp": start_date, "equity": initial_equity}]
         self.run_record = None
         self.sizer = PositionSizer(self.settings)
@@ -195,6 +196,8 @@ class PointInTimeBacktestEngine:
                     pnl_pct = trade.pnl_pct or 0.0
                     pnl_usd = (float(pnl_pct) / 100.0) * self.equity
                 self.equity = max(0.0, self.equity + pnl_usd)
+                day_key = exit_tz.date()
+                self._simulated_daily_pnl[day_key] = self._simulated_daily_pnl.get(day_key, 0.0) + float(pnl_usd)
                 self.equity_curve.append(
                     {
                         "timestamp": exit_time,
@@ -221,6 +224,8 @@ class PointInTimeBacktestEngine:
             pnl_usd = (float(pnl_pct) / 100.0) * self.equity if pnl_pct is not None else 0.0
         self.equity = max(0.0, self.equity + pnl_usd)
         exit_ts = trade.exit_time or self.end_date
+        exit_tz = exit_ts if exit_ts.tzinfo else exit_ts.replace(tzinfo=timezone.utc)
+        self._simulated_daily_pnl[exit_tz.date()] = self._simulated_daily_pnl.get(exit_tz.date(), 0.0) + float(pnl_usd)
         self.equity_curve.append(
             {
                 "timestamp": exit_ts,
@@ -229,6 +234,15 @@ class PointInTimeBacktestEngine:
             }
         )
         return pnl_usd
+
+    def _get_daily_pnl_for_dt(self, as_of: datetime) -> float:
+        as_of_tz = as_of if as_of.tzinfo else as_of.replace(tzinfo=timezone.utc)
+        return float(self._simulated_daily_pnl.get(as_of_tz.date(), 0.0))
+
+    def _active_positions_snapshot(
+        self, active_pos_details: Dict[str, Dict[str, Any]], as_of: datetime
+    ) -> List[Dict[str, Any]]:
+        return [dict(pos) for pos in active_pos_details.values() if pos.get("expiry") and pos["expiry"] > as_of]
 
     async def run(self):
         """Main backtest execution routine."""
@@ -309,7 +323,7 @@ class PointInTimeBacktestEngine:
         )
 
         current_time = self.start_date
-        active_positions: Dict[str, datetime] = {}
+        active_positions: Dict[str, Dict[str, Any]] = {}
 
         async with get_session() as session:
             while current_time <= self.end_date:
@@ -317,7 +331,7 @@ class PointInTimeBacktestEngine:
                 with clock.frozen_time(current_time):
                     for symbol in symbols:
                         # Check if symbol already has an active position in simulation
-                        if symbol in active_positions and active_positions[symbol] > current_time:
+                        if symbol in active_positions and active_positions[symbol]["expiry"] > current_time:
                             continue
 
                         # Point-in-time price query (Zero Lookahead: completed bars before current_time)
@@ -358,12 +372,23 @@ class PointInTimeBacktestEngine:
                             )
                             buy_score = conf_res.get("buy_potential_score", 0)
                             sell_score = conf_res.get("sell_potential_score", 0)
-                            if buy_score >= sell_score:
+                            dom_dir = conf_res.get("dominant_direction")
+                            if dom_dir is None:
+                                dom_dir = (
+                                    "buy"
+                                    if buy_score >= sell_score + 2
+                                    else ("sell" if sell_score >= buy_score + 2 else "neutral")
+                                )
+                            dom_dir_norm = str(dom_dir).lower()
+                            if dom_dir_norm == "buy":
                                 direction = "buy"
                                 confluence_score = buy_score
-                            else:
+                            elif dom_dir_norm == "sell":
                                 direction = "sell"
                                 confluence_score = sell_score
+                            else:
+                                direction = "neutral"
+                                confluence_score = max(buy_score, sell_score)
                         except Exception as e:
                             logger.debug(f"Point-in-time confluence calc failed for {symbol}: {e}")
                             confluence_score = 0
@@ -428,20 +453,24 @@ class PointInTimeBacktestEngine:
 
                             entry_price = float(next_bar.open)
 
-                            # Calculate ATR-based dynamic stops & targets
+                            # Harmonize SL/TP with Decision A3 (target_sl_max_distance / 0.75 * ADR + 1.8x R:R)
                             adr_ctx = await compute_daily_range_context(
                                 session, symbol, self.settings, as_of=current_time
                             )
-                            atr_val = (
-                                (adr_ctx.get("adr", 0.0) / 2.0)
-                                if adr_ctx and "error" not in adr_ctx
-                                else (entry_price * 0.005)
-                            )
-                            if atr_val <= 0:
-                                atr_val = entry_price * 0.005
-
-                            sl_dist = atr_val * 1.5
-                            tp_dist = atr_val * 3.0
+                            sl_dist = 0.0
+                            if adr_ctx and "error" not in adr_ctx:
+                                if adr_ctx.get("target_sl_max_distance"):
+                                    sl_dist = float(adr_ctx["target_sl_max_distance"])
+                                elif adr_ctx.get("adr", 0.0) > 0:
+                                    sl_adr_pct = float(
+                                        self.settings.get("trading", {})
+                                        .get("risk", {})
+                                        .get("intraday_max_sl_adr_pct", 0.75)
+                                    )
+                                    sl_dist = float(adr_ctx["adr"]) * sl_adr_pct
+                            if sl_dist <= 0:
+                                sl_dist = entry_price * 0.0075
+                            tp_dist = round(sl_dist * 1.8, 6)
 
                             if direction == "buy":
                                 stop_loss = entry_price - sl_dist
@@ -467,30 +496,36 @@ class PointInTimeBacktestEngine:
                             if not sizing.is_valid or sizing.recommended_lots <= 0:
                                 continue
 
-                            # 4. RiskGate validation if configured (default False, opt-in for backtest)
+                            # 4. RiskGate validation (enabled by default for backtest parity)
                             if self.gate is not None and self.settings.get("backtest", {}).get(
-                                "enforce_risk_gate", False
+                                "enforce_risk_gate", True
                             ):
                                 try:
+                                    from types import SimpleNamespace
+
+                                    sim_analysis = SimpleNamespace(
+                                        symbol=symbol,
+                                        decision=direction,
+                                        confluence_score=confluence_score,
+                                        confidence=0.80,
+                                        priced_in_score=3,
+                                        decision_source="point_in_time_pipeline",
+                                        entry_price=entry_price,
+                                        stop_loss=stop_loss,
+                                        take_profit=take_profit,
+                                    )
                                     verdict = await self.gate.check(
                                         session=session,
                                         symbol=symbol,
                                         direction=direction,
                                         sizing=sizing,
                                         account_equity=self.equity,
+                                        analysis=sim_analysis,
                                         as_of=current_time,
-                                        simulated_positions=[
-                                            {
-                                                "symbol": s,
-                                                "expiry": exp,
-                                                "direction": "buy",
-                                                "volume": 0.1,
-                                                "entry_price": 1.0,
-                                                "sl": 0.99,
-                                            }
-                                            for s, exp in active_positions.items()
-                                            if exp > current_time
-                                        ],
+                                        simulated_positions=self._active_positions_snapshot(
+                                            active_positions, current_time
+                                        ),
+                                        simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
                                         simulated_equity=self.equity,
                                         is_backtest=True,
                                     )
@@ -516,19 +551,24 @@ class PointInTimeBacktestEngine:
                                 model_used="point_in_time_pipeline",
                             )
                             trade.executed_lots = sizing.recommended_lots
+                            expiry_dt = current_time + timedelta(hours=72)
                             if self._evaluator is not None:
                                 try:
                                     outcome = await self._record_and_evaluate_trade(trade)
-                                    active_positions[symbol] = outcome["exit_time"] or (
-                                        current_time + timedelta(hours=48)
-                                    )
+                                    expiry_dt = outcome["exit_time"] or expiry_dt
                                 except Exception as eval_err:
                                     logger.debug(f"Inline trade evaluation error: {eval_err}")
                                     self.trades.append(trade)
-                                    active_positions[symbol] = current_time + timedelta(hours=48)
                             else:
                                 self.trades.append(trade)
-                                active_positions[symbol] = current_time + timedelta(hours=48)
+                            active_positions[symbol] = {
+                                "symbol": symbol,
+                                "direction": direction,
+                                "volume": float(sizing.recommended_lots or 0.1),
+                                "entry_price": float(entry_price),
+                                "sl": float(stop_loss),
+                                "expiry": expiry_dt,
+                            }
 
                 current_time += timedelta(hours=self.step_hours)
 
@@ -614,6 +654,7 @@ class PointInTimeBacktestEngine:
                 logger.debug(f"Replay Parity Mode collected {len(self.trades)} recorded trade analyses.")
                 return
 
+            replay_active_positions: Dict[str, Dict[str, Any]] = {}
             for analysis in analyses:
                 entry_p = analysis.price_at_analysis or analysis.entry_price
                 if not (entry_p and analysis.stop_loss and analysis.take_profit):
@@ -637,7 +678,7 @@ class PointInTimeBacktestEngine:
                     if not sizing.is_valid:
                         continue
 
-                    if self.gate is not None and self.settings.get("backtest", {}).get("enforce_risk_gate", False):
+                    if self.gate is not None and self.settings.get("backtest", {}).get("enforce_risk_gate", True):
                         try:
                             verdict = await self.gate.check(
                                 session=session,
@@ -647,6 +688,10 @@ class PointInTimeBacktestEngine:
                                 account_equity=self.equity,
                                 analysis=analysis,
                                 as_of=analysis.generated_at,
+                                simulated_positions=self._active_positions_snapshot(
+                                    replay_active_positions, analysis.generated_at
+                                ),
+                                simulated_daily_pnl=self._get_daily_pnl_for_dt(analysis.generated_at),
                                 simulated_equity=self.equity,
                                 is_backtest=True,
                             )
@@ -667,19 +712,29 @@ class PointInTimeBacktestEngine:
                     stop_loss=analysis.stop_loss,
                     take_profit=analysis.take_profit,
                     confidence=int((analysis.confidence or 0.7) * 100),
-                    confluence_score=analysis.confluence_score or 7,
+                    confluence_score=analysis.confluence_score or 14,
                     rationale=analysis.rationale or "Replay decision",
                     model_used="replay",
                 )
                 trade.executed_lots = sizing.recommended_lots
+                expiry_dt = analysis.generated_at + timedelta(hours=72)
                 if self._evaluator is not None:
                     try:
-                        await self._record_and_evaluate_trade(trade)
+                        outcome = await self._record_and_evaluate_trade(trade)
+                        expiry_dt = outcome["exit_time"] or expiry_dt
                     except Exception as eval_err:
                         logger.debug(f"Replay trade evaluation error: {eval_err}")
                         self.trades.append(trade)
                 else:
                     self.trades.append(trade)
+                replay_active_positions[analysis.symbol] = {
+                    "symbol": analysis.symbol,
+                    "direction": analysis.decision,
+                    "volume": float(sizing.recommended_lots or 0.1),
+                    "entry_price": float(entry_p),
+                    "sl": float(analysis.stop_loss),
+                    "expiry": expiry_dt,
+                }
         logger.debug(f"Replay Mode collected {len(self.trades)} recorded trade analyses.")
 
     async def _run_langgraph_parity_mode(self):
@@ -807,18 +862,33 @@ class PointInTimeBacktestEngine:
                                         as_of=current_time,
                                     )
                                     if sizing.is_valid:
-                                        # Enforce RiskGate point-in-time validation in simulation if configured
+                                        # Enforce RiskGate point-in-time validation in simulation (default True)
                                         if self.gate is not None and self.settings.get("backtest", {}).get(
-                                            "enforce_risk_gate", False
+                                            "enforce_risk_gate", True
                                         ):
                                             try:
+                                                from types import SimpleNamespace
+
+                                                lg_analysis = SimpleNamespace(
+                                                    symbol=sym,
+                                                    decision=direction,
+                                                    confluence_score=int(res.get("confluence_score", 14)),
+                                                    confidence=conf / 100.0 if conf > 1.0 else conf,
+                                                    priced_in_score=int(res.get("priced_in_score", 3)),
+                                                    decision_source="langgraph_parity",
+                                                    entry_price=entry_p,
+                                                    stop_loss=sl_p,
+                                                    take_profit=tp_p,
+                                                )
                                                 gate_verdict = await self.gate.check(
                                                     session=session,
                                                     symbol=sym,
                                                     direction=direction,
                                                     sizing=sizing,
                                                     account_equity=self.equity,
+                                                    analysis=lg_analysis,
                                                     as_of=current_time,
+                                                    simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
                                                     simulated_equity=self.equity,
                                                     is_backtest=True,
                                                 )
@@ -839,7 +909,7 @@ class PointInTimeBacktestEngine:
                                             stop_loss=sl_p,
                                             take_profit=tp_p,
                                             confidence=conf,
-                                            confluence_score=res.get("confluence_score", 7),
+                                            confluence_score=res.get("confluence_score", 14),
                                             rationale=res.get("rationale", "LangGraph parity execution"),
                                             model_used="langgraph_parity",
                                         )
