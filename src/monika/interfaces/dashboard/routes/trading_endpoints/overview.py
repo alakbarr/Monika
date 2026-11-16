@@ -128,11 +128,14 @@ async def get_overview():
 
         is_paper = bool(pt_config.get("enabled", True)) if isinstance(pt_config, dict) else True
         is_live = not is_paper
+        trading_cfg = settings.get("trading", {}) if isinstance(settings.get("trading"), dict) else {}
 
         return {
             "agent_status": "paused" if (risk and risk.trading_paused) else "active",
             "is_live": is_live,
             "is_paper": is_paper,
+            "strategy_profile": trading_cfg.get("strategy_profile", "ai_only"),
+            "decision_mode": trading_cfg.get("decision_mode", "ai_only"),
             "account_balance": round(balance, 2) if (balance and balance > 0) else None,
             "account_equity": account_equity,
             "open_positions_count": pos_count,

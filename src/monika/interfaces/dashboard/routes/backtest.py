@@ -27,6 +27,13 @@ class BacktestRunRequest(BaseModel):
     mode: str = Field(default="full", description="Backtest mode: full, replay, walk_forward")
     initial_equity: float = Field(default=10000.0, gt=0, description="Initial account equity")
     step_hours: int = Field(default=6, ge=1, le=24, description="Step hours")
+    strategy_profile: Optional[str] = Field(
+        default=None,
+        description="Optional strategy profile override (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+    )
+    decision_mode: Optional[str] = Field(
+        default=None, description="Optional decision mode override (quant_profile, hybrid, ai_only)"
+    )
 
 
 @backtest_router.get("/runs")
@@ -119,19 +126,42 @@ async def get_backtest_run_details(
                     "executed_lots": t.executed_lots,
                     "confidence": t.confidence,
                     "rationale": t.rationale,
+                    "source_strategy_id": getattr(t, "source_strategy_id", None),
+                    "decision_source": getattr(t, "decision_source", None),
                 }
                 for t in trades
             ],
         }
 
 
-async def _execute_background_backtest(days: int, mode: str, initial_equity: float, step_hours: int):
+async def _execute_background_backtest(
+    days: int,
+    mode: str,
+    initial_equity: float,
+    step_hours: int,
+    strategy_profile: Optional[str] = None,
+    decision_mode: Optional[str] = None,
+):
     """Background task to run point-in-time backtest."""
     try:
         from monika.application.backtest.point_in_time_engine import BacktestMode, PointInTimeBacktestEngine
         from monika.core.config.settings import load_all_config
+        from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService
 
         settings = load_all_config()
+        if strategy_profile:
+            dm_override: Optional[DecisionMode] = None
+            if decision_mode in ("quant_profile", "hybrid", "ai_only"):
+                dm_override = (
+                    "quant_profile"
+                    if decision_mode == "quant_profile"
+                    else ("hybrid" if decision_mode == "hybrid" else "ai_only")
+                )
+            patch = StrategyProfileService.build_settings_patch(
+                strategy_profile,
+                decision_mode_override=dm_override,
+            )
+            settings.setdefault("trading", {}).update(patch["trading"])
         end_date = datetime.now(timezone.utc)
         start_date = end_date - timedelta(days=days)
 
@@ -175,8 +205,13 @@ async def trigger_backtest_run(
         mode=req.mode,
         initial_equity=req.initial_equity,
         step_hours=req.step_hours,
+        strategy_profile=req.strategy_profile,
+        decision_mode=req.decision_mode,
     )
     return {
         "status": "queued",
-        "message": f"Backtest queued for {req.days} days in {req.mode} mode with ${req.initial_equity:,.2f} initial equity.",
+        "message": (
+            f"Backtest queued for {req.days} days in {req.mode} mode "
+            f"(profile={req.strategy_profile or 'active'}) with ${req.initial_equity:,.2f} initial equity."
+        ),
     }

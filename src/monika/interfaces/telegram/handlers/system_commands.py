@@ -59,6 +59,9 @@ SYSTEM_COMMAND_DESCRIPTORS: Dict[str, SystemCommandDescriptor] = {
     "backtest": SystemCommandDescriptor(
         "backtest", True, "Jalankan simulasi backtest historis", "/backtest [simbol] [hari]"
     ),
+    "profile": SystemCommandDescriptor(
+        "profile", True, "Lihat atau pilih profil strategi quant", "/profile [a|b|c|ai_only] [hybrid|quant_profile]"
+    ),
     "pair": SystemCommandDescriptor("pair", False, "Otentikasi dan pairing akun Telegram dengan bot", "/pair [kode]"),
 }
 

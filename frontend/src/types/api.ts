@@ -38,6 +38,8 @@ export interface Overview {
   timestamp: string;
   is_live?: boolean;
   is_paper?: boolean;
+  strategy_profile?: string;
+  decision_mode?: string;
 }
 
 export interface Position {
@@ -57,6 +59,8 @@ export interface Position {
   price_current?: number;
   floating_pnl?: number;
   is_paper?: boolean;
+  source_strategy_id?: string | null;
+  decision_source?: string | null;
   swap?: number;
   mae_pips?: number;
   mfe_pips?: number;
@@ -409,6 +413,43 @@ export interface ConfigUpdateResult {
   message: string;
   backup_path?: string;
   reloaded?: boolean;
+}
+
+export interface StrategyProfileSpec {
+  profile_id: string;
+  label: string;
+  short_name: string;
+  description: string;
+  decision_mode: 'quant_profile' | 'hybrid' | 'ai_only' | string;
+  expected_trades_per_year: string;
+  expected_win_rate_pct: string;
+  expected_cagr_pct: string;
+  expected_max_dd_pct: string;
+  risk: Record<string, unknown>;
+  asset_universe: string[];
+  strategies: Record<string, Record<string, unknown>>;
+  aliases: string[];
+}
+
+export interface StrategyProfilesResponse {
+  status: string;
+  active_profile: string;
+  decision_mode: string;
+  paper_trading_enabled: boolean;
+  risk_percent_per_trade: number;
+  max_risk_amount_usd: number | null;
+  max_portfolio_heat_pct: number;
+  strategies: Record<string, Record<string, unknown>>;
+  profiles: StrategyProfileSpec[];
+}
+
+export interface StrategyProfileSelectResult {
+  status: string;
+  strategy_profile: string;
+  decision_mode: string;
+  paper_trading_enabled: boolean;
+  reloaded: boolean;
+  message: string;
 }
 
 export interface ConversationSession {

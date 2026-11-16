@@ -251,9 +251,17 @@ class OverrideRiskRequest(BaseModel):
     )
     max_weekly_drawdown_percent: Optional[float] = Field(default=None, description="Max weekly drawdown limit in %")
     max_concurrent_positions: Optional[int] = Field(default=None, description="Max open concurrent positions")
+    max_portfolio_heat_pct: Optional[float] = Field(
+        default=None, ge=0.5, le=25.0, description="Max portfolio heat ceiling in % (0.5 - 25.0)"
+    )
     max_lot_per_symbol: Optional[float] = Field(default=None, description="Max lot size per symbol")
     custom_overrides: Optional[Dict[str, Any]] = Field(default=None, description="Arbitrary additional risk parameters")
-    max_risk_amount_usd: Optional[float] = Field(None, ge=10.0, le=50000.0)
+    max_risk_amount_usd: Optional[float] = Field(
+        None, ge=0.0, le=50000.0, description="USD risk cap per trade (0 or clear_max_risk_usd_cap=true removes cap)"
+    )
+    clear_max_risk_usd_cap: bool = Field(
+        default=False, description="Remove fixed USD risk cap (max_risk_amount_usd=None) for pure % compounding"
+    )
     auto_execute: Optional[bool] = None
     system_paused: Optional[bool] = None
     duration_seconds: Optional[int] = Field(default=None, description="TTL duration in seconds before override reverts")

@@ -381,7 +381,7 @@ async def _dispatch_cli(args: Any) -> None:
             code = auth_fn(args)
             if code is not None and isinstance(code, int) and code != 0:
                 sys.exit(code)
-        elif cmd in ("daemon", "simulation", "trading", "mcp", "runcard", "upgrade", "desks"):
+        elif cmd in ("daemon", "simulation", "trading", "mcp", "runcard", "upgrade", "desks", "strategy"):
             from monika.interfaces.cli.subcommands import AVAILABLE_SUBCOMMANDS
 
             for sc in AVAILABLE_SUBCOMMANDS:

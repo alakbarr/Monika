@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ConfigDiffModal, type DiffItem } from './config/ConfigDiffModal';
 import { ConfigSection, type ConfigSectionType } from './config/ConfigSection';
+import type { StrategyProfilesResponse, StrategyProfileSpec } from '../../types/api';
 import YAML from 'yaml';
 
 export const ConfigEditorPanel: React.FC = () => {
@@ -33,6 +34,7 @@ export const ConfigEditorPanel: React.FC = () => {
   const [initialRawYaml, setInitialRawYaml] = useState<string>('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [schema, setSchema] = useState<Record<string, unknown> | null>(null);
+  const [profilesInfo, setProfilesInfo] = useState<StrategyProfilesResponse | null>(null);
   const [showDiffModal, setShowDiffModal] = useState<boolean>(false);
 
   const isAdmin = userRole === 'admin';
@@ -42,9 +44,10 @@ export const ConfigEditorPanel: React.FC = () => {
     setFeedback(null);
     try {
       await fetchUserRole();
-      const [res, schemaRes] = await Promise.all([
+      const [res, schemaRes, profRes] = await Promise.all([
         api.configSettings(),
         api.configSchema().catch(() => null),
+        api.strategyProfiles().catch(() => null),
       ]);
       const loaded = res.settings || {};
       setConfig(JSON.parse(JSON.stringify(loaded)));
@@ -52,6 +55,7 @@ export const ConfigEditorPanel: React.FC = () => {
       setRawYaml(res.raw_yaml || '');
       setInitialRawYaml(res.raw_yaml || '');
       if (schemaRes) setSchema(schemaRes);
+      if (profRes) setProfilesInfo(profRes);
     } catch (err) {
       setFeedback({ type: 'error', message: `Failed to load config: ${err instanceof Error ? err.message : String(err)}` });
     } finally {
@@ -186,11 +190,12 @@ export const ConfigEditorPanel: React.FC = () => {
       setInitialConfig(JSON.parse(JSON.stringify(payload)));
       setConfig(JSON.parse(JSON.stringify(payload)));
       setShowDiffModal(false);
-      // Reload raw yaml from backend
+      // Reload raw yaml & strategy profiles from backend
       api.configSettings().then(r => {
         setRawYaml(r.raw_yaml || '');
         setInitialRawYaml(r.raw_yaml || '');
       });
+      api.strategyProfiles().then(setProfilesInfo).catch(() => {});
     } catch (err: any) {
       setFeedback({
         type: 'error',
@@ -354,6 +359,159 @@ export const ConfigEditorPanel: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Strategy Profile Selector & Execution Mode Panel */}
+      {(() => {
+        const currentProfile = String(getFieldValue(['trading', 'strategy_profile'], profilesInfo?.active_profile || 'ai_only'));
+        const currentMode = String(getFieldValue(['trading', 'decision_mode'], profilesInfo?.decision_mode || 'ai_only'));
+        const paperEnabled = Boolean(
+          getFieldValue(['trading', 'paper_trading', 'enabled'], getFieldValue(['paper_trading', 'enabled'], true))
+        );
+        const coreStrategies = [
+          { id: 'connors_rsi2_equity', title: 'Connors RSI(2) D1 Equities (303 US CFDs)' },
+          { id: 'asia_brk_metals', title: 'Asia Breakout M15 Metals (XAU/XAG)' },
+          { id: 'metals_donchian_trend', title: 'Donchian(20) H4 Trend Metals (XAU/XAG)' },
+        ];
+        const stageProfile = (prof: StrategyProfileSpec) => {
+          if (!isAdmin) return;
+          setConfig((prev) => {
+            const next = JSON.parse(JSON.stringify(prev));
+            const trading = next.trading && typeof next.trading === 'object' ? next.trading : {};
+            trading.strategy_profile = prof.profile_id;
+            trading.decision_mode = prof.decision_mode;
+            trading.asset_universe = [...prof.asset_universe];
+            trading.symbols = [...prof.asset_universe];
+            trading.risk = { ...(trading.risk || {}), ...(prof.risk || {}) };
+            const prevEdge = trading.edge_strategy && typeof trading.edge_strategy === 'object' ? trading.edge_strategy : {};
+            trading.edge_strategy = {
+              ...prevEdge,
+              strategies: { ...(prevEdge.strategies || {}), ...(prof.strategies || {}) },
+            };
+            // Strictly preserve paper_trading.enabled (separate governance control)
+            const prevTrading =
+              prev?.trading && typeof prev.trading === 'object'
+                ? (prev.trading as Record<string, unknown>)
+                : null;
+            if (prevTrading?.paper_trading !== undefined) {
+              trading.paper_trading = JSON.parse(JSON.stringify(prevTrading.paper_trading));
+            }
+            next.trading = trading;
+            return next;
+          });
+        };
+
+        return (
+          <Card className="ledger-card" padding="16px">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+              <div>
+                <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-brass)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  QUANT STRATEGY PROFILE GOVERNANCE
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--color-ink-muted)', marginTop: '2px' }}>
+                  Select a calibrated multi-asset profile or individual strategies. Changes stage into Diff Preview without altering Paper/Live state.
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Badge variant={paperEnabled ? 'neutral' : 'loss'} size="sm">
+                  {paperEnabled ? 'MODE: PAPER SAFE' : 'MODE: LIVE BROKER'}
+                </Badge>
+                <select
+                  aria-label="Decision Mode"
+                  disabled={!isAdmin}
+                  value={currentMode}
+                  onChange={(e) => updateField(['trading', 'decision_mode'], e.target.value)}
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '2px',
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-surface)',
+                    color: 'var(--color-ink)',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: '11px',
+                    cursor: isAdmin ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  <option value="quant_profile">decision_mode: quant_profile</option>
+                  <option value="hybrid">decision_mode: hybrid</option>
+                  <option value="ai_only">decision_mode: ai_only</option>
+                </select>
+              </div>
+            </div>
+
+            {profilesInfo?.profiles && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+                {profilesInfo.profiles.map((prof) => {
+                  const selected = currentProfile === prof.profile_id;
+                  const isRec = prof.profile_id === 'profile_b_optimal';
+                  return (
+                    <button
+                      key={prof.profile_id}
+                      type="button"
+                      disabled={!isAdmin}
+                      onClick={() => stageProfile(prof)}
+                      style={{
+                        textAlign: 'left',
+                        padding: '12px',
+                        borderRadius: '2px',
+                        background: selected ? 'var(--color-surface-card)' : 'var(--color-surface)',
+                        border: `1px solid ${selected ? 'var(--color-brass)' : 'var(--color-rule)'}`,
+                        borderLeft: selected ? '3px solid var(--color-brass)' : '1px solid var(--color-rule)',
+                        cursor: isAdmin ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--color-ink)' }}>
+                          {prof.short_name}
+                        </span>
+                        {isRec && (
+                          <Badge variant="profit" size="sm">
+                            Recommended
+                          </Badge>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--color-ink-muted)', marginTop: '6px' }}>
+                        {prof.expected_trades_per_year}/yr · WR {prof.expected_win_rate_pct} · {prof.expected_cagr_pct} CAGR · DD {prof.expected_max_dd_pct}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', borderTop: '1px solid var(--color-rule)', paddingTop: '10px' }}>
+              {coreStrategies.map((st) => {
+                const enabled = Boolean(
+                  getFieldValue(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], currentMode !== 'ai_only')
+                );
+                return (
+                  <label
+                    key={st.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      fontSize: '11px',
+                      fontFamily: 'var(--font-mono)',
+                      color: 'var(--color-ink)',
+                      cursor: isAdmin ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={enabled}
+                      onChange={(e) =>
+                        updateField(['trading', 'edge_strategy', 'strategies', st.id, 'enabled'], e.target.checked)
+                      }
+                    />
+                    {st.title}
+                  </label>
+                );
+              })}
+            </div>
+          </Card>
+        );
+      })()}
 
       {/* Main Layout: Nav Sidebar + Form Body */}
       <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: '16px', alignItems: 'start' }}>

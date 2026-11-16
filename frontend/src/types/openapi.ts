@@ -24,12 +24,16 @@ export interface AuthRoleResponse {
 export interface BacktestRunRequest {
   /** Lookback days */
   days?: number;
+  /** Optional decision mode override (quant_profile, hybrid, ai_only) */
+  decision_mode?: string | null;
   /** Initial account equity */
   initial_equity?: number;
   /** Backtest mode: full, replay, walk_forward */
   mode?: string;
   /** Step hours */
   step_hours?: number;
+  /** Optional strategy profile override (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only) */
+  strategy_profile?: string | null;
 }
 
 export interface BatchCloseRequest {
@@ -231,6 +235,8 @@ export interface ModifyPositionRequest {
 
 export interface OverrideRiskRequest {
   auto_execute?: boolean | null;
+  /** Remove fixed USD risk cap (max_risk_amount_usd=None) for pure % compounding */
+  clear_max_risk_usd_cap?: boolean;
   /** Arbitrary additional risk parameters */
   custom_overrides?: Record<string, unknown> | null;
   /** TTL duration in seconds before override reverts */
@@ -243,6 +249,9 @@ export interface OverrideRiskRequest {
   max_daily_drawdown_percent?: number | null;
   /** Max lot size per symbol */
   max_lot_per_symbol?: number | null;
+  /** Max portfolio heat ceiling in % (0.5 - 25.0) */
+  max_portfolio_heat_pct?: number | null;
+  /** USD risk cap per trade (0 or clear_max_risk_usd_cap=true removes cap) */
   max_risk_amount_usd?: number | null;
   /** Max weekly drawdown limit in % */
   max_weekly_drawdown_percent?: number | null;
@@ -289,6 +298,28 @@ export interface SteerRequest {
   mode?: string | null;
   /** Optional target symbols affected */
   symbols?: string[] | null;
+}
+
+export interface StrategyProfileSelectRequest {
+  /** Remove fixed USD risk cap (max_risk_amount_usd=None) */
+  clear_max_risk_usd_cap?: boolean;
+  /** Optional decision mode override (quant_profile, hybrid, ai_only) */
+  decision_mode?: string | null;
+  /** Optional USD risk cap (0 or clear_max_risk_usd_cap removes cap) */
+  max_risk_amount_usd?: number | null;
+  /** Profile ID or alias (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only) */
+  profile_id: string;
+  /** Audit log reason */
+  reason?: string | null;
+}
+
+export interface StrategyToggleRequest {
+  /** Whether the strategy is enabled */
+  enabled: boolean;
+  /** Audit log reason */
+  reason?: string | null;
+  /** Strategy identifier (e.g. connors_rsi2_equity, asia_brk_metals, metals_donchian_trend) */
+  strategy_id: string;
 }
 
 export interface TrailingOverrideRequest {
@@ -455,6 +486,15 @@ export interface ApiEndpoints {
   };
   'PUT /api/v1/config/settings': {
     summary: 'Update Config Settings';
+  };
+  'POST /api/v1/config/strategy-profile': {
+    summary: 'Select Strategy Profile';
+  };
+  'GET /api/v1/config/strategy-profiles': {
+    summary: 'List Strategy Profiles';
+  };
+  'POST /api/v1/config/strategy-toggle': {
+    summary: 'Toggle Strategy State';
   };
   'GET /api/v1/debate-outcomes': {
     summary: 'Get Debate Outcomes';

@@ -204,6 +204,21 @@ export const api = {
     get<Record<string, unknown>>('/config/schema'),
   updateConfigSettings: (settings: Record<string, unknown>, reason?: string) =>
     put<import('../types/api').ConfigUpdateResult>('/config/settings', { settings, reason }),
+  strategyProfiles: () =>
+    get<import('../types/api').StrategyProfilesResponse>('/config/strategy-profiles'),
+  selectStrategyProfile: (payload: {
+    profile_id: string;
+    decision_mode?: string;
+    max_risk_amount_usd?: number | null;
+    clear_max_risk_usd_cap?: boolean;
+    reason?: string;
+  }) =>
+    post<import('../types/api').StrategyProfileSelectResult>('/config/strategy-profile', payload),
+  toggleStrategy: (payload: { strategy_id: string; enabled: boolean; reason?: string }) =>
+    post<{ status: string; strategy_id: string; enabled: boolean; reloaded: boolean; message: string }>(
+      '/config/strategy-toggle',
+      payload
+    ),
 
   // Phase 2: Session Browser
   sessions: (source?: string, limit = 50) =>

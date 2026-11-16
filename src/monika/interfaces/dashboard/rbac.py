@@ -51,6 +51,8 @@ ENDPOINT_ROLES: Dict[str, Role] = {
     "POST:/api/v1/actions/close-position": Role.OPERATOR,
     "POST:/api/v1/actions/override-risk": Role.ADMIN,
     "PUT:/api/v1/config/settings": Role.ADMIN,
+    "POST:/api/v1/config/strategy-profile": Role.ADMIN,
+    "POST:/api/v1/config/strategy-toggle": Role.ADMIN,
     "POST:/api/v1/kill": Role.ADMIN,
     "POST:/api/v1/actions/emergency-kill": Role.ADMIN,
     "POST:/api/v1/actions/pause": Role.ADMIN,

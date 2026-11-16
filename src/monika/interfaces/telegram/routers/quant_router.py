@@ -14,7 +14,7 @@ logger = logging.getLogger("Monika.Telegram.QuantRouter")
 class QuantRouter:
     """Dispatches quantitative analysis, backtesting, alpha factor ranking, and model evaluations."""
 
-    COMMANDS = {"backtest", "benchmark", "alpha", "strategy", "eval", "tearsheet"}
+    COMMANDS = {"backtest", "benchmark", "alpha", "strategy", "strategies", "profile", "eval", "tearsheet"}
 
     @classmethod
     def can_handle(cls, command: str) -> bool:
@@ -59,7 +59,31 @@ class QuantRouter:
                 "message": f"Alpha zoo factor ranking evaluated for {symbol}",
             }
 
-        elif cmd in ("strategy", "eval", "tearsheet"):
+        elif cmd in ("strategy", "strategies", "profile"):
+            from monika.core.config.strategy_profiles import StrategyProfileService
+
+            profiles = [p.profile_id for p in StrategyProfileService.list_profiles()]
+            if cmd == "profile" and args:
+                try:
+                    spec = StrategyProfileService.get_profile(args[0])
+                    return {
+                        "status": "success",
+                        "command": "profile",
+                        "profile_id": spec.profile_id,
+                        "decision_mode": spec.decision_mode,
+                        "message": f"Resolved profile {spec.profile_id} ({spec.label})",
+                    }
+                except ValueError as err:
+                    return {"status": "error", "command": "profile", "message": str(err)}
+            return {
+                "status": "success",
+                "command": cmd,
+                "profiles": profiles,
+                "args": args,
+                "message": f"Selectable profiles: {', '.join(profiles)}",
+            }
+
+        elif cmd in ("eval", "tearsheet"):
             return {
                 "status": "success",
                 "command": cmd,

@@ -273,6 +273,7 @@ class TelegramBot(
         app.add_handler(CommandHandler("plugin_toggle", self._cmd_plugin_toggle))
         app.add_handler(CommandHandler("memory", self._cmd_memory))
         app.add_handler(CommandHandler("strategies", self._cmd_strategies))
+        app.add_handler(CommandHandler("profile", self._cmd_profile))
         app.add_handler(CommandHandler("risk_deep", self._cmd_risk_deep))
         app.add_handler(CommandHandler("approvals", self._cmd_approvals))
         app.add_handler(CommandHandler("trailing", self._cmd_trailing))

@@ -51,6 +51,14 @@ async def get_risk():
     max_risk_pct = float(trading_risk.get("risk_percent_per_trade", 1.0))
     max_daily_dd = float(trading_risk.get("max_daily_drawdown_percent", 4.0))
     max_positions = int(trading_risk.get("max_concurrent_positions", 5))
+    trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
+    pt_cfg = (trading_cfg.get("paper_trading") if isinstance(trading_cfg, dict) else None) or (
+        settings.get("paper_trading") if isinstance(settings, dict) else {}
+    )
+    is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+    strategy_profile = (
+        str(trading_cfg.get("strategy_profile") or "ai_only") if isinstance(trading_cfg, dict) else "ai_only"
+    )
 
     now_utc = datetime.now(timezone.utc)
     is_weekend = now_utc.weekday() >= 5
@@ -133,6 +141,8 @@ async def get_risk():
                 "max_risk_pct": max_risk_pct,
                 "max_daily_drawdown_pct": max_daily_dd,
                 "max_positions": max_positions,
+                "is_paper": is_paper,
+                "strategy_profile": strategy_profile,
                 "avg_spread_pips": None,
                 "avg_rr_ratio": None,
                 "is_weekend": is_weekend,
@@ -179,6 +189,8 @@ async def get_risk():
             "max_risk_pct": max_risk_pct,
             "max_daily_drawdown_pct": max_daily_dd,
             "max_positions": max_positions,
+            "is_paper": is_paper,
+            "strategy_profile": strategy_profile,
             "avg_spread_pips": None,
             "avg_rr_ratio": None,
             "is_weekend": is_weekend,
@@ -242,8 +254,9 @@ async def action_override_risk(payload: OverrideRiskRequest, request: Request):
     """Update dynamic risk parameters in SystemConfig and runtime settings with duration support."""
     from monika.infrastructure.database.db import AsyncSessionLocal
     from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
+    from monika.interfaces.dashboard.routes.config import reload_runtime_components
 
-    updated_fields = {}
+    updated_fields: Dict[str, Any] = {}
     if payload.risk_percent_per_trade is not None:
         updated_fields["risk_percent_per_trade"] = float(payload.risk_percent_per_trade)
     if payload.max_daily_drawdown_percent is not None:
@@ -252,9 +265,21 @@ async def action_override_risk(payload: OverrideRiskRequest, request: Request):
         updated_fields["max_weekly_drawdown_percent"] = float(payload.max_weekly_drawdown_percent)
     if payload.max_concurrent_positions is not None:
         updated_fields["max_concurrent_positions"] = int(payload.max_concurrent_positions)
+    if payload.max_portfolio_heat_pct is not None:
+        updated_fields["max_portfolio_heat_pct"] = float(payload.max_portfolio_heat_pct)
     if payload.max_lot_per_symbol is not None:
         updated_fields["max_lot_per_symbol"] = float(payload.max_lot_per_symbol)
-    if payload.max_risk_amount_usd is not None:
+    if payload.clear_max_risk_usd_cap or payload.max_risk_amount_usd == 0.0:
+        updated_fields["max_risk_amount_usd"] = None
+    elif payload.max_risk_amount_usd is not None:
+        if payload.max_risk_amount_usd < 10.0:
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "status": "validation_error",
+                    "message": "max_risk_amount_usd must be >= 10.0 or 0 to clear cap",
+                },
+            )
         updated_fields["max_risk_amount_usd"] = float(payload.max_risk_amount_usd)
     if payload.auto_execute is not None:
         updated_fields["auto_execute"] = bool(payload.auto_execute)
@@ -291,6 +316,7 @@ async def action_override_risk(payload: OverrideRiskRequest, request: Request):
         if settings and isinstance(settings, dict):
             trading_risk = settings.setdefault("trading", {}).setdefault("risk", {})
             trading_risk.update(updated_fields)
+            reload_runtime_components(settings)
 
         reason_text = payload.reason or f"Risk parameters overridden via Dashboard: {list(updated_fields.keys())}"
         await act_repo.log_activity(

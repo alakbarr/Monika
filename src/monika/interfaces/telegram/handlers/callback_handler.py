@@ -104,6 +104,60 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                     await query.edit_message_text("[ INFO ] Tidak ada simbol yang sedang tersuspensi.")
             return
 
+        if data.startswith("profile:confirm:"):
+            if not self._is_admin(update):
+                await query.answer("[AKSES DITOLAK] Profil strategi hanya diizinkan untuk Admin.", show_alert=True)
+                return
+            nonce = data.split(":", 2)[2]
+            stored = getattr(self, "_active_nonces", {}).pop(nonce, None)
+            if not stored or time.time() > stored.get("expires", 0):
+                await query.edit_message_text("[PERINGATAN] Confirmation expired or invalid.")
+                return
+            profile_id = str(stored.get("profile_id") or "")
+            raw_dm = stored.get("decision_mode")
+
+            from monika.core.config.settings import load_settings
+            from monika.core.config.strategy_profiles import DecisionMode, StrategyProfileService
+            from monika.infrastructure.database.db import get_session
+            from monika.infrastructure.database.models import ActivityLog
+            from monika.interfaces.dashboard.routes.config import reload_runtime_components
+
+            dm_override: DecisionMode | None = None
+            if raw_dm == "quant_profile":
+                dm_override = "quant_profile"
+            elif raw_dm == "hybrid":
+                dm_override = "hybrid"
+            elif raw_dm == "ai_only":
+                dm_override = "ai_only"
+
+            written = StrategyProfileService.apply_profile(
+                profile_id,
+                decision_mode_override=dm_override,
+                preserve_paper_trading=True,
+                publish_reload=True,
+            )
+            updated_settings = load_settings(str(written))
+            if hasattr(self, "settings") and isinstance(self.settings, dict):
+                self.settings.clear()
+                self.settings.update(updated_settings)
+            reloaded = reload_runtime_components(updated_settings)
+
+            async with get_session() as session:
+                session.add(
+                    ActivityLog(
+                        category="system",
+                        description=f"Strategy profile '{profile_id}' confirmed via Telegram (reloaded={reloaded})",
+                        actor="telegram_admin",
+                    )
+                )
+                await session.commit()
+
+            eff_dm = dm_override or updated_settings.get("trading", {}).get("decision_mode", "quant_profile")
+            await query.edit_message_text(
+                f"[BERHASIL] Profil strategi `{profile_id}` diterapkan (mode=`{eff_dm}`, paper/live preserved, reloaded={reloaded})."
+            )
+            return
+
         if data.startswith("override:confirm:"):
             if not self._is_admin(update):
                 await query.answer("[AKSES DITOLAK] Override risiko hanya diizinkan untuk Admin.", show_alert=True)
@@ -120,6 +174,7 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
 
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import ActivityLog, SystemConfig
+            from monika.interfaces.dashboard.routes.config import reload_runtime_components
 
             async with get_session() as session:
                 cfg_row = (
@@ -149,8 +204,14 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                     )
                 )
                 await session.commit()
+
+            if hasattr(self, "settings") and isinstance(self.settings, dict):
+                trading_risk = self.settings.setdefault("trading", {}).setdefault("risk", {})
+                trading_risk.update(current_cfg)
+                reload_runtime_components(self.settings)
+
             await query.edit_message_text(
-                f"[BERHASIL] Risk parameter override applied: {updated_fields if param != 'reset' else 'RESET ALL'}"
+                f"[BERHASIL] Risk parameter override applied & hot-reloaded: {updated_fields if param != 'reset' else 'RESET ALL'}"
             )
             return
 

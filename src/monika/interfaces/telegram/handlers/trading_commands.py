@@ -943,6 +943,9 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         if hasattr(self, "settings") and isinstance(self.settings, dict):
             trading_risk = self.settings.setdefault("trading", {}).setdefault("risk", {})
             trading_risk.update(current_cfg)
+            from monika.interfaces.dashboard.routes.config import reload_runtime_components
+
+            reload_runtime_components(self.settings)
 
         try:
             from monika.interfaces.dashboard.routes.common import broadcast_live_event

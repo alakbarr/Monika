@@ -1,0 +1,217 @@
+# ==============================================================================
+# File: cli/subcommands/strategy.py
+# Monika Quant Strategy & Profile Selector CLI Subcommand
+# ==============================================================================
+
+"""
+CLI Subcommand for inspecting and switching multi-asset quantitative strategy profiles
+and toggling individual EdgeStrategy modules without altering paper/live execution mode.
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+from typing import Any
+
+from rich.table import Table
+
+from monika.interfaces.cli.subcommands.base import Subcommand
+from monika.interfaces.cli.theme import get_console, get_ledger_box
+
+
+class StrategySubcommand(Subcommand):
+    """Manage multi-asset quantitative strategy profiles and individual strategy toggles."""
+
+    name: str = "strategy"
+    description: str = "List, select strategy profiles (A/B/C/ai_only), and enable or disable strategies."
+
+    def register_subparser(self, subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
+        parser = subparsers.add_parser(self.name, help=self.description)
+        act_sub = parser.add_subparsers(dest="strategy_action")
+
+        list_p = act_sub.add_parser("list", help="Show active profile, available profiles, and strategy statuses.")
+        list_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+
+        prof_p = act_sub.add_parser(
+            "profile",
+            help="Switch active strategy profile (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
+        )
+        prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. a, b, c, profile_b_optimal, ai_only)")
+        prof_p.add_argument(
+            "--decision-mode",
+            choices=["quant_profile", "hybrid", "ai_only"],
+            default=None,
+            help="Optional decision_mode override (defaults to profile specification)",
+        )
+        prof_p.add_argument(
+            "--max-risk-usd",
+            type=str,
+            default=None,
+            help="Optional max_risk_amount_usd override (number >= 10 or 'null' to uncap)",
+        )
+        prof_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+
+        en_p = act_sub.add_parser("enable", help="Enable a specific strategy inside trading.edge_strategy.strategies.")
+        en_p.add_argument(
+            "strategy_id", help="Strategy ID (e.g. connors_rsi2_equity, asia_brk_metals, metals_donchian_trend)"
+        )
+        en_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+
+        dis_p = act_sub.add_parser(
+            "disable", help="Disable a specific strategy inside trading.edge_strategy.strategies."
+        )
+        dis_p.add_argument("strategy_id", help="Strategy ID")
+        dis_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+
+        return parser
+
+    async def execute(self, args: argparse.Namespace) -> int:
+        from monika.core.config.strategy_profiles import StrategyProfileService
+        from monika.core.config.settings import load_settings
+        from monika.interfaces.cli.context import silence_cli_console_logs
+
+        silence_cli_console_logs()
+        console = get_console()
+        action = getattr(args, "strategy_action", "list") or "list"
+        cfg_path_arg = getattr(args, "config", None)
+
+        if action == "list":
+            settings = load_settings(cfg_path_arg) if cfg_path_arg else load_settings()
+            trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
+            risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
+            strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
+            active_profile = str(trading_cfg.get("strategy_profile") or "ai_only")
+            decision_mode = str(trading_cfg.get("decision_mode") or "ai_only")
+            pt_cfg = trading_cfg.get("paper_trading") or settings.get("paper_trading") or {}
+            is_paper = bool(pt_cfg.get("enabled", True)) if isinstance(pt_cfg, dict) else True
+
+            console.print(
+                f"\n[bold]Active Profile:[/bold] [cyan]{active_profile}[/cyan]  |  "
+                f"[bold]Decision Mode:[/bold] [yellow]{decision_mode}[/yellow]  |  "
+                f"[bold]Paper Mode:[/bold] [green]{is_paper}[/green]  |  "
+                f"[bold]Risk/Trade:[/bold] {risk_cfg.get('risk_percent_per_trade', 1.25)}%  |  "
+                f"[bold]Max Risk USD:[/bold] {risk_cfg.get('max_risk_amount_usd', 'None')}\n"
+            )
+
+            table = Table(title="Selectable Quantitative Strategy Profiles", show_header=True, box=get_ledger_box())
+            table.add_column("Active", justify="center", no_wrap=True)
+            table.add_column("Profile ID", style="cyan", no_wrap=True)
+            table.add_column("Mode", style="yellow", no_wrap=True)
+            table.add_column("Trades/Yr", justify="right", no_wrap=True)
+            table.add_column("Win Rate", justify="right", no_wrap=True)
+            table.add_column("CAGR", justify="right", no_wrap=True)
+            table.add_column("Max DD", justify="right", no_wrap=True)
+
+            for prof in StrategyProfileService.list_profiles():
+                mark = "[green]*[/green]" if prof.profile_id == active_profile else ""
+                table.add_row(
+                    mark,
+                    prof.profile_id,
+                    prof.decision_mode,
+                    prof.expected_trades_per_year,
+                    prof.expected_win_rate_pct,
+                    prof.expected_cagr_pct,
+                    prof.expected_max_dd_pct,
+                )
+            console.print(table)
+
+            if isinstance(strats_cfg, dict) and strats_cfg:
+                s_table = Table(title="Configured Strategy Modules", show_header=True, box=get_ledger_box())
+                s_table.add_column("Strategy ID", style="cyan")
+                s_table.add_column("Enabled", justify="center")
+                s_table.add_column("Parameters")
+                for sid, scfg in sorted(strats_cfg.items()):
+                    if isinstance(scfg, dict):
+                        enabled = bool(scfg.get("enabled", True))
+                        params_str = ", ".join(f"{k}={v}" for k, v in scfg.items() if k != "enabled")
+                        s_table.add_row(sid, "[green]YES[/green]" if enabled else "[red]NO[/red]", params_str or "-")
+                console.print(s_table)
+            return 0
+
+        if action == "profile":
+            profile_id = str(getattr(args, "profile_id", "") or "").strip()
+            decision_mode_override = getattr(args, "decision_mode", None)
+            raw_max_usd = getattr(args, "max_risk_usd", None)
+
+            kwargs: dict[str, Any] = {
+                "decision_mode_override": decision_mode_override,
+                "preserve_paper_trading": True,
+                "target_path": Path(cfg_path_arg) if cfg_path_arg else None,
+            }
+            if raw_max_usd is not None:
+                clean_usd = str(raw_max_usd).strip().lower()
+                if clean_usd in ("none", "null", "uncap", "0"):
+                    kwargs["max_risk_amount_usd_override"] = None
+                else:
+                    try:
+                        parsed_usd = float(clean_usd)
+                    except ValueError:
+                        console.print(f"[red]Invalid --max-risk-usd value: {raw_max_usd}[/red]")
+                        return 2
+                    if parsed_usd < 10.0:
+                        console.print("[red]--max-risk-usd must be >= 10.0 or 'null'[/red]")
+                        return 2
+                    kwargs["max_risk_amount_usd_override"] = parsed_usd
+
+            try:
+                spec = StrategyProfileService.get_profile(profile_id)
+                written = StrategyProfileService.apply_profile(profile_id, **kwargs)
+            except Exception as exc:
+                console.print(f"[red]Failed applying profile '{profile_id}': {exc}[/red]")
+                return 1
+
+            eff_mode = decision_mode_override or spec.decision_mode
+            console.print(
+                f"[green]Applied profile '[cyan]{spec.profile_id}[/cyan]' (decision_mode={eff_mode}) -> {written} "
+                f"(paper_trading.enabled preserved)[/green]"
+            )
+            return 0
+
+        if action in ("enable", "disable"):
+            import copy
+            import yaml
+
+            from monika.core.config.atomic_writer import AtomicConfigWriter
+            from monika.core.config.config_manager import ConfigManager
+            from monika.core.config.schemas import TradingAgentConfig
+            from monika.core.config.settings import resolve_config_path
+
+            sid = str(getattr(args, "strategy_id", "") or "").strip()
+            if not sid:
+                console.print("[red]Strategy ID is required.[/red]")
+                return 2
+            enable_flag = action == "enable"
+            target_path = Path(cfg_path_arg) if cfg_path_arg else Path(resolve_config_path())
+            existing: dict[str, Any] = {}
+            if target_path.exists():
+                with open(target_path, encoding="utf-8") as fh:
+                    loaded = yaml.safe_load(fh)
+                    if isinstance(loaded, dict):
+                        existing = loaded
+
+            merged = copy.deepcopy(existing)
+            trading = merged.setdefault("trading", {})
+            edge = trading.setdefault("edge_strategy", {})
+            strats = edge.setdefault("strategies", {})
+            cur_strat = dict(strats.get(sid) or {})
+            cur_strat["enabled"] = enable_flag
+            strats[sid] = cur_strat
+
+            try:
+                TradingAgentConfig.model_validate(merged)
+                written = AtomicConfigWriter.update_in_place(
+                    target_path,
+                    {"trading": {"edge_strategy": {"strategies": {sid: {"enabled": enable_flag}}}}},
+                )
+                ConfigManager.get_instance().check_for_updates()
+            except Exception as exc:
+                console.print(f"[red]Failed toggling strategy '{sid}': {exc}[/red]")
+                return 1
+
+            state_word = "ENABLED" if enable_flag else "DISABLED"
+            console.print(f"[green]Strategy '[cyan]{sid}[/cyan]' {state_word} -> {written}[/green]")
+            return 0
+
+        console.print(f"[yellow]Unknown strategy action: {action}[/yellow]")
+        return 2

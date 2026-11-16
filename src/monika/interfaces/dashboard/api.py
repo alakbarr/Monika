@@ -413,7 +413,7 @@ async def submit_setup_configuration(request: Request):
         provs = ProfileApplicator.detect_available_providers()
         ProfileApplicator.apply_profile_to_settings(settings_path, profile, provs)
 
-        # 5. Paper trading setting
+        # 5. Paper trading setting (sync both top-level and trading.paper_trading cleanly)
         trade_mode = data.get("trade_mode", "paper")
         is_paper = trade_mode == "paper"
         AtomicConfigWriter.update_in_place(
@@ -421,7 +421,12 @@ async def submit_setup_configuration(request: Request):
             {
                 "paper_trading": {
                     "enabled": is_paper,
-                }
+                },
+                "trading": {
+                    "paper_trading": {
+                        "enabled": is_paper,
+                    }
+                },
             },
         )
 

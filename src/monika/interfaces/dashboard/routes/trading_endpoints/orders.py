@@ -48,19 +48,36 @@ async def get_orders(
     async with AsyncSessionLocal() as session:
         orders = await PortfolioService.get_order_logs(session=session, limit=limit, action=action)
 
-        return [
-            {
-                "id": o.id,
-                "action": o.action,
-                "symbol": o.symbol,
-                "params": _safe_json(o.params_json),
-                "requested_by": o.requested_by,
-                "approved_by": o.approved_by,
-                "result": _safe_json(o.result),
-                "timestamp": o.timestamp.isoformat() if o.timestamp else None,
-            }
-            for o in orders
-        ]
+        orders_out = []
+        for o in orders:
+            params_obj = _safe_json(o.params_json)
+            result_obj = _safe_json(o.result)
+            is_paper_val: Optional[bool] = None
+            strat_id: Optional[str] = None
+            if isinstance(result_obj, dict):
+                if "is_paper" in result_obj:
+                    is_paper_val = bool(result_obj["is_paper"])
+                strat_id = result_obj.get("source_strategy_id") or result_obj.get("strategy_id")
+            if isinstance(params_obj, dict):
+                if is_paper_val is None and "is_paper" in params_obj:
+                    is_paper_val = bool(params_obj["is_paper"])
+                if not strat_id:
+                    strat_id = params_obj.get("source_strategy_id") or params_obj.get("strategy_id")
+            orders_out.append(
+                {
+                    "id": o.id,
+                    "action": o.action,
+                    "symbol": o.symbol,
+                    "params": params_obj,
+                    "requested_by": o.requested_by,
+                    "approved_by": o.approved_by,
+                    "result": result_obj,
+                    "is_paper": is_paper_val,
+                    "source_strategy_id": strat_id,
+                    "timestamp": o.timestamp.isoformat() if o.timestamp else None,
+                }
+            )
+        return orders_out
 
 
 @orders_router.post("/api/v1/orders/preview", tags=["Trading"])

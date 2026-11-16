@@ -70,6 +70,8 @@ class OverviewResponse(BaseSchema):
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     is_live: Optional[bool] = False
     is_paper: Optional[bool] = True
+    strategy_profile: Optional[str] = "ai_only"
+    decision_mode: Optional[str] = "ai_only"
 
 
 class PositionItem(BaseSchema):
@@ -88,6 +90,8 @@ class PositionItem(BaseSchema):
     current_price: Optional[float] = None
     floating_pnl: Optional[float] = None
     is_paper: Optional[bool] = True
+    source_strategy_id: Optional[str] = None
+    decision_source: Optional[str] = None
 
 
 class OrderLogItem(BaseSchema):
@@ -100,6 +104,8 @@ class OrderLogItem(BaseSchema):
     sl: Optional[float] = None
     tp: Optional[float] = None
     status: str = "filled"
+    is_paper: Optional[bool] = None
+    source_strategy_id: Optional[str] = None
     created_at: Optional[str] = None
 
 

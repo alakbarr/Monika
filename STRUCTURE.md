@@ -2575,6 +2575,7 @@ Monika/
 │   │   ├── test_benchmark_tracker.py
 │   │   ├── test_canonical_price_loader.py
 │   │   ├── test_empirical_portfolio_monte_carlo.py
+│   │   ├── test_fase5_profiles_and_harness.py
 │   │   ├── test_fase7_lookahead_and_kelly.py
 │   │   ├── test_isolated_harness_fidelity.py
 │   │   ├── test_langgraph_backtest_parity.py
@@ -3375,6 +3376,7 @@ Monika/
 │   │   ├── monika_sota_unified_harness_architecture.md
 │   │   ├── monika_ultra_lightweight_stability_spec.md
 │   │   ├── monika_unified_general_and_trading_harness.md
+│   │   ├── multi_asset_quant_profiles.md
 │   │   ├── nextgen_agent_harness_architecture.md
 │   │   ├── polars_adoption_architecture.md
 │   │   ├── README.md
@@ -3478,4 +3480,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3147
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3149

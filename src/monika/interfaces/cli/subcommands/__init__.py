@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from monika.interfaces.cli.subcommands.mcp import McpSubcommand
     from monika.interfaces.cli.subcommands.runcard import RunCardSubcommand
     from monika.interfaces.cli.subcommands.simulation import SimulationSubcommand
+    from monika.interfaces.cli.subcommands.strategy import StrategySubcommand
     from monika.interfaces.cli.subcommands.trading import TradingSubcommand
     from monika.interfaces.cli.subcommands.upgrade import UpgradeSubcommand
 
@@ -147,6 +148,41 @@ def _register_desks_subparser(subparsers: argparse._SubParsersAction) -> argpars
     return parser
 
 
+def _register_strategy_subparser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    parser = subparsers.add_parser(
+        "strategy",
+        help="List, select strategy profiles (A/B/C/ai_only), and enable or disable strategies.",
+    )
+    act_sub = parser.add_subparsers(dest="strategy_action")
+    list_p = act_sub.add_parser("list", help="Show active profile, available profiles, and strategy statuses.")
+    list_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+    prof_p = act_sub.add_parser(
+        "profile",
+        help="Switch active strategy profile (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only).",
+    )
+    prof_p.add_argument("profile_id", help="Profile ID or alias (e.g. a, b, c, profile_b_optimal, ai_only)")
+    prof_p.add_argument(
+        "--decision-mode",
+        choices=["quant_profile", "hybrid", "ai_only"],
+        default=None,
+        help="Optional decision_mode override",
+    )
+    prof_p.add_argument(
+        "--max-risk-usd",
+        type=str,
+        default=None,
+        help="Optional max_risk_amount_usd override (number >= 10 or 'null')",
+    )
+    prof_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+    en_p = act_sub.add_parser("enable", help="Enable a specific strategy in settings.yaml")
+    en_p.add_argument("strategy_id", help="Strategy ID")
+    en_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+    dis_p = act_sub.add_parser("disable", help="Disable a specific strategy in settings.yaml")
+    dis_p.add_argument("strategy_id", help="Strategy ID")
+    dis_p.add_argument("--config", type=str, default=None, help="Optional custom settings.yaml path")
+    return parser
+
+
 AVAILABLE_SUBCOMMANDS: List[Subcommand] = [
     _LazySubcommand(
         "daemon",
@@ -197,6 +233,13 @@ AVAILABLE_SUBCOMMANDS: List[Subcommand] = [
         "DesksSubcommand",
         _register_desks_subparser,
     ),
+    _LazySubcommand(
+        "strategy",
+        "List, select strategy profiles (A/B/C/ai_only), and enable or disable strategies.",
+        "monika.interfaces.cli.subcommands.strategy",
+        "StrategySubcommand",
+        _register_strategy_subparser,
+    ),
 ]
 
 
@@ -209,6 +252,7 @@ def __getattr__(name: str) -> Any:
         "RunCardSubcommand": ("monika.interfaces.cli.subcommands.runcard", "RunCardSubcommand"),
         "UpgradeSubcommand": ("monika.interfaces.cli.subcommands.upgrade", "UpgradeSubcommand"),
         "DesksSubcommand": ("monika.interfaces.cli.subcommands.desks", "DesksSubcommand"),
+        "StrategySubcommand": ("monika.interfaces.cli.subcommands.strategy", "StrategySubcommand"),
     }
     if name in _mapping:
         mod_name, cls_name = _mapping[name]
@@ -229,4 +273,5 @@ __all__ = [
     "RunCardSubcommand",
     "UpgradeSubcommand",
     "DesksSubcommand",
+    "StrategySubcommand",
 ]

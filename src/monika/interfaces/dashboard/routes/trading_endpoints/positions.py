@@ -94,6 +94,8 @@ async def get_positions(
                     "status": p.status,
                     "pnl": round(p.pnl, 2) if p.pnl is not None else None,
                     "is_paper": bool(getattr(p, "is_paper", False)),
+                    "source_strategy_id": getattr(p, "source_strategy_id", None),
+                    "decision_source": getattr(p, "decision_source", None),
                     "pair_group_id": p.pair_group_id,
                     "trailing_override": trailing_data,
                     "mae_pips": p.mae_pips,

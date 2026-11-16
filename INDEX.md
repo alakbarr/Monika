@@ -15246,12 +15246,18 @@
 - **Path**: [`src/monika/interfaces/dashboard/routes/config.py`](src/monika/interfaces/dashboard/routes/config.py)
 - **Classes**:
   - `class ConfigUpdateRequest(BaseModel)`
+  - `class StrategyProfileSelectRequest(BaseModel)`
+  - `class StrategyToggleRequest(BaseModel)`
 - **Top-Level Functions**:
+  - `reload_runtime_components(merged_settings: Dict[str, Any]) -> bool`: Shared hot-reload helper syncing RiskGate, reloader, ConfigManager, and dashboard runtime settings.
   - `async get_config_settings(request: Request)`: Return full settings.yaml as structured JSON along with raw YAML text with secrets masked.
   - `async get_config_schema(request: Request)`: Return Pydantic TradingAgentConfig as JSON Schema for form rendering.
   - `async get_all_plugin_config_schemas(request: Request)`: Return dictionary of plugin_id -> JSON Schema for registered plugins.
   - `async get_plugin_config_schema(plugin_id: str, request: Request)`: Return JSON Schema for a specific plugin configuration if available.
   - `async update_config_settings(payload: ConfigUpdateRequest, request: Request)`: Validate payload, create .bak backup, write settings.yaml, trigger hot-reload, and log.
+  - `async list_strategy_profiles(request: Request)`: List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags.
+  - `async select_strategy_profile(payload: StrategyProfileSelectRequest, request: Request)`: Switch active strategy profile atomically while strictly preserving paper_trading.enabled.
+  - `async toggle_strategy_state(payload: StrategyToggleRequest, request: Request)`: Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.
 
 #### `intelligence.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/intelligence.py`](src/monika/interfaces/dashboard/routes/intelligence.py)

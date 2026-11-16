@@ -43,6 +43,17 @@ interface RiskParamConfig {
 
 const RISK_PARAMS: RiskParamConfig[] = [
   {
+    key: ['trading', 'risk', 'risk_percent_per_trade'],
+    label: 'Risk Per Trade (%)',
+    description: 'Percentage of account equity risked on slot #1 before slot-decay scaling',
+    step: 0.05,
+    min: 0.1,
+    max: 5.0,
+    defaultVal: 1.25,
+    unit: '%',
+    rangeText: '0.1% – 5.0%',
+  },
+  {
     key: ['trading', 'risk', 'max_daily_drawdown_percent'],
     label: 'Max Daily Drawdown',
     description: 'Intraday loss threshold halting autonomous execution for the session',
@@ -82,10 +93,10 @@ const RISK_PARAMS: RiskParamConfig[] = [
     description: 'Maximum aggregate margin and open risk exposure across active pairs',
     step: 0.5,
     min: 0.5,
-    max: 20.0,
+    max: 25.0,
     defaultVal: 4.0,
     unit: '%',
-    rangeText: '0.5% – 20.0%',
+    rangeText: '0.5% – 25.0%',
   },
   {
     key: ['trading', 'risk', 'min_rr_ratio'],
@@ -342,6 +353,117 @@ export const ConfigSection: React.FC<ConfigSectionProps> = ({
                 </div>
               );
             })}
+
+            {(() => {
+              const rawUsd = getFieldValue(['trading', 'risk', 'max_risk_amount_usd'], null);
+              const isUncapped = rawUsd === null || rawUsd === undefined || rawUsd === '';
+              const numUsd = isUncapped ? 1000 : Number(rawUsd);
+              return (
+                <div
+                  key="trading.risk.max_risk_amount_usd"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    padding: '14px 16px',
+                    background: 'var(--color-surface)',
+                    border: '1px solid var(--color-rule)',
+                    borderRadius: '2px',
+                    gap: '12px',
+                    boxShadow: 'var(--shadow-card)',
+                  }}
+                >
+                  <div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        marginBottom: '6px',
+                      }}
+                    >
+                      <label
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          color: 'var(--color-ink)',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em',
+                          fontFamily: 'var(--font-precision)',
+                        }}
+                      >
+                        Max Risk Cap (USD)
+                      </label>
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontFamily: 'var(--font-mono)',
+                          fontWeight: 600,
+                          color: 'var(--color-ink-muted)',
+                          background: 'var(--color-desktop)',
+                          padding: '2px 6px',
+                          borderRadius: '2px',
+                          border: '1px solid var(--color-rule)',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {isUncapped ? 'null (Pure % Compounding)' : '$10 – $50,000'}
+                      </span>
+                    </div>
+                    <p
+                      style={{
+                        fontSize: '11px',
+                        color: 'var(--color-ink-muted)',
+                        margin: 0,
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      Hard USD ceiling per trade. Leave uncapped (null) for pure percentage compounding guarded by margin headroom.
+                    </p>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: 'auto', flexWrap: 'wrap' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', cursor: isAdmin ? 'pointer' : 'not-allowed' }}>
+                      <input
+                        type="checkbox"
+                        disabled={!isAdmin}
+                        checked={isUncapped}
+                        onChange={(e) => updateField(['trading', 'risk', 'max_risk_amount_usd'], e.target.checked ? null : 1000)}
+                      />
+                      Uncapped (null)
+                    </label>
+                    {!isUncapped && (
+                      <input
+                        type="number"
+                        step={50}
+                        min={10}
+                        max={50000}
+                        disabled={!isAdmin}
+                        value={isNaN(numUsd) ? 1000 : numUsd}
+                        onChange={(e) => {
+                          const parsed = parseFloat(e.target.value);
+                          updateField(['trading', 'risk', 'max_risk_amount_usd'], isNaN(parsed) ? 1000 : parsed);
+                        }}
+                        style={{
+                          width: '120px',
+                          height: '32px',
+                          padding: '4px 10px',
+                          borderRadius: '2px',
+                          background: isAdmin ? 'var(--color-paper)' : 'var(--color-paper-raised)',
+                          border: '1px solid var(--color-rule)',
+                          color: isAdmin ? 'var(--color-ink)' : 'var(--color-ink-muted)',
+                          fontFamily: 'var(--font-mono, monospace)',
+                          fontSize: '13px',
+                          fontWeight: 600,
+                          textAlign: 'right',
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

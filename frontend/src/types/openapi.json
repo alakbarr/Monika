@@ -77,6 +77,18 @@
             "title": "Days",
             "type": "integer"
           },
+          "decision_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional decision mode override (quant_profile, hybrid, ai_only)",
+            "title": "Decision Mode"
+          },
           "initial_equity": {
             "default": 10000.0,
             "description": "Initial account equity",
@@ -97,6 +109,18 @@
             "minimum": 1.0,
             "title": "Step Hours",
             "type": "integer"
+          },
+          "strategy_profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional strategy profile override (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+            "title": "Strategy Profile"
           }
         },
         "title": "BacktestRunRequest",
@@ -1119,6 +1143,12 @@
             ],
             "title": "Auto Execute"
           },
+          "clear_max_risk_usd_cap": {
+            "default": false,
+            "description": "Remove fixed USD risk cap (max_risk_amount_usd=None) for pure % compounding",
+            "title": "Clear Max Risk Usd Cap",
+            "type": "boolean"
+          },
           "custom_overrides": {
             "anyOf": [
               {
@@ -1194,17 +1224,32 @@
             "description": "Max lot size per symbol",
             "title": "Max Lot Per Symbol"
           },
-          "max_risk_amount_usd": {
+          "max_portfolio_heat_pct": {
             "anyOf": [
               {
-                "maximum": 50000.0,
-                "minimum": 10.0,
+                "maximum": 25.0,
+                "minimum": 0.5,
                 "type": "number"
               },
               {
                 "type": "null"
               }
             ],
+            "description": "Max portfolio heat ceiling in % (0.5 - 25.0)",
+            "title": "Max Portfolio Heat Pct"
+          },
+          "max_risk_amount_usd": {
+            "anyOf": [
+              {
+                "maximum": 50000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "USD risk cap per trade (0 or clear_max_risk_usd_cap=true removes cap)",
             "title": "Max Risk Amount Usd"
           },
           "max_weekly_drawdown_percent": {
@@ -1399,6 +1444,98 @@
           "message"
         ],
         "title": "SteerRequest",
+        "type": "object"
+      },
+      "StrategyProfileSelectRequest": {
+        "properties": {
+          "clear_max_risk_usd_cap": {
+            "default": false,
+            "description": "Remove fixed USD risk cap (max_risk_amount_usd=None)",
+            "title": "Clear Max Risk Usd Cap",
+            "type": "boolean"
+          },
+          "decision_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional decision mode override (quant_profile, hybrid, ai_only)",
+            "title": "Decision Mode"
+          },
+          "max_risk_amount_usd": {
+            "anyOf": [
+              {
+                "maximum": 50000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional USD risk cap (0 or clear_max_risk_usd_cap removes cap)",
+            "title": "Max Risk Amount Usd"
+          },
+          "profile_id": {
+            "description": "Profile ID or alias (profile_a_conservative, profile_b_optimal, profile_c_low_dd, ai_only)",
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Strategy profile switched via Dashboard",
+            "description": "Audit log reason",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "profile_id"
+        ],
+        "title": "StrategyProfileSelectRequest",
+        "type": "object"
+      },
+      "StrategyToggleRequest": {
+        "properties": {
+          "enabled": {
+            "description": "Whether the strategy is enabled",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "Strategy toggled via Dashboard",
+            "description": "Audit log reason",
+            "title": "Reason"
+          },
+          "strategy_id": {
+            "description": "Strategy identifier (e.g. connors_rsi2_equity, asia_brk_metals, metals_donchian_trend)",
+            "title": "Strategy Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "strategy_id",
+          "enabled"
+        ],
+        "title": "StrategyToggleRequest",
         "type": "object"
       },
       "TrailingOverrideRequest": {
@@ -3136,6 +3273,109 @@
           }
         },
         "summary": "Update Config Settings",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
+    "/api/v1/config/strategy-profile": {
+      "post": {
+        "description": "Switch active strategy profile atomically while strictly preserving paper_trading.enabled.",
+        "operationId": "select_strategy_profile_api_v1_config_strategy_profile_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyProfileSelectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Select Strategy Profile",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
+    "/api/v1/config/strategy-profiles": {
+      "get": {
+        "description": "List selectable strategy profiles, active profile/mode, paper guard status, and strategy flags.",
+        "operationId": "list_strategy_profiles_api_v1_config_strategy_profiles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Strategy Profiles",
+        "tags": [
+          "Config",
+          "Config"
+        ]
+      }
+    },
+    "/api/v1/config/strategy-toggle": {
+      "post": {
+        "description": "Enable or disable a single strategy in settings.yaml while preserving paper_trading.enabled.",
+        "operationId": "toggle_strategy_state_api_v1_config_strategy_toggle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StrategyToggleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Toggle Strategy State",
         "tags": [
           "Config",
           "Config"
