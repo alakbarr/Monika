@@ -470,8 +470,12 @@ class PostProcessVerificationMixin(_RunnerMixinBase):
                     settings=self.settings,
                 )
             except Exception as thr_err:
+                from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
                 logger.debug(f"[{symbol}] Failed computing unified threshold, using fallback: {thr_err}")
-                effective_threshold = self.settings.get("trading", {}).get("auto_execute_min_confluence", 7)
+                effective_threshold = self.settings.get("trading", {}).get(
+                    "auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+                )
 
             near_threshold = analysis.confluence_score and analysis.confluence_score <= effective_threshold + 1
             elevated_priced_in = analysis.priced_in_score and analysis.priced_in_score >= 6

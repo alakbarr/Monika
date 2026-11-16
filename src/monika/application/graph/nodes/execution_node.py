@@ -31,7 +31,9 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
     auto_execute: bool = trading_cfg.get("auto_execute", False)
 
     if auto_execute and scheduler._mt5 and actionable:
-        min_confluence = trading_cfg.get("auto_execute_min_confluence", 7)
+        from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
+        min_confluence = trading_cfg.get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
         min_confidence = trading_cfg.get("auto_execute_min_confidence", 0.60)
         # Structured execution telemetry. CyclePerformance must report what
         # actually reached the broker, not a string log grep.

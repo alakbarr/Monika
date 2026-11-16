@@ -303,8 +303,12 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                         inp["confluence_score"] = effective_score
 
                     # Check if effective score still meets threshold
+                    from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
                     min_confluence = (
-                        getattr(self, "settings", {}).get("trading", {}).get("auto_execute_min_confluence", 7)
+                        getattr(self, "settings", {})
+                        .get("trading", {})
+                        .get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
                     )
                     if effective_score < min_confluence:
                         errors.append(
@@ -856,25 +860,52 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                     )
                 ).scalar_one_or_none()
 
-                if latest_indicator_ts is None:
-                    errors.append(
-                        f"No technical indicators found for {symbol}. "
-                        f"Cannot assess RSI/MACD/ATR without data. Submit WAIT instead."
-                    )
-                else:
+                max_indicator_age = max(
+                    float(self.settings.get("analysis", {}).get("max_indicator_age_hours", 14.0)), 12.0
+                )
+                now_utc = clock.now()
+                ind_fresh = False
+                if latest_indicator_ts is not None:
                     ind_ts = latest_indicator_ts
                     if ind_ts.tzinfo is None:
                         ind_ts = ind_ts.replace(tzinfo=timezone.utc)
-                    indicator_age_hours = (clock.now() - ind_ts).total_seconds() / 3600
-                    max_indicator_age = max(
-                        float(self.settings.get("analysis", {}).get("max_indicator_age_hours", 14.0)), 12.0
-                    )
-                    if indicator_age_hours > max_indicator_age:
-                        errors.append(
-                            f"Technical indicators for {symbol} are {indicator_age_hours:.1f}h old "
-                            f"(limit: {max_indicator_age:.1f}h). RSI/MACD/ATR values are stale â€” MT5 may be disconnected. "
-                            f"Submit WAIT until fresh data is available."
+                    indicator_age_hours = (now_utc - ind_ts).total_seconds() / 3600
+                    if indicator_age_hours <= max_indicator_age:
+                        ind_fresh = True
+                if not ind_fresh:
+                    from sqlalchemy import func as sa_func
+
+                    ohlcv_stats = (
+                        await self.session.execute(
+                            select(
+                                sa_func.count(PriceOHLCV.id),
+                                sa_func.max(PriceOHLCV.timestamp),
+                            )
+                            .where(PriceOHLCV.symbol == symbol)
+                            .where(PriceOHLCV.timeframe.in_(["H4", "H1"]))
+                            .where(PriceOHLCV.timestamp <= now_utc)
                         )
+                    ).first()
+                    bar_count = int(ohlcv_stats[0] or 0) if ohlcv_stats else 0
+                    latest_bar_ts = ohlcv_stats[1] if ohlcv_stats else None
+                    ohlcv_fresh = False
+                    if bar_count >= 20 and latest_bar_ts is not None:
+                        if latest_bar_ts.tzinfo is None:
+                            latest_bar_ts = latest_bar_ts.replace(tzinfo=timezone.utc)
+                        ohlcv_age_hours = (now_utc - latest_bar_ts).total_seconds() / 3600
+                        ohlcv_fresh = ohlcv_age_hours <= max_indicator_age
+                    if not ohlcv_fresh:
+                        if latest_indicator_ts is None:
+                            errors.append(
+                                f"No technical indicators found for {symbol}. "
+                                f"Cannot assess RSI/MACD/ATR without data. Submit WAIT instead."
+                            )
+                        else:
+                            errors.append(
+                                f"Technical indicators for {symbol} are {indicator_age_hours:.1f}h old "
+                                f"(limit: {max_indicator_age:.1f}h). RSI/MACD/ATR values are stale — MT5 may be disconnected. "
+                                f"Submit WAIT until fresh data is available."
+                            )
             except Exception as e:
                 logger.warning(
                     f"[{symbol}] Could not verify indicator freshness: {e}. Proceeding with analysis as a fallback."

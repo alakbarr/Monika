@@ -321,34 +321,13 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
         except Exception:
             pass
 
-    t_b = biases_dict.get("technical", "")
-    s_b = biases_dict.get("sentiment", "")
-    m_b = biases_dict.get("macro", "")
+    from monika.application.analysis.stages.per_asset.specialist_council import (
+        compute_specialist_consensus_summary,
+    )
 
-    if (t_b == "bullish" and s_b == "bullish" and m_b == "bearish") or (
-        t_b == "bearish" and s_b == "bearish" and m_b == "bullish"
-    ):
-        synergy_state = "crowded_tech_sent_trap_vs_macro"
-    elif t_b and m_b and t_b != "neutral" and t_b == m_b and s_b != t_b:
-        synergy_state = "uncrowded_institutional_synergy"
-    elif t_b and m_b and s_b and t_b != "neutral" and t_b == m_b == s_b:
-        if (t_b == "bearish" and dealing_range_pos >= 0.60) or (t_b == "bullish" and dealing_range_pos <= 0.40):
-            synergy_state = "institutional_contrarian_synergy"
-        else:
-            synergy_state = "crowded_unanimous_exhaustion"
-    else:
-        synergy_state = "mixed_council"
-
-    if synergy_state == "crowded_tech_sent_trap_vs_macro" and m_b in ("bullish", "bearish"):
-        dominant_bias = m_b
-    elif t_b in ("bullish", "bearish") and t_b == m_b:
-        dominant_bias = t_b
-    elif m_b in ("bullish", "bearish"):
-        dominant_bias = m_b
-    elif t_b in ("bullish", "bearish"):
-        dominant_bias = t_b
-    else:
-        dominant_bias = "neutral"
+    spec_summary = compute_specialist_consensus_summary(biases_dict, dealing_range_pos=dealing_range_pos)
+    synergy_state = spec_summary["synergy_state"]
+    dominant_bias = spec_summary["dominant_bias"]
 
     specialist_consensus = {
         "biases": biases_dict,

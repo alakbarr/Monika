@@ -90,6 +90,12 @@ def format_specialist_consensus_summary(summary: Dict[str, Any]) -> str:
             f"Prime Institutional Value Synergy ({dom}): Technical, Macro, and Contrarian Sentiment "
             f"align with Dealing Range reversal value ({t_b}). Fading crowd sentiment at structural extreme."
         )
+    elif synergy == "institutional_alignment":
+        badge = "INSTITUTIONAL_ALIGNMENT"
+        guidance = (
+            f"Unanimous Institutional Alignment ({dom}): Technical, Macro, and Sentiment agree ({t_b}) "
+            f"with no retail/COT crowding extreme detected."
+        )
     elif synergy == "crowded_unanimous_exhaustion":
         badge = "CROWDED_3_OF_3_CAUTION"
         guidance = (
@@ -118,6 +124,8 @@ def format_specialist_consensus_summary(summary: Dict[str, Any]) -> str:
 def compute_specialist_consensus_summary(
     biases: Dict[str, Any],
     dealing_range_pos: Optional[float] = None,
+    retail_long_pct: Optional[float] = None,
+    cot_extreme: Optional[str | bool] = None,
 ) -> Dict[str, Any]:
     """
     Compute specialist consensus and institutional synergy classification.
@@ -125,7 +133,8 @@ def compute_specialist_consensus_summary(
      Classifications for `synergy_state`:
       - 'uncrowded_institutional_synergy': technical and macro agree ('bullish' or 'bearish')
         AND sentiment is NOT in that same direction ('neutral' or opposite).
-      - 'crowded_unanimous_exhaustion': all 3 (technical, macro, sentiment) are identical ('bullish' or 'bearish').
+      - 'institutional_alignment': all 3 agree and objective sentiment/COT telemetry confirms no crowding extreme.
+      - 'crowded_unanimous_exhaustion': all 3 agree AND crowding/exhaustion risk applies.
       - 'technical_macro_conflict': technical and macro are both non-neutral and opposite.
       - 'neutral_or_mixed': any other combination.
     """
@@ -161,6 +170,19 @@ def compute_specialist_consensus_summary(
             if is_contrarian_value:
                 synergy_state = "institutional_contrarian_synergy"
                 consensus_label = "unanimous_institutional_reversal"
+            elif retail_long_pct is not None or cot_extreme is not None:
+                is_retail_crowded = (
+                    dominant_bias == "bullish" and retail_long_pct is not None and float(retail_long_pct) > 70.0
+                ) or (dominant_bias == "bearish" and retail_long_pct is not None and float(retail_long_pct) < 30.0)
+                is_cot_crowded = cot_extreme is True or (
+                    isinstance(cot_extreme, str) and cot_extreme.lower() == f"crowded_{dominant_bias}"
+                )
+                if is_retail_crowded or is_cot_crowded:
+                    synergy_state = "crowded_unanimous_exhaustion"
+                    consensus_label = "unanimous_agreement"
+                else:
+                    synergy_state = "institutional_alignment"
+                    consensus_label = "unanimous_agreement"
             else:
                 synergy_state = "crowded_unanimous_exhaustion"
                 consensus_label = "unanimous_agreement"

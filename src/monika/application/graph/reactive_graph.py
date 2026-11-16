@@ -175,7 +175,9 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
             settings = {}
     trading_cfg = settings.get("trading", {})
 
-    min_confluence = trading_cfg.get("auto_execute_min_confluence", 7)
+    from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
+
+    min_confluence = trading_cfg.get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
     min_confidence = trading_cfg.get("auto_execute_min_confidence", 0.60)
 
     # Check database dynamic override

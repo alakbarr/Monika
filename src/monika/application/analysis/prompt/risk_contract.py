@@ -62,7 +62,7 @@ def build_risk_contract(
         min_rr_ratio=min_rr,
         min_sl_atr_multiplier=base_mult,
         max_sl_adr_pct=float(
-            trading_risk.get("intraday_max_sl_adr_pct", trading_risk.get("max_sl_adr_pct", 0.35)) or 0.35
+            trading_risk.get("intraday_max_sl_adr_pct", trading_risk.get("max_sl_adr_pct", 0.75)) or 0.75
         ),
         target_tp_min_adr_pct=float(
             trading_risk.get("intraday_tp_min_adr_pct", trading_risk.get("target_tp_min_adr_pct", 0.50)) or 0.50

@@ -11,7 +11,7 @@ trading:
   parallel_max_concurrency: 2
   on_skill_load_failure: abort
   auto_execute: false
-  auto_execute_min_confluence: 7
+  auto_execute_min_confluence: 14
   auto_execute_min_confidence: 0.6
   auto_execute_active_hours_utc_start: 6
   auto_execute_active_hours_utc_end: 22
@@ -73,7 +73,7 @@ trading:
     adr_lookback_days_247: 7
     intraday_tp_min_adr_pct: 0.4
     intraday_tp_max_adr_pct: 0.9
-    intraday_max_sl_adr_pct: 0.4
+    intraday_max_sl_adr_pct: 0.75
     intraday_adr_band_tolerance_pct: 0.15
     max_position_holding_hours_intraday: 30
     min_sl_atr_multiplier_by_symbol:
@@ -625,7 +625,7 @@ backtest:
   min_bars_between_signals: 10
   latency_ms: 50.0
   commission_per_lot_usd: 5.0
-  max_holding_hours: 48
+  max_holding_hours: 72
   walk_forward:
     is_window_days: 90
     oos_window_days: 30

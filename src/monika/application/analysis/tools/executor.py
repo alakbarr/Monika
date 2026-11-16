@@ -82,6 +82,8 @@ FACTOR_POINT_MAP = {
     "rr_ratio_bonus": 1,
     "adr_target_bonus": 1,
     "uncrowded_institutional_synergy": 2,  # +2 pts (Technical and Macro specialists aligned while Sentiment specialist is neutral/opposing)
+    "institutional_contrarian_synergy": 2,
+    "institutional_alignment": 2,
 }
 FACTOR_CONSISTENCY_TOLERANCE = 1
 FACTORS_WITH_VARIABLE_WEIGHT = {"cot_aligned"}

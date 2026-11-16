@@ -271,7 +271,7 @@ async def calculate_confluence(
     else:
         ema20_stmt = select(TechnicalIndicator).where(
             TechnicalIndicator.symbol == symbol,
-            TechnicalIndicator.timeframe.in_(["H4", "H1"]),
+            TechnicalIndicator.timeframe == "H4",
             TechnicalIndicator.indicator_name == "EMA_20",
         )
         if h4_cutoff:
@@ -297,7 +297,7 @@ async def calculate_confluence(
     else:
         ema50_stmt = select(TechnicalIndicator).where(
             TechnicalIndicator.symbol == symbol,
-            TechnicalIndicator.timeframe.in_(["H4", "H1"]),
+            TechnicalIndicator.timeframe == "H4",
             TechnicalIndicator.indicator_name == "EMA_50",
         )
         if h4_cutoff:
@@ -316,6 +316,25 @@ async def calculate_confluence(
                     ema50_val = float(d.strip())
             except Exception as e:
                 logger.debug(f"Confluence EMA50 sub-calculation skipped: {e}")
+
+    # Deterministic OHLCV fallback when TechnicalIndicator rows are absent (e.g. historical backtests)
+    if (not atr_val or atr_val <= 0) or rsi_val is None or ema20_val is None or ema50_val is None:
+        try:
+            from monika.application.analysis.calculators.technical_regime_calculator import (
+                compute_ohlcv_indicator_snapshot,
+            )
+
+            fb_ind = await compute_ohlcv_indicator_snapshot(session, symbol, "H4", as_of=h4_cutoff)
+            if (not atr_val or atr_val <= 0) and fb_ind.get("atr_14"):
+                atr_val = float(fb_ind["atr_14"])
+            if rsi_val is None and fb_ind.get("rsi_14") is not None:
+                rsi_val = float(fb_ind["rsi_14"])
+            if ema20_val is None and fb_ind.get("ema_20") is not None:
+                ema20_val = float(fb_ind["ema_20"])
+            if ema50_val is None and fb_ind.get("ema_50") is not None:
+                ema50_val = float(fb_ind["ema_50"])
+        except Exception as fb_err:
+            logger.debug(f"Confluence OHLCV indicator fallback skipped: {fb_err}")
 
     # Recent H4 bars for volume expansion & breakout levels
     recent_h4_stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H4")
@@ -612,7 +631,10 @@ async def calculate_confluence(
                 else:
                     score += 1  # bonus: TP well-positioned within the ADR target band
                 if sl_dist > sl_adr_max * 1.1:
-                    issues.append(f"SL exceeds intraday-range max ({sl_dist:.5f} > {sl_adr_max:.5f}, 35% ADR).")
+                    sl_pct_lbl = float(risk_cfg.get("intraday_max_sl_adr_pct", 0.75)) * 100.0
+                    issues.append(
+                        f"SL exceeds intraday-range max ({sl_dist:.5f} > {sl_adr_max:.5f}, {sl_pct_lbl:.0f}% ADR)."
+                    )
 
         # H4 & D1 Structure Alignment (H4 takes priority over lagging D1)
         h4_dir = str(getattr(h4_breaks, "direction", "") or "").lower() if h4_breaks else ""
@@ -913,18 +935,12 @@ async def calculate_confluence(
             if (test_direction == "buy" and is_usd_quote) or (test_direction == "sell" and is_usd_base):
                 score += 1
 
-        # cot_aligned scoring
+        # cot_aligned scoring (uniformly require favorable alignment across both pre-hoc and directional calls)
         if cot_alignment_val is not None:
             is_favor = (test_direction == "buy" and cot_alignment_val == -1) or (
                 test_direction == "sell" and cot_alignment_val == 1
             )
-            is_against = (test_direction == "buy" and cot_alignment_val == 1) or (
-                test_direction == "sell" and cot_alignment_val == -1
-            )
-            if direction is not None:
-                if not is_against:
-                    score += 1
-            elif is_favor:
+            if is_favor:
                 score += 1
 
         # F11: Microstructure confirmation
@@ -1002,7 +1018,18 @@ async def calculate_confluence(
                     if isinstance(adr_ctx, dict)
                     else None
                 )
-                spec_summary = compute_specialist_consensus_summary(raw_spec, dealing_range_pos=spec_dr_pos)
+                cot_ext_arg = (
+                    "crowded_bullish"
+                    if cot_alignment_val == 1
+                    else (
+                        "crowded_bearish" if cot_alignment_val == -1 else ("none" if cot_alignment_val == 0 else None)
+                    )
+                )
+                spec_summary = compute_specialist_consensus_summary(
+                    raw_spec,
+                    dealing_range_pos=spec_dr_pos,
+                    cot_extreme=cot_ext_arg,
+                )
             else:
                 spec_summary = raw_spec
 
@@ -1020,8 +1047,12 @@ async def calculate_confluence(
                 elif synergy_state == "institutional_contrarian_synergy":
                     score += 2
                     factors.append("Specialist Council: Institutional Contrarian Synergy (Range Extreme Reversal, +2)")
+                elif synergy_state == "institutional_alignment":
+                    score += 2
+                    factors.append("Specialist Council: Institutional Alignment (Unanimous & Uncrowded, +2)")
                 elif synergy_state == "crowded_unanimous_exhaustion" or (
-                    consensus_mode == "unanimous_agreement" and synergy_state != "institutional_contrarian_synergy"
+                    consensus_mode == "unanimous_agreement"
+                    and synergy_state not in ("institutional_contrarian_synergy", "institutional_alignment")
                 ):
                     factors.append("Specialist Council: crowded_unanimous_exhaustion (0 pts)")
                 elif synergy_state == "crowded_tech_sent_trap_vs_macro":
@@ -1031,11 +1062,13 @@ async def calculate_confluence(
                     factors.append("Specialist Council: Majority Agreement (+1)")
         elif confluence_factors and any(
             f in [str(x).strip().lower() for x in confluence_factors]
-            for f in ("uncrowded_institutional_synergy", "institutional_contrarian_synergy")
+            for f in ("uncrowded_institutional_synergy", "institutional_contrarian_synergy", "institutional_alignment")
         ):
             score += 2
             if any("contrarian" in str(x).lower() for x in confluence_factors):
                 factors.append("Specialist Council: Institutional Contrarian Synergy (Range Extreme Reversal, +2)")
+            elif any("institutional_alignment" in str(x).lower() for x in confluence_factors):
+                factors.append("Specialist Council: Institutional Alignment (Unanimous & Uncrowded, +2)")
             else:
                 factors.append("Specialist Council: Uncrowded Institutional Synergy (Tech == Macro != Sentiment, +2)")
 

@@ -608,7 +608,10 @@ class RiskGate(
 
             if analysis is not None:
                 checks.append(
-                    ("analysis_quality_scores", self._check_analysis_quality_scores(analysis, session=session))
+                    (
+                        "analysis_quality_scores",
+                        self._check_analysis_quality_scores(analysis, session=session, as_of=as_of),
+                    )
                 )
                 checks.append(
                     (

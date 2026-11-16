@@ -406,8 +406,28 @@ async def handle_get_optimal_intraday_levels(args: dict, **ctx) -> dict:
     session, symbol, settings = _get_session_and_symbol(args, ctx)
     if not symbol:
         return {"error": "Missing required parameter 'symbol'"}
-    direction = args.get("direction", "buy")
-    entry_price = float(args.get("entry_price", 0.0))
+    direction = str(args.get("direction") or "buy").lower()
+    if direction not in ("buy", "sell"):
+        direction = "buy"
+    try:
+        entry_price = float(args.get("entry_price") or 0.0)
+    except ValueError, TypeError:
+        entry_price = 0.0
+    if session and entry_price <= 0:
+        try:
+            row_close = (
+                await session.execute(
+                    select(PriceOHLCV.close)
+                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe.in_(["H1", "H4", "D1"]))
+                    .where(PriceOHLCV.timestamp <= clock.now())
+                    .order_by(PriceOHLCV.timestamp.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if row_close is not None and float(row_close) > 0:
+                entry_price = float(row_close)
+        except Exception as px_err:
+            logger.debug(f"[{symbol}] Auto-entry fallback lookup failed: {px_err}")
     if not session or entry_price <= 0:
         return {"symbol": symbol, "direction": direction, "entry_price": entry_price, "levels": {}}
 

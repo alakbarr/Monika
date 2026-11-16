@@ -5,11 +5,15 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.core.config.risk_defaults import (
+    DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
+    DEFAULT_MAX_CONFLUENCE_SCORE,
+)
 from monika.infrastructure.database.models import SystemConfig
 
 logger = logging.getLogger("TradingAgent.UnifiedThreshold")
 
-BASE_THRESHOLD = 6
+BASE_THRESHOLD = DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
 MAX_TOTAL_ADJUSTMENT = 1  # hard cap, cegah threshold jadi tidak achievable
 
 
@@ -122,13 +126,10 @@ async def compute_unified_confluence_threshold(
     except Exception:
         pass
 
-    from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
+    floor_limit = max(5, policy.base_min_confluence - 1)
+    final_threshold = max(floor_limit, min(final_threshold, DEFAULT_MAX_CONFLUENCE_SCORE))
 
-    final_threshold = max(5, min(final_threshold, 7))  # FIX: hard ceiling 7 (was 8)
-
-    reasoning = (
-        f"Base=6, adjustments=[{', '.join(reasons)}], FINAL THRESHOLD={final_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}"
-    )
+    reasoning = f"Base={adaptive_base}, adjustments=[{', '.join(reasons)}], FINAL THRESHOLD={final_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE}"
     if is_backtest or as_of is not None:
         logger.debug(f"[{symbol}] Unified threshold: {reasoning}")
     else:

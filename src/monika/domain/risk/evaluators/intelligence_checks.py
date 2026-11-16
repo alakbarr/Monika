@@ -211,7 +211,9 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             logger.error(f"[{symbol}] TimesFM expectancy check error (fail-closed): {e}")
             return False, f"TimesFM expectancy check failed (fail-closed): {e}"
 
-    async def _check_analysis_quality_scores(self, analysis: Any, session: Any | None = None) -> tuple[bool, str]:
+    async def _check_analysis_quality_scores(
+        self, analysis: Any, session: Any | None = None, as_of: Any | None = None
+    ) -> tuple[bool, str]:
         """Validate that analysis has required quality scores before execution."""
         if analysis is None:
             return (False, "No analysis object provided")
@@ -225,11 +227,17 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
 
         if session and getattr(analysis, "symbol", None):
             try:
+                import inspect
+
                 from monika.domain.risk.ports import get_default_adaptive_risk_policy
 
                 policy = get_default_adaptive_risk_policy(self.settings)
                 if policy is not None:
-                    eff_thresh, reason = await policy.get_effective_threshold(session, analysis.symbol)
+                    sig = inspect.signature(policy.get_effective_threshold)
+                    if "as_of" in sig.parameters:
+                        eff_thresh, reason = await policy.get_effective_threshold(session, analysis.symbol, as_of=as_of)
+                    else:
+                        eff_thresh, reason = await policy.get_effective_threshold(session, analysis.symbol)
                     min_confluence = int(eff_thresh)
                     logger.debug(f"[{analysis.symbol}] RiskGate adaptive threshold: {eff_thresh} ({reason})")
             except Exception as e:

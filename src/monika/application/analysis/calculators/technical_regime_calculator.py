@@ -1,15 +1,111 @@
 import json
 import logging
-from datetime import datetime, timezone
-from typing import Optional
+import math
+from datetime import datetime
+from typing import Any, Dict, Optional
 
+import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.domain.indicators.classic import (
+    compute_adx,
+    compute_atr,
+    compute_moving_averages,
+    compute_rsi,
+)
 from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator, VIXData
 
 logger = logging.getLogger("TradingAgent.TechnicalRegimeCalculator")
+
+
+async def _load_ohlcv_df(
+    session: AsyncSession,
+    symbol: str,
+    timeframe: str,
+    limit: int = 80,
+    as_of: Optional[datetime] = None,
+) -> Optional[pd.DataFrame]:
+    """Load ascending OHLCV DataFrame up to `as_of` for indicator fallback calculation."""
+    stmt = select(PriceOHLCV).where(
+        PriceOHLCV.symbol == symbol,
+        PriceOHLCV.timeframe == timeframe,
+    )
+    if as_of is not None:
+        stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
+    stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(limit)
+    rows = (await session.execute(stmt)).scalars().all()
+    if not rows:
+        return None
+    asc = list(reversed(rows))
+    return pd.DataFrame(
+        {
+            "open": [float(r.open) for r in asc],
+            "high": [float(r.high) for r in asc],
+            "low": [float(r.low) for r in asc],
+            "close": [float(r.close) for r in asc],
+        }
+    )
+
+
+async def compute_ohlcv_indicator_snapshot(
+    session: AsyncSession,
+    symbol: str,
+    timeframe: str = "H4",
+    as_of: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """
+    Compute verified OHLCV indicators (ATR_14, RSI_14, EMA_20, EMA_50, ADX_14) from completed bars
+    using canonical `domain.indicators.classic` when `TechnicalIndicator` DB rows are absent.
+    Enforces strict minimum bar requirements (never fabricates values from insufficient history).
+    """
+    out: Dict[str, Any] = {}
+    df = await _load_ohlcv_df(session, symbol, timeframe, limit=90, as_of=as_of)
+    if df is None or df.empty:
+        return out
+
+    n_bars = len(df)
+    close_s = df["close"]
+    high_s = df["high"]
+    low_s = df["low"]
+
+    if n_bars >= 15:
+        atr_s = compute_atr(high_s, low_s, close_s, period=14)
+        atr_last = float(atr_s.iloc[-1])
+        if math.isfinite(atr_last) and atr_last > 0:
+            out["atr_14"] = atr_last
+
+        rsi_s = compute_rsi(close_s, period=14)
+        rsi_last = float(rsi_s.iloc[-1])
+        if math.isfinite(rsi_last):
+            out["rsi_14"] = rsi_last
+
+    if n_bars >= 20:
+        ema20_dict = compute_moving_averages(close_s, sma_periods=(), ema_periods=(20,))
+        e20 = float(ema20_dict["EMA_20"].iloc[-1])
+        if math.isfinite(e20):
+            out["ema_20"] = e20
+
+    if n_bars >= 50:
+        ema50_dict = compute_moving_averages(close_s, sma_periods=(), ema_periods=(50,))
+        e50 = float(ema50_dict["EMA_50"].iloc[-1])
+        if math.isfinite(e50):
+            out["ema_50"] = e50
+
+    if n_bars >= 28:
+        adx_s, pdi_s, ndi_s = compute_adx(high_s, low_s, close_s, period=14)
+        adx_last = float(adx_s.iloc[-1])
+        pdi_last = float(pdi_s.iloc[-1])
+        ndi_last = float(ndi_s.iloc[-1])
+        if math.isfinite(adx_last):
+            out["adx_14"] = {
+                "adx": adx_last,
+                "plus_di": pdi_last if math.isfinite(pdi_last) else None,
+                "minus_di": ndi_last if math.isfinite(ndi_last) else None,
+            }
+
+    return out
 
 
 async def _get_latest_adx(
@@ -24,13 +120,16 @@ async def _get_latest_adx(
         stmt = stmt.where(TechnicalIndicator.timestamp <= as_of)
     stmt = stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
     row = (await session.execute(stmt)).scalar_one_or_none()
-    if not row:
-        return {}
-    try:
-        data = json.loads(row.value_json)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    if row:
+        try:
+            data = json.loads(row.value_json)
+            if isinstance(data, dict) and data.get("adx") is not None:
+                return data
+        except Exception:
+            pass
+    snap = await compute_ohlcv_indicator_snapshot(session, symbol, timeframe, as_of=as_of)
+    adx_fallback = snap.get("adx_14")
+    return adx_fallback if isinstance(adx_fallback, dict) else {}
 
 
 async def _get_atr_series(
@@ -54,6 +153,13 @@ async def _get_atr_series(
                 out.append(float(val))
         except Exception:
             continue
+    if len(out) < 8:
+        df = await _load_ohlcv_df(session, symbol, timeframe, limit=max(n + 20, 40), as_of=as_of)
+        if df is not None and len(df) >= 15:
+            atr_s = compute_atr(df["high"], df["low"], df["close"], period=14)
+            computed = [float(v) for v in reversed(atr_s.tolist()) if math.isfinite(v) and v > 0]
+            if len(computed) > len(out):
+                return computed[:n]
     return out
 
 

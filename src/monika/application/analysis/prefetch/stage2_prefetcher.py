@@ -1055,8 +1055,13 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
                         adr_ctx["target_sl_max_distance"] = round(eff_sl_max, 6)
                         adr_ctx["target_tp_max_distance"] = round(eff_tp_max, 6)
                     is_harmonized = bool(adr_ctx.get("atr_harmonized"))
+                    sl_pct_cfg = float(
+                        self.executor.settings.get("trading", {}).get("risk", {}).get("intraday_max_sl_adr_pct", 0.75)
+                    )
                     tp_band_label = "(Harmonized w/ H4 ATR floor)" if is_harmonized else "(50%-80% of ADR)"
-                    sl_max_label = "(Harmonized w/ H4 ATR floor)" if is_harmonized else "(35% of ADR)"
+                    sl_max_label = (
+                        "(Harmonized w/ H4 ATR floor)" if is_harmonized else f"({sl_pct_cfg * 100:.0f}% of ADR)"
+                    )
                     lines.append("── DAILY RANGE CONTEXT (ADR) — MANDATORY INTRADAY TP/SL TARGET BAND ──")
                     lines.append(f"{adr_ctx['lookback_days']}-day ADR: {adr_ctx['adr']:.5f}")
                     lines.append(

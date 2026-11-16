@@ -64,7 +64,7 @@ MACRO_METRIC_SERIES = {
     "WTREGEN": {"metric_type": "TGA", "country": "US", "unit": "USD_MILLIONS"},
     "M2SL": {"metric_type": "M2_MONEY_SUPPLY", "country": "US", "unit": "USD_BILLIONS"},
     "A191RL1Q225SBEA": {"metric_type": "US_REAL_GDP", "country": "US", "unit": "PERCENT_CHANGE"},
-    "CLVMNACSCAB1GQEA19": {"metric_type": "EUROZONE_REAL_GDP", "country": "EU", "unit": "PERCENT_CHANGE"},
+    "CLVMNACSCAB1GQEA19": {"metric_type": "EUROZONE_REAL_GDP", "country": "EU", "unit": "EUR_MILLIONS"},
     "ECBASSETSW": {"metric_type": "ECB_TOTAL_ASSETS", "country": "EU", "unit": "EUR_MILLIONS"},
     "GVZCLS": {"metric_type": "GOLD_IV", "country": "US", "unit": "INDEX"},
     "OVXCLS": {"metric_type": "OIL_IV", "country": "US", "unit": "INDEX"},

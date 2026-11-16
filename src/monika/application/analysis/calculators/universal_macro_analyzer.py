@@ -17,7 +17,12 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.infrastructure.database.models import EconomicReportDecomposition, InterestRate, TreasuryYield
+from monika.infrastructure.database.models import (
+    EconomicReportDecomposition,
+    InterestRate,
+    MacroLiquidityCreditMetric,
+    TreasuryYield,
+)
 
 logger = logging.getLogger("TradingAgent.UniversalMacroAnalyzer")
 
@@ -283,19 +288,88 @@ class UniversalMacroAnalyzer:
             "AUD": {"terminal_rate": 4.350, "gdp_growth": 1.5, "core_inflation": 3.5, "pmi": 48.9},
         }
 
-        # Dynamic GDP query from TreasuryYield series (US_REAL_GDP, EUROZONE_REAL_GDP)
+        # Dynamic GDP query from MacroLiquidityCreditMetric (primary) with TreasuryYield fallback
+        def _derive_gdp_yoy_pct(
+            series_obs: List[Tuple[Optional[datetime], Optional[float], Optional[str]]],
+        ) -> Optional[float]:
+            clean_obs: List[Tuple[Optional[datetime], float, str]] = []
+            for dt, raw_val, raw_unit in series_obs:
+                if raw_val is None:
+                    continue
+                try:
+                    v = float(raw_val)
+                except ValueError, TypeError:
+                    continue
+                u = str(raw_unit or "").strip().upper()
+                clean_obs.append((dt, v, u))
+            if not clean_obs:
+                return None
+            latest_dt, latest_v, latest_u = clean_obs[0]
+            # Already reported as quarterly annualized / YoY percent change unless raw level (> 50 or non-% unit)
+            if abs(latest_v) <= 50.0 and latest_u in ("", "PERCENT_CHANGE", "PCT", "%"):
+                return round(latest_v, 2)
+            if len(clean_obs) < 2 or latest_v <= 0:
+                return None
+            # Find prior observation closest to 365 +/- 30 days ago (or 4 quarters back if dates sparse)
+            prior_v: Optional[float] = None
+            if latest_dt is not None:
+                best_diff = 9999
+                for obs_dt, obs_v, _ in clean_obs[1:]:
+                    if obs_dt is None or obs_v <= 0:
+                        continue
+                    age_days = abs((latest_dt - obs_dt).days - 365)
+                    if age_days <= 45 and age_days < best_diff:
+                        best_diff = age_days
+                        prior_v = obs_v
+            if prior_v is None and len(clean_obs) >= 5 and clean_obs[4][1] > 0:
+                prior_v = clean_obs[4][1]
+            if prior_v is None or prior_v <= 0:
+                return None
+            return round(((latest_v - prior_v) / prior_v) * 100.0, 2)
+
         try:
-            stmt_gdp = (
-                select(TreasuryYield.tenor, TreasuryYield.yield_percent)
-                .where(TreasuryYield.tenor.in_(["US_REAL_GDP", "EUROZONE_REAL_GDP"]))
-                .order_by(TreasuryYield.date.desc())
+            gdp_series: Dict[str, List[Tuple[Optional[datetime], Optional[float], Optional[str]]]] = {
+                "US_REAL_GDP": [],
+                "EUROZONE_REAL_GDP": [],
+            }
+            stmt_macro_gdp = (
+                select(
+                    MacroLiquidityCreditMetric.metric_type,
+                    MacroLiquidityCreditMetric.record_date,
+                    MacroLiquidityCreditMetric.value,
+                    MacroLiquidityCreditMetric.unit,
+                )
+                .where(MacroLiquidityCreditMetric.metric_type.in_(["US_REAL_GDP", "EUROZONE_REAL_GDP"]))
+                .order_by(MacroLiquidityCreditMetric.record_date.desc())
+                .limit(24)
             )
-            gdp_rows = (await self.session.execute(stmt_gdp)).all()
-            for tenor, val in gdp_rows:
-                if tenor == "US_REAL_GDP" and "USD" in g10_metrics and val is not None:
-                    g10_metrics["USD"]["gdp_growth"] = float(val)
-                elif tenor == "EUROZONE_REAL_GDP" and "EUR" in g10_metrics and val is not None:
-                    g10_metrics["EUR"]["gdp_growth"] = float(val)
+            for m_type, rec_dt, m_val, m_unit in (await self.session.execute(stmt_macro_gdp)).all():
+                if m_type in gdp_series:
+                    gdp_series[m_type].append((rec_dt, m_val, m_unit))
+
+            if not gdp_series["US_REAL_GDP"] or not gdp_series["EUROZONE_REAL_GDP"]:
+                stmt_gdp = (
+                    select(TreasuryYield.tenor, TreasuryYield.date, TreasuryYield.yield_percent)
+                    .where(TreasuryYield.tenor.in_(["US_REAL_GDP", "EUROZONE_REAL_GDP"]))
+                    .order_by(TreasuryYield.date.desc())
+                    .limit(24)
+                )
+                for tenor, rec_date, val in (await self.session.execute(stmt_gdp)).all():
+                    if tenor in gdp_series and not gdp_series[tenor]:
+                        rec_dt = (
+                            datetime(rec_date.year, rec_date.month, rec_date.day, tzinfo=timezone.utc)
+                            if rec_date is not None and not isinstance(rec_date, datetime)
+                            else rec_date
+                        )
+                        unit_hint = "EUR_MILLIONS" if (val is not None and float(val) > 50.0) else "PERCENT_CHANGE"
+                        gdp_series[tenor].append((rec_dt, val, unit_hint))
+
+            us_gdp = _derive_gdp_yoy_pct(gdp_series["US_REAL_GDP"])
+            if us_gdp is not None and "USD" in g10_metrics:
+                g10_metrics["USD"]["gdp_growth"] = us_gdp
+            eu_gdp = _derive_gdp_yoy_pct(gdp_series["EUROZONE_REAL_GDP"])
+            if eu_gdp is not None and "EUR" in g10_metrics:
+                g10_metrics["EUR"]["gdp_growth"] = eu_gdp
         except Exception as e:
             logger.debug(f"Dynamic GDP query non-blocking fallback: {e}")
 

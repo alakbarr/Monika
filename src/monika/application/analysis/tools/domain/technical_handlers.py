@@ -192,7 +192,12 @@ class TechnicalToolHandlers:
         )
 
     async def get_optimal_intraday_levels(
-        self, symbol: str, direction: str, entry_price: float, session: Optional[AsyncSession] = None, **kwargs
+        self,
+        symbol: str,
+        direction: str = "buy",
+        entry_price: float = 0.0,
+        session: Optional[AsyncSession] = None,
+        **kwargs,
     ) -> Dict[str, Any]:
         from monika.application.analysis.tools.handlers.market_data_tools import handle_get_optimal_intraday_levels
 
