@@ -136,7 +136,7 @@ flowchart TD
 - **FR-3.2 (Adversarial Bull & Bear Specialists):** Candidate setups passing initial filters are debated across structured rounds by adversarial personas identifying structural flaws, liquidity traps, and counter-trend risks.
 - **FR-3.3 (Judicial Arbitration & Confidence Scoring):** An impartial `InvestmentJudge` evaluates debate transcripts against empirical price structure, emitting a calibrated confidence score ($0.0$ to $1.0$). Projections below configured thresholds (e.g., $0.70$) are discarded.
 - **FR-3.4 (Deterministic Coordinate Snapping):** The `OutputVerifier` automatically snaps LLM-proposed price coordinates to exact, verified swing pivots, order blocks, or FVG boundaries, rejecting proposals violating geometric invariants (e.g., stop loss on wrong side of entry).
-- **FR-3.5 (Signal Arbitration Governance):** The `SignalArbitrator` may only let a quantitative signal override an LLM stance (WAIT, AVOID, or the opposite direction) with TimesFM directional confirmation ($|skew| \geq 0.20$ in the trade direction). Without confirmation, the LLM stance is preserved or the conflict is avoided. Strategy promotion is decided exclusively by the strategy evidence store; incubation is granted only after real paper-trade results.
+- **FR-3.5 (Signal Arbitration Governance):** Allowed `decision_mode` values are `"hybrid"`, `"quant_profile"`, and `"ai_only"` (default `"ai_only"` on clean installs). In `"hybrid"` and `"ai_only"`, the `SignalArbitrator` may only let a quantitative signal override an LLM stance (WAIT, AVOID, or the opposite direction) with TimesFM directional confirmation ($|skew| \geq 0.20$ in the trade direction); without confirmation, the LLM stance is preserved or the conflict is avoided. In `"quant_profile"` mode, deterministic validated strategy profiles (`StrategyProfileService`: `profile_a_conservative`, `profile_b_optimal`, `profile_c_low_dd`) execute directly under full `RiskGate` fortress enforcement, while still permitting explicit emergency macro/risk vetoes. Strategy promotion is decided exclusively by the strategy evidence store; incubation is granted only after real paper-trade results.
 
 ### FR-4: Deterministic Capital Protection (RiskGate) & Portfolio Optimization
 - **FR-4.1 (Mandatory Deterministic Risk Clearance — Over 30 Checks across 4 Mixins):**
@@ -182,7 +182,7 @@ flowchart TD
 ### FR-5: MetaTrader 5 Broker Connectivity & Execution
 - **FR-5.1 (Native IPC & Containerized Wine Bridge):** High-speed Python IPC on Windows hosts; Docker/Wine RPC bridge for Linux VPS deployments.
 - **FR-5.2 (MQL5 EA Dead-Man's Switch):** Independent Expert Advisor (`AIAgent_EA.mq5`) monitoring `heartbeat.txt`. Automatically protects open capital if the Python daemon hangs or disconnects for $>240$ seconds.
-- **FR-5.3 (Paper Trading Graduation Protocol):** Default strict paper trading (`paper_trading.enabled: true`). Switching to live money requires at least 50 validated paper trades with win rate $\ge 55\%$.
+- **FR-5.3 (Paper Trading Graduation Protocol):** Default strict paper trading (`paper_trading.enabled: true`). Switching to live money requires at least 50 validated paper trades with win rate $\ge 55\%$, scoped per active `(strategy_id/profile, is_paper)`.
 - **FR-5.4 (Order Idempotency & Reconciliation):** Cryptographic idempotency keys prevent duplicate order dispatches; periodic reconciliation audits local state against live broker records.
 
 ### FR-6: Agent Harness, Plugin Engine & Security Fence
@@ -255,7 +255,7 @@ flowchart TD
 
 ## 6. Data Schema & Persistence Model
 
-Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through versioned Alembic migrations up to head `0018_add_technical_indicators_unique_constraint` across 75 mapped tables decomposed into modular domain model packages (`domain_models/`).
+Managed via **PostgreSQL 16+** (with canonical SQLite WAL trial-tier support) using async SQLAlchemy 2.0 and tracked through versioned Alembic migrations up to head `0022_add_strategy_attribution_and_slot_scope` across mapped tables decomposed into modular domain model packages (`domain_models/`).
 
 ### Database Entity Architecture
 ```

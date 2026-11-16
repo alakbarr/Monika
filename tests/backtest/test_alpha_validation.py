@@ -105,3 +105,72 @@ def test_validate_alpha_backtest_trade_objects_dollar_consistency():
     res = validate_alpha([t1, t2], initial_equity=10000.0, cost_multiplier=2.0)
     assert res.cost_stress_ok is True
     assert res.stress_pnl == 240.0
+
+
+def test_validate_alpha_directional_bias_exempt_for_connors_rsi2_equity():
+    """Connors RSI2 US Equity long-only trades pass directional check while FX stays strict."""
+    eq_trades = [
+        {
+            "symbol": "#AAPL",
+            "strategy_id": "connors_rsi2_equity",
+            "direction": "BUY",
+            "pnl_usd": 120.0,
+            "executed_lots": 1.0,
+        },
+        {
+            "symbol": "#MSFT",
+            "strategy_id": "connors_rsi2_equity",
+            "direction": "BUY",
+            "pnl_usd": 90.0,
+            "executed_lots": 1.0,
+        },
+        {
+            "symbol": "#NVDA",
+            "strategy_id": "connors_rsi2_equity",
+            "direction": "BUY",
+            "pnl_usd": -40.0,
+            "executed_lots": 1.0,
+        },
+        {
+            "symbol": "#ABBV",
+            "strategy_id": "connors_rsi2_equity",
+            "direction": "BUY",
+            "pnl_usd": 110.0,
+            "executed_lots": 1.0,
+        },
+    ]
+    res_eq = validate_alpha(eq_trades)
+    assert res_eq.directional_ok is True
+    assert res_eq.half_consistent is True
+    assert res_eq.cost_stress_ok is True
+    assert res_eq.passed is True
+
+    # Non-equity FX remains strictly checked
+    fx_trades = [{"symbol": "EURUSD", "direction": "BUY", "pnl_usd": 100.0}] * 9 + [
+        {"symbol": "EURUSD", "direction": "SELL", "pnl_usd": 50.0}
+    ]
+    res_fx = validate_alpha(fx_trades)
+    assert res_fx.directional_ok is False
+    assert res_fx.passed is False
+
+
+def test_validate_alpha_asset_specific_pip_value_for_xagusd_and_us500():
+    """Verify stress friction uses XAGUSD ($50/pip) and US500 ($1/pip), not hardcoded FX $10."""
+    # XAGUSD: 3.0 spread + 1.5 slippage = 4.5 pips * $50/pip * 0.1 lot = $22.50 per trade
+    xag_trades = [
+        {"symbol": "XAGUSD", "direction": "BUY", "pnl_usd": 30.0, "executed_lots": 0.1},
+        {"symbol": "XAGUSD", "direction": "SELL", "pnl_usd": 10.0, "executed_lots": 0.1},
+    ]
+    # Total base PnL = 40.0, 2x extra friction = 2 * 22.50 = 45.0 -> stress_pnl = -5.0 (FAIL)
+    res_xag = validate_alpha(xag_trades, cost_multiplier=2.0)
+    assert res_xag.stress_pnl == pytest.approx(-5.0, abs=0.01)
+    assert res_xag.cost_stress_ok is False
+
+    # US500: 0.5 spread + 0.2 slippage = 0.7 pips * $1/pip * 1.0 lot = $0.70 per trade
+    spx_trades = [
+        {"symbol": "US500", "direction": "BUY", "pnl_usd": 10.0, "executed_lots": 1.0},
+        {"symbol": "US500", "direction": "SELL", "pnl_usd": 10.0, "executed_lots": 1.0},
+    ]
+    res_spx = validate_alpha(spx_trades, cost_multiplier=2.0)
+    assert res_spx.stress_pnl == pytest.approx(18.6, abs=0.01)
+    assert res_spx.cost_stress_ok is True

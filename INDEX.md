@@ -9679,7 +9679,7 @@
     - `get_contract_size(symbol: str) -> float` - *Return standardized contract size for an asset.*
     - `async calibrate_from_db(session, lookback_days: int, as_of: Optional[datetime]) -> Dict[str, Dict[str, float]]` - *Calibrate dynamic asset friction profiles from historical paper/live execution logs.*
     - `async simulate_risk_gate(trade: BacktestTrade, risk_gate: Optional[Any]) -> tuple[bool, str]` - *Simulate live RiskGate evaluation against backtest trade setup.*
-    - `async evaluate_trade(trade: BacktestTrade, apply_costs: Optional[bool], risk_gate: Optional[Any], ...) -> Dict[str, Any]` - *Evaluate a trade against historical H1 OHLCV data.*
+    - `async evaluate_trade(trade: BacktestTrade, apply_costs: Optional[bool], risk_gate: Optional[Any], ...) -> Dict[str, Any]` - *Evaluate a trade against historical OHLCV data (H1 default, or M15/H4/D1 per strategy exit mode).*
 
 #### `performance_metrics.py` - *Canonical per-trade performance statistics.*
 - **Path**: [`src/monika/application/backtest/performance_metrics.py`](src/monika/application/backtest/performance_metrics.py)

@@ -35,6 +35,8 @@ from monika.application.backtest.statistical_tests import (
     deflated_sharpe_ratio,
     probabilistic_sharpe_ratio,
 )
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
+from monika.domain.risk.position_sizing import get_instrument_spec
 from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV
 
 _RE_EMA = _re.compile(r"EMA_(\d+)")
@@ -45,6 +47,8 @@ _RE_GTE = _re.compile(r"timestamp\s*>=\s*'([^']+)'", _re.IGNORECASE)
 _RE_LT = _re.compile(r"timestamp\s*<\s*'([^']+)'", _re.IGNORECASE)
 _RE_LTE = _re.compile(r"timestamp\s*<=\s*'([^']+)'", _re.IGNORECASE)
 _RE_GT = _re.compile(r"timestamp\s*>\s*'([^']+)'", _re.IGNORECASE)
+_RE_SYM = _re.compile(r"\bsymbol\s*=\s*'([^']+)'", _re.IGNORECASE)
+_RE_SYM_IN = _re.compile(r"\bsymbol\s+IN\s*\(([^)]+)\)", _re.IGNORECASE)
 
 _PARSED_INDICATOR_CACHE: dict[str, tuple[str, int]] = {}
 _PARSED_FROM_CACHE: dict[str, str] = {}
@@ -146,19 +150,33 @@ class HarnessMetrics:
         }
 
 
+def _coerce_candle_dt(candle: CandleDict) -> Optional[datetime]:
+    raw_t = candle.get("time") or candle.get("timestamp")
+    if isinstance(raw_t, datetime):
+        return raw_t.replace(tzinfo=timezone.utc) if raw_t.tzinfo is None else raw_t
+    if isinstance(raw_t, str) and raw_t:
+        try:
+            dt = datetime.fromisoformat(raw_t.replace("Z", "+00:00"))
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+        except ValueError:
+            return None
+    return None
+
+
 def resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDict]:
     """Resamples H1 candles into higher timeframe (e.g. factor=4 for H4, factor=24 for D1)."""
     if not h1_candles:
         return []
 
-    first_time = h1_candles[0].get("time")
-    if isinstance(first_time, datetime) and factor in (4, 24):
+    first_dt = _coerce_candle_dt(h1_candles[0])
+    calendar_grouped = isinstance(first_dt, datetime) and factor in (4, 24)
+    if calendar_grouped:
         chunks = []
         current_chunk = []
         current_key = None
         for c in h1_candles:
-            t = c.get("time")
-            if not isinstance(t, datetime):
+            t = _coerce_candle_dt(c)
+            if t is None:
                 current_chunk.append(c)
                 continue
             key = (t.year, t.month, t.day) if factor == 24 else (t.year, t.month, t.day, t.hour // 4)
@@ -216,7 +234,7 @@ def resample_candles(h1_candles: List[CandleDict], factor: int) -> List[CandleDi
 
     res = []
     for chunk in chunks:
-        if not chunk or len(chunk) < factor:
+        if not chunk or (not calendar_grouped and len(chunk) < factor):
             continue
         c_open = chunk[0].open
         c_high = max(c.high for c in chunk)
@@ -337,9 +355,45 @@ class ZeroLookaheadSliceSession(AsyncSession):
     def info(self) -> Dict[str, Any]:
         return self._custom_info
 
+    def _resolve_target_symbols(self, comp_str: str) -> tuple[list[str], bool]:
+        syms: list[str] = []
+        m_eq = _RE_SYM.search(comp_str)
+        if m_eq:
+            syms.append(m_eq.group(1).strip().upper())
+        m_in = _RE_SYM_IN.search(comp_str)
+        if m_in:
+            for item in m_in.group(1).split(","):
+                clean = item.strip().strip("'").strip('"').strip().upper()
+                if clean and clean not in syms:
+                    syms.append(clean)
+        if syms:
+            return syms, True
+        return [self.symbol], False
+
+    def _lookup_candles(self, target_syms: list[str], tf: str, *, allow_fallback: bool) -> List[CandleDict]:
+        for sym in target_syms:
+            for candidate in [sym] + [a for a in sorted(symbol_query_aliases(sym)) if a != sym]:
+                direct = self.candle_cache.get((candidate, tf))
+                if direct:
+                    return list(direct)
+        for sym in target_syms:
+            for candidate in [sym] + [a for a in sorted(symbol_query_aliases(sym)) if a != sym]:
+                h1 = self.candle_cache.get((candidate, "H1"))
+                if h1:
+                    if tf == "H4":
+                        return resample_candles(h1, 4)
+                    if tf == "D1":
+                        return resample_candles(h1, 24)
+                    return list(h1)
+        if allow_fallback:
+            for alt_tf in ("H1", "M15", "H4", "D1"):
+                cand = self.candle_cache.get((self.symbol, alt_tf))
+                if cand:
+                    return list(cand)
+        return []
+
     async def execute(self, stmt, *args, **kwargs):
         import json as _json
-        import re as _re
 
         class _SliceScalarResult:
             def __init__(self, data, is_asc: bool = False):
@@ -363,7 +417,17 @@ class ZeroLookaheadSliceSession(AsyncSession):
         except Exception:
             comp_str = str(stmt)
         stmt_str = comp_str.upper()
-        h1_candles = self.candle_cache.get((self.symbol, "H1"), [])
+
+        tf = "H1"
+        for candidate_tf in ("M15", "H4", "D1", "H1"):
+            if f"'{candidate_tf}'" in stmt_str or f'"{candidate_tf}"' in stmt_str:
+                tf = candidate_tf
+                break
+
+        target_syms, explicit_sym = self._resolve_target_symbols(comp_str)
+        h1_candles = self._lookup_candles(target_syms, tf, allow_fallback=not explicit_sym)
+        if not h1_candles and not explicit_sym:
+            h1_candles = self.candle_cache.get((self.symbol, "H1"), [])
         last_close = float(h1_candles[-1].close) if h1_candles else 1.0
 
         # 1. TechnicalIndicator query dispatch
@@ -499,23 +563,8 @@ class ZeroLookaheadSliceSession(AsyncSession):
         if source_table and source_table != "price_ohlcv":
             return _SliceScalarResult([])
 
-        # 5. Determine timeframe from stmt
-        tf = "H1"
-        for candidate_tf in ("M15", "H4", "D1", "H1"):
-            if f"'{candidate_tf}'" in stmt_str or f'"{candidate_tf}"' in stmt_str:
-                tf = candidate_tf
-                break
-
-        candles = self.candle_cache.get((self.symbol, tf))
-        if not candles:
-            if tf == "H4":
-                candles = resample_candles(h1_candles, 4)
-            elif tf == "D1":
-                candles = resample_candles(h1_candles, 24)
-            elif tf == "M15":
-                candles = h1_candles
-            else:
-                candles = h1_candles
+        # 5. Filtered candle series matching resolved target symbol & timeframe
+        candles = list(h1_candles)
 
         is_asc = " ASC" in stmt_str or "ASCENDING" in stmt_str
         filtered = list(candles)
@@ -618,15 +667,16 @@ class IsolatedStrategyBacktestHarness:
         friction_dict = dict(ASSET_FRICTION_PROFILE)
         if custom_friction_profile:
             friction_dict.update(custom_friction_profile)
-        self.friction = friction_dict.get(self.symbol, {"spread_pips": 1.5, "slippage_pips": 0.5})
+        default_friction = (
+            {"spread_pips": 2.0, "slippage_pips": 1.0}
+            if is_equity_cfd_symbol(self.symbol)
+            else {"spread_pips": 1.5, "slippage_pips": 0.5}
+        )
+        self.friction = friction_dict.get(self.symbol, default_friction)
 
-        # Pip size determination
-        if any(c in self.symbol for c in ("JPY", "XAU", "XTI", "XBR")):
-            self.pip_size = 0.01
-        elif any(c in self.symbol for c in ("BTC", "ETH", "SOL")):
-            self.pip_size = 1.0
-        else:
-            self.pip_size = 0.0001
+        # Pip size determination via SSOT InstrumentSpec
+        spec = get_instrument_spec(self.symbol)
+        self.pip_size = float(getattr(spec, "pip_size", 0.0001) or 0.0001)
 
         self.spread_cost = self.friction.get("spread_pips", 1.5) * self.pip_size
         self.slippage_cost = self.friction.get("slippage_pips", 0.5) * self.pip_size
@@ -655,10 +705,14 @@ class IsolatedStrategyBacktestHarness:
         start_date: Optional[datetime] = None,
         end_date: Optional[datetime] = None,
         limit: int = 1500,
+        symbol_override: Optional[str] = None,
     ) -> List[CandleDict]:
         """Fetch historical candles in strictly chronological order."""
+        target_sym = (symbol_override or self.symbol).upper()
+        aliases = symbol_query_aliases(target_sym)
+        sym_filter = PriceOHLCV.symbol.in_(aliases) if len(aliases) > 1 else (PriceOHLCV.symbol == target_sym)
         stmt = select(PriceOHLCV).where(
-            PriceOHLCV.symbol == self.symbol,
+            sym_filter,
             PriceOHLCV.timeframe == timeframe.upper(),
         )
         if start_date:
@@ -796,25 +850,38 @@ class IsolatedStrategyBacktestHarness:
         Executes zero-lookahead historical bar-by-bar simulation for this strategy.
         Enforces frozen simulated clock per bar stepping to eliminate lookahead bias.
         """
+        from zoneinfo import ZoneInfo
+
         from monika.core.primitives.clock import frozen_time
 
-        primary_candles = await self.fetch_historical_candles(
+        strat_instance = self._get_strategy_instance()
+        strat_id = str(getattr(strat_instance, "strategy_id", "unknown") or "unknown")
+        exec_tf = str(
+            getattr(strat_instance, "execution_timeframe", None)
+            or getattr(strat_instance, "entry_timeframe", "H1")
+            or "H1"
+        ).upper()
+        bar_delta_map = {
+            "M15": timedelta(minutes=15),
+            "H1": timedelta(hours=1),
+            "H4": timedelta(hours=4),
+            "D1": timedelta(days=1),
+        }
+        bar_delta = bar_delta_map.get(exec_tf, timedelta(hours=1))
+
+        h1_candles = await self.fetch_historical_candles(
             session=session,
             timeframe="H1",
             start_date=start_date,
             end_date=end_date,
             limit=lookback_candles,
         )
-
-        if len(primary_candles) < min_candles:
-            logger.info(
-                f"[IsolatedHarness] Insufficient H1 candles for {self.symbol} "
-                f"({len(primary_candles)} < {min_candles}). Returning empty metrics."
-            )
-            return HarnessMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-
         m15_candles = await self.fetch_historical_candles(
-            session=session, timeframe="M15", start_date=start_date, end_date=end_date, limit=lookback_candles * 4
+            session=session,
+            timeframe="M15",
+            start_date=start_date,
+            end_date=end_date,
+            limit=lookback_candles * 4,
         )
         h4_candles = await self.fetch_historical_candles(
             session=session,
@@ -823,12 +890,48 @@ class IsolatedStrategyBacktestHarness:
             end_date=end_date,
             limit=max(100, lookback_candles // 4),
         )
-        if not h4_candles:
-            h4_candles = resample_candles(primary_candles, 4)
+        if not h4_candles and h1_candles:
+            h4_candles = resample_candles(h1_candles, 4)
 
-        d1_candles = resample_candles(primary_candles, 24)
+        d1_candles = await self.fetch_historical_candles(
+            session=session,
+            timeframe="D1",
+            start_date=start_date,
+            end_date=end_date,
+            limit=max(260, lookback_candles),
+        )
+        if not d1_candles and h1_candles:
+            d1_candles = resample_candles(h1_candles, 24)
 
-        strat_instance = self._get_strategy_instance()
+        us500_d1_candles: List[CandleDict] = []
+        if is_equity_cfd_symbol(self.symbol) or strat_id == "connors_rsi2_equity":
+            us500_d1_candles = await self.fetch_historical_candles(
+                session=session,
+                timeframe="D1",
+                start_date=start_date,
+                end_date=end_date,
+                limit=max(260, lookback_candles),
+                symbol_override="US500",
+            )
+
+        if exec_tf == "M15" and m15_candles:
+            primary_candles = m15_candles
+        elif exec_tf == "H4" and h4_candles:
+            primary_candles = h4_candles
+        elif exec_tf == "D1" and d1_candles:
+            primary_candles = d1_candles
+        else:
+            primary_candles = h1_candles if h1_candles else (d1_candles or h4_candles or m15_candles)
+            if primary_candles is d1_candles and d1_candles:
+                bar_delta = timedelta(days=1)
+
+        if len(primary_candles) < min_candles:
+            logger.info(
+                f"[IsolatedHarness] Insufficient {exec_tf} candles for {self.symbol} "
+                f"({len(primary_candles)} < {min_candles}). Returning empty metrics."
+            )
+            return HarnessMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
         trade_records: List[StrategyTradeRecord] = []
         trade_returns: List[float] = []
         evaluation_errors = 0
@@ -839,53 +942,85 @@ class IsolatedStrategyBacktestHarness:
         primary_lows = np.array([float(c.low) for c in primary_candles], dtype=np.float64)
         primary_closes = np.array([float(c.close) for c in primary_candles], dtype=np.float64)
         primary_timestamps = np.array(
-            [int(c["time"].timestamp()) if isinstance(c.get("time"), datetime) else 0 for c in primary_candles],
+            [int(dt.timestamp()) if (dt := _coerce_candle_dt(c)) is not None else 0 for c in primary_candles],
             dtype=np.int64,
         )
 
+        ny_tz = ZoneInfo("America/New_York")
         i = burn_in_bars
         m15_idx = 0
+        h1_idx = 0
         h4_idx = 0
         d1_idx = 0
+        us500_idx = 0
 
         while i < len(primary_candles) - 5:
             if i % 25 == 0:
                 await asyncio.sleep(0)
             current_bar = primary_candles[i]
-            cur_time = current_bar.get("time") or datetime.now(timezone.utc)
+            cur_time = _coerce_candle_dt(current_bar) or datetime.now(timezone.utc)
+            next_bar = primary_candles[i + 1]
+            next_dt = _coerce_candle_dt(next_bar)
 
-            while m15_idx < len(m15_candles) and (m15_candles[m15_idx].get("time") or cur_time) <= cur_time:
+            # Equity D1 strategies evaluate at NYSE cash open (09:35 ET) on day i+1 using closed D1 bars <= i
+            eval_time = cur_time
+            slice_cutoff = cur_time
+            if exec_tf == "D1" and strat_id == "connors_rsi2_equity" and next_dt is not None:
+                eval_et = datetime(
+                    next_dt.year,
+                    next_dt.month,
+                    next_dt.day,
+                    9,
+                    35,
+                    tzinfo=ny_tz,
+                )
+                eval_time = eval_et.astimezone(timezone.utc)
+                slice_cutoff = cur_time
+
+            while (
+                m15_idx < len(m15_candles) and (_coerce_candle_dt(m15_candles[m15_idx]) or slice_cutoff) <= slice_cutoff
+            ):
                 m15_idx += 1
-            while h4_idx < len(h4_candles) and (h4_candles[h4_idx].get("time") or cur_time) <= cur_time:
+            while h1_idx < len(h1_candles) and (_coerce_candle_dt(h1_candles[h1_idx]) or slice_cutoff) <= slice_cutoff:
+                h1_idx += 1
+            while h4_idx < len(h4_candles) and (_coerce_candle_dt(h4_candles[h4_idx]) or slice_cutoff) <= slice_cutoff:
                 h4_idx += 1
-            while d1_idx < len(d1_candles) and (d1_candles[d1_idx].get("time") or cur_time) <= cur_time:
+            while d1_idx < len(d1_candles) and (_coerce_candle_dt(d1_candles[d1_idx]) or slice_cutoff) <= slice_cutoff:
                 d1_idx += 1
+            while (
+                us500_idx < len(us500_d1_candles)
+                and (_coerce_candle_dt(us500_d1_candles[us500_idx]) or slice_cutoff) <= slice_cutoff
+            ):
+                us500_idx += 1
 
-            h1_slice = primary_candles[: i + 1]
-            m15_slice = m15_candles[:m15_idx]
-            h4_slice = h4_candles[:h4_idx]
-            d1_slice = d1_candles[:d1_idx]
+            prim_slice = primary_candles[: i + 1]
+            h1_slice = h1_candles[:h1_idx] if h1_candles else prim_slice
+            m15_slice = m15_candles[:m15_idx] if m15_candles else prim_slice
+            h4_slice = h4_candles[:h4_idx] if h4_candles else prim_slice
+            d1_slice = d1_candles[:d1_idx] if d1_candles else prim_slice
 
             slice_cache: Dict[tuple[str, str], List[CandleDict]] = {
                 (self.symbol, "H1"): h1_slice,
-                (self.symbol, "M15"): m15_slice if m15_slice else h1_slice,
-                (self.symbol, "H4"): h4_slice if h4_slice else h1_slice,
-                (self.symbol, "D1"): d1_slice if d1_slice else h1_slice,
+                (self.symbol, "M15"): m15_slice,
+                (self.symbol, "H4"): h4_slice,
+                (self.symbol, "D1"): d1_slice,
             }
+            if us500_d1_candles:
+                slice_cache[("US500", "D1")] = us500_d1_candles[:us500_idx]
 
-            slice_session = ZeroLookaheadSliceSession(slice_cache, as_of_time=cur_time, symbol=self.symbol)
+            slice_session = ZeroLookaheadSliceSession(slice_cache, as_of_time=eval_time, symbol=self.symbol)
 
             sig: Optional[EdgeSignal] = None
             try:
                 # Freeze clock deterministically at historical bar time
-                with frozen_time(cur_time):
+                with frozen_time(eval_time):
                     eval_fn = getattr(strat_instance, "evaluate")
                     try:
                         eval_coro = eval_fn(
                             session=slice_session,
                             symbol=self.symbol,
                             settings=self.settings,
-                            as_of=cur_time,
+                            as_of=eval_time,
                         )
                     except TypeError:
                         eval_coro = eval_fn(
@@ -934,7 +1069,7 @@ class IsolatedStrategyBacktestHarness:
             else:
                 entry_price = base_price - (self.spread_cost / 2.0) - self.slippage_cost
 
-            atr = self._calculate_atr(h1_slice, period=14)
+            atr = self._calculate_atr(prim_slice, period=14)
 
             # Resolve Stop Loss and Take Profit
             sl, tp = self._resolve_sl_tp(sig, entry_price, atr, strat_instance)
@@ -967,14 +1102,15 @@ class IsolatedStrategyBacktestHarness:
                 exit_price = fast_outcome["exit_price"]
                 exit_reason = fast_outcome["exit_reason"]
                 bars_held = fast_outcome["bars_held"]
-                exit_time = cur_time + timedelta(hours=bars_held)
+                exit_idx = min(i + max(1, bars_held), len(primary_candles) - 1)
+                exit_time = _coerce_candle_dt(primary_candles[exit_idx]) or (eval_time + bar_delta * bars_held)
                 ret_equity = round(fast_outcome["equity_return"], 5)
                 ret_pct = round(fast_outcome["pnl_pct"], 3)
                 r_mult = round(fast_outcome["r_multiple"], 3)
             else:
                 exit_price = entry_price
                 exit_reason = "time_exit"
-                exit_time = cur_time
+                exit_time = eval_time
                 bars_held = 0
 
                 max_eval_bar = min(i + max_hold_bars + 1, len(primary_candles))
@@ -984,7 +1120,7 @@ class IsolatedStrategyBacktestHarness:
                     f_high = float(f_bar.high)
                     f_low = float(f_bar.low)
                     bars_held += 1
-                    exit_time = f_bar.get("time") or (cur_time + timedelta(hours=bars_held))
+                    exit_time = _coerce_candle_dt(f_bar) or (eval_time + bar_delta * bars_held)
 
                     if sig.direction == "buy":
                         # Gap open past stop loss
@@ -1150,7 +1286,15 @@ class IsolatedStrategyBacktestHarness:
         Applies Deflated Sharpe Ratio (DSR) and AlphaValidation across stitched OOS trades.
         Ensures zero-lookahead, full dataset coverage, and optional fold-level plateau optimization.
         """
-        all_candles = await self.fetch_historical_candles(session=session, timeframe="H1", limit=total_candles)
+        strat_instance = self._get_strategy_instance()
+        primary_tf = str(
+            getattr(strat_instance, "execution_timeframe", None)
+            or getattr(strat_instance, "entry_timeframe", "H1")
+            or "H1"
+        ).upper()
+        all_candles = await self.fetch_historical_candles(session=session, timeframe=primary_tf, limit=total_candles)
+        if not all_candles and primary_tf != "H1":
+            all_candles = await self.fetch_historical_candles(session=session, timeframe="H1", limit=total_candles)
 
         if len(all_candles) < min_candles:
             return {
@@ -1256,7 +1400,19 @@ class IsolatedStrategyBacktestHarness:
         else:
             dsr_score = 0.5 if avg_oos_sharpe > 0 else 0.0
 
-        alpha_val = validate_alpha(trades=all_oos_trades, cost_multiplier=2.0)
+        eq_exempt = (
+            True
+            if (
+                getattr(self.strategy_cls, "factor_family", "") == "mean_reversion_equity"
+                or getattr(self.strategy_cls, "strategy_id", "") == "connors_rsi2_equity"
+            )
+            else None
+        )
+        alpha_val = validate_alpha(
+            trades=all_oos_trades,
+            cost_multiplier=2.0,
+            directional_bias_exempt=eq_exempt,
+        )
 
         passed = bool(
             wfe >= 0.60

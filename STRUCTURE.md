@@ -2878,6 +2878,7 @@ Monika/
 │   │   ├── test_evidence_gate_fail_closed.py
 │   │   ├── test_execution_fortress_hardening.py
 │   │   ├── test_execution_simulator.py
+│   │   ├── test_fase4_fortress_and_exits.py
 │   │   ├── test_flash_crash_risk_gate.py
 │   │   ├── test_fortress_invariants.py
 │   │   ├── test_invariant_registry.py
@@ -3477,4 +3478,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3146
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3147

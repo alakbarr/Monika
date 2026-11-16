@@ -8,13 +8,15 @@ Enforces:
 5. Seamless loading from PostgreSQL database.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any, Dict, List, Optional
 
 import pandas as pd
 import polars as pl
 from monika.core.dataframe.polars_bridge import to_polars
+from monika.core.validation.data_validator import _is_nyse_holiday
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -146,6 +148,8 @@ class CanonicalPriceLoader:
             return
 
         is_crypto = any(c in symbol for c in ("BTC", "ETH", "SOL", "XRP"))
+        sym_up = (symbol or "").strip().upper()
+        is_eq = is_equity_cfd_symbol(sym_up) or sym_up in ("US500", "USTEC", "US30", "SPX500", "NAS100")
         times = list(df.index)
         gaps = 0
         total_intervals = len(times) - 1
@@ -163,6 +167,20 @@ class CanonicalPriceLoader:
                     # Daily overnight closure for equity / non-24h market
                     if delta <= timedelta(hours=18) and ((curr_w == prev_w + 1) or (prev_w == 4 and curr_w == 0)):
                         continue
+                    # Multi-day US Equity weekend + NYSE holiday closures (3-4 calendar days max)
+                    if is_eq:
+                        prev_d = times[i - 1].date() if hasattr(times[i - 1], "date") else times[i - 1]
+                        curr_d = times[i].date() if hasattr(times[i], "date") else times[i]
+                        if isinstance(prev_d, date) and isinstance(curr_d, date) and 1 <= (curr_d - prev_d).days <= 5:
+                            all_closed = True
+                            check_d = prev_d + timedelta(days=1)
+                            while check_d < curr_d:
+                                if check_d.weekday() < 5 and not _is_nyse_holiday(check_d):
+                                    all_closed = False
+                                    break
+                                check_d += timedelta(days=1)
+                            if all_closed and delta <= timedelta(days=4, hours=19):
+                                continue
                 gaps += 1
 
         gap_ratio = gaps / total_intervals if total_intervals > 0 else 0.0

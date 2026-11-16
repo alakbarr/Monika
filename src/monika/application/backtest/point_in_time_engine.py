@@ -169,11 +169,23 @@ class PointInTimeBacktestEngine:
         self.trades.append(trade)
         return trade
 
+    @staticmethod
+    def _evaluation_kwargs_for_trade(trade: BacktestTrade) -> Dict[str, Any]:
+        sid = str(getattr(trade, "source_strategy_id", "") or "").lower()
+        if sid == "connors_rsi2_equity":
+            return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 14}
+        if sid == "asia_brk_metals":
+            return {"timeframe": "M15", "exit_mode": "metals_m15_be65", "max_holding_hours": 12}
+        if sid == "metals_donchian_trend":
+            return {"timeframe": "H4", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 192}
+        return {}
+
     async def _record_and_evaluate_trade(self, trade: BacktestTrade) -> Dict[str, Any]:
-        """Evaluates trade outcome against H1 bars and registers it for dynamic settlement."""
+        """Evaluates trade outcome against OHLCV bars and registers it for dynamic settlement."""
         if self._evaluator is None:
             self._evaluator = OutcomeEvaluator(settings=self.settings)
-        outcome = await self._evaluator.evaluate_trade(trade, apply_costs=True)
+        eval_kwargs = self._evaluation_kwargs_for_trade(trade)
+        outcome = await self._evaluator.evaluate_trade(trade, apply_costs=True, **eval_kwargs)
         trade.exit_time = outcome["exit_time"]
         trade.exit_price = outcome["exit_price"]
         trade.exit_reason = outcome["exit_reason"]
@@ -211,7 +223,8 @@ class PointInTimeBacktestEngine:
 
     async def _resolve_trade(self, trade: BacktestTrade, evaluator: OutcomeEvaluator) -> float:
         """Evaluate a single trade outcome and update equity. Returns dollar PnL."""
-        outcome = await evaluator.evaluate_trade(trade, apply_costs=True)
+        eval_kwargs = self._evaluation_kwargs_for_trade(trade)
+        outcome = await evaluator.evaluate_trade(trade, apply_costs=True, **eval_kwargs)
         trade.exit_time = outcome["exit_time"]
         trade.exit_price = outcome["exit_price"]
         trade.exit_reason = outcome["exit_reason"]
@@ -305,21 +318,573 @@ class PointInTimeBacktestEngine:
         generator.print_summary()
         return self.run_record
 
-    async def _run_full_mode(self):
-        """
-        Step-by-step point-in-time simulation adhering strictly to clock abstraction
-        and database temporal limits (WHERE timestamp <= as_of_time).
-        """
-        logger.debug(f"Running Full Mode (Point-in-Time Pipeline) from {self.start_date} to {self.end_date}")
-        symbols = self.symbols or self.settings.get("trading", {}).get(
-            "asset_universe", ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD", "BTCUSD"]
+    def _effective_quant_settings(self) -> Dict[str, Any]:
+        import copy
+
+        from monika.core.config.strategy_profiles import STRATEGY_PROFILES, StrategyProfileService
+
+        eff = copy.deepcopy(self.settings)
+        trading = dict(eff.get("trading") or {})
+        profile_name = str(trading.get("strategy_profile") or "ai_only").strip().lower()
+        if profile_name in STRATEGY_PROFILES:
+            patch = StrategyProfileService.build_settings_patch(profile_name)
+            base_trading = copy.deepcopy(patch.get("trading") or {})
+            base_risk = dict(base_trading.get("risk") or {})
+            base_risk.update(dict(trading.get("risk") or {}))
+            base_es = dict(base_trading.get("edge_strategy") or {})
+            user_es = dict(trading.get("edge_strategy") or {})
+            merged_strats = dict(base_es.get("strategies") or {})
+            for sid, scfg in dict(user_es.get("strategies") or {}).items():
+                cur_s = dict(merged_strats.get(sid) or {})
+                if isinstance(scfg, dict):
+                    cur_s.update(scfg)
+                merged_strats[sid] = cur_s
+            merged_trading = {**base_trading, **trading}
+            merged_trading["risk"] = base_risk
+            base_es["strategies"] = merged_strats
+            merged_trading["edge_strategy"] = base_es
+            eff["trading"] = merged_trading
+        return eff
+
+    def _resolve_quant_universe(self, eff_settings: Dict[str, Any]) -> List[str]:
+        if self.symbols:
+            return list(dict.fromkeys(s.upper() for s in self.symbols))
+        trading_cfg = eff_settings.get("trading", {})
+        symbols = [str(s).upper() for s in (trading_cfg.get("asset_universe") or [])]
+        strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
+        if strats_cfg.get("connors_rsi2_equity", {}).get("enabled"):
+            explicit_qu = trading_cfg.get("quant_universe")
+            if isinstance(explicit_qu, list) and explicit_qu:
+                symbols.extend(str(s).upper() for s in explicit_qu)
+            else:
+                from monika.application.analysis.strategies.connors_rsi2_equity import _load_equity_universe_symbols
+
+                symbols.extend(sorted(_load_equity_universe_symbols()))
+        return list(dict.fromkeys(symbols))
+
+    def _build_quant_checkpoints(
+        self, enabled_ids: set[str], include_ai_steps: bool
+    ) -> List[tuple[datetime, bool, bool, bool]]:
+        from datetime import date as _date
+        from zoneinfo import ZoneInfo
+
+        from monika.core.validation.data_validator import _is_nyse_holiday
+
+        ny_tz = ZoneInfo("America/New_York")
+        marks: Dict[datetime, list[bool]] = {}
+
+        def _mark(dt: datetime, eq: bool = False, met: bool = False, ai: bool = False) -> None:
+            if dt < self.start_date or dt > self.end_date:
+                return
+            flags = marks.setdefault(dt, [False, False, False])
+            flags[0] = flags[0] or eq
+            flags[1] = flags[1] or met
+            flags[2] = flags[2] or ai
+
+        cur_day: _date = self.start_date.date()
+        end_day: _date = self.end_date.date()
+        while cur_day <= end_day:
+            if cur_day.weekday() < 5:
+                if "connors_rsi2_equity" in enabled_ids and not _is_nyse_holiday(cur_day):
+                    eq_open = datetime(cur_day.year, cur_day.month, cur_day.day, 9, 35, tzinfo=ny_tz).astimezone(
+                        timezone.utc
+                    )
+                    _mark(eq_open, eq=True)
+                if "asia_brk_metals" in enabled_ids:
+                    for h in range(6, 12):
+                        for m in (0, 15, 30, 45):
+                            _mark(
+                                datetime(cur_day.year, cur_day.month, cur_day.day, h, m, tzinfo=timezone.utc), met=True
+                            )
+                if "metals_donchian_trend" in enabled_ids:
+                    for h in (0, 4, 8, 12, 16):
+                        _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
+            cur_day += timedelta(days=1)
+
+        if include_ai_steps:
+            t_cur = self.start_date
+            step_td = timedelta(hours=max(1, self.step_hours))
+            while t_cur <= self.end_date:
+                _mark(t_cur, ai=True)
+                t_cur += step_td
+
+        return [(dt, flags[0], flags[1], flags[2]) for dt, flags in sorted(marks.items(), key=lambda kv: kv[0])]
+
+    async def _run_quant_profile_full_mode(self, decision_mode: str) -> None:
+        from types import SimpleNamespace
+
+        import monika.application.analysis.strategies  # noqa: F401 - populate StrategyRegistry
+        from monika.application.analysis.strategies.registry import StrategyRegistry
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+        eff_settings = self._effective_quant_settings()
+        eff_trading = eff_settings.get("trading", {})
+        risk_cfg = eff_trading.get("risk", {})
+        strats_cfg = eff_trading.get("edge_strategy", {}).get("strategies", {})
+        all_symbols = self._resolve_quant_universe(eff_settings)
+        eq_symbols = [s for s in all_symbols if is_equity_cfd_symbol(s)]
+        metals_symbols = [s for s in all_symbols if s in ("XAUUSD", "XAGUSD")]
+        ai_symbols = [s for s in all_symbols if not is_equity_cfd_symbol(s) and s != "US500"]
+
+        enabled_ids: set[str] = {
+            sid for sid, scfg in strats_cfg.items() if isinstance(scfg, dict) and scfg.get("enabled", False)
+        }
+        if self.strategies:
+            allowed_sids = {s.lower() for s in self.strategies}
+            enabled_ids = {s for s in enabled_ids if s.lower() in allowed_sids}
+
+        strat_instances: Dict[str, Any] = {}
+        for sid in sorted(enabled_ids):
+            cls_obj = StrategyRegistry.get_strategy(sid)
+            if cls_obj is not None:
+                strat_instances[sid] = cls_obj(eff_settings)
+
+        eff_sizer = PositionSizer(eff_settings)
+        enforce_gate = bool(eff_settings.get("backtest", {}).get("enforce_risk_gate", True))
+        eff_gate = None
+        if enforce_gate:
+            try:
+                from monika.domain.risk.risk_gate import RiskGate
+
+                eff_gate = RiskGate(settings=eff_settings, mt5_client=None)
+            except Exception:
+                eff_gate = self.gate
+
+        base_risk_pct = float(risk_cfg.get("risk_percent_per_trade", eff_sizer.risk_percent))
+        eq_cap = int(risk_cfg.get("us_equity_max_concurrent", 12))
+        metals_cap = int(risk_cfg.get("metals_max_concurrent", 2))
+        total_cap = int(risk_cfg.get("max_concurrent_positions", 14))
+        slot_weights = [float(w) for w in (risk_cfg.get("slot_decay_weights") or [])]
+        metals_mult = float(risk_cfg.get("metals_risk_multiplier", 1.5))
+
+        checkpoints = self._build_quant_checkpoints(enabled_ids, include_ai_steps=(decision_mode == "hybrid"))
+        active_positions: Dict[str, Dict[str, Any]] = {}
+
+        async with get_session() as session:
+            for current_time, run_eq, run_met, run_ai in checkpoints:
+                self._settle_trades_up_to(current_time)
+                # Drop expired active positions cleanly
+                active_positions = {
+                    k: v
+                    for k, v in active_positions.items()
+                    if isinstance((exp := v.get("expiry")), datetime)
+                    and (exp.replace(tzinfo=timezone.utc) if exp.tzinfo is None else exp) > current_time
+                }
+
+                with clock.frozen_time(current_time):
+                    candidates: list[tuple[str, str]] = []
+                    if run_eq and "connors_rsi2_equity" in strat_instances:
+                        for sym in eq_symbols:
+                            candidates.append(("connors_rsi2_equity", sym))
+                    if run_met:
+                        for sid in ("asia_brk_metals", "metals_donchian_trend"):
+                            if sid in strat_instances:
+                                for sym in metals_symbols:
+                                    candidates.append((sid, sym))
+
+                    for sid, symbol in candidates:
+                        pos_key = f"{symbol}:{sid}"
+                        if pos_key in active_positions:
+                            continue
+
+                        open_total = len(active_positions)
+                        if open_total >= total_cap:
+                            break
+                        is_eq = is_equity_cfd_symbol(symbol)
+                        open_eq = sum(1 for v in active_positions.values() if is_equity_cfd_symbol(v["symbol"]))
+                        open_met = sum(1 for v in active_positions.values() if v["symbol"] in ("XAUUSD", "XAGUSD"))
+                        if is_eq and open_eq >= eq_cap:
+                            continue
+                        if not is_eq and open_met >= metals_cap:
+                            continue
+
+                        strat_obj = strat_instances[sid]
+                        if hasattr(strat_obj, "is_enabled") and not strat_obj.is_enabled(symbol):
+                            continue
+
+                        try:
+                            sig = await strat_obj.evaluate(
+                                session=session,
+                                symbol=symbol,
+                                settings=eff_settings,
+                                as_of=current_time,
+                            )
+                        except Exception as eval_err:
+                            logger.debug(f"[QuantFullMode] {sid}/{symbol} @ {current_time} eval error: {eval_err}")
+                            continue
+
+                        if not sig or not sig.valid or sig.direction not in ("buy", "sell"):
+                            continue
+                        if sig.stop_loss is None or sig.take_profit is None:
+                            continue
+
+                        entry_price = float(sig.entry_price or 0.0)
+                        if entry_price <= 0.0:
+                            continue
+                        stop_loss = float(sig.stop_loss)
+                        take_profit = float(sig.take_profit)
+
+                        if sid == "connors_rsi2_equity" and slot_weights:
+                            slot_mult = slot_weights[min(open_eq, len(slot_weights) - 1)]
+                        elif sid in ("asia_brk_metals", "metals_donchian_trend"):
+                            slot_mult = metals_mult
+                        else:
+                            slot_mult = 1.0
+
+                        sizing = await eff_sizer.calculate_with_session(
+                            session=session,
+                            symbol=symbol,
+                            direction=sig.direction,
+                            entry_price=entry_price,
+                            stop_loss=stop_loss,
+                            take_profit=take_profit,
+                            account_equity=self.equity,
+                            risk_percent_override=base_risk_pct,
+                            deterministic_quant=True,
+                            slot_decay_multiplier=slot_mult,
+                            strategy_id=sid,
+                            is_paper=True,
+                            as_of=current_time,
+                            is_backtest=True,
+                        )
+                        if not sizing.is_valid or sizing.recommended_lots <= 0:
+                            continue
+
+                        if eff_gate is not None:
+                            try:
+                                from monika.core.risk.quant_scorecard import (
+                                    attach_quant_scorecard,
+                                    build_quant_scorecard,
+                                )
+
+                                sim_analysis = SimpleNamespace(
+                                    symbol=symbol,
+                                    decision=sig.direction,
+                                    confluence_score=int(max(7, round(float(sig.confidence or 0.75) * 10))),
+                                    confidence=float(sig.confidence or 0.75),
+                                    priced_in_score=3,
+                                    decision_source=decision_mode,
+                                    source_strategy_id=sid,
+                                    factor_family=getattr(sig, "factor_family", ""),
+                                    entry_price=entry_price,
+                                    stop_loss=stop_loss,
+                                    take_profit=take_profit,
+                                    meta=sig.meta,
+                                )
+                                scorecard = build_quant_scorecard(
+                                    strategy_id=sid,
+                                    direction=sig.direction,
+                                    confidence=float(sig.confidence or 0.75),
+                                    entry_price=entry_price,
+                                    stop_loss=stop_loss,
+                                    take_profit=take_profit,
+                                    regime=str((sig.meta or {}).get("regime") or "UNKNOWN"),
+                                    evidence_status=StrategyRegistry.get_tier(sid).value,
+                                )
+                                attach_quant_scorecard(sim_analysis, scorecard)
+                                verdict = await eff_gate.check(
+                                    session=session,
+                                    symbol=symbol,
+                                    direction=sig.direction,
+                                    sizing=sizing,
+                                    account_equity=self.equity,
+                                    analysis=sim_analysis,
+                                    as_of=current_time,
+                                    simulated_positions=self._active_positions_snapshot(active_positions, current_time),
+                                    simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
+                                    simulated_equity=self.equity,
+                                    is_backtest=True,
+                                )
+                                if not verdict.approved:
+                                    logger.debug(
+                                        f"RiskGate rejected quant backtest {sid}/{symbol}: {verdict.rejection_reasons}"
+                                    )
+                                    continue
+                            except Exception as gate_err:
+                                logger.warning(f"RiskGate check in quant backtest failed closed: {gate_err}")
+                                continue
+
+                        trade = BacktestTrade(
+                            symbol=symbol,
+                            direction=sig.direction,
+                            entry_time=current_time,
+                            entry_price=entry_price,
+                            stop_loss=stop_loss,
+                            take_profit=take_profit,
+                            confidence=float(sig.confidence or 0.75) * 100.0,
+                            confluence_score=int(max(7, round(float(sig.confidence or 0.75) * 10))),
+                            rationale=sig.rationale or f"Quant strategy {sid}",
+                            model_used=f"quant:{sid}",
+                            source_strategy_id=sid,
+                            decision_source=decision_mode,
+                        )
+                        trade.executed_lots = sizing.recommended_lots
+                        max_h = (float(sig.max_hold_minutes) / 60.0) if sig.max_hold_minutes else 72.0
+                        expiry_dt = current_time + timedelta(hours=max_h)
+                        if self._evaluator is not None:
+                            try:
+                                outcome = await self._record_and_evaluate_trade(trade)
+                                expiry_dt = outcome["exit_time"] or expiry_dt
+                            except Exception as eval_err:
+                                logger.debug(f"Inline quant trade evaluation error: {eval_err}")
+                                self.trades.append(trade)
+                        else:
+                            self.trades.append(trade)
+
+                        active_positions[pos_key] = {
+                            "symbol": symbol,
+                            "direction": sig.direction,
+                            "volume": float(sizing.recommended_lots or 0.1),
+                            "entry_price": float(entry_price),
+                            "sl": float(stop_loss),
+                            "source_strategy_id": sid,
+                            "slot_decay_eligible": sid == "connors_rsi2_equity",
+                            "expiry": expiry_dt,
+                        }
+
+                    if run_ai and ai_symbols:
+                        await self._run_ai_confluence_step(session, ai_symbols, current_time, active_positions)
+
+        logger.debug(
+            f"Quant/Hybrid Full Mode ({decision_mode}) generated {len(self.trades)} trades across {len(all_symbols)} symbols."
         )
 
+    async def _run_ai_confluence_step(
+        self,
+        session: Any,
+        symbols: List[str],
+        current_time: datetime,
+        active_positions: Dict[str, Dict[str, Any]],
+    ) -> None:
         from monika.application.analysis.calculators.confluence_calculator import calculate_confluence
         from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
         from monika.application.analysis.calculators.regime_classifier import classify_market_regime
         from monika.application.analysis.calculators.unified_threshold_calculator import (
             compute_unified_confluence_threshold,
+        )
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
+
+        for symbol in symbols:
+            if any(
+                v.get("symbol") == symbol and v.get("expiry", current_time) > current_time
+                for v in active_positions.values()
+            ):
+                continue
+
+            is_eq = is_equity_cfd_symbol(symbol)
+            tf_query = "D1" if is_eq else "H1"
+            bar_cutoff = current_time - (timedelta(days=1) if is_eq else timedelta(hours=1))
+            max_stale_secs = 96 * 3600 if is_eq else 14400
+            sym_aliases = symbol_query_aliases(symbol)
+            sym_filter = PriceOHLCV.symbol.in_(sym_aliases) if len(sym_aliases) > 1 else (PriceOHLCV.symbol == symbol)
+
+            latest_bar = (
+                await session.execute(
+                    select(PriceOHLCV)
+                    .where(sym_filter)
+                    .where(PriceOHLCV.timeframe == tf_query)
+                    .where(PriceOHLCV.timestamp <= bar_cutoff)
+                    .order_by(PriceOHLCV.timestamp.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+            if not latest_bar:
+                continue
+
+            bar_ts = (
+                latest_bar.timestamp.replace(tzinfo=timezone.utc)
+                if latest_bar.timestamp.tzinfo is None
+                else latest_bar.timestamp
+            )
+            if (current_time - bar_ts).total_seconds() > max_stale_secs:
+                continue
+
+            try:
+                conf_res = await calculate_confluence(
+                    session=session,
+                    symbol=symbol,
+                    entry_price=latest_bar.close,
+                    settings=self.settings,
+                    as_of=current_time,
+                )
+                buy_score = conf_res.get("buy_potential_score", 0)
+                sell_score = conf_res.get("sell_potential_score", 0)
+                dom_dir = conf_res.get("dominant_direction")
+                if dom_dir is None:
+                    dom_dir = (
+                        "buy" if buy_score >= sell_score + 2 else ("sell" if sell_score >= buy_score + 2 else "neutral")
+                    )
+                dom_dir_norm = str(dom_dir).lower()
+                if dom_dir_norm == "buy":
+                    direction = "buy"
+                    confluence_score = buy_score
+                elif dom_dir_norm == "sell":
+                    direction = "sell"
+                    confluence_score = sell_score
+                else:
+                    direction = "neutral"
+                    confluence_score = max(buy_score, sell_score)
+            except Exception as e:
+                logger.debug(f"Point-in-time confluence calc failed for {symbol}: {e}")
+                confluence_score = 0
+                direction = "neutral"
+
+            if direction not in ("buy", "sell"):
+                continue
+
+            try:
+                req_threshold, _ = await compute_unified_confluence_threshold(
+                    session, symbol, self.settings, as_of=current_time, is_backtest=True
+                )
+            except Exception:
+                req_threshold = 7
+
+            try:
+                regime_data = await classify_market_regime(session, symbol, self.settings, as_of=current_time)
+                if regime_data.get("regime") == "VOLATILE_CHOP" or regime_data.get("volatility_chop", {}).get(
+                    "chop_block"
+                ):
+                    continue
+            except Exception:
+                pass
+
+            if confluence_score < req_threshold:
+                continue
+
+            next_bar = (
+                await session.execute(
+                    select(PriceOHLCV)
+                    .where(sym_filter)
+                    .where(PriceOHLCV.timeframe == tf_query)
+                    .where(PriceOHLCV.timestamp >= current_time)
+                    .order_by(PriceOHLCV.timestamp.asc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if not next_bar:
+                continue
+
+            entry_price = float(next_bar.open)
+            adr_ctx = await compute_daily_range_context(session, symbol, self.settings, as_of=current_time)
+            sl_dist = 0.0
+            if adr_ctx and "error" not in adr_ctx:
+                if adr_ctx.get("target_sl_max_distance"):
+                    sl_dist = float(adr_ctx["target_sl_max_distance"])
+                elif adr_ctx.get("adr", 0.0) > 0:
+                    sl_adr_pct = float(
+                        self.settings.get("trading", {}).get("risk", {}).get("intraday_max_sl_adr_pct", 0.75)
+                    )
+                    sl_dist = float(adr_ctx["adr"]) * sl_adr_pct
+            if sl_dist <= 0:
+                sl_dist = entry_price * 0.0075
+            tp_dist = round(sl_dist * 1.8, 6)
+
+            if direction == "buy":
+                stop_loss = entry_price - sl_dist
+                take_profit = entry_price + tp_dist
+            else:
+                stop_loss = entry_price + sl_dist
+                take_profit = entry_price - tp_dist
+
+            sizing = await self.sizer.calculate_with_session(
+                session=session,
+                symbol=symbol,
+                direction=direction,
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                account_equity=self.equity,
+                is_paper=True,
+                as_of=current_time,
+                is_backtest=True,
+            )
+            if not sizing.is_valid or sizing.recommended_lots <= 0:
+                continue
+
+            if self.gate is not None and self.settings.get("backtest", {}).get("enforce_risk_gate", True):
+                try:
+                    from types import SimpleNamespace
+
+                    sim_analysis = SimpleNamespace(
+                        symbol=symbol,
+                        decision=direction,
+                        confluence_score=confluence_score,
+                        confidence=0.80,
+                        priced_in_score=3,
+                        decision_source="point_in_time_pipeline",
+                        entry_price=entry_price,
+                        stop_loss=stop_loss,
+                        take_profit=take_profit,
+                    )
+                    verdict = await self.gate.check(
+                        session=session,
+                        symbol=symbol,
+                        direction=direction,
+                        sizing=sizing,
+                        account_equity=self.equity,
+                        analysis=sim_analysis,
+                        as_of=current_time,
+                        simulated_positions=self._active_positions_snapshot(active_positions, current_time),
+                        simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
+                        simulated_equity=self.equity,
+                        is_backtest=True,
+                    )
+                    if not verdict.approved:
+                        logger.debug(f"RiskGate rejected backtest trade {symbol}: {verdict.rejection_reasons}")
+                        continue
+                except Exception as gate_err:
+                    logger.warning(f"RiskGate check in backtest failed closed: {gate_err}")
+                    continue
+
+            trade = BacktestTrade(
+                symbol=symbol,
+                direction=direction,
+                entry_time=current_time,
+                entry_price=entry_price,
+                stop_loss=stop_loss,
+                take_profit=take_profit,
+                confidence=80,
+                confluence_score=confluence_score,
+                rationale=f"Point-in-time confluence={confluence_score} (req={req_threshold})",
+                model_used="point_in_time_pipeline",
+            )
+            trade.executed_lots = sizing.recommended_lots
+            expiry_dt = current_time + timedelta(hours=72)
+            if self._evaluator is not None:
+                try:
+                    outcome = await self._record_and_evaluate_trade(trade)
+                    expiry_dt = outcome["exit_time"] or expiry_dt
+                except Exception as eval_err:
+                    logger.debug(f"Inline trade evaluation error: {eval_err}")
+                    self.trades.append(trade)
+            else:
+                self.trades.append(trade)
+            active_positions[symbol] = {
+                "symbol": symbol,
+                "direction": direction,
+                "volume": float(sizing.recommended_lots or 0.1),
+                "entry_price": float(entry_price),
+                "sl": float(stop_loss),
+                "expiry": expiry_dt,
+            }
+
+    async def _run_full_mode(self):
+        """
+        Step-by-step point-in-time simulation adhering strictly to clock abstraction
+        and database temporal limits (WHERE timestamp <= as_of_time).
+        """
+        trading_cfg = self.settings.get("trading", {})
+        decision_mode = str(trading_cfg.get("decision_mode") or "ai_only").strip().lower()
+        profile_name = str(trading_cfg.get("strategy_profile") or "ai_only").strip().lower()
+
+        if decision_mode in ("quant_profile", "hybrid") or profile_name != "ai_only":
+            await self._run_quant_profile_full_mode(decision_mode)
+            return
+
+        logger.debug(f"Running Full Mode (Point-in-Time Pipeline) from {self.start_date} to {self.end_date}")
+        symbols = self.symbols or trading_cfg.get(
+            "asset_universe", ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "XAUUSD", "BTCUSD"]
         )
 
         current_time = self.start_date
@@ -329,246 +894,7 @@ class PointInTimeBacktestEngine:
             while current_time <= self.end_date:
                 self._settle_trades_up_to(current_time)
                 with clock.frozen_time(current_time):
-                    for symbol in symbols:
-                        # Check if symbol already has an active position in simulation
-                        if symbol in active_positions and active_positions[symbol]["expiry"] > current_time:
-                            continue
-
-                        # Point-in-time price query (Zero Lookahead: completed bars before current_time)
-                        # For an H1 bar, timestamp is the open time; it closes 1 hour later.
-                        # Bar must be fully completed at current_time to avoid lookahead bias.
-                        bar_cutoff = current_time - timedelta(hours=1)
-                        latest_bar = (
-                            await session.execute(
-                                select(PriceOHLCV)
-                                .where(PriceOHLCV.symbol == symbol)
-                                .where(PriceOHLCV.timeframe == "H1")
-                                .where(PriceOHLCV.timestamp <= bar_cutoff)
-                                .order_by(PriceOHLCV.timestamp.desc())
-                                .limit(1)
-                            )
-                        ).scalar_one_or_none()
-
-                        if not latest_bar:
-                            continue
-
-                        # Check staleness: if latest bar is > 4 hours older than current_time, skip
-                        bar_ts = (
-                            latest_bar.timestamp.replace(tzinfo=timezone.utc)
-                            if latest_bar.timestamp.tzinfo is None
-                            else latest_bar.timestamp
-                        )
-                        if (current_time - bar_ts).total_seconds() > 14400:
-                            continue
-
-                        # 1. Confluence calculation as of current_time (Zero Lookahead)
-                        try:
-                            conf_res = await calculate_confluence(
-                                session=session,
-                                symbol=symbol,
-                                entry_price=latest_bar.close,
-                                settings=self.settings,
-                                as_of=current_time,
-                            )
-                            buy_score = conf_res.get("buy_potential_score", 0)
-                            sell_score = conf_res.get("sell_potential_score", 0)
-                            dom_dir = conf_res.get("dominant_direction")
-                            if dom_dir is None:
-                                dom_dir = (
-                                    "buy"
-                                    if buy_score >= sell_score + 2
-                                    else ("sell" if sell_score >= buy_score + 2 else "neutral")
-                                )
-                            dom_dir_norm = str(dom_dir).lower()
-                            if dom_dir_norm == "buy":
-                                direction = "buy"
-                                confluence_score = buy_score
-                            elif dom_dir_norm == "sell":
-                                direction = "sell"
-                                confluence_score = sell_score
-                            else:
-                                direction = "neutral"
-                                confluence_score = max(buy_score, sell_score)
-                        except Exception as e:
-                            logger.debug(f"Point-in-time confluence calc failed for {symbol}: {e}")
-                            confluence_score = 0
-                            direction = "neutral"
-
-                        if direction not in ("buy", "sell"):
-                            continue
-
-                        # 2. Unified threshold requirement as of current_time
-                        try:
-                            req_threshold, _ = await compute_unified_confluence_threshold(
-                                session, symbol, self.settings, as_of=current_time, is_backtest=True
-                            )
-                        except Exception:
-                            req_threshold = 7
-
-                        # 3. Market regime filter as of current_time
-                        try:
-                            regime_data = await classify_market_regime(
-                                session, symbol, self.settings, as_of=current_time
-                            )
-                            if regime_data.get("regime") == "VOLATILE_CHOP" or regime_data.get(
-                                "volatility_chop", {}
-                            ).get("chop_block"):
-                                continue
-                        except Exception:
-                            pass
-
-                        if confluence_score >= req_threshold:
-                            from monika.application.backtest.outcome_evaluator import DEFAULT_FRICTION_PROFILE
-                            from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS
-
-                            spec = DEFAULT_INSTRUMENTS.get(symbol)
-                            if spec:
-                                pip_sz = getattr(spec, "pip_size", 0.0001)
-                            elif "XAU" in symbol or "JPY" in symbol:
-                                pip_sz = 0.01
-                            elif "BTC" in symbol:
-                                pip_sz = 1.0
-                            else:
-                                pip_sz = 0.0001
-
-                            sym_prof = DEFAULT_FRICTION_PROFILE.get(symbol, {"spread_pips": 1.5, "slippage_pips": 0.5})
-                            spread_cost = sym_prof.get("spread_pips", 1.5) * pip_sz
-                            slip_cost = sym_prof.get("slippage_pips", 0.5) * pip_sz
-
-                            # Query execution bar (Zero-lookahead: next bar open beginning at or after current_time)
-                            next_bar = (
-                                await session.execute(
-                                    select(PriceOHLCV)
-                                    .where(PriceOHLCV.symbol == symbol)
-                                    .where(PriceOHLCV.timeframe == "H1")
-                                    .where(PriceOHLCV.timestamp >= current_time)
-                                    .order_by(PriceOHLCV.timestamp.asc())
-                                    .limit(1)
-                                )
-                            ).scalar_one_or_none()
-
-                            if not next_bar:
-                                # Fail-closed: require next bar for point-in-time execution
-                                continue
-
-                            entry_price = float(next_bar.open)
-
-                            # Harmonize SL/TP with Decision A3 (target_sl_max_distance / 0.75 * ADR + 1.8x R:R)
-                            adr_ctx = await compute_daily_range_context(
-                                session, symbol, self.settings, as_of=current_time
-                            )
-                            sl_dist = 0.0
-                            if adr_ctx and "error" not in adr_ctx:
-                                if adr_ctx.get("target_sl_max_distance"):
-                                    sl_dist = float(adr_ctx["target_sl_max_distance"])
-                                elif adr_ctx.get("adr", 0.0) > 0:
-                                    sl_adr_pct = float(
-                                        self.settings.get("trading", {})
-                                        .get("risk", {})
-                                        .get("intraday_max_sl_adr_pct", 0.75)
-                                    )
-                                    sl_dist = float(adr_ctx["adr"]) * sl_adr_pct
-                            if sl_dist <= 0:
-                                sl_dist = entry_price * 0.0075
-                            tp_dist = round(sl_dist * 1.8, 6)
-
-                            if direction == "buy":
-                                stop_loss = entry_price - sl_dist
-                                take_profit = entry_price + tp_dist
-                            else:
-                                stop_loss = entry_price + sl_dist
-                                take_profit = entry_price - tp_dist
-
-                            # Position sizing simulation with point-in-time session
-                            sizing = await self.sizer.calculate_with_session(
-                                session=session,
-                                symbol=symbol,
-                                direction=direction,
-                                entry_price=entry_price,
-                                stop_loss=stop_loss,
-                                take_profit=take_profit,
-                                account_equity=self.equity,
-                                is_paper=True,
-                                as_of=current_time,
-                                is_backtest=True,
-                            )
-
-                            if not sizing.is_valid or sizing.recommended_lots <= 0:
-                                continue
-
-                            # 4. RiskGate validation (enabled by default for backtest parity)
-                            if self.gate is not None and self.settings.get("backtest", {}).get(
-                                "enforce_risk_gate", True
-                            ):
-                                try:
-                                    from types import SimpleNamespace
-
-                                    sim_analysis = SimpleNamespace(
-                                        symbol=symbol,
-                                        decision=direction,
-                                        confluence_score=confluence_score,
-                                        confidence=0.80,
-                                        priced_in_score=3,
-                                        decision_source="point_in_time_pipeline",
-                                        entry_price=entry_price,
-                                        stop_loss=stop_loss,
-                                        take_profit=take_profit,
-                                    )
-                                    verdict = await self.gate.check(
-                                        session=session,
-                                        symbol=symbol,
-                                        direction=direction,
-                                        sizing=sizing,
-                                        account_equity=self.equity,
-                                        analysis=sim_analysis,
-                                        as_of=current_time,
-                                        simulated_positions=self._active_positions_snapshot(
-                                            active_positions, current_time
-                                        ),
-                                        simulated_daily_pnl=self._get_daily_pnl_for_dt(current_time),
-                                        simulated_equity=self.equity,
-                                        is_backtest=True,
-                                    )
-                                    if not verdict.approved:
-                                        logger.debug(
-                                            f"RiskGate rejected backtest trade {symbol}: {verdict.rejection_reasons}"
-                                        )
-                                        continue
-                                except Exception as gate_err:
-                                    logger.warning(f"RiskGate check in backtest failed closed: {gate_err}")
-                                    continue
-
-                            trade = BacktestTrade(
-                                symbol=symbol,
-                                direction=direction,
-                                entry_time=current_time,
-                                entry_price=entry_price,
-                                stop_loss=stop_loss,
-                                take_profit=take_profit,
-                                confidence=80,
-                                confluence_score=confluence_score,
-                                rationale=f"Point-in-time confluence={confluence_score} (req={req_threshold})",
-                                model_used="point_in_time_pipeline",
-                            )
-                            trade.executed_lots = sizing.recommended_lots
-                            expiry_dt = current_time + timedelta(hours=72)
-                            if self._evaluator is not None:
-                                try:
-                                    outcome = await self._record_and_evaluate_trade(trade)
-                                    expiry_dt = outcome["exit_time"] or expiry_dt
-                                except Exception as eval_err:
-                                    logger.debug(f"Inline trade evaluation error: {eval_err}")
-                                    self.trades.append(trade)
-                            else:
-                                self.trades.append(trade)
-                            active_positions[symbol] = {
-                                "symbol": symbol,
-                                "direction": direction,
-                                "volume": float(sizing.recommended_lots or 0.1),
-                                "entry_price": float(entry_price),
-                                "sl": float(stop_loss),
-                                "expiry": expiry_dt,
-                            }
+                    await self._run_ai_confluence_step(session, symbols, current_time, active_positions)
 
                 current_time += timedelta(hours=self.step_hours)
 

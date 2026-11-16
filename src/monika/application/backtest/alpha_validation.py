@@ -53,6 +53,7 @@ def validate_alpha(
     cost_multiplier: float = 2.0,
     max_directional_threshold: float = 0.85,
     initial_equity: float = 10000.0,
+    directional_bias_exempt: Optional[bool] = None,
 ) -> AlphaValidation:
     """
     Validate trade sequence against directional bias, split-sample consistency, and fee stress.
@@ -63,6 +64,8 @@ def validate_alpha(
         cost_multiplier: Stress test multiplier for commission and slippage friction (default 2.0x).
         max_directional_threshold: Maximum allowed fraction of unidirectional trades (default 0.85).
         initial_equity: Initial account equity in dollars for converting percentage PnL (default 10000.0).
+        directional_bias_exempt: Skip <85% single-direction check for regime-gated long-only equity strategies
+            (e.g. Connors RSI2 US Equity mean-reversion inside US500 > SMA50).
     """
     if not trades:
         return AlphaValidation(
@@ -76,6 +79,34 @@ def validate_alpha(
             stress_pnl=0.0,
             details="No trades to evaluate.",
         )
+
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+    if directional_bias_exempt is None:
+        eq_mr_strategies = {"connors_rsi2_equity"}
+        raw_sids = {
+            str(
+                getattr(t, "source_strategy_id", None)
+                or getattr(t, "strategy_id", None)
+                or ((t.get("strategy_id") or t.get("source_strategy_id")) if isinstance(t, dict) else "")
+                or ""
+            )
+            .strip()
+            .lower()
+            for t in trades
+        }
+        non_empty_sids = {s for s in raw_sids if s}
+        if non_empty_sids and non_empty_sids.issubset(eq_mr_strategies):
+            directional_bias_exempt = True
+        else:
+            raw_syms = {
+                str(getattr(t, "symbol", None) or (t.get("symbol") if isinstance(t, dict) else "") or "")
+                .strip()
+                .upper()
+                for t in trades
+            }
+            non_empty_syms = {s for s in raw_syms if s}
+            directional_bias_exempt = bool(non_empty_syms and all(is_equity_cfd_symbol(s) for s in non_empty_syms))
 
     # 1. Directional Imbalance Check
     directions = []
@@ -91,7 +122,7 @@ def validate_alpha(
         sell_count = sum(1 for d in directions if "SELL" in d or "SHORT" in d)
         max_dir_count = max(buy_count, sell_count)
         max_dir_pct = round(max_dir_count / len(directions), 3)
-        directional_ok = max_dir_pct <= max_directional_threshold
+        directional_ok = True if directional_bias_exempt else (max_dir_pct <= max_directional_threshold)
     else:
         max_dir_pct = 0.5
         directional_ok = True
@@ -151,19 +182,32 @@ def validate_alpha(
         # Estimate cost or commission realistically based on asset profile
         comm = getattr(t, "commission", None)
         if comm is None and isinstance(t, dict):
-            comm = t.get("commission", 0.0)
+            comm = t.get("commission")
         if comm is None:
             comm = getattr(t, "friction_usd", None)
+            if comm is None and isinstance(t, dict):
+                comm = t.get("friction_usd")
         if comm is None:
-            sym = getattr(t, "symbol", None) or (t.get("symbol") if isinstance(t, dict) else None)
-            lots = float(getattr(t, "executed_lots", getattr(t, "lots", 0.1)) or 0.1)
+            sym = t.get("symbol") if isinstance(t, dict) else getattr(t, "symbol", None)
+            raw_lots = (
+                (t.get("executed_lots") if t.get("executed_lots") is not None else t.get("lots"))
+                if isinstance(t, dict)
+                else getattr(t, "executed_lots", getattr(t, "lots", None))
+            )
+            lots = float(raw_lots if raw_lots is not None else 0.1)
             if sym:
                 from monika.application.backtest.outcome_evaluator import ASSET_FRICTION_PROFILE
+                from monika.domain.risk.position_sizing import get_instrument_spec
 
-                profile = ASSET_FRICTION_PROFILE.get(str(sym).upper(), {"spread_pips": 1.5, "slippage_pips": 0.5})
-                # Cost per lot in USD: forex pip ~$10, crypto ~$1, metals ~$1 (100 oz * $0.01 pip)
                 sym_u = str(sym).upper()
-                pip_val = 1.0 if any(c in sym_u for c in ("BTC", "ETH", "SOL", "XAU", "GOLD")) else 10.0
+                default_prof = (
+                    {"spread_pips": 2.0, "slippage_pips": 1.0}
+                    if is_equity_cfd_symbol(sym_u)
+                    else {"spread_pips": 1.5, "slippage_pips": 0.5}
+                )
+                profile = ASSET_FRICTION_PROFILE.get(sym_u, default_prof)
+                spec = get_instrument_spec(sym_u)
+                pip_val = float(getattr(spec, "pip_value_per_lot", 10.0) or 10.0)
                 total_pips = float(profile.get("spread_pips", 1.5)) + float(profile.get("slippage_pips", 0.5))
                 comm = total_pips * pip_val * lots
             else:

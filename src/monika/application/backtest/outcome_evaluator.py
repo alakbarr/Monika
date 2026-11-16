@@ -9,13 +9,14 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import select
 
-from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
+from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS, get_instrument_spec
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import BacktestTrade, PriceOHLCV
 
 logger = logging.getLogger("TradingAgent.OutcomeEvaluator")
 
-# Realistic broker market friction profile across asset classes (FX, Metals, Energy, Crypto)
+# Realistic broker market friction profile across asset classes (FX, Metals, Energy, Crypto, Indices)
 ASSET_FRICTION_PROFILE = {
     # Major & Minor FX
     "EURUSD": {"spread_pips": 1.2, "slippage_pips": 0.4},
@@ -27,17 +28,27 @@ ASSET_FRICTION_PROFILE = {
     "USDCHF": {"spread_pips": 1.5, "slippage_pips": 0.5},
     "EURJPY": {"spread_pips": 1.8, "slippage_pips": 0.6},
     "GBPJPY": {"spread_pips": 2.2, "slippage_pips": 0.8},
-    # Commodities & Metals
+    # Commodities & Metals & Indices
     "XAUUSD": {"spread_pips": 30.0, "slippage_pips": 10.0},
     "XAGUSD": {"spread_pips": 3.0, "slippage_pips": 1.5},
     "XTIUSD": {"spread_pips": 4.0, "slippage_pips": 2.0},
     "XBRUSD": {"spread_pips": 4.0, "slippage_pips": 2.0},
+    "US500": {"spread_pips": 0.5, "slippage_pips": 0.2},
     # Crypto (wider spreads + volatility slippage)
     "BTCUSD": {"spread_pips": 20.0, "slippage_pips": 10.0},
     "ETHUSD": {"spread_pips": 15.0, "slippage_pips": 8.0},
     "SOLUSD": {"spread_pips": 12.0, "slippage_pips": 6.0},
 }
 DEFAULT_FRICTION_PROFILE = ASSET_FRICTION_PROFILE
+
+
+def _default_friction_for_symbol(symbol: str, friction_map: Dict[str, Dict[str, float]]) -> Dict[str, float]:
+    sym_u = (symbol or "").upper()
+    if sym_u in friction_map:
+        return friction_map[sym_u]
+    if is_equity_cfd_symbol(sym_u):
+        return {"spread_pips": 2.0, "slippage_pips": 1.0}
+    return {"spread_pips": 1.5, "slippage_pips": 0.5}
 
 
 class OutcomeEvaluator:
@@ -50,7 +61,8 @@ class OutcomeEvaluator:
         settings: Optional[Dict[str, Any]] = None,
         apply_costs: bool = True,
     ):
-        bt_cfg = (settings or {}).get("backtest", {})
+        self.settings = dict(settings or {})
+        bt_cfg = self.settings.get("backtest", {})
         self.max_holding_hours = bt_cfg.get("max_holding_hours", max_holding_hours)
         self.latency_ms = bt_cfg.get("latency_ms", latency_ms)
         self.commission_per_lot_usd = bt_cfg.get("commission_per_lot_usd", commission_per_lot_usd)
@@ -69,7 +81,7 @@ class OutcomeEvaluator:
         """Return standardized contract size for an asset."""
         sym = (symbol or "").upper().replace("/", "")
         if "XTI" in sym or "WTI" in sym:
-            return 100.0
+            return 1000.0
         if "XBR" in sym or "BRENT" in sym:
             return 1000.0
         if "XAU" in sym:
@@ -84,9 +96,11 @@ class OutcomeEvaluator:
             return 1.0
         if "US500" in sym or "SPX500" in sym:
             return 10.0
+        if is_equity_cfd_symbol(sym):
+            return 100.0
         if sym in DEFAULT_INSTRUMENTS:
             return float(DEFAULT_INSTRUMENTS[sym].contract_size)
-        return 100_000.0
+        return float(get_instrument_spec(symbol).contract_size)
 
     _get_contract_size = get_contract_size
 
@@ -207,9 +221,12 @@ class OutcomeEvaluator:
         risk_gate: Optional[Any] = None,
         simulate_guardian: bool = False,
         atr_pips: Optional[float] = None,
+        timeframe: Optional[str] = None,
+        exit_mode: Optional[str] = None,
+        max_holding_hours: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
-        Evaluate a trade against historical H1 OHLCV data.
+        Evaluate a trade against historical OHLCV data (H1 default, or M15/H4/D1 per strategy exit mode).
         Returns outcome details including pips, percentage, dollar PnL, and cost friction.
         """
         if apply_costs is None:
@@ -236,18 +253,92 @@ class OutcomeEvaluator:
                     "friction_pips": 0.0,
                 }
 
-        end_time = trade_entry_time + timedelta(hours=self.max_holding_hours)
+        strat_id = str(getattr(trade, "source_strategy_id", "") or "").lower()
+        eff_exit_mode = exit_mode
+        if eff_exit_mode is None:
+            if strat_id == "connors_rsi2_equity":
+                eff_exit_mode = "equity_sma5_d1"
+            elif strat_id == "asia_brk_metals":
+                eff_exit_mode = "metals_m15_be65"
+            elif strat_id == "metals_donchian_trend":
+                eff_exit_mode = "metals_h4_ema20_trail"
+
+        if timeframe:
+            req_tf = timeframe.upper()
+        elif eff_exit_mode == "equity_sma5_d1":
+            req_tf = "D1"
+        elif eff_exit_mode == "metals_m15_be65":
+            req_tf = "M15"
+        elif eff_exit_mode == "metals_h4_ema20_trail":
+            req_tf = "H4"
+        else:
+            req_tf = "H1"
+
+        if max_holding_hours is not None:
+            eff_hold_hours = int(max_holding_hours)
+        elif eff_exit_mode == "metals_h4_ema20_trail":
+            eff_hold_hours = 192
+        elif eff_exit_mode == "metals_m15_be65":
+            eff_hold_hours = 12
+        elif eff_exit_mode == "equity_sma5_d1":
+            eff_hold_hours = 24 * 14
+        else:
+            eff_hold_hours = int(self.max_holding_hours)
+
+        end_time = trade_entry_time + timedelta(hours=eff_hold_hours)
+        sym_aliases = symbol_query_aliases(trade.symbol)
+        sym_filter = PriceOHLCV.symbol.in_(sym_aliases) if len(sym_aliases) > 1 else (PriceOHLCV.symbol == trade.symbol)
 
         async with get_session() as session:
             stmt = (
                 select(PriceOHLCV)
-                .where(PriceOHLCV.symbol == trade.symbol)
-                .where(PriceOHLCV.timeframe == "H1")
+                .where(sym_filter)
+                .where(PriceOHLCV.timeframe == req_tf)
                 .where(PriceOHLCV.timestamp >= trade_entry_time)
                 .where(PriceOHLCV.timestamp <= end_time)
                 .order_by(PriceOHLCV.timestamp.asc())
             )
             bars = (await session.execute(stmt)).scalars().all()
+            if not bars and req_tf != "H1":
+                req_tf = "H1"
+                stmt_fb = (
+                    select(PriceOHLCV)
+                    .where(sym_filter)
+                    .where(PriceOHLCV.timeframe == "H1")
+                    .where(PriceOHLCV.timestamp >= trade_entry_time)
+                    .where(PriceOHLCV.timestamp <= end_time)
+                    .order_by(PriceOHLCV.timestamp.asc())
+                )
+                bars = (await session.execute(stmt_fb)).scalars().all()
+            elif not bars and is_equity_cfd_symbol(trade.symbol) and req_tf == "H1":
+                req_tf = "D1"
+                stmt_d1 = (
+                    select(PriceOHLCV)
+                    .where(sym_filter)
+                    .where(PriceOHLCV.timeframe == "D1")
+                    .where(PriceOHLCV.timestamp >= trade_entry_time)
+                    .where(PriceOHLCV.timestamp <= end_time)
+                    .order_by(PriceOHLCV.timestamp.asc())
+                )
+                bars = (await session.execute(stmt_d1)).scalars().all()
+
+            prior_bars: list[Any] = []
+            if bars and eff_exit_mode in ("equity_sma5_d1", "metals_h4_ema20_trail"):
+                stmt_prior = (
+                    select(PriceOHLCV)
+                    .where(sym_filter)
+                    .where(PriceOHLCV.timeframe == req_tf)
+                    .where(PriceOHLCV.timestamp < trade_entry_time)
+                    .order_by(PriceOHLCV.timestamp.desc())
+                    .limit(45)
+                )
+                raw_prior = list(reversed((await session.execute(stmt_prior)).scalars().all()))
+                prior_bars = [
+                    b
+                    for b in raw_prior
+                    if isinstance(getattr(b, "close", None), (int, float))
+                    and not isinstance(getattr(b, "close", None), bool)
+                ]
 
         if not bars:
             return {
@@ -262,22 +353,54 @@ class OutcomeEvaluator:
             }
 
         outcome = None
-        sym_profile = self.friction_profile.get(trade.symbol, {"spread_pips": 1.5, "slippage_pips": 0.5})
+        sym_profile = _default_friction_for_symbol(trade.symbol, self.friction_profile)
         spread_pips = sym_profile.get("spread_pips", 1.5)
-        spec = DEFAULT_INSTRUMENTS.get(trade.symbol)
-        if spec:
-            pip_size = getattr(spec, "pip_size", 0.0001)
-        elif "XAU" in trade.symbol or "JPY" in trade.symbol:
-            pip_size = 0.01
-        elif "BTC" in trade.symbol:
-            pip_size = 1.0
-        else:
-            pip_size = 0.0001
+        spec = get_instrument_spec(trade.symbol)
+        pip_size = float(getattr(spec, "pip_size", 0.0001) or 0.0001)
         spread_pip = spread_pips * pip_size
+
+        cur_sl = float(trade.stop_loss)
+        init_sl_dist = abs(float(trade.entry_price) - cur_sl)
+        is_buy = trade.direction.lower() == "buy"
+
+        # Precompute warmup indicators when running custom H4 EMA20 trail or Equity SMA5 D1
+        ema_period = 20
+        alpha_ema = 2.0 / (ema_period + 1.0)
+        ema_val: Optional[float] = None
+        trs_window: list[float] = []
+        if eff_exit_mode == "metals_h4_ema20_trail" and len(prior_bars) >= ema_period:
+            ema_val = sum(float(b.close) for b in prior_bars[:ema_period]) / float(ema_period)
+            for idx_p in range(1, len(prior_bars)):
+                cp, pp = prior_bars[idx_p], prior_bars[idx_p - 1]
+                trs_window.append(
+                    max(
+                        float(cp.high) - float(cp.low),
+                        abs(float(cp.high) - float(pp.close)),
+                        abs(float(cp.low) - float(pp.close)),
+                    )
+                )
+                if idx_p >= ema_period:
+                    ema_val = alpha_ema * float(cp.close) + (1.0 - alpha_ema) * ema_val
+
+        eq_closes: list[float] = [float(b.close) for b in prior_bars] if eff_exit_mode == "equity_sma5_d1" else []
+        prev_bar_close: Optional[float] = float(prior_bars[-1].close) if prior_bars else None
+        eq_days_held = 0
+        from zoneinfo import ZoneInfo
+
+        ny_tz = ZoneInfo("America/New_York")
+        open_ny_date = trade_entry_time.astimezone(ny_tz).date()
+        max_hold_days = int(
+            self.settings.get("trading", {})
+            .get("edge_strategy", {})
+            .get("strategies", {})
+            .get("connors_rsi2_equity", {})
+            .get("max_hold_trading_days", 8)
+        )
+
         for bar in bars:
+            bar_dt = bar.timestamp.replace(tzinfo=timezone.utc) if bar.timestamp.tzinfo is None else bar.timestamp
             # Simulated PositionGuardian Friday market close liquidation parity
             if simulate_guardian:
-                bar_dt = bar.timestamp
                 if (
                     bar_dt.weekday() == 4
                     and bar_dt.hour >= 20
@@ -285,11 +408,7 @@ class OutcomeEvaluator:
                     and "ETH" not in trade.symbol
                 ):
                     # R-4 parity: Friday close protection skips losing positions (close_if_profitable)
-                    unrealized_pnl = (
-                        (bar.close - trade.entry_price)
-                        if trade.direction.lower() == "buy"
-                        else (trade.entry_price - bar.close)
-                    )
+                    unrealized_pnl = (bar.close - trade.entry_price) if is_buy else (trade.entry_price - bar.close)
                     if unrealized_pnl > 0:
                         outcome = self._calculate_outcome(
                             trade,
@@ -302,16 +421,15 @@ class OutcomeEvaluator:
                         )
                         break
 
-            if trade.direction.lower() == "buy":
-                sl_hit = bar.low <= trade.stop_loss
+            if is_buy:
+                sl_hit = bar.low <= cur_sl
                 tp_hit = bar.high >= trade.take_profit
                 if sl_hit and tp_hit:
-                    # Intra-bar collision resolution: conservative worst-case (SL triggered first)
                     outcome = self._calculate_outcome(
                         trade,
                         bar.timestamp,
-                        trade.stop_loss,
-                        "sl_hit",
+                        cur_sl,
+                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
@@ -321,8 +439,8 @@ class OutcomeEvaluator:
                     outcome = self._calculate_outcome(
                         trade,
                         bar.timestamp,
-                        trade.stop_loss,
-                        "sl_hit",
+                        cur_sl,
+                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
@@ -339,19 +457,18 @@ class OutcomeEvaluator:
                         atr_pips=atr_pips,
                     )
                     break
-            elif trade.direction.lower() == "sell":
+            else:
                 # Posisi SELL ditutup pada harga ASK (Bid + Spread)
                 ask_high = bar.high + spread_pip
                 ask_low = bar.low + spread_pip
-                sl_hit = ask_high >= trade.stop_loss
+                sl_hit = ask_high >= cur_sl
                 tp_hit = ask_low <= trade.take_profit
                 if sl_hit and tp_hit:
-                    # Intra-bar collision resolution: conservative worst-case (SL triggered first)
                     outcome = self._calculate_outcome(
                         trade,
                         bar.timestamp,
-                        trade.stop_loss,
-                        "sl_hit",
+                        cur_sl,
+                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
@@ -361,8 +478,8 @@ class OutcomeEvaluator:
                     outcome = self._calculate_outcome(
                         trade,
                         bar.timestamp,
-                        trade.stop_loss,
-                        "sl_hit",
+                        cur_sl,
+                        "be_sl_hit" if cur_sl != float(trade.stop_loss) else "sl_hit",
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
@@ -374,6 +491,71 @@ class OutcomeEvaluator:
                         bar.timestamp,
                         trade.take_profit,
                         "tp_hit",
+                        bar=bar,
+                        apply_costs=apply_costs,
+                        atr_pips=atr_pips,
+                    )
+                    break
+
+            # Post-SL/TP bar close mechanics for custom exit strategies (strictly zero-lookahead)
+            if eff_exit_mode == "metals_m15_be65":
+                if init_sl_dist > 0:
+                    if is_buy and (float(bar.high) - float(trade.entry_price)) >= (0.65 * init_sl_dist):
+                        cur_sl = max(cur_sl, float(trade.entry_price) + 0.15 * init_sl_dist)
+                    elif not is_buy and (float(trade.entry_price) - float(bar.low)) >= (0.65 * init_sl_dist):
+                        cur_sl = min(cur_sl, float(trade.entry_price) - 0.15 * init_sl_dist)
+                age_h = (bar_dt - trade_entry_time).total_seconds() / 3600.0
+                if (bar_dt.weekday() == 4 and bar_dt.strftime("%H:%M") >= "20:30") or age_h >= eff_hold_hours:
+                    reason = "friday_close" if bar_dt.weekday() == 4 else "max_hold_12h"
+                    outcome = self._calculate_outcome(
+                        trade,
+                        bar.timestamp,
+                        float(bar.close),
+                        reason,
+                        bar=bar,
+                        apply_costs=apply_costs,
+                        atr_pips=atr_pips,
+                    )
+                    break
+            elif eff_exit_mode == "metals_h4_ema20_trail":
+                b_close = float(bar.close)
+                ref_prev = prev_bar_close if prev_bar_close is not None else b_close
+                trs_window.append(
+                    max(
+                        float(bar.high) - float(bar.low),
+                        abs(float(bar.high) - ref_prev),
+                        abs(float(bar.low) - ref_prev),
+                    )
+                )
+                prev_bar_close = b_close
+                ema_val = b_close if ema_val is None else (alpha_ema * b_close + (1.0 - alpha_ema) * ema_val)
+                if init_sl_dist > 0 and len(trs_window) >= 14:
+                    h4_atr = sum(trs_window[-14:]) / 14.0
+                    if is_buy and (float(bar.high) - float(trade.entry_price)) >= (1.2 * init_sl_dist):
+                        cand = ema_val - 0.5 * h4_atr
+                        if cand > cur_sl and cand < b_close:
+                            cur_sl = cand
+                    elif not is_buy and (float(trade.entry_price) - float(bar.low)) >= (1.2 * init_sl_dist):
+                        cand = ema_val + 0.5 * h4_atr
+                        if cand < cur_sl and cand > b_close:
+                            cur_sl = cand
+            elif eff_exit_mode == "equity_sma5_d1":
+                b_close = float(bar.close)
+                eq_closes.append(b_close)
+                if bar_dt.astimezone(ny_tz).date() > open_ny_date or bar_dt > trade_entry_time:
+                    eq_days_held += 1
+                sma5 = (sum(eq_closes[-5:]) / 5.0) if len(eq_closes) >= 5 else None
+                eq_reason: Optional[str] = None
+                if sma5 is not None and ((is_buy and b_close > sma5) or (not is_buy and b_close < sma5)):
+                    eq_reason = "equity_sma5_d1"
+                elif eq_days_held >= max_hold_days:
+                    eq_reason = "max_hold_d1"
+                if eq_reason:
+                    outcome = self._calculate_outcome(
+                        trade,
+                        bar.timestamp,
+                        b_close,
+                        eq_reason,
                         bar=bar,
                         apply_costs=apply_costs,
                         atr_pips=atr_pips,
@@ -399,13 +581,19 @@ class OutcomeEvaluator:
 
                 holding_hours = max(1.0, (outcome["exit_time"] - trade_entry_time).total_seconds() / 3600.0)
                 lots = getattr(trade, "executed_lots", None) or 0.1
+                cs = self._get_contract_size(trade.symbol)
                 swap = await estimate_swap_cost(
-                    trade.symbol, trade.direction, lots, holding_hours, start_time=trade_entry_time
+                    trade.symbol,
+                    trade.direction,
+                    lots,
+                    holding_hours,
+                    start_time=trade_entry_time,
+                    entry_price=trade.entry_price,
+                    contract_size=cs,
                 )
                 outcome["swap_cost_usd"] = round(swap, 2)
                 # Deduct swap from pnl_usd and update net pnl_pct
                 outcome["pnl_usd"] = round(outcome["pnl_usd"] + swap, 2)
-                cs = self._get_contract_size(trade.symbol)
                 notional = float(trade.entry_price or 0.0) * float(lots) * float(cs)
                 if notional > 0:
                     outcome["pnl_pct"] = round((outcome["pnl_usd"] / notional) * 100.0, 4)
@@ -473,36 +661,17 @@ class OutcomeEvaluator:
         if apply_costs is None:
             apply_costs = getattr(self, "apply_costs", True)
 
-        spec = DEFAULT_INSTRUMENTS.get(trade.symbol)
-        if spec:
-            pip_size = spec.pip_size
-            contract_size = spec.contract_size
-        elif "JPY" in trade.symbol:
-            pip_size = 0.01
-            contract_size = 100_000.0
-        elif "XAU" in trade.symbol:
-            pip_size = 0.01
-            contract_size = 100.0
-        elif "BTC" in trade.symbol:
-            pip_size = 1.0
-            contract_size = 1.0
-        elif "XTI" in trade.symbol or "WTI" in trade.symbol:
-            pip_size = 0.01
-            contract_size = 100.0
-        elif "XBR" in trade.symbol or "BRENT" in trade.symbol:
-            pip_size = 0.01
-            contract_size = 1_000.0
-        else:
-            pip_size = 0.0001
-            contract_size = 100_000.0
+        spec = get_instrument_spec(trade.symbol)
+        pip_size = float(getattr(spec, "pip_size", 0.0001) or 0.0001)
+        contract_size = self.get_contract_size(trade.symbol)
 
         # Realistic Weekend Gap Slippage Check (Non-crypto)
         if bar and getattr(bar, "open", None) is not None and "BTC" not in trade.symbol and "ETH" not in trade.symbol:
             # Check if bar opened with gap past stop loss
-            if trade.direction.lower() == "buy" and reason == "sl_hit":
+            if trade.direction.lower() == "buy" and reason in ("sl_hit", "be_sl_hit"):
                 if bar.open < trade.stop_loss:
                     exit_price = bar.open  # Gapped through SL -> filled at open price
-            elif trade.direction.lower() == "sell" and reason == "sl_hit":
+            elif trade.direction.lower() == "sell" and reason in ("sl_hit", "be_sl_hit"):
                 if bar.open > trade.stop_loss:
                     exit_price = bar.open  # Gapped through SL -> filled at open price
 
@@ -517,10 +686,8 @@ class OutcomeEvaluator:
         commission_usd = 0.0
         lots = getattr(trade, "executed_lots", None) or 0.1
         if apply_costs:
-            friction_cfg = self.friction_profile.get(
-                trade.symbol, {"spread_pips": getattr(spec, "stops_level_pips", 1.5) or 1.5, "slippage_pips": 0.5}
-            )
-            base_spread = friction_cfg.get("spread_pips", 1.5)
+            friction_cfg = _default_friction_for_symbol(trade.symbol, self.friction_profile)
+            base_spread = friction_cfg.get("spread_pips", getattr(spec, "stops_level_pips", 1.5) or 1.5)
             base_slippage = friction_cfg.get("slippage_pips", 0.5)
 
             # Session-aware and volatility-shock spread multiplier
@@ -536,7 +703,7 @@ class OutcomeEvaluator:
             # Latency model: execution latency delay induces micro-slippage penalty
             latency_slippage_pips = (self.latency_ms / 1000.0) * (base_slippage * 0.2)
 
-            if trade.direction.lower() == "sell" and reason in ("sl_hit", "tp_hit"):
+            if trade.direction.lower() == "sell" and reason in ("sl_hit", "be_sl_hit", "tp_hit"):
                 # Spread is already factored into Ask-based SL/TP exit trigger
                 friction_pips = effective_slippage + latency_slippage_pips
             else:
@@ -575,8 +742,13 @@ class OutcomeEvaluator:
         else:
             net_pnl_pct = 0.0
 
+        norm_exit_time = (
+            exit_time.replace(tzinfo=timezone.utc)
+            if isinstance(exit_time, datetime) and exit_time.tzinfo is None
+            else (exit_time.astimezone(timezone.utc) if isinstance(exit_time, datetime) else exit_time)
+        )
         return {
-            "exit_time": exit_time,
+            "exit_time": norm_exit_time,
             "exit_price": exit_price,
             "exit_reason": reason,
             "pnl_pips": round(net_pnl_pips, 1),
