@@ -6367,6 +6367,7 @@
 #### `technical_regime_calculator.py`
 - **Path**: [`src/monika/application/analysis/calculators/technical_regime_calculator.py`](src/monika/application/analysis/calculators/technical_regime_calculator.py)
 - **Top-Level Functions**:
+  - `async compute_ohlcv_indicator_snapshot(session: AsyncSession, symbol: str, timeframe: str, ...) -> Dict[str, Any]`: Compute verified OHLCV indicators (ATR_14, RSI_14, EMA_20, EMA_50, ADX_14) from completed bars
   - `async classify_market_regime(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: Composite regime: D1 trend strength (ADX) + H4 volatility expansion/contraction
   - `async compute_bollinger_donchian_chop(session, symbol: str, timeframe: str, ...) -> dict`
 
@@ -6517,7 +6518,7 @@
 #### `investment_judge.py`
 - **Path**: [`src/monika/application/analysis/debate/investment_judge.py`](src/monika/application/analysis/debate/investment_judge.py)
 - **Top-Level Functions**:
-  - `resolve_regime_weights(original_context: dict) -> dict`: Determine dynamic calibration weights based on market regime and VIX.
+  - `resolve_regime_weights(original_context: dict, fact_sheet: Optional[Any]) -> dict`: Determine dynamic calibration weights based on market regime, FactSheet classification, and VIX.
   - `compress_debate_trajectory(data: Any, max_text_len: int) -> Any`: Recursively compresses long narrative fields in debate payload while preserving numeric and key thesis fields.
   - `has_degraded_or_parse_error(payload: Any) -> bool`: Return True if a debate participant payload represents a fallback or parse failure.
   - `async evaluate_debate(client: BaseLLMClient, symbol: str, original_context: dict, ...) -> dict`
@@ -7108,9 +7109,9 @@
 - **Path**: [`src/monika/application/analysis/prefetch/stage2_prefetcher.py`](src/monika/application/analysis/prefetch/stage2_prefetcher.py)
 - **Classes**:
   - `class Stage2DataBundler`: Engine penyusun (bundler) data teknikal untuk 1 simbol ke dalam format teks tunggal.
-    - `__init__(session: AsyncSession, settings: Optional[dict], shared_global_cache: Optional[dict[str, Any]])`
+    - `__init__(session: AsyncSession, settings: Optional[dict], shared_global_cache: Optional[dict[str, Any]], ...)`
     - `get_symbol_precision(symbol: str) -> int` - *Determines price precision dynamically using InstrumentSpec with fallback.*
-    - `async fetch_bundle(symbol: str, cot_code: Optional[str]) -> tuple[str, dict]` - *Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total.*
+    - `async fetch_bundle(symbol: str, cot_code: Optional[str], read_only: Optional[bool]) -> tuple[str, dict]` - *Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total.*
 
 ### Folder: `src/monika/application/analysis/prefetch/news_digest` <a id="folder-srcmonikaapplicationanalysisprefetchnewsdigest"></a>
 
@@ -7543,7 +7544,7 @@
     - `summarize_consensus(biases: Dict[str, Any], dealing_range_pos: Optional[float]) -> Dict[str, Any]` - *Expose consensus summary dictionary with synergy_state and formatted_summary.*
 - **Top-Level Functions**:
   - `format_specialist_consensus_summary(summary: Dict[str, Any]) -> str`: Format human-readable specialist consensus summary highlighting synergy vs crowding.
-  - `compute_specialist_consensus_summary(biases: Dict[str, Any], dealing_range_pos: Optional[float]) -> Dict[str, Any]`: Compute specialist consensus and institutional synergy classification.
+  - `compute_specialist_consensus_summary(biases: Dict[str, Any], dealing_range_pos: Optional[float], retail_long_pct: Optional[float], ...) -> Dict[str, Any]`: Compute specialist consensus and institutional synergy classification.
 
 #### `specialist_pipeline.py`
 - **Path**: [`src/monika/application/analysis/stages/per_asset/specialist_pipeline.py`](src/monika/application/analysis/stages/per_asset/specialist_pipeline.py)
@@ -11292,7 +11293,7 @@
     - `sanitize_strategy_code(code_str: str) -> str` - *Code sanitization and AST repair delegated to synthesis_validator.*
     - `compile_strategy_class_detailed(code_str: str, class_name: str) -> tuple[Optional[Type[EdgeStrategy]], str]` - *Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.*
     - `compile_strategy_class(code_str: str, class_name: str) -> Optional[Type[EdgeStrategy]]` - *Compiles sanitized code in a restricted namespace and retrieves the EdgeStrategy subclass.*
-    - `run_backtest_sandbox(strategy_cls: Type[EdgeStrategy], symbol: str, simulated_returns: Optional[List[float]]) -> Dict[str, float]` - *Tests the strategy in an institutional backtest sandbox.*
+    - `run_backtest_sandbox(strategy_cls: Type[EdgeStrategy], symbol: str, simulated_returns: Optional[List[float]], ...) -> Dict[str, float]` - *Tests the strategy in an institutional backtest sandbox.*
     - `async run_historical_simulation(strategy_cls: Type[EdgeStrategy], symbol: str, lookback_candles: int, ...) -> List[float]` - *Simulates candidate EdgeStrategy bar-by-bar across real historical PriceOHLCV candles*
     - `run_walk_forward_validation(strategy_cls: Type[EdgeStrategy], symbol: str, returns: Optional[List[float]], ...) -> Dict[str, Any]` - *Institutional Walk-Forward Validation.*
     - `async synthesize_code(symbol: str, concept: str) -> Optional[tuple[str, str, str]]` - *Synthesizes code for a new EdgeStrategy subclass.*

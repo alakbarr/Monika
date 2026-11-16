@@ -2485,6 +2485,8 @@ Monika/
 │   │   ├── test_paper_incubation_loop.py
 │   │   ├── test_per_asset_stage.py
 │   │   ├── test_per_asset_stage_recovery.py
+│   │   ├── test_phase2_accuracy_and_calibration.py
+│   │   ├── test_phase3_prompts_and_debate.py
 │   │   ├── test_phase4_trading_pipeline_consistency.py
 │   │   ├── test_pipeline_defensive_bias_fixes.py
 │   │   ├── test_pipeline_plugins.py
@@ -2576,6 +2578,7 @@ Monika/
 │   │   ├── test_outcome_evaluator_dynamic_friction.py
 │   │   ├── test_outcome_evaluator_realism.py
 │   │   ├── test_performance_metrics.py
+│   │   ├── test_phase4_backtest_ground_truth_and_synthesis.py
 │   │   ├── test_point_in_time_engine.py
 │   │   ├── test_point_in_time_full_mode.py
 │   │   ├── test_purged_wfe_and_pbo.py
@@ -3029,6 +3032,7 @@ Monika/
 │   │   │   │   ├── harness/
 │   │   │   │   │   ├── test_batch_planner_file_barriers.py
 │   │   │   │   │   ├── test_phase1_cache_and_overflow.py
+│   │   │   │   │   ├── test_phase1_harness_resilience.py
 │   │   │   │   │   ├── test_phase3_subagents_taskboard_plan_cron_skills.py
 │   │   │   │   │   ├── test_phase4_di_ws_otlp_evals.py
 │   │   │   │   │   ├── test_pre_execution_observed_gate.py
@@ -3351,6 +3355,7 @@ Monika/
 │   ├── architecture/
 │   │   └── OVERVIEW.md
 │   ├── designs/
+│   │   ├── ai_analysis_accuracy_pipeline.md
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
@@ -3462,4 +3467,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 300 | **Total Tracked Files**: 3132
+**Total Tracked Directories**: 300 | **Total Tracked Files**: 3137
