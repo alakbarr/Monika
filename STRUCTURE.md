@@ -892,7 +892,8 @@ Monika/
 │       │   │   ├── role_profiles.py
 │       │   │   ├── schemas.py
 │       │   │   ├── security.py
-│       │   │   └── settings.py
+│       │   │   ├── settings.py
+│       │   │   └── strategy_profiles.py
 │       │   ├── contracts/
 │       │   │   ├── __init__.py
 │       │   │   └── plugin.py
@@ -1792,6 +1793,7 @@ Monika/
 │       │   │   │   │   ├── 0019_add_idempotency_in_flight.py
 │       │   │   │   │   ├── 0020_add_session_stream_index.py
 │       │   │   │   │   ├── 0021_add_harness_experience_records.py
+│       │   │   │   │   ├── 0022_add_strategy_attribution_and_slot_scope.py
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   └── c83c5e451412_sync_schema_indexes_types_and_.py
 │       │   │   │   ├── __init__.py
@@ -2623,7 +2625,8 @@ Monika/
 │   │   ├── test_settings.py
 │   │   ├── test_settings_llm.py
 │   │   ├── test_settings_task_roles.py
-│   │   └── test_skill_risk_contract_sync.py
+│   │   ├── test_skill_risk_contract_sync.py
+│   │   └── test_strategy_profiles.py
 │   ├── core/
 │   │   ├── test_bounded_lru_cache.py
 │   │   ├── test_fast_json.py
@@ -3470,4 +3473,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3139
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3142

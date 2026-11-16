@@ -49,12 +49,37 @@ class MarketDataScheduler:
         sched_cfg = settings.get("trading", {}).get("schedule", {})
         self.interval_seconds = int(sched_cfg.get("market_data_sync_interval_seconds", 180))  # Default 3 menit
         self.asset_universe: list[str] = settings.get("trading", {}).get("asset_universe", ["XAUUSD", "EURUSD"])
+        self.quant_universe: list[str] = list(settings.get("trading", {}).get("quant_universe", []) or [])
 
         mt5_cfg = settings.get("trading", {}).get("mt5", {})
         self.timeframes: list[str] = mt5_cfg.get("timeframes", ["M15", "H1", "H4", "D1"])
         self._last_sync_time: Optional[datetime] = None
+        self._last_quant_d1_sync_slot: Optional[tuple[str, str]] = None
         self._structure_candle_cache: dict[tuple[str, str], tuple[Any, float, float, float]] = {}
         self._structure_counts_cache: dict[tuple[str, str], dict[str, int]] = {}
+
+    def _get_tier2_quant_symbols(self) -> list[str]:
+        """Return pure Tier-2 quant symbols (D1-only equities) not already in Tier-1 asset_universe."""
+        tier1 = {s.upper() for s in self.asset_universe}
+        return [s for s in self.quant_universe if s and s.upper() not in tier1]
+
+    @staticmethod
+    def _quant_d1_sync_slot(now_utc: datetime) -> Optional[tuple[str, str]]:
+        """Determine NYSE D1 ingestion window ('open' post-09:30 ET, 'close' post-16:00 ET) or None."""
+        from zoneinfo import ZoneInfo
+
+        from monika.core.validation.data_validator import _is_nyse_holiday
+
+        et_dt = now_utc.astimezone(ZoneInfo("America/New_York"))
+        if et_dt.weekday() >= 5 or _is_nyse_holiday(et_dt.date()):
+            return None
+        mins = et_dt.hour * 60 + et_dt.minute
+        day_str = et_dt.date().isoformat()
+        if (9 * 60 + 25) <= mins <= (10 * 60 + 15):
+            return (day_str, "open")
+        if mins >= (16 * 60):
+            return (day_str, "close")
+        return None
 
     async def sync_now(self, session: Optional[AsyncSession] = None) -> dict:
         """
@@ -77,99 +102,148 @@ class MarketDataScheduler:
 
             now_utc = datetime.now(timezone.utc)
             forex_closed = is_forex_market_closed(now_utc)
+            tier2_symbols = self._get_tier2_quant_symbols()
+            tier2_slot = self._quant_d1_sync_slot(now_utc)
+            should_sync_tier2 = bool(
+                tier2_symbols and tier2_slot is not None and tier2_slot != self._last_quant_d1_sync_slot
+            )
 
             # Tentukan simbol target (jika weekend, prioritaskan aset crypto 24/7)
             target_symbols = self.asset_universe
             if forex_closed:
                 crypto_symbols = [s for s in self.asset_universe if is_crypto_symbol(s)]
-                if crypto_symbols:
+                if crypto_symbols or should_sync_tier2:
                     target_symbols = crypto_symbols
-                    logger.debug(f"[MarketDataSync] Pasar forex tutup. Menyelaraskan crypto saja: {crypto_symbols}")
+                    if crypto_symbols:
+                        logger.debug(f"[MarketDataSync] Pasar forex tutup. Menyelaraskan crypto saja: {crypto_symbols}")
                 else:
                     logger.debug(
                         "[MarketDataSync] Pasar forex tutup dan tidak ada simbol crypto. Sinkronisasi dilewati."
                     )
                     return {"status": "skipped", "reason": "market_closed"}
 
-            summary = {"started_at": now_utc.isoformat(), "price_fetch": {}, "indicators": {}, "structure": {}}
+            summary: dict[str, Any] = {
+                "started_at": now_utc.isoformat(),
+                "price_fetch": {},
+                "indicators": {},
+                "structure": {},
+            }
 
             async def _execute_sync(sess: AsyncSession):
                 if not self._mt5:
                     return
-                # 1. Fetch & Save OHLCV (M15, H1, H4, D1)
-                price_results = await self._mt5.fetch_and_save_all(
-                    sess,
-                    symbols=target_symbols,
-                    timeframes=self.timeframes,
-                    count=300,
-                )
-                summary["price_fetch"] = price_results
+                if target_symbols:
+                    # 1. Fetch & Save OHLCV (M15, H1, H4, D1) for Tier-1 universe
+                    price_results = await self._mt5.fetch_and_save_all(
+                        sess,
+                        symbols=target_symbols,
+                        timeframes=self.timeframes,
+                        count=300,
+                    )
+                    summary["price_fetch"].update(price_results or {})
 
-                # Publish live TickPriceEvent for each synced symbol to EventBus
-                bus = self.event_bus
-                if bus is None:
-                    try:
-                        from monika.core.primitives.event_bus import get_event_bus
-
-                        bus = get_event_bus()
-                    except Exception:
-                        bus = None
-
-                if bus and hasattr(self._mt5, "get_current_price"):
-                    for sym in target_symbols:
+                    # Publish live TickPriceEvent for each synced symbol to EventBus
+                    bus = self.event_bus
+                    if bus is None:
                         try:
-                            quote = await self._mt5.get_current_price(sym)
-                            if quote and isinstance(quote, dict):
-                                bid = float(quote.get("bid", 0.0) or 0.0)
-                                ask = float(quote.get("ask", 0.0) or 0.0)
-                                last = float(quote.get("last", 0.0) or 0.0)
-                                if bid > 0 or ask > 0:
-                                    from monika.core.primitives.event_bus import TickPriceEvent
+                            from monika.core.primitives.event_bus import get_event_bus
 
-                                    t_evt = TickPriceEvent(
-                                        symbol=sym,
-                                        bid=bid,
-                                        ask=ask,
-                                        last=last or ((bid + ask) / 2.0 if bid and ask else bid or ask),
-                                        spread=round(ask - bid, 5) if ask > bid else 0.0,
-                                        timestamp=datetime.now(timezone.utc),
-                                    )
-                                    await bus.publish(t_evt)
-                        except Exception as tick_err:
-                            logger.debug(f"[MarketDataSync] Failed to publish tick for {sym}: {tick_err}")
+                            bus = get_event_bus()
+                        except Exception:
+                            bus = None
 
-                # 2. Compute Technical Indicators (M15, H1, H4, D1)
-                try:
-                    await sess.rollback()
-                    from monika.infrastructure.database.safe_ops import _safe_expunge_all
+                    if bus and hasattr(self._mt5, "get_current_price"):
+                        for sym in target_symbols:
+                            try:
+                                quote = await self._mt5.get_current_price(sym)
+                                if quote and isinstance(quote, dict):
+                                    bid = float(quote.get("bid", 0.0) or 0.0)
+                                    ask = float(quote.get("ask", 0.0) or 0.0)
+                                    last = float(quote.get("last", 0.0) or 0.0)
+                                    if bid > 0 or ask > 0:
+                                        from monika.core.primitives.event_bus import TickPriceEvent
 
-                    await _safe_expunge_all(sess)
-                except Exception:
-                    pass
-                indicator_timeframes = list(self.timeframes)
-                calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
-                ind_results = await calc.compute_all_symbols(target_symbols, indicator_timeframes)
-                summary["indicators"] = ind_results
+                                        t_evt = TickPriceEvent(
+                                            symbol=sym,
+                                            bid=bid,
+                                            ask=ask,
+                                            last=last or ((bid + ask) / 2.0 if bid and ask else bid or ask),
+                                            spread=round(ask - bid, 5) if ask > bid else 0.0,
+                                            timestamp=datetime.now(timezone.utc),
+                                        )
+                                        await bus.publish(t_evt)
+                            except Exception as tick_err:
+                                logger.debug(f"[MarketDataSync] Failed to publish tick for {sym}: {tick_err}")
 
-                # 3. Analyze Market Structure (Swings, SR, FVG)
-                try:
-                    await sess.rollback()
-                    from monika.infrastructure.database.safe_ops import _safe_expunge_all
+                    # 2. Compute Technical Indicators (M15, H1, H4, D1) for Tier-1
+                    try:
+                        await sess.rollback()
+                        from monika.infrastructure.database.safe_ops import _safe_expunge_all
 
-                    await _safe_expunge_all(sess)
-                except Exception:
-                    pass
-                analyzer = MarketStructureAnalyzer(sess, self.settings)
-                analyzer._last_analyzed_candle = self._structure_candle_cache
-                analyzer._last_analysis_counts = self._structure_counts_cache
-                struct_results = await analyzer.analyze_all(target_symbols, indicator_timeframes)
-                summary["structure"] = {k: sum(v.values()) for k, v in struct_results.items()}
-                try:
-                    from monika.infrastructure.database.safe_ops import _safe_expunge_all
+                        await _safe_expunge_all(sess)
+                    except Exception:
+                        pass
+                    indicator_timeframes = list(self.timeframes)
+                    calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
+                    ind_results = await calc.compute_all_symbols(target_symbols, indicator_timeframes)
+                    summary["indicators"].update(ind_results or {})
 
-                    await _safe_expunge_all(sess)
-                except Exception:
-                    pass
+                    # 3. Analyze Market Structure (Swings, SR, FVG) for Tier-1 only
+                    try:
+                        await sess.rollback()
+                        from monika.infrastructure.database.safe_ops import _safe_expunge_all
+
+                        await _safe_expunge_all(sess)
+                    except Exception:
+                        pass
+                    analyzer = MarketStructureAnalyzer(sess, self.settings)
+                    analyzer._last_analyzed_candle = self._structure_candle_cache
+                    analyzer._last_analysis_counts = self._structure_counts_cache
+                    struct_results = await analyzer.analyze_all(target_symbols, indicator_timeframes)
+                    summary["structure"] = {k: sum(v.values()) for k, v in struct_results.items()}
+                    try:
+                        from monika.infrastructure.database.safe_ops import _safe_expunge_all
+
+                        await _safe_expunge_all(sess)
+                    except Exception:
+                        pass
+
+                # 4. Tier-2 Quant Universe (D1-only batched ingestion post NYSE open/close; skip M15 & structure)
+                if should_sync_tier2:
+                    from monika.infrastructure.database.safe_ops import _safe_expunge_all, safe_commit
+
+                    tier2_batch = list(tier2_symbols)
+                    target_upper = {s.upper() for s in target_symbols}
+                    if "US500" not in target_upper and "US500" not in {s.upper() for s in tier2_batch}:
+                        tier2_batch.append("US500")
+
+                    tier2_prices_total = 0
+                    tier2_inds_total = 0
+                    batch_size = 25
+                    for idx in range(0, len(tier2_batch), batch_size):
+                        chunk = tier2_batch[idx : idx + batch_size]
+                        b_prices = await self._mt5.fetch_and_save_all(sess, symbols=chunk, timeframes=["D1"], count=220)
+                        if isinstance(b_prices, dict):
+                            summary["price_fetch"].update(b_prices)
+                            tier2_prices_total += sum(b_prices.values())
+                        await safe_commit(sess, label=f"tier2_d1_ohlcv_{idx}")
+                        await _safe_expunge_all(sess)
+
+                        b_calc = TechnicalIndicatorCalculator(sess, self.settings.get("trading", {}))
+                        b_inds = await b_calc.compute_all_symbols(chunk, ["D1"])
+                        if isinstance(b_inds, dict):
+                            summary["indicators"].update(b_inds)
+                            tier2_inds_total += sum(b_inds.values())
+                        await safe_commit(sess, label=f"tier2_d1_ind_{idx}")
+                        await _safe_expunge_all(sess)
+
+                    self._last_quant_d1_sync_slot = tier2_slot
+                    summary["tier2_quant"] = {
+                        "slot": list(tier2_slot) if tier2_slot else None,
+                        "symbols": len(tier2_batch),
+                        "price_bars": tier2_prices_total,
+                        "indicators": tier2_inds_total,
+                    }
 
             try:
                 if session is not None:
@@ -216,7 +290,7 @@ class MarketDataScheduler:
 
             report = {"ohlcv_bulk": {}, "vix": 0, "dxy": 0, "milestones": 0}
 
-            # 1. Check & Bulk-Load OHLCV from MT5
+            # 1. Check & Bulk-Load OHLCV from MT5 (Tier-1 full depth + Tier-2 D1-only in chunks of 25)
             if self._mt5 and await self._mt5.ensure_connected():
                 for sym in self.asset_universe:
                     for tf, needed_count in DEEP_REQ.items():
@@ -235,6 +309,39 @@ class MarketDataScheduler:
                                 report["ohlcv_bulk"][f"{sym}_{tf}"] = res.get(f"{sym}/{tf}", res.get(f"{sym}_{tf}", 0))
                             except Exception as e:
                                 logger.warning(f"[DeepHistory] Failed bulk loading {sym} {tf}: {e}")
+
+                tier2_syms = self._get_tier2_quant_symbols()
+                if tier2_syms:
+                    tier2_bootstrap = list(tier2_syms)
+                    tier1_upper = {s.upper() for s in self.asset_universe}
+                    if "US500" not in tier1_upper and "US500" not in {s.upper() for s in tier2_bootstrap}:
+                        tier2_bootstrap.append("US500")
+                    missing_tier2: list[str] = []
+                    tier2_d1_count = 250
+                    for sym in tier2_bootstrap:
+                        cnt_stmt = select(func.count(PriceOHLCV.id)).where(
+                            PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == "D1"
+                        )
+                        cnt = (await sess.execute(cnt_stmt)).scalar_one()
+                        if cnt < int(tier2_d1_count * 0.75):
+                            missing_tier2.append(sym)
+                    for idx in range(0, len(missing_tier2), 25):
+                        chunk = missing_tier2[idx : idx + 25]
+                        try:
+                            res = await self._mt5.fetch_and_save_all(
+                                sess, symbols=chunk, timeframes=["D1"], count=tier2_d1_count
+                            )
+                            if isinstance(res, dict):
+                                for sym in chunk:
+                                    val = res.get(f"{sym}/D1", res.get(f"{sym}_D1", 0))
+                                    if val:
+                                        report["ohlcv_bulk"][f"{sym}_D1"] = val
+                            from monika.infrastructure.database.safe_ops import _safe_expunge_all, safe_commit
+
+                            await safe_commit(sess, label=f"tier2_deep_d1_{idx}")
+                            await _safe_expunge_all(sess)
+                        except Exception as e:
+                            logger.warning(f"[DeepHistory] Failed Tier-2 D1 chunk {chunk[:3]}: {e}")
 
             # 2. Check & Backfill 5-Year VIX from Yahoo Finance
             try:

@@ -1,3 +1,4 @@
+import copy
 import inspect
 import json
 import logging
@@ -233,9 +234,17 @@ class StrategyRegistry:
                 sym = None
                 strat_id = raw_key
                 parts = raw_key.rsplit("_", 1)
-                if len(parts) == 2 and 3 <= len(parts[1]) <= 8 and parts[1].isupper() and parts[1].isalnum():
-                    strat_id = parts[0]
-                    sym = parts[1]
+                if len(parts) == 2:
+                    sym_cand = parts[1].strip()
+                    clean_sym = sym_cand.lstrip("#").replace(".", "")
+                    if (
+                        1 <= len(clean_sym) <= 12
+                        and clean_sym.isalnum()
+                        and any(ch.isalpha() for ch in clean_sym)
+                        and clean_sym == clean_sym.upper()
+                    ):
+                        strat_id = parts[0]
+                        sym = sym_cand
 
                 try:
                     p_data = json.loads(r.value)
@@ -462,26 +471,33 @@ class StrategyRegistry:
         for strat_cls in list(cls._registry.values()):
             strat_name = getattr(strat_cls, "strategy_id", getattr(strat_cls, "__name__", "unknown"))
             try:
-                strat = cls._instance_cache.get(strat_cls)
-                if strat is None:
+                base_strat = cls._instance_cache.get(strat_cls)
+                if base_strat is None:
                     # Resilient instantiation hierarchy (positional -> kwargs -> no-args)
                     if callable(strat_cls):
                         try:
-                            strat = strat_cls(settings)
+                            base_strat = strat_cls(settings)
                         except TypeError:
                             try:
-                                strat = strat_cls(**(settings if isinstance(settings, dict) else {}))
+                                base_strat = strat_cls(**(settings if isinstance(settings, dict) else {}))
                             except TypeError:
-                                strat = strat_cls()
+                                base_strat = strat_cls()
                     else:
-                        strat = strat_cls
-                    if strat is not None:
-                        cls._instance_cache[strat_cls] = strat
+                        base_strat = strat_cls
+                    if base_strat is not None:
+                        cls._instance_cache[strat_cls] = base_strat
 
-                if strat is None:
+                if base_strat is None:
                     continue
 
+                # Isolate per-symbol / per-cycle evaluation copy so dynamic overrides never leak across symbols
+                strat = copy.copy(base_strat)
+                strat.settings = settings if isinstance(settings, dict) else getattr(base_strat, "settings", {})
                 strat_id = getattr(strat, "strategy_id", None) or strat_name
+                if hasattr(EdgeStrategy, "resolve_strategy_cfg"):
+                    strat.cfg = EdgeStrategy.resolve_strategy_cfg(strat.settings, strat_id)
+                else:
+                    strat.cfg = dict(getattr(base_strat, "cfg", {}))
 
                 if strat_id in cls.QUARANTINED_STRATEGY_IDS or strat_id in cls._blacklisted_ids:
                     logger.debug(f"[{strat_name}] Suppressed: Quarantined due to empirical negative expectancy.")
@@ -552,8 +568,6 @@ class StrategyRegistry:
                                     if sig.entry_price is None or sig.entry_price <= 0:
                                         sig.entry_price = current_price
                                     if sig.stop_loss is None and sig.direction:
-                                        from monika.application.analysis.strategies.base_strategy import EdgeStrategy
-
                                         sl, tp = EdgeStrategy.derive_atr_brackets(
                                             entry_price=sig.entry_price,
                                             candles=candles,
@@ -636,7 +650,11 @@ class StrategyRegistry:
                 except TypeError:
                     strat = strat_cls()
         else:
-            strat = strat_cls
+            strat = copy.copy(strat_cls)
+            if hasattr(strat, "settings"):
+                strat.settings = settings or {}
+                if hasattr(strat, "cfg"):
+                    strat.cfg = EdgeStrategy.resolve_strategy_cfg(strat.settings, strategy_id)
 
         if strat is None:
             return None
@@ -673,8 +691,6 @@ class StrategyRegistry:
                         if res.entry_price is None or res.entry_price <= 0:
                             res.entry_price = current_price
                         if res.stop_loss is None and res.direction:
-                            from monika.application.analysis.strategies.base_strategy import EdgeStrategy
-
                             sl, tp = EdgeStrategy.derive_atr_brackets(
                                 entry_price=res.entry_price,
                                 candles=candles,

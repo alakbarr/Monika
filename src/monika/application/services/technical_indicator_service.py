@@ -193,34 +193,37 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
             indicators = await asyncio.to_thread(self._compute_all, df)
             saved = await self._save(symbol, timeframe, indicators)
 
-        # Wire OrderFlow snapshot calculation
-        try:
-            from monika.domain.indicators.order_flow import OrderFlowEngine
+        # Wire OrderFlow snapshot calculation (skip for D1 equity CFDs to avoid DB/compute bloat)
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
-            of_engine = OrderFlowEngine(mt5_client=getattr(self, "mt5_client", None))
-            of_snapshot = await of_engine.analyze_order_flow(self.session, symbol, df=df)
-            bar_ts = df.index[-1] if not df.empty else clock.now()
-            if isinstance(bar_ts, pd.Timestamp):
-                bar_ts = bar_ts.to_pydatetime()
-            if isinstance(bar_ts, datetime):
-                if bar_ts.tzinfo is None:
-                    bar_ts = bar_ts.replace(tzinfo=timezone.utc)
-                else:
-                    bar_ts = bar_ts.astimezone(timezone.utc)
-            add_res: Any = self.session.add(
-                TechnicalIndicator(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    indicator_name="ORDER_FLOW_SNAPSHOT",
-                    value_json=fast_json.dumps(of_snapshot.to_dict()),
-                    timestamp=bar_ts,
+        if not is_equity_cfd_symbol(symbol):
+            try:
+                from monika.domain.indicators.order_flow import OrderFlowEngine
+
+                of_engine = OrderFlowEngine(mt5_client=getattr(self, "mt5_client", None))
+                of_snapshot = await of_engine.analyze_order_flow(self.session, symbol, df=df)
+                bar_ts = df.index[-1] if not df.empty else clock.now()
+                if isinstance(bar_ts, pd.Timestamp):
+                    bar_ts = bar_ts.to_pydatetime()
+                if isinstance(bar_ts, datetime):
+                    if bar_ts.tzinfo is None:
+                        bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+                    else:
+                        bar_ts = bar_ts.astimezone(timezone.utc)
+                add_res: Any = self.session.add(
+                    TechnicalIndicator(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        indicator_name="ORDER_FLOW_SNAPSHOT",
+                        value_json=fast_json.dumps(of_snapshot.to_dict()),
+                        timestamp=bar_ts,
+                    )
                 )
-            )
-            if inspect.isawaitable(add_res):
-                await cast(Any, add_res)
-            await self.session.commit()
-        except Exception as of_err:
-            logger.debug(f"OrderFlow snapshot save failed for {symbol}: {of_err}")
+                if inspect.isawaitable(add_res):
+                    await cast(Any, add_res)
+                await self.session.commit()
+            except Exception as of_err:
+                logger.debug(f"OrderFlow snapshot save failed for {symbol}: {of_err}")
 
         logger.debug(f"Saved {saved} indicator rows for {symbol}/{timeframe}")
         return saved
@@ -600,8 +603,12 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
             "H4": "4h",
             "D1": "1D",
         }
+        from monika.core.validation.data_validator import is_crypto_symbol
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+        is_eq = is_equity_cfd_symbol(symbol)
         freq = tf_freq_map.get(timeframe.upper())
-        if freq and len(df) > 1:
+        if freq and len(df) > 1 and not is_eq:
             try:
                 deduped: pd.DataFrame = df.loc[~df.index.duplicated(keep="last")]
                 if freq == "1D":
@@ -609,7 +616,7 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
                 else:
                     resampled = deduped.resample(freq, origin="epoch").asfreq()
                 if not resampled["close"].isna().all():
-                    is_crypto = any(c in symbol.upper() for c in ("BTC", "ETH", "SOL"))
+                    is_crypto = is_crypto_symbol(symbol)
                     if not is_crypto:
                         idx: Any = pd.DatetimeIndex(resampled.index)
                         is_weekend = (

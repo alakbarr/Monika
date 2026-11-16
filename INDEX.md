@@ -629,6 +629,17 @@
   - `load_all_config(settings_path: str | None, validate: bool) -> dict[str, Any]`: Memuat pengaturan utama dari file YAML (settings.yaml).
   - `get_installation_tier(settings_or_path: Union[dict[str, Any], str, None]) -> str`: Return the configured installation tier ('trial', 'full', or 'unconfigured').
 
+#### `strategy_profiles.py` - *Single Source of Truth (SSOT) for Monika Multi-Asset Quantitative Strategy Profiles.*
+- **Path**: [`src/monika/core/config/strategy_profiles.py`](src/monika/core/config/strategy_profiles.py)
+- **Classes**:
+  - `class StrategyProfileSpec`: Immutable specification of a selectable trading strategy profile.
+  - `class StrategyProfileService`: Unified Single Source of Truth helper for inspecting and switching active strategy profiles.
+    - `resolve_profile_id(name: str) -> str` - *Resolve a user-facing alias or profile ID into a canonical profile key.*
+    - `get_profile(name: str) -> StrategyProfileSpec` - *Return StrategyProfileSpec for a profile ID or alias.*
+    - `list_profiles() -> list[StrategyProfileSpec]` - *Return ordered list of all available strategy profiles.*
+    - `build_settings_patch(profile_name: str) -> dict[str, Any]` - *Construct the atomic configuration update dict for a given profile.*
+    - `apply_profile(profile_name: str) -> Path` - *Persist selected strategy profile strictly to the active settings.yaml via AtomicConfigWriter.*
+
 ### Folder: `src/monika/core/contracts` <a id="folder-srcmonikacorecontracts"></a>
 
 #### `__init__.py` - *Core architectural contracts, protocols, and plugin definitions.*
@@ -7632,6 +7643,10 @@
     - `is_executable(min_rr: float) -> bool` - *Validate physical geometry and completeness of executable trading signal.*
   - `class EdgeStrategy(ABC)`
     - `__init__(settings: Optional[dict])`
+    - `resolve_strategy_cfg(settings: Optional[dict], strategy_id: str) -> dict[str, Any]` - *Resolve per-strategy config supporting both edge_strategy.strategies.<id> and legacy edge_strategy.<id>.*
+    - `parse_candle_utc(ts_raw: Any) -> Optional[datetime]` - *Parse a candle timestamp (datetime or ISO string) into timezone-aware UTC.*
+    - `compute_ema(closes: list[float], period: int) -> float` - *Compute causal Exponential Moving Average on a close sequence.*
+    - `compute_atr(candles: list[CandleDict], period: int) -> float` - *Compute simple ATR over the trailing `period` true ranges of closed candles.*
     - `is_enabled(symbol: str) -> bool`
     - `is_regime_compatible(regime: str) -> bool` - *Evaluates whether this strategy is designed to operate under the given market regime.*
     - `async get_historical_candles(session: AsyncSession, symbol: str, timeframe: str, ...) -> list[CandleDict]` - *Built-in helper for quantitative strategies to retrieve historical OHLCV candles.*
@@ -7715,7 +7730,7 @@
     - `from_dict(data: dict[str, Any]) -> StrategyEvidence`
   - `class StrategyEvidenceStore`: Manages empirical performance evidence and lifecycle decay.
     - `__init__(file_path: Path | str) -> None`
-    - `get_evidence(strategy_id: str, symbol: Optional[str]) -> Optional[StrategyEvidence]` - *Lookup evidence record by composite (strategy_id, symbol) or fallback to strategy_id.*
+    - `get_evidence(strategy_id: str, symbol: Optional[str]) -> Optional[StrategyEvidence]` - *Lookup evidence record by composite (strategy_id, symbol), wildcard '*', or fallback to strategy_id.*
     - `record_evidence(strategy_id: str, symbol: str, timeframe: str, ...) -> StrategyEvidence` - *Records new empirical backtest evidence and computes breakeven fee.*
     - `update_decay_statuses() -> int` - *Scans all stored evidence and updates aging status based on calendar age.*
     - `is_strategy_eligible_to_trade(strategy_id: str, min_breakeven_bps: float, symbol: Optional[str]) -> Tuple[bool, str]` - *Enforces evidence gates:*
@@ -13122,6 +13137,12 @@
 - **Top-Level Functions**:
   - `upgrade() -> None`: Create harness_experience_records table and indexes if absent.
   - `downgrade() -> None`: Drop harness_experience_records table and indexes if present.
+
+#### `0022_add_strategy_attribution_and_slot_scope.py` - *add strategy attribution columns and scoped active indexes*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0022_add_strategy_attribution_and_slot_scope.py`](src/monika/infrastructure/database/migrations/versions/0022_add_strategy_attribution_and_slot_scope.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Add multi-strategy attribution columns and rebuild scoped active unique indexes.
+  - `downgrade() -> None`: Revert scoped unique indexes and drop strategy attribution columns.
 
 #### `c83c5e451412_sync_schema_indexes_types_and_.py` - *sync_schema_indexes_types_and_constraints*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py`](src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py)

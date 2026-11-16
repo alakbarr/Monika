@@ -12,6 +12,7 @@ from monika.application.analysis.calculators.regime_classifier import (
 )
 from monika.application.analysis.calculators.volume_profile import compute_volume_profile
 from monika.core.validation.data_validator import is_crypto_symbol
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 
 logger = logging.getLogger("TradingAgent.PreTradeGate")
 
@@ -39,6 +40,8 @@ DEFAULT_ROUND_TRIP_COSTS: dict[str, float] = {
     "USDJPY": 0.018,
     "AUDUSD": 0.00018,
     "XAUUSD": 0.35,
+    "XAGUSD": 0.04,
+    "US500": 0.60,
     "BTCUSD": 16.0,
     "XTIUSD": 0.05,
     "XBRUSD": 0.05,
@@ -46,9 +49,14 @@ DEFAULT_ROUND_TRIP_COSTS: dict[str, float] = {
 
 
 def _get_estimated_round_trip_cost(symbol: str, entry_price: float = 0.0) -> float:
-    sym_clean = symbol.upper().replace("/", "")
+    if is_equity_cfd_symbol(symbol):
+        return round(max(0.02, float(entry_price) * 0.0005), 5) if entry_price > 0 else 0.04
+    sym_clean = strip_broker_affixes(symbol).upper().replace("/", "")
     if sym_clean in DEFAULT_ROUND_TRIP_COSTS:
         return DEFAULT_ROUND_TRIP_COSTS[sym_clean]
+    raw_clean = symbol.upper().replace("/", "")
+    if raw_clean in DEFAULT_ROUND_TRIP_COSTS:
+        return DEFAULT_ROUND_TRIP_COSTS[raw_clean]
     for k, v in DEFAULT_ROUND_TRIP_COSTS.items():
         if k in sym_clean:
             return v
@@ -115,6 +123,11 @@ async def evaluate_pretrade_gate(
                     )
             except ValueError, TypeError:
                 pass
+
+        sig_meta = getattr(signal, "meta", None)
+        pretrade_profile = sig_meta.get("pretrade_profile") if isinstance(sig_meta, dict) else None
+        if pretrade_profile in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20"):
+            return True, f"ok:{pretrade_profile}"
 
     # If strategy_type is not provided and no signal, rollover check is the universal gate
     if not strategy_type and not signal:

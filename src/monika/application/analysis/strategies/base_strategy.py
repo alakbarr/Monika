@@ -1,7 +1,7 @@
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Optional
 
@@ -115,11 +115,66 @@ class EdgeStrategy(ABC):
     def __init__(self, settings: Optional[dict] = None, *args, **kwargs):
         self.settings = settings or {}
         strat_id = getattr(self, "strategy_id", "")
-        self.cfg = self.settings.get("trading", {}).get("edge_strategy", {}).get(strat_id, {})
+        self.cfg = self.resolve_strategy_cfg(self.settings, strat_id)
+
+    @staticmethod
+    def resolve_strategy_cfg(settings: Optional[dict], strategy_id: str) -> dict[str, Any]:
+        """Resolve per-strategy config supporting both edge_strategy.strategies.<id> and legacy edge_strategy.<id>."""
+        if not isinstance(settings, dict):
+            return {}
+        edge_root = settings.get("trading", {}).get("edge_strategy", {})
+        if not isinstance(edge_root, dict):
+            return {}
+        nested = edge_root.get("strategies", {})
+        if isinstance(nested, dict) and strategy_id in nested and isinstance(nested[strategy_id], dict):
+            return dict(nested[strategy_id])
+        legacy = edge_root.get(strategy_id, {})
+        return dict(legacy) if isinstance(legacy, dict) else {}
+
+    @staticmethod
+    def parse_candle_utc(ts_raw: Any) -> Optional[datetime]:
+        """Parse a candle timestamp (datetime or ISO string) into timezone-aware UTC."""
+        if isinstance(ts_raw, datetime):
+            return ts_raw.replace(tzinfo=timezone.utc) if ts_raw.tzinfo is None else ts_raw.astimezone(timezone.utc)
+        if isinstance(ts_raw, str) and ts_raw:
+            try:
+                dt = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def compute_ema(closes: list[float], period: int) -> float:
+        """Compute causal Exponential Moving Average on a close sequence."""
+        if not closes:
+            return 0.0
+        alpha = 2.0 / (period + 1)
+        val = float(closes[0])
+        for price in closes[1:]:
+            val = (float(price) * alpha) + (val * (1.0 - alpha))
+        return val
+
+    @staticmethod
+    def compute_atr(candles: list[CandleDict], period: int = 14) -> float:
+        """Compute simple ATR over the trailing `period` true ranges of closed candles."""
+        if len(candles) < period + 1:
+            return 0.0
+        trs: list[float] = []
+        for i in range(1, len(candles)):
+            h = float(candles[i].high)
+            lo = float(candles[i].low)
+            prev_c = float(candles[i - 1].close)
+            trs.append(max(h - lo, abs(h - prev_c), abs(lo - prev_c)))
+        return (sum(trs[-period:]) / period) if len(trs) >= period else 0.0
 
     def is_enabled(self, symbol: str) -> bool:
-        if not self.cfg.get("enabled", True):
-            return False
+        if "enabled" in self.cfg:
+            if not self.cfg.get("enabled", True):
+                return False
+        elif isinstance(self.settings, dict) and self.settings.get("trading", {}).get("decision_mode") == "ai_only":
+            if self.strategy_id in ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend"):
+                return False
         return not self.applicable_symbols or symbol in self.applicable_symbols
 
     def is_regime_compatible(self, regime: str) -> bool:

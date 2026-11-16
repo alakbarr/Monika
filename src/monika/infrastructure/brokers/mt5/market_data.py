@@ -707,15 +707,21 @@ class MT5MarketDataMixin(MT5MixinBase):
                 logger.debug(f"[MT5TickPoller] Error sampling {symbol}: {sym_err}")
         return results
 
-    async def _poll_ticks(self, symbols: list[str]) -> list[tuple[str, Any]]:
+    async def _poll_ticks(self, symbols: list[str], chunk_size: int = 48) -> list[tuple[str, Any]]:
         """
-        Fetch latest ticks asynchronously through the serialized worker queue if available,
-        preventing concurrent thread-affine COM crashes in MetaTrader5 DLL.
+        Fetch latest ticks asynchronously in bounded chunks (<= 48) through the serialized
+        worker queue, preventing PriorityQueue(256) saturation and MT5 COM thread conflicts.
         """
-        res = await self._run(self._fetch_ticks_sync, symbols, priority=PRIORITY_NORMAL, timeout=5.0)
-        if isinstance(res, list):
-            return res
-        return []
+        if not symbols:
+            return []
+        collected: list[tuple[str, Any]] = []
+        step = max(1, min(int(chunk_size), 48))
+        for start in range(0, len(symbols), step):
+            chunk = symbols[start : start + step]
+            res = await self._run(self._fetch_ticks_sync, chunk, priority=PRIORITY_NORMAL, timeout=5.0)
+            if isinstance(res, list):
+                collected.extend(res)
+        return collected
 
     def _tick_poller_worker(
         self,

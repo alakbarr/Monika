@@ -345,6 +345,10 @@ class SignalArbitrator:
             quant_signal is not None and _get_q("valid", True) and quant_dir in ("buy", "sell") and _raw_q_conf > 0.0
         )
 
+        q_meta_top = _get_q("meta", {})
+        q_pretrade_profile = q_meta_top.get("pretrade_profile") if isinstance(q_meta_top, dict) else None
+        decision_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").lower()
+
         # Volatile Chop Protection: Proteksi modal holistik di awal sebelum skenario concordant / conflict
         chop_block = (
             bool(regime_info.get("volatility_chop", {}).get("chop_block", False))
@@ -352,7 +356,11 @@ class SignalArbitrator:
             else False
         )
         is_volatile_chop = market_regime in ("volatile_chop", "chop", "turbulent_chop") or chop_block
-        if is_volatile_chop and (quant_is_valid or llm_decision is not None):
+        if (
+            is_volatile_chop
+            and (quant_is_valid or llm_decision is not None)
+            and q_pretrade_profile not in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20")
+        ):
             l_dir_raw = str(llm_decision.get("decision", "wait")).lower() if llm_decision else "wait"
             logger.warning(
                 f"[{symbol}] Volatile chop regime detected ({market_regime}, chop_block={chop_block}). "
@@ -375,8 +383,12 @@ class SignalArbitrator:
             await self._log_arbitration_telemetry(symbol, quant_signal, l_dir_raw, 0.0, market_regime, res)
             return res
 
-        # 1. Hanya sinyal Quant yang valid tersedia
-        if quant_is_valid and llm_decision is None:
+        # 1. Hanya sinyal Quant yang valid tersedia (atau decision_mode=quant_profile dengan LLM netral)
+        l_dir_for_profile = (
+            str(llm_decision.get("decision", "wait")).lower() if isinstance(llm_decision, dict) else "wait"
+        )
+        quant_profile_bypass_llm = decision_mode == "quant_profile" and l_dir_for_profile == "wait"
+        if quant_is_valid and (llm_decision is None or quant_profile_bypass_llm):
             q_meta = (_get_q("meta", {}) or {}) if isinstance(_get_q("meta", {}), dict) else {}
 
             # Guard: Quarantined strategies cannot execute standalone
@@ -751,8 +763,15 @@ class SignalArbitrator:
                 for t in ["mean_reversion", "atr_exhaustion", "reversal", "bullish_reversal", "bearish_reversal"]
             )
 
+            q_meta_dict = (
+                quant_signal.get("meta", {}) if isinstance(quant_signal, dict) else getattr(quant_signal, "meta", {})
+            )
+            is_trend_aligned_pullback = bool(
+                isinstance(q_meta_dict, dict) and q_meta_dict.get("trend_aligned_pullback")
+            )
+
             # 2. Defensive: Counter-trend mean reversion in a strong trending regime is STRICTLY PROHIBITED
-            if is_trending_regime and is_mean_rev_strat:
+            if is_trending_regime and is_mean_rev_strat and not is_trend_aligned_pullback:
                 logger.warning(
                     f"[{symbol}] Suppressing counter-trend mean-reversion strategy {quant_strat_id} "
                     f"during strong trending regime ({market_regime}). LLM decision was {l_dir}."

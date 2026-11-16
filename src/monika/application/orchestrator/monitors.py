@@ -50,11 +50,13 @@ class AgentMonitorsMixin:
         Periodically samples live MT5 quotes and broadcasts TickPriceEvents to EventBus subscribers.
         """
         interval = float(self.settings.get("trading", {}).get("schedule", {}).get("tick_stream_interval_seconds", 5.0))
-        symbols = self.settings.get("trading", {}).get(
-            "asset_universe",
-            ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "BTCUSD", "XTIUSD", "XBRUSD"],
+        base_symbols = list(
+            self.settings.get("trading", {}).get(
+                "asset_universe",
+                ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "BTCUSD", "XTIUSD", "XBRUSD"],
+            )
         )
-        logger.info(f"TickStream loop started (interval: {interval}s, symbols: {len(symbols)})")
+        logger.info(f"TickStream loop started (interval: {interval}s, base_symbols: {len(base_symbols)})")
 
         from monika.core.primitives.tick_coalescer import get_tick_coalescer
 
@@ -62,10 +64,14 @@ class AgentMonitorsMixin:
 
         while not self.shutdown_event.is_set():
             try:
-                # If MT5Client already has an active sub-second poller task, avoid duplicate polling
-                poller = getattr(self.mt5_client, "_poller_task", None) if self.mt5_client is not None else None
-                poller_active = poller is not None and hasattr(poller, "done") and not poller.done()
-                if poller_active:
+                # Respect either background tick poller thread (_tick_poller_thread) or async task (_poller_task)
+                poller_thread = (
+                    getattr(self.mt5_client, "_tick_poller_thread", None) if self.mt5_client is not None else None
+                )
+                poller_task = getattr(self.mt5_client, "_poller_task", None) if self.mt5_client is not None else None
+                thread_alive = bool(poller_thread is not None and getattr(poller_thread, "is_alive", lambda: False)())
+                task_alive = bool(poller_task is not None and hasattr(poller_task, "done") and not poller_task.done())
+                if thread_alive or task_alive:
                     try:
                         await asyncio.wait_for(self.shutdown_event.wait(), timeout=interval)
                     except asyncio.TimeoutError:
@@ -73,6 +79,14 @@ class AgentMonitorsMixin:
                     continue
 
                 if self.mt5_client and await self.mt5_client.is_connected():
+                    # Limit polling strictly to asset_universe + active open positions (never 303 closed equities)
+                    poll_symbols: list[str] = list(dict.fromkeys(base_symbols))
+                    state_cache = getattr(self, "position_state_cache", None)
+                    open_syms = getattr(state_cache, "open_symbols", None) if state_cache is not None else None
+                    if open_syms:
+                        for osym in open_syms:
+                            if osym and osym not in poll_symbols:
+                                poll_symbols.append(osym)
 
                     async def _sample_and_publish(sym: str) -> None:
                         if not self.mt5_client:
@@ -94,7 +108,8 @@ class AgentMonitorsMixin:
                         except Exception as e:
                             logger.debug(f"TickStream quote error for {sym}: {e}")
 
-                    await asyncio.gather(*[_sample_and_publish(s) for s in symbols])
+                    for idx in range(0, len(poll_symbols), 48):
+                        await asyncio.gather(*[_sample_and_publish(s) for s in poll_symbols[idx : idx + 48]])
             except Exception as e:
                 logger.debug(f"TickStream loop error: {e}")
 

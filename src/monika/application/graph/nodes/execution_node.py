@@ -1,3 +1,4 @@
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
@@ -6,10 +7,15 @@ from langchain_core.runnables.config import RunnableConfig
 from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
+from monika.application.analysis.strategies.base_strategy import StrategyTier
+from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.graph.state import TradingState
+from monika.core.validation.data_validator import is_equity_market_closed
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from monika.infrastructure.database.db import get_session
 
 logger = logging.getLogger("TradingAgent.Graph.ExecutionNode")
+_QUANT_PROFILE_STRATS = frozenset({"connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend"})
 
 
 async def execution_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
@@ -72,15 +78,31 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
         trades_to_execute = list(actionable)
         if not is_active:
-            # Check Asian session assets (Tokyo 00:00 - 09:00 UTC) and 24/7 crypto
+            # Check Asian session assets (Tokyo 00:00 - 09:00 UTC), 24/7 crypto, Metals, Open NYSE equities, and Quant Profile strategies
             ASIA_SESSION_SYMBOLS = {"USDJPY", "AUDUSD", "NZDUSD", "AUDJPY", "BTCUSD", "ETHUSD"}
+            METALS_SESSION_SYMBOLS = {"XAUUSD", "XAGUSD"}
+            now_utc = clock.now()
             is_asian_session = 0 <= hour < 9
 
             eligible_outside = []
             bypassed_outside = []
             for item in actionable:
                 sym = item[0] if isinstance(item, tuple) else (item.get("symbol") if isinstance(item, dict) else "")
-                if sym in ASIA_SESSION_SYMBOLS and (is_asian_session or "BTC" in sym or "ETH" in sym):
+                item_meta = (
+                    item[1]
+                    if (isinstance(item, tuple) and len(item) > 1 and isinstance(item[1], dict))
+                    else (item if isinstance(item, dict) else {})
+                )
+                strat_id = str(item_meta.get("source_strategy_id") or "").strip()
+                if (
+                    (sym in ASIA_SESSION_SYMBOLS and (is_asian_session or "BTC" in sym or "ETH" in sym))
+                    or sym in METALS_SESSION_SYMBOLS
+                    or (
+                        strat_id in _QUANT_PROFILE_STRATS
+                        and StrategyRegistry.get_tier(strat_id) == StrategyTier.VALIDATED
+                    )
+                    or (is_equity_cfd_symbol(sym) and not is_equity_market_closed(now_utc))
+                ):
                     eligible_outside.append(item)
                 else:
                     bypassed_outside.append(item)
@@ -188,7 +210,12 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
                 from monika.application.analysis.memory.decision_log import DecisionLogger
 
-                if sym_stats.get("blocked"):
+                item_strat_id = str(r.get("source_strategy_id") or "").strip() if isinstance(r, dict) else ""
+                exempt_sym_wr_block = (
+                    item_strat_id in _QUANT_PROFILE_STRATS
+                    and StrategyRegistry.get_tier(item_strat_id) == StrategyTier.VALIDATED
+                )
+                if sym_stats.get("blocked") and not exempt_sym_wr_block:
                     logger.warning(f"Auto-execute blocked for {sym}: symbol WR < 35%")
                     exec_results[sym] = f"blocked_symbol_wr_{sym_stats.get('win_rate', 0):.0f}pct"
                     async with get_session() as session:
@@ -217,8 +244,6 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
                     if ana:
                         if scheduler.settings.get("adversarial_check", {}).get("enabled", True):
-                            import json
-
                             from monika.infrastructure.database.models import SystemConfig
 
                             cached = (
@@ -436,6 +461,13 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
                         try:
                             exec_stats["attempted"] += 1
+                            if isinstance(r, dict):
+                                t_json = r.get("trailing_override_json")
+                                if not t_json and isinstance(r.get("trailing_override"), dict):
+                                    t_json = json.dumps(r["trailing_override"])
+                                if t_json:
+                                    setattr(ana, "_trailing_override_json", str(t_json))
+                                setattr(ana, "_trade_meta", r)
                             result = await exec_svc.execute_analysis(session, ana, equity)
                             exec_results[sym] = result.summary() if hasattr(result, "summary") else str(result)
                             logger.info(f"Execution for {sym}: {exec_results[sym]}")

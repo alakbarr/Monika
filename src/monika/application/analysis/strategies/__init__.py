@@ -123,6 +123,21 @@ except Exception as e:
     logger.debug(f"tokyo_range_fade not loaded: {e}")
 
 try:
+    import monika.application.analysis.strategies.connors_rsi2_equity
+except Exception as e:
+    logger.debug(f"connors_rsi2_equity not loaded: {e}")
+
+try:
+    import monika.application.analysis.strategies.asia_brk_metals
+except Exception as e:
+    logger.debug(f"asia_brk_metals not loaded: {e}")
+
+try:
+    import monika.application.analysis.strategies.metals_donchian_trend
+except Exception as e:
+    logger.debug(f"metals_donchian_trend not loaded: {e}")
+
+try:
     from monika.application.analysis.strategies.registry import StrategyRegistry
 
     StrategyRegistry.log_summary()

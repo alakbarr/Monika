@@ -10,6 +10,7 @@ and executes signal arbitration to defend against LLM hallucination and promote 
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Dict, List, Mapping, Tuple
 
@@ -37,6 +38,13 @@ async def run_quant_arbitration(
     from monika.application.analysis.strategies.registry import StrategyRegistry
     from monika.infrastructure.database.db import get_session
     from monika.infrastructure.database.models import AssetAnalysis, VIXData
+
+    decision_mode = str(
+        (getattr(scheduler, "settings", {}) or {}).get("trading", {}).get("decision_mode") or ""
+    ).lower()
+    if decision_mode == "ai_only":
+        logger.debug("[QuantArbitration] Skipping quant arbitration (decision_mode=ai_only).")
+        return list(actionable), []
 
     arbitrator = SignalArbitrator(scheduler.settings)
     decay_mon = get_strategy_decay_monitor()
@@ -205,6 +213,10 @@ async def run_quant_arbitration(
                     r["decision_source"] = f"quant_{strat_id_meta}"
                     if active_quant_signal and getattr(active_quant_signal, "strategy_id", None):
                         r["source_strategy_id"] = active_quant_signal.strategy_id
+                    q_meta = getattr(active_quant_signal, "meta", None)
+                    if isinstance(q_meta, dict) and isinstance(q_meta.get("trailing_override"), dict):
+                        r["trailing_override"] = dict(q_meta["trailing_override"])
+                        r["trailing_override_json"] = json.dumps(q_meta["trailing_override"])
                     if not is_actionable_originally:
                         logger.info(
                             f"[QuantArbitration] Quant strategy {r.get('source_strategy_id')} promoted {sym} from WAIT to {arb_res.decision.upper()} via SignalArbitrator"

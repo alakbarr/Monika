@@ -499,6 +499,17 @@ class GraphCycleScheduler(CycleScheduler):
                 await asyncio.sleep(1)
 
     async def run_once(self, forced: bool = False) -> dict:
+        import monika.core.primitives.clock as clock
+
+        decision_mode = str((self.settings or {}).get("trading", {}).get("decision_mode") or "ai_only").lower()
+        if decision_mode == "quant_profile" and not forced:
+            logger.info("[GraphCycleScheduler] Periodic Stage-2 LLM cycle skipped (decision_mode=quant_profile).")
+            return {
+                "status": "skipped",
+                "reason": "decision_mode_quant_profile",
+                "started_at": clock.now().isoformat(),
+            }
+
         await self._ensure_checkpointer_setup()
 
         # Await post-restart recovery completion before initiating initial non-forced cycle.
@@ -524,8 +535,6 @@ class GraphCycleScheduler(CycleScheduler):
         from monika.core.platform import prevent_system_sleep
 
         async with self._cycle_lock, prevent_system_sleep():
-            import monika.core.primitives.clock as clock
-
             start = clock.now()
 
             # Shared pre-cycle setup dari parent class

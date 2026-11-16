@@ -1,19 +1,21 @@
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import timedelta, timezone
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import select
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, StrategyTier
-from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
+from monika.application.analysis.strategies.decay_monitor import DecayState, get_strategy_decay_monitor
 from monika.application.analysis.strategies.pretrade_gate import evaluate_pretrade_gate
 from monika.application.analysis.strategies.registry import StrategyRegistry
-from monika.core.validation.data_validator import validate_data_freshness
 from monika.core.risk.quant_scorecard import attach_quant_scorecard, build_quant_scorecard
+from monika.core.validation.data_validator import validate_data_freshness
+from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import (
     AssetAnalysis,
@@ -144,22 +146,71 @@ class EdgeStrategyRunner:
         return False
 
     async def run_once(self):
-        universe = self.settings.get("trading", {}).get("asset_universe", [])
-        data_quality_cfg = self.settings.get("data_quality", {})
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        decision_mode = str(trading_cfg.get("decision_mode") or "").lower()
+        if decision_mode == "ai_only":
+            logger.debug("EdgeStrategyRunner: skipping cycle (decision_mode=ai_only)")
+            return
+
+        tier1_universe = list(trading_cfg.get("asset_universe", []) or [])
+        quant_universe = list(trading_cfg.get("quant_universe", []) or [])
+        universe: list[str] = []
+        seen_u: set[str] = set()
+        for raw_sym in [*tier1_universe, *quant_universe]:
+            sym_str = str(raw_sym).strip()
+            if sym_str and sym_str.upper() not in seen_u:
+                seen_u.add(sym_str.upper())
+                universe.append(sym_str)
+
+        if not universe:
+            return
+
+        tier1_upper = {str(s).strip().upper() for s in tier1_universe if s}
+        tier2_equities = [s for s in universe if is_equity_cfd_symbol(s) and s.upper() not in tier1_upper]
+        tier1_non_eq = [s for s in universe if s not in tier2_equities]
+
+        data_quality_cfg = self.settings.get("data_quality", {}) if isinstance(self.settings, dict) else {}
         max_ohlcv = data_quality_cfg.get("max_ohlcv_age_hours", {"H4": 8.0})
+        eff_is_paper = bool(trading_cfg.get("paper_trading", {}).get("enabled", True))
+
+        def _extract_stale(errors: list[str], candidates_syms: list[str]) -> set[str]:
+            found: set[str] = set()
+            for err in errors or []:
+                err_str = str(err)
+                for u in candidates_syms:
+                    if re.search(rf"(?:^|\s){re.escape(u)}(?:/|\s|$)", err_str):
+                        found.add(u)
+            return found
+
         async with get_session() as session:
-            freshness = await validate_data_freshness(
-                session,
-                symbols=universe,
-                timeframes=["H4"],
-                max_ohlcv_age_hours=max_ohlcv,
-                log_warning=False,
-            )
-            stale_symbols = set()
-            for err in freshness.get("errors", []):
-                for u in universe:
-                    if u in err:
-                        stale_symbols.add(u)
+            stale_symbols: set[str] = set()
+            errors_accum: list[str] = []
+
+            if tier1_non_eq:
+                freshness = await validate_data_freshness(
+                    session,
+                    symbols=tier1_non_eq,
+                    timeframes=["H4"],
+                    max_ohlcv_age_hours=max_ohlcv,
+                    log_warning=False,
+                )
+                t1_errs = list(freshness.get("errors", []) or [])
+                errors_accum.extend(t1_errs)
+                stale_symbols.update(_extract_stale(t1_errs, tier1_non_eq))
+
+            if tier2_equities:
+                d1_max_age = dict(max_ohlcv) if isinstance(max_ohlcv, dict) else {}
+                d1_max_age.setdefault("D1", 96.0)
+                t2_freshness = await validate_data_freshness(
+                    session,
+                    symbols=tier2_equities,
+                    timeframes=["D1"],
+                    max_ohlcv_age_hours=d1_max_age,
+                    log_warning=False,
+                )
+                t2_errs = list(t2_freshness.get("errors", []) or [])
+                errors_accum.extend(t2_errs)
+                stale_symbols.update(_extract_stale(t2_errs, tier2_equities))
 
             valid_symbols = [s for s in universe if s not in stale_symbols]
             if not valid_symbols:
@@ -170,36 +221,58 @@ class EdgeStrategyRunner:
                 now_ts = time.time()
                 if now_ts - self._last_stale_warn_time >= 3600:
                     self._last_stale_warn_time = now_ts
-                    logger.warning(f"EdgeStrategyRunner: all symbols stale, skipping cycle: {freshness.get('errors')}")
+                    logger.warning(f"EdgeStrategyRunner: all symbols stale, skipping cycle: {errors_accum}")
                 else:
-                    logger.debug(f"EdgeStrategyRunner: all symbols stale, skipping cycle: {freshness.get('errors')}")
+                    logger.debug(f"EdgeStrategyRunner: all symbols stale, skipping cycle: {errors_accum}")
                 return
             elif stale_symbols:
                 logger.debug(
-                    f"EdgeStrategyRunner: skipping stale symbols {stale_symbols}, evaluating valid {valid_symbols}"
+                    f"EdgeStrategyRunner: skipping stale symbols {len(stale_symbols)}, evaluating valid {len(valid_symbols)}"
                 )
 
             for symbol in valid_symbols:
-                # 1. Pre-check: Jangan evaluasi jika posisi live atau paper trade untuk simbol ini sudah aktif
-                open_pos_id = (
-                    await session.execute(
-                        select(Position.id).where(Position.symbol == symbol, Position.status == "open").limit(1)
+                # 1. Pre-check: Scope duplicate position guard ke (symbol, is_paper, source_strategy_id)
+                res_pos = await session.execute(
+                    select(Position.id, Position.source_strategy_id).where(
+                        Position.symbol == symbol,
+                        Position.status == "open",
+                        Position.is_paper == eff_is_paper,
                     )
-                ).scalar_one_or_none()
+                )
+                res_paper = None
+                if eff_is_paper:
+                    res_paper = await session.execute(
+                        select(PaperTradeRecord.id, PaperTradeRecord.source_strategy_id).where(
+                            PaperTradeRecord.symbol == symbol,
+                            PaperTradeRecord.status.in_(["open", "pending"]),
+                        )
+                    )
 
-                open_paper_id = (
-                    await session.execute(
-                        select(PaperTradeRecord.id)
-                        .where(PaperTradeRecord.symbol == symbol, PaperTradeRecord.status.in_(["open", "pending"]))
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
+                blocked_strategies: set[str] = set()
+                legacy_block_all = False
 
-                if open_pos_id or open_paper_id:
-                    logger.debug(
-                        f"Active position exists for {symbol} "
-                        f"(pos_id={open_pos_id}, paper_id={open_paper_id}), skipping edge signal."
-                    )
+                def _collect_blocked(res_obj) -> None:
+                    nonlocal legacy_block_all
+                    if res_obj is None:
+                        return
+                    rows = res_obj.all() if hasattr(res_obj, "all") else None
+                    if isinstance(rows, (list, tuple)):
+                        for row in rows:
+                            sid = row[1] if len(row) > 1 else None
+                            if sid:
+                                blocked_strategies.add(str(sid))
+                            else:
+                                legacy_block_all = True
+                        return
+                    scalar = res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
+                    if scalar is not None:
+                        legacy_block_all = True
+
+                _collect_blocked(res_pos)
+                _collect_blocked(res_paper)
+
+                if legacy_block_all:
+                    logger.debug(f"Active unattributed position/paper exists for {symbol}, skipping edge signal.")
                     continue
 
                 # 2. Ambil Regime Info terkini untuk filter kompatibilitas rezim di StrategyRegistry
@@ -228,6 +301,9 @@ class EdgeStrategyRunner:
                 for sig in signals:
                     try:
                         if not sig.direction:
+                            continue
+                        if sig.strategy_id in blocked_strategies:
+                            logger.debug(f"[{sig.strategy_id}] Active position already exists for {symbol}, skipping.")
                             continue
                         if await self._is_disabled(session, sig.strategy_id, symbol):
                             continue
@@ -300,11 +376,11 @@ class EdgeStrategyRunner:
 
                     def _get_strat_weight(s: EdgeSignal) -> float:
                         health = decay_mon.get_health(s.strategy_id)
-                        state_val = getattr(health.state, "value", "healthy").lower()
+                        state_val = getattr(health.state, "value", DecayState.ACTIVE.value).lower()
                         multiplier = 1.0
-                        if state_val == "incubating":
+                        if state_val in (DecayState.MONITORING.value.lower(), "incubating"):
                             multiplier = 0.8
-                        elif state_val == "degraded":
+                        elif state_val in (DecayState.DECAYED.value.lower(), "degraded"):
                             multiplier = 0.5
                         return float(s.confidence or 0.5) * multiplier
 
@@ -337,10 +413,11 @@ class EdgeStrategyRunner:
                         )
                         continue
 
+                signals_to_route: list[EdgeSignal] = []
                 if len(candidates) == 1:
-                    chosen_signal = candidates[0]
+                    signals_to_route = [candidates[0]]
                 else:
-                    # Multi-signal concordance: Rank by (confidence, sharpe) descending
+                    # Multi-signal ranking by (confidence, sharpe) descending
                     ranked = sorted(
                         candidates,
                         key=lambda s: (
@@ -349,29 +426,47 @@ class EdgeStrategyRunner:
                         ),
                         reverse=True,
                     )
-                    chosen_signal = ranked[0]
-                    # Multi-strategy ensemble confirmation boost
-                    base_conf = float(chosen_signal.confidence or 0.5)
-                    boosted_conf = min(base_conf + 0.05, 0.95)
-                    chosen_signal.confidence = boosted_conf
-                    all_ids = [c.strategy_id for c in candidates]
-                    chosen_signal.meta["ensemble_confirmed"] = True
-                    chosen_signal.meta["ensemble_strategies"] = all_ids
-                    logger.info(
-                        f"[Ensemble] Multi-strategy concordance on {symbol} ({all_ids}). "
-                        f"Selected {chosen_signal.strategy_id} with boosted confidence {boosted_conf:.2f}."
+                    orthogonal_multi = any(
+                        bool((getattr(c, "meta", None) or {}).get("pretrade_profile"))
+                        or c.strategy_id in ("asia_brk_metals", "metals_donchian_trend", "connors_rsi2_equity")
+                        for c in candidates
                     )
+                    if orthogonal_multi:
+                        seen_sids: set[str] = set()
+                        for sig_item in ranked:
+                            if sig_item.strategy_id not in seen_sids:
+                                seen_sids.add(sig_item.strategy_id)
+                                signals_to_route.append(sig_item)
+                        logger.info(
+                            f"[ParallelQuant] Routing {len(signals_to_route)} orthogonal signals on {symbol}: "
+                            f"{[s.strategy_id for s in signals_to_route]}"
+                        )
+                    else:
+                        chosen_signal = ranked[0]
+                        # Multi-strategy ensemble confirmation boost
+                        base_conf = float(chosen_signal.confidence or 0.5)
+                        boosted_conf = min(base_conf + 0.05, 0.95)
+                        chosen_signal.confidence = boosted_conf
+                        all_ids = [c.strategy_id for c in candidates]
+                        chosen_signal.meta["ensemble_confirmed"] = True
+                        chosen_signal.meta["ensemble_strategies"] = all_ids
+                        logger.info(
+                            f"[Ensemble] Multi-strategy concordance on {symbol} ({all_ids}). "
+                            f"Selected {chosen_signal.strategy_id} with boosted confidence {boosted_conf:.2f}."
+                        )
+                        signals_to_route = [chosen_signal]
 
                 # Record cooldown for all agreeing strategies on this symbol
                 for c in candidates:
                     self._signal_cooldowns[(c.strategy_id, symbol)] = now_ts
 
-                # 5. Route chosen signal
-                try:
-                    await self._materialize_and_route(session, chosen_signal, regime_dict=regime_dict)
-                except Exception as e:
-                    logger.error(f"[{chosen_signal.strategy_id}] routing failed for {symbol}: {e}")
-                    await session.rollback()
+                # 5. Route signal(s)
+                for route_sig in signals_to_route:
+                    try:
+                        await self._materialize_and_route(session, route_sig, regime_dict=regime_dict)
+                    except Exception as e:
+                        logger.error(f"[{route_sig.strategy_id}] routing failed for {symbol}: {e}")
+                        await session.rollback()
 
     async def _is_disabled(self, session, strategy_id: str, symbol: str) -> bool:
         cfg = (
@@ -505,7 +600,8 @@ class EdgeStrategyRunner:
         exempt = set(
             self.settings.get("trading", {}).get("edge_strategy", {}).get("macro_gate_exempt_strategies", ["gap_fade"])
         )
-        if sig.strategy_id not in exempt:
+        sig_meta = sig.meta if isinstance(getattr(sig, "meta", None), dict) else {}
+        if sig.strategy_id not in exempt and not sig_meta.get("macro_gate_exempt"):
             from monika.application.analysis.calculators.macro_bias_filter import evaluate_macro_alignment
 
             macro = await evaluate_macro_alignment(session, sig.symbol, sig.direction, self.settings)
@@ -705,6 +801,7 @@ class EdgeStrategyRunner:
         if not primary_analysis:
             return
 
+        sig_by_analysis_id: dict[int, EdgeSignal] = {primary_analysis.id: sig}
         analyses_to_execute = [primary_analysis]
         if sig.paired_leg:
             hedge_analysis = await _materialize_leg(sig.paired_leg, is_hedge=True)
@@ -717,6 +814,7 @@ class EdgeStrategyRunner:
                 except Exception:
                     pass
                 return
+            sig_by_analysis_id[hedge_analysis.id] = sig.paired_leg
             analyses_to_execute.append(hedge_analysis)
 
         # Evidence Store Gate: Unvalidated/Experimental Alphas blocked from live execution
@@ -740,22 +838,29 @@ class EdgeStrategyRunner:
             from monika.application.graph.reactive_graph import get_reactive_graph
 
             reactive_graph = get_reactive_graph()
-            actionable_legs = [
-                (
-                    a.symbol,
-                    {
-                        "analysis_id": a.id,
-                        "decision": a.decision.lower(),
-                        "confidence": a.confidence,
-                        "stop_loss": a.stop_loss,
-                        "take_profit": a.take_profit,
-                        "source_strategy_id": a.source_strategy_id,
-                        "pair_group_id": pair_group_id,
-                        "arbitrated_by": f"edge_strategy_runner:{sig.strategy_id}",
-                    },
-                )
-                for a in analyses_to_execute
-            ]
+            actionable_legs: list[tuple[str, dict[str, Any]]] = []
+            for a in analyses_to_execute:
+                leg_sig = sig_by_analysis_id.get(a.id, sig)
+                raw_meta = getattr(leg_sig, "meta", None) if leg_sig is not None else None
+                leg_meta = raw_meta if isinstance(raw_meta, dict) else {}
+                leg_payload: dict[str, Any] = {
+                    "analysis_id": a.id,
+                    "decision": a.decision.lower(),
+                    "confidence": a.confidence,
+                    "stop_loss": a.stop_loss,
+                    "take_profit": a.take_profit,
+                    "source_strategy_id": a.source_strategy_id,
+                    "decision_source": a.decision_source or "edge_registry",
+                    "pair_group_id": pair_group_id,
+                    "arbitrated_by": f"edge_strategy_runner:{sig.strategy_id}",
+                }
+                if isinstance(leg_meta.get("trailing_override"), dict):
+                    leg_payload["trailing_override"] = dict(leg_meta["trailing_override"])
+                    leg_payload["trailing_override_json"] = json.dumps(leg_meta["trailing_override"])
+                for flag_key in ("pretrade_profile", "macro_gate_exempt", "slot_decay_eligible", "atr"):
+                    if flag_key in leg_meta and leg_meta[flag_key] is not None:
+                        leg_payload[flag_key] = leg_meta[flag_key]
+                actionable_legs.append((a.symbol, leg_payload))
             regime_name = (regime_dict.get("regime", "normal") if regime_dict else "normal").lower()
             reactive_state = {
                 "symbols": [a.symbol for a in analyses_to_execute],
