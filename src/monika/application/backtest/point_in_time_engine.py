@@ -362,6 +362,57 @@ class PointInTimeBacktestEngine:
                 symbols.extend(sorted(_load_equity_universe_symbols()))
         return list(dict.fromkeys(symbols))
 
+    async def _preload_quant_candle_series(
+        self, session: Any, eq_symbols: List[str], metals_symbols: List[str]
+    ) -> None:
+        """Preload chronological PriceOHLCV slices once into session.info for O(log N) bisect lookup."""
+        if not hasattr(session, "info") or not isinstance(session.info, dict):
+            return
+        from monika.application.analysis.strategies.base_strategy import CandleDict
+
+        series_cache: Dict[tuple[str, str], tuple[list[datetime], tuple[Any, ...]]] = session.info.setdefault(
+            "candle_series_cache", {}
+        )
+        tf_targets: list[tuple[list[str], str]] = []
+        d1_syms = list(dict.fromkeys([*eq_symbols, *metals_symbols, "US500"]))
+        if d1_syms:
+            tf_targets.append((d1_syms, "D1"))
+        if metals_symbols:
+            met_unique = list(dict.fromkeys(metals_symbols))
+            tf_targets.append((met_unique, "M15"))
+            tf_targets.append((met_unique, "H4"))
+
+        for sym_group, tf in tf_targets:
+            for offset in range(0, len(sym_group), 200):
+                chunk = sym_group[offset : offset + 200]
+                stmt = (
+                    select(PriceOHLCV)
+                    .where(PriceOHLCV.symbol.in_(chunk), PriceOHLCV.timeframe == tf)
+                    .where(PriceOHLCV.timestamp <= self.end_date)
+                    .order_by(PriceOHLCV.symbol.asc(), PriceOHLCV.timestamp.asc())
+                )
+                rows = (await session.execute(stmt)).scalars().all()
+                grouped: Dict[str, tuple[list[datetime], list[Any]]] = {s: ([], []) for s in chunk}
+                for row in rows:
+                    bucket = grouped.setdefault(row.symbol, ([], []))
+                    ts = row.timestamp
+                    ts_utc = ts.replace(tzinfo=timezone.utc) if ts.tzinfo is None else ts.astimezone(timezone.utc)
+                    bucket[0].append(ts_utc)
+                    bucket[1].append(
+                        CandleDict(
+                            {
+                                "timestamp": ts_utc.isoformat(),
+                                "open": float(row.open),
+                                "high": float(row.high),
+                                "low": float(row.low),
+                                "close": float(row.close),
+                                "volume": float(row.volume or 0.0),
+                            }
+                        )
+                    )
+                for sym_key, (ts_list, c_list) in grouped.items():
+                    series_cache[(sym_key, tf)] = (ts_list, tuple(c_list))
+
     def _build_quant_checkpoints(
         self, enabled_ids: set[str], include_ai_steps: bool
     ) -> List[tuple[datetime, bool, bool, bool]]:
@@ -461,6 +512,7 @@ class PointInTimeBacktestEngine:
         active_positions: Dict[str, Dict[str, Any]] = {}
 
         async with get_session() as session:
+            await self._preload_quant_candle_series(session, eq_symbols, metals_symbols)
             for current_time, run_eq, run_met, run_ai in checkpoints:
                 self._settle_trades_up_to(current_time)
                 # Drop expired active positions cleanly
@@ -550,6 +602,9 @@ class PointInTimeBacktestEngine:
                         if not sizing.is_valid or sizing.recommended_lots <= 0:
                             continue
 
+                        quant_decision_source = (
+                            "quant_profile" if decision_mode == "quant_profile" else f"quant_{decision_mode}"
+                        )
                         if eff_gate is not None:
                             try:
                                 from monika.core.risk.quant_scorecard import (
@@ -563,7 +618,7 @@ class PointInTimeBacktestEngine:
                                     confluence_score=int(max(7, round(float(sig.confidence or 0.75) * 10))),
                                     confidence=float(sig.confidence or 0.75),
                                     priced_in_score=3,
-                                    decision_source=decision_mode,
+                                    decision_source=quant_decision_source,
                                     source_strategy_id=sid,
                                     factor_family=getattr(sig, "factor_family", ""),
                                     entry_price=entry_price,
@@ -616,7 +671,7 @@ class PointInTimeBacktestEngine:
                             rationale=sig.rationale or f"Quant strategy {sid}",
                             model_used=f"quant:{sid}",
                             source_strategy_id=sid,
-                            decision_source=decision_mode,
+                            decision_source=quant_decision_source,
                         )
                         trade.executed_lots = sizing.recommended_lots
                         max_h = (float(sig.max_hold_minutes) / 60.0) if sig.max_hold_minutes else 72.0

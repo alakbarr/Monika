@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -61,8 +61,15 @@ def _wilder_rsi(closes: np.ndarray, period: int = 2) -> float:
 
 
 def _bar_et_date(bar: CandleDict):
+    """Map an equity D1 candle timestamp (MT5 midnight/broker-shifted UTC or NY intraday UTC) to its NYSE session date."""
     dt = EdgeStrategy.parse_candle_utc(bar.get("timestamp"))
-    return dt.astimezone(_NY_TZ).date() if dt is not None else None
+    if dt is None:
+        return None
+    if dt.hour in (21, 22, 23):
+        return (dt + timedelta(hours=4)).date()
+    if dt.hour == 0 and dt.minute == 0:
+        return dt.date()
+    return dt.astimezone(_NY_TZ).date()
 
 
 @StrategyRegistry.register
@@ -148,18 +155,17 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
         eq_bars = await self.get_historical_candles(session, symbol, "D1", 170, as_of=utc_now)
         spx_bars = await self.get_historical_candles(session, "US500", "D1", 70, as_of=utc_now)
 
-        # Strictly separate closed prior D1 bars from any forming today bar
+        # Strictly separate closed prior D1 bars from any forming today (or future) bar
         today_bar: Optional[CandleDict] = None
-        if eq_bars and _bar_et_date(eq_bars[-1]) == et_now.date():
-            today_bar = eq_bars[-1]
-            closed_eq = eq_bars[:-1]
-        else:
-            closed_eq = eq_bars
+        closed_eq: list[CandleDict] = []
+        for b in eq_bars:
+            bd = _bar_et_date(b)
+            if bd is None or bd < et_now.date():
+                closed_eq.append(b)
+            elif bd == et_now.date():
+                today_bar = b
 
-        if spx_bars and _bar_et_date(spx_bars[-1]) == et_now.date():
-            closed_spx = spx_bars[:-1]
-        else:
-            closed_spx = spx_bars
+        closed_spx = [b for b in spx_bars if (sbd := _bar_et_date(b)) is None or sbd < et_now.date()]
 
         if len(closed_eq) < 152 or len(closed_spx) < 50:
             return self._invalid(symbol, f"Insufficient closed D1 history (eq={len(closed_eq)}, spx={len(closed_spx)})")

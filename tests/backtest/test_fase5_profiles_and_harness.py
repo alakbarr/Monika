@@ -270,12 +270,10 @@ def test_price_series_allows_nyse_holidays_and_flags_true_outages():
     assert exc.value.code == "EXCESSIVE_DATA_GAPS"
 
 
-@pytest.mark.asyncio
-async def test_point_in_time_engine_runs_multi_asset_quant_profile(db_session):
-    """Verify PointInTimeBacktestEngine executes ConnorsRsi2 + AsiaBrk with profile settings & RiskGate."""
-    # Seed 175 D1 bars of #AAPL (pullback Capitulation May 13) + 75 D1 bars of US500 (uptrend)
+async def _seed_aapl_spx_series(db_session) -> list[datetime]:
+    """Seed 185 business days of US500 uptrend + #AAPL pullback/rebound D1 bars."""
     base_d = datetime(2025, 9, 1, 0, 0, tzinfo=timezone.utc)
-    d1_days = []
+    d1_days: list[datetime] = []
     cur = base_d
     while len(d1_days) < 185:
         if cur.weekday() < 5:
@@ -283,7 +281,6 @@ async def test_point_in_time_engine_runs_multi_asset_quant_profile(db_session):
         cur += timedelta(days=1)
 
     for idx, dt in enumerate(d1_days):
-        # US500 rising smoothly -> above SMA50
         spx_px = 5000.0 + idx * 3.0
         db_session.add(
             PriceOHLCV(
@@ -297,27 +294,37 @@ async def test_point_in_time_engine_runs_multi_asset_quant_profile(db_session):
                 volume=10000.0,
             )
         )
-        # #AAPL rising above SMA150, then sharp 2-day pullback at idx 172-173 so Connors RSI(2) < 20, then rebound
+        # Sharp 2-day pullback at idx 172-173 so Connors RSI(2) < 20, then rebound; open near prior close.
         if idx in (172, 173):
             px = 230.0 - (idx - 171) * 8.0
+            bar_open = 231.0 if idx == 172 else 221.8
         elif idx >= 174:
             px = 216.0 + (idx - 173) * 6.0
+            bar_open = 214.2 if idx == 174 else px - 0.5
         else:
             px = 180.0 + idx * 0.3
+            bar_open = px - 0.5
         db_session.add(
             PriceOHLCV(
                 symbol="#AAPL",
                 timeframe="D1",
                 timestamp=dt,
-                open=px - 0.5,
-                high=px + 2.0,
-                low=px - 2.0,
+                open=bar_open,
+                high=max(bar_open, px) + 2.0,
+                low=min(bar_open, px) - 2.0,
                 close=px,
                 volume=5000.0,
             )
         )
 
     await db_session.commit()
+    return d1_days
+
+
+@pytest.mark.asyncio
+async def test_point_in_time_engine_runs_multi_asset_quant_profile(db_session):
+    """Verify PointInTimeBacktestEngine executes ConnorsRsi2 + AsiaBrk with profile settings & RiskGate."""
+    d1_days = await _seed_aapl_spx_series(db_session)
 
     start_win = d1_days[173]
     end_win = d1_days[180] + timedelta(hours=23)
@@ -365,3 +372,86 @@ async def test_point_in_time_engine_runs_multi_asset_quant_profile(db_session):
     assert eq_trades[0].symbol == "#AAPL"
     assert eq_trades[0].decision_source == "quant_profile"
     assert eq_trades[0].executed_lots > 0
+
+
+@pytest.mark.asyncio
+async def test_point_in_time_engine_hybrid_mode_attributes_quant_hybrid(db_session):
+    """Verify hybrid decision_mode attributes quant trades as 'quant_hybrid' so RiskGate passes quant_scorecard."""
+    d1_days = await _seed_aapl_spx_series(db_session)
+    start_win = d1_days[173]
+    end_win = d1_days[180] + timedelta(hours=23)
+
+    settings = {
+        "backtest": {"enforce_risk_gate": True, "apply_costs": True},
+        "trading": {
+            "strategy_profile": "profile_b_optimal",
+            "decision_mode": "hybrid",
+            "asset_universe": ["XAUUSD", "XAGUSD", "US500"],
+            "quant_universe": ["#AAPL"],
+            "risk": {
+                "max_daily_trades": 30,
+                "max_risk_amount_usd": None,
+                "risk_percent_per_trade": 2.0,
+                "max_concurrent_positions": 14,
+                "us_equity_max_concurrent": 12,
+                "metals_max_concurrent": 2,
+                "max_portfolio_heat_pct": 21.5,
+            },
+        },
+    }
+
+    @asynccontextmanager
+    async def _session_ctx():
+        yield db_session
+
+    engine = PointInTimeBacktestEngine(
+        start_date=start_win,
+        end_date=end_win,
+        settings=settings,
+        mode="full",
+        step_hours=24,
+        initial_equity=50000.0,
+        symbols=["#AAPL", "XAUUSD"],
+    )
+    engine._evaluator = OutcomeEvaluator(settings=settings)
+    with patch("monika.application.backtest.point_in_time_engine.get_session", _session_ctx):
+        with patch("monika.application.backtest.outcome_evaluator.get_session", _session_ctx):
+            await engine._run_full_mode()
+
+    eq_trades = [t for t in engine.trades if t.source_strategy_id == "connors_rsi2_equity"]
+    assert eq_trades, "Hybrid mode quant leg must not be blocked by AI confluence threshold"
+    assert eq_trades[0].decision_source == "quant_hybrid"
+    assert eq_trades[0].executed_lots > 0
+
+
+@pytest.mark.asyncio
+async def test_candle_series_cache_bisect_parity(db_session):
+    """Verify preloaded candle_series_cache bisect_right returns identical zero-lookahead slices as SQLite query."""
+    d1_days = await _seed_aapl_spx_series(db_session)
+    strat = ConnorsRsi2EquityStrategy(settings={"trading": {"decision_mode": "quant_profile"}})
+    cutoff = d1_days[173] + timedelta(hours=14, minutes=35)
+
+    # Clear info before uncached query
+    db_session.info.clear()
+    uncached = await strat.get_historical_candles(db_session, "#AAPL", "D1", limit=170, as_of=cutoff)
+    assert uncached
+
+    db_session.info.clear()
+    engine = PointInTimeBacktestEngine(
+        start_date=d1_days[170],
+        end_date=d1_days[180],
+        settings={"trading": {"strategy_profile": "profile_b_optimal"}},
+    )
+    await engine._preload_quant_candle_series(db_session, ["#AAPL"], [])
+    cached = await strat.get_historical_candles(db_session, "#AAPL", "D1", limit=170, as_of=cutoff)
+
+    assert len(cached) == len(uncached)
+    for c, u in zip(cached, uncached, strict=True):
+        ts_c = strat.parse_candle_utc(c["timestamp"])
+        assert ts_c is not None
+        assert ts_c <= cutoff
+        assert ts_c == strat.parse_candle_utc(u["timestamp"])
+        assert c["open"] == pytest.approx(u["open"])
+        assert c["high"] == pytest.approx(u["high"])
+        assert c["low"] == pytest.approx(u["low"])
+        assert c["close"] == pytest.approx(u["close"])

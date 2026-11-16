@@ -1,5 +1,6 @@
 import math
 from abc import ABC, abstractmethod
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -266,6 +267,14 @@ class EdgeStrategy(ABC):
                 cached = candle_cache[(symbol, norm_tf)]
                 if cached:
                     return cached[-limit:]
+
+            series_cache = session.info.get("candle_series_cache")
+            if as_of is not None and isinstance(series_cache, dict) and (symbol, norm_tf) in series_cache:
+                as_of_utc = EdgeStrategy.parse_candle_utc(as_of)
+                if as_of_utc is not None:
+                    ts_list, candles_tup = series_cache[(symbol, norm_tf)]
+                    end_idx = bisect_right(ts_list, as_of_utc)
+                    return list(candles_tup[max(0, end_idx - limit) : end_idx])
 
         stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == norm_tf)
         if as_of is not None:

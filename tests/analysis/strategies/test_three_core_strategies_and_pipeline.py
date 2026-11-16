@@ -146,6 +146,75 @@ async def test_connors_rsi2_equity_causal_signal_and_guards():
 
 
 @pytest.mark.asyncio
+async def test_connors_rsi2_mt5_midnight_and_broker_shifted_d1_causality():
+    from datetime import date
+    from monika.application.analysis.strategies.connors_rsi2_equity import _bar_et_date
+
+    # Verify MT5 midnight UTC and UTC+2/+3 broker-shifted D1 timestamps map to exact NYSE date
+    assert _bar_et_date(
+        CandleDict(timestamp=datetime(2026, 1, 15, 0, 0, tzinfo=timezone.utc), open=1, high=1, low=1, close=1)
+    ) == date(2026, 1, 15)
+    assert _bar_et_date(
+        CandleDict(timestamp=datetime(2026, 1, 14, 22, 0, tzinfo=timezone.utc), open=1, high=1, low=1, close=1)
+    ) == date(2026, 1, 15)
+    assert _bar_et_date(
+        CandleDict(timestamp=datetime(2026, 1, 15, 14, 35, tzinfo=timezone.utc), open=1, high=1, low=1, close=1)
+    ) == date(2026, 1, 15)
+
+    strat = ConnorsRsi2EquityStrategy(settings={"trading": {"decision_mode": "hybrid"}})
+    nyse_open_utc = datetime(2026, 1, 15, 14, 35, tzinfo=timezone.utc)  # 09:35 ET
+    prior_close_dt = datetime(2026, 1, 14, 0, 0, tzinfo=timezone.utc)
+    spx_bars = _make_d1_series(60, start_price=5000.0, step=15.0, end_dt=prior_close_dt)
+
+    # Prior closed D1 series ends in strong rally (RSI2 > 20), but forming "today" 00:00 UTC bar collapses to 120.
+    # Strategy MUST NOT peek at today's forming bar close (would trigger false signal if leaked).
+    eq_no_pullback = _make_d1_series(160, start_price=100.0, step=0.45, end_dt=prior_close_dt)
+    eq_with_today_midnight = eq_no_pullback + [
+        CandleDict(
+            timestamp=datetime(2026, 1, 15, 0, 0, tzinfo=timezone.utc),
+            open=171.5,
+            high=172.0,
+            low=120.0,
+            close=120.0,
+            volume=1000.0,
+        )
+    ]
+    settings = {"trading": {"decision_mode": "hybrid", "quant_universe": ["#ABBV"], "risk": {"min_rr_ratio": 1.5}}}
+
+    with patch.object(
+        strat,
+        "get_historical_candles",
+        side_effect=lambda sess, sym, tf, lim, as_of=None: spx_bars if sym == "US500" else eq_with_today_midnight,
+    ):
+        sig = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
+    assert sig.valid is False
+    assert "Connors RSI(2)" in sig.rationale
+
+    # Conversely, when prior closed bars DO pull back, today's 22:00 UTC (UTC+2 server midnight) forming bar
+    # supplies entry open (not close) without lookahead rejection.
+    eq_pullback = _make_d1_series(
+        160, start_price=100.0, step=0.45, end_dt=prior_close_dt, tail_closes=[171.0, 165.0, 158.0]
+    ) + [
+        CandleDict(
+            timestamp=datetime(2026, 1, 14, 22, 0, tzinfo=timezone.utc),
+            open=158.35,
+            high=165.0,
+            low=158.0,
+            close=164.0,
+            volume=1000.0,
+        )
+    ]
+    with patch.object(
+        strat,
+        "get_historical_candles",
+        side_effect=lambda sess, sym, tf, lim, as_of=None: spx_bars if sym == "US500" else eq_pullback,
+    ):
+        sig_ok = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
+    assert sig_ok.valid is True
+    assert sig_ok.entry_price == 158.35
+
+
+@pytest.mark.asyncio
 async def test_asia_brk_metals_and_donchian_trend_signals():
     # Test AsiaBrkMetalsStrategy on XAUUSD at 06:32 UTC after clean Asia range 01:00-05:59 UTC
     now_utc = datetime(2026, 1, 15, 6, 32, tzinfo=timezone.utc)
