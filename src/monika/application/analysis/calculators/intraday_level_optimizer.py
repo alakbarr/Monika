@@ -178,7 +178,7 @@ async def compute_optimal_levels(
     existing_sl: Optional[float] = None,
     existing_tp: Optional[float] = None,
     trade_style: str = "intraday",
-    min_rr: float = 1.5,
+    min_rr: float = 1.8,
 ) -> dict:
     direction = str(direction or "").strip().lower()
     atr = await _get_atr(session, symbol)
@@ -375,40 +375,47 @@ async def compute_optimal_levels(
             }
         )
 
-    # R:R Pairing: Find pairs that satisfy tp_dist / sl_dist >= min_rr
+    # R:R Pairing: Find pairs that satisfy tp_dist / sl_dist >= min_rr, respecting TimesFM Q10-Q90 cone
     valid_pairs = []
     for tp in tp_candidates:
+        in_reach = True
+        if direction == "buy" and q90_target is not None and tp["price"] > q90_target:
+            in_reach = False
+        elif direction == "sell" and q10_target is not None and tp["price"] < q10_target:
+            in_reach = False
         for sl in sl_candidates:
             if sl["distance"] <= 0:
                 continue
             rr = tp["distance"] / sl["distance"]
             if rr >= min_rr:
                 valid_pairs.append(
-                    {"tp": tp, "sl": sl, "rr": round(rr, 2), "score": round(tp["score"] + sl["score"], 3)}
+                    {
+                        "tp": tp,
+                        "sl": sl,
+                        "rr": round(rr, 2),
+                        "score": round(tp["score"] + sl["score"], 3),
+                        "reachable": in_reach,
+                    }
                 )
 
     entry_allowed = adr_ctx.get("entry_allowed", True)
     rejection_reason = None
 
-    if valid_pairs:
-        valid_pairs.sort(key=lambda p: (p["score"], p["rr"]), reverse=True)
-        best_tp = valid_pairs[0]["tp"]
-        best_sl = valid_pairs[0]["sl"]
-        tp_candidates = [best_tp] + [t for t in tp_candidates if t["price"] != best_tp["price"]]
-        sl_candidates = [best_sl] + [s for s in sl_candidates if s["price"] != best_sl["price"]]
-    else:
-        # No structural pair meets min_rr.
-        # Fallback A: Synthesize TP based on best SL candidate if ADR room permits
+    reachable_pairs = [p for p in valid_pairs if p["reachable"]]
+    chosen_pool = reachable_pairs
+
+    if not chosen_pool:
+        # Check if a synthetic min-R:R target fits inside both ADR cap and TimesFM Q10-Q90 cone
         best_sl = sl_candidates[0]
         sl_dist = best_sl["distance"]
         req_tp_dist = round(sl_dist * min_rr, 5)
         max_allowed_tp_dist = adr_ctx.get("target_tp_max_distance", adr_ctx.get("adr", 0.0) * 0.8)
         room_pct = adr_ctx.get("room_remaining_pct", 1.0)
-
-        if req_tp_dist <= max_allowed_tp_dist * 1.15 and room_pct >= 0.20:
-            synthetic_tp_price = round(
-                entry_price + req_tp_dist if direction == "buy" else entry_price - req_tp_dist, 5
-            )
+        synthetic_tp_price = round(entry_price + req_tp_dist if direction == "buy" else entry_price - req_tp_dist, 5)
+        synthetic_in_cone = (direction == "buy" and (q90_target is None or synthetic_tp_price <= q90_target)) or (
+            direction == "sell" and (q10_target is None or synthetic_tp_price >= q10_target)
+        )
+        if req_tp_dist <= max_allowed_tp_dist * 1.15 and room_pct >= 0.20 and synthetic_in_cone:
             synthetic_tp = {
                 "price": synthetic_tp_price,
                 "distance": req_tp_dist,
@@ -416,9 +423,19 @@ async def compute_optimal_levels(
                 "score": 0.5,
             }
             tp_candidates = [synthetic_tp] + tp_candidates
+            chosen_pool = []
+        elif valid_pairs:
+            chosen_pool = valid_pairs
         else:
             entry_allowed = False
             rejection_reason = "insufficient_rr_within_adr"
+
+    if chosen_pool:
+        chosen_pool.sort(key=lambda p: (p["score"], p["rr"]), reverse=True)
+        best_tp = chosen_pool[0]["tp"]
+        best_sl = chosen_pool[0]["sl"]
+        tp_candidates = [best_tp] + [t for t in tp_candidates if t["price"] != best_tp["price"]]
+        sl_candidates = [best_sl] + [s for s in sl_candidates if s["price"] != best_sl["price"]]
 
     top_tp = tp_candidates[:3]
     top_sl = sl_candidates[:3]
