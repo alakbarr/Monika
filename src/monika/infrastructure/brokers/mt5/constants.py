@@ -31,9 +31,8 @@ _BROKER_SYMBOL_CACHE: dict[str, str] = {}
 
 def _resolve_broker_symbol(symbol: str) -> str:
     """
-    Resolves broker-specific symbol name with prefix/suffix handling.
-    Example: EURUSD -> EURUSDm, EURUSD.pro, EURUSD.raw, EURUSD+
-    Caches results in memory for high-frequency low-latency execution.
+    Resolves broker-specific symbol name with prefix/suffix handling (#AAPL, .US, US500/SPX500, EURUSDm).
+    Prevents 1-2 char stock tickers ('A', '#A', 'CL') from colliding with FX pairs via broad prefix scans.
     """
     clean_sym = symbol.strip().upper()
     if clean_sym in _BROKER_SYMBOL_CACHE:
@@ -47,37 +46,77 @@ def _resolve_broker_symbol(symbol: str) -> str:
 
         mt5: Any = _mt5
 
-        # 1. Direct match check
-        info = mt5.symbol_info(clean_sym)
-        if info is not None:
-            _BROKER_SYMBOL_CACHE[clean_sym] = clean_sym
-            return clean_sym
+        # 1. Direct match check (prefer exact symbol before wildcard lookups)
+        candidates: list[str] = [clean_sym]
+        if not clean_sym.startswith("#"):
+            candidates.append(f"#{clean_sym}")
+        if clean_sym == "US500":
+            candidates.extend(["SPX500", "US500.cash", "SP500", "SPX"])
+        stripped_hash = clean_sym.lstrip("#")
+        common_suffixes = [
+            "m",
+            ".pro",
+            ".raw",
+            "+",
+            ".a",
+            ".ecn",
+            "_i",
+            ".s",
+            "c",
+            ".c",
+            "_c",
+            "cent",
+            ".cent",
+            ".US",
+            ".NYSE",
+            ".NAS",
+            ".cash",
+        ]
+        for base_cand in (clean_sym, stripped_hash) if clean_sym.startswith("#") else (clean_sym, f"#{clean_sym}"):
+            for sfx in common_suffixes:
+                candidates.append(f"{base_cand}{sfx}")
 
-        # 2. Check known common broker suffixes
-        common_suffixes = ["m", ".pro", ".raw", "+", ".a", ".ecn", "_i", ".s", "c", ".c", "_c", "cent", ".cent"]
-        for sfx in common_suffixes:
-            candidate = f"{clean_sym}{sfx}"
-            if mt5.symbol_info(candidate) is not None:
-                logger.info(f"Resolved broker symbol: {clean_sym} -> {candidate}")
-                _BROKER_SYMBOL_CACHE[clean_sym] = candidate
-                return candidate
+        for cand in candidates:
+            info = mt5.symbol_info(cand)
+            if info is not None:
+                if not getattr(info, "visible", True):
+                    mt5.symbol_select(cand, True)
+                if cand != clean_sym:
+                    logger.info(f"Resolved broker symbol: {clean_sym} -> {cand}")
+                _BROKER_SYMBOL_CACHE[clean_sym] = cand
+                return cand
 
-        # 3. Query symbols_get with group wildcard - require clean_sym to be root
-        matches = mt5.symbols_get(group=f"*{clean_sym}*")
+        # 2. Bounded wildcard scan prioritizing exact canonical equality before prefix suffix match
+        matches = mt5.symbols_get(group=f"*{stripped_hash}*")
         if matches:
             for s in matches:
                 name = getattr(s, "name", "")
-                # Must start with clean_sym (e.g. US30.cash, US30m) or match prefix like #US30, not AUS30
-                if name.startswith(clean_sym) or name.startswith(f"#{clean_sym}") or name.startswith(f"_{clean_sym}"):
-                    logger.info(f"Resolved broker symbol via prefix match: {clean_sym} -> {name}")
+                up = name.upper()
+                if up in (clean_sym, stripped_hash, f"#{stripped_hash}", f"_{stripped_hash}"):
+                    if not getattr(s, "visible", True):
+                        mt5.symbol_select(name, True)
                     _BROKER_SYMBOL_CACHE[clean_sym] = name
                     return name
+            # Require dot/underscore/non-alpha separator after root for short tickers (avoid "A" -> "AUDUSD")
+            for s in matches:
+                name = getattr(s, "name", "")
+                up = name.upper()
+                root_hit = None
+                for prefix in (clean_sym, f"#{stripped_hash}", f"_{stripped_hash}", stripped_hash):
+                    if up.startswith(prefix) and (
+                        len(up) == len(prefix) or (not up[len(prefix)].isalpha()) or (len(prefix) >= 5)
+                    ):
+                        root_hit = name
+                        break
+                if root_hit:
+                    mt5.symbol_select(root_hit, True)
+                    logger.info(f"Resolved broker symbol via root match: {clean_sym} -> {root_hit}")
+                    _BROKER_SYMBOL_CACHE[clean_sym] = root_hit
+                    return root_hit
     except Exception as e:
         logger.debug(f"Broker symbol resolution fallback for {clean_sym}: {e}")
-        # Do not poison cache during temporary MT5 disconnect or exception
         return clean_sym
 
-    # Fallback to provided symbol (not cached to allow resolution once broker connects)
     return clean_sym
 
 

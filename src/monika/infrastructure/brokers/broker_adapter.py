@@ -30,59 +30,23 @@ logger = logging.getLogger("TradingAgent.BrokerAdapter")
 
 
 def _get_pip_size(symbol: str) -> float:
-    """Determine pip size based on instrument type."""
-    sym = (symbol or "").upper()
+    """Determine pip size based on canonical instrument spec (equity/index/commodity/FX aware)."""
     try:
-        from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS
+        from monika.domain.risk.position_sizing import get_instrument_spec
 
-        clean = sym.replace("/", "").replace(".", "").replace("-", "")
-        if clean in DEFAULT_INSTRUMENTS:
-            return float(DEFAULT_INSTRUMENTS[clean].pip_size)
-        for k, spec in DEFAULT_INSTRUMENTS.items():
-            if clean.startswith(k) or k.startswith(clean):
-                return float(spec.pip_size)
+        return float(get_instrument_spec(symbol).pip_size)
     except Exception:
-        pass
-
-    if any(k in sym for k in ("US30", "DJ30", "WS30", "NAS100", "US100", "SPX500", "US500", "GER40", "JP225")):
-        return 1.0
-    if "JPY" in sym:
-        return 0.01
-    if "XAU" in sym or "GOLD" in sym:
-        return 0.01
-    if "BTC" in sym or "ETH" in sym or "CRYPTO" in sym:
-        return 1.0
-    if any(k in sym for k in ("USO", "OIL", "BRENT", "XTI", "XBR", "UKOIL", "WTI")):
-        return 0.01
-    return 0.0001
+        return 0.0001
 
 
 def _get_contract_size(symbol: str) -> float:
-    """Determine standard contract lot size based on instrument type."""
-    sym = (symbol or "").upper()
+    """Determine standard contract lot size from canonical instrument spec."""
     try:
-        from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS
+        from monika.domain.risk.position_sizing import get_instrument_spec
 
-        clean = sym.replace("/", "").replace(".", "").replace("-", "")
-        if clean in DEFAULT_INSTRUMENTS:
-            return float(DEFAULT_INSTRUMENTS[clean].contract_size)
-        for k, spec in DEFAULT_INSTRUMENTS.items():
-            if clean.startswith(k) or k.startswith(clean):
-                return float(spec.contract_size)
+        return float(get_instrument_spec(symbol).contract_size)
     except Exception:
-        pass
-
-    if "XAU" in sym or "GOLD" in sym:
-        return 100.0  # 100 troy oz per lot
-    if "ETH" in sym:
-        return 10.0  # 10 ETH per lot (DEFAULT_INSTRUMENTS)
-    if "BTC" in sym:
-        return 1.0  # 1 coin per lot
-    if any(k in sym for k in ("US30", "DJ30", "WS30", "NAS100", "US100", "SPX500", "US500", "GER40", "JP225")):
-        return 1.0  # 1 contract per lot for index CFDs
-    if any(k in sym for k in ("XTI", "WTI", "USO", "OIL", "BRENT", "XBR", "UKOIL")):
-        return 1000.0  # 1,000 barrels per lot (DEFAULT_INSTRUMENTS: XTI=1000, XBR=1000)
-    return 100000.0  # 100,000 units standard FX lot
+        return 100000.0
 
 
 # ==============================================================================
@@ -460,8 +424,13 @@ class MT5LiveAdapter(BrokerAdapter):
             status = "accepted"
             exec_vol = 0.0
         elif success:
-            status = "filled"
-            exec_vol = order.requested_volume
+            raw_vol = res.get("volume")
+            exec_vol = float(raw_vol) if raw_vol is not None and float(raw_vol) > 0 else float(order.requested_volume)
+            status = (
+                "partially_filled"
+                if (res.get("retcode") == 10010 and exec_vol < float(order.requested_volume))
+                else "filled"
+            )
         else:
             status = "rejected"
             exec_vol = 0.0
@@ -638,6 +607,12 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         self.pending_orders.clear()
         self.pending_order_kwargs.clear()
         self.current_prices.clear()
+
+    def _effective_leverage(self, symbol: str) -> float:
+        """Apply conservative 1:5 CFD leverage for US Equities while preserving account leverage for FX/Metals."""
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+        return min(self.leverage, 5.0) if is_equity_cfd_symbol(symbol) else self.leverage
         self._next_ticket = 100001
 
     def set_tick(
@@ -744,7 +719,8 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         actual_slippage_pips = round(abs(fill_price - ref_price) / pip_size, 2)
 
         # Margin requirement check
-        required_margin = (order.requested_volume * contract_size * fill_price) / self.leverage
+        eff_leverage = self._effective_leverage(symbol)
+        required_margin = (order.requested_volume * contract_size * fill_price) / eff_leverage
         acc = self._compute_account_info_sync()
         free_margin = acc.get("free_margin", 0.0)
 
@@ -777,7 +753,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         order.mt5_ticket = ticket
         cid = (order.client_order_id or getattr(order, "id", None) or "UNKNOWN")[:8]
         comment = kwargs.get("comment", f"ORD#{cid}")
-        actual_margin = (executed_volume * contract_size * fill_price) / self.leverage
+        actual_margin = (executed_volume * contract_size * fill_price) / eff_leverage
         pos = {
             "ticket": ticket,
             "id": ticket,
@@ -1075,7 +1051,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
             del self.positions[ticket]
         else:
             pos["volume"] = round(pos["volume"] - vol_to_close, 2)
-            pos["margin"] = (pos["volume"] * contract_size * pos["open_price"]) / self.leverage
+            pos["margin"] = (pos["volume"] * contract_size * pos["open_price"]) / self._effective_leverage(symbol)
 
         logger.info(
             f"[SimulatedBrokerAdapter] CLOSED #{ticket}: {symbol} {vol_to_close} lots @ {exit_price} "
@@ -1153,12 +1129,15 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
 
     async def get_tick(self, symbol: str) -> dict:
         try:
+            import urllib.parse
+
             import aiohttp
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
+            safe_sym = urllib.parse.quote(symbol, safe="")
             async with aiohttp.ClientSession() as session:
                 async with session.get(
-                    f"{self.gateway_url}/tick/{symbol}",
+                    f"{self.gateway_url}/tick/{safe_sym}",
                     headers=headers,
                     timeout=aiohttp.ClientTimeout(total=self.timeout),
                 ) as resp:

@@ -91,7 +91,10 @@ class MT5MarketDataMixin(MT5MixinBase):
             "point": info.point,
             "tick_size": info.trade_tick_size,
             "tick_value": info.trade_tick_value,
+            "trade_tick_size": info.trade_tick_size,
+            "trade_tick_value": info.trade_tick_value,
             "contract_size": info.trade_contract_size,
+            "trade_contract_size": info.trade_contract_size,
             "volume_min": info.volume_min,
             "volume_max": info.volume_max,
             "volume_step": info.volume_step,
@@ -100,21 +103,37 @@ class MT5MarketDataMixin(MT5MixinBase):
             "spread": info.spread,
             "swap_long": getattr(info, "swap_long", 0.0),
             "swap_short": getattr(info, "swap_short", 0.0),
+            "swap_mode": getattr(info, "swap_mode", 1),
+            "margin_initial": getattr(info, "margin_initial", 0.0),
             "stops_level": getattr(info, "trade_stops_level", 0),
+            "trade_stops_level": getattr(info, "trade_stops_level", 0),
         }
 
     async def get_spread(self, symbol: str) -> dict[str, Any]:
         """Ambil snapshot spread terkini untuk simbol yang diberikan."""
         sym_info = await self.get_symbol_info(symbol)
         if sym_info is not None:
+            bid = float(sym_info.get("bid") or 0.0)
+            ask = float(sym_info.get("ask") or 0.0)
+            point = float(sym_info.get("point") or 0.00001)
+            spread_pts = float(sym_info.get("spread") or 0.0)
+            spread_cost = (ask - bid) if (ask > 0.0 and bid > 0.0 and ask >= bid) else (spread_pts * point)
             return {
                 "symbol": symbol,
                 "spread_points": sym_info.get("spread", 0),
                 "spread": sym_info.get("spread", 0),
-                "bid": sym_info.get("bid", 0.0),
-                "ask": sym_info.get("ask", 0.0),
+                "spread_cost": spread_cost,
+                "bid": bid,
+                "ask": ask,
+                "point": point,
             }
-        return {"symbol": symbol, "spread_points": 0, "spread": 0, "error": "Symbol not found or disconnected"}
+        return {
+            "symbol": symbol,
+            "spread_points": 0,
+            "spread": 0,
+            "spread_cost": 0.0,
+            "error": "Symbol not found or disconnected",
+        }
 
     async def get_latest_tick(self, symbol: str) -> Any:
         """Ambil tick terbaru (bid, ask, last, spread, time) untuk simbol tertentu."""
@@ -546,36 +565,63 @@ class MT5MarketDataMixin(MT5MixinBase):
         action: str = "buy",
         price: Optional[float] = None,
     ) -> dict[str, Any]:
-        """Calculates margin requirement using MT5 order_calc_margin with fallback."""
-        clean_sym = symbol.strip().upper().replace("/", "")
+        """Calculates margin requirement using MT5 order_calc_margin with equity/commodity-safe fallback."""
+        clean_sym = symbol.strip().upper()
         margin = None
         if await self.ensure_connected():
             try:
-                import MetaTrader5 as mt5
+                from monika.domain.risk.position_sizing import get_instrument_spec as _get_spec
 
-                action_type = mt5.ORDER_TYPE_BUY if action.lower() == "buy" else mt5.ORDER_TYPE_SELL
-                if price is None:
-                    tick = await self.get_current_price(clean_sym)
-                    if tick:
-                        price = tick["ask"] if action.lower() == "buy" else tick["bid"]
-                if price:
+                from .constants import _resolve_broker_symbol
 
-                    def _do_calc() -> Any:
-                        return mt5.order_calc_margin(action_type, clean_sym, float(lot), float(price))
+                broker_sym = _resolve_broker_symbol(clean_sym)
 
-                    margin = await self._run(_do_calc)
+                def _calc_sync() -> tuple[Optional[float], Optional[float]]:
+                    import MetaTrader5 as mt5
+
+                    action_type = mt5.ORDER_TYPE_BUY if action.lower() == "buy" else mt5.ORDER_TYPE_SELL
+                    px = price
+                    if not px or px <= 0:
+                        tk = mt5.symbol_info_tick(broker_sym)
+                        if tk:
+                            px = float(tk.ask if action.lower() == "buy" else tk.bid) or float(tk.last or 0.0)
+                    if not px or px <= 0:
+                        si = mt5.symbol_info(broker_sym)
+                        if si:
+                            px = float(
+                                getattr(si, "ask", 0.0) or getattr(si, "bid", 0.0) or getattr(si, "last", 0.0) or 0.0
+                            )
+                    if not px or px <= 0:
+                        d1 = mt5.copy_rates_from_pos(broker_sym, mt5.TIMEFRAME_D1, 0, 1)
+                        if d1 is not None and len(d1) > 0:
+                            px = float(d1[-1]["close"])
+                    if px and px > 0:
+                        val = mt5.order_calc_margin(action_type, broker_sym, float(lot), float(px))
+                        if val is not None and float(val) >= 0.0:
+                            return float(val), float(px)
+                    return None, px
+
+                margin, calc_px = await self._run(_calc_sync, priority=PRIORITY_STANDARD)
+                if calc_px and (price is None or price <= 0):
+                    price = calc_px
             except Exception as e:
                 logger.debug(f"[{clean_sym}] MT5 order_calc_margin failed: {e}")
 
         if margin is None:
-            from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS
+            from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+            from monika.domain.risk.position_sizing import get_instrument_spec
 
-            spec = DEFAULT_INSTRUMENTS.get(clean_sym)
-            contract = spec.contract_size if spec else (100 if "XAU" in clean_sym else 100_000)
-            cur_price = price or (2650.0 if "XAU" in clean_sym else 1.1000)
+            spec = get_instrument_spec(clean_sym)
+            contract = spec.contract_size
+            cur_price = price or (
+                2650.0 if "XAU" in clean_sym else (100.0 if is_equity_cfd_symbol(clean_sym) else 1.1000)
+            )
             notional = float(lot) * contract * float(cur_price)
-            leverage = float(self.settings.get("trading", {}).get("default_leverage", 100.0))
-            margin = round(notional / leverage, 2)
+            if is_equity_cfd_symbol(clean_sym):
+                margin = round(notional * 0.20, 2)
+            else:
+                leverage = float(self.settings.get("trading", {}).get("default_leverage", 100.0))
+                margin = round(notional / max(leverage, 1.0), 2)
 
         return {
             "symbol": clean_sym,
@@ -686,7 +732,11 @@ class MT5MarketDataMixin(MT5MixinBase):
         while stop_event and not stop_event.is_set():
             try:
                 if self._connected:
-                    ticks = self._fetch_ticks_sync(symbols)
+                    if loop and loop.is_running():
+                        fut = asyncio.run_coroutine_threadsafe(self._poll_ticks(symbols), loop)
+                        ticks = fut.result(timeout=5.5)
+                    else:
+                        ticks = self._fetch_ticks_sync(symbols)
                     for symbol, tick in ticks:
                         try:
                             bid = float(getattr(tick, "bid", 0.0) or 0.0)

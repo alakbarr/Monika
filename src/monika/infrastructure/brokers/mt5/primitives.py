@@ -131,32 +131,49 @@ def _get_account_info() -> Any:
     return mt5.account_info()
 
 
+def _resolve_and_select(mt5: Any, symbol: str) -> str:
+    from .constants import _resolve_broker_symbol
+
+    resolved = _resolve_broker_symbol(symbol)
+    try:
+        info = mt5.symbol_info(resolved)
+        if info is None or not getattr(info, "visible", True):
+            mt5.symbol_select(resolved, True)
+    except Exception:
+        pass
+    return resolved
+
+
 def _get_symbol_info(symbol: str) -> Any:
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
-    return mt5.symbol_info(symbol)
+    resolved = _resolve_and_select(mt5, symbol)
+    return mt5.symbol_info(resolved)
 
 
 def _copy_rates_from_pos(symbol: str, tf: int, start: int, count: int) -> Any:
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
-    return mt5.copy_rates_from_pos(symbol, tf, start, count)
+    resolved = _resolve_and_select(mt5, symbol)
+    return mt5.copy_rates_from_pos(resolved, tf, start, count)
 
 
 def _copy_rates_range(symbol: str, tf: int, date_from: Any, date_to: Any) -> Any:
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
-    return mt5.copy_rates_range(symbol, tf, date_from, date_to)
+    resolved = _resolve_and_select(mt5, symbol)
+    return mt5.copy_rates_range(resolved, tf, date_from, date_to)
 
 
 def _get_last_tick(symbol: str) -> Any:
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
-    return mt5.symbol_info_tick(symbol)
+    resolved = _resolve_and_select(mt5, symbol)
+    return mt5.symbol_info_tick(resolved)
 
 
 def _copy_ticks_range(symbol: str, date_from: datetime, date_to: datetime, flags: int = 1) -> list[dict[str, Any]]:

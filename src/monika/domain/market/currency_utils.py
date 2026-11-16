@@ -44,13 +44,22 @@ def get_symbol_currencies(symbol: str) -> Tuple[str, ...]:
         get_symbol_currencies("USTEC")  -> ("USD", "USD")
         get_symbol_currencies("UNKNOWN")-> ("USD",)
     """
-    sym = (symbol or "").strip().upper().replace("/", "").replace("_", "").replace(".", "").replace("-", "")
+    from monika.domain.market.instrument_identity import (
+        ALIAS_MAP,
+        KNOWN_INSTRUMENTS,
+        is_equity_cfd_symbol,
+        strip_broker_affixes,
+    )
+
+    sym = (symbol or "").strip().upper()
     if not sym:
         return ("USD",)
 
-    from monika.domain.market.instrument_identity import ALIAS_MAP, KNOWN_INSTRUMENTS
+    if is_equity_cfd_symbol(sym):
+        return ("USD",)
 
-    canonical = ALIAS_MAP.get(sym, sym)
+    clean = strip_broker_affixes(sym)
+    canonical = ALIAS_MAP.get(clean, clean)
     if canonical in SYMBOL_CURRENCIES:
         return SYMBOL_CURRENCIES[canonical]
 

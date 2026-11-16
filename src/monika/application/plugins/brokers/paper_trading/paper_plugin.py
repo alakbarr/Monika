@@ -74,18 +74,18 @@ class PaperTradingBrokerPlugin(BrokerPlugin):
         self.current_ticks[tick.symbol.upper()] = tick
 
     async def get_symbol_spec(self, symbol: str) -> InstrumentSpec:
-        sym = symbol.upper()
-        if "XAU" in sym:
-            return InstrumentSpec(symbol=sym, contract_size=100.0, pip_size=0.01)
-        if "XTI" in sym or "XBR" in sym:
-            return InstrumentSpec(symbol=sym, contract_size=1000.0, pip_size=0.01)
-        if "ETH" in sym:
-            return InstrumentSpec(symbol=sym, contract_size=10.0, pip_size=0.1)
-        if "BTC" in sym:
-            return InstrumentSpec(symbol=sym, contract_size=1.0, pip_size=1.0)
-        if "JPY" in sym:
-            return InstrumentSpec(symbol=sym, contract_size=100000.0, pip_size=0.01)
-        return InstrumentSpec(symbol=sym, contract_size=100000.0, pip_size=0.0001)
+        from monika.domain.risk.position_sizing import get_instrument_spec
+
+        ds = get_instrument_spec(symbol)
+        return InstrumentSpec(
+            symbol=symbol.upper(),
+            contract_size=float(ds.contract_size),
+            pip_size=float(ds.pip_size),
+            min_lot=float(ds.min_lot),
+            max_lot=float(ds.max_lot),
+            lot_step=float(ds.lot_step),
+            stops_level_pips=float(ds.stops_level_pips),
+        )
 
     async def get_open_positions(self, symbol: Optional[str] = None) -> List[PositionData]:
         pos_list = list(self.positions.values())

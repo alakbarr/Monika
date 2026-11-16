@@ -1419,6 +1419,7 @@
 - **Path**: [`src/monika/core/validation/data_validator.py`](src/monika/core/validation/data_validator.py)
 - **Top-Level Functions**:
   - `is_crypto_symbol(symbol: str) -> bool`: Cek apakah simbol merupakan aset crypto 24/7.
+  - `is_equity_market_closed(dt: datetime) -> bool`: Cek apakah sesi reguler saham AS (NYSE/NASDAQ: 09:30 - 16:00 America/New_York) sedang tutup,
   - `is_forex_market_closed(dt: datetime) -> bool`: Cek apakah pasar Forex/Komoditas sedang tutup (Weekend).
   - `is_market_reopen_window(dt: datetime) -> bool`: Jendela pembukaan kembali pasar Forex (Minggu 22:00 UTC - Senin 04:00 UTC).
   - `async validate_data_freshness(session: AsyncSession, symbols: list[str], timeframes: list[str], ...) -> dict`: Cek apakah data cukup baru untuk analisis (Timeframe duration & Market hours aware).
@@ -4510,6 +4511,8 @@
   - `class InstrumentIdentity`: Canonical, deterministic identity of a traded instrument (H-4).
     - `to_dict() -> dict`
 - **Top-Level Functions**:
+  - `strip_broker_affixes(raw_symbol: str) -> str`: Strip leading '#'/'_' prefixes and trailing broker contract suffixes without distorting FX pairs.
+  - `is_equity_cfd_symbol(raw_symbol: str) -> bool`: Return True if raw_symbol resolves to a Stock/Equity CFD rather than FX/Metal/Crypto/Index.
   - `resolve_instrument_identity(raw_symbol: str) -> InstrumentIdentity`: Deterministically resolves any ticker, symbol, or alias into an immutable InstrumentIdentity.
   - `get_cot_code_for_symbol(symbol: str) -> Optional[str]`: Deterministically returns the CFTC COT code for any symbol or alias.
   - `get_symbol_for_cot_code(cot_code: str) -> Optional[str]`: Deterministically returns the canonical symbol for a CFTC COT code.
@@ -4941,6 +4944,7 @@
     - `summary() -> str`
   - `class PositionSizer`: Menghitung rekomendasi ukuran lot berdasarkan parameter risiko dan equity.
     - `__init__(settings: dict | None, mt5_client)` - *Args:*
+    - `update_settings(new_settings: dict[str, Any]) -> None` - *Refresh runtime risk parameters when active strategy profile or YAML config changes.*
     - `update_usdjpy_cache(rate: float)`
     - `async calculate_with_session(session, symbol: str, direction: str, ...) -> SizingResult` - *Version baru dengan akses DB untuk pip value dinamis.*
     - `calculate(symbol: str, direction: str, entry_price: float, ...) -> SizingResult` - *Menghitung lot untuk trade yang diusulkan (synchronous fallback).*
@@ -5048,6 +5052,8 @@
 - **Classes**:
   - `class InstrumentSpec`: Spesifikasi instrumen trading.
     - `pip_value_per_lot() -> float` - *Alias: Nilai USD dari 1 pip per 1 lot.*
+- **Top-Level Functions**:
+  - `make_equity_cfd_spec(symbol: str) -> InstrumentSpec`: Construct canonical USD Stock/Equity CFD InstrumentSpec matching MT5 CFD spec (cs=100, tick=0.01=$1/pip).
 
 ### Folder: `src/monika/domain/risk/invariants` <a id="folder-srcmonikadomainriskinvariants"></a>
 
@@ -12063,7 +12069,7 @@
     - `async save_ohlcv(session: AsyncSession, symbol: str, timeframe: str, ...) -> int` - *Simpan DataFrame OHLCV ke tabel price_ohlcv (insert bar baru / update bar berjalan).*
     - `async fetch_and_save_all(session: AsyncSession, symbols: list[str], timeframes: list[str], ...) -> dict[str, int]` - *Utilitas: Ambil dan simpan OHLCV untuk semua kombinasi simbol+timeframe.*
     - `async get_current_price(symbol: str) -> Optional[dict[str, Any]]` - *Ambil harga bid/ask terkini untuk suatu simbol.*
-    - `async calc_margin(symbol: str, lot: float, action: str, ...) -> dict[str, Any]` - *Calculates margin requirement using MT5 order_calc_margin with fallback.*
+    - `async calc_margin(symbol: str, lot: float, action: str, ...) -> dict[str, Any]` - *Calculates margin requirement using MT5 order_calc_margin with equity/commodity-safe fallback.*
     - `start_tick_poller(symbols: Optional[list[str]], interval_seconds: Optional[float], event_bus: Optional[Any], ...) -> None` - *Start sub-second micro-batch tick poller thread (MEDIUM-5).*
     - `stop_tick_poller() -> None` - *Stop sub-second micro-batch tick poller thread.*
     - `async calculate_dom_vwap(symbol: str, direction: str, volume: float) -> dict[str, Any]` - *Calculates L2 DOM ladder walk VWAP and expected slippage for orders.*

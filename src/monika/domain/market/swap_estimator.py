@@ -8,6 +8,8 @@ FALLBACK_SWAP = {
     "USDJPY": {"long": 3.1, "short": -8.2},
     "AUDUSD": {"long": -2.0, "short": -1.0},
     "XAUUSD": {"long": -8.0, "short": -3.0},
+    "XAGUSD": {"long": -4.0, "short": -2.0},
+    "US500": {"long": -3.5, "short": -1.5},
     "BTCUSD": {"long": -15.0, "short": -15.0},
     "XTIUSD": {"long": -5.0, "short": -2.0},
     "XBRUSD": {"long": -5.0, "short": -2.0},
@@ -24,6 +26,8 @@ async def estimate_swap_cost(
     holding_hours: float,
     start_time: Optional[datetime] = None,
     mt5_client=None,
+    entry_price: Optional[float] = None,
+    contract_size: Optional[float] = None,
 ) -> float:
     if holding_hours < 24.0 and not start_time:
         return 0.0
@@ -52,32 +56,53 @@ async def estimate_swap_cost(
     dir_clean = (direction or "").lower()
     is_buy = dir_clean in ("buy", "long")
 
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
     if mt5_client:
         try:
             info = await mt5_client.get_symbol_info(symbol)
             if info:
                 raw_swap = info.get("swap_long") if is_buy else info.get("swap_short")
-                swap_mode = info.get("swap_mode", 1)  # 1 = by points, 2 = in symbol currency
+                swap_mode = int(info.get("swap_mode", 1) or 1)
                 point = info.get("point")
-                tick_value = info.get("trade_tick_value")
-                tick_size = info.get("trade_tick_size")
+                tick_value = info.get("tick_value") or info.get("trade_tick_value")
+                tick_size = info.get("tick_size") or info.get("trade_tick_size")
 
                 if raw_swap is not None:
                     if swap_mode == 1:  # in points
-                        if point is not None and tick_value is not None and tick_size is not None:
-                            point_val = (
-                                (float(tick_value) / float(tick_size) * float(point)) if float(tick_size) > 0 else 0.1
-                            )
+                        if (
+                            point is not None
+                            and tick_value is not None
+                            and tick_size is not None
+                            and float(tick_size) > 0
+                        ):
+                            point_val = float(tick_value) / float(tick_size) * float(point)
                         else:
-                            # In points mode without full broker tick specs, 1 point represents 0.1 pip ($0.10)
                             point_val = 0.1
                         per_night = float(raw_swap) * point_val
+                    elif swap_mode in (5, 6):  # annualized % interest (open/current value)
+                        cs = float(
+                            contract_size
+                            or info.get("contract_size")
+                            or info.get("trade_contract_size")
+                            or (100.0 if is_equity_cfd_symbol(symbol) else 100_000.0)
+                        )
+                        px = float(entry_price or info.get("ask") or info.get("bid") or 0.0)
+                        if px > 0.0 and cs > 0.0:
+                            per_night = ((cs * px) * (float(raw_swap) / 100.0)) / 360.0
                     else:
                         per_night = float(raw_swap)
         except Exception as e:
             logger.warning(f"Failed to fetch live swap for {symbol}: {e}")
 
     if per_night is None:
-        per_night = FALLBACK_SWAP.get(symbol, {}).get("long" if is_buy else "short", -3.0)
+        if is_equity_cfd_symbol(symbol):
+            px = float(entry_price or 100.0)
+            cs = float(contract_size or 100.0)
+            # FBS USA Stock CFD standard: -6.85% annualized financing
+            ann_rate = -0.0685 if is_buy else -0.035
+            per_night = (cs * px * ann_rate) / 360.0
+        else:
+            per_night = FALLBACK_SWAP.get(symbol, {}).get("long" if is_buy else "short", -3.0)
 
     return round(float(per_night) * lots * effective_nights, 2)

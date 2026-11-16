@@ -3,11 +3,94 @@
 # ==============================================================================
 
 import functools
+import json
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.InstrumentIdentity")
+
+_KNOWN_BROKER_SUFFIXES: tuple[str, ...] = (
+    ".CASH",
+    ".RMSE",
+    ".NYSE",
+    ".NAS",
+    ".PRO",
+    ".RAW",
+    ".ECN",
+    ".CENT",
+    "CENT",
+    ".US",
+    ".M",
+    "_I",
+    ".S",
+    ".A",
+    ".C",
+    "_C",
+    "+",
+)
+
+
+@functools.lru_cache(maxsize=1)
+def _load_curated_equity_universe() -> tuple[frozenset[str], frozenset[str]]:
+    """Load exact & canonical US equity CFD symbols from curated config JSON."""
+    exact: set[str] = set()
+    canonical: set[str] = set()
+    try:
+        from monika.core.paths import get_repo_root
+
+        cfg_path: Path = get_repo_root() / "config" / "universes" / "us_equities_303.json"
+        if cfg_path.is_file():
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            for row in data.get("symbols", []):
+                raw_s = str(row.get("symbol", "")).strip().upper()
+                canon_s = str(row.get("canonical", "")).strip().upper()
+                if raw_s:
+                    exact.add(raw_s)
+                    canon_stripped = raw_s.lstrip("#_").split(".")[0]
+                    if canon_stripped:
+                        canonical.add(canon_stripped)
+                if canon_s:
+                    canonical.add(canon_s.split(".")[0])
+    except Exception as exc:
+        logger.debug(f"Unable to load us_equities_303.json: {exc}")
+    return frozenset(exact), frozenset(canonical)
+
+
+def strip_broker_affixes(raw_symbol: str) -> str:
+    """Strip leading '#'/'_' prefixes and trailing broker contract suffixes without distorting FX pairs."""
+    sym = (raw_symbol or "").strip().upper()
+    if not sym:
+        return ""
+    if sym.startswith(("#", "_")):
+        sym = sym[1:]
+    for sfx in _KNOWN_BROKER_SUFFIXES:
+        if len(sym) > len(sfx) and sym.endswith(sfx):
+            sym = sym[: -len(sfx)]
+            break
+    return sym.replace("/", "").replace("_", "").replace("-", "").replace(".", "")
+
+
+def is_equity_cfd_symbol(raw_symbol: str) -> bool:
+    """Return True if raw_symbol resolves to a Stock/Equity CFD rather than FX/Metal/Crypto/Index."""
+    sym = (raw_symbol or "").strip().upper()
+    if not sym:
+        return False
+    exact, canonical = _load_curated_equity_universe()
+    if sym in exact:
+        return True
+    has_hash = sym.startswith("#")
+    stripped = strip_broker_affixes(sym)
+    if stripped in canonical or f"#{stripped}" in exact:
+        return True
+    # Explicit dot-country equity suffixes (.US, .NYSE, .NAS) not in KNOWN_INSTRUMENTS
+    if sym.endswith((".US", ".NYSE", ".NAS")):
+        return True
+    # Any broker #-prefixed ticker outside known commodities/indices/FX aliases
+    if has_hash and stripped not in KNOWN_INSTRUMENTS and stripped not in ALIAS_MAP:
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -274,7 +357,7 @@ ALIAS_MAP: Dict[str, str] = {
     "CRUDE": "XTIUSD",
     "WTI": "XTIUSD",
     "USOIL": "XTIUSD",
-    "CL": "XTIUSD",
+    "USOUSD": "XTIUSD",
     "BRENT": "XBRUSD",
     "UKOIL": "XBRUSD",
     "BRENTCRUDE": "XBRUSD",
@@ -308,22 +391,38 @@ ALIAS_MAP: Dict[str, str] = {
 }
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=1024)
 def resolve_instrument_identity(raw_symbol: str) -> InstrumentIdentity:
     """Deterministically resolves any ticker, symbol, or alias into an immutable InstrumentIdentity."""
     if not raw_symbol or not isinstance(raw_symbol, str):
         raw_symbol = "UNKNOWN"
 
-    clean = raw_symbol.strip().upper().replace("/", "").replace("_", "").replace(".", "").replace("-", "")
+    raw_upper = raw_symbol.strip().upper()
+    stripped = strip_broker_affixes(raw_upper)
 
-    # Alias check
-    canonical = ALIAS_MAP.get(clean, clean)
+    # Known equity CFDs (including #-prefixed, .US suffix, and 6-char tickers like AMAZON/GOOGLE/NVIDIA)
+    if is_equity_cfd_symbol(raw_upper):
+        canon_eq = stripped or raw_upper.lstrip("#_")
+        return InstrumentIdentity(
+            symbol=raw_upper,
+            canonical_symbol=canon_eq,
+            official_name=f"{canon_eq} (US Equity CFD)",
+            asset_class="EQUITY_CFD",
+            base_currency=canon_eq,
+            quote_currency="USD",
+            pip_size=0.01,
+            point_size=0.01,
+            trading_sessions=("New York",),
+            is_24_7=False,
+        )
 
+    # Alias and canonical checks for FX / Commodities / Crypto / Indices
+    canonical = ALIAS_MAP.get(stripped, stripped)
     if canonical in KNOWN_INSTRUMENTS:
         return KNOWN_INSTRUMENTS[canonical]
 
-    # Heuristic fallback for unlisted FX or Crypto pairs
-    if len(canonical) == 6:
+    # Heuristic fallback for unlisted FX pairs only (pure 6-letter non-equity symbols)
+    if len(canonical) == 6 and canonical.isalpha():
         base = canonical[:3]
         quote = canonical[3:]
         is_jpy = quote == "JPY"

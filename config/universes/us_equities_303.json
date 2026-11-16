@@ -1,0 +1,2140 @@
+{
+  "version": "2026-11",
+  "selection_rule": "USA+USA2 D1>=600 IS>=200 corr_IS<0.94 med_sp_pct<=0.15%",
+  "excluded_anomalies": [
+    "#ALGN",
+    "#CNC",
+    "#DXCM",
+    "#FISV",
+    "#NWS",
+    "#SNOW",
+    "#SNPS",
+    "#TEAM",
+    "#TTD",
+    "ORACLE"
+  ],
+  "count": 303,
+  "symbols": [
+    {
+      "symbol": "#A",
+      "canonical": "A",
+      "region": "USA2",
+      "med_sp_pct": 0.0223,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ABBV",
+      "canonical": "ABBV",
+      "region": "USA2",
+      "med_sp_pct": 0.0101,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ABNB",
+      "canonical": "ABNB",
+      "region": "USA2",
+      "med_sp_pct": 0.0295,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ABT",
+      "canonical": "ABT",
+      "region": "USA2",
+      "med_sp_pct": 0.0176,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ACN",
+      "canonical": "ACN",
+      "region": "USA2",
+      "med_sp_pct": 0.0139,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ADBE",
+      "canonical": "ADBE",
+      "region": "USA2",
+      "med_sp_pct": 0.016,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ADI",
+      "canonical": "ADI",
+      "region": "USA2",
+      "med_sp_pct": 0.0129,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ADM.US",
+      "canonical": "ADM.US",
+      "region": "USA2",
+      "med_sp_pct": 0.033,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ADP.US",
+      "canonical": "ADP.US",
+      "region": "USA2",
+      "med_sp_pct": 0.015,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ADSK",
+      "canonical": "ADSK",
+      "region": "USA2",
+      "med_sp_pct": 0.0154,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AEP",
+      "canonical": "AEP",
+      "region": "USA2",
+      "med_sp_pct": 0.0188,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AFG",
+      "canonical": "AFG",
+      "region": "USA2",
+      "med_sp_pct": 0.038,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AFL",
+      "canonical": "AFL",
+      "region": "USA2",
+      "med_sp_pct": 0.0278,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AKAM",
+      "canonical": "AKAM",
+      "region": "USA2",
+      "med_sp_pct": 0.031,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ALB",
+      "canonical": "ALB",
+      "region": "USA2",
+      "med_sp_pct": 0.0676,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ALL",
+      "canonical": "ALL",
+      "region": "USA2",
+      "med_sp_pct": 0.0151,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AMAT",
+      "canonical": "AMAT",
+      "region": "USA2",
+      "med_sp_pct": 0.0097,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AMGN",
+      "canonical": "AMGN",
+      "region": "USA2",
+      "med_sp_pct": 0.0095,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AMT",
+      "canonical": "AMT",
+      "region": "USA2",
+      "med_sp_pct": 0.0209,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AON",
+      "canonical": "AON",
+      "region": "USA2",
+      "med_sp_pct": 0.0203,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#APA",
+      "canonical": "APA",
+      "region": "USA2",
+      "med_sp_pct": 0.1464,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#APD",
+      "canonical": "APD",
+      "region": "USA2",
+      "med_sp_pct": 0.0284,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ASML.US",
+      "canonical": "ASML.US",
+      "region": "USA2",
+      "med_sp_pct": 0.0053,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AVGO",
+      "canonical": "AVGO",
+      "region": "USA2",
+      "med_sp_pct": 0.048,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#AZO",
+      "canonical": "AZO",
+      "region": "USA2",
+      "med_sp_pct": 0.0269,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BA",
+      "canonical": "BA",
+      "region": "USA2",
+      "med_sp_pct": 0.0151,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BAP",
+      "canonical": "BAP",
+      "region": "USA2",
+      "med_sp_pct": 0.0323,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BBY",
+      "canonical": "BBY",
+      "region": "USA2",
+      "med_sp_pct": 0.052,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BDX",
+      "canonical": "BDX",
+      "region": "USA2",
+      "med_sp_pct": 0.0249,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BGNE",
+      "canonical": "BGNE",
+      "region": "USA2",
+      "med_sp_pct": 0.0885,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BIDU",
+      "canonical": "BIDU",
+      "region": "USA2",
+      "med_sp_pct": 0.0308,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BIIB",
+      "canonical": "BIIB",
+      "region": "USA2",
+      "med_sp_pct": 0.0427,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BLK",
+      "canonical": "BLK",
+      "region": "USA2",
+      "med_sp_pct": 0.0158,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BMRN",
+      "canonical": "BMRN",
+      "region": "USA2",
+      "med_sp_pct": 0.081,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BMY",
+      "canonical": "BMY",
+      "region": "USA2",
+      "med_sp_pct": 0.1327,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BRKB",
+      "canonical": "BRKB",
+      "region": "USA2",
+      "med_sp_pct": 0.0062,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BSX",
+      "canonical": "BSX",
+      "region": "USA2",
+      "med_sp_pct": 0.0755,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#BX",
+      "canonical": "BX",
+      "region": "USA2",
+      "med_sp_pct": 0.0146,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CAH",
+      "canonical": "CAH",
+      "region": "USA2",
+      "med_sp_pct": 0.0133,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CAT",
+      "canonical": "CAT",
+      "region": "USA2",
+      "med_sp_pct": 0.0252,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CB",
+      "canonical": "CB",
+      "region": "USA2",
+      "med_sp_pct": 0.014,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CCI",
+      "canonical": "CCI",
+      "region": "USA2",
+      "med_sp_pct": 0.0313,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CDNS",
+      "canonical": "CDNS",
+      "region": "USA2",
+      "med_sp_pct": 0.0163,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CHKP",
+      "canonical": "CHKP",
+      "region": "USA2",
+      "med_sp_pct": 0.0223,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CHT",
+      "canonical": "CHT",
+      "region": "USA2",
+      "med_sp_pct": 0.1203,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CHTR",
+      "canonical": "CHTR",
+      "region": "USA2",
+      "med_sp_pct": 0.0435,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CI",
+      "canonical": "CI",
+      "region": "USA2",
+      "med_sp_pct": 0.0232,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CL",
+      "canonical": "CL",
+      "region": "USA2",
+      "med_sp_pct": 0.0333,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CLX",
+      "canonical": "CLX",
+      "region": "USA2",
+      "med_sp_pct": 0.0233,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CMCSA",
+      "canonical": "CMCSA",
+      "region": "USA2",
+      "med_sp_pct": 0.1163,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CME",
+      "canonical": "CME",
+      "region": "USA2",
+      "med_sp_pct": 0.0114,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CMI",
+      "canonical": "CMI",
+      "region": "USA2",
+      "med_sp_pct": 0.0164,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#COF",
+      "canonical": "COF",
+      "region": "USA2",
+      "med_sp_pct": 0.0157,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#COP",
+      "canonical": "COP",
+      "region": "USA2",
+      "med_sp_pct": 0.0275,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#COST",
+      "canonical": "COST",
+      "region": "USA2",
+      "med_sp_pct": 0.0085,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CRM",
+      "canonical": "CRM",
+      "region": "USA2",
+      "med_sp_pct": 0.0586,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CSX",
+      "canonical": "CSX",
+      "region": "USA2",
+      "med_sp_pct": 0.142,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CTAS",
+      "canonical": "CTAS",
+      "region": "USA2",
+      "med_sp_pct": 0.0717,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CTSH",
+      "canonical": "CTSH",
+      "region": "USA2",
+      "med_sp_pct": 0.0549,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CVS",
+      "canonical": "CVS",
+      "region": "USA2",
+      "med_sp_pct": 0.069,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#CVX",
+      "canonical": "CVX",
+      "region": "USA2",
+      "med_sp_pct": 0.0576,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#D",
+      "canonical": "D",
+      "region": "USA2",
+      "med_sp_pct": 0.0863,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DAL",
+      "canonical": "DAL",
+      "region": "USA2",
+      "med_sp_pct": 0.1021,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DASH",
+      "canonical": "DASH",
+      "region": "USA2",
+      "med_sp_pct": 0.0168,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DBX",
+      "canonical": "DBX",
+      "region": "USA2",
+      "med_sp_pct": 0.1457,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DD",
+      "canonical": "DD",
+      "region": "USA2",
+      "med_sp_pct": 0.0,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DDOG",
+      "canonical": "DDOG",
+      "region": "USA2",
+      "med_sp_pct": 0.0384,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DE",
+      "canonical": "DE",
+      "region": "USA2",
+      "med_sp_pct": 0.0295,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DG.US",
+      "canonical": "DG.US",
+      "region": "USA2",
+      "med_sp_pct": 0.0344,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DHI",
+      "canonical": "DHI",
+      "region": "USA2",
+      "med_sp_pct": 0.0136,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DHR",
+      "canonical": "DHR",
+      "region": "USA2",
+      "med_sp_pct": 0.0181,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DLTR",
+      "canonical": "DLTR",
+      "region": "USA2",
+      "med_sp_pct": 0.0281,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DOCU",
+      "canonical": "DOCU",
+      "region": "USA2",
+      "med_sp_pct": 0.0918,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DOW",
+      "canonical": "DOW",
+      "region": "USA2",
+      "med_sp_pct": 0.1417,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DUK",
+      "canonical": "DUK",
+      "region": "USA2",
+      "med_sp_pct": 0.0341,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#DVN",
+      "canonical": "DVN",
+      "region": "USA2",
+      "med_sp_pct": 0.1201,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ECL",
+      "canonical": "ECL",
+      "region": "USA2",
+      "med_sp_pct": 0.0155,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ED",
+      "canonical": "ED",
+      "region": "USA2",
+      "med_sp_pct": 0.0198,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EDU",
+      "canonical": "EDU",
+      "region": "USA2",
+      "med_sp_pct": 0.0356,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EL",
+      "canonical": "EL",
+      "region": "USA2",
+      "med_sp_pct": 0.055,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EMN",
+      "canonical": "EMN",
+      "region": "USA2",
+      "med_sp_pct": 0.0255,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EMR",
+      "canonical": "EMR",
+      "region": "USA2",
+      "med_sp_pct": 0.0387,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EOG",
+      "canonical": "EOG",
+      "region": "USA2",
+      "med_sp_pct": 0.04,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EPD",
+      "canonical": "EPD",
+      "region": "USA2",
+      "med_sp_pct": 0.0946,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EQIX",
+      "canonical": "EQIX",
+      "region": "USA2",
+      "med_sp_pct": 0.022,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ESS",
+      "canonical": "ESS",
+      "region": "USA2",
+      "med_sp_pct": 0.0697,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ETN",
+      "canonical": "ETN",
+      "region": "USA2",
+      "med_sp_pct": 0.0117,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EW",
+      "canonical": "EW",
+      "region": "USA2",
+      "med_sp_pct": 0.0246,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EXC",
+      "canonical": "EXC",
+      "region": "USA2",
+      "med_sp_pct": 0.0692,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#EXPE",
+      "canonical": "EXPE",
+      "region": "USA2",
+      "med_sp_pct": 0.0108,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FANG",
+      "canonical": "FANG",
+      "region": "USA2",
+      "med_sp_pct": 0.0226,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FAST",
+      "canonical": "FAST",
+      "region": "USA2",
+      "med_sp_pct": 0.1217,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FCX",
+      "canonical": "FCX",
+      "region": "USA2",
+      "med_sp_pct": 0.0877,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FDX",
+      "canonical": "FDX",
+      "region": "USA2",
+      "med_sp_pct": 0.0146,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FIS",
+      "canonical": "FIS",
+      "region": "USA2",
+      "med_sp_pct": 0.0866,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FITB",
+      "canonical": "FITB",
+      "region": "USA2",
+      "med_sp_pct": 0.0927,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FMX",
+      "canonical": "FMX",
+      "region": "USA2",
+      "med_sp_pct": 0.0188,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FOXA",
+      "canonical": "FOXA",
+      "region": "USA2",
+      "med_sp_pct": 0.0726,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FSLR",
+      "canonical": "FSLR",
+      "region": "USA2",
+      "med_sp_pct": 0.0455,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FTI",
+      "canonical": "FTI",
+      "region": "USA2",
+      "med_sp_pct": 0.1229,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FTNT",
+      "canonical": "FTNT",
+      "region": "USA2",
+      "med_sp_pct": 0.095,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#FTV",
+      "canonical": "FTV",
+      "region": "USA2",
+      "med_sp_pct": 0.0592,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#GD",
+      "canonical": "GD",
+      "region": "USA2",
+      "med_sp_pct": 0.0132,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#GIS",
+      "canonical": "GIS",
+      "region": "USA2",
+      "med_sp_pct": 0.0934,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#GLW",
+      "canonical": "GLW",
+      "region": "USA2",
+      "med_sp_pct": 0.0962,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#GWW",
+      "canonical": "GWW",
+      "region": "USA2",
+      "med_sp_pct": 0.0223,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HAL",
+      "canonical": "HAL",
+      "region": "USA2",
+      "med_sp_pct": 0.0942,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HBAN",
+      "canonical": "HBAN",
+      "region": "USA2",
+      "med_sp_pct": 0.1262,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HCA",
+      "canonical": "HCA",
+      "region": "USA2",
+      "med_sp_pct": 0.0211,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HD",
+      "canonical": "HD",
+      "region": "USA2",
+      "med_sp_pct": 0.0111,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HLT",
+      "canonical": "HLT",
+      "region": "USA2",
+      "med_sp_pct": 0.0116,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HMC",
+      "canonical": "HMC",
+      "region": "USA2",
+      "med_sp_pct": 0.1303,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HOG",
+      "canonical": "HOG",
+      "region": "USA2",
+      "med_sp_pct": 0.1479,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HON",
+      "canonical": "HON",
+      "region": "USA2",
+      "med_sp_pct": 0.0,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HOOD",
+      "canonical": "HOOD",
+      "region": "USA",
+      "med_sp_pct": 0.1443,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HRB",
+      "canonical": "HRB",
+      "region": "USA2",
+      "med_sp_pct": 0.0987,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HSY",
+      "canonical": "HSY",
+      "region": "USA2",
+      "med_sp_pct": 0.0272,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HTHT",
+      "canonical": "HTHT",
+      "region": "USA2",
+      "med_sp_pct": 0.1326,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#HUM",
+      "canonical": "HUM",
+      "region": "USA2",
+      "med_sp_pct": 0.0861,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#IAC",
+      "canonical": "IAC",
+      "region": "USA2",
+      "med_sp_pct": 0.0948,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ICE",
+      "canonical": "ICE",
+      "region": "USA2",
+      "med_sp_pct": 0.0127,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#IDXX",
+      "canonical": "IDXX",
+      "region": "USA2",
+      "med_sp_pct": 0.032,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ILMN",
+      "canonical": "ILMN",
+      "region": "USA2",
+      "med_sp_pct": 0.0697,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#INCY",
+      "canonical": "INCY",
+      "region": "USA2",
+      "med_sp_pct": 0.0408,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#INTU",
+      "canonical": "INTU",
+      "region": "USA2",
+      "med_sp_pct": 0.0193,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ISRG",
+      "canonical": "ISRG",
+      "region": "USA2",
+      "med_sp_pct": 0.0127,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ITW",
+      "canonical": "ITW",
+      "region": "USA2",
+      "med_sp_pct": 0.0194,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#JBL",
+      "canonical": "JBL",
+      "region": "USA2",
+      "med_sp_pct": 0.0169,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#JCI",
+      "canonical": "JCI",
+      "region": "USA2",
+      "med_sp_pct": 0.0486,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#JKS",
+      "canonical": "JKS",
+      "region": "USA2",
+      "med_sp_pct": 0.1304,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#KDP",
+      "canonical": "KDP",
+      "region": "USA2",
+      "med_sp_pct": 0.1256,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#KKR",
+      "canonical": "KKR",
+      "region": "USA2",
+      "med_sp_pct": 0.0263,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#KLAC",
+      "canonical": "KLAC",
+      "region": "USA2",
+      "med_sp_pct": 0.0116,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#KMB",
+      "canonical": "KMB",
+      "region": "USA2",
+      "med_sp_pct": 0.0238,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#KMI",
+      "canonical": "KMI",
+      "region": "USA2",
+      "med_sp_pct": 0.11,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#KR",
+      "canonical": "KR",
+      "region": "USA2",
+      "med_sp_pct": 0.0807,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LEN",
+      "canonical": "LEN",
+      "region": "USA2",
+      "med_sp_pct": 0.0165,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LHX",
+      "canonical": "LHX",
+      "region": "USA2",
+      "med_sp_pct": 0.0162,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LLY",
+      "canonical": "LLY",
+      "region": "USA2",
+      "med_sp_pct": 0.0104,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LMT",
+      "canonical": "LMT",
+      "region": "USA2",
+      "med_sp_pct": 0.0082,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LOW",
+      "canonical": "LOW",
+      "region": "USA2",
+      "med_sp_pct": 0.0085,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LRCX",
+      "canonical": "LRCX",
+      "region": "USA2",
+      "med_sp_pct": 0.1017,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LVS",
+      "canonical": "LVS",
+      "region": "USA2",
+      "med_sp_pct": 0.1017,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#LYB",
+      "canonical": "LYB",
+      "region": "USA2",
+      "med_sp_pct": 0.0286,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MAR",
+      "canonical": "MAR",
+      "region": "USA2",
+      "med_sp_pct": 0.0147,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MCHP",
+      "canonical": "MCHP",
+      "region": "USA2",
+      "med_sp_pct": 0.0269,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MCK",
+      "canonical": "MCK",
+      "region": "USA2",
+      "med_sp_pct": 0.0086,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MCO",
+      "canonical": "MCO",
+      "region": "USA2",
+      "med_sp_pct": 0.0149,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MDLZ",
+      "canonical": "MDLZ",
+      "region": "USA2",
+      "med_sp_pct": 0.0626,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MDT",
+      "canonical": "MDT",
+      "region": "USA2",
+      "med_sp_pct": 0.0685,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MELI",
+      "canonical": "MELI",
+      "region": "USA2",
+      "med_sp_pct": 0.0886,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MET",
+      "canonical": "MET",
+      "region": "USA2",
+      "med_sp_pct": 0.0381,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#META",
+      "canonical": "META",
+      "region": "USA",
+      "med_sp_pct": 0.0263,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MLM",
+      "canonical": "MLM",
+      "region": "USA2",
+      "med_sp_pct": 0.023,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MMC",
+      "canonical": "MMC",
+      "region": "USA2",
+      "med_sp_pct": 0.0147,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MNST",
+      "canonical": "MNST",
+      "region": "USA2",
+      "med_sp_pct": 0.0656,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MO",
+      "canonical": "MO",
+      "region": "USA2",
+      "med_sp_pct": 0.0686,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MPC",
+      "canonical": "MPC",
+      "region": "USA2",
+      "med_sp_pct": 0.0171,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MRVL",
+      "canonical": "MRVL",
+      "region": "USA2",
+      "med_sp_pct": 0.1121,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MTB",
+      "canonical": "MTB",
+      "region": "USA2",
+      "med_sp_pct": 0.0259,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MTCH",
+      "canonical": "MTCH",
+      "region": "USA2",
+      "med_sp_pct": 0.1184,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#MU",
+      "canonical": "MU",
+      "region": "USA2",
+      "med_sp_pct": 0.0647,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NBR",
+      "canonical": "NBR",
+      "region": "USA2",
+      "med_sp_pct": 0.1101,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NEE",
+      "canonical": "NEE",
+      "region": "USA2",
+      "med_sp_pct": 0.0651,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NEM",
+      "canonical": "NEM",
+      "region": "USA2",
+      "med_sp_pct": 0.0523,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NET",
+      "canonical": "NET",
+      "region": "USA2",
+      "med_sp_pct": 0.0116,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NOC",
+      "canonical": "NOC",
+      "region": "USA2",
+      "med_sp_pct": 0.0213,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NOW",
+      "canonical": "NOW",
+      "region": "USA2",
+      "med_sp_pct": 0.0128,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NSC",
+      "canonical": "NSC",
+      "region": "USA2",
+      "med_sp_pct": 0.0191,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NTAP",
+      "canonical": "NTAP",
+      "region": "USA2",
+      "med_sp_pct": 0.0259,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NTES",
+      "canonical": "NTES",
+      "region": "USA2",
+      "med_sp_pct": 0.0354,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NVS",
+      "canonical": "NVS",
+      "region": "USA2",
+      "med_sp_pct": 0.0597,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#NXPI",
+      "canonical": "NXPI",
+      "region": "USA2",
+      "med_sp_pct": 0.0175,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#OKE",
+      "canonical": "OKE",
+      "region": "USA2",
+      "med_sp_pct": 0.0236,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#OKTA",
+      "canonical": "OKTA",
+      "region": "USA2",
+      "med_sp_pct": 0.0217,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#OMC",
+      "canonical": "OMC",
+      "region": "USA2",
+      "med_sp_pct": 0.0246,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#OXY",
+      "canonical": "OXY",
+      "region": "USA2",
+      "med_sp_pct": 0.0576,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PANW",
+      "canonical": "PANW",
+      "region": "USA2",
+      "med_sp_pct": 0.0216,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PDD",
+      "canonical": "PDD",
+      "region": "USA2",
+      "med_sp_pct": 0.0177,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PEG",
+      "canonical": "PEG",
+      "region": "USA2",
+      "med_sp_pct": 0.0373,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PGR",
+      "canonical": "PGR",
+      "region": "USA2",
+      "med_sp_pct": 0.0135,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PH",
+      "canonical": "PH",
+      "region": "USA2",
+      "med_sp_pct": 0.0129,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PINS",
+      "canonical": "PINS",
+      "region": "USA2",
+      "med_sp_pct": 0.0956,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PLD",
+      "canonical": "PLD",
+      "region": "USA2",
+      "med_sp_pct": 0.0241,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PLTR",
+      "canonical": "PLTR",
+      "region": "USA2",
+      "med_sp_pct": 0.0241,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PNC",
+      "canonical": "PNC",
+      "region": "USA2",
+      "med_sp_pct": 0.0156,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PPG",
+      "canonical": "PPG",
+      "region": "USA2",
+      "med_sp_pct": 0.026,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PSA",
+      "canonical": "PSA",
+      "region": "USA2",
+      "med_sp_pct": 0.0203,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PSX",
+      "canonical": "PSX",
+      "region": "USA2",
+      "med_sp_pct": 0.0145,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#PUK",
+      "canonical": "PUK",
+      "region": "USA2",
+      "med_sp_pct": 0.018,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#RBLX",
+      "canonical": "RBLX",
+      "region": "USA2",
+      "med_sp_pct": 0.0741,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#REGN",
+      "canonical": "REGN",
+      "region": "USA2",
+      "med_sp_pct": 0.0265,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#RF",
+      "canonical": "RF",
+      "region": "USA2",
+      "med_sp_pct": 0.1222,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#RNG",
+      "canonical": "RNG",
+      "region": "USA2",
+      "med_sp_pct": 0.0911,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ROK",
+      "canonical": "ROK",
+      "region": "USA2",
+      "med_sp_pct": 0.0249,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ROP",
+      "canonical": "ROP",
+      "region": "USA2",
+      "med_sp_pct": 0.0417,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ROST",
+      "canonical": "ROST",
+      "region": "USA2",
+      "med_sp_pct": 0.02,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#RTX",
+      "canonical": "RTX",
+      "region": "USA2",
+      "med_sp_pct": 0.0142,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SCHW",
+      "canonical": "SCHW",
+      "region": "USA2",
+      "med_sp_pct": 0.0454,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SHOP",
+      "canonical": "SHOP",
+      "region": "USA2",
+      "med_sp_pct": 0.0268,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SHW",
+      "canonical": "SHW",
+      "region": "USA2",
+      "med_sp_pct": 0.0147,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SIG",
+      "canonical": "SIG",
+      "region": "USA2",
+      "med_sp_pct": 0.0444,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SLB",
+      "canonical": "SLB",
+      "region": "USA2",
+      "med_sp_pct": 0.0671,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SO",
+      "canonical": "SO",
+      "region": "USA2",
+      "med_sp_pct": 0.0337,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SONY",
+      "canonical": "SONY",
+      "region": "USA2",
+      "med_sp_pct": 0.1369,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SPG",
+      "canonical": "SPG",
+      "region": "USA2",
+      "med_sp_pct": 0.0171,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SPGI",
+      "canonical": "SPGI",
+      "region": "USA2",
+      "med_sp_pct": 0.0167,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SPOT",
+      "canonical": "SPOT",
+      "region": "USA2",
+      "med_sp_pct": 0.0101,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SQ",
+      "canonical": "SQ",
+      "region": "USA2",
+      "med_sp_pct": 0.0426,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SQM",
+      "canonical": "SQM",
+      "region": "USA2",
+      "med_sp_pct": 0.0659,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SRE",
+      "canonical": "SRE",
+      "region": "USA2",
+      "med_sp_pct": 0.0363,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#STT",
+      "canonical": "STT",
+      "region": "USA2",
+      "med_sp_pct": 0.0199,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#STZ",
+      "canonical": "STZ",
+      "region": "USA2",
+      "med_sp_pct": 0.0233,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SWK",
+      "canonical": "SWK",
+      "region": "USA2",
+      "med_sp_pct": 0.0236,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SWKS",
+      "canonical": "SWKS",
+      "region": "USA2",
+      "med_sp_pct": 0.0394,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SYF",
+      "canonical": "SYF",
+      "region": "USA2",
+      "med_sp_pct": 0.0447,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SYK",
+      "canonical": "SYK",
+      "region": "USA2",
+      "med_sp_pct": 0.0169,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#SYY",
+      "canonical": "SYY",
+      "region": "USA2",
+      "med_sp_pct": 0.0786,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TCOM",
+      "canonical": "TCOM",
+      "region": "USA2",
+      "med_sp_pct": 0.0551,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TFC",
+      "canonical": "TFC",
+      "region": "USA2",
+      "med_sp_pct": 0.0673,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TGT",
+      "canonical": "TGT",
+      "region": "USA2",
+      "med_sp_pct": 0.0227,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TJX",
+      "canonical": "TJX",
+      "region": "USA2",
+      "med_sp_pct": 0.0238,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TMO",
+      "canonical": "TMO",
+      "region": "USA2",
+      "med_sp_pct": 0.0201,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TMUS",
+      "canonical": "TMUS",
+      "region": "USA2",
+      "med_sp_pct": 0.015,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TRV",
+      "canonical": "TRV",
+      "region": "USA2",
+      "med_sp_pct": 0.0113,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TSM",
+      "canonical": "TSM",
+      "region": "USA2",
+      "med_sp_pct": 0.014,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TSN",
+      "canonical": "TSN",
+      "region": "USA2",
+      "med_sp_pct": 0.0518,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TTWO",
+      "canonical": "TTWO",
+      "region": "USA2",
+      "med_sp_pct": 0.024,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TWLO",
+      "canonical": "TWLO",
+      "region": "USA2",
+      "med_sp_pct": 0.0269,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#TXN",
+      "canonical": "TXN",
+      "region": "USA2",
+      "med_sp_pct": 0.0154,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#UAL",
+      "canonical": "UAL",
+      "region": "USA2",
+      "med_sp_pct": 0.0325,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#UBER",
+      "canonical": "UBER",
+      "region": "USA2",
+      "med_sp_pct": 0.0539,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ULTA",
+      "canonical": "ULTA",
+      "region": "USA2",
+      "med_sp_pct": 0.0354,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#UNH",
+      "canonical": "UNH",
+      "region": "USA2",
+      "med_sp_pct": 0.0144,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#UNP",
+      "canonical": "UNP",
+      "region": "USA2",
+      "med_sp_pct": 0.0208,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#UPS",
+      "canonical": "UPS",
+      "region": "USA2",
+      "med_sp_pct": 0.0274,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#USB",
+      "canonical": "USB",
+      "region": "USA2",
+      "med_sp_pct": 0.0842,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#VIRT",
+      "canonical": "VIRT",
+      "region": "USA2",
+      "med_sp_pct": 0.0816,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#VLO",
+      "canonical": "VLO",
+      "region": "USA2",
+      "med_sp_pct": 0.0192,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#VMC",
+      "canonical": "VMC",
+      "region": "USA2",
+      "med_sp_pct": 0.0186,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#VRTX",
+      "canonical": "VRTX",
+      "region": "USA2",
+      "med_sp_pct": 0.0239,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#VZ",
+      "canonical": "VZ",
+      "region": "USA2",
+      "med_sp_pct": 0.0939,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#WDAY",
+      "canonical": "WDAY",
+      "region": "USA2",
+      "med_sp_pct": 0.013,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#WM",
+      "canonical": "WM",
+      "region": "USA2",
+      "med_sp_pct": 0.0137,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#WMB",
+      "canonical": "WMB",
+      "region": "USA2",
+      "med_sp_pct": 0.0684,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#WYNN",
+      "canonical": "WYNN",
+      "region": "USA2",
+      "med_sp_pct": 0.0412,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#XEL",
+      "canonical": "XEL",
+      "region": "USA2",
+      "med_sp_pct": 0.0567,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#XOM",
+      "canonical": "XOM",
+      "region": "USA2",
+      "med_sp_pct": 0.0258,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#YUM",
+      "canonical": "YUM",
+      "region": "USA2",
+      "med_sp_pct": 0.0207,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#YUMC",
+      "canonical": "YUMC",
+      "region": "USA2",
+      "med_sp_pct": 0.1122,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#YY",
+      "canonical": "YY",
+      "region": "USA2",
+      "med_sp_pct": 0.0605,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ZBRA",
+      "canonical": "ZBRA",
+      "region": "USA2",
+      "med_sp_pct": 0.0333,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ZM",
+      "canonical": "ZM",
+      "region": "USA2",
+      "med_sp_pct": 0.0377,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ZTO",
+      "canonical": "ZTO",
+      "region": "USA2",
+      "med_sp_pct": 0.1471,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "#ZTS",
+      "canonical": "ZTS",
+      "region": "USA2",
+      "med_sp_pct": 0.0322,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "AIG",
+      "canonical": "AIG",
+      "region": "USA",
+      "med_sp_pct": 0.1042,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "ALIBABA",
+      "canonical": "ALIBABA",
+      "region": "USA",
+      "med_sp_pct": 0.071,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "AMAZON",
+      "canonical": "AMAZON",
+      "region": "USA",
+      "med_sp_pct": 0.0463,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "AMD",
+      "canonical": "AMD",
+      "region": "USA",
+      "med_sp_pct": 0.0594,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "APPLE",
+      "canonical": "APPLE",
+      "region": "USA",
+      "med_sp_pct": 0.0342,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "ATT",
+      "canonical": "ATT",
+      "region": "USA",
+      "med_sp_pct": 0.1238,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "AXP",
+      "canonical": "AXP",
+      "region": "USA",
+      "med_sp_pct": 0.0529,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "BAC",
+      "canonical": "BAC",
+      "region": "USA",
+      "med_sp_pct": 0.0642,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "BK",
+      "canonical": "BK",
+      "region": "USA",
+      "med_sp_pct": 0.0556,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "BKNG",
+      "canonical": "BKNG",
+      "region": "USA",
+      "med_sp_pct": 0.1345,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "CCL",
+      "canonical": "CCL",
+      "region": "USA",
+      "med_sp_pct": 0.1196,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "CISCO",
+      "canonical": "CISCO",
+      "region": "USA",
+      "med_sp_pct": 0.0768,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "COCA-COLA",
+      "canonical": "COCA-COLA",
+      "region": "USA",
+      "med_sp_pct": 0.0999,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "COIN",
+      "canonical": "COIN",
+      "region": "USA",
+      "med_sp_pct": 0.0615,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "DELL",
+      "canonical": "DELL",
+      "region": "USA",
+      "med_sp_pct": 0.0553,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "DISNEY",
+      "canonical": "DISNEY",
+      "region": "USA",
+      "med_sp_pct": 0.0848,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "DPZ",
+      "canonical": "DPZ",
+      "region": "USA",
+      "med_sp_pct": 0.1431,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "EBAY",
+      "canonical": "EBAY",
+      "region": "USA",
+      "med_sp_pct": 0.0664,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "GE",
+      "canonical": "GE",
+      "region": "USA",
+      "med_sp_pct": 0.0409,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "GILD",
+      "canonical": "GILD",
+      "region": "USA",
+      "med_sp_pct": 0.0721,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "GM",
+      "canonical": "GM",
+      "region": "USA",
+      "med_sp_pct": 0.0751,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "GOOGLE",
+      "canonical": "GOOGLE",
+      "region": "USA",
+      "med_sp_pct": 0.0523,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "GS",
+      "canonical": "GS",
+      "region": "USA",
+      "med_sp_pct": 0.0448,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "HP",
+      "canonical": "HP",
+      "region": "USA",
+      "med_sp_pct": 0.1051,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "IBM",
+      "canonical": "IBM",
+      "region": "USA",
+      "med_sp_pct": 0.0466,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "INTEL",
+      "canonical": "INTEL",
+      "region": "USA",
+      "med_sp_pct": 0.116,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "JNJ",
+      "canonical": "JNJ",
+      "region": "USA",
+      "med_sp_pct": 0.079,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "JPM",
+      "canonical": "JPM",
+      "region": "USA",
+      "med_sp_pct": 0.0436,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "MASTERCARD",
+      "canonical": "MASTERCARD",
+      "region": "USA",
+      "med_sp_pct": 0.0835,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "MCDONALDS",
+      "canonical": "MCDONALDS",
+      "region": "USA",
+      "med_sp_pct": 0.085,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "MICROSOFT",
+      "canonical": "MICROSOFT",
+      "region": "USA",
+      "med_sp_pct": 0.0586,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "MMM",
+      "canonical": "MMM",
+      "region": "USA",
+      "med_sp_pct": 0.0674,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "MS",
+      "canonical": "MS",
+      "region": "USA",
+      "med_sp_pct": 0.0653,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "NETFLIX",
+      "canonical": "NETFLIX",
+      "region": "USA",
+      "med_sp_pct": 0.0357,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "NVIDIA",
+      "canonical": "NVIDIA",
+      "region": "USA",
+      "med_sp_pct": 0.1362,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "PEPSICO",
+      "canonical": "PEPSICO",
+      "region": "USA",
+      "med_sp_pct": 0.1265,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "PG",
+      "canonical": "PG",
+      "region": "USA",
+      "med_sp_pct": 0.0818,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "PM",
+      "canonical": "PM",
+      "region": "USA",
+      "med_sp_pct": 0.0383,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "PYPL",
+      "canonical": "PYPL",
+      "region": "USA",
+      "med_sp_pct": 0.0946,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "QCOM",
+      "canonical": "QCOM",
+      "region": "USA",
+      "med_sp_pct": 0.0788,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "RACE",
+      "canonical": "RACE",
+      "region": "USA",
+      "med_sp_pct": 0.0695,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "RCL",
+      "canonical": "RCL",
+      "region": "USA",
+      "med_sp_pct": 0.0274,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "SBUX",
+      "canonical": "SBUX",
+      "region": "USA",
+      "med_sp_pct": 0.1178,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "SNY",
+      "canonical": "SNY",
+      "region": "USA",
+      "med_sp_pct": 0.1239,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "TESLA",
+      "canonical": "TESLA",
+      "region": "USA",
+      "med_sp_pct": 0.0294,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "VISA",
+      "canonical": "VISA",
+      "region": "USA",
+      "med_sp_pct": 0.0551,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "WDC",
+      "canonical": "WDC",
+      "region": "USA",
+      "med_sp_pct": 0.054,
+      "contract_size": 100.0
+    },
+    {
+      "symbol": "WFC",
+      "canonical": "WFC",
+      "region": "USA",
+      "med_sp_pct": 0.052,
+      "contract_size": 100.0
+    }
+  ]
+}

@@ -98,18 +98,33 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
             try:
                 info = await self.mt5_client.get_symbol_info(sym)
                 if info:
+                    cs = float(info.get("trade_contract_size") or info.get("contract_size") or 100000.0)
+                    pt = float(info.get("point") or 0.0001)
+                    digits = int(info.get("digits", 5) or 5)
+                    pip_sz = pt * (10 if digits in (5, 3) else 1)
                     return InstrumentSpec(
                         symbol=sym,
-                        contract_size=float(info.get("trade_contract_size", 100000.0)),
-                        pip_size=float(info.get("point", 0.0001)),
-                        min_lot=float(info.get("volume_min", 0.01)),
-                        max_lot=float(info.get("volume_max", 50.0)),
-                        lot_step=float(info.get("volume_step", 0.01)),
-                        stops_level_pips=float(info.get("trade_stops_level", 0.0)),
+                        contract_size=cs,
+                        pip_size=pip_sz,
+                        min_lot=float(info.get("volume_min") or 0.01),
+                        max_lot=float(info.get("volume_max") or 500.0),
+                        lot_step=float(info.get("volume_step") or 0.01),
+                        stops_level_pips=float(info.get("trade_stops_level") or info.get("stops_level") or 0.0),
                     )
             except Exception as e:
                 logger.debug(f"[MT5LocalBrokerPlugin] get_symbol_spec error: {e}")
-        return InstrumentSpec(symbol=sym)
+        from monika.domain.risk.position_sizing import get_instrument_spec
+
+        ds = get_instrument_spec(sym)
+        return InstrumentSpec(
+            symbol=sym,
+            contract_size=ds.contract_size,
+            pip_size=ds.pip_size,
+            min_lot=ds.min_lot,
+            max_lot=ds.max_lot,
+            lot_step=ds.lot_step,
+            stops_level_pips=ds.stops_level_pips,
+        )
 
     async def get_open_positions(self, symbol: Optional[str] = None) -> List[PositionData]:
         if not self.mt5_client:

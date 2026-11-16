@@ -36,6 +36,23 @@ class MT5SelfHealingExecutor:
         self.risk_gate = risk_gate
         self.effect_gate = effect_gate
 
+    @staticmethod
+    def _resolve_mt5_symbol(mt5: Any, symbol: str) -> str:
+        """Resolve broker symbol only when exact lookup returns None (preserves unit test mocks)."""
+        fn = getattr(mt5, "symbol_info", None)
+        if not callable(fn) or fn(symbol) is not None:
+            return symbol
+        from monika.infrastructure.brokers.mt5.constants import _resolve_broker_symbol
+
+        return _resolve_broker_symbol(symbol)
+
+    @staticmethod
+    def _snap_price_to_tick(price: float, tick_size: float, digits: int) -> float:
+        """Round price cleanly to broker trade_tick_size step."""
+        step = tick_size if tick_size > 0 else (10.0 ** (-digits))
+        snapped = round(price / step) * step
+        return round(snapped, digits)
+
     async def _resubmit_repaired_order(
         self,
         order: Any,
@@ -47,6 +64,8 @@ class MT5SelfHealingExecutor:
         max_spread_multiplier: Optional[float],
         session: Optional[Any] = None,
         account_equity: Optional[float] = None,
+        source_strategy_id: Optional[str] = None,
+        is_paper: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Validate ESTOP, RiskGate/EffectGate (when bound), and submit with <=31-char comment & derived key."""
         from monika.application.agent.estop import is_estop_active
@@ -83,11 +102,13 @@ class MT5SelfHealingExecutor:
                 stop_loss=float(current_sl or 0.0),
                 take_profit=float(current_tp or 0.0),
                 lot_size=vol,
+                metadata={"source_strategy_id": source_strategy_id} if source_strategy_id else {},
             )
             verdict = await self.risk_gate.evaluate_proposal(
                 session,
                 prop,
                 account_equity=account_equity,
+                is_paper=is_paper,
             )
             if not getattr(verdict, "approved", False):
                 reasons = ", ".join(getattr(verdict, "rejection_reasons", []) or ["RiskGate rejected"])
@@ -112,6 +133,10 @@ class MT5SelfHealingExecutor:
         max_spread_multiplier: Optional[float] = None,
         atr: Optional[float] = None,
         decision: str = "buy",
+        session: Optional[Any] = None,
+        account_equity: Optional[float] = None,
+        source_strategy_id: Optional[str] = None,
+        is_paper: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
         Attempts up to MAX_HEALING_ATTEMPTS deterministic micro-repairs upon broker rejection.
@@ -196,6 +221,10 @@ class MT5SelfHealingExecutor:
                             comment=comment,
                             attempt=attempt,
                             max_spread_multiplier=max_spread_multiplier,
+                            session=session,
+                            account_equity=account_equity,
+                            source_strategy_id=source_strategy_id,
+                            is_paper=is_paper,
                         )
                         if mt5_result.get("success"):
                             logger.info(f"[SelfHealingMT5] {symbol} Order successfully FILLED after stops repair!")
@@ -217,6 +246,10 @@ class MT5SelfHealingExecutor:
                             comment=comment,
                             attempt=attempt,
                             max_spread_multiplier=max_spread_multiplier,
+                            session=session,
+                            account_equity=account_equity,
+                            source_strategy_id=source_strategy_id,
+                            is_paper=is_paper,
                         )
                         if mt5_result.get("success"):
                             logger.info(f"[SelfHealingMT5] {symbol} Order successfully FILLED after volume repair!")
@@ -236,6 +269,10 @@ class MT5SelfHealingExecutor:
                             comment=comment,
                             attempt=attempt,
                             max_spread_multiplier=max_spread_multiplier,
+                            session=session,
+                            account_equity=account_equity,
+                            source_strategy_id=source_strategy_id,
+                            is_paper=is_paper,
                         )
                         if mt5_result.get("success"):
                             logger.info(f"[SelfHealingMT5] {symbol} Order successfully FILLED after re-pricing!")
@@ -263,8 +300,9 @@ class MT5SelfHealingExecutor:
             def _fetch_symbol_data():
                 import MetaTrader5 as mt5
 
-                s_info = mt5.symbol_info(symbol)
-                s_tick = mt5.symbol_info_tick(symbol) if s_info else None
+                resolved = self._resolve_mt5_symbol(mt5, symbol)
+                s_info = mt5.symbol_info(resolved)
+                s_tick = mt5.symbol_info_tick(resolved) if s_info else None
                 return s_info, s_tick
 
             info, tick = await asyncio.to_thread(_fetch_symbol_data)
@@ -273,6 +311,7 @@ class MT5SelfHealingExecutor:
 
             point = info.point or 0.00001
             digits = info.digits or 5
+            tick_size = float(getattr(info, "trade_tick_size", 0.0) or point)
             stops_level = max(getattr(info, "trade_stops_level", 10), 10)
             spread = getattr(info, "spread", 20)
 
@@ -289,23 +328,23 @@ class MT5SelfHealingExecutor:
                 if sl is not None:
                     max_allowed_sl = curr_price - min_dist
                     if sl >= max_allowed_sl:
-                        new_sl = round(max_allowed_sl - (2 * point), digits)
+                        new_sl = self._snap_price_to_tick(max_allowed_sl - (2 * point), tick_size, digits)
                 # For Buy: TP must be above curr_price by at least min_dist
                 if tp is not None:
                     min_allowed_tp = curr_price + min_dist
                     if tp <= min_allowed_tp:
-                        new_tp = round(min_allowed_tp + (5 * point), digits)
+                        new_tp = self._snap_price_to_tick(min_allowed_tp + (5 * point), tick_size, digits)
             else:
                 # For Sell: SL must be above curr_price by at least min_dist
                 if sl is not None:
                     min_allowed_sl = curr_price + min_dist
                     if sl <= min_allowed_sl:
-                        new_sl = round(min_allowed_sl + (2 * point), digits)
+                        new_sl = self._snap_price_to_tick(min_allowed_sl + (2 * point), tick_size, digits)
                 # For Sell: TP must be below curr_price by at least min_dist
                 if tp is not None:
                     max_allowed_tp = curr_price - min_dist
                     if tp >= max_allowed_tp:
-                        new_tp = round(max_allowed_tp - (5 * point), digits)
+                        new_tp = self._snap_price_to_tick(max_allowed_tp - (5 * point), tick_size, digits)
 
             return (new_sl if new_sl is not None else 0.0, new_tp if new_tp is not None else 0.0)
         except Exception as e:
@@ -319,7 +358,8 @@ class MT5SelfHealingExecutor:
             def _fetch_volume_info():
                 import MetaTrader5 as mt5
 
-                return mt5.symbol_info(symbol)
+                resolved = self._resolve_mt5_symbol(mt5, symbol)
+                return mt5.symbol_info(resolved)
 
             info = await asyncio.to_thread(_fetch_volume_info)
             if not info:
@@ -353,7 +393,10 @@ class MT5SelfHealingExecutor:
                 from monika.infrastructure.brokers.mt5_compat import get_mt5_module
 
                 mt5 = get_mt5_module()
-                return mt5.symbol_info_tick(symbol) if mt5 else None
+                if not mt5:
+                    return None
+                resolved = self._resolve_mt5_symbol(mt5, symbol)
+                return mt5.symbol_info_tick(resolved)
 
             tick = await asyncio.to_thread(_fetch_tick)
             if not tick:

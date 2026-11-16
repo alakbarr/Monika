@@ -32,6 +32,21 @@ from .primitives import _capture_chart_screenshot
 class MT5ExecutionMixin(MT5MixinBase):
     """Mixin providing trade dispatch, position lifecycle, emergency liquidation, and DB sync."""
 
+    async def _safe_broker_offset(self) -> int:
+        fn = getattr(self, "get_broker_utc_offset_seconds", None)
+        if not callable(fn):
+            return 0
+        try:
+            raw = fn()
+            val = await raw if asyncio.iscoroutine(raw) else raw
+            if isinstance(val, bool):
+                return 0
+            if isinstance(val, (int, float)):
+                return int(val)
+            return 0
+        except Exception:
+            return 0
+
     async def place_order(
         self,
         symbol: str,
@@ -71,6 +86,7 @@ class MT5ExecutionMixin(MT5MixinBase):
             except Exception as e:
                 logger.error(f"Failed writing Phase 1 pending action marker: {e}")
 
+        broker_offset = await self._safe_broker_offset()
         try:
             result = await self._run(
                 _place_order,
@@ -83,6 +99,7 @@ class MT5ExecutionMixin(MT5MixinBase):
                 comment,
                 order_type,
                 max_spread_multiplier,
+                broker_offset,
                 priority=PRIORITY_CRITICAL,
                 timeout=3.0,
             )
@@ -109,7 +126,7 @@ class MT5ExecutionMixin(MT5MixinBase):
                     if (
                         pos_type == expected_type
                         and abs(float(op.get("volume", 0.0)) - float(volume)) < 0.001
-                        and (now_ts - pos_ts) < 15.0
+                        and 0.0 <= (now_ts - pos_ts) < 15.0
                     ):
                         logger.critical(
                             f"MT5 in-flight reconciliation SUCCESS: Found open position ticket={op.get('ticket')} for {symbol}"
@@ -137,7 +154,7 @@ class MT5ExecutionMixin(MT5MixinBase):
                     if (
                         ord_type == expected_type
                         and abs(float(ord_item.get("volume", 0.0)) - float(volume)) < 0.001
-                        and (now_ts - ord_ts) < 15.0
+                        and 0.0 <= (now_ts - ord_ts) < 15.0
                     ):
                         logger.critical(
                             f"MT5 in-flight reconciliation SUCCESS: Found active pending order ticket={ord_item.get('ticket')} for {symbol}"
@@ -249,14 +266,16 @@ class MT5ExecutionMixin(MT5MixinBase):
         """Ambil semua posisi terbuka dari MT5."""
         if not await self.ensure_connected():
             return []
-        positions = await self._run(_get_open_positions, symbol, priority=PRIORITY_STANDARD)
+        broker_offset = await self._safe_broker_offset()
+        positions = await self._run(_get_open_positions, symbol, broker_offset, priority=PRIORITY_STANDARD)
         return positions or []
 
     async def get_orders(self, symbol: Optional[str] = None) -> list[dict[str, Any]]:
         """Ambil daftar semua order pending yang aktif di terminal MT5."""
         if not await self.ensure_connected():
             return []
-        orders = await self._run(_get_orders, symbol, priority=PRIORITY_STANDARD)
+        broker_offset = await self._safe_broker_offset()
+        orders = await self._run(_get_orders, symbol, broker_offset, priority=PRIORITY_STANDARD)
         return orders or []
 
     async def cancel_order(self, ticket_or_id: Any) -> dict[str, Any]:
@@ -467,7 +486,7 @@ class MT5ExecutionMixin(MT5MixinBase):
                 mt5_vol = float(pos.get("volume", 0.0))
                 if mt5_vol != existing.lots:
                     logger.info(f"Position {existing.mt5_ticket} volume changed: {existing.lots} -> {mt5_vol}")
-                    existing.lots = mt5_vol
+                    existing.volume = mt5_vol
                     if mt5_vol == 0:
                         existing.status = "closed"
                         existing.closed_at = datetime.now(timezone.utc)

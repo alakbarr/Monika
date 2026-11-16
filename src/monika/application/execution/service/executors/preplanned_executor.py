@@ -689,6 +689,12 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                             max_spread_multiplier=max_spread_mult,
                             atr=getattr(sizing, "atr", None),
                             decision=decision,
+                            session=session,
+                            account_equity=account_equity,
+                            source_strategy_id=order_plan.get("source_strategy_id")
+                            if isinstance(order_plan, dict)
+                            else None,
+                            is_paper=self.dry_run,
                         )
                     except Exception as heal_err:
                         logger.error(f"[OrderExecutor] SelfHealingExecutor error: {heal_err}")

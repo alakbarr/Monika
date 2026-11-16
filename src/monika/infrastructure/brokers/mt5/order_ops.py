@@ -21,6 +21,7 @@ def _place_order(
     comment: str,
     order_type: str,
     max_spread_multiplier: Optional[float] = None,
+    broker_utc_offset_seconds: int = 0,
 ) -> dict[str, Any]:
     """
     Execute a trade request on MT5.
@@ -155,12 +156,13 @@ def _place_order(
     else:
         fill_type = mt5.ORDER_FILLING_RETURN
 
+    req_price = _normalize(float(order_price)) if action == mt5.TRADE_ACTION_PENDING else float(order_price)
     request = {
         "action": action,
         "symbol": resolved_symbol,
         "volume": float(final_volume),
         "type": mt5_order_type,
-        "price": float(order_price),
+        "price": req_price,
         "sl": _normalize(sl) if sl else 0.0,
         "tp": _normalize(tp) if tp else 0.0,
         "comment": comment[:31],
@@ -208,8 +210,10 @@ def _place_order(
                         matching, key=lambda c: getattr(c, "time_msc", getattr(c, "time", getattr(c, "time_setup", 0)))
                     )
                     now_ts = time.time()
-                    c_ts = getattr(latest_c, "time", getattr(latest_c, "time_setup", 0))
-                    if abs(now_ts - c_ts) <= 5:
+                    c_ts = float(getattr(latest_c, "time", getattr(latest_c, "time_setup", 0)) or 0.0) - float(
+                        broker_utc_offset_seconds or 0
+                    )
+                    if 0.0 <= (now_ts - c_ts) <= 5.0:
                         logger.warning(
                             f"[{resolved_symbol}] Reconciled open position/order ticket {latest_c.ticket} after order_send returned None"
                         )
@@ -364,8 +368,27 @@ def _close_position(
         close_type = getattr(mt5, "ORDER_TYPE_BUY", 0)
         close_price = ask_price
 
-    # Query supported fill mode from symbol info
+    # Query supported fill mode and snap partial close volume to volume_step/volume_min
     info = mt5.symbol_info(current.symbol)
+    if volume is not None:
+        step = float(getattr(info, "volume_step", 0.01) or 0.01) if info else 0.01
+        vol_min = float(getattr(info, "volume_min", 0.01) or 0.01) if info else 0.01
+        snapped = math.floor((float(close_volume) / step) + 1e-9) * step
+        vol_decimals = 2 if step >= 0.01 else (3 if step >= 0.001 else 0)
+        snapped = round(min(float(current.volume), snapped), vol_decimals)
+        remaining = round(float(current.volume) - snapped, vol_decimals)
+        if snapped < vol_min or (0.0 < remaining < vol_min):
+            return {
+                "success": False,
+                "price": None,
+                "profit": None,
+                "error": (
+                    f"Partial close volume {close_volume} (snapped {snapped}, remaining {remaining}) "
+                    f"violates minimum volume {vol_min} for {current.symbol}"
+                ),
+                "retcode": -1,
+            }
+        close_volume = snapped
     filling_mode = info.filling_mode if info else 0
     if filling_mode & 1:  # ORDER_FILLING_FOK
         fill_type = getattr(mt5, "ORDER_FILLING_FOK", 0)
@@ -438,20 +461,22 @@ def _close_position(
     }
 
 
-def _get_open_positions(symbol: Optional[str] = None) -> list[dict[str, Any]]:
-    """Fetch all open positions from MT5."""
+def _get_open_positions(symbol: Optional[str] = None, broker_utc_offset_seconds: int = 0) -> list[dict[str, Any]]:
+    """Fetch all open positions from MT5 with timestamps converted from broker server clock to UTC."""
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
 
     if symbol:
-        positions = mt5.positions_get(symbol=symbol)
+        resolved = _resolve_broker_symbol(symbol)
+        positions = mt5.positions_get(symbol=resolved)
     else:
         positions = mt5.positions_get()
 
     if positions is None:
         return []
 
+    offset_s = int(broker_utc_offset_seconds or 0)
     result = []
     for p in positions:
         result.append(
@@ -470,31 +495,34 @@ def _get_open_positions(symbol: Optional[str] = None) -> list[dict[str, Any]]:
                 "swap": p.swap,
                 "comment": p.comment,
                 "magic": p.magic,
-                "time": datetime.fromtimestamp(p.time, tz=timezone.utc),
+                "time": datetime.fromtimestamp(float(p.time) - offset_s, tz=timezone.utc),
             }
         )
     return result
 
 
-def _get_orders(symbol: Optional[str] = None) -> list[dict[str, Any]]:
-    """Fetch all active pending orders from MT5."""
+def _get_orders(symbol: Optional[str] = None, broker_utc_offset_seconds: int = 0) -> list[dict[str, Any]]:
+    """Fetch all active pending orders from MT5 with timestamps converted from broker server clock to UTC."""
     import MetaTrader5 as _mt5
 
     mt5: Any = _mt5
 
     if symbol:
-        orders = mt5.orders_get(symbol=symbol)
+        resolved = _resolve_broker_symbol(symbol)
+        orders = mt5.orders_get(symbol=resolved)
     else:
         orders = mt5.orders_get()
 
     if orders is None:
         return []
 
+    offset_s = int(broker_utc_offset_seconds or 0)
     result = []
     for o in orders:
         order_type_val = getattr(o, "type", 0)
         # MT5 pending types: 2=BUY_LIMIT, 3=SELL_LIMIT, 4=BUY_STOP, 5=SELL_STOP, 6=BUY_STOP_LIMIT, 7=SELL_STOP_LIMIT
         direction = "buy" if order_type_val in (2, 4, 6) else "sell"
+        raw_setup = getattr(o, "time_setup", 0)
         result.append(
             {
                 "ticket": getattr(o, "ticket", None),
@@ -510,9 +538,7 @@ def _get_orders(symbol: Optional[str] = None) -> list[dict[str, Any]]:
                 "tp": getattr(o, "tp", None),
                 "comment": getattr(o, "comment", ""),
                 "magic": getattr(o, "magic", 0),
-                "time": datetime.fromtimestamp(getattr(o, "time_setup", 0), tz=timezone.utc)
-                if getattr(o, "time_setup", 0)
-                else None,
+                "time": datetime.fromtimestamp(float(raw_setup) - offset_s, tz=timezone.utc) if raw_setup else None,
                 "state": getattr(o, "state", None),
             }
         )

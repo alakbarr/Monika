@@ -5,8 +5,9 @@
 """Validator Data — Cek kebaruan (freshness) data di DB sebelum analisis."""
 
 import logging
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import date, datetime, timedelta, timezone, UTC
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from monika.infrastructure.database.models import FundamentalBrief, NewsItem, PriceOHLCV
 
 logger = logging.getLogger("TradingAgent.DataValidator")
+_NY_TZ = ZoneInfo("America/New_York")
 
 DEFAULT_OHLCV_AGE = {"M15": 1.0, "H1": 3.0, "H4": 8.0, "D1": 48.0, "W1": 192.0}
 DEFAULT_IND_AGE = {"H1": 3.0, "H4": 8.0, "D1": 48.0, "W1": 192.0}
@@ -28,6 +30,10 @@ DEFAULT_MACRO_AGE_DAYS = {
 
 def is_crypto_symbol(symbol: str) -> bool:
     """Cek apakah simbol merupakan aset crypto 24/7."""
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+    if is_equity_cfd_symbol(symbol):
+        return False
     s = symbol.upper()
     prefixes = [
         "BTC",
@@ -48,6 +54,81 @@ def is_crypto_symbol(symbol: str) -> bool:
         "MATIC",
     ]
     return any(s.startswith(p) for p in prefixes)
+
+
+def _easter_sunday(year: int) -> date:
+    """Anonymous Gregorian algorithm for Easter Sunday."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return date(year, month, day)
+
+
+def _observed_date(d: date) -> date:
+    """Shift Sat->Fri and Sun->Mon for US federal/NYSE fixed-date holidays."""
+    if d.weekday() == 5:
+        return d - timedelta(days=1)
+    if d.weekday() == 6:
+        return d + timedelta(days=1)
+    return d
+
+
+def _nth_weekday(year: int, month: int, weekday: int, nth: int) -> date:
+    """Return the nth (1-based) weekday (0=Mon..6=Sun) of given month/year."""
+    first = date(year, month, 1)
+    offset = (weekday - first.weekday()) % 7
+    return first + timedelta(days=offset + (nth - 1) * 7)
+
+
+def _last_weekday(year: int, month: int, weekday: int) -> date:
+    """Return the last given weekday (0=Mon..6=Sun) of given month/year."""
+    next_month = date(year + (month == 12), (month % 12) + 1, 1)
+    last_day = next_month - timedelta(days=1)
+    offset = (last_day.weekday() - weekday) % 7
+    return last_day - timedelta(days=offset)
+
+
+def _is_nyse_holiday(d: date) -> bool:
+    """Check standard annual NYSE full-day market holidays."""
+    y = d.year
+    holidays = {
+        _observed_date(date(y, 1, 1)),  # New Year's Day
+        _observed_date(date(y + 1, 1, 1)),  # Dec 31 observed next-year New Year
+        _nth_weekday(y, 1, 0, 3),  # MLK Jr. Day
+        _nth_weekday(y, 2, 0, 3),  # Presidents' Day
+        _easter_sunday(y) - timedelta(days=2),  # Good Friday
+        _last_weekday(y, 5, 0),  # Memorial Day
+        _observed_date(date(y, 6, 19)),  # Juneteenth
+        _observed_date(date(y, 7, 4)),  # Independence Day
+        _nth_weekday(y, 9, 0, 1),  # Labor Day
+        _nth_weekday(y, 11, 3, 4),  # Thanksgiving
+        _observed_date(date(y, 12, 25)),  # Christmas Day
+    }
+    return d in holidays
+
+
+def is_equity_market_closed(dt: datetime) -> bool:
+    """
+    Cek apakah sesi reguler saham AS (NYSE/NASDAQ: 09:30 - 16:00 America/New_York) sedang tutup,
+    termasuk akhir pekan, pra-pasar, pasca-pasar, dan hari libur NYSE.
+    """
+    utc_dt = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    et_dt = utc_dt.astimezone(_NY_TZ)
+    if et_dt.weekday() >= 5 or _is_nyse_holiday(et_dt.date()):
+        return True
+    mins = et_dt.hour * 60 + et_dt.minute
+    return mins < (9 * 60 + 30) or mins >= (16 * 60)
 
 
 def is_forex_market_closed(dt: datetime) -> bool:
@@ -100,13 +181,17 @@ async def validate_data_freshness(
     macro_thresholds = max_macro_age_days or DEFAULT_MACRO_AGE_DAYS
 
     forex_closed = is_forex_market_closed(now)
+    equity_closed = is_equity_market_closed(now)
     reopen_window = is_market_reopen_window(now)
     is_monday = now.weekday() == 0
     is_weekend_or_monday = forex_closed or is_monday
 
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
     # Check OHLCV freshness
     for symbol in symbols:
         is_crypto = is_crypto_symbol(symbol)
+        is_eq = is_equity_cfd_symbol(symbol)
         for tf in timeframes:
             tf_max_age = ohlcv_thresholds.get(tf, DEFAULT_OHLCV_AGE.get(tf, 8.0))
             ts_col = func.coalesce(PriceOHLCV.canonical_timestamp, PriceOHLCV.timestamp)
@@ -131,12 +216,18 @@ async def validate_data_freshness(
                 # Jika pasar non-crypto sedang tutup akhir pekan, data penutupan Jumat adalah normal
                 if not is_crypto and forex_closed:
                     continue
+                if is_eq and equity_closed and tf == "D1" and age_hours <= 120.0:
+                    continue
 
                 # Toleransi saat pembukaan pasar Senin / jeda akhir pekan
                 is_friday_close = (
                     latest.weekday() in (4, 5) and (tf == "D1" or latest.hour >= 16)
                 ) or latest.weekday() == 5
-                weekend_d1_allowance = 72.0 if (not is_crypto and (reopen_window or is_monday) and tf == "D1") else 0.0
+                weekend_d1_allowance = (
+                    72.0
+                    if ((not is_crypto and (reopen_window or is_monday) and tf == "D1") or (is_eq and tf == "D1"))
+                    else 0.0
+                )
                 weekend_htf_allowance = (
                     48.0 if (not is_crypto and (reopen_window or is_monday) and is_friday_close) else 0.0
                 )
@@ -150,6 +241,7 @@ async def validate_data_freshness(
 
     for symbol in symbols:
         is_crypto = is_crypto_symbol(symbol)
+        is_eq = is_equity_cfd_symbol(symbol)
         for tf in timeframes:
             if tf == "M15":
                 continue  # M15 only used for OHLCV paper trade tracking, no indicators
@@ -174,12 +266,16 @@ async def validate_data_freshness(
 
                 if not is_crypto and forex_closed:
                     continue
+                if is_eq and equity_closed and tf == "D1" and ind_age_hours <= 120.0:
+                    continue
 
                 is_friday_close_ind = (
                     latest_ind.weekday() in (4, 5) and (tf == "D1" or latest_ind.hour >= 16)
                 ) or latest_ind.weekday() == 5
                 weekend_d1_ind_allowance = (
-                    72.0 if (not is_crypto and (reopen_window or is_monday) and tf == "D1") else 0.0
+                    72.0
+                    if ((not is_crypto and (reopen_window or is_monday) and tf == "D1") or (is_eq and tf == "D1"))
+                    else 0.0
                 )
                 weekend_htf_ind_allowance = (
                     48.0 if (not is_crypto and (reopen_window or is_monday) and is_friday_close_ind) else 0.0
@@ -394,6 +490,8 @@ def is_spread_acceptable(symbol: str, bid: float, ask: float) -> bool:
 
     typical_spreads = {
         "XAUUSD": 0.50,  # 50 cents
+        "XAGUSD": 0.05,  # 5 cents
+        "US500": 0.60,  # 0.6 index points
         "EURUSD": 0.00015,  # 1.5 pips
         "GBPUSD": 0.00020,  # 2.0 pips
         "USDJPY": 0.015,  # 1.5 pips (0.01 per pip)
@@ -406,10 +504,14 @@ def is_spread_acceptable(symbol: str, bid: float, ask: float) -> bool:
     if sym in typical_spreads:
         typical = typical_spreads[sym]
     else:
-        from monika.domain.market.instrument_identity import resolve_instrument_identity
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol, resolve_instrument_identity
 
-        ident = resolve_instrument_identity(sym)
-        typical = (ident.pip_size * 2.0) if ident and ident.pip_size else 0.0005
+        if is_equity_cfd_symbol(sym):
+            # Equity CFD spreads are bounded at max(0.05, bid * 0.0025), i.e. 5x typical
+            typical = max(0.01, b * 0.0005)
+        else:
+            ident = resolve_instrument_identity(sym)
+            typical = (ident.pip_size * 2.0) if ident and ident.pip_size else 0.0005
 
     if spread > (typical * 5):
         logger.warning(
@@ -443,14 +545,19 @@ async def check_data_coherence(
 
     issues = []
     is_crypto = is_crypto_symbol(symbol)
+    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+    is_eq = is_equity_cfd_symbol(symbol)
     forex_closed = is_forex_market_closed(now)
+    equity_closed = is_equity_market_closed(now)
     reopen_window = is_market_reopen_window(now)
     is_monday = now.weekday() == 0
 
     ohlcv_thresholds = max_ohlcv_age_hours or DEFAULT_OHLCV_AGE
     ind_thresholds = max_indicator_age_hours or DEFAULT_IND_AGE
 
-    for tf in ["H4", "D1"]:
+    target_tfs = ["D1"] if is_eq else ["H4", "D1"]
+    for tf in target_tfs:
         if max_age_hours is not None and max_ohlcv_age_hours is None:
             tf_ohlcv_max = max_age_hours if tf == "H4" else DEFAULT_OHLCV_AGE.get(tf, 48.0)
             tf_ind_max = max_age_hours if tf == "H4" else DEFAULT_IND_AGE.get(tf, 48.0)
@@ -458,7 +565,9 @@ async def check_data_coherence(
             tf_ohlcv_max = ohlcv_thresholds.get(tf, DEFAULT_OHLCV_AGE.get(tf, 8.0))
             tf_ind_max = ind_thresholds.get(tf, DEFAULT_IND_AGE.get(tf, 8.0))
 
-        weekend_d1_allowance = 72.0 if (not is_crypto and (reopen_window or is_monday) and tf == "D1") else 0.0
+        weekend_d1_allowance = (
+            72.0 if ((not is_crypto and (reopen_window or is_monday) and tf == "D1") or (is_eq and tf == "D1")) else 0.0
+        )
         weekend_htf_allowance = 48.0 if (not is_crypto and (forex_closed or reopen_window or is_monday)) else 0.0
         effective_ohlcv_max = tf_ohlcv_max + max(weekend_d1_allowance, weekend_htf_allowance)
         effective_ind_max = tf_ind_max + max(weekend_d1_allowance, weekend_htf_allowance)
@@ -506,10 +615,16 @@ async def check_data_coherence(
                     f"— indicators may not reflect latest prices"
                 )
 
-            if not (not is_crypto and forex_closed) and price_age > effective_ohlcv_max:
+            skip_closed_age = (not is_crypto and forex_closed) or (
+                is_eq and equity_closed and tf == "D1" and price_age <= 120.0
+            )
+            if not skip_closed_age and price_age > effective_ohlcv_max:
                 issues.append(f"{symbol}/{tf}: OHLCV is {price_age:.1f}h old")
 
-            if not (not is_crypto and forex_closed) and ind_age > effective_ind_max:
+            skip_closed_ind = (not is_crypto and forex_closed) or (
+                is_eq and equity_closed and tf == "D1" and ind_age <= 120.0
+            )
+            if not skip_closed_ind and ind_age > effective_ind_max:
                 issues.append(f"{symbol}/{tf}: Indicator is {ind_age:.1f}h old")
         elif not latest_price:
             issues.append(f"{symbol}/{tf}: No OHLCV data")

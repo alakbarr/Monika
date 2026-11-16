@@ -32,7 +32,12 @@ logger = logging.getLogger("TradingAgent.PositionSizing")
 # Dipindahkan ke risk.domain.instruments untuk memutus siklus import
 # ---------------------------------------------------------------------------
 
-from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS, G10_USD_RATES, InstrumentSpec  # noqa: F401 (re-exported)
+from monika.domain.risk.instruments.instruments import (  # noqa: F401 (re-exported)
+    DEFAULT_INSTRUMENTS,
+    G10_USD_RATES,
+    InstrumentSpec,
+    make_equity_cfd_spec,
+)
 
 # ---------------------------------------------------------------------------
 # Result dataclass
@@ -110,10 +115,46 @@ class PositionSizer:
         risk_cfg = kwargs.get("risk_cfg")
         if risk_cfg is None:
             risk_cfg = settings.get("trading", {}).get("risk", {}) or settings.get("risk", {})
+        self._explicit_risk_cfg = kwargs.get("risk_cfg")
         self.settings = settings
         self.risk_percent: float = float(risk_cfg.get("risk_percent_per_trade", 1.0))
         self.min_rr: float = float(risk_cfg.get("min_rr_ratio", 1.5))
         self._mt5 = mt5_client or kwargs.get("client")
+
+    def _risk_cfg(self) -> dict[str, Any]:
+        if isinstance(self.settings, dict):
+            cfg = self.settings.get("trading", {}).get("risk", {}) or self.settings.get("risk", {})
+            if isinstance(cfg, dict) and cfg:
+                return cfg
+        return self._explicit_risk_cfg if isinstance(self._explicit_risk_cfg, dict) else {}
+
+    def _current_risk_percent(self) -> float:
+        cfg = self._risk_cfg()
+        if "risk_percent_per_trade" in cfg and cfg["risk_percent_per_trade"] is not None:
+            return float(cfg["risk_percent_per_trade"])
+        return float(self.risk_percent)
+
+    @staticmethod
+    def _resolve_max_risk_cap(risk_cfg: dict[str, Any]) -> float:
+        if not isinstance(risk_cfg, dict) or "max_risk_amount_usd" not in risk_cfg:
+            return 1000.0
+        raw = risk_cfg.get("max_risk_amount_usd")
+        if raw is None:
+            return float("inf")
+        val = float(raw)
+        return float("inf") if val <= 0.0 else val
+
+    def update_settings(self, new_settings: dict[str, Any]) -> None:
+        """Refresh runtime risk parameters when active strategy profile or YAML config changes."""
+        if not isinstance(new_settings, dict):
+            return
+        self.settings = new_settings
+        self._explicit_risk_cfg = None
+        cfg = self._risk_cfg()
+        if "risk_percent_per_trade" in cfg and cfg["risk_percent_per_trade"] is not None:
+            self.risk_percent = float(cfg["risk_percent_per_trade"])
+        if "min_rr_ratio" in cfg and cfg["min_rr_ratio"] is not None:
+            self.min_rr = float(cfg["min_rr_ratio"])
 
     @classmethod
     def update_usdjpy_cache(cls, rate: float):
@@ -187,16 +228,34 @@ class PositionSizer:
             )
 
         is_cent = False
-        if isinstance(self.settings, dict):
-            is_cent = bool(self.settings.get("trading", {}).get("risk", {}).get("is_cent_account", False))
+        is_paper = True
+        settings_dict = self.settings if isinstance(self.settings, dict) else {}
+        if settings_dict:
+            is_cent = bool(settings_dict.get("trading", {}).get("risk", {}).get("is_cent_account", False))
+            pt_cfg = (
+                settings_dict.get("trading", {}).get("paper_trading")
+                if isinstance(settings_dict.get("trading"), dict)
+                else None
+            )
+            if pt_cfg is not None:
+                is_paper = bool(pt_cfg.get("enabled", True) if isinstance(pt_cfg, dict) else pt_cfg)
+            elif "paper_trading" in settings_dict:
+                root_pt = settings_dict.get("paper_trading")
+                is_paper = bool(root_pt.get("enabled", True) if isinstance(root_pt, dict) else root_pt)
+        if kwargs.get("is_paper") is not None:
+            is_paper = bool(kwargs["is_paper"])
 
-        if account_equity is None:
-            if self._mt5 is not None:
-                try:
-                    info = await self._mt5.get_account_info()
-                    if info:
-                        if info.get("is_cent_account"):
-                            is_cent = True
+        live_used_margin: float = 0.0
+        if self._mt5 is not None:
+            try:
+                info = await self._mt5.get_account_info()
+                if info:
+                    if info.get("is_cent_account"):
+                        is_cent = True
+                    raw_margin = info.get("margin")
+                    if raw_margin is not None:
+                        live_used_margin = float(raw_margin) / (100.0 if is_cent else 1.0)
+                    if account_equity is None:
                         live_equity = float(info.get("normalized_equity") if is_cent else (info.get("equity") or 0.0))
                         if live_equity <= 0:
                             return self._invalid(
@@ -206,25 +265,17 @@ class PositionSizer:
                                 stop_loss,
                                 take_profit,
                                 live_equity,
-                                risk_percent_override if risk_percent_override is not None else self.risk_percent,
+                                risk_percent_override
+                                if risk_percent_override is not None
+                                else self._current_risk_percent(),
                                 ["Live account equity is zero or negative (blown account protection)"],
                             )
                         account_equity = live_equity
-                except Exception as e:
-                    logger.debug(f"Failed to fetch live equity for sizing: {e}")
+            except Exception as e:
+                logger.debug(f"Failed to fetch live account info for sizing: {e}")
+
+        if account_equity is None:
             if account_equity is None or account_equity <= 0:
-                is_paper = True
-                if isinstance(self.settings, dict):
-                    pt_cfg = (
-                        self.settings.get("trading", {}).get("paper_trading")
-                        if isinstance(self.settings.get("trading"), dict)
-                        else None
-                    )
-                    if pt_cfg is not None:
-                        is_paper = bool(pt_cfg.get("enabled", True) if isinstance(pt_cfg, dict) else pt_cfg)
-                    elif "paper_trading" in self.settings:
-                        root_pt = self.settings.get("paper_trading")
-                        is_paper = bool(root_pt.get("enabled", True) if isinstance(root_pt, dict) else root_pt)
                 if not is_paper and self._mt5 is not None:
                     return self._invalid(
                         symbol,
@@ -233,174 +284,175 @@ class PositionSizer:
                         stop_loss,
                         take_profit,
                         0.0,
-                        risk_percent_override if risk_percent_override is not None else self.risk_percent,
+                        risk_percent_override if risk_percent_override is not None else self._current_risk_percent(),
                         ["Live account equity unavailable from broker (fail-closed)"],
                     )
-                raw_bal = (
-                    self.settings.get("paper_trading", {}).get("initial_balance")
-                    if isinstance(self.settings, dict)
-                    else None
-                )
+                raw_bal = settings_dict.get("paper_trading", {}).get("initial_balance") if settings_dict else None
                 account_equity = float(raw_bal) if raw_bal is not None else 10000.0
         elif is_cent and account_equity > 1000 and kwargs.get("normalize_cent", True):
             account_equity = account_equity / 100.0
 
-        risk_pct = risk_percent_override if risk_percent_override is not None else self.risk_percent
+        risk_pct = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
         base_risk_pct = risk_pct
+        risk_cfg = self._risk_cfg()
+        deterministic_quant = bool(kwargs.get("deterministic_quant", False))
+        slot_decay_mult = kwargs.get("slot_decay_multiplier")
 
-        # Apply VIX dynamic risk adjustment using settings thresholds
-        risk_cfg = getattr(self, "settings", {}).get("trading", {}).get("risk", {})
-        vix_thresholds = risk_cfg.get("vix_thresholds", {})
-
-        if risk_cfg.get("vix_risk_adjustment", True):
-            normal = vix_thresholds.get("normal", 15)
-            caution = vix_thresholds.get("caution", 20)
-            defensive = vix_thresholds.get("defensive", 25)
-            pause_thr = vix_thresholds.get("pause", 30)
-
-            # If VIX is unavailable, treat as defensive
-            effective_vix = vix_level if vix_level is not None else defensive
-
-            if effective_vix < normal:
-                pass  # normal risk
-            elif normal <= effective_vix < caution:
-                risk_pct *= 0.85
-            elif caution <= effective_vix < defensive:
-                risk_pct *= 0.70
-            elif defensive <= effective_vix < pause_thr:
-                risk_pct *= 0.50
-            else:
-                risk_pct *= 0.25
-
-        regime_multiplier = await self._get_regime_size_multiplier(session, symbol, as_of=as_of)
-        risk_pct = risk_pct * regime_multiplier
-
-        if regime_multiplier < 1.0:
-            logger.info(f"Regime-based size reduction for {symbol}: {regime_multiplier:.2f}x (ADX-based)")
-
-        # TimesFM 3.0 Dispersion / Tail-Risk Sizing Adjustment
-        try:
-            from monika.domain.risk.ports import (
-                get_default_risk_data_provider,
-                get_default_timesfm_alpha_calculator,
-            )
-
-            provider = get_default_risk_data_provider(session=session)
-            tfm_fc = (
-                await provider.get_latest_timesfm_forecast(
-                    symbol=symbol, timeframe="H1", max_age_hours=8.0, as_of=as_of, session=session
-                )
-                if provider
-                else None
-            )
-            if tfm_fc:
-                vol_ratio = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
-                if vol_ratio >= 1.40:
-                    risk_pct *= 0.75
-                    logger.info(
-                        f"[{symbol}] TimesFM high dispersion tail-risk reduction applied: 0.75x (expansion_ratio={vol_ratio:.2f})"
-                    )
-
-                # Quantile Asymmetry directional skew sizing multiplier
-                quantiles = tfm_fc.get("quantiles", {})
-                tfm_calc = get_default_timesfm_alpha_calculator()
-                if quantiles and tfm_calc is not None:
-                    skew_alpha = tfm_calc.calculate_skew_from_quantiles(quantiles, current_price=entry_price)
-                    skew_mult = tfm_calc.get_sizing_multiplier(skew_alpha, direction=direction)
-                    if skew_mult != 1.0:
-                        risk_pct *= skew_mult
-                        logger.info(
-                            f"[{symbol}] TimesFM skew multiplier applied: {skew_mult:.2f}x "
-                            f"(bias={skew_alpha.get('bias')}, skew={skew_alpha.get('skew_ratio')})"
-                        )
-        except Exception as tfm_err:
-            logger.debug(f"[{symbol}] TimesFM sizing adjustment non-fatal: {tfm_err}")
-
-        # EVT Fat-Tail Risk Sizing Multiplier (Peaks-Over-Threshold GPD)
-        try:
-            from monika.domain.risk.ports import (
-                get_default_evt_tail_calculator,
-                get_default_risk_data_provider,
-            )
-
-            evt_calc_fn = get_default_evt_tail_calculator()
-            risk_provider = get_default_risk_data_provider(session=session)
-            if evt_calc_fn is not None and risk_provider is not None:
-                bars = await risk_provider.get_recent_price_bars(
-                    symbol=symbol, timeframe="H1", limit=100, session=session
-                )
-                if bars and len(bars) >= 30:
-                    import numpy as np
-
-                    # bars are returned chronological (oldest to newest) by get_recent_price_bars
-                    c_arr = np.array([float(b["close"]) for b in bars], dtype=float)
-                    rets = np.diff(c_arr) / np.maximum(c_arr[:-1], 1e-8)
-                    evt_res = evt_calc_fn(rets)
-                    evt_mult = float(evt_res.get("risk_sizing_multiplier", 1.0))
-                    if evt_mult < 1.0:
-                        risk_pct *= evt_mult
-                        logger.info(
-                            f"[{symbol}] EVT fat-tail risk reduction applied: {evt_mult:.2f}x "
-                            f"(regime={evt_res.get('tail_risk_regime')}, xi={evt_res.get('shape_xi')})"
-                        )
-        except Exception as evt_err:
-            logger.debug(f"[{symbol}] EVT tail risk adjustment non-fatal: {evt_err}")
-
-        # Paper Trading Streak Loss Mitigation: scale down risk if losing streak >= 3 and policy == 'warn_and_scale'
         streak_applied = False
         streak_scale_mult = 1.0
-        try:
-            settings_dict = getattr(self, "settings", {}) if isinstance(getattr(self, "settings", None), dict) else {}
-            paper_cfg = settings_dict.get("trading", {}).get("paper_trading", {})
-            if not paper_cfg or not isinstance(paper_cfg, dict):
-                paper_cfg = (
-                    settings_dict.get("paper_trading", {})
-                    if isinstance(settings_dict.get("paper_trading"), dict)
-                    else {}
+
+        if deterministic_quant:
+            if slot_decay_mult is not None:
+                risk_pct *= max(0.0, float(slot_decay_mult))
+        else:
+            # Apply VIX dynamic risk adjustment using settings thresholds
+            vix_thresholds = risk_cfg.get("vix_thresholds", {})
+
+            if risk_cfg.get("vix_risk_adjustment", True):
+                normal = vix_thresholds.get("normal", 15)
+                caution = vix_thresholds.get("caution", 20)
+                defensive = vix_thresholds.get("defensive", 25)
+                pause_thr = vix_thresholds.get("pause", 30)
+
+                # If VIX is unavailable, treat as defensive
+                effective_vix = vix_level if vix_level is not None else defensive
+
+                if effective_vix < normal:
+                    pass  # normal risk
+                elif normal <= effective_vix < caution:
+                    risk_pct *= 0.85
+                elif caution <= effective_vix < defensive:
+                    risk_pct *= 0.70
+                elif defensive <= effective_vix < pause_thr:
+                    risk_pct *= 0.50
+                else:
+                    risk_pct *= 0.25
+
+            regime_multiplier = await self._get_regime_size_multiplier(session, symbol, as_of=as_of)
+            risk_pct = risk_pct * regime_multiplier
+
+            if regime_multiplier < 1.0:
+                logger.info(f"Regime-based size reduction for {symbol}: {regime_multiplier:.2f}x (ADX-based)")
+
+            # TimesFM 3.0 Dispersion / Tail-Risk Sizing Adjustment
+            try:
+                from monika.domain.risk.ports import (
+                    get_default_risk_data_provider,
+                    get_default_timesfm_alpha_calculator,
                 )
-            streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
-            if streak_policy == "warn_and_scale":
+
+                provider = get_default_risk_data_provider(session=session)
+                tfm_fc = (
+                    await provider.get_latest_timesfm_forecast(
+                        symbol=symbol, timeframe="H1", max_age_hours=8.0, as_of=as_of, session=session
+                    )
+                    if provider
+                    else None
+                )
+                if tfm_fc:
+                    vol_ratio = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
+                    if vol_ratio >= 1.40:
+                        risk_pct *= 0.75
+                        logger.info(
+                            f"[{symbol}] TimesFM high dispersion tail-risk reduction applied: 0.75x (expansion_ratio={vol_ratio:.2f})"
+                        )
+
+                    # Quantile Asymmetry directional skew sizing multiplier
+                    quantiles = tfm_fc.get("quantiles", {})
+                    tfm_calc = get_default_timesfm_alpha_calculator()
+                    if quantiles and tfm_calc is not None:
+                        skew_alpha = tfm_calc.calculate_skew_from_quantiles(quantiles, current_price=entry_price)
+                        skew_mult = tfm_calc.get_sizing_multiplier(skew_alpha, direction=direction)
+                        if skew_mult != 1.0:
+                            risk_pct *= skew_mult
+                            logger.info(
+                                f"[{symbol}] TimesFM skew multiplier applied: {skew_mult:.2f}x "
+                                f"(bias={skew_alpha.get('bias')}, skew={skew_alpha.get('skew_ratio')})"
+                            )
+            except Exception as tfm_err:
+                logger.debug(f"[{symbol}] TimesFM sizing adjustment non-fatal: {tfm_err}")
+
+            # EVT Fat-Tail Risk Sizing Multiplier (Peaks-Over-Threshold GPD)
+            try:
+                from monika.domain.risk.ports import (
+                    get_default_evt_tail_calculator,
+                    get_default_risk_data_provider,
+                )
+
+                evt_calc_fn = get_default_evt_tail_calculator()
+                risk_provider = get_default_risk_data_provider(session=session)
+                if evt_calc_fn is not None and risk_provider is not None:
+                    bars = await risk_provider.get_recent_price_bars(
+                        symbol=symbol, timeframe="H1", limit=100, session=session
+                    )
+                    if bars and len(bars) >= 30:
+                        import numpy as np
+
+                        c_arr = np.array([float(b["close"]) for b in bars], dtype=float)
+                        rets = np.diff(c_arr) / np.maximum(c_arr[:-1], 1e-8)
+                        evt_res = evt_calc_fn(rets)
+                        evt_mult = float(evt_res.get("risk_sizing_multiplier", 1.0))
+                        if evt_mult < 1.0:
+                            risk_pct *= evt_mult
+                            logger.info(
+                                f"[{symbol}] EVT fat-tail risk reduction applied: {evt_mult:.2f}x "
+                                f"(regime={evt_res.get('tail_risk_regime')}, xi={evt_res.get('shape_xi')})"
+                            )
+            except Exception as evt_err:
+                logger.debug(f"[{symbol}] EVT tail risk adjustment non-fatal: {evt_err}")
+
+            # Streak Loss Mitigation (isolated strictly by active is_paper mode)
+            try:
+                paper_cfg = settings_dict.get("trading", {}).get("paper_trading", {})
+                if not paper_cfg or not isinstance(paper_cfg, dict):
+                    paper_cfg = (
+                        settings_dict.get("paper_trading", {})
+                        if isinstance(settings_dict.get("paper_trading"), dict)
+                        else {}
+                    )
+                streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
+                if streak_policy == "warn_and_scale":
+                    from monika.domain.risk.ports import get_default_risk_data_provider
+
+                    repo = get_default_risk_data_provider(session=session)
+                    if repo is not None:
+                        streak_count = await repo.get_loss_streak(is_paper=is_paper, session=session)
+                        if streak_count >= 3:
+                            scale_mult = float(paper_cfg.get("streak_risk_scale_factor", 0.5))
+                            risk_pct *= scale_mult
+                            streak_applied = True
+                            streak_scale_mult = scale_mult
+                            logger.info(
+                                f"[{symbol}] Streak loss risk scaling applied: {scale_mult:.2f}x ({streak_count} consecutive losses)"
+                            )
+            except Exception as streak_err:
+                logger.debug(f"[{symbol}] Streak loss sizing adjustment non-fatal: {streak_err}")
+
+            # Turnover-Aware Churn Penalty (isolated strictly by active is_paper mode)
+            try:
                 from monika.domain.risk.ports import get_default_risk_data_provider
 
                 repo = get_default_risk_data_provider(session=session)
                 if repo is not None:
-                    streak_count = await repo.get_loss_streak(is_paper=True, session=session)
-                    if streak_count >= 3:
-                        scale_mult = float(paper_cfg.get("streak_risk_scale_factor", 0.5))
-                        risk_pct *= scale_mult
-                        streak_applied = True
-                        streak_scale_mult = scale_mult
+                    recent_count = await repo.get_daily_trades_count(symbol=symbol, is_paper=is_paper, session=session)
+                    if recent_count >= 3:
+                        churn_mult = max(0.4, 1.0 / (1.0 + 0.15 * float(recent_count - 2)))
+                        risk_pct *= churn_mult
                         logger.info(
-                            f"[{symbol}] Streak loss risk scaling applied: {scale_mult:.2f}x ({streak_count} consecutive losses)"
+                            f"[{symbol}] Turnover churn penalty applied: {churn_mult:.2f}x (recent 24h trades={recent_count})"
                         )
-        except Exception as streak_err:
-            logger.debug(f"[{symbol}] Streak loss sizing adjustment non-fatal: {streak_err}")
+            except Exception as turn_err:
+                logger.debug(f"[{symbol}] Turnover churn check non-fatal: {turn_err}")
 
-        # Turnover-Aware Churn Penalty: Dampen sizing if recent trades indicate high churn
-        try:
-            from monika.domain.risk.ports import get_default_risk_data_provider
-
-            repo = get_default_risk_data_provider(session=session)
-            recent_count = await repo.get_daily_trades_count(symbol=symbol, is_paper=False, session=session)
-            if recent_count >= 3:
-                churn_mult = max(0.4, 1.0 / (1.0 + 0.15 * float(recent_count - 2)))
-                risk_pct *= churn_mult
+            # Global Risk Multiplier Floor (bypassed cleanly by explicit deterministic slot_decay)
+            min_multiplier_floor = float(risk_cfg.get("min_risk_multiplier_floor", 0.20))
+            if base_risk_pct > 0 and (risk_pct / base_risk_pct) < min_multiplier_floor:
+                clamped_risk = base_risk_pct * min_multiplier_floor
                 logger.info(
-                    f"[{symbol}] Turnover churn penalty applied: {churn_mult:.2f}x (recent 24h trades={recent_count})"
+                    f"[{symbol}] Combined risk multiplier ({risk_pct / base_risk_pct:.4f}x) "
+                    f"clamped to global floor {min_multiplier_floor:.2f}x: {risk_pct:.3f}% -> {clamped_risk:.3f}%"
                 )
-        except Exception as turn_err:
-            logger.debug(f"[{symbol}] Turnover churn check non-fatal: {turn_err}")
-
-        # Apply Global Risk Multiplier Floor (Default: 0.20x of base risk)
-        # Prevents excessive compounding from starving positions below minimum lot size
-        min_multiplier_floor = float(risk_cfg.get("min_risk_multiplier_floor", 0.20))
-        if base_risk_pct > 0 and (risk_pct / base_risk_pct) < min_multiplier_floor:
-            clamped_risk = base_risk_pct * min_multiplier_floor
-            logger.info(
-                f"[{symbol}] Combined risk multiplier ({risk_pct / base_risk_pct:.4f}x) "
-                f"clamped to global floor {min_multiplier_floor:.2f}x: {risk_pct:.3f}% -> {clamped_risk:.3f}%"
-            )
-            risk_pct = clamped_risk
+                risk_pct = clamped_risk
 
         spec = await self._get_instrument_spec_dynamic(session, symbol)
         if spec is None:
@@ -501,7 +553,7 @@ class PositionSizer:
 
         # 5. Round to lot step and clamp
         recommended_lots = self._round_lots(raw_lots, spec.lot_step)
-        max_risk_cap = float(self.settings.get("trading", {}).get("risk", {}).get("max_risk_amount_usd", 1000.0))
+        max_risk_cap = self._resolve_max_risk_cap(risk_cfg)
         is_cent = False
         if isinstance(self.settings, dict):
             is_cent = bool(self.settings.get("trading", {}).get("risk", {}).get("is_cent_account", False))
@@ -544,21 +596,26 @@ class PositionSizer:
             )
 
         # Cap to user-configured max_lot and broker spec max_lot
-        max_lot_cfg = self.settings.get("trading", {}).get("risk", {}).get("max_lot_per_symbol")
+        max_lot_cfg = risk_cfg.get("max_lot_per_symbol")
         if max_lot_cfg is None:
-            max_lot_cfg = self.settings.get("trading", {}).get("risk", {}).get("max_lot_size")
+            max_lot_cfg = risk_cfg.get("max_lot_size")
         if max_lot_cfg is not None:
             recommended_lots = min(float(max_lot_cfg), recommended_lots)
         if spec.max_lot > 0:
             recommended_lots = min(spec.max_lot, recommended_lots)
 
         # Volatility-Budget Parity Sizing (Enhancement 10)
-        vol_parity_cfg = self.settings.get("trading", {}).get("risk", {}).get("volatility_parity", {})
+        vol_parity_cfg = risk_cfg.get("volatility_parity", {})
         avg_atr = kwargs.get("avg_atr") or kwargs.get("atr")
         if avg_atr is not None:
             avg_atr = max(1e-6, float(avg_atr))  # prevent division by zero on flat readings
 
-        if vol_parity_cfg.get("enabled", False) and entry_price > 0 and (sl_distance_price > 0 or avg_atr is not None):
+        if (
+            not kwargs.get("deterministic_quant", False)
+            and vol_parity_cfg.get("enabled", False)
+            and entry_price > 0
+            and (sl_distance_price > 0 or avg_atr is not None)
+        ):
             target_usd = float(d_risk_amount_usd)
             if spec.pip_size > 0 and spec.pip_value_per_lot > 0:
                 value_per_unit = spec.pip_value_per_lot / spec.pip_size
@@ -575,13 +632,17 @@ class PositionSizer:
                         if spec.max_lot > 0:
                             recommended_lots = min(spec.max_lot, recommended_lots)
 
-        # TAMBAHKAN: sanity check — if lot size would create notional > 20% of equity, reduce
-        if spec.contract_size > 0 and entry_price > 0:
-            is_forex = len(symbol) == 6 and symbol[:3].isalpha() and symbol[3:].isalpha()
-            if is_forex and symbol.startswith("USD"):
+        # TAMBAHKAN: sanity check — if lot size would create notional > 20x of equity, reduce
+        if spec.contract_size > 0 and entry_price > 0 and recommended_lots > 0:
+            from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
+
+            is_eq = is_equity_cfd_symbol(symbol)
+            clean_alpha = strip_broker_affixes(symbol)
+            is_forex = (not is_eq) and len(clean_alpha) == 6 and clean_alpha.isalpha()
+            if is_forex and clean_alpha.startswith("USD"):
                 notional = recommended_lots * spec.contract_size
-            elif is_forex and not symbol.endswith("USD"):
-                base_curr = symbol[:3]
+            elif is_forex and not clean_alpha.endswith("USD"):
+                base_curr = clean_alpha[:3]
                 base_to_usd = G10_USD_RATES.get(base_curr, 1.0)
                 if base_curr in ("CAD", "CHF", "JPY"):
                     base_to_usd = 1.0 / base_to_usd if base_to_usd > 0 else 1.0
@@ -591,10 +652,10 @@ class PositionSizer:
 
             max_notional = account_equity * 20  # max 20x equity (leverage cap)
             if notional > max_notional:
-                if is_forex and symbol.startswith("USD"):
+                if is_forex and clean_alpha.startswith("USD"):
                     capped_lots = max_notional / spec.contract_size
-                elif is_forex and not symbol.endswith("USD"):
-                    base_curr = symbol[:3]
+                elif is_forex and not clean_alpha.endswith("USD"):
+                    base_curr = clean_alpha[:3]
                     base_to_usd = G10_USD_RATES.get(base_curr, 1.0)
                     if base_curr in ("CAD", "CHF", "JPY"):
                         base_to_usd = 1.0 / base_to_usd if base_to_usd > 0 else 1.0
@@ -614,12 +675,49 @@ class PositionSizer:
                     )
                     recommended_lots = capped_lots
 
+            # Live / Fallback Free Margin Buffer Check (require projected margin level >= 200%)
+            min_margin_level_pct = float(risk_cfg.get("min_margin_level_pct", 200.0))
+            cur_used_margin = float(live_used_margin or 0.0)
+            est_pos_margin = None
+            if self._mt5 is not None and hasattr(self._mt5, "calc_margin") and recommended_lots > 0:
+                try:
+                    m_info = await self._mt5.calc_margin(symbol, recommended_lots, direction, entry_price)
+                    if isinstance(m_info, dict) and m_info.get("required_margin_usd") is not None:
+                        est_pos_margin = float(m_info["required_margin_usd"])
+                except Exception:
+                    est_pos_margin = None
+            if est_pos_margin is None and notional > 0:
+                default_margin_rate = 0.20 if is_eq else 0.01
+                est_pos_margin = notional * default_margin_rate
+
+            if est_pos_margin and est_pos_margin > 0 and min_margin_level_pct > 0:
+                max_total_margin = account_equity / (min_margin_level_pct / 100.0)
+                remaining_margin_budget = max_total_margin - cur_used_margin
+                if est_pos_margin > remaining_margin_budget:
+                    if remaining_margin_budget <= 0 or recommended_lots <= 0:
+                        rejections.append(
+                            f"Insufficient free margin headroom to maintain >= {min_margin_level_pct:.0f}% margin level"
+                        )
+                    else:
+                        margin_scale = remaining_margin_budget / est_pos_margin
+                        scaled_lots = self._round_lots(recommended_lots * margin_scale, spec.lot_step)
+                        if scaled_lots < spec.min_lot:
+                            rejections.append(
+                                f"Margin buffer guard (>={min_margin_level_pct:.0f}%) reduced lot below min_lot ({spec.min_lot})"
+                            )
+                        else:
+                            logger.info(
+                                f"[{symbol}] Margin buffer scaled lots {recommended_lots} -> {scaled_lots} "
+                                f"(projected margin={cur_used_margin + est_pos_margin:.2f}, budget={max_total_margin:.2f})"
+                            )
+                            recommended_lots = scaled_lots
+
         # 6. R:R ratio check
         rr_ratio: float | None = None
         if take_profit is not None:
             tp_distance = abs(take_profit - entry_price)
             rr_ratio = tp_distance / sl_distance_price if sl_distance_price > 0 else None
-            if rr_ratio is not None and rr_ratio < self.min_rr:
+            if rr_ratio is not None and (rr_ratio + 1e-4) < self.min_rr:
                 rejections.append(
                     f"R:R ratio {rr_ratio:.2f} is below minimum {self.min_rr:.1f}. Move TP or tighten SL."
                 )
@@ -687,7 +785,10 @@ class PositionSizer:
             "[PositionSizer] calculate() (sync) called — ADX regime multiplier NOT applied. "
             "Use calculate_with_session() for production trading."
         )
-        risk_pct = risk_percent_override if risk_percent_override is not None else self.risk_percent
+        risk_pct = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
+        slot_decay = kwargs.get("slot_decay_multiplier")
+        if slot_decay is not None:
+            risk_pct *= max(0.0, float(slot_decay))
         is_cent = False
         if isinstance(self.settings, dict):
             is_cent = bool(self.settings.get("trading", {}).get("risk", {}).get("is_cent_account", False))
@@ -849,7 +950,7 @@ class PositionSizer:
 
         # 5. Round to lot step and clamp (Fix 4.14)
         recommended_lots = self._round_lots(raw_lots, spec.lot_step)
-        max_risk_cap = float(self.settings.get("trading", {}).get("risk", {}).get("max_risk_amount_usd", 1000.0))
+        max_risk_cap = self._resolve_max_risk_cap(self._risk_cfg())
         if raw_lots > 0.0 and recommended_lots < spec.min_lot:
             min_lot_risk_usd = spec.min_lot * sl_distance_pips * spec.pip_value_per_lot
             if is_cent:
@@ -957,7 +1058,7 @@ class PositionSizer:
         if take_profit is not None:
             tp_distance = abs(take_profit - entry_price)
             rr_ratio = tp_distance / sl_distance_price if sl_distance_price > 0 else None
-            if rr_ratio is not None and rr_ratio < self.min_rr:
+            if rr_ratio is not None and (rr_ratio + 1e-4) < self.min_rr:
                 rejections.append(
                     f"R:R ratio {rr_ratio:.2f} is below minimum {self.min_rr:.1f}. Move TP or tighten SL."
                 )
@@ -1015,18 +1116,29 @@ class PositionSizer:
                     stops_pts = info.get("stops_level", 0)
                     stops_pips = (stops_pts * point) / pip_size if stops_pts > 0 and pip_size > 0 else 0.0
 
-                    tick_value = info.get("tick_value", 1.0)
-                    tick_size = info.get("tick_size", 0.00001) or 0.00001
-                    pip_value_usd = tick_value * (1 / tick_size) * pip_size
+                    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+
+                    tick_size = float(info.get("tick_size") or info.get("trade_tick_size") or 0.00001) or 0.00001
+                    default_cs = 100.0 if is_equity_cfd_symbol(symbol) else 100000.0
+                    contract_size = float(info.get("contract_size") or info.get("trade_contract_size") or default_cs)
+                    raw_tick_val = info.get("tick_value")
+                    if raw_tick_val is None:
+                        raw_tick_val = info.get("trade_tick_value")
+                    tick_value = float(raw_tick_val) if raw_tick_val is not None else 0.0
+                    if tick_value <= 0.0:
+                        tick_value = contract_size * tick_size if is_equity_cfd_symbol(symbol) else 1.0
+                    pip_value_usd = tick_value * (1.0 / tick_size) * pip_size
 
                     spec = InstrumentSpec(
                         symbol=symbol,
                         pip_size=pip_size,
                         pip_value_usd=pip_value_usd,
-                        contract_size=info.get("contract_size") or info.get("trade_contract_size", 100000),
-                        min_lot=info.get("volume_min", 0.01),
-                        max_lot=info.get("volume_max", 100.0),
-                        lot_step=info.get("volume_step", 0.01),
+                        contract_size=contract_size,
+                        min_lot=float(info.get("volume_min", 0.01) or 0.01),
+                        max_lot=float(
+                            info.get("volume_max", 500.0 if is_equity_cfd_symbol(symbol) else 100.0) or 100.0
+                        ),
+                        lot_step=float(info.get("volume_step", 0.01) or 0.01),
                         digits=digits,
                         stops_level_pips=stops_pips,
                     )
@@ -1035,11 +1147,18 @@ class PositionSizer:
             except Exception as e:
                 logger.debug(f"MT5 symbol info unavailable for {symbol}: {e}")
 
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
+
+        if is_equity_cfd_symbol(symbol):
+            return make_equity_cfd_spec(symbol)
+
+        clean_affix = strip_broker_affixes(symbol)
         # Fallback
-        if symbol in DEFAULT_INSTRUMENTS:
+        if symbol in DEFAULT_INSTRUMENTS or clean_affix in DEFAULT_INSTRUMENTS:
             import dataclasses
 
-            spec = dataclasses.replace(DEFAULT_INSTRUMENTS[symbol])
+            key = symbol if symbol in DEFAULT_INSTRUMENTS else clean_affix
+            spec = dataclasses.replace(DEFAULT_INSTRUMENTS[key], symbol=symbol)
 
             # Update USD-base pip value berdasarkan harga terkini dari DB
             if symbol in ("USDJPY", "USDCAD", "USDCHF"):
@@ -1138,9 +1257,18 @@ class PositionSizer:
             except Exception as e:
                 logger.debug(f"Broker symbol info unavailable for {symbol}: {e}")
 
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
+
+        if is_equity_cfd_symbol(symbol):
+            return make_equity_cfd_spec(symbol)
+
+        clean_affix = strip_broker_affixes(symbol)
         # Fallback
-        if symbol in DEFAULT_INSTRUMENTS:
-            spec = DEFAULT_INSTRUMENTS[symbol]
+        if symbol in DEFAULT_INSTRUMENTS or clean_affix in DEFAULT_INSTRUMENTS:
+            import dataclasses
+
+            key = symbol if symbol in DEFAULT_INSTRUMENTS else clean_affix
+            spec = dataclasses.replace(DEFAULT_INSTRUMENTS[key], symbol=symbol)
             spec._source = "default"
             return spec
 
@@ -1316,51 +1444,93 @@ async def calculate_lot_size(
 def get_instrument_spec(symbol: str, mt5_client=None) -> InstrumentSpec:
     """
     Dapatkan spesifikasi instrumen trading (pip_size, pip_value_usd, contract_size, digits).
-    Mendukung Forex, Gold/Logam (XAUUSD), Crypto (BTCUSD, ETHUSD), Energi (XTIUSD, XBRUSD), dan Indices.
+    Mendukung US Stock CFDs (#-prefixed/.US), Forex, Logam (XAUUSD, XAGUSD), Crypto, Energi, dan Indices.
     Menggunakan live MT5 jika tersedia, atau fallback tabel statis DEFAULT_INSTRUMENTS.
     """
-    clean_sym = (symbol or "").upper().replace("/", "")
+    import dataclasses
+
+    from monika.domain.market.instrument_identity import (
+        is_equity_cfd_symbol,
+        resolve_instrument_identity,
+        strip_broker_affixes,
+    )
+
+    raw_upper = (symbol or "").strip().upper()
+    clean_sym = strip_broker_affixes(raw_upper)
+
     if mt5_client is not None:
         try:
             sizer = PositionSizer(settings={}, mt5_client=mt5_client)
-            spec = sizer._get_instrument_spec(clean_sym)
+            spec = sizer._get_instrument_spec(raw_upper)
             if spec:
                 return spec
         except Exception:
             pass
 
-    import dataclasses
-
+    if raw_upper in DEFAULT_INSTRUMENTS:
+        return dataclasses.replace(DEFAULT_INSTRUMENTS[raw_upper])
     if clean_sym in DEFAULT_INSTRUMENTS:
         return dataclasses.replace(DEFAULT_INSTRUMENTS[clean_sym])
 
-    # Heuristik cerdas untuk instrumen dinamis di luar default map
-    if "JPY" in clean_sym:
-        return InstrumentSpec(
-            symbol=clean_sym, pip_size=0.01, pip_value_usd=1000.0 / 150.0, contract_size=100_000, digits=3
-        )
-    elif "XAU" in clean_sym or "GOLD" in clean_sym:
-        return InstrumentSpec(symbol=clean_sym, pip_size=0.01, pip_value_usd=1.0, contract_size=100, digits=2)
-    elif "XAG" in clean_sym or "SILVER" in clean_sym:
-        return InstrumentSpec(symbol=clean_sym, pip_size=0.001, pip_value_usd=5.0, contract_size=5000, digits=3)
-    elif "ETH" in clean_sym:
-        return InstrumentSpec(
-            symbol=clean_sym, pip_size=0.1, pip_value_usd=1.0, contract_size=10, min_lot=0.01, max_lot=50.0, digits=2
-        )
-    elif "BTC" in clean_sym or "CRYPTO" in clean_sym or "SOL" in clean_sym:
-        return InstrumentSpec(
-            symbol=clean_sym, pip_size=1.0, pip_value_usd=1.0, contract_size=1, min_lot=0.01, max_lot=10.0, digits=2
-        )
-    elif "OIL" in clean_sym or "XTI" in clean_sym or "XBR" in clean_sym or "CL" in clean_sym:
-        return InstrumentSpec(symbol=clean_sym, pip_size=0.01, pip_value_usd=10.0, contract_size=1000, digits=2)
-    elif "US30" in clean_sym or "SPX" in clean_sym or "NAS" in clean_sym or "USTEC" in clean_sym:
-        return InstrumentSpec(symbol=clean_sym, pip_size=1.0, pip_value_usd=1.0, contract_size=1, digits=2)
-    elif len(clean_sym) == 6 and clean_sym.isalpha():
-        from monika.domain.risk.instruments.instruments import G10_USD_RATES
+    # Explicit US Stock / Equity CFD check BEFORE any commodity/FX heuristics
+    if is_equity_cfd_symbol(raw_upper):
+        return make_equity_cfd_spec(raw_upper)
 
+    ident = resolve_instrument_identity(raw_upper)
+    if ident.canonical_symbol in DEFAULT_INSTRUMENTS:
+        return dataclasses.replace(DEFAULT_INSTRUMENTS[ident.canonical_symbol], symbol=raw_upper)
+
+    if ident.asset_class == "COMMODITY":
+        if "XAU" in ident.canonical_symbol or "GOLD" in ident.canonical_symbol:
+            return InstrumentSpec(symbol=raw_upper, pip_size=0.01, pip_value_usd=1.0, contract_size=100, digits=2)
+        if "XAG" in ident.canonical_symbol or "SILVER" in ident.canonical_symbol:
+            return InstrumentSpec(symbol=raw_upper, pip_size=0.01, pip_value_usd=50.0, contract_size=5000, digits=3)
+        return InstrumentSpec(symbol=raw_upper, pip_size=0.01, pip_value_usd=10.0, contract_size=1000, digits=2)
+
+    if ident.asset_class == "CRYPTO":
+        if "ETH" in ident.canonical_symbol:
+            return InstrumentSpec(
+                symbol=raw_upper,
+                pip_size=0.1,
+                pip_value_usd=1.0,
+                contract_size=10,
+                min_lot=0.01,
+                max_lot=50.0,
+                digits=2,
+            )
+        return InstrumentSpec(
+            symbol=raw_upper, pip_size=1.0, pip_value_usd=1.0, contract_size=1, min_lot=0.01, max_lot=10.0, digits=2
+        )
+
+    if ident.asset_class == "INDEX":
+        if ident.canonical_symbol == "US500" or "SP500" in clean_sym or "US500" in clean_sym:
+            return dataclasses.replace(DEFAULT_INSTRUMENTS["US500"], symbol=raw_upper)
+        return InstrumentSpec(symbol=raw_upper, pip_size=1.0, pip_value_usd=1.0, contract_size=1, digits=2)
+
+    # Commodity / Crypto / Index substring heuristics strictly on NON-equity symbols
+    if clean_sym.startswith(("XAG", "SILVER")):
+        return dataclasses.replace(DEFAULT_INSTRUMENTS["XAGUSD"], symbol=raw_upper)
+    if clean_sym.startswith(("XAU", "GOLD")):
+        return dataclasses.replace(DEFAULT_INSTRUMENTS["XAUUSD"], symbol=raw_upper)
+    if clean_sym.startswith(("XTI", "XBR", "WTI", "USO", "UKOIL", "BRENT", "CRUDE")):
+        return InstrumentSpec(symbol=raw_upper, pip_size=0.01, pip_value_usd=10.0, contract_size=1000, digits=2)
+    if clean_sym.startswith(("US500", "SPX500", "SP500")):
+        return dataclasses.replace(DEFAULT_INSTRUMENTS["US500"], symbol=raw_upper)
+    if clean_sym.startswith(("US30", "DJ30", "USTEC", "NAS100", "NDX")):
+        return InstrumentSpec(symbol=raw_upper, pip_size=1.0, pip_value_usd=1.0, contract_size=1, digits=2)
+    if clean_sym.startswith(("BTC", "SOL")):
+        return InstrumentSpec(
+            symbol=raw_upper, pip_size=1.0, pip_value_usd=1.0, contract_size=1, min_lot=0.01, max_lot=10.0, digits=2
+        )
+    if clean_sym.startswith("ETH"):
+        return InstrumentSpec(
+            symbol=raw_upper, pip_size=0.1, pip_value_usd=1.0, contract_size=10, min_lot=0.01, max_lot=50.0, digits=2
+        )
+
+    if len(clean_sym) == 6 and clean_sym.isalpha():
         quote_curr = clean_sym[3:]
-        pip_size = 0.01 if "JPY" in quote_curr else 0.0001
-        digits = 3 if "JPY" in quote_curr else 5
+        pip_size = 0.01 if quote_curr == "JPY" else 0.0001
+        digits = 3 if quote_curr == "JPY" else 5
         contract_size = 100_000
         pip_val_quote = contract_size * pip_size
 
@@ -1376,11 +1546,11 @@ def get_instrument_spec(symbol: str, mt5_client=None) -> InstrumentSpec:
             pip_value_usd = 10.0
 
         return InstrumentSpec(
-            symbol=clean_sym,
+            symbol=raw_upper,
             pip_size=pip_size,
             pip_value_usd=round(pip_value_usd, 4),
             contract_size=contract_size,
             digits=digits,
         )
 
-    return InstrumentSpec(symbol=clean_sym, pip_size=0.0001, pip_value_usd=10.0, contract_size=100_000, digits=5)
+    return InstrumentSpec(symbol=raw_upper, pip_size=0.0001, pip_value_usd=10.0, contract_size=100_000, digits=5)

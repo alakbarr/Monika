@@ -27,6 +27,21 @@ class InstrumentSpec:
         return self.pip_value_usd
 
 
+def make_equity_cfd_spec(symbol: str, *, contract_size: float = 100.0) -> InstrumentSpec:
+    """Construct canonical USD Stock/Equity CFD InstrumentSpec matching MT5 CFD spec (cs=100, tick=0.01=$1/pip)."""
+    return InstrumentSpec(
+        symbol=(symbol or "").strip().upper(),
+        pip_size=0.01,
+        pip_value_usd=round(contract_size * 0.01, 4),
+        contract_size=float(contract_size),
+        min_lot=0.01,
+        max_lot=500.0,
+        lot_step=0.01,
+        digits=2,
+        _source="equity_cfd_default",
+    )
+
+
 # Spesifikasi default saat MT5 offline
 DEFAULT_INSTRUMENTS: dict[str, InstrumentSpec] = {
     "XAUUSD": InstrumentSpec(
