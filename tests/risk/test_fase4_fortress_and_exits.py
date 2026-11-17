@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from hypothesis import given, settings as hyp_settings
+from hypothesis import example, given, settings as hyp_settings
 from hypothesis import strategies as st
 from sqlalchemy import select
 
@@ -758,6 +758,8 @@ async def test_paper_suspension_isolates_streaks_by_strategy(db_session) -> None
     sl_dist=st.floats(min_value=1.0, max_value=20.0, allow_nan=False, allow_infinity=False),
     slot_idx=st.integers(min_value=0, max_value=11),
 )
+@example(equity=400040.0, risk_pct=2.5, sl_dist=1.0, slot_idx=0)
+@example(equity=500000.0, risk_pct=2.5, sl_dist=1.0, slot_idx=0)
 @hyp_settings(max_examples=40, deadline=None)
 def test_hypothesis_slot_decay_risk_and_step_invariants(
     equity: float,
@@ -782,6 +784,9 @@ def test_hypothesis_slot_decay_risk_and_step_invariants(
         }
     }
     sizer = PositionSizer(settings)
+    spec = sizer._get_instrument_spec("#ABBV")
+    assert spec is not None
+    assert spec.max_lot == 500.0
     entry_px = 180.0
     sl_px = entry_px - sl_dist
     tp_px = entry_px + sl_dist * 1.6
@@ -798,10 +803,10 @@ def test_hypothesis_slot_decay_risk_and_step_invariants(
     )
     assert not math.isnan(res.recommended_lots)
     if res.is_valid:
-        step = 0.01
+        step = spec.lot_step
         steps_count = res.recommended_lots / step
         assert abs(steps_count - round(steps_count)) < 1e-6
-        assert 0.01 <= res.recommended_lots <= 100.0
+        assert spec.min_lot <= res.recommended_lots <= spec.max_lot
         expected_max_risk_usd = equity * (risk_pct / 100.0) * mult + 1.0  # floor rounding guarantees <= target
         assert res.risk_amount_usd <= expected_max_risk_usd + (sl_dist * 100.0 * step)
 
