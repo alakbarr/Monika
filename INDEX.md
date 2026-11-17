@@ -561,6 +561,8 @@
 
 #### `risk_defaults.py` - *Canonical risk-contract defaults shared by code and ``settings.example.yaml``.*
 - **Path**: [`src/monika/core/config/risk_defaults.py`](src/monika/core/config/risk_defaults.py)
+- **Top-Level Functions**:
+  - `get_timesfm_config(settings: dict[str, Any] | None) -> dict[str, Any]`: Return normalized TimesFM configuration supporting both `timesfm` and `trading.timesfm`.
 
 #### `role_profiles.py` - *Role Capability Profiles covering all Monika canonical task roles across 6 domain profiles:*
 - **Path**: [`src/monika/core/config/role_profiles.py`](src/monika/core/config/role_profiles.py)
@@ -4862,6 +4864,9 @@
 - **Path**: [`src/monika/domain/risk/portfolio_correlation_gate.py`](src/monika/domain/risk/portfolio_correlation_gate.py)
 - **Top-Level Functions**:
   - `async compute_portfolio_correlation_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]`: Menghitung matriks korelasi penuh N x N antar instrumen portofolio aktif.
+  - `resolve_group_position_limits(settings: dict[str, Any] | None) -> dict[str, int]`: Return profile-aware per-sector concurrent position caps from config/defaults.
+  - `check_single_proposal_concentration(symbol: str, direction: str, open_positions: list[Any], ...) -> tuple[bool, str]`: Enforce systemic net-USD and sector/group position limits for one candidate trade.
+  - `async fetch_open_exposure_positions(session: Any | None, is_paper: bool | None, exclude_order_id: int | None) -> list[Any]`: Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) scoped by is_paper.
   - `async filter_correlated_proposals(session: Any | None, actionable_trades: list, threshold: float, ...) -> tuple[list, list]`: Menyaring proposal trade yang berkorelasi tinggi atau menumpuk risiko sistemik USD agregat,
 
 #### `portfolio_optimizer.py` - *Portfolio Optimization Engine for MetaTrader 5 Multi-Asset Portfolios.*

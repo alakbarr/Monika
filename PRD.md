@@ -136,7 +136,7 @@ flowchart TD
 - **FR-3.2 (Adversarial Bull & Bear Specialists):** Candidate setups passing initial filters are debated across structured rounds by adversarial personas identifying structural flaws, liquidity traps, and counter-trend risks.
 - **FR-3.3 (Judicial Arbitration & Confidence Scoring):** An impartial `InvestmentJudge` evaluates debate transcripts against empirical price structure, emitting a calibrated confidence score ($0.0$ to $1.0$). Projections below configured thresholds (e.g., $0.70$) are discarded.
 - **FR-3.4 (Deterministic Coordinate Snapping):** The `OutputVerifier` automatically snaps LLM-proposed price coordinates to exact, verified swing pivots, order blocks, or FVG boundaries, rejecting proposals violating geometric invariants (e.g., stop loss on wrong side of entry).
-- **FR-3.5 (Signal Arbitration Governance):** Allowed `decision_mode` values are `"hybrid"`, `"quant_profile"`, and `"ai_only"` (default `"ai_only"` on clean installs). In `"hybrid"` and `"ai_only"`, the `SignalArbitrator` may only let a quantitative signal override an LLM stance (WAIT, AVOID, or the opposite direction) with TimesFM directional confirmation ($|skew| \geq 0.20$ in the trade direction); without confirmation, the LLM stance is preserved or the conflict is avoided. In `"quant_profile"` mode, deterministic validated strategy profiles (`StrategyProfileService`: `profile_a_conservative`, `profile_b_optimal`, `profile_c_low_dd`) execute directly under full `RiskGate` fortress enforcement, while still permitting explicit emergency macro/risk vetoes. Strategy promotion is decided exclusively by the strategy evidence store; incubation is granted only after real paper-trade results.
+- **FR-3.5 (Signal Arbitration Governance):** Allowed `decision_mode` values are `"hybrid"`, `"quant_profile"`, and `"ai_only"` (default `"ai_only"` on clean installs). In `"hybrid"` and `"ai_only"`, the `SignalArbitrator` may only let a quantitative signal override an LLM stance (WAIT, AVOID, or the opposite direction) with TimesFM directional confirmation ($|skew| \geq 0.20$ in the trade direction); without confirmation, the LLM stance is preserved or the conflict is avoided. In `"hybrid"` mode paired with classic multi-asset universes and higher risk budgets, upward signal multipliers must not stack on top of sector/metals multipliers above the configured single-trade risk ceiling. In `"quant_profile"` mode, deterministic validated strategy profiles (`StrategyProfileService`: `profile_a_conservative`, `profile_b_optimal`, `profile_c_low_dd`) execute directly under full `RiskGate` fortress enforcement, while still permitting explicit emergency macro/risk vetoes. Strategy promotion is decided exclusively by the strategy evidence store; incubation is granted only after real paper-trade results.
 
 ### FR-4: Deterministic Capital Protection (RiskGate) & Portfolio Optimization
 - **FR-4.1 (Mandatory Deterministic Risk Clearance — Over 30 Checks across 4 Mixins):**
@@ -149,11 +149,11 @@ flowchart TD
   7. *Flash Crash Quarantines:* Blocks trading during cooldown following severe price dislocation.
   8. *Sizing Mathematical Bounds:* Enforces positive stop distances, proper direction-geometry invariants, and non-zero lot sizing.
   9. *Broker Lot Size Bounds:* Validates symbol step, min, and max lot constraints, rounding volume **down**.
-  10. *Daily Drawdown Ceiling:* Halts trading when realized + unrealized daily losses breach threshold (default 4.0%).
-  11. *Weekly Drawdown Ceiling:* Enforces weekly cumulative drawdown protection (default 15.0%).
-  12. *Concurrent Open Positions Ceiling:* Caps simultaneous market exposures (default maximum 5).
-  13. *Single-Symbol Duplicate Exposure:* Blocks duplicate directional exposure on identical assets.
-  14. *Total Portfolio Heat Ceiling:* Restricts total aggregate open risk across all positions (default 4.0%).
+  10. *Daily Drawdown Ceiling:* Halts trading when realized + unrealized daily losses breach configured threshold (default 4.0%, profile-configured up to 10.5%).
+  11. *Weekly Drawdown Ceiling:* Enforces weekly cumulative drawdown protection (default 15.0%, profile-configured up to 18.0%).
+  12. *Concurrent Open Positions Ceiling:* Caps simultaneous market exposures across open positions and in-flight orders (default 5, profile-configured up to 14) paired with paper/live-aware sector group caps (`USD_MAJORS`, `ENERGY`, `CRYPTO`, `METALS`, `US_EQUITIES`) and FX/Metals net-USD exposure caps.
+  13. *Strategy-Scoped Duplicate Exposure Guard:* Blocks duplicate exposure scoped by `(symbol, is_paper, source_strategy_id)` while disallowing opposite-direction unhedged exposure in netting accounts.
+  14. *Total Portfolio Heat Ceiling:* Restricts total aggregate open risk across all positions (default 4.0%, profile-configured up to 21.5%) while capping per-trade upside multipliers to prevent double-compounding.
   15. *Weekend Proximity Quarantine:* Halts new entries late Friday UTC to eliminate weekend gap risks.
   16. *Daily Rollover Liquidity Freeze:* Halts entries during illiquid market rollover / swap hours.
   17. *Post-Stop-Loss Cooldown:* Enforces emotional / whipsaw cooling-off windows after consecutive SL hits.
@@ -192,7 +192,7 @@ flowchart TD
   - **SSRF Guard:** Restricts tool and scraper access to private or local network ranges (`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`).
   - **Terminal Guard & Prompt Injection Scanner:** Inspects inputs and shell commands to prevent prompt injection and unauthorized command execution.
   - **Credential Vault:** Encrypts and redacts secrets from logs, transcripts, and model prompts.
-  - **Antigravity ACP Sandbox:** Routes Antigravity inference strictly through the official `agy acp --include-default-customizations=false --gemini-dir <isolated_dir> --sandbox --stdio` process with allowlisted environment variables, automatic `session/request_permission` denial, per-boot localhost bearer authentication, and zero spoofed OAuth client impersonation.
+  - **Antigravity ACP Sandbox:** Routes Antigravity inference strictly through the official `agy acp --include-default-customizations=false --gemini-dir <isolated_dir> --sandbox --stdio --process-per-session` process with allowlisted environment variables, bounded concurrent session slots (`N=2` default) with FIFO wire streaming and fast `429` overflow spillover, atomic `_active_turns` recycle protection, `supports_non_streaming=False`, automatic `session/request_permission` denial, per-boot localhost bearer authentication, and zero spoofed OAuth client impersonation.
 
 ### FR-7: Omnichannel Gateway & Remote Supervision
 - **FR-7.1 (Supervision Bot & Voice Safety Gate):** Telegram bot supporting operator commands (`/status`, `/positions`, `/brief`, `/risk`, `/pause`, `/resume`, `/kill`) with voice note processing (Whisper speech-to-text) protected by `VoiceSafetyGate`.
