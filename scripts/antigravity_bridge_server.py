@@ -106,7 +106,9 @@ logger = logging.getLogger("monika.antigravity_bridge")
 
 PORT = int(os.environ.get("ANTIGRAVITY_PORT", 8877))
 DEFAULT_TIMEOUT_SEC = max(10, int(os.environ.get("ANTIGRAVITY_TIMEOUT", 420)))
-BUSY_WAIT_SEC = max(0.0, float(os.environ.get("ANTIGRAVITY_BUSY_WAIT_SEC", 2.0)))
+MAX_CONCURRENT_SESSIONS = max(1, min(4, int(os.environ.get("ANTIGRAVITY_MAX_CONCURRENT", 2))))
+MAX_QUEUE_DEPTH = max(0, min(16, int(os.environ.get("ANTIGRAVITY_MAX_QUEUE", 4))))
+BUSY_WAIT_SEC = max(0.5, min(240.0, float(os.environ.get("ANTIGRAVITY_BUSY_WAIT_SEC", 120.0))))
 MIN_SPACING_SEC = max(0.0, float(os.environ.get("ANTIGRAVITY_MIN_SPACING_SEC", 1.5)))
 SPACING_JITTER_SEC = max(0.0, float(os.environ.get("ANTIGRAVITY_SPACING_JITTER_SEC", 0.5)))
 MAX_WORKER_REQUESTS = max(10, int(os.environ.get("ANTIGRAVITY_MAX_WORKER_REQUESTS", 100)))
@@ -512,15 +514,20 @@ class ACPTurnResult:
 
 @dataclass
 class BridgeState:
-    """Mutable coordinator state for rate pacing, cooldowns, and health latch."""
+    """Mutable coordinator state for bounded concurrency, pacing, cooldowns, and health latch."""
 
-    execution_lock: threading.Lock = field(default_factory=threading.Lock)
+    execution_sem: threading.BoundedSemaphore = field(
+        default_factory=lambda: threading.BoundedSemaphore(MAX_CONCURRENT_SESSIONS)
+    )
+    admission_sem: threading.BoundedSemaphore = field(
+        default_factory=lambda: threading.BoundedSemaphore(MAX_CONCURRENT_SESSIONS + MAX_QUEUE_DEPTH)
+    )
     state_lock: threading.Lock = field(default_factory=threading.Lock)
     auth_halted: bool = False
     auth_halt_reason: str = ""
     global_cooldown_until: float = 0.0
     model_cooldowns: dict[str, float] = field(default_factory=dict)
-    last_request_end_mono: float = 0.0
+    next_start_mono: float = 0.0
     authenticated: bool = False
     tier: str | None = None
     available_models: list[str] = field(default_factory=lambda: list(AVAILABLE_ACP_MODELS))
@@ -529,26 +536,30 @@ class BridgeState:
 
 class AntigravityACPWorker:
     """
-    Persistent stdio JSON-RPC 2.0 ACP worker wrapping `agy acp --sandbox --stdio`.
+    Persistent stdio JSON-RPC 2.0 ACP worker wrapping `agy acp --sandbox --stdio --process-per-session`.
 
-    Enforces single-process serialization via dedicated stdout/stderr reader threads,
-    `worker_epoch` generation guards against cross-thread kill races, automatic worker
-    recycling after `MAX_WORKER_REQUESTS`, and strict permission refusal.
+    Supports bounded concurrent session turns (`N=2` default) with atomic `_active_turns` /
+    `_recycle_pending` lifecycle gating, single per-turn FIFO event queues, `worker_epoch` kill-race
+    guards, and strict permission refusal.
     """
 
     def __init__(self, state: BridgeState, max_requests: int = MAX_WORKER_REQUESTS) -> None:
         self._state = state
         self._max_requests = max_requests
         self._lifecycle_lock = threading.RLock()
+        self._lifecycle_cond = threading.Condition(self._lifecycle_lock)
         self._write_lock = threading.Lock()
         self._pending_lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._epoch: int = 0
         self._request_id: int = 0
         self._requests_served: int = 0
+        self._active_turns: int = 0
+        self._recycle_pending: bool = False
         self._initialized: bool = False
         self._pending_rpc: dict[int, queue.Queue[dict[str, Any]]] = {}
-        self._session_queues: dict[str, queue.Queue[dict[str, Any] | None]] = {}
+        self._turn_queues: dict[str, queue.Queue[tuple[str, Any]]] = {}
+        self._turn_rpc_to_sid: dict[int, str] = {}
         self._stderr_lines: collections.deque[str] = collections.deque(maxlen=200)
         self._permission_denials: dict[str, int] = {}
 
@@ -575,6 +586,7 @@ class AntigravityACPWorker:
             str(gemini_dir),
             "--sandbox",
             "--stdio",
+            "--process-per-session",
         ]
         popen_kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
@@ -644,15 +656,31 @@ class AntigravityACPWorker:
                     continue
 
                 if "method" in msg and "id" in msg and msg["id"] is not None:
-                    self._handle_server_request(proc, msg)
+                    # Record permission denial synchronously before offloading stdin write off reader thread
+                    if str(msg.get("method") or "") == "session/request_permission":
+                        params = msg.get("params") or {}
+                        sid = str(params.get("sessionId") or "")
+                        if sid:
+                            with self._pending_lock:
+                                self._permission_denials[sid] = self._permission_denials.get(sid, 0) + 1
+                    threading.Thread(
+                        target=self._handle_server_request,
+                        args=(proc, msg),
+                        daemon=True,
+                        name="acp-perm-responder",
+                    ).start()
                     continue
 
                 if "id" in msg and msg["id"] is not None:
                     rpc_id = msg["id"]
                     with self._pending_lock:
                         waiter = self._pending_rpc.pop(rpc_id, None)
+                        turn_sid = self._turn_rpc_to_sid.pop(rpc_id, None)
+                        turn_q = self._turn_queues.get(turn_sid) if turn_sid else None
                     if waiter is not None:
                         waiter.put(msg)
+                    elif turn_q is not None:
+                        turn_q.put(("rpc", msg))
                     continue
 
                 if msg.get("method") == "session/update":
@@ -660,9 +688,9 @@ class AntigravityACPWorker:
                     sid = params.get("sessionId")
                     if sid:
                         with self._pending_lock:
-                            sq = self._session_queues.get(sid)
-                        if sq is not None:
-                            sq.put(params)
+                            turn_q = self._turn_queues.get(sid)
+                        if turn_q is not None:
+                            turn_q.put(("update", params))
         except Exception as exc:
             logger.debug("[ACP stdout] Reader loop ended (epoch=%d): %s", epoch, exc)
         finally:
@@ -687,9 +715,6 @@ class AntigravityACPWorker:
         params = msg.get("params") or {}
         if method == "session/request_permission":
             sid = str(params.get("sessionId") or "")
-            if sid:
-                with self._pending_lock:
-                    self._permission_denials[sid] = self._permission_denials.get(sid, 0) + 1
             options = params.get("options") if isinstance(params.get("options"), list) else []
             result = _select_deny_option(options)
             logger.warning("[ACP Security] Rejected permission request from worker (session=%s).", sid)
@@ -719,13 +744,14 @@ class AntigravityACPWorker:
         with self._pending_lock:
             pending = list(self._pending_rpc.values())
             self._pending_rpc.clear()
-            sessions = list(self._session_queues.values())
-            self._session_queues.clear()
+            self._turn_rpc_to_sid.clear()
+            turns = list(self._turn_queues.values())
+            self._turn_queues.clear()
         eof_msg = {"error": {"code": -32000, "message": "Antigravity ACP worker terminated unexpectedly."}}
         for q in pending:
             q.put(eof_msg)
-        for sq in sessions:
-            sq.put(None)
+        for tq in turns:
+            tq.put(("eof", None))
 
     def _call_rpc(
         self,
@@ -733,6 +759,7 @@ class AntigravityACPWorker:
         method: str,
         params: dict[str, Any],
         timeout: float,
+        model_id: str | None = None,
     ) -> dict[str, Any]:
         rpc_id = self._next_id()
         waiter: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
@@ -747,7 +774,7 @@ class AntigravityACPWorker:
             raise BridgeUpstreamError(504, f"504 gateway timeout: Antigravity ACP {method} deadline exceeded") from exc
 
         if "error" in resp and resp["error"] is not None:
-            raise self._map_rpc_error(resp["error"])
+            raise self._map_rpc_error(resp["error"], model_id=model_id)
         result = resp.get("result")
         return result if isinstance(result, dict) else {}
 
@@ -797,14 +824,21 @@ class AntigravityACPWorker:
 
     def ensure_ready(self, probe_auth: bool = True) -> dict[str, Any]:
         """Start/initialize persistent worker if needed and probe zero-token auth metadata."""
-        with self._lifecycle_lock:
+        with self._lifecycle_cond:
             need_spawn = self._proc is None or self._proc.poll() is not None or not self._initialized
-            if not need_spawn and self._requests_served >= self._max_requests:
+            if not need_spawn and (self._requests_served >= self._max_requests or self._recycle_pending):
+                if self._active_turns > 0:
+                    self._recycle_pending = True
+                    return {"authenticated": self._state.authenticated, "tier": self._state.tier}
                 self.shutdown()
                 need_spawn = True
 
             if need_spawn:
+                if self._active_turns > 0 and self._proc is not None and self._proc.poll() is None:
+                    self._recycle_pending = True
+                    return {"authenticated": self._state.authenticated, "tier": self._state.tier}
                 self.shutdown()
+                self._recycle_pending = False
                 proc, _ = self._spawn_process()
                 init_res = self._call_rpc(
                     proc,
@@ -828,15 +862,47 @@ class AntigravityACPWorker:
             return self.probe_auth_session()
         return {"authenticated": self._state.authenticated, "tier": self._state.tier}
 
+    def _enter_active_turn(self, timeout_sec: float = 15.0) -> tuple[subprocess.Popen[str], int]:
+        with self._lifecycle_cond:
+            if self._requests_served >= self._max_requests and self._proc is not None and self._proc.poll() is None:
+                self._recycle_pending = True
+
+            deadline = time.monotonic() + max(timeout_sec, 1.0)
+            while self._recycle_pending and self._active_turns > 0:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    raise BridgeUpstreamError(
+                        429,
+                        "429 model rate limit: Antigravity bridge draining for worker recycle",
+                        retry_after=5,
+                    )
+                self._lifecycle_cond.wait(timeout=min(0.5, rem))
+
+            if self._proc is None or self._proc.poll() is not None or not self._initialized or self._recycle_pending:
+                self.ensure_ready(probe_auth=False)
+
+            proc = self._proc
+            epoch = self._epoch
+            if proc is None or proc.poll() is not None:
+                raise BridgeUpstreamError(503, "Antigravity ACP worker failed to initialize.")
+            self._active_turns += 1
+            return proc, epoch
+
+    def _exit_active_turn(self) -> None:
+        with self._lifecycle_cond:
+            self._active_turns = max(0, self._active_turns - 1)
+            if self._active_turns == 0:
+                self._lifecycle_cond.notify_all()
+
+    def active_turns_count(self) -> int:
+        with self._lifecycle_lock:
+            return self._active_turns
+
     def probe_auth_session(self) -> dict[str, Any]:
         """Execute a zero-inference `session/new -> session/close` to verify auth & tier."""
-        with self._lifecycle_lock:
-            if self._proc is None or self._proc.poll() is not None or not self._initialized:
-                self.ensure_ready(probe_auth=False)
-            proc = self._proc
-            assert proc is not None
-
+        proc, _ = self._enter_active_turn(timeout_sec=15.0)
         sandbox_dir = ensure_isolated_sandbox_dir()
+        sid = ""
         try:
             sess_res = self._call_rpc(
                 proc,
@@ -874,18 +940,25 @@ class AntigravityACPWorker:
                 with self._state.state_lock:
                     self._state.authenticated = False
             raise
+        finally:
+            self._exit_active_turn()
 
     def recycle_if_epoch(self, expected_epoch: int) -> None:
-        with self._lifecycle_lock:
+        with self._lifecycle_cond:
             if self._epoch == expected_epoch:
-                self.shutdown()
+                if self._active_turns > 0:
+                    self._recycle_pending = True
+                else:
+                    self.shutdown()
 
     def shutdown(self) -> None:
-        with self._lifecycle_lock:
+        with self._lifecycle_cond:
             proc = self._proc
             self._proc = None
             self._initialized = False
+            self._recycle_pending = False
             self._epoch += 1
+            self._lifecycle_cond.notify_all()
         if proc is not None:
             pid = proc.pid
             try:
@@ -909,25 +982,13 @@ class AntigravityACPWorker:
         on_chunk: Any = None,
     ) -> ACPTurnResult:
         """
-        Execute a strictly stateless ACP turn:
+        Execute a strictly stateless concurrent-safe ACP turn:
         `session/new -> session/set_model -> session/prompt -> session/close`.
         """
-        with self._lifecycle_lock:
-            if (
-                self._proc is None
-                or self._proc.poll() is not None
-                or not self._initialized
-                or self._requests_served >= self._max_requests
-            ):
-                self.ensure_ready(probe_auth=False)
-            proc = self._proc
-            epoch = self._epoch
-            assert proc is not None
-
+        proc, epoch = self._enter_active_turn(timeout_sec=min(max(timeout_sec, 5.0), 15.0))
         sandbox_dir = ensure_isolated_sandbox_dir()
         sid: str | None = None
-        session_q: queue.Queue[dict[str, Any] | None] = queue.Queue()
-        rpc_waiter: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=1)
+        turn_q: queue.Queue[tuple[str, Any]] = queue.Queue()
         prompt_rpc_id: int | None = None
 
         try:
@@ -936,6 +997,7 @@ class AntigravityACPWorker:
                 "session/new",
                 {"cwd": str(sandbox_dir), "mcpServers": []},
                 timeout=15.0,
+                model_id=model_id,
             )
             sid = str(sess_res.get("sessionId") or "")
             if not sid:
@@ -953,14 +1015,15 @@ class AntigravityACPWorker:
                 "session/set_model",
                 {"sessionId": sid, "modelId": model_id},
                 timeout=10.0,
+                model_id=model_id,
             )
 
             with self._pending_lock:
-                self._session_queues[sid] = session_q
+                self._turn_queues[sid] = turn_q
                 self._permission_denials[sid] = 0
                 self._request_id += 1
                 prompt_rpc_id = self._request_id
-                self._pending_rpc[prompt_rpc_id] = rpc_waiter
+                self._turn_rpc_to_sid[prompt_rpc_id] = sid
 
             self._write_jsonrpc(
                 proc,
@@ -974,59 +1037,58 @@ class AntigravityACPWorker:
 
             text_parts: list[str] = []
             thought_parts: list[str] = []
-            deadline = time.monotonic() + max(timeout_sec, 5.0)
+            deadline = time.monotonic() + max(float(timeout_sec), 0.05)
             prompt_resp: dict[str, Any] | None = None
 
             while True:
-                # Drain any buffered streaming updates first
-                while True:
-                    try:
-                        upd_params = session_q.get_nowait()
-                    except queue.Empty:
-                        break
-                    if upd_params is None:
-                        raise BridgeUpstreamError(502, "Antigravity ACP stream closed unexpectedly.")
-                    update = upd_params.get("update") or {}
-                    upd_kind = update.get("sessionUpdate")
-                    if upd_kind == "agent_message_chunk":
-                        chunk_txt = (update.get("content") or {}).get("text")
-                        if isinstance(chunk_txt, str) and chunk_txt:
-                            text_parts.append(chunk_txt)
-                            if on_chunk is not None:
-                                on_chunk("content", chunk_txt)
-                    elif upd_kind == "agent_thought_chunk":
-                        thought_txt = (update.get("content") or {}).get("text")
-                        if isinstance(thought_txt, str) and thought_txt:
-                            thought_parts.append(thought_txt)
-                            if on_chunk is not None:
-                                on_chunk("reasoning", thought_txt)
-
-                if prompt_resp is not None:
-                    break
-
                 if disconnect_check is not None and disconnect_check():
                     self._cancel_session(proc, sid)
-                    self.recycle_if_epoch(epoch)
                     raise BridgeUpstreamError(499, "Client disconnected before Antigravity turn completed.")
 
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     self._cancel_session(proc, sid)
-                    self.recycle_if_epoch(epoch)
                     raise BridgeUpstreamError(504, "504 gateway timeout: Antigravity ACP execution deadline exceeded")
 
                 try:
-                    prompt_resp = rpc_waiter.get(timeout=min(0.15, remaining))
+                    evt_kind, evt_val = turn_q.get(timeout=min(0.20, remaining))
                 except queue.Empty:
-                    try:
-                        upd_params = session_q.get(timeout=0.05)
-                        if upd_params is not None:
-                            session_q.put(upd_params)
-                        else:
-                            raise BridgeUpstreamError(502, "Antigravity ACP worker EOF during turn.")
-                    except queue.Empty:
-                        pass
+                    if proc.poll() is not None:
+                        raise BridgeUpstreamError(502, "Antigravity ACP worker exited during turn.")
+                    continue
 
+                if evt_kind == "eof":
+                    raise BridgeUpstreamError(502, "Antigravity ACP stream closed unexpectedly.")
+                if evt_kind == "update":
+                    update = evt_val.get("update") or {}
+                    upd_kind = update.get("sessionUpdate")
+                    chunk_txt = (update.get("content") or {}).get("text")
+                    if upd_kind == "agent_message_chunk" and isinstance(chunk_txt, str) and chunk_txt:
+                        text_parts.append(chunk_txt)
+                        if on_chunk is not None:
+                            try:
+                                on_chunk("content", chunk_txt)
+                            except (BrokenPipeError, ConnectionResetError, OSError) as sock_exc:
+                                self._cancel_session(proc, sid)
+                                raise BridgeUpstreamError(
+                                    499, "Client socket closed while streaming Antigravity chunks."
+                                ) from sock_exc
+                    elif upd_kind == "agent_thought_chunk" and isinstance(chunk_txt, str) and chunk_txt:
+                        thought_parts.append(chunk_txt)
+                        if on_chunk is not None:
+                            try:
+                                on_chunk("reasoning", chunk_txt)
+                            except (BrokenPipeError, ConnectionResetError, OSError) as sock_exc:
+                                self._cancel_session(proc, sid)
+                                raise BridgeUpstreamError(
+                                    499, "Client socket closed while streaming Antigravity chunks."
+                                ) from sock_exc
+                    continue
+                if evt_kind == "rpc":
+                    prompt_resp = evt_val
+                    break
+
+            assert prompt_resp is not None
             if "error" in prompt_resp and prompt_resp["error"] is not None:
                 raise self._map_rpc_error(prompt_resp["error"], model_id=model_id)
 
@@ -1049,6 +1111,8 @@ class AntigravityACPWorker:
 
             with self._lifecycle_lock:
                 self._requests_served += 1
+                if self._requests_served >= self._max_requests:
+                    self._recycle_pending = True
 
             with self._pending_lock:
                 denied_count = self._permission_denials.get(sid, 0)
@@ -1060,24 +1124,34 @@ class AntigravityACPWorker:
                 permission_denied_count=denied_count,
                 stop_reason=str(res_obj.get("stopReason") or "end_turn"),
             )
-        except BridgeUpstreamError:
+        except BridgeUpstreamError as exc:
+            if exc.http_status >= 500 and proc.poll() is not None:
+                with self._lifecycle_lock:
+                    if self._epoch == epoch:
+                        self._recycle_pending = True
             raise
         except Exception as exc:
-            self.recycle_if_epoch(epoch)
+            with self._lifecycle_lock:
+                if self._epoch == epoch and (proc.poll() is not None or isinstance(exc, OSError)):
+                    self._recycle_pending = True
             raise BridgeUpstreamError(502, f"Antigravity ACP transport failure: {exc}") from exc
         finally:
             if prompt_rpc_id is not None:
                 with self._pending_lock:
-                    self._pending_rpc.pop(prompt_rpc_id, None)
+                    self._turn_rpc_to_sid.pop(prompt_rpc_id, None)
             if sid:
                 with self._pending_lock:
-                    self._session_queues.pop(sid, None)
+                    self._turn_queues.pop(sid, None)
                     self._permission_denials.pop(sid, None)
                 try:
                     if proc.poll() is None:
                         self._call_rpc(proc, "session/close", {"sessionId": sid}, timeout=3.0)
                 except Exception:
-                    self.recycle_if_epoch(epoch)
+                    if proc.poll() is not None:
+                        with self._lifecycle_lock:
+                            if self._epoch == epoch:
+                                self._recycle_pending = True
+            self._exit_active_turn()
 
     def _cancel_session(self, proc: subprocess.Popen[str], sid: str) -> None:
         try:
@@ -1238,6 +1312,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         healthy = bool(agy_path) and authenticated and not auth_halted
         status = "healthy" if healthy else "degraded"
         msg = "OK" if healthy else (auth_halt_reason or "CLI not authenticated or agy binary unavailable")
+        active_fn = getattr(_WORKER, "active_turns_count", None)
+        active_sessions = int(active_fn()) if callable(active_fn) else 0
         return {
             "status": status,
             "healthy": healthy,
@@ -1247,6 +1323,8 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             "agy_path": agy_path,
             "version": BRIDGE_PROTOCOL_VERSION,
             "transport": "acp",
+            "max_concurrent": MAX_CONCURRENT_SESSIONS,
+            "active_sessions": active_sessions,
             "cooldown_remaining": max_cd,
             "uptime_seconds": round(now - _SERVER_START_TIME, 1),
             "message": msg,
@@ -1316,75 +1394,86 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
         tools_active = bool(tools) and str(tool_choice or "").strip().lower() != "none"
         response_format = body.get("response_format")
 
-        acquired = _STATE.execution_lock.acquire(timeout=BUSY_WAIT_SEC)
-        if not acquired:
+        if not _STATE.admission_sem.acquire(blocking=False):
             self._send_error_json(
                 429,
-                "429 model rate limit: Antigravity bridge busy serving another role",
+                "429 model rate limit: Antigravity bridge queue saturated",
                 code="antigravity_bridge_busy",
                 retry_after=5,
             )
             return
 
         try:
-            now = time.monotonic()
-            with _STATE.state_lock:
-                if _STATE.auth_halted:
-                    self._send_error_json(
-                        403,
-                        "403 permission denied: Antigravity model_entitlement halted",
-                        code="antigravity_auth_halted",
-                    )
-                    return
-
-                model_cd = _STATE.model_cooldowns.get(model_family, 0.0)
-                if now < model_cd:
-                    rem = max(1, int(model_cd - now))
-                    self._send_error_json(
-                        429,
-                        "429 rate limit: Antigravity model cooldown active",
-                        code="antigravity_model_cooldown",
-                        retry_after=rem,
-                    )
-                    return
-
-                if now < _STATE.global_cooldown_until:
-                    rem = max(1, int(_STATE.global_cooldown_until - now))
-                    self._send_error_json(
-                        429,
-                        "429 model rate limit: Antigravity bridge global cooldown active",
-                        code="antigravity_global_cooldown",
-                        retry_after=rem,
-                    )
-                    return
-
-                last_end = _STATE.last_request_end_mono
-
-            if last_end > 0 and MIN_SPACING_SEC > 0:
-                elapsed = time.monotonic() - last_end
-                if elapsed < MIN_SPACING_SEC:
-                    jitter = random.uniform(0.0, SPACING_JITTER_SEC) if SPACING_JITTER_SEC > 0 else 0.0
-                    wait_for = (MIN_SPACING_SEC - elapsed) + jitter
-                    if wait_for > 0:
-                        time.sleep(wait_for)
-
-            prompt_blocks = _convert_messages_to_acp_prompt(
-                messages=messages,
-                tools=tools,
-                tool_choice=tool_choice,
-                response_format=response_format,
-            )
-
-            if stream and not tools_active:
-                self._execute_streaming_turn(resolved_model, model_family, prompt_blocks)
-            else:
-                self._execute_buffered_turn(
-                    resolved_model, model_family, prompt_blocks, stream=stream, tools_active=tools_active
+            acquired = _STATE.execution_sem.acquire(timeout=BUSY_WAIT_SEC)
+            if not acquired:
+                self._send_error_json(
+                    429,
+                    "429 model rate limit: Antigravity bridge busy serving another role",
+                    code="antigravity_bridge_busy",
+                    retry_after=5,
                 )
+                return
+
+            try:
+                now = time.monotonic()
+                with _STATE.state_lock:
+                    if _STATE.auth_halted:
+                        self._send_error_json(
+                            403,
+                            "403 permission denied: Antigravity model_entitlement halted",
+                            code="antigravity_auth_halted",
+                        )
+                        return
+
+                    model_cd = _STATE.model_cooldowns.get(model_family, 0.0)
+                    if now < model_cd:
+                        rem = max(1, int(model_cd - now))
+                        self._send_error_json(
+                            429,
+                            "429 rate limit: Antigravity model cooldown active",
+                            code="antigravity_model_cooldown",
+                            retry_after=rem,
+                        )
+                        return
+
+                    if now < _STATE.global_cooldown_until:
+                        rem = max(1, int(_STATE.global_cooldown_until - now))
+                        self._send_error_json(
+                            429,
+                            "429 model rate limit: Antigravity bridge global cooldown active",
+                            code="antigravity_global_cooldown",
+                            retry_after=rem,
+                        )
+                        return
+
+                    # Inter-start spacing: reserve next start timestamp without holding lock across sleep
+                    wait_for = 0.0
+                    if MIN_SPACING_SEC > 0:
+                        jitter = random.uniform(0.0, SPACING_JITTER_SEC) if SPACING_JITTER_SEC > 0 else 0.0
+                        target_start = max(now, _STATE.next_start_mono)
+                        wait_for = target_start - now
+                        _STATE.next_start_mono = target_start + MIN_SPACING_SEC + jitter
+
+                if wait_for > 0:
+                    time.sleep(wait_for)
+
+                prompt_blocks = _convert_messages_to_acp_prompt(
+                    messages=messages,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    response_format=response_format,
+                )
+
+                if stream and not tools_active:
+                    self._execute_streaming_turn(resolved_model, model_family, prompt_blocks)
+                else:
+                    self._execute_buffered_turn(
+                        resolved_model, model_family, prompt_blocks, stream=stream, tools_active=tools_active
+                    )
+            finally:
+                _STATE.execution_sem.release()
         finally:
-            with _STATE.state_lock:
-                _STATE.last_request_end_mono = time.monotonic()
-            _STATE.execution_lock.release()
+            _STATE.admission_sem.release()
 
     def _write_sse_event(self, payload: dict[str, Any] | str) -> None:
         if isinstance(payload, str):

@@ -30,7 +30,7 @@ class AntigravityProvider(OpenAIProvider):
     provider_name: str = "antigravity"
     _allow_openai_env_fallback: bool = False
     _propagate_classify_errors: bool = True
-    supports_non_streaming: bool = True
+    supports_non_streaming: bool = False
 
     def __init__(
         self,

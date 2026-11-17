@@ -612,3 +612,263 @@ def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny
         server.server_close()
         worker.shutdown()
         fake_proc.close_pipes()
+
+
+def test_option3_parallel_sessions_fifo_chunks_and_safe_cancel(tmp_path: Path, monkeypatch):
+    """Verify Option 3 `--process-per-session` parallel N=2 turns, FIFO chunk ordering, bounded 429, and sibling safety."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    prompt_started = threading.Event()
+    release_first = threading.Event()
+    cancelled_sids: list[str] = []
+
+    def _concurrent_mock_child(proc: _FakePipeProc) -> None:
+        session_counter = 0
+
+        def _handle_prompt(req_id: int, req_sid: str, text_prompt: str) -> None:
+            if "SLOW_CANCEL_ME" in text_prompt:
+                prompt_started.set()
+                release_first.wait(timeout=4.0)
+                return
+            if "FIFO_ORDER" in text_prompt:
+                for tok in ("C1-", "C2-", "C3-", "C4"):
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": req_sid,
+                                "update": {
+                                    "sessionUpdate": "agent_message_chunk",
+                                    "content": {"type": "text", "text": tok},
+                                },
+                            },
+                        }
+                    )
+                    time.sleep(0.02)
+            else:
+                proc.send_out(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": req_sid,
+                            "update": {
+                                "sessionUpdate": "agent_message_chunk",
+                                "content": {"type": "text", "text": f"OK:{req_sid}"},
+                            },
+                        },
+                    }
+                )
+            proc.send_out(
+                {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {"stopReason": "end_turn", "usage": {"inputTokens": 20, "outputTokens": 5}},
+                }
+            )
+
+        while True:
+            line = proc._child_in.readline()
+            if not line:
+                break
+            req = json.loads(line)
+            proc.recorded_requests.append(req)
+            method = req.get("method")
+            rpc_id = req.get("id")
+            if method == "initialize":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                session_counter += 1
+                proc.send_out(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "sessionId": f"par-{session_counter}",
+                            "_meta": {"antigravity": {"tier": {"name": "Google AI Pro"}}},
+                        },
+                    }
+                )
+            elif method == "session/set_model":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+            elif method == "session/cancel":
+                cancelled_sids.append(str((req.get("params") or {}).get("sessionId")))
+                release_first.set()
+            elif method == "session/prompt":
+                p_blocks = (req.get("params") or {}).get("prompt") or []
+                txt = " ".join(str(b.get("text", "")) for b in p_blocks if isinstance(b, dict))
+                req_sid = str((req.get("params") or {}).get("sessionId"))
+                threading.Thread(target=_handle_prompt, args=(rpc_id, req_sid, txt), daemon=True).start()
+            elif method == "session/close":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+
+    fake_proc = _FakePipeProc(_concurrent_mock_child)
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("cli", encoding="utf-8")
+    spawned_cmds: list[list[str]] = []
+
+    def _fake_popen(cmd, *a, **kw):
+        spawned_cmds.append(list(cmd))
+        return fake_proc
+
+    state = bridge_srv.BridgeState(
+        execution_sem=threading.BoundedSemaphore(2),
+        admission_sem=threading.BoundedSemaphore(3),
+    )
+    worker = bridge_srv.AntigravityACPWorker(state, max_requests=10)
+
+    monkeypatch.setattr(bridge_srv, "_STATE", state)
+    monkeypatch.setattr(bridge_srv, "_WORKER", worker)
+    monkeypatch.setattr(bridge_srv, "MAX_CONCURRENT_SESSIONS", 2)
+    monkeypatch.setattr(bridge_srv, "BUSY_WAIT_SEC", 0.25)
+    monkeypatch.setattr(bridge_srv, "MIN_SPACING_SEC", 0.0)
+    monkeypatch.setattr(bridge_srv, "SPACING_JITTER_SEC", 0.0)
+    monkeypatch.setattr(bridge_srv, "_BRIDGE_AUTH_TOKEN", "par-token")
+    monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: fake_agy)
+    monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: tmp_path / "gem")
+    monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: tmp_path / "sbx")
+    monkeypatch.setattr(bridge_srv.subprocess, "Popen", _fake_popen)
+
+    worker.ensure_ready(probe_auth=True)
+    assert "--process-per-session" in spawned_cmds[0]
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), bridge_srv.AntigravityBridgeHandler)
+    port = server.server_address[1]
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    try:
+        # 1. Verify /v1/health exports Option 3 concurrency fields
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/health", timeout=3.0) as h_resp:
+            hd = json.loads(h_resp.read().decode("utf-8"))
+            assert hd["max_concurrent"] == 2
+            assert hd["active_sessions"] == 0
+
+        # 2. Strict FIFO chunk ordering under streaming mode
+        fifo_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(
+                {
+                    "model": "gemini-3.8-flash",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "FIFO_ORDER"}],
+                }
+            ).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer par-token"},
+            method="POST",
+        )
+        with urllib.request.urlopen(fifo_req, timeout=5.0) as f_resp:
+            raw_lines = [ln[6:] for ln in f_resp.read().decode("utf-8").splitlines() if ln.startswith("data: ")]
+        assembled = "".join(
+            json.loads(ln)["choices"][0]["delta"].get("content", "") for ln in raw_lines if ln != "[DONE]"
+        )
+        assert assembled == "C1-C2-C3-C4"
+
+        # 3. Single-turn timeout (504) on slow turn A does NOT kill sibling parallel turn B
+        def _run_slow() -> int:
+            try:
+                worker.run_turn(
+                    model_id="gemini-3.8-flash",
+                    prompt_blocks=[{"type": "text", "text": "SLOW_CANCEL_ME"}],
+                    timeout_sec=0.4,
+                )
+                return 200
+            except bridge_srv.BridgeUpstreamError as exc:
+                return exc.http_status
+
+        def _run_fast() -> str:
+            assert prompt_started.wait(timeout=2.0)
+            res = worker.run_turn(
+                model_id="gemini-3.8-flash",
+                prompt_blocks=[{"type": "text", "text": "FAST_SIBLING"}],
+                timeout_sec=5.0,
+            )
+            return res.text
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_slow = pool.submit(_run_slow)
+            fut_fast = pool.submit(_run_fast)
+            assert fut_fast.result(timeout=5.0).startswith("OK:par-")
+            assert fut_slow.result(timeout=5.0) == 504
+
+        assert len(cancelled_sids) >= 1
+        assert worker.active_turns_count() == 0
+        # Underlying pipe was NOT killed by sibling 504 timeout
+        assert fake_proc.poll() is None
+
+        # 4. Bounded admission saturation emits fast 429 cleanly without leaking semaphore permits
+        assert state.admission_sem.acquire(blocking=False)
+        assert state.admission_sem.acquire(blocking=False)
+        assert state.admission_sem.acquire(blocking=False)
+        try:
+            sat_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/chat/completions",
+                data=json.dumps(
+                    {"model": "gemini-3.8-flash", "messages": [{"role": "user", "content": "hi"}]}
+                ).encode(),
+                headers={"Content-Type": "application/json", "Authorization": "Bearer par-token"},
+                method="POST",
+            )
+            with pytest.raises(urllib.error.HTTPError) as exc_sat:
+                urllib.request.urlopen(sat_req, timeout=3.0)
+            assert exc_sat.value.code == 429
+            body_sat = exc_sat.value.read().decode("utf-8").lower()
+            assert "429 model rate limit" in body_sat
+            assert "rpm" not in body_sat and "tpm" not in body_sat
+        finally:
+            state.admission_sem.release()
+            state.admission_sem.release()
+            state.admission_sem.release()
+
+        # After 429 saturation, normal call still succeeds (no leaked semaphore permits)
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/chat/completions",
+                data=json.dumps(
+                    {"model": "gemini-3.8-flash", "messages": [{"role": "user", "content": "POST429"}]}
+                ).encode(),
+                headers={"Content-Type": "application/json", "Authorization": "Bearer par-token"},
+                method="POST",
+            ),
+            timeout=5.0,
+        ) as ok_after:
+            assert ok_after.status == 200
+    finally:
+        release_first.set()
+        server.shutdown()
+        server.server_close()
+        worker.shutdown()
+        fake_proc.close_pipes()
+
+
+def test_antigravity_provider_disables_non_streaming_fallback():
+    from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
+
+    assert AntigravityProvider.supports_non_streaming is False
+
+
+def test_recycle_if_epoch_defers_while_active_turn_running(tmp_path: Path):
+    """Ensure recycle_if_epoch marks _recycle_pending instead of killing active sibling turns."""
+    state = bridge_srv.BridgeState()
+    worker = bridge_srv.AntigravityACPWorker(state, max_requests=10)
+    mock_proc = MagicMock()
+    mock_proc.pid = 99999
+    mock_proc.poll.return_value = None
+    worker._proc = mock_proc
+    worker._epoch = 1
+    worker._initialized = True
+    worker._active_turns = 1
+
+    worker.recycle_if_epoch(1)
+    assert worker._recycle_pending is True
+    assert worker._proc is mock_proc
+    assert worker._epoch == 1
+
+    worker._exit_active_turn()
+    assert worker.active_turns_count() == 0
+    with patch.object(bridge_srv, "_kill_process_tree") as mock_kill:
+        worker.recycle_if_epoch(1)
+        mock_kill.assert_called_once_with(99999)
+    assert worker._proc is None
+    assert worker._epoch == 2

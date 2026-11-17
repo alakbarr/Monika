@@ -642,11 +642,17 @@ Target Currency: {currency}
                 logger.error(f"Currency digest failed for {currency} ({e}); falling back to deterministic summary")
                 return generate_deterministic_currency_summary(currency, items)
 
-        # Run currency digests in parallel for all target currencies
+        # Bound parallel currency digest calls so local/rate-limited slots queue cleanly outside slot_timeout
+        currency_sem = asyncio.Semaphore(2)
+
+        async def _bounded_fetch(curr: str, curr_items: list):
+            async with currency_sem:
+                return await fetch_currency_digest(curr, curr_items, macro_overview)
+
         currency_tasks = []
         for currency in target_currencies:
             items = grouped_news.get(currency, [])
-            currency_tasks.append((currency, fetch_currency_digest(currency, items, macro_overview)))
+            currency_tasks.append((currency, _bounded_fetch(currency, items)))
 
         currency_task_coros = [task for _, task in currency_tasks]
         results = await asyncio.gather(*currency_task_coros, return_exceptions=True)
