@@ -2886,6 +2886,7 @@ Monika/
 │   │   ├── test_fase4_fortress_and_exits.py
 │   │   ├── test_flash_crash_risk_gate.py
 │   │   ├── test_fortress_invariants.py
+│   │   ├── test_hybrid_8asset_profile_b_fortress.py
 │   │   ├── test_invariant_registry.py
 │   │   ├── test_invariants_and_replay.py
 │   │   ├── test_p0a_fortress_defaults.py
@@ -3374,6 +3375,7 @@ Monika/
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
+│   │   ├── hybrid_8asset_profile_b_and_parallel_acp.md
 │   │   ├── intelligence_and_cognitive_graph_hardening.md
 │   │   ├── modular_refactor_of_god_modules.md
 │   │   ├── monika_autonomous_agent_harness_evolution.md
@@ -3485,4 +3487,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3154
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3156
