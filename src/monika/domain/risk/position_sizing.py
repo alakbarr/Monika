@@ -144,6 +144,62 @@ class PositionSizer:
         val = float(raw)
         return float("inf") if val <= 0.0 else val
 
+    def _resolve_bounded_risk_percent(
+        self,
+        base_pct: float,
+        risk_cfg: dict[str, Any],
+        symbol: str,
+        *,
+        signal_mult: float | None = None,
+        slot_decay_mult: float | None = None,
+        enforce_ceiling: bool = False,
+    ) -> tuple[float, float | None]:
+        """Combine signal and slot-decay multipliers without double-compounding upside boosts."""
+        eff_pct = float(base_pct)
+        sig_m = max(0.0, float(signal_mult)) if signal_mult is not None else 1.0
+        slot_m = max(0.0, float(slot_decay_mult)) if slot_decay_mult is not None else 1.0
+
+        downside_factor = (sig_m if sig_m < 1.0 else 1.0) * (slot_m if slot_m < 1.0 else 1.0)
+        upward_sig = sig_m if sig_m > 1.0 else 1.0
+        upward_slot = slot_m if slot_m > 1.0 else 1.0
+
+        if not enforce_ceiling:
+            upside_factor = (
+                upward_sig * upward_slot
+                if (signal_mult is None or slot_decay_mult is None)
+                else max(upward_sig, upward_slot)
+            )
+            return eff_pct * downside_factor * upside_factor, None
+
+        raw_dyn_max = risk_cfg.get("dynamic_risk_max_pct") if isinstance(risk_cfg, dict) else None
+        cfg_base = float(
+            (risk_cfg.get("risk_percent_per_trade") if isinstance(risk_cfg, dict) else None)
+            or self._current_risk_percent()
+        )
+        max_base_cap = float(raw_dyn_max) if raw_dyn_max is not None else cfg_base
+        if isinstance(risk_cfg, dict) and not risk_cfg.get("dynamic_risk_scaling", True):
+            max_base_cap = min(max_base_cap, cfg_base)
+
+        from monika.domain.risk.portfolio_optimizer import get_asset_group
+
+        is_metal = get_asset_group(symbol) == "METALS"
+        metals_cfg_mult = (
+            max(1.0, float(risk_cfg.get("metals_risk_multiplier", 1.0) or 1.0))
+            if (is_metal and isinstance(risk_cfg, dict))
+            else 1.0
+        )
+
+        if is_metal and upward_slot > 1.0:
+            applied_metals = min(upward_slot, metals_cfg_mult)
+            upside_factor = min(max(upward_sig, upward_slot), applied_metals)
+            ceiling_pct = max_base_cap * applied_metals * downside_factor
+        else:
+            upside_factor = 1.0
+            ceiling_pct = max_base_cap * downside_factor
+
+        computed_pct = min(eff_pct * downside_factor * upside_factor, ceiling_pct)
+        return computed_pct, ceiling_pct
+
     def update_settings(self, new_settings: dict[str, Any]) -> None:
         """Refresh runtime risk parameters when active strategy profile or YAML config changes."""
         if not isinstance(new_settings, dict):
@@ -298,19 +354,27 @@ class PositionSizer:
         elif is_cent and account_equity > 1000 and kwargs.get("normalize_cent", True):
             account_equity = account_equity / 100.0
 
-        risk_pct = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
-        base_risk_pct = risk_pct
+        raw_input_risk = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
         risk_cfg = self._risk_cfg()
         deterministic_quant = bool(kwargs.get("deterministic_quant", False))
         slot_decay_mult = kwargs.get("slot_decay_multiplier")
+        signal_risk_mult = kwargs.get("signal_risk_multiplier")
+        enforce_ceiling = bool(kwargs.get("enforce_risk_ceiling", False))
+
+        risk_pct, risk_ceiling = self._resolve_bounded_risk_percent(
+            raw_input_risk,
+            risk_cfg,
+            symbol,
+            signal_mult=signal_risk_mult,
+            slot_decay_mult=slot_decay_mult,
+            enforce_ceiling=enforce_ceiling,
+        )
+        base_risk_pct = risk_pct
 
         streak_applied = False
         streak_scale_mult = 1.0
 
-        if deterministic_quant:
-            if slot_decay_mult is not None:
-                risk_pct *= max(0.0, float(slot_decay_mult))
-        else:
+        if not deterministic_quant:
             # Apply VIX dynamic risk adjustment using settings thresholds
             vix_thresholds = risk_cfg.get("vix_thresholds", {})
 
@@ -335,6 +399,8 @@ class PositionSizer:
                     risk_pct *= 0.25
 
             regime_multiplier = await self._get_regime_size_multiplier(session, symbol, as_of=as_of)
+            if enforce_ceiling and not risk_cfg.get("dynamic_risk_scaling", True):
+                regime_multiplier = min(regime_multiplier, 1.0)
             risk_pct = risk_pct * regime_multiplier
 
             if regime_multiplier < 1.0:
@@ -369,6 +435,8 @@ class PositionSizer:
                     if quantiles and tfm_calc is not None:
                         skew_alpha = tfm_calc.calculate_skew_from_quantiles(quantiles, current_price=entry_price)
                         skew_mult = tfm_calc.get_sizing_multiplier(skew_alpha, direction=direction)
+                        if enforce_ceiling and not risk_cfg.get("dynamic_risk_scaling", True):
+                            skew_mult = min(skew_mult, 1.0)
                         if skew_mult != 1.0:
                             risk_pct *= skew_mult
                             logger.info(
@@ -459,6 +527,9 @@ class PositionSizer:
                     f"clamped to global floor {min_multiplier_floor:.2f}x: {risk_pct:.3f}% -> {clamped_risk:.3f}%"
                 )
                 risk_pct = clamped_risk
+
+            if risk_ceiling is not None and risk_pct > risk_ceiling:
+                risk_pct = risk_ceiling
 
         spec = await self._get_instrument_spec_dynamic(session, symbol)
         if spec is None:
@@ -791,10 +862,19 @@ class PositionSizer:
             "[PositionSizer] calculate() (sync) called — ADX regime multiplier NOT applied. "
             "Use calculate_with_session() for production trading."
         )
-        risk_pct = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
+        raw_input_risk = risk_percent_override if risk_percent_override is not None else self._current_risk_percent()
+        risk_cfg = self._risk_cfg()
         slot_decay = kwargs.get("slot_decay_multiplier")
-        if slot_decay is not None:
-            risk_pct *= max(0.0, float(slot_decay))
+        signal_risk_mult = kwargs.get("signal_risk_multiplier")
+        enforce_ceiling = bool(kwargs.get("enforce_risk_ceiling", False))
+        risk_pct, risk_ceiling = self._resolve_bounded_risk_percent(
+            raw_input_risk,
+            risk_cfg,
+            symbol,
+            signal_mult=signal_risk_mult,
+            slot_decay_mult=slot_decay,
+            enforce_ceiling=enforce_ceiling,
+        )
         is_cent = False
         if isinstance(self.settings, dict):
             is_cent = bool(self.settings.get("trading", {}).get("risk", {}).get("is_cent_account", False))

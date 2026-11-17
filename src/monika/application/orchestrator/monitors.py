@@ -465,10 +465,12 @@ class AgentMonitorsMixin:
             logger.info("[MemorySupervisor] Disabled by configuration.")
             return
 
+        from monika.core.config.settings import get_timesfm_config
+
         # Adaptive threshold detection: when TimesFM / PyTorch foundation models are active,
         # baseline RAM requires the ML-aware profile (~2.0-2.1 GB). If disabled, use standard profile (~300-500 MB).
-        tfm_cfg = getattr(self, "settings", {}).get("timesfm", {})
-        ml_active = bool(tfm_cfg.get("enabled", True)) if isinstance(tfm_cfg, dict) else True
+        tfm_cfg = get_timesfm_config(getattr(self, "settings", None))
+        ml_active = bool(tfm_cfg.get("enabled", True))
 
         default_warn = DEFAULT_WARN_MB if ml_active else 500.0
         default_compact = DEFAULT_COMPACT_MB if ml_active else 750.0

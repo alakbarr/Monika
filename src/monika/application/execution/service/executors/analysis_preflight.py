@@ -167,10 +167,9 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
                 profile_strat_ids = ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend")
                 ana_strat_id = getattr(analysis, "source_strategy_id", None)
-                active_profile_id = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip()
+                active_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").strip().lower()
                 scope_to_profile = isinstance(ana_strat_id, str) and (
-                    ana_strat_id in profile_strat_ids
-                    or (active_profile_id in STRATEGY_PROFILES and active_profile_id != "ai_only")
+                    ana_strat_id in profile_strat_ids or active_mode == "quant_profile"
                 )
 
                 total_stmt = select(func.count(PaperTradeRecord.id))
@@ -909,6 +908,11 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             "asia_brk_metals",
             "metals_donchian_trend",
         )
+        is_metals_quant = isinstance(ana_strat_id, str) and ana_strat_id in (
+            "asia_brk_metals",
+            "metals_donchian_trend",
+            "london_gold_breakout",
+        )
         is_slot_decay_eligible = bool(t_meta.get("slot_decay_eligible")) or ana_strat_id == "connors_rsi2_equity"
 
         if is_profile_quant:
@@ -916,8 +920,9 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
         else:
             risk_percent_override = await self._get_dynamic_risk_percent(session, symbol, base_risk_pct)
 
-        # Fold analysis.risk_multiplier into risk_pct BEFORE sizing (preserve exact slot-decay weights when eligible)
+        # Pass validated signal_risk_multiplier directly to PositionSizer so upside caps do not double-compound
         analysis_risk_multiplier = getattr(analysis, "risk_multiplier", None)
+        signal_risk_mult: float | None = None
         if analysis_risk_multiplier is not None and not isinstance(analysis_risk_multiplier, bool):
             try:
                 clamped_mult = max(0.0, min(2.0, float(analysis_risk_multiplier)))
@@ -929,7 +934,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 logger.warning(
                     f"[{symbol}] risk_multiplier {analysis_risk_multiplier} adjusted/clamped to {clamped_mult}"
                 )
-            risk_percent_override = risk_percent_override * clamped_mult
+            signal_risk_mult = clamped_mult
 
         tp_price = float(analysis.take_profit) if analysis.take_profit is not None else None
         sl_price = float(analysis.stop_loss) if analysis.stop_loss is not None else 0.0
@@ -958,8 +963,10 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     elapsed_ms=0,
                 ), None
 
-            sizing_kwargs: dict[str, Any] = {}
-            if is_profile_quant:
+            sizing_kwargs: dict[str, Any] = {"enforce_risk_ceiling": True}
+            if signal_risk_mult is not None:
+                sizing_kwargs["signal_risk_multiplier"] = signal_risk_mult
+            if is_profile_quant or is_metals_quant:
                 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
                 from monika.infrastructure.database.models import PaperTradeRecord, Position
 
@@ -1003,9 +1010,10 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                         except Exception:
                             open_eq_count = 0
                         slot_decay_mult = weights[min(open_eq_count, len(weights) - 1)]
-                elif ana_strat_id in ("asia_brk_metals", "metals_donchian_trend"):
+                elif is_metals_quant:
                     slot_decay_mult = float(risk_cfg.get("metals_risk_multiplier", 0.85))
-                sizing_kwargs["deterministic_quant"] = True
+                if is_profile_quant:
+                    sizing_kwargs["deterministic_quant"] = True
                 sizing_kwargs["is_paper"] = eff_is_paper
                 if slot_decay_mult is not None:
                     sizing_kwargs["slot_decay_multiplier"] = slot_decay_mult

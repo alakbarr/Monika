@@ -11,6 +11,7 @@ from typing import Any, Dict, Literal, Optional, Union, overload
 
 import yaml
 
+from monika.core.config.risk_defaults import get_timesfm_config
 from monika.core.paths import get_config_dir, get_profiles_dir, get_repo_root
 
 
@@ -296,6 +297,14 @@ def load_settings(
             settings["paper_trading"] = normalized_pt
             if isinstance(trading_cfg, dict):
                 trading_cfg["paper_trading"] = normalized_pt
+
+        has_trading_tfm = isinstance(trading_cfg, dict) and isinstance(trading_cfg.get("timesfm"), dict)
+        has_root_tfm = isinstance(settings.get("timesfm"), dict)
+        if has_trading_tfm or has_root_tfm:
+            normalized_tfm = get_timesfm_config(settings)
+            settings["timesfm"] = normalized_tfm
+            if isinstance(trading_cfg, dict):
+                trading_cfg["timesfm"] = normalized_tfm
 
     if isinstance(settings, dict):
         # Sinkronisasi schedule cycle interval: trading.schedule.analysis_cycle_hours <-> scheduler.cycle_interval_hours

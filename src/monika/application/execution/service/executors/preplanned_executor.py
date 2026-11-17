@@ -371,6 +371,8 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             stop_loss=sl_price,
             take_profit=tp_price,
             account_equity=account_equity,
+            enforce_risk_ceiling=True,
+            is_paper=bool(getattr(self, "dry_run", True)),
         )
 
         if not sizing or not sizing.is_valid:
@@ -540,6 +542,42 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                     risk_rejection_reasons=[
                         f"Max concurrent positions reached ({re_check_open_count}/{max_concurrent})"
                     ],
+                    executed=False,
+                    mt5_ticket=None,
+                    executed_price=None,
+                    executed_lots=None,
+                    mt5_error=None,
+                    position_id=None,
+                    timestamp=start,
+                    elapsed_ms=elapsed,
+                )
+
+            from monika.domain.risk.portfolio_correlation_gate import (
+                check_single_proposal_concentration,
+                fetch_open_exposure_positions,
+            )
+
+            eff_is_paper = bool(getattr(self, "dry_run", True))
+            open_exposures = await fetch_open_exposure_positions(session, is_paper=eff_is_paper)
+            corr_lim = int(self.settings.get("trading", {}).get("risk", {}).get("correlation_limit", 3) or 3)
+            conc_ok, conc_reason = check_single_proposal_concentration(
+                symbol=symbol,
+                direction=decision,
+                open_positions=open_exposures,
+                max_usd_exposure=corr_lim,
+                settings=self.settings,
+            )
+            if not conc_ok:
+                elapsed = (clock.now() - start).total_seconds() * 1000
+                return ExecutionResult(
+                    symbol=symbol,
+                    analysis_id=eff_analysis_id,
+                    decision=decision,
+                    sizing=sizing,
+                    risk_approved=False,
+                    risk_checks_passed=verdict.checks_passed,
+                    risk_checks_failed=verdict.checks_failed + ["pre_mt5_concentration_recheck"],
+                    risk_rejection_reasons=[f"Race condition concentration guard: {conc_reason}"],
                     executed=False,
                     mt5_ticket=None,
                     executed_price=None,

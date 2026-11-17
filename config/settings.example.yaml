@@ -272,7 +272,7 @@ trading:
     autospawn: true
     sidecar_url: "http://127.0.0.1:8002"
     sidecar_timeout: 3.0
-    device: cuda
+    device: cpu
     model_id: google/timesfm-3.0-pytorch
     context_length: 512
     horizon_hours: 24
@@ -1952,6 +1952,20 @@ llm:
     gemini-3.8-flash-antigravity:
       provider: antigravity
       model_name: gemini-3.8-flash
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: free
+    gemini-4-hydrogen:
+      provider: antigravity
+      model_name: gemini-4-hydrogen
+      context_window: 1048576
+      supports_tool_calling: true
+      supports_caching: true
+      cost_tier: free
+    gemini-4-hydrogen-antigravity:
+      provider: antigravity
+      model_name: gemini-4-hydrogen
       context_window: 1048576
       supports_tool_calling: true
       supports_caching: true

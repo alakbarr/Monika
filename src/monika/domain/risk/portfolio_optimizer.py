@@ -49,11 +49,21 @@ DEFAULT_GROUP_MAP: dict[str, str] = {
     "NZDUSD": "USD_MAJORS",
     "XAUUSD": "METALS",
     "XAGUSD": "METALS",
+    "GOLD": "METALS",
+    "SILVER": "METALS",
     "US500": "INDICES",
+    "SPX500": "INDICES",
     "XTIUSD": "ENERGY",
     "XBRUSD": "ENERGY",
+    "USOIL": "ENERGY",
+    "UKOIL": "ENERGY",
+    "WTI": "ENERGY",
+    "WTIUSD": "ENERGY",
+    "BRENT": "ENERGY",
     "BTCUSD": "CRYPTO",
     "ETHUSD": "CRYPTO",
+    "BTC": "CRYPTO",
+    "ETH": "CRYPTO",
 }
 
 DEFAULT_GROUP_CAPS: dict[str, float] = {

@@ -641,9 +641,10 @@ async def _acli_run(args: Any) -> None:
 
     # Auto-detect and spawn TimesFM 3.0 Sidecar if configured in settings
     try:
+        from monika.core.config.settings import get_timesfm_config
         from monika.infrastructure.ml.timesfm_engine import ensure_timesfm_sidecar_running
 
-        tfm_cfg = settings.get("timesfm", {})
+        tfm_cfg = get_timesfm_config(settings)
         if tfm_cfg.get("enabled", True) and tfm_cfg.get("mode", "sidecar") == "sidecar":
             logger.info("[TimesFM] Ensuring TimesFM 3.0 Sidecar is running...")
             await asyncio.to_thread(

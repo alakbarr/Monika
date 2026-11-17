@@ -29,19 +29,37 @@ GROUP_POSITION_LIMITS: dict[str, int] = {
     "INDICES": 2,
     "ENERGY": 1,
     "CRYPTO": 1,
+    "OTHER": 2,
 }
+
+
+def resolve_group_position_limits(settings: dict[str, Any] | None = None) -> dict[str, int]:
+    """Return profile-aware per-sector concurrent position caps from config/defaults."""
+    risk_cfg = (settings or {}).get("trading", {}).get("risk", {}) if isinstance(settings, dict) else {}
+    if not isinstance(risk_cfg, dict):
+        risk_cfg = {}
+    limits = dict(GROUP_POSITION_LIMITS)
+    limits["METALS"] = int(risk_cfg.get("metals_max_concurrent", GROUP_POSITION_LIMITS["METALS"]))
+    limits["US_EQUITIES"] = int(risk_cfg.get("us_equity_max_concurrent", GROUP_POSITION_LIMITS["US_EQUITIES"]))
+    return limits
 
 
 def _get_usd_directional_delta(symbol: str, direction: str) -> int:
     """
-    Menghitung arah eksposur USD:
+    Menghitung arah eksposur USD untuk pair FX majors dan logam mulia XAU/XAG:
     +1 = Long USD (misal Buy USDJPY, Sell EURUSD, Sell GBPUSD, Sell XAUUSD)
     -1 = Short USD (misal Sell USDJPY, Buy EURUSD, Buy GBPUSD, Buy XAUUSD)
-     0 = Non-USD or Neutral
+     0 = Komoditas energi (XTIUSD/XBRUSD), crypto (BTCUSD), indeks, saham, atau non-USD
     """
-    sym = symbol.upper()
-    dir_lower = direction.lower()
+    from monika.domain.risk.portfolio_optimizer import get_asset_group
+
+    sym = (symbol or "").upper()
+    dir_lower = (direction or "").lower()
     if dir_lower not in ("buy", "sell"):
+        return 0
+
+    grp = get_asset_group(sym)
+    if grp in ("ENERGY", "CRYPTO", "INDICES", "US_EQUITIES"):
         return 0
 
     if sym.startswith("USD"):
@@ -49,6 +67,125 @@ def _get_usd_directional_delta(symbol: str, direction: str) -> int:
     elif sym.endswith("USD"):
         return -1 if dir_lower == "buy" else 1
     return 0
+
+
+def check_single_proposal_concentration(
+    symbol: str,
+    direction: str,
+    open_positions: list[Any],
+    max_usd_exposure: int = 3,
+    settings: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
+    """Enforce systemic net-USD and sector/group position limits for one candidate trade."""
+    from monika.domain.risk.portfolio_optimizer import get_asset_group
+
+    dir_lower = (direction or "").lower()
+    if dir_lower not in ("buy", "sell"):
+        return True, "concentration_non_directional"
+
+    eff_group_limits = resolve_group_position_limits(settings)
+    net_usd_exposure = 0
+    group_counts: dict[str, int] = {k: 0 for k in eff_group_limits}
+    for pos in open_positions:
+        p_sym = str(getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else "") or "").strip()
+        if not p_sym:
+            continue
+        p_dir = str(
+            getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "") or ""
+        ).lower()
+        grp = get_asset_group(p_sym)
+        net_usd_exposure += _get_usd_directional_delta(p_sym, p_dir)
+        group_counts[grp] = group_counts.get(grp, 0) + 1
+
+    grp = get_asset_group(symbol)
+    usd_delta = _get_usd_directional_delta(symbol, dir_lower)
+    max_grp_limit = eff_group_limits.get(grp, 2)
+
+    if usd_delta != 0 and abs(net_usd_exposure + usd_delta) > max_usd_exposure:
+        bias_str = "Long-USD" if (net_usd_exposure + usd_delta) > 0 else "Short-USD"
+        return (
+            False,
+            f"Systemic concentration cap: aggregate net {bias_str} positions would exceed {max_usd_exposure}.",
+        )
+
+    if group_counts.get(grp, 0) + 1 > max_grp_limit:
+        return (
+            False,
+            f"Sector concentration cap: {grp} positions ({group_counts.get(grp, 0) + 1}) would exceed limit of {max_grp_limit}.",
+        )
+
+    return True, "concentration_ok"
+
+
+async def fetch_open_exposure_positions(
+    session: Any | None,
+    is_paper: bool | None = None,
+    exclude_order_id: int | None = None,
+) -> list[Any]:
+    """Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) scoped by is_paper."""
+    if session is None:
+        return []
+
+    from sqlalchemy import select
+    from monika.domain.entities.order_status import OrderStatus
+    from monika.domain.models_resolver import resolve_model
+
+    Position = resolve_model("Position")
+    PaperTradeRecord = resolve_model("PaperTradeRecord")
+    Order = resolve_model("Order")
+
+    if is_paper is None:
+        if Position is None:
+            return []
+        res = await session.execute(select(Position).where(Position.status == "open"))
+        return list(res.scalars().all())
+
+    exposures: list[Any] = []
+    seen_order_ids: set[Any] = set()
+    if is_paper:
+        if PaperTradeRecord is not None:
+            p_res = await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open"))
+            for row in p_res.scalars().all():
+                exposures.append(row)
+        if Position is not None:
+            pos_res = await session.execute(
+                select(Position).where(Position.status == "open", Position.is_paper == True)
+            )
+            pos_rows = list(pos_res.scalars().all())
+            if not exposures:
+                exposures.extend(pos_rows)
+                for row in pos_rows:
+                    if getattr(row, "order_id", None) is not None:
+                        seen_order_ids.add(row.order_id)
+    elif Position is not None:
+        pos_res = await session.execute(select(Position).where(Position.status == "open", Position.is_paper == False))
+        for row in pos_res.scalars().all():
+            exposures.append(row)
+            if getattr(row, "order_id", None) is not None:
+                seen_order_ids.add(row.order_id)
+
+    if Order is not None:
+        active_statuses = [
+            OrderStatus.ACCEPTED,
+            OrderStatus.SUBMITTED,
+            OrderStatus.INTENT_COMMITTED,
+            OrderStatus.PARTIALLY_FILLED,
+        ]
+        ord_stmt = select(Order).where(Order.status.in_(active_statuses))
+        if hasattr(Order, "is_paper"):
+            ord_stmt = ord_stmt.where(Order.is_paper == is_paper)
+        if exclude_order_id is not None and hasattr(Order, "id"):
+            ord_stmt = ord_stmt.where(Order.id != exclude_order_id)
+        ord_res = await session.execute(ord_stmt)
+        for ord_row in ord_res.scalars().all():
+            row_id = getattr(ord_row, "id", None)
+            if exclude_order_id is not None and row_id == exclude_order_id:
+                continue
+            if row_id in seen_order_ids:
+                continue
+            exposures.append(ord_row)
+
+    return exposures
 
 
 async def filter_correlated_proposals(
@@ -67,20 +204,11 @@ async def filter_correlated_proposals(
     if not actionable_trades:
         return ([], [])
 
-    # 0. Query existing open positions to enforce true portfolio risk
+    # 0. Query existing open exposures to enforce true portfolio risk
     open_positions: list[Any] = []
     if session is not None:
         try:
-            from sqlalchemy import select
-            from monika.domain.models_resolver import resolve_model
-
-            Position = resolve_model("Position")
-            if Position is not None:
-                stmt = select(Position).where(Position.status == "open")
-                if is_paper is not None:
-                    stmt = stmt.where(Position.is_paper == is_paper)
-                res = await session.execute(stmt)
-                open_positions = list(res.scalars().all())
+            open_positions = await fetch_open_exposure_positions(session, is_paper=is_paper)
         except Exception:
             try:
                 from monika.domain.risk.ports import get_default_risk_data_provider
@@ -97,16 +225,7 @@ async def filter_correlated_proposals(
     # Calculate starting net USD exposure and sector counts from existing open positions
     from monika.domain.risk.portfolio_optimizer import get_asset_group
 
-    risk_cfg = (settings or {}).get("trading", {}).get("risk", {}) if isinstance(settings, dict) else {}
-    eff_group_limits = {
-        "USD_MAJORS": 3,
-        "METALS": int(risk_cfg.get("metals_max_concurrent", 2)),
-        "US_EQUITIES": int(risk_cfg.get("us_equity_max_concurrent", 12)),
-        "INDICES": 2,
-        "ENERGY": 1,
-        "CRYPTO": 1,
-        "OTHER": 2,
-    }
+    eff_group_limits = resolve_group_position_limits(settings)
 
     net_usd_exposure = 0
     group_counts: dict[str, int] = {k: 0 for k in eff_group_limits}

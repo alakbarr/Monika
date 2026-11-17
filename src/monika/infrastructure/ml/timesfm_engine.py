@@ -175,8 +175,10 @@ class TimesFMEngine:
     _model_lock = threading.Lock()
 
     def __init__(self, settings: Optional[dict] = None):
+        from monika.core.config.settings import get_timesfm_config
+
         self.settings = settings or {}
-        tfm_cfg = self.settings.get("timesfm", {})
+        tfm_cfg = get_timesfm_config(self.settings)
         self.enabled = tfm_cfg.get("enabled", True)
         self.mode = str(tfm_cfg.get("mode", "sidecar")).lower()
         self.sidecar_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002"))
@@ -217,7 +219,9 @@ class TimesFMEngine:
             if cls._model_initialized:
                 return cls._model_instance
 
-            tfm_cfg = (settings or {}).get("timesfm", {})
+            from monika.core.config.settings import get_timesfm_config
+
+            tfm_cfg = get_timesfm_config(settings)
             requested_device = str(tfm_cfg.get("device", "cuda")).lower()
             model_id = tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")
 

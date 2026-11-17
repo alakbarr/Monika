@@ -414,18 +414,17 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         account_equity: float | None = None,
     ) -> tuple[bool, str]:
         """Pastikan trade ini tidak melewati batas korelasi paparan mata uang / risk-dollar heat limit."""
-        from sqlalchemy import select
-
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+        from monika.domain.risk.portfolio_correlation_gate import (
+            check_single_proposal_concentration,
+            fetch_open_exposure_positions,
+        )
 
         if open_positions is None:
             if simulated_positions is not None:
                 open_positions = simulated_positions
             else:
-                stmt = select(Position).where(Position.status == "open")
-                if is_paper is not None:
-                    stmt = stmt.where(Position.is_paper == is_paper)
-                open_positions = list((await session.execute(stmt)).scalars().all())
+                open_positions = await fetch_open_exposure_positions(session, is_paper=is_paper)
 
         if not open_positions:
             return True, "no existing positions"
@@ -500,11 +499,12 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         cand_vol = float(volume) if volume is not None and float(volume) > 0 else 0.1
         cand_risk_unit = _risk_unit_for_pos(symbol, cand_vol, sz=sizing)
+        corr_limit_val = float(getattr(self, "correlation_limit", 3) or 3)
         has_slot_decay_eq = is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))
         eff_corr_limit = (
-            max(float(self.correlation_limit), float(risk_cfg.get("max_portfolio_heat_pct", self.correlation_limit)))
+            max(corr_limit_val, float(risk_cfg.get("max_portfolio_heat_pct", corr_limit_val)))
             if has_slot_decay_eq
-            else float(self.correlation_limit)
+            else corr_limit_val
         )
 
         if pos_list and hasattr(self, "dynamic_correlation_matrix"):
@@ -567,6 +567,16 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 f"Correlated exposure limit exceeded: calculated exposure {correlated_exposure:.2f} "
                 f"> limit {eff_corr_limit}"
             )
+
+        conc_ok, conc_reason = check_single_proposal_concentration(
+            symbol=symbol,
+            direction=direction,
+            open_positions=open_positions,
+            max_usd_exposure=int(corr_limit_val),
+            settings=self.settings,
+        )
+        if not conc_ok:
+            return False, conc_reason
 
         return True, f"correlation_ok (exposure={correlated_exposure:.2f}/{eff_corr_limit})"
 

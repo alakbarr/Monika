@@ -344,10 +344,12 @@ class TrailingStopManager:
                 new_sl = custom_sl
                 reason = custom_reason
 
+        from monika.core.config.settings import get_timesfm_config
+
         if (
             not custom_handled
             and static_pips is None
-            and self.settings.get("timesfm", {}).get("volatility_trailing_adjustment", True)
+            and get_timesfm_config(self.settings).get("volatility_trailing_adjustment", True)
             and not getattr(pos, "trailing_override_json", None)
         ):
             try:

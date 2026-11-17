@@ -70,7 +70,9 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         proposal: Any | None = None,
     ) -> tuple[bool, str]:
         """Validasi ekspektansi probabilistik menggunakan kuantil TimesFM 3.0 tanpa dependensi ML engine."""
-        tfm_cfg = self.settings.get("timesfm", {})
+        from monika.core.config.risk_defaults import get_timesfm_config
+
+        tfm_cfg = get_timesfm_config(self.settings)
         if not tfm_cfg.get("enabled", True) or not tfm_cfg.get("expectancy_gate", {}).get("enabled", True):
             return True, "TimesFM expectancy gate disabled"
 

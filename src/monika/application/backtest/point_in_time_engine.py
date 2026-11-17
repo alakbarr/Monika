@@ -594,6 +594,7 @@ class PointInTimeBacktestEngine:
                             risk_percent_override=base_risk_pct,
                             deterministic_quant=True,
                             slot_decay_multiplier=slot_mult,
+                            enforce_risk_ceiling=True,
                             strategy_id=sid,
                             is_paper=True,
                             as_of=current_time,

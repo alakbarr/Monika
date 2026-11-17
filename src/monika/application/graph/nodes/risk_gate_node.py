@@ -84,13 +84,14 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
 
     # 2. Deterministic Portfolio Correlation Gating
     try:
+        from monika.core.config.settings import get_paper_trading_config
         from monika.domain.risk.portfolio_correlation_gate import filter_correlated_proposals
         from monika.infrastructure.database.db import get_session
 
         sched_settings = getattr(scheduler, "settings", None) if scheduler is not None else None
         eff_is_paper = None
         if isinstance(sched_settings, dict):
-            eff_is_paper = bool(sched_settings.get("trading", {}).get("paper_trading", {}).get("enabled", True))
+            eff_is_paper = bool(get_paper_trading_config(sched_settings).get("enabled", True))
         async with get_session() as session:
             kept_actionable, rejected_actionable = await filter_correlated_proposals(
                 session,
@@ -240,7 +241,28 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                             try:
                                 from monika.domain.risk.position_sizing import PositionSizer
 
-                                sizer = PositionSizer(scheduler.settings if scheduler else {})
+                                s_cfg = scheduler.settings if scheduler else {}
+                                r_cfg = s_cfg.get("trading", {}).get("risk", {}) if isinstance(s_cfg, dict) else {}
+                                pre_base_pct = (
+                                    float(r_cfg.get("risk_percent_per_trade", 1.0)) if isinstance(r_cfg, dict) else 1.0
+                                )
+                                pre_sig_mult = r.get("risk_multiplier") or (
+                                    getattr(ana, "risk_multiplier", None) if ana is not None else None
+                                )
+                                pre_strat_id = str(
+                                    r.get("strategy_id")
+                                    or r.get("source_strategy_id")
+                                    or (getattr(ana, "source_strategy_id", "") if ana is not None else "")
+                                    or ""
+                                )
+                                pre_slot_mult = None
+                                if pre_strat_id in (
+                                    "asia_brk_metals",
+                                    "metals_donchian_trend",
+                                    "london_gold_breakout",
+                                ) and isinstance(r_cfg, dict):
+                                    pre_slot_mult = float(r_cfg.get("metals_risk_multiplier", 0.85))
+                                sizer = PositionSizer(s_cfg)
                                 sizing_res = await sizer.calculate_with_session(
                                     session=rg_session,
                                     symbol=sym,
@@ -249,6 +271,11 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                                     stop_loss=sl,
                                     take_profit=tp,
                                     account_equity=equity,
+                                    risk_percent_override=pre_base_pct,
+                                    signal_risk_multiplier=pre_sig_mult,
+                                    slot_decay_multiplier=pre_slot_mult,
+                                    enforce_risk_ceiling=True,
+                                    is_paper=is_paper,
                                 )
                                 if sizing_res and sizing_res.recommended_lots > 0:
                                     calc_lots = sizing_res.recommended_lots

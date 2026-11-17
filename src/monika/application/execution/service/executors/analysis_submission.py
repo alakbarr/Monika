@@ -51,6 +51,35 @@ logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
     """Mixin providing broker order submission under transactional lock."""
 
+    async def _check_concentration_recheck(
+        self,
+        session: AsyncSession,
+        symbol: str,
+        decision: str,
+        is_paper_mode: bool,
+        exclude_order_id: Optional[int] = None,
+    ) -> Optional[str]:
+        """Re-check symbol/group concentration against active DB exposure; return rejection reason or None."""
+        from monika.domain.risk.portfolio_correlation_gate import (
+            check_single_proposal_concentration,
+            fetch_open_exposure_positions,
+        )
+
+        open_exposures = await fetch_open_exposure_positions(
+            session,
+            is_paper=is_paper_mode,
+            exclude_order_id=exclude_order_id,
+        )
+        corr_lim = int(self.settings.get("trading", {}).get("risk", {}).get("correlation_limit", 3) or 3)
+        conc_ok, conc_reason = check_single_proposal_concentration(
+            symbol=symbol,
+            direction=decision,
+            open_positions=open_exposures,
+            max_usd_exposure=corr_lim,
+            settings=self.settings,
+        )
+        return None if conc_ok else conc_reason
+
     async def _submit_and_record_order(
         self,
         session: AsyncSession,
@@ -287,6 +316,30 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             f"Race condition guard: {re_check_open_count} positions open "
                             f"(limit={max_concurrent}). Position filled between risk check and execution."
                         ],
+                        executed=False,
+                        mt5_ticket=None,
+                        executed_price=None,
+                        executed_lots=None,
+                        mt5_error=None,
+                        position_id=None,
+                        timestamp=start,
+                        elapsed_ms=elapsed,
+                    )
+
+                if total_recheck_count > 0 and (
+                    conc_reason := await self._check_concentration_recheck(session, symbol, decision, is_paper_mode)
+                ):
+                    elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
+                    logger.warning(f"[Pre-MT5 Re-check] BLOCKED {symbol} by concentration guard: {conc_reason}")
+                    return ExecutionResult(
+                        symbol=symbol,
+                        analysis_id=analysis.id,
+                        decision=decision,
+                        sizing=sizing,
+                        risk_approved=False,
+                        risk_checks_passed=verdict.checks_passed,
+                        risk_checks_failed=verdict.checks_failed + ["pre_mt5_concentration_recheck"],
+                        risk_rejection_reasons=[f"Race condition concentration guard: {conc_reason}"],
                         executed=False,
                         mt5_ticket=None,
                         executed_price=None,
@@ -548,6 +601,41 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             risk_rejection_reasons=[
                                 f"Race condition guard: {re_check_open_count} positions open (limit={max_concurrent}). Position filled between risk check and execution."
                             ],
+                            executed=False,
+                            mt5_ticket=None,
+                            executed_price=None,
+                            executed_lots=None,
+                            mt5_error=None,
+                            position_id=None,
+                            timestamp=start,
+                            elapsed_ms=elapsed,
+                        )
+                    if total_exposure_count > 0 and (
+                        conc_reason := await self._check_concentration_recheck(
+                            session,
+                            symbol,
+                            decision,
+                            is_paper_mode,
+                            exclude_order_id=getattr(order, "id", None),
+                        )
+                    ):
+                        elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
+                        logger.warning(f"[Pre-MT5 Lock Re-check] BLOCKED {symbol}: {conc_reason}")
+                        await self._transition_order_state(
+                            session,
+                            order,
+                            OrderStatus.REJECTED,
+                            reason=f"Race condition concentration guard: {conc_reason}",
+                        )
+                        return ExecutionResult(
+                            symbol=symbol,
+                            analysis_id=analysis.id,
+                            decision=decision,
+                            sizing=sizing,
+                            risk_approved=False,
+                            risk_checks_passed=verdict.checks_passed,
+                            risk_checks_failed=verdict.checks_failed + ["pre_mt5_concentration_recheck"],
+                            risk_rejection_reasons=[f"Race condition concentration guard: {conc_reason}"],
                             executed=False,
                             mt5_ticket=None,
                             executed_price=None,

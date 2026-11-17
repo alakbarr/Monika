@@ -279,7 +279,9 @@ class SystemDoctor:
             else:
                 guardian_port = int(os.getenv("GUARDIAN_PORT") or getattr(guardian_cfg, "port", 8001))
 
-            tfm_cfg = settings.get("timesfm", {})
+            from monika.core.config.settings import get_timesfm_config
+
+            tfm_cfg = get_timesfm_config(settings)
             tfm_url = str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002"))
             tfm_port = urllib.parse.urlparse(tfm_url).port or 8002
 
