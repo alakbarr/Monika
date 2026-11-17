@@ -32,11 +32,24 @@ BLOCKED_ENV_VARS: frozenset[str] = frozenset(
 )
 
 
-def validate_env_mutation(key: str) -> None:
+def validate_env_mutation(
+    key: str,
+    value: str | None = None,
+    *,
+    allow_bootstrap_vars: bool = False,
+) -> None:
     """Validates whether an environment variable is safe to mutate via CLI/API.
 
     Raises:
-        ValueError: If key is in the security blocked denylist.
+        ValueError: If key is in the security blocked denylist (unless explicitly permitted
+            for validated local CLI bootstrap variables like DATABASE_URL).
     """
-    if key.upper() in BLOCKED_ENV_VARS:
+    upper_key = key.upper()
+    if upper_key == "DATABASE_URL" and allow_bootstrap_vars:
+        if value is not None:
+            clean_val = value.strip()
+            if not (clean_val.startswith("sqlite+aiosqlite:///") or clean_val.startswith("postgresql+asyncpg://")):
+                raise ValueError("DATABASE_URL must use 'sqlite+aiosqlite:///' or 'postgresql+asyncpg://' scheme.")
+        return
+    if upper_key in BLOCKED_ENV_VARS:
         raise ValueError(f"Modifikasi variabel lingkungan '{key}' dilarang demi keamanan sistem.")

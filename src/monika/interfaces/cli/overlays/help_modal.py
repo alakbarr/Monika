@@ -28,7 +28,8 @@ class HelpModalScreen(ModalScreen[None]):
     }
 
     #help_dialog {
-        width: 82;
+        width: 92%;
+        max-width: 78;
         height: auto;
         max-height: 85%;
         background: #141820;

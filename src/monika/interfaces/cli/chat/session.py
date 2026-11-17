@@ -191,23 +191,29 @@ class ChatReplSession:
             self.api_url.replace("http://", "ws://").replace("https://", "wss://")
             + f"/ws/agent-chat?session_id={self.session_id}"
         )
-        if self.api_key:
-            ws_url += f"&token={self.api_key}"
+        ws_headers = {"X-API-Key": self.api_key} if self.api_key else {}
 
         try:
             if self.http_session is None or self.http_session.closed:
-                self.http_session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=4.0))
+                self.http_session = aiohttp.ClientSession(headers=ws_headers, timeout=aiohttp.ClientTimeout(total=4.0))
 
-            self.ws = await asyncio.wait_for(self.http_session.ws_connect(ws_url), timeout=3.0)
+            self.ws = await asyncio.wait_for(
+                self.http_session.ws_connect(ws_url, headers=ws_headers, heartbeat=25.0),
+                timeout=3.0,
+            )
 
-            # Read initial welcome / approval packets
-            init_msg = await asyncio.wait_for(self.ws.receive_json(), timeout=2.0)
-            if init_msg.get("type") == "open_approvals":
-                requests = init_msg.get("requests", [])
-                if requests:
-                    first_req = requests[0]
-                    self.pending_action_id = first_req.get("id")
-                    self.renderer.render_approval_card(first_req)
+            # Drain initial welcome / open_approvals packets
+            for _ in range(2):
+                try:
+                    init_msg = await asyncio.wait_for(self.ws.receive_json(), timeout=0.4)
+                except asyncio.TimeoutError:
+                    break
+                if init_msg.get("type") == "open_approvals":
+                    requests = init_msg.get("requests", [])
+                    if requests:
+                        first_req = requests[0]
+                        self.pending_action_id = first_req.get("action_id") or first_req.get("id")
+                        self.renderer.render_approval_card(first_req)
 
             self.prompt_manager.update_telemetry(status="ONLINE")
             return True
@@ -412,7 +418,7 @@ class ChatReplSession:
                 self.renderer.clear_thinking_spinner()
 
                 if etype == "thought_delta":
-                    thought_chunk = data.get("content", "")
+                    thought_chunk = data.get("text") or data.get("content") or ""
                     if thought_chunk:
                         full_thinking_chunks.append(thought_chunk)
                         tokens_out_est += max(1, len(thought_chunk.split()))
@@ -449,30 +455,38 @@ class ChatReplSession:
 
                 elif etype == "approval_request":
                     action = data.get("action", {})
-                    self.pending_action_id = action.get("id")
+                    self.pending_action_id = action.get("action_id") or action.get("id")
                     self.renderer.render_approval_card(action)
                     break
 
                 elif etype == "chart_image":
-                    filename = data.get("filename", f"chart_{int(time.time())}.png")
+                    raw_name = str(data.get("filename") or f"chart_{int(time.time())}.png")
+                    safe_name = Path(os.path.basename(raw_name)).name or f"chart_{int(time.time())}.png"
                     caption = data.get("caption", "")
-                    img_b64 = data.get("image_base64", "")
+                    img_b64 = data.get("data") or data.get("image_base64") or ""
                     if img_b64:
-                        out_dir = Path("data/charts")
+                        from monika.core import paths as core_paths
+
+                        out_dir = (core_paths.DATA_DIR / "charts").resolve()
                         out_dir.mkdir(parents=True, exist_ok=True)
-                        out_path = out_dir / filename
-                        out_path.write_bytes(base64.b64decode(img_b64))
-                        self.renderer.render_notice(f"Chart saved: {out_path} ({caption})", level="info")
+                        out_path = (out_dir / safe_name).resolve()
+                        if out_path.is_relative_to(out_dir):
+                            out_path.write_bytes(base64.b64decode(img_b64))
+                            self.renderer.render_notice(f"Chart saved: {out_path} ({caption})", level="info")
 
                 elif etype == "file_download":
-                    filename = data.get("filename", f"export_{int(time.time())}.bin")
-                    file_b64 = data.get("file_base64", "")
+                    raw_name = str(data.get("filename") or f"export_{int(time.time())}.bin")
+                    safe_name = Path(os.path.basename(raw_name)).name or f"export_{int(time.time())}.bin"
+                    file_b64 = data.get("data") or data.get("file_base64") or ""
                     if file_b64:
-                        out_dir = Path("data/exports")
+                        from monika.core import paths as core_paths
+
+                        out_dir = (core_paths.DATA_DIR / "exports").resolve()
                         out_dir.mkdir(parents=True, exist_ok=True)
-                        out_path = out_dir / filename
-                        out_path.write_bytes(base64.b64decode(file_b64))
-                        self.renderer.render_notice(f"File saved: {out_path}", level="info")
+                        out_path = (out_dir / safe_name).resolve()
+                        if out_path.is_relative_to(out_dir):
+                            out_path.write_bytes(base64.b64decode(file_b64))
+                            self.renderer.render_notice(f"File saved: {out_path}", level="info")
 
                 elif etype == "complete":
                     sys.stdout.write("\n")
@@ -582,32 +596,77 @@ class ChatReplSession:
             self.history.append({"sender": "agent", "text": final_text})
 
             if hasattr(self.local_agent, "pop_pending_charts"):
+                from monika.core import paths as core_paths
+
+                out_dir = (core_paths.DATA_DIR / "charts").resolve()
+                out_dir.mkdir(parents=True, exist_ok=True)
                 for chart in self.local_agent.pop_pending_charts():
-                    out_dir = Path("data/charts")
-                    out_dir.mkdir(parents=True, exist_ok=True)
-                    out_path = out_dir / chart.get("filename", f"chart_{int(time.time())}.png")
-                    out_path.write_bytes(chart["data"])
-                    self.renderer.render_notice(f"Chart saved: {out_path} ({chart.get('caption', '')})", level="info")
+                    if isinstance(chart, dict):
+                        raw_name = str(chart.get("filename") or f"chart_{int(time.time())}.png")
+                        raw_bytes = chart.get("data", b"")
+                        caption = str(chart.get("caption", ""))
+                    else:
+                        raw_name = f"chart_{int(time.time())}.png"
+                        raw_bytes = chart.getvalue() if hasattr(chart, "getvalue") else bytes(chart)
+                        caption = ""
+                    safe_name = Path(os.path.basename(raw_name)).name or f"chart_{int(time.time())}.png"
+                    out_path = (out_dir / safe_name).resolve()
+                    if out_path.is_relative_to(out_dir):
+                        out_path.write_bytes(raw_bytes)
+                        self.renderer.render_notice(f"Chart saved: {out_path} ({caption})", level="info")
 
             if hasattr(self.local_agent, "pop_pending_files"):
+                from monika.core import paths as core_paths
+
+                out_dir = (core_paths.DATA_DIR / "exports").resolve()
+                out_dir.mkdir(parents=True, exist_ok=True)
                 for f in self.local_agent.pop_pending_files():
-                    out_dir = Path("data/exports")
-                    out_dir.mkdir(parents=True, exist_ok=True)
-                    out_path = out_dir / f.get("filename", f"export_{int(time.time())}.bin")
-                    out_path.write_bytes(f["data"])
-                    self.renderer.render_notice(f"File saved: {out_path}", level="info")
+                    if isinstance(f, dict):
+                        raw_name = str(f.get("filename") or f"export_{int(time.time())}.bin")
+                        raw_bytes = f.get("data", b"")
+                    elif isinstance(f, (tuple, list)) and len(f) == 2:
+                        raw_name = str(f[0] or f"export_{int(time.time())}.bin")
+                        raw_buf = f[1]
+                        if hasattr(raw_buf, "getvalue"):
+                            raw_bytes = raw_buf.getvalue()
+                        elif isinstance(raw_buf, (bytes, bytearray)):
+                            raw_bytes = bytes(raw_buf)
+                        else:
+                            raw_bytes = str(raw_buf).encode("utf-8")
+                    else:
+                        from io import BytesIO
+
+                        raw_name = f"export_{int(time.time())}.bin"
+                        if isinstance(f, BytesIO):
+                            raw_bytes = f.getvalue()
+                        elif isinstance(f, (bytes, bytearray)):
+                            raw_bytes = bytes(f)
+                        else:
+                            raw_bytes = b""
+                    safe_name = Path(os.path.basename(raw_name)).name or f"export_{int(time.time())}.bin"
+                    out_path = (out_dir / safe_name).resolve()
+                    if out_path.is_relative_to(out_dir):
+                        out_path.write_bytes(raw_bytes)
+                        self.renderer.render_notice(f"File saved: {out_path}", level="info")
 
             if pending:
+                p_params = getattr(pending, "params", None)
+                if not isinstance(p_params, dict):
+                    p_params = {}
+                action_id = getattr(pending, "action_id", None) or getattr(pending, "id", None) or "local_act"
                 action_dict = {
-                    "id": getattr(pending, "action_id", getattr(pending, "id", "local_act")),
+                    "id": action_id,
+                    "action_id": action_id,
+                    "action_type": getattr(pending, "action_type", "trade_action"),
                     "description": getattr(pending, "description", "Proposed execution action"),
-                    "symbol": getattr(pending, "symbol", "N/A"),
-                    "direction": getattr(pending, "direction", "BUY"),
-                    "volume": getattr(pending, "volume", 0.01),
-                    "sl": getattr(pending, "sl", "N/A"),
-                    "tp": getattr(pending, "tp", "N/A"),
+                    "params": p_params,
+                    "symbol": p_params.get("symbol", getattr(pending, "symbol", "N/A")),
+                    "direction": p_params.get("direction", getattr(pending, "direction", "N/A")),
+                    "volume": p_params.get("volume", p_params.get("lots", getattr(pending, "volume", "N/A"))),
+                    "sl": p_params.get("sl", p_params.get("stop_loss", getattr(pending, "sl", "N/A"))),
+                    "tp": p_params.get("tp", p_params.get("take_profit", getattr(pending, "tp", "N/A"))),
                 }
-                self.pending_action_id = action_dict["id"]
+                self.pending_action_id = action_dict["action_id"]
                 self.renderer.render_approval_card(action_dict)
 
             latency = time.time() - t0

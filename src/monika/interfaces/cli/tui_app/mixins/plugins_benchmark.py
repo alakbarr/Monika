@@ -91,7 +91,9 @@ class PluginsBenchmarkMixin(_TuiMixinBase):
                             Text(str(st["tasks"]), justify="right"),
                         )
             else:
-                async with aiohttp.ClientSession() as session:
+                headers = {"X-API-Key": self.api_key} if getattr(self, "api_key", None) else {}
+                timeout = aiohttp.ClientTimeout(total=3.0)
+                async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
                     async with session.get(f"{self.api_url}/api/v1/benchmark/leaderboard") as resp:
                         if resp.status == 200:
                             data = await resp.json()

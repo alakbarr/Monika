@@ -65,9 +65,10 @@ async def test_acli_run_live_mode():
     ):
         await _acli_run(args)
 
-        # Verify TradingAgent instantiation
+        # Verify TradingAgent instantiation (must not silently force auto_execute=True)
         MockAgentClass.assert_called_once_with(settings=mock_settings, dry_run=False, container=ANY)
-        assert mock_settings["trading"]["auto_execute"] is True
+        assert mock_settings["paper_trading"]["enabled"] is False
+        assert "auto_execute" not in mock_settings["trading"]
         mock_agent.start.assert_awaited_once()
 
 
@@ -317,9 +318,8 @@ async def test_cli_subcommand_config_set_validation(tmp_path, capsys):
 
 @pytest.mark.asyncio
 async def test_cli_subcommand_config_set_local_success(tmp_path, capsys):
-    """Verify _cmd_config_set updates configuration file and creates backup."""
+    """Verify _cmd_config_set updates configuration file on disk and creates backup."""
     from monika.interfaces.cli.main import _cmd_config_set
-    from unittest.mock import mock_open
 
     dummy_settings = {
         "trading": {
@@ -340,9 +340,6 @@ async def test_cli_subcommand_config_set_local_success(tmp_path, capsys):
         patch("monika.interfaces.cli.main.load_settings", return_value=dummy_settings),
         patch("monika.interfaces.cli.main.init_db", AsyncMock()),
         patch("monika.interfaces.cli.main.get_session") as mock_sess,
-        patch("builtins.open", mock_open()),
-        patch("shutil.copy2"),
-        patch("os.replace") as mock_replace,
     ):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
@@ -351,7 +348,9 @@ async def test_cli_subcommand_config_set_local_success(tmp_path, capsys):
 
     captured = capsys.readouterr().out
     assert "Configuration updated and verified" in captured
-    assert mock_replace.called
+    persisted = yaml.safe_load(dummy_file.read_text(encoding="utf-8"))
+    assert persisted["trading"]["risk"]["max_daily_drawdown_percent"] == 4.0
+    assert (tmp_path / "backups").exists()
 
 
 @pytest.mark.asyncio
@@ -507,7 +506,6 @@ async def test_cli_subcommand_config_set_api_permission_error(capsys):
 async def test_cli_subcommand_config_set_json_list(tmp_path, capsys):
     """Verify _cmd_config_set parses JSON arrays for settings like symbols."""
     from monika.interfaces.cli.main import _cmd_config_set
-    from unittest.mock import mock_open
 
     dummy_settings = {
         "trading": {
@@ -525,9 +523,6 @@ async def test_cli_subcommand_config_set_json_list(tmp_path, capsys):
         patch("monika.interfaces.cli.main.load_settings", return_value=dummy_settings),
         patch("monika.interfaces.cli.main.init_db", AsyncMock()),
         patch("monika.interfaces.cli.main.get_session") as mock_sess,
-        patch("builtins.open", mock_open()) as mocked_file,
-        patch("shutil.copy2"),
-        patch("os.replace") as mock_replace,
     ):
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
@@ -536,7 +531,8 @@ async def test_cli_subcommand_config_set_json_list(tmp_path, capsys):
 
     captured = capsys.readouterr().out
     assert "Configuration updated and verified" in captured
-    assert mock_replace.called
+    persisted = yaml.safe_load(dummy_file.read_text(encoding="utf-8"))
+    assert persisted["trading"]["symbols"] == ["EURUSD", "XAUUSD"]
 
 
 @pytest.mark.asyncio
@@ -797,7 +793,7 @@ async def test_run_cli_chat_fallback_on_ws_disconnect(capsys):
 
     with (
         patch.object(ChatPromptManager, "prompt_async", AsyncMock(side_effect=inputs)),
-        patch("monika.interfaces.telegram.chat_agent.ChatAgent", return_value=mock_agent),
+        patch("monika.application.agent.chat_agent.ChatAgent", return_value=mock_agent),
         patch("monika.core.config.settings.load_settings", return_value={}),
     ):
         # Run with offline=True to trigger local engine directly
@@ -1002,7 +998,7 @@ async def test_cli_cmd_ask_one_shot_with_json_output(tmp_path):
     mock_args.output_json = out_file
 
     with (
-        patch("monika.interfaces.telegram.chat_agent.ChatAgent.handle", new_callable=AsyncMock) as mock_handle,
+        patch("monika.application.agent.chat_agent.ChatAgent.handle", new_callable=AsyncMock) as mock_handle,
         patch("monika.core.config.settings.load_all_config", return_value={}),
     ):
         mock_handle.return_value = ("pong response", None)

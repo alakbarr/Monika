@@ -65,18 +65,35 @@ def get_kill_list(catalog_file: Optional[Path] = None) -> List[Dict[str, str]]:
         return []
 
 
+def _normalize_pep503(name: str) -> str:
+    """Normalize a Python package name per PEP 503 ([-_.]+ -> -)."""
+    return re.sub(r"[-_.]+", "-", name).strip().lower()
+
+
 def is_package_revoked(package_or_id: str, catalog_file: Optional[Path] = None) -> Tuple[bool, str]:
     """
     Checks if a package name or plugin ID is on the security kill list.
     """
     if not package_or_id:
         return False, ""
-    clean = package_or_id.strip().lower()
+    raw_clean = package_or_id.strip().lower()
+    # Extract base name before version specifiers or URL/wheel path segments
+    base_part = re.split(r"[=><~^!@]", raw_clean, maxsplit=1)[0]
+    if "/" in base_part or "\\" in base_part:
+        base_part = Path(base_part).name
+    if base_part.endswith(".whl"):
+        base_part = base_part.split("-", 1)[0]
+    if base_part.endswith(".git"):
+        base_part = base_part[:-4]
+    norm_clean = _normalize_pep503(base_part)
+
     for item in get_kill_list(catalog_file):
-        item_id = str(item.get("id", "")).lower()
-        item_pkg = str(item.get("package", "")).lower()
+        item_id = _normalize_pep503(str(item.get("id", "")))
+        item_pkg = _normalize_pep503(str(item.get("package", "")))
         reason = item.get("reason", "Package revoked by security policy.")
-        if clean == item_id or clean == item_pkg or clean.startswith(item_pkg):
+        if (item_id and norm_clean == item_id) or (
+            item_pkg and (norm_clean == item_pkg or norm_clean.startswith(item_pkg))
+        ):
             return True, f"Security Violation: '{package_or_id}' is revoked ({reason})"
     return False, ""
 

@@ -28,10 +28,11 @@ def _get_env(key: str, default: Any = None) -> Any:
 class StartupChecker:
     """Runs all pre-flight startup validation checks."""
 
-    def __init__(self, settings: dict, db_engine=None, mt5_client=None):
+    def __init__(self, settings: dict, db_engine=None, mt5_client=None, *, read_only: bool = False):
         self.settings = settings or {}
         self.db_engine = db_engine
         self.mt5_client = mt5_client
+        self.read_only = read_only
 
     async def run_all_checks(self) -> Tuple[bool, List[str]]:
         """Run all startup checks. Returns (passed, list_of_warnings)."""
@@ -442,7 +443,7 @@ class StartupChecker:
                         existing_tables = {row[0] for row in res_tables}
                         missing_tables = [t for t in critical_tables if t not in existing_tables]
 
-                        if missing_tables:
+                        if missing_tables and not self.read_only:
                             logger.warning(
                                 f"  [WARN] Missing tables in database: {missing_tables}. Attempting auto-migration..."
                             )

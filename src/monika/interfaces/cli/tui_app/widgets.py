@@ -252,8 +252,14 @@ class KillConfirmModalScreen(ModalScreen[bool]):
                 id="kill_msg",
             )
             with Horizontal(id="kill_buttons"):
-                yield Button("CONFIRM HALT [Y]", variant="error", id="btn_confirm")
-                yield Button("CANCEL [Esc/N]", variant="default", id="btn_cancel")
+                yield Button(r"CONFIRM HALT \[Y]", variant="error", id="btn_confirm")
+                yield Button(r"CANCEL \[Esc/N]", variant="default", id="btn_cancel")
+
+    def on_mount(self) -> None:
+        try:
+            self.query_one("#btn_cancel", Button).focus()
+        except Exception:
+            pass
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn_confirm":

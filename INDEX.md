@@ -612,7 +612,7 @@
 #### `security.py` - *File: config/security.py*
 - **Path**: [`src/monika/core/config/security.py`](src/monika/core/config/security.py)
 - **Top-Level Functions**:
-  - `validate_env_mutation(key: str) -> None`: Validates whether an environment variable is safe to mutate via CLI/API.
+  - `validate_env_mutation(key: str, value: str | None) -> None`: Validates whether an environment variable is safe to mutate via CLI/API.
 
 #### `settings.py`
 - **Path**: [`src/monika/core/config/settings.py`](src/monika/core/config/settings.py)
@@ -14633,12 +14633,14 @@
   - `is_daemon_running(api_url: Optional[str]) -> bool`: Check if Monika trading daemon is actively running.
   - `spawn_daemon_background(mode: str, config_path: Optional[str]) -> Optional[int]`: Spawn the Monika trading daemon as a persistent background process.
   - `ensure_daemon_running(args: Any, console: Any) -> bool`: Ensure that Monika trading daemon is active before executing client commands.
+  - `latch_disk_kill_switch(reason: str) -> bool`: Atomically write and fsync data/kill_switch.flag and arm in-memory ESTOP (<5ms).
+  - `resolve_api_headers(token: Optional[str], settings: Optional[dict[str, Any]]) -> dict[str, str]`: Resolve X-API-Key header from explicit token, environment, or settings.
 
 #### `doctor.py` - *CLI presentation layer for Monika System Doctor.*
 - **Path**: [`src/monika/interfaces/cli/doctor.py`](src/monika/interfaces/cli/doctor.py)
 - **Classes**:
   - `class SystemDoctor(CoreSystemDoctor)`: CLI specialization of SystemDoctor that renders rich terminal reports.
-    - `render_report() -> int` - *Render rich console report. Returns exit code (0 if OK/WARN, 1 if any FAIL).*
+    - `render_report() -> int` - *Render rich console report (or pure JSON). Returns exit code (0 if OK/WARN, 1 if any FAIL).*
 
 #### `formatters.py` - *Canonical formatting utilities for Monika TUI & CLI.*
 - **Path**: [`src/monika/interfaces/cli/formatters.py`](src/monika/interfaces/cli/formatters.py)
@@ -14653,7 +14655,7 @@
   - `fmt_compact(raw: Any) -> str`: Format large numbers into compact K/M/B representation.
   - `fmt_side(side: str | None) -> str`: Format trade side with directional glyphs ('▲ BUY' / '▼ SELL').
   - `fmt_utc(raw: str | datetime | None) -> str`: Format ISO timestamp or datetime into canonical UTC string.
-  - `rich_escape_brackets(text: str) -> str`: Escape opening square brackets so Rich markup never strips '[NOMINAL]' tags.
+  - `rich_escape_brackets(text: str) -> str`: Escape opening square brackets safely so Rich markup never strips '[NOMINAL]' tags.
 
 #### `generated_tokens.py` - *Auto-generated Monika Swiss Precision design tokens for Textual TUI & Rich CLI.*
 - **Path**: [`src/monika/interfaces/cli/generated_tokens.py`](src/monika/interfaces/cli/generated_tokens.py)
@@ -14700,7 +14702,7 @@
 - **Top-Level Functions**:
   - `handle_plugin_command(args) -> int`: Entrypoint dispatcher for `monika plugin ...` subcommands.
   - `cmd_plugin_list(args) -> int`: List all detected plugins with status and metadata.
-  - `cmd_plugin_install(args) -> int`: Install a plugin package via pip and verify entry points.
+  - `cmd_plugin_install(args) -> int`: Install a plugin package via pip (validated against security kill list) and verify entry points.
   - `cmd_plugin_uninstall(args) -> int`: Uninstall a plugin package via pip.
   - `cmd_plugin_info(args) -> int`: Show detailed metadata and configuration schema for a specific plugin.
   - `cmd_plugin_enable(args) -> int`: Enable a plugin by ID.
@@ -14717,7 +14719,7 @@
     - `list_profiles() -> List[ProfileInfo]` - *Lists all existing profiles.*
     - `create_profile(name: str, clone_from: Optional[str]) -> str` - *Creates a new isolated profile directory with settings, data dir, and isolated .env.*
     - `delete_profile(name: str) -> bool` - *Deletes an isolated profile directory.*
-    - `export_profile(name: str, export_zip_path: str) -> str` - *Exports profile directory to a zip archive.*
+    - `export_profile(name: str, export_zip_path: str) -> str` - *Exports profile directory to a zip archive (excluding secrets by default).*
     - `import_profile(zip_path: str, new_name: Optional[str]) -> str` - *Imports profile from a zip archive with Zip Slip path traversal protection.*
     - `get_settings_path_for_active() -> Optional[str]` - *Returns the settings.yaml path for the active profile (or None for default).*
     - `get_env_path_for_active() -> Optional[str]` - *Returns the isolated .env path for the active profile (or None for default).*
@@ -14750,7 +14752,9 @@
   - `get_ledger_box() -> box.Box`: Return box border style dynamically honoring MONIKA_ASCII_ONLY (UX-078).
   - `resolve_terminal_color_system(explicit: Optional[str]) -> str`: Detect active terminal color capability ('truecolor', '256', '16', or 'no_color').
   - `get_theme(name: Optional[str]) -> ThemePack`: Retrieve ThemePack by name; defaults to retro_vintage (Obsidian); honors NO_COLOR and color_system.
-  - `get_console() -> Console`: Return a Rich Console preconfigured with Monika's unified Swiss Precision theme.
+  - `reset_console() -> None`: Clear cached Rich Console instances (useful for tests after env changes).
+  - `get_console() -> Console`: Return a cached Rich Console preconfigured with Monika's unified Swiss Precision theme.
+  - `get_err_console() -> Console`: Return a cached stderr Rich Console for diagnostics, warnings, and errors.
   - `stamp_ok(text: str) -> str`
   - `stamp_err(text: str) -> str`
   - `stamp_warn(text: str) -> str`
@@ -14891,7 +14895,7 @@
 #### `parser.py` - *CLI Argument Parser and Subcommand Registration for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/parser.py`](src/monika/interfaces/cli/commands/parser.py)
 - **Classes**:
-  - `class MonikaArgumentParser(argparse.ArgumentParser)`: Custom argument parser providing fuzzy suggestions for command typos.
+  - `class MonikaArgumentParser(argparse.ArgumentParser)`: Custom argument parser providing fuzzy suggestions and styled Rich error panels.
     - `error(message: str) -> NoReturn`
 - **Top-Level Functions**:
   - `parse_args(args_list: Optional[List[str]]) -> argparse.Namespace`
@@ -14906,6 +14910,7 @@
 - **Classes**:
   - `class ApprovalModalScreen(ModalScreen[Optional[str]])`: Modal screen prompting the operator to review and approve/deny a proposed agent action.
     - `__init__(action: Dict[str, Any]) -> None`
+    - `on_mount() -> None`
     - `compose() -> ComposeResult`
     - `on_button_pressed(event: Button.Pressed) -> None`
     - `action_allow_once() -> None`
@@ -15033,8 +15038,12 @@
     - `async on_mount() -> None` - *Initialize UI widgets, start WebSocket listener and polling timer.*
     - `async on_unmount() -> None` - *Cleanup WebSocket task on exit.*
     - `action_emergency_kill() -> None` - *Trigger emergency kill switch with operator confirmation (UX-032).*
+    - `action_emergency_kill_force() -> None` - *Trigger emergency kill switch via F9 regardless of input focus.*
     - `async action_toggle_pause() -> None` - *Toggle pause system trading proposals (UX-032).*
+    - `async action_toggle_pause_force() -> None` - *Toggle pause system trading proposals via F8 regardless of input focus.*
+    - `async action_force_quit() -> None` - *Exit dashboard immediately via F10/Ctrl+C regardless of input focus.*
     - `action_help() -> None` - *Open keyboard shortcuts and command palette help modal (TUI-10).*
+    - `action_command_palette() -> None` - *Open quick command palette modal (Ctrl+P).*
     - `async on_input_submitted(event: Input.Submitted) -> None` - *Handle interactive command bar input, routing help commands to HelpModalScreen.*
 
 #### `entrypoints.py`
@@ -15058,6 +15067,7 @@
     - `update_metrics(cached_tokens: int, input_tokens: int, output_tokens: int, ...) -> None`
   - `class KillConfirmModalScreen(ModalScreen[bool])`: Modal screen prompting operator to confirm emergency kill switch.
     - `compose() -> ComposeResult`
+    - `on_mount() -> None`
     - `on_button_pressed(event: Button.Pressed) -> None`
     - `action_confirm() -> None`
     - `action_cancel() -> None`
@@ -15072,8 +15082,8 @@
 - **Classes**:
   - `class ActionsMixin(_TuiMixinBase)`: Mixin handling user actions, keybindings, and command bar execution.
     - `async action_quit() -> None` - *Cleanly exit the dashboard.*
-    - `async action_pause() -> None` - *Pause system trading proposals.*
-    - `action_kill() -> None` - *Trigger emergency kill switch with operator confirmation.*
+    - `async action_pause(force_hotkey: bool) -> None` - *Pause system trading proposals.*
+    - `action_kill(force_hotkey: bool) -> None` - *Trigger emergency kill switch with operator confirmation.*
     - `async action_chat() -> None` - *Push interactive REPL chat screen overlay.*
     - `async action_refresh() -> None` - *Manually trigger data refresh.*
     - `async action_focus_input() -> None` - *Focus the interactive command bar.*

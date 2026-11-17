@@ -131,7 +131,9 @@ class BatchScenarioRunner:
         output_dir: Optional[Path] = None,
         max_workers: Optional[int] = None,
     ):
-        self.output_dir = output_dir or (Path(__file__).resolve().parent.parent / "benchmark" / "results")
+        from monika.core import paths as core_paths
+
+        self.output_dir = output_dir or (core_paths.DATA_DIR / "benchmark_results")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.max_workers = max_workers or min(8, os.cpu_count() or 1)
 
@@ -142,7 +144,13 @@ class BatchScenarioRunner:
     ) -> List[ScenarioResult]:
         """Run batch of market scenarios in parallel with real-time fsync appending."""
         results: List[ScenarioResult] = []
-        out_path = self.output_dir / output_file_name
+        safe_name = Path(output_file_name).name
+        if not safe_name or safe_name != output_file_name:
+            raise ValueError(f"Invalid output file name (must be a plain filename): {output_file_name!r}")
+        out_root = self.output_dir.resolve()
+        out_path = (out_root / safe_name).resolve()
+        if not out_path.is_relative_to(out_root):
+            raise ValueError(f"Output path escapes benchmark directory: {output_file_name!r}")
 
         payloads = [asdict(s) for s in scenarios]
 

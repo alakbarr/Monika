@@ -143,26 +143,28 @@ def test_status_bar_compact_and_wide_formatting():
     assert "Cost:" in compact_call
 
 
-def test_cli_session_lock_twin_lifecycle(tmp_path):
-    """Verify CLI chat session lock acquisition, conflict detection, and release."""
+def test_cli_session_lock_twin_lifecycle(tmp_path, monkeypatch):
+    """Verify CLI chat session lock acquisition, conflict detection, and release in isolated tmp_path."""
+    monkeypatch.chdir(tmp_path)
     test_session = f"test_repl_session_{os.getpid()}"
 
-    # 1. First acquisition succeeds
-    conflict_pid = acquire_cli_session_lock(test_session)
-    assert conflict_pid is None
+    try:
+        # 1. First acquisition succeeds
+        conflict_pid = acquire_cli_session_lock(test_session)
+        assert conflict_pid is None
 
-    # 2. Same process re-acquisition succeeds
-    same_conflict = acquire_cli_session_lock(test_session)
-    assert same_conflict is None
+        # 2. Same process re-acquisition succeeds
+        same_conflict = acquire_cli_session_lock(test_session)
+        assert same_conflict is None
 
-    # 3. Release lockfile
-    release_cli_session_lock(test_session)
+        # 3. Release lockfile
+        release_cli_session_lock(test_session)
 
-    # 4. Clean release allows fresh acquisition
-    fresh_conflict = acquire_cli_session_lock(test_session)
-    assert fresh_conflict is None
-
-    release_cli_session_lock(test_session)
+        # 4. Clean release allows fresh acquisition
+        fresh_conflict = acquire_cli_session_lock(test_session)
+        assert fresh_conflict is None
+    finally:
+        release_cli_session_lock(test_session)
 
 
 def test_chat_renderer_thinking_spinner():

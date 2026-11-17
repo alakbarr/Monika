@@ -455,14 +455,14 @@ class SystemDoctor:
                 details="Set MT5_PATH in environment or settings.yaml:mt5.path.",
             )
 
-        account = os.getenv("MT5_LOGIN") or mt5_cfg.get("login")
+        account = os.getenv("MT5_ACCOUNT") or os.getenv("MT5_LOGIN") or mt5_cfg.get("login")
         if account:
-            self._record("MT5", "MT5_LOGIN", "OK", f"Account configured: {account}")
+            self._record("MT5", "MT5_ACCOUNT", "OK", f"Account configured: {account}")
         elif is_paper:
-            self._record("MT5", "MT5_LOGIN", "INFO", "Paper trading mode (broker login optional).")
+            self._record("MT5", "MT5_ACCOUNT", "INFO", "Paper trading mode (broker login optional).")
         else:
             self._record(
-                "MT5", "MT5_LOGIN", "WARN", "MT5 account login missing.", details="Set MT5_LOGIN in environment."
+                "MT5", "MT5_ACCOUNT", "WARN", "MT5 account login missing.", details="Set MT5_ACCOUNT in environment."
             )
 
         # Broker UTC Offset resolver configuration
@@ -490,11 +490,12 @@ class SystemDoctor:
         try:
             from monika.infrastructure.database.db import get_session, init_db
 
-            await init_db()
-            async with get_session() as session:
-                from sqlalchemy import text
+            async with asyncio.timeout(5.0):
+                await init_db()
+                async with get_session() as session:
+                    from sqlalchemy import text
 
-                await session.execute(text("SELECT 1"))
+                    await session.execute(text("SELECT 1"))
 
                 # Check for active blocking locks in PostgreSQL
                 try:
@@ -548,7 +549,7 @@ class SystemDoctor:
         """Execute unified 11-step StartupChecker from agent/startup_checks.py."""
         from monika.application.agent.startup_checks import StartupChecker
 
-        checker = StartupChecker(settings=settings)
+        checker = StartupChecker(settings=settings, read_only=not self.fix)
         try:
             ok, warnings = await checker.run_all_checks()
             if ok:
@@ -699,15 +700,21 @@ class SystemDoctor:
 
     async def check_redis(self, settings: dict) -> None:
         """Verify Redis cache connectivity if configured or using localhost."""
+        from urllib.parse import urlparse
+
         redis_cfg = settings.get("redis", {}) if isinstance(settings, dict) else {}
         redis_url = os.getenv("REDIS_URL") or redis_cfg.get("url") or "redis://localhost:6379/0"
+        parsed_r = urlparse(redis_url)
+        safe_redis = (
+            f"{parsed_r.scheme}://{parsed_r.hostname or 'localhost'}:{parsed_r.port or 6379}{parsed_r.path or ''}"
+        )
         try:
             import redis.asyncio as aioredis
 
             client = aioredis.from_url(redis_url, socket_connect_timeout=1.0)
             await client.ping()
             await client.aclose()
-            self._record("Cache", "Redis", "OK", f"Redis connection verified ({redis_url}).")
+            self._record("Cache", "Redis", "OK", f"Redis connection verified ({safe_redis}).")
         except Exception as e:
             self._record(
                 "Cache",
@@ -719,30 +726,45 @@ class SystemDoctor:
     async def check_price_data_integrity(self) -> None:
         """Verify that price_ohlcv has 0 duplicate bars and canonical timestamps."""
         try:
-            from sqlalchemy import text
+            from sqlalchemy import inspect, text
             from monika.infrastructure.database.db import get_session
 
-            async with get_session() as session:
-                tbl_check = text("SELECT count(*) FROM information_schema.tables WHERE table_name = 'price_ohlcv'")
-                exists = (await session.execute(tbl_check)).scalar() or 0
-                if not exists:
-                    self._record("DataIntegrity", "price_ohlcv", "INFO", "price_ohlcv table not yet created.")
-                    return
-
-                col_check = text(
-                    "SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_name = 'price_ohlcv' AND column_name = 'canonical_timestamp'"
-                )
-                col_exists = (await session.execute(col_check)).scalar() or 0
-                if not col_exists:
-                    self._record(
-                        "DataIntegrity",
-                        "price_ohlcv",
-                        "FAIL",
-                        "canonical_timestamp column missing in price_ohlcv.",
-                        details="Run scripts/repair_price_ohlcv.py --execute to repair.",
-                    )
-                    return
+            async with asyncio.timeout(5.0):
+                async with get_session() as session:
+                    bind = session.get_bind()
+                    dialect = getattr(getattr(bind, "dialect", None), "name", "postgresql")
+                    if dialect == "sqlite":
+                        tbl_res = await session.execute(
+                            text("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='price_ohlcv'")
+                        )
+                        exists = tbl_res.scalar() or 0
+                        if not exists:
+                            self._record("DataIntegrity", "price_ohlcv", "INFO", "price_ohlcv table not yet created.")
+                            return
+                        col_res = await session.execute(text("PRAGMA table_info(price_ohlcv)"))
+                        col_exists = any(row[1] == "canonical_timestamp" for row in col_res.fetchall())
+                    else:
+                        tbl_check = text(
+                            "SELECT count(*) FROM information_schema.tables WHERE table_name = 'price_ohlcv'"
+                        )
+                        exists = (await session.execute(tbl_check)).scalar() or 0
+                        if not exists:
+                            self._record("DataIntegrity", "price_ohlcv", "INFO", "price_ohlcv table not yet created.")
+                            return
+                        col_check = text(
+                            "SELECT count(*) FROM information_schema.columns "
+                            "WHERE table_name = 'price_ohlcv' AND column_name = 'canonical_timestamp'"
+                        )
+                        col_exists = bool((await session.execute(col_check)).scalar() or 0)
+                    if not col_exists:
+                        self._record(
+                            "DataIntegrity",
+                            "price_ohlcv",
+                            "FAIL",
+                            "canonical_timestamp column missing in price_ohlcv.",
+                            details="Run scripts/repair_price_ohlcv.py --execute to repair.",
+                        )
+                        return
 
                 dup_check = text(
                     """

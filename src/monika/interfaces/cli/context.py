@@ -69,9 +69,6 @@ def silence_cli_console_logs() -> None:
     logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
 
 
-silence_cli_console_logs()
-
-
 def _get_root_main() -> Any:
     if "_root_main" not in globals():
         from monika.application import main as _rm
@@ -137,7 +134,12 @@ def get_daemon_pid() -> Optional[int]:
                     if psutil.pid_exists(pid):
                         proc = psutil.Process(pid)
                         if proc.is_running() and "python" in proc.name().lower():
-                            return pid
+                            try:
+                                cmdline = " ".join(proc.cmdline()).lower()
+                            except Exception:
+                                cmdline = ""
+                            if not cmdline or "monika" in cmdline:
+                                return pid
         except Exception:
             pass
     return None
@@ -268,6 +270,53 @@ def ensure_daemon_running(args: Any, console: Any = None) -> bool:
             f"{stamp_warn('DAEMON')} Daemon telah di-spawn (PID {pid}), log: logs/daemon.log. Melanjutkan perintah...\n"
         )
         return True
+
+
+def latch_disk_kill_switch(reason: str = "CLI emergency kill switch") -> bool:
+    """Atomically write and fsync data/kill_switch.flag and arm in-memory ESTOP (<5ms).
+
+    Fail-closed: never blocks on database or network calls.
+    """
+    from datetime import UTC, datetime
+
+    from monika.core import paths as core_paths
+
+    try:
+        from monika.application.agent.estop import arm_estop
+
+        arm_estop(reason)
+    except Exception:
+        pass
+
+    data_dir = core_paths.DATA_DIR
+    flag_path = data_dir / "kill_switch.flag"
+    tmp_flag = data_dir / "kill_switch.flag.tmp"
+    try:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        payload = f"ACTIVATED {datetime.now(UTC).isoformat()} {reason}\n"
+        with open(tmp_flag, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_flag, flag_path)
+        return True
+    except Exception as exc:
+        logger.error("Failed to latch disk kill_switch.flag: %s", exc)
+        return False
+    finally:
+        if tmp_flag.exists():
+            try:
+                tmp_flag.unlink()
+            except OSError:
+                pass
+
+
+def resolve_api_headers(token: Optional[str] = None, settings: Optional[dict[str, Any]] = None) -> dict[str, str]:
+    """Resolve X-API-Key header from explicit token, environment, or settings."""
+    key = (token or "").strip() or os.getenv("DASHBOARD_API_KEY", "").strip()
+    if not key and isinstance(settings, dict):
+        key = str(settings.get("dashboard", {}).get("api_key", "") or "").strip()
+    return {"X-API-Key": key} if key else {}
 
 
 class CliMainProxy:

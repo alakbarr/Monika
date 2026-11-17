@@ -31,6 +31,7 @@ from textual.screen import Screen
 from textual.widgets import Footer, Header, Input, RichLog, Static
 
 from monika.core.config.settings import load_settings
+from monika.interfaces.cli.formatters import rich_escape_brackets
 from monika.interfaces.cli.theme import (
     BEAR_LOSS,
     BRASS,
@@ -172,12 +173,11 @@ class ChatScreen(Screen):
             self.api_url.replace("http://", "ws://").replace("https://", "wss://")
             + f"/ws/agent-chat?session_id={self.session_id}"
         )
-        if self.api_key:
-            ws_url += f"&token={self.api_key}"
+        ws_headers = {"X-API-Key": self.api_key} if self.api_key else {}
 
         try:
-            self._session = aiohttp.ClientSession()
-            self._ws = await self._session.ws_connect(ws_url)
+            self._session = aiohttp.ClientSession(headers=ws_headers)
+            self._ws = await self._session.ws_connect(ws_url, heartbeat=25.0)
             # Consume initial connection_established greeting
             try:
                 await self._ws.receive(timeout=2.0)
@@ -365,16 +365,15 @@ class ChatScreen(Screen):
                 transcript.write(f"[dim green]\\[OK] Tool {tool}:[/] [dim]{summary}[/]")
             elif etype == "approval_request":
                 action = data.get("action", {})
-                self._pending_action_id = action.get("id")
+                action_id = str(action.get("action_id") or action.get("id") or "")
+                self._pending_action_id = action_id or None
                 desc = action.get("description", "Proposed trade action")
                 transcript.write(
-                    f"\n[bold yellow]\\[WARNING] APPROVAL REQUIRED:[/] {desc}\n"
+                    f"\n[bold yellow]\\[WARNING] APPROVAL REQUIRED:[/] {rich_escape_brackets(desc)}\n"
                     f"[dim]Modal prompt active or type [bold green]/allow[/], [bold cyan]/session[/], or [bold red]/deny[/].[/]\n"
                 )
                 try:
                     from monika.interfaces.cli.overlays.approval_modal import ApprovalModalScreen
-
-                    action_id = str(action.get("id", ""))
 
                     def _on_modal_result(decision: Optional[str]) -> None:
                         if decision:
@@ -437,9 +436,11 @@ class ChatScreen(Screen):
             transcript.write(f"[bold cyan]Agent:[/] {reply_text}\n")
 
             if pending:
-                self._pending_action_id = pending.id
+                action_id = getattr(pending, "action_id", None) or getattr(pending, "id", None)
+                self._pending_action_id = str(action_id) if action_id else None
+                desc = getattr(pending, "description", "Proposed execution action")
                 transcript.write(
-                    f"\n[bold yellow]\\[WARNING] APPROVAL REQUIRED:[/] {pending.description}\n"
+                    f"\n[bold yellow]\\[WARNING] APPROVAL REQUIRED:[/] {rich_escape_brackets(desc)}\n"
                     f"[dim]Type [bold green]/allow[/] to execute, or [bold red]/deny[/] to cancel.[/]\n"
                 )
         except Exception as e:

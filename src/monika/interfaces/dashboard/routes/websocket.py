@@ -757,16 +757,6 @@ async def websocket_agent_chat(websocket: WebSocket):
                         else:
                             await coalescer.flush(final=True)
 
-                        sanitized_reply = StatefulStreamScrubber.scrub_text(reply_text)
-                        await websocket.send_json(
-                            {
-                                "type": "complete",
-                                "text": sanitized_reply,
-                                "tools_used": list(tools_used),
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
-                            }
-                        )
-
                         import base64
 
                         if hasattr(agent, "pop_pending_charts"):
@@ -811,6 +801,16 @@ async def websocket_agent_chat(websocket: WebSocket):
                                     "timestamp": datetime.now(timezone.utc).isoformat(),
                                 }
                             )
+
+                        sanitized_reply = StatefulStreamScrubber.scrub_text(reply_text)
+                        await websocket.send_json(
+                            {
+                                "type": "complete",
+                                "text": sanitized_reply,
+                                "tools_used": list(tools_used),
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                            }
+                        )
                     except asyncio.CancelledError:
                         pass
                     except Exception as err:

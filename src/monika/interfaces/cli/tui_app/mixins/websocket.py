@@ -25,23 +25,26 @@ class WebSocketMixin(_TuiMixinBase):
     async def _websocket_worker(self) -> None:
         """Connect to /ws/live-feed and process real-time push events."""
         ws_url = self.api_url.replace("http://", "ws://").replace("https://", "wss://") + "/ws/live-feed"
-        if self.api_key:
-            ws_url += f"?token={self.api_key}"
+        ws_headers = {"X-API-Key": self.api_key} if self.api_key else {}
 
         while True:
             try:
                 self._ws_status = "[WARNING] Connecting..."
                 self._refresh_status_bar()
 
-                async with aiohttp.ClientSession() as session:
-                    async with session.ws_connect(ws_url) as ws:
+                async with aiohttp.ClientSession(headers=ws_headers) as session:
+                    async with session.ws_connect(ws_url, heartbeat=25.0) as ws:
                         self._ws_status = "[ACTIVE] Live (WS)"
                         self._refresh_status_bar()
 
-                        activity_log = self.query_one("#activity_log", RichLog)
-                        activity_log.write(
-                            f"[bold {self.theme_pack.profit}]\\[OK] WebSocket connected to live market stream.[/]"
-                        )
+                        try:
+                            target_screen = self.screen_stack[0] if getattr(self, "screen_stack", None) else self
+                            activity_log = target_screen.query_one("#activity_log", RichLog)
+                            activity_log.write(
+                                f"[bold {self.theme_pack.profit}]\\[OK] WebSocket connected to live market stream.[/]"
+                            )
+                        except Exception:
+                            pass
 
                         async for msg in ws:
                             if msg.type == aiohttp.WSMsgType.TEXT:

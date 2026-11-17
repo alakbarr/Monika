@@ -218,5 +218,9 @@ def fmt_utc(raw: str | datetime | None, *, include_date: bool = False) -> str:
 
 
 def rich_escape_brackets(text: str) -> str:
-    """Escape opening square brackets so Rich markup never strips '[NOMINAL]' tags."""
-    return text.replace("[", r"\[")
+    """Escape opening square brackets safely so Rich markup never strips '[NOMINAL]' tags."""
+    import re
+
+    if text is None:
+        return ""
+    return re.sub(r"(\\*)\[", lambda m: (m.group(1) * 2) + r"\[", str(text))

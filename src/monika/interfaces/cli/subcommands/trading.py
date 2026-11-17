@@ -34,7 +34,9 @@ class TradingSubcommand(Subcommand):
         from monika.interfaces.cli.commands.daemon_ctrl import _cmd_positions, _cmd_unsuspend
 
         if action == "positions":
-            await _cmd_positions(args)
+            res = await _cmd_positions(args)
+            return int(res) if isinstance(res, int) else 0
         elif action == "unsuspend":
-            await _cmd_unsuspend(args)
-        return 0
+            res = await _cmd_unsuspend(args)
+            return int(res) if isinstance(res, int) else 0
+        return 2

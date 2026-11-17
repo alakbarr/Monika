@@ -38,17 +38,23 @@ def compute_progressive_width_budget(
     """
     Computes exact character width allocations for each column based on available terminal width.
     """
-    width = terminal_width or shutil.get_terminal_size((100, 24)).columns
-    specs = columns or [
-        ColumnSpec("time", "Time", min_width=8, max_width=12, priority=2, flex=1),
-        ColumnSpec("symbol", "Symbol", min_width=7, max_width=10, priority=1, flex=1),
-        ColumnSpec("action", "Action", min_width=6, max_width=8, priority=1, flex=1),
-        ColumnSpec("volume", "Lots", min_width=5, max_width=8, priority=1, flex=1),
-        ColumnSpec("price", "Entry/Curr", min_width=12, max_width=16, priority=1, flex=1),
-        ColumnSpec("pnl", "PnL ($)", min_width=8, max_width=12, priority=1, flex=1),
-        ColumnSpec("strategy", "Strategy", min_width=12, max_width=24, priority=2, flex=2),
-        ColumnSpec("reason", "Thesis/Reason", min_width=15, max_width=60, priority=3, flex=4),
-    ]
+    width = terminal_width if terminal_width is not None else shutil.get_terminal_size((100, 24)).columns
+    if columns is not None:
+        specs = columns
+    else:
+        specs = [
+            ColumnSpec("time", "Time", min_width=8, max_width=12, priority=2, flex=1),
+            ColumnSpec("symbol", "Symbol", min_width=7, max_width=10, priority=1, flex=1),
+            ColumnSpec("action", "Action", min_width=6, max_width=8, priority=1, flex=1),
+            ColumnSpec("volume", "Lots", min_width=5, max_width=8, priority=1, flex=1),
+            ColumnSpec("price", "Entry/Curr", min_width=12, max_width=16, priority=1, flex=1),
+            ColumnSpec("pnl", "PnL ($)", min_width=8, max_width=12, priority=1, flex=1),
+            ColumnSpec("strategy", "Strategy", min_width=12, max_width=24, priority=2, flex=2),
+            ColumnSpec("reason", "Thesis/Reason", min_width=15, max_width=60, priority=3, flex=4),
+        ]
+
+    if not specs:
+        return {}
 
     # Step 1: Filter out priority 3 columns if terminal is narrow (< 85 cols)
     active_specs = list(specs)
@@ -56,14 +62,20 @@ def compute_progressive_width_budget(
         active_specs = [s for s in active_specs if s.priority <= 2]
     if width < 65:
         active_specs = [s for s in active_specs if s.priority <= 1]
+    if not active_specs:
+        return {}
 
     n_cols = len(active_specs)
     total_padding = n_cols * padding_per_col
-    available = max(20, width - total_padding)
+    available = max(n_cols * 3, width - total_padding)
 
-    # Step 2: Allocate minimum widths
+    # Step 2: Allocate minimum widths (clamp proportionally if terminal is ultra-narrow)
     allocations = {s.id: s.min_width for s in active_specs}
     allocated_sum = sum(allocations.values())
+    if allocated_sum > available:
+        scale = available / max(1, allocated_sum)
+        allocations = {s.id: max(3, int(s.min_width * scale)) for s in active_specs}
+        return allocations
 
     remaining = available - allocated_sum
     if remaining <= 0:

@@ -196,13 +196,14 @@ class ChatPromptManager:
 
     def _get_bottom_toolbar(self) -> HTML:
         """Render dynamic status line at bottom of terminal."""
-        p = self.palette
-        model_str = f"<b>{self.active_model}</b>"
+        import html
+
+        model_str = f"<b>{html.escape(str(self.active_model))}</b>"
         mode_style = "bottom-toolbar.danger" if self.active_mode == "LIVE" else "bottom-toolbar.accent"
-        mode_str = f"<{mode_style}>[{self.active_mode}]</{mode_style}>"
+        mode_str = f"<{mode_style}>[{html.escape(str(self.active_mode))}]</{mode_style}>"
 
         status_style = "bottom-toolbar.success" if self.service_status == "ONLINE" else "bottom-toolbar.accent"
-        status_str = f"<{status_style}>{self.service_status}</{status_style}>"
+        status_str = f"<{status_style}>{html.escape(str(self.service_status))}</{status_style}>"
 
         perf_parts = []
         if self.last_tokens > 0:
@@ -211,7 +212,7 @@ class ChatPromptManager:
             perf_parts.append(f"{self.last_latency_s:.1f}s")
         perf_str = f" │ {' • '.join(perf_parts)}" if perf_parts else ""
 
-        hint_str = " │ <b>[?]</b> Help  <b>[Shift+Enter]</b> Multi-line  <b>[/]</b> Commands"
+        hint_str = " │ <b>/help</b> Help  <b>[Shift+Enter]</b> Multi-line  <b>[/]</b> Commands"
 
         return HTML(f" <b>MONIKA</b> │ Model: {model_str} │ {mode_str} │ {status_str}{perf_str}{hint_str} ")
 

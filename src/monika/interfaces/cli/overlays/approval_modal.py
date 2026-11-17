@@ -113,9 +113,56 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
     def __init__(self, action: Dict[str, Any], *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.action = action
-        self.action_id = str(action.get("id", ""))
+        self.action_id = str(action.get("action_id") or action.get("id") or "")
+        self.action_type = str(action.get("action_type") or "trade_action")
         self.description = action.get("description", "Proposed trade execution action")
-        self.params = action.get("parameters", {}) or {}
+        self.params = action.get("params") or action.get("parameters") or {}
+        if not isinstance(self.params, dict):
+            self.params = {}
+        self._expires_at_ts = self._parse_expires_at(action.get("expires_at"))
+        self._ttl_timer: Any = None
+
+    @staticmethod
+    def _parse_expires_at(raw: Any) -> Optional[float]:
+        if raw is None:
+            return None
+        if isinstance(raw, (int, float)):
+            return float(raw)
+        if isinstance(raw, str) and raw.strip():
+            try:
+                from datetime import datetime
+
+                return datetime.fromisoformat(raw.strip().replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                return None
+        return None
+
+    def on_mount(self) -> None:
+        # Fail-closed default focus: focus Deny so accidental Enter never approves capital risk
+        try:
+            self.query_one("#btn_deny", Button).focus()
+        except Exception:
+            pass
+        if self._expires_at_ts is not None:
+            self._ttl_timer = self.set_interval(1.0, self._tick_ttl)
+
+    def _tick_ttl(self) -> None:
+        import time
+
+        if self._expires_at_ts is None:
+            return
+        remaining = int(self._expires_at_ts - time.time())
+        if remaining <= 0:
+            if self._ttl_timer is not None:
+                self._ttl_timer.stop()
+            self.dismiss("deny")
+            return
+        try:
+            warn = self.query_one("#approval_warning", Static)
+            t = self._active_theme()
+            warn.update(f"[bold {t.warn}]\\[WARNING] Expires in {remaining}s. Auto-deny on timeout.[/]")
+        except Exception:
+            pass
 
     def _active_theme(self) -> ThemePack:
         try:
@@ -191,9 +238,9 @@ class ApprovalModalScreen(ModalScreen[Optional[str]]):
             )
 
             with Horizontal(id="button_bar"):
-                yield Button(r"[1] Allow Once", id="btn_allow_once", variant="success")
-                yield Button(r"[2] Allow Session (4h)", id="btn_allow_session", variant="primary")
-                yield Button(r"[3 / Esc] Deny", id="btn_deny", variant="error")
+                yield Button(r"\[1] Allow Once", id="btn_allow_once", variant="success")
+                yield Button(r"\[2] Allow Session (4h)", id="btn_allow_session", variant="primary")
+                yield Button(r"\[3 / Esc] Deny", id="btn_deny", variant="error")
 
             yield Label(
                 r"Shortcuts: \[1/a] Allow Once • \[2/s] Allow 4h • \[3/d/Esc] Deny",

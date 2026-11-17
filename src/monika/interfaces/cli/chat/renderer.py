@@ -254,14 +254,15 @@ class ChatRenderer:
 
     def render_thinking_spinner(self, text: str = "Thinking...") -> None:
         """Render in-progress thinking status indicator before first token."""
-        p = self.palette
-        sys.stdout.write(f"\r  [dim {p.thinking}]{GLYPH_THINK} {text}[/] ")
-        sys.stdout.flush()
+        if self.console.is_terminal:
+            sys.stdout.write(f"\r  {GLYPH_THINK} {text} ")
+            sys.stdout.flush()
 
     def clear_thinking_spinner(self) -> None:
         """Clear active in-progress thinking status indicator line."""
-        sys.stdout.write("\r\033[K")
-        sys.stdout.flush()
+        if self.console.is_terminal:
+            sys.stdout.write("\r\033[K")
+            sys.stdout.flush()
 
     def render_tool_start(self, tool_name: str, tool_args: Dict[str, Any]) -> None:
         """Render tool invocation tree header."""
@@ -337,20 +338,25 @@ class ChatRenderer:
 
     def render_approval_card(self, action_dict: Dict[str, Any]) -> None:
         """Render prominent HITL trade authorization request card."""
+        from rich.markup import escape as _esc
+
         p = self.palette
-        desc = action_dict.get("description", "Proposed order execution")
-        action_id = action_dict.get("id", action_dict.get("action_id", "N/A"))
-        symbol = action_dict.get("symbol", "N/A")
-        direction = action_dict.get("direction", "N/A").upper()
-        volume = action_dict.get("volume", action_dict.get("lots", "N/A"))
-        sl = action_dict.get("sl", "N/A")
-        tp = action_dict.get("tp", "N/A")
+        params = action_dict.get("params") or action_dict.get("parameters") or {}
+        if not isinstance(params, dict):
+            params = {}
+        desc = _esc(str(action_dict.get("description", "Proposed order execution")))
+        action_id = _esc(str(action_dict.get("action_id") or action_dict.get("id") or "N/A"))
+        symbol = _esc(str(params.get("symbol") or action_dict.get("symbol") or "N/A"))
+        direction = _esc(str(params.get("direction") or action_dict.get("direction") or "N/A").upper())
+        volume = _esc(str(params.get("volume") or params.get("lots") or action_dict.get("volume") or "N/A"))
+        sl = _esc(str(params.get("sl") or params.get("stop_loss") or action_dict.get("sl") or "N/A"))
+        tp = _esc(str(params.get("tp") or params.get("take_profit") or action_dict.get("tp") or "N/A"))
 
         grid = Table.grid(expand=True)
         grid.add_column(justify="left")
         grid.add_column(justify="right")
 
-        dir_color = p.success if direction == "BUY" else p.danger
+        dir_color = p.success if direction == "BUY" else (p.danger if direction == "SELL" else p.accent)
         grid.add_row(
             f"[bold {p.primary}]TRADE ACTION PROPOSAL[/]  [dim {p.muted}]ID: {action_id}[/]",
             f"Direction: [bold {dir_color}]{direction}[/]  │  Vol: [bold {p.text}]{volume} Lots[/]",

@@ -74,8 +74,8 @@ class TradingDashboard(
     BINDINGS = [
         Binding("q", "quit", "Quit", show=True),
         Binding("f1", "help", "Help", show=True),
-        Binding("f9", "emergency_kill", "Halt/Kill", show=True),
-        Binding("f8", "toggle_pause", "Pause", show=True),
+        Binding("f9", "emergency_kill_force", "Halt/Kill", show=True),
+        Binding("f8", "toggle_pause_force", "Pause", show=True),
         Binding("1", "tab_overview", "1:Overview", show=True),
         Binding("2", "tab_analysis", "2:Analysis", show=True),
         Binding("3", "tab_risk", "3:Risk", show=True),
@@ -85,7 +85,7 @@ class TradingDashboard(
         Binding("7", "tab_chat", "Chat", show=False),
         Binding("8", "tab_market", "Market", show=False),
         Binding("9", "tab_benchmark", "Benchmark", show=False),
-        Binding("f10", "quit", "Quit", show=False),
+        Binding("f10", "force_quit", "Quit", show=False),
         Binding("f2", "tab_overview", "Desk", show=False),
         Binding("f3", "tab_analysis", "Intel", show=False),
         Binding("f4", "tab_performance", "Perf", show=False),
@@ -102,7 +102,8 @@ class TradingDashboard(
         Binding("i", "install_plugin", "Install Plugin", show=False),
         Binding("colon", "focus_input", "Command Bar", show=False),
         Binding("escape", "blur_input", "Unfocus Bar", show=False),
-        Binding("ctrl+c", "quit", "Quit", show=False),
+        Binding("ctrl+c", "force_quit", "Quit", show=False),
+        Binding("ctrl+p", "command_palette", "Command Palette", show=False),
         Binding("alt+up", "dequeue", "Dequeue Buffer", show=False),
         Binding("question_mark", "help", "Help", show=False),
     ]
@@ -349,15 +350,43 @@ class TradingDashboard(
         """Trigger emergency kill switch with operator confirmation (UX-032)."""
         self.action_kill()
 
+    def action_emergency_kill_force(self) -> None:
+        """Trigger emergency kill switch via F9 regardless of input focus."""
+        self.action_kill(force_hotkey=True)
+
     async def action_toggle_pause(self) -> None:
         """Toggle pause system trading proposals (UX-032)."""
         await self.action_pause()
+
+    async def action_toggle_pause_force(self) -> None:
+        """Toggle pause system trading proposals via F8 regardless of input focus."""
+        await self.action_pause(force_hotkey=True)
+
+    async def action_force_quit(self) -> None:
+        """Exit dashboard immediately via F10/Ctrl+C regardless of input focus."""
+        self.exit()
 
     def action_help(self) -> None:
         """Open keyboard shortcuts and command palette help modal (TUI-10)."""
         from monika.interfaces.cli.overlays.help_modal import HelpModalScreen
 
         self.push_screen(HelpModalScreen())
+
+    def action_command_palette(self) -> None:
+        """Open quick command palette modal (Ctrl+P)."""
+        from monika.interfaces.cli.overlays.command_palette import CommandPaletteModalScreen
+
+        def _on_palette_selected(cmd: Optional[str]) -> None:
+            if not cmd:
+                return
+            try:
+                inp = self.query_one("#cmd_input", Input)
+                inp.value = cmd
+                inp.focus()
+            except Exception:
+                pass
+
+        self.push_screen(CommandPaletteModalScreen(), callback=_on_palette_selected)
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
         """Handle interactive command bar input, routing help commands to HelpModalScreen."""

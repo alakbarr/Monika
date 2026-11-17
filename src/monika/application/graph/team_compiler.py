@@ -189,7 +189,16 @@ class TeamCompiler:
     @classmethod
     def load_desk_config(cls, desk_id: str) -> Optional[DeskConfig]:
         """Loads and validates desk configuration from YAML."""
-        yaml_path = PRESETS_DIR / f"{desk_id}.yaml"
+        import re
+
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", str(desk_id)):
+            logger.warning(f"Invalid desk_id rejected: {desk_id!r}")
+            return None
+        presets_root = PRESETS_DIR.resolve()
+        yaml_path = (presets_root / f"{desk_id}.yaml").resolve()
+        if not yaml_path.is_relative_to(presets_root):
+            logger.warning(f"Path traversal rejected for desk_id: {desk_id!r}")
+            return None
         if not yaml_path.exists():
             logger.warning(f"Desk preset '{desk_id}' not found at {yaml_path}")
             return None

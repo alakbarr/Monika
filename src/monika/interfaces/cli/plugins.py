@@ -55,7 +55,25 @@ def handle_plugin_command(args) -> int:
         return 1
 
 
+def _mask_plugin_config(obj: Any) -> Any:
+    """Recursively mask sensitive keys in plugin configuration before terminal output."""
+    if isinstance(obj, dict):
+        masked: dict[str, Any] = {}
+        for k, v in obj.items():
+            kl = str(k).lower()
+            if any(tok in kl for tok in ("key", "secret", "token", "password", "passphrase", "webhook", "url")):
+                masked[k] = "********" if v else ""
+            else:
+                masked[k] = _mask_plugin_config(v)
+        return masked
+    if isinstance(obj, list):
+        return [_mask_plugin_config(i) for i in obj]
+    return obj
+
+
 def _create_engine(settings: Optional[dict] = None) -> PluginEngine:
+    from monika.core.paths import get_repo_root
+
     cfg = settings or load_all_config()
     engine = PluginEngine()
     # Discover installed plugins without starting full runtime loops
@@ -64,10 +82,11 @@ def _create_engine(settings: Optional[dict] = None) -> PluginEngine:
 
     plugins_cfg = cfg.get("plugins", {})
     auto_dirs = plugins_cfg.get("directories", ["plugins", "custom_plugins"])
+    repo_root = str(get_repo_root())
     for d in auto_dirs:
         import os
 
-        abs_d = d if os.path.isabs(d) else os.path.join(os.getcwd(), d)
+        abs_d = d if os.path.isabs(d) else os.path.join(repo_root, d)
         for dir_plugin in engine.discover_directory_plugins(abs_d):
             engine.register_plugin_instance(dir_plugin)
 
@@ -123,7 +142,11 @@ def cmd_plugin_list(args) -> int:
 
 
 def cmd_plugin_install(args) -> int:
-    """Install a plugin package via pip and verify entry points."""
+    """Install a plugin package via pip (validated against security kill list) and verify entry points."""
+    from rich.markup import escape
+
+    from monika.application.plugins.engine.installer import run_pip_install, validate_package_spec
+
     target = getattr(args, "package_name", None)
     if not target:
         console.print("[red]Error: Package name required. Usage: monika plugin install <name>[/red]")
@@ -131,18 +154,36 @@ def cmd_plugin_install(args) -> int:
 
     package_name = (
         target
-        if target.startswith("monika-plugin-") or "/" in target or target.endswith(".whl")
+        if target.startswith("monika-plugin-") or "/" in target or "\\" in target or target.endswith(".whl")
         else f"monika-plugin-{target}"
     )
-    console.print(f"[bold cyan]Installing Monika plugin package:[/] [bold]{package_name}[/]")
 
-    cmd = [sys.executable, "-m", "pip", "install", package_name]
-    res = subprocess.run(cmd)
-    if res.returncode != 0:
-        console.print(f"[bold red]Installation failed for {package_name}[/]")
-        return res.returncode
+    is_valid, err_msg = validate_package_spec(package_name)
+    if not is_valid:
+        console.print(f"[bold red]Security validation failed: {escape(err_msg)}[/]")
+        return 1
 
-    console.print(f"[bold green]Successfully installed {package_name}![/]")
+    if not getattr(args, "yes", False):
+        if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
+            from rich.prompt import Confirm
+
+            if not Confirm.ask(
+                f"Install plugin package '{escape(package_name)}' via pip (executes package build hooks)?",
+                default=False,
+            ):
+                console.print("[yellow]Plugin installation aborted by operator.[/]")
+                return 1
+        else:
+            console.print("[red]Non-interactive plugin install requires '-y' / '--yes'.[/red]")
+            return 1
+
+    console.print(f"[bold cyan]Installing Monika plugin package:[/] [bold]{escape(package_name)}[/]")
+    ok, output = run_pip_install(package_name)
+    if not ok:
+        console.print(f"[bold red]Installation failed for {escape(package_name)}: {escape(output[:300])}[/]")
+        return 1
+
+    console.print(f"[bold green]Successfully installed {escape(package_name)}![/]")
     console.print("\n[cyan]Verifying discovered entry points...[/]")
 
     engine = _create_engine()
@@ -150,7 +191,9 @@ def cmd_plugin_install(args) -> int:
     if matching:
         console.print(f"[green]Discovered {len(matching)} pip plugin(s):[/]")
         for p in matching:
-            console.print(f"  - [bold]{p.metadata.id}[/] ({p.metadata.name} v{p.metadata.version})")
+            console.print(
+                f"  - [bold]{escape(p.metadata.id)}[/] ({escape(p.metadata.name)} v{escape(p.metadata.version)})"
+            )
     else:
         console.print(
             "[yellow]Note: No 'monika.plugins' entry_points found in package. Ensure package implements entry points.[/]"
@@ -162,23 +205,40 @@ def cmd_plugin_install(args) -> int:
 
 def cmd_plugin_uninstall(args) -> int:
     """Uninstall a plugin package via pip."""
+    from rich.markup import escape
+
+    from monika.application.plugins.engine.installer import run_pip_uninstall
+
     target = getattr(args, "package_name", None)
     if not target:
         console.print("[red]Error: Package name required. Usage: monika plugin uninstall <name>[/red]")
         return 1
 
     package_name = target if target.startswith("monika-plugin-") else f"monika-plugin-{target}"
-    console.print(f"[bold yellow]Uninstalling plugin package:[/] [bold]{package_name}[/]")
+    if not getattr(args, "yes", False):
+        if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
+            from rich.prompt import Confirm
 
-    cmd = [sys.executable, "-m", "pip", "uninstall", "-y", package_name]
-    res = subprocess.run(cmd)
-    if res.returncode == 0:
-        console.print(f"[bold green]Successfully uninstalled {package_name}![/]")
-    return res.returncode
+            if not Confirm.ask(f"Uninstall plugin package '{escape(package_name)}'?", default=False):
+                console.print("[yellow]Plugin uninstall aborted by operator.[/]")
+                return 1
+        else:
+            console.print("[red]Non-interactive plugin uninstall requires '-y' / '--yes'.[/red]")
+            return 1
+
+    console.print(f"[bold yellow]Uninstalling plugin package:[/] [bold]{escape(package_name)}[/]")
+    ok, output = run_pip_uninstall(package_name)
+    if ok:
+        console.print(f"[bold green]Successfully uninstalled {escape(package_name)}![/]")
+        return 0
+    console.print(f"[bold red]Failed to uninstall {escape(package_name)}: {escape(output[:300])}[/]")
+    return 1
 
 
 def cmd_plugin_info(args) -> int:
     """Show detailed metadata and configuration schema for a specific plugin."""
+    from rich.markup import escape
+
     target_id = getattr(args, "package_name", None)
     if not target_id:
         console.print("[red]Error: Plugin ID required. Usage: monika plugin info <plugin_id>[/red]")
@@ -187,28 +247,31 @@ def cmd_plugin_info(args) -> int:
     engine = _create_engine()
     plugin = engine.get_plugin(target_id)
     if not plugin:
-        console.print(f"[red]Plugin '{target_id}' not found in active registries.[/red]")
+        console.print(f"[red]Plugin '{escape(target_id)}' not found in active registries.[/red]")
         return 1
 
     meta = plugin.metadata
-    info_text = f"""[bold cyan]Plugin ID:[/] {meta.id}
-[bold cyan]Name:[/] {meta.name} (v{meta.version})
-[bold cyan]Category:[/] {meta.category.value if hasattr(meta.category, "value") else meta.category}
-[bold cyan]Origin:[/] {meta.origin.value if hasattr(meta.origin, "value") else meta.origin}
-[bold cyan]Author:[/] {meta.author or "Unknown"}
+    masked_cfg = _mask_plugin_config(plugin.config)
+    info_text = f"""[bold cyan]Plugin ID:[/] {escape(str(meta.id))}
+[bold cyan]Name:[/] {escape(str(meta.name))} (v{escape(str(meta.version))})
+[bold cyan]Category:[/] {escape(str(meta.category.value if hasattr(meta.category, "value") else meta.category))}
+[bold cyan]Origin:[/] {escape(str(meta.origin.value if hasattr(meta.origin, "value") else meta.origin))}
+[bold cyan]Author:[/] {escape(str(meta.author or "Unknown"))}
 [bold cyan]Is Core:[/] {meta.is_core}
-[bold cyan]Status:[/] {plugin.status}
-[bold cyan]Description:[/] {meta.description or "No description provided."}
-[bold cyan]Dependencies:[/] {", ".join(meta.dependencies) if meta.dependencies else "None"}
-[bold cyan]Required Packages:[/] {", ".join(meta.required_packages) if meta.required_packages else "None"}
-[bold cyan]Current Config:[/] {plugin.config}
+[bold cyan]Status:[/] {escape(str(plugin.status))}
+[bold cyan]Description:[/] {escape(str(meta.description or "No description provided."))}
+[bold cyan]Dependencies:[/] {escape(", ".join(meta.dependencies) if meta.dependencies else "None")}
+[bold cyan]Required Packages:[/] {escape(", ".join(meta.required_packages) if meta.required_packages else "None")}
+[bold cyan]Current Config:[/] {escape(str(masked_cfg))}
 """
-    console.print(Panel(info_text.strip(), title=f"Plugin Info: {meta.id}", border_style="cyan"))
+    console.print(Panel(info_text.strip(), title=f"Plugin Info: {escape(str(meta.id))}", border_style="cyan"))
     return 0
 
 
 def cmd_plugin_enable(args) -> int:
     """Enable a plugin by ID."""
+    from rich.markup import escape
+
     plugin_id = getattr(args, "plugin_name", None) or getattr(args, "target", None)
     if not plugin_id:
         console.print("[red]Error: Plugin ID is required to enable (e.g. monika plugin enable discord_alert)[/red]")
@@ -218,19 +281,24 @@ def cmd_plugin_enable(args) -> int:
 
     plugins = list_all_plugins_status()
     target = next((p for p in plugins if p["id"] == plugin_id), None)
-    category = target["category"] if target else "middleware"
+    if target is None:
+        console.print(f"[bold red]Plugin '{escape(plugin_id)}' not found in registered plugins.[/]")
+        return 1
+    category = target["category"]
 
     ok, msg = toggle_plugin_state(plugin_id, category, True)
     if ok:
-        console.print(f"[bold green]Successfully enabled plugin '{plugin_id}'[/]")
+        console.print(f"[bold green]Successfully enabled plugin '{escape(plugin_id)}'[/]")
         return 0
     else:
-        console.print(f"[bold red]Failed to enable plugin '{plugin_id}': {msg}[/]")
+        console.print(f"[bold red]Failed to enable plugin '{escape(plugin_id)}': {escape(msg)}[/]")
         return 1
 
 
 def cmd_plugin_disable(args) -> int:
     """Disable a plugin by ID."""
+    from rich.markup import escape
+
     plugin_id = getattr(args, "plugin_name", None) or getattr(args, "target", None)
     if not plugin_id:
         console.print("[red]Error: Plugin ID is required to disable (e.g. monika plugin disable discord_alert)[/red]")
@@ -240,12 +308,15 @@ def cmd_plugin_disable(args) -> int:
 
     plugins = list_all_plugins_status()
     target = next((p for p in plugins if p["id"] == plugin_id), None)
-    category = target["category"] if target else "middleware"
+    if target is None:
+        console.print(f"[bold red]Plugin '{escape(plugin_id)}' not found in registered plugins.[/]")
+        return 1
+    category = target["category"]
 
     ok, msg = toggle_plugin_state(plugin_id, category, False)
     if ok:
-        console.print(f"[bold yellow]Successfully disabled plugin '{plugin_id}'[/]")
+        console.print(f"[bold yellow]Successfully disabled plugin '{escape(plugin_id)}'[/]")
         return 0
     else:
-        console.print(f"[bold red]Failed to disable plugin '{plugin_id}': {msg}[/]")
+        console.print(f"[bold red]Failed to disable plugin '{escape(plugin_id)}': {escape(msg)}[/]")
         return 1

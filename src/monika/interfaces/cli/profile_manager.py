@@ -48,14 +48,38 @@ class ProfileManager:
                 pass
         return "default"
 
+    @staticmethod
+    def _validate_profile_name(name: str, *, allow_default: bool = False) -> str:
+        import re
+        from pathlib import Path
+
+        clean_name = name.strip().lower()
+        if clean_name == "default":
+            if not allow_default:
+                raise ValueError("Profile name 'default' is reserved.")
+            return clean_name
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", clean_name):
+            raise ValueError(f"Invalid profile name '{name}'. Must match ^[a-z0-9][a-z0-9_-]{{0,63}}$.")
+        return clean_name
+
+    def _safe_profile_dir(self, clean_name: str) -> str:
+        from pathlib import Path
+
+        root = Path(self.root_dir).resolve()
+        target = (root / clean_name).resolve()
+        if not target.is_relative_to(root) or target == root:
+            raise ValueError(f"Security error: profile path '{clean_name}' escapes profiles root.")
+        return str(target)
+
     def set_active_profile(self, name: str) -> bool:
         """Switches active profile to the given name."""
-        clean_name = name.strip().lower()
+        clean_name = self._validate_profile_name(name, allow_default=True)
         if clean_name != "default":
-            profile_dir = os.path.join(self.root_dir, clean_name)
+            profile_dir = self._safe_profile_dir(clean_name)
             if not os.path.exists(profile_dir):
                 raise FileNotFoundError(f"Profile '{clean_name}' does not exist at {profile_dir}")
 
+        os.makedirs(self.root_dir, exist_ok=True)
         with open(self.active_marker_file, "w", encoding="utf-8") as f:
             f.write(clean_name)
         logger.info(f"Switched active profile to: {clean_name}")
@@ -63,15 +87,18 @@ class ProfileManager:
 
     def list_profiles(self) -> List[ProfileInfo]:
         """Lists all existing profiles."""
+        from monika.core.paths import get_repo_root
+
+        repo_root = str(get_repo_root())
         active_name = self.get_active_profile_name()
         profiles = [
             ProfileInfo(
                 name="default",
                 is_active=(active_name == "default"),
-                path="config/settings.yaml",
-                has_settings=True,
-                has_env=os.path.exists(".env"),
-                has_data=os.path.exists("data"),
+                path=os.path.join(repo_root, "config", "settings.yaml"),
+                has_settings=os.path.exists(os.path.join(repo_root, "config", "settings.yaml")),
+                has_env=os.path.exists(os.path.join(repo_root, ".env")),
+                has_data=os.path.exists(os.path.join(repo_root, "data")),
             )
         ]
 
@@ -96,11 +123,8 @@ class ProfileManager:
 
     def create_profile(self, name: str, clone_from: Optional[str] = None) -> str:
         """Creates a new isolated profile directory with settings, data dir, and isolated .env."""
-        clean_name = name.strip().lower()
-        if clean_name == "default":
-            raise ValueError("Profile name 'default' is reserved.")
-
-        p_dir = os.path.join(self.root_dir, clean_name)
+        clean_name = self._validate_profile_name(name, allow_default=False)
+        p_dir = self._safe_profile_dir(clean_name)
         if os.path.exists(p_dir):
             raise FileExistsError(f"Profile '{clean_name}' already exists.")
 
@@ -113,8 +137,9 @@ class ProfileManager:
         repo_root = str(get_repo_root())
         source_cfg = os.path.join(repo_root, "config", "settings.yaml")
 
-        if clone_from and clone_from != "default":
-            source_dir = os.path.join(self.root_dir, clone_from)
+        if clone_from and clone_from.strip().lower() != "default":
+            clean_clone = self._validate_profile_name(clone_from, allow_default=False)
+            source_dir = self._safe_profile_dir(clean_clone)
             clone_cfg = os.path.join(source_dir, "settings.yaml")
             if os.path.exists(clone_cfg):
                 source_cfg = clone_cfg
@@ -134,11 +159,8 @@ class ProfileManager:
 
     def delete_profile(self, name: str) -> bool:
         """Deletes an isolated profile directory."""
-        clean_name = name.strip().lower()
-        if clean_name == "default":
-            raise ValueError("Cannot delete 'default' profile.")
-
-        p_dir = os.path.join(self.root_dir, clean_name)
+        clean_name = self._validate_profile_name(name, allow_default=False)
+        p_dir = self._safe_profile_dir(clean_name)
         if not os.path.exists(p_dir):
             raise FileNotFoundError(f"Profile '{clean_name}' not found.")
 
@@ -151,11 +173,23 @@ class ProfileManager:
         logger.info(f"Deleted profile '{clean_name}'")
         return True
 
-    def export_profile(self, name: str, export_zip_path: str) -> str:
-        """Exports profile directory to a zip archive."""
+    @staticmethod
+    def _is_secret_file(filename: str, rel_path: str) -> bool:
+        low_name = filename.lower()
+        low_rel = rel_path.replace("\\", "/").lower()
+        if low_name == ".env" or (low_name.startswith(".env.") and low_name != ".env.example"):
+            return True
+        if low_name.endswith((".key", ".pem")) or "credentials" in low_name:
+            return True
+        if low_rel.startswith("vault/") or "/vault/" in low_rel:
+            return True
+        return False
+
+    def export_profile(self, name: str, export_zip_path: str, *, include_secrets: bool = False) -> str:
+        """Exports profile directory to a zip archive (excluding secrets by default)."""
         import zipfile
 
-        clean_name = name.strip().lower()
+        clean_name = self._validate_profile_name(name, allow_default=True)
         from monika.core.paths import get_repo_root
 
         repo_root = str(get_repo_root())
@@ -172,11 +206,13 @@ class ProfileManager:
                         for file in files:
                             file_path = os.path.join(root, file)
                             arcname = os.path.join("data", os.path.relpath(file_path, default_data))
+                            if not include_secrets and self._is_secret_file(file, arcname):
+                                continue
                             zipf.write(file_path, arcname)
             logger.info(f"Exported profile 'default' to {export_zip_path}")
             return export_zip_path
 
-        p_dir = os.path.join(self.root_dir, clean_name)
+        p_dir = self._safe_profile_dir(clean_name)
         if not os.path.exists(p_dir):
             raise FileNotFoundError(f"Profile '{clean_name}' does not exist.")
 
@@ -185,6 +221,8 @@ class ProfileManager:
                 for file in files:
                     file_path = os.path.join(root, file)
                     arcname = os.path.relpath(file_path, p_dir)
+                    if not include_secrets and self._is_secret_file(file, arcname):
+                        continue
                     zipf.write(file_path, arcname)
 
         logger.info(f"Exported profile '{clean_name}' to {export_zip_path}")
@@ -197,11 +235,9 @@ class ProfileManager:
         if not os.path.exists(zip_path):
             raise FileNotFoundError(f"Zip archive not found: {zip_path}")
 
-        target_name = (new_name or os.path.splitext(os.path.basename(zip_path))[0]).strip().lower()
-        if target_name == "default":
-            raise ValueError("Cannot import as 'default' profile name.")
-
-        target_dir = os.path.abspath(os.path.join(self.root_dir, target_name))
+        raw_name = new_name or os.path.splitext(os.path.basename(zip_path))[0]
+        target_name = self._validate_profile_name(raw_name, allow_default=False)
+        target_dir = self._safe_profile_dir(target_name)
         if os.path.exists(target_dir):
             raise FileExistsError(f"Profile '{target_name}' already exists.")
 

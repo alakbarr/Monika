@@ -159,7 +159,8 @@ def show_auth_status() -> int:
 
     # 1. Z.AI / GLM
     zai_key = vault.get_secret("ZAI_API_KEY") or vault.get_secret("GLM_API_KEY")
-    if zai_key:
+    zai_oauth = get_oauth_tokens("zai")
+    if zai_key or (isinstance(zai_oauth, dict) and zai_oauth.get("api_key")):
         zai_status = f"[{GREEN}]ACTIVE (Configured)[/]"
         zai_expiry = f"[{MUTED}]Subscription API Key[/]"
         zai_detail = f"[{MUTED}]Z.AI Coding Plan / PaaS[/]"
@@ -171,7 +172,8 @@ def show_auth_status() -> int:
 
     # 2. OpenCode Go ($10/mo Multi-Model)
     opencode_key = vault.get_secret("OPENCODE_API_KEY") or os.getenv("OPENCODE_API_KEY")
-    if opencode_key:
+    oc_oauth = get_oauth_tokens("opencode")
+    if opencode_key or (isinstance(oc_oauth, dict) and oc_oauth.get("api_key")):
         oc_status = f"[{GREEN}]ACTIVE (Configured)[/]"
         oc_expiry = f"[{MUTED}]Subscription API Key[/]"
         oc_detail = f"[{MUTED}]OpenCode Go / Zen API[/]"
@@ -261,6 +263,20 @@ def show_auth_status() -> int:
         cx_expiry = "—"
         cx_detail = "Run 'monika auth login codex'"
     table.add_row("ChatGPT", "OpenAI Codex OAuth", cx_status, cx_expiry, cx_detail)
+
+    # 6. Claude Agent SDK CLI
+    import shutil
+
+    claude_bin = shutil.which("claude")
+    if claude_bin:
+        ca_status = f"[{CYAN}]CLI DETECTED[/]"
+        ca_expiry = f"[{MUTED}]External CLI[/]"
+        ca_detail = f"Binary: {claude_bin}"
+    else:
+        ca_status = f"[{MUTED}]NOT INSTALLED[/]"
+        ca_expiry = "—"
+        ca_detail = "Install 'claude' CLI for Claude Agent SDK"
+    table.add_row("Claude Agent", "Claude Agent SDK CLI", ca_status, ca_expiry, ca_detail)
 
     console.print(table)
 
@@ -391,28 +407,28 @@ def _login_opencode(api_key: Optional[str] = None, no_input: bool = False) -> in
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             if resp.status == 200:
-                vault.set_secret("OPENCODE_API_KEY", key)
+                vault.set_secret("OPENCODE_API_KEY", key, persist_to_os=True)
                 save_oauth_tokens("opencode", {"api_key": key, "source": "opencode_go_subscription"})
                 console.print(f"{stamp_ok('SUCCESS')} OpenCode Go credentials saved and verified successfully!\n")
                 return 0
     except urllib.error.HTTPError as err:
         console.print(f"{stamp_err('VALIDATION FAILED')} OpenCode returned HTTP {err.code}: {err.reason}")
-        if no_input:
+        if no_input or not sys.stdin or not sys.stdin.isatty():
             return 1
         ans = input("Save key anyway without online verification? [y/N]: ").strip().lower()
         if ans in ("y", "yes"):
-            vault.set_secret("OPENCODE_API_KEY", key)
+            vault.set_secret("OPENCODE_API_KEY", key, persist_to_os=True)
             save_oauth_tokens("opencode", {"api_key": key, "source": "opencode_go_subscription"})
             console.print(f"{stamp_ok('SAVED')} Key saved to CredentialVault.\n")
             return 0
         return 1
     except Exception as exc:
         console.print(f"{stamp_err('CONNECTION FAILED')} Could not connect to OpenCode: {exc}")
-        if no_input:
+        if no_input or not sys.stdin or not sys.stdin.isatty():
             return 1
         ans = input("Save key anyway without online verification? [y/N]: ").strip().lower()
         if ans in ("y", "yes"):
-            vault.set_secret("OPENCODE_API_KEY", key)
+            vault.set_secret("OPENCODE_API_KEY", key, persist_to_os=True)
             save_oauth_tokens("opencode", {"api_key": key, "source": "opencode_go_subscription"})
             console.print(f"{stamp_ok('SAVED')} Key saved to CredentialVault.\n")
             return 0
@@ -441,7 +457,7 @@ def _login_zai() -> int:
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             if resp.status == 200:
-                vault.set_secret("ZAI_API_KEY", key)
+                vault.set_secret("ZAI_API_KEY", key, persist_to_os=True)
                 save_oauth_tokens("zai", {"api_key": key, "source": "manual_login"})
                 console.print(f"{stamp_ok('SUCCESS')} Z.AI / GLM credentials saved and verified successfully!\n")
                 return 0
@@ -486,16 +502,23 @@ def _login_claude() -> int:
         console.print(f"{stamp_err('ABORTED')} No authorization code provided.")
         return 1
 
-    # Extract code and verify PKCE state if full URL was pasted
+    # Extract code and verify PKCE state if full URL or code#state was pasted
     code = code_or_url
     if "code=" in code_or_url:
         parsed = urllib.parse.urlparse(code_or_url)
         params = urllib.parse.parse_qs(parsed.query)
-        returned_state = params.get("state", [None])[0]
-        if returned_state is not None and not secrets.compare_digest(returned_state, expected_state):
-            console.print(f"{stamp_err('ABORTED')} OAuth PKCE state mismatch.")
+        frag_params = urllib.parse.parse_qs(parsed.fragment)
+        returned_state = params.get("state", [None])[0] or frag_params.get("state", [None])[0]
+        if returned_state is None or not secrets.compare_digest(returned_state, expected_state):
+            console.print(f"{stamp_err('ABORTED')} OAuth PKCE state missing or mismatch.")
             return 1
         code = params.get("code", [code_or_url])[0]
+    elif "#" in code_or_url:
+        raw_code, _, returned_state = code_or_url.partition("#")
+        if not returned_state or not secrets.compare_digest(returned_state.strip(), expected_state):
+            console.print(f"{stamp_err('ABORTED')} OAuth PKCE state mismatch.")
+            return 1
+        code = raw_code.strip()
 
     console.print(f"{stamp_info('EXCHANGING')} Swapping code for access tokens...")
     tokens = exchange_code_for_token(code, verifier)
@@ -644,6 +667,12 @@ def logout_provider(provider: Optional[str]) -> int:
         "antigravity": "antigravity",
         "agy": "antigravity",
     }
+    if p in ("claude_agent", "claude-agent", "ca"):
+        console.print(
+            f"{stamp_info('INFO')} Claude Agent SDK uses the external `claude` CLI session. "
+            "Run `claude auth logout` to sign out."
+        )
+        return 0
     if p == "gemini":
         console.print(
             f"{stamp_info('INFO')} Gemini API keys (`GEMINI_API_KEY` / `GEMINI_API_KEYS`) are managed in `.env` / vault, "

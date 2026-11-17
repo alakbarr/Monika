@@ -25,25 +25,53 @@ DEFAULT_API_URL = (
 )
 
 
+def _get_cli_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("monika-trading-agent")
+    except Exception:
+        return "1.0.0"
+
+
 class MonikaArgumentParser(argparse.ArgumentParser):
-    """Custom argument parser providing fuzzy suggestions for command typos."""
+    """Custom argument parser providing fuzzy suggestions and styled Rich error panels."""
 
     def error(self, message: str) -> NoReturn:
         m = re.search(r"invalid choice:\s*'([^']+)'\s*\(choose from (.*?)\)", message)
+        suggestion = ""
         if m:
             typo = m.group(1)
             choices = [c.strip().strip("'") for c in m.group(2).split(",")]
             matches = difflib.get_close_matches(typo, choices, n=2, cutoff=0.5)
-            suggestion = f"\nDid you mean: {', '.join(matches)}?" if matches else ""
-            sys.stderr.write(
-                f"monika: error: '{typo}' is not a valid command.{suggestion}\nRun 'python -m monika.interfaces.cli.main --help' to view all commands.\n"
+            if matches:
+                suggestion = f"\nDid you mean: {', '.join(matches)}?"
+            err_msg = f"monika: error: '{typo}' is not a valid command.{suggestion}"
+        else:
+            err_msg = f"monika: error: {message}"
+
+        try:
+            from rich.console import Console
+            from rich.markup import escape
+            from rich.panel import Panel
+            from monika.interfaces.cli.theme import BEAR_LOSS, get_ledger_box
+
+            err_console = Console(stderr=True, no_color=bool(os.environ.get("NO_COLOR", "")))
+            panel = Panel(
+                f"{escape(err_msg)}\n\nRun 'monika --help' to view all commands.",
+                title=f"[bold {BEAR_LOSS}]CLI ERROR[/]",
+                border_style=BEAR_LOSS,
+                box=get_ledger_box(),
             )
-            sys.exit(2)
-        super().error(message)
+            err_console.print(panel)
+        except Exception:
+            sys.stderr.write(f"{err_msg}\nRun 'monika --help' to view all commands.\n")
+        self.exit(2)
 
 
 def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
-    parser = MonikaArgumentParser(description="AI Trading Agent CLI Interface")
+    parser = MonikaArgumentParser(prog="monika", description="AI Trading Agent CLI Interface")
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {_get_cli_version()}")
     parser.add_argument(
         "-p",
         "--profile",
@@ -54,23 +82,42 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--no-daemon", action="store_true", default=False, help="Disable auto-spawning trading daemon if not running"
     )
+    parser.add_argument("--json", action="store_true", default=False, help="Emit pure machine-readable JSON to stdout")
+    parser.add_argument(
+        "--no-color", action="store_true", default=False, help="Disable ANSI color output (honors NO_COLOR)"
+    )
+    parser.add_argument(
+        "--no-input", action="store_true", default=False, help="Fail closed instead of waiting on interactive prompts"
+    )
     subparsers = parser.add_subparsers(dest="command", help="Administrative subcommands")
 
-    # Command: run (default)
+    # Command: run
     run_parser = subparsers.add_parser("run", help="Start the trading agent daemon")
     run_parser.add_argument(
-        "--mode", type=str, choices=["live", "paper"], default="paper", help="Trading execution mode"
+        "--mode", type=str, choices=["live", "paper"], default=argparse.SUPPRESS, help="Trading execution mode"
     )
     run_parser.add_argument(
-        "--confirm-live", action="store_true", default=False, help="Explicit acknowledgement for live trading mode"
+        "--confirm-live",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Explicit acknowledgement for live trading mode",
     )
-    run_parser.add_argument("--config", type=str, default=None, help="Optional custom path to settings.yaml")
+    run_parser.add_argument(
+        "--auto-execute",
+        action="store_true",
+        default=False,
+        help="Enable autonomous execution when starting live mode",
+    )
+    run_parser.add_argument(
+        "--config", type=str, default=argparse.SUPPRESS, help="Optional custom path to settings.yaml"
+    )
 
     # Command: status
     status_parser = subparsers.add_parser("status", help="Show system status, flags, and open positions")
     status_parser.add_argument(
         "--no-daemon", action="store_true", default=False, help="Disable auto-spawning trading daemon if not running"
     )
+    status_parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output JSON")
 
     # Command: pause
     subparsers.add_parser("pause", help="Pause all new trading proposals")
@@ -78,6 +125,12 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     # Command: resume
     resume_parser = subparsers.add_parser("resume", help="Resume trading (clears pause flags)")
     resume_parser.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation")
+    resume_parser.add_argument(
+        "--clear-kill-switch",
+        action="store_true",
+        default=False,
+        help="Explicitly clear an active emergency kill switch flag",
+    )
 
     # Command: kill
     kill_parser = subparsers.add_parser("kill", help="Trigger emergency kill switch")
@@ -95,6 +148,8 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     positions_parser.add_argument(
         "--no-daemon", action="store_true", default=False, help="Disable auto-spawning trading daemon if not running"
     )
+    positions_parser.add_argument("--paper", action="store_true", default=False, help="List paper positions only")
+    positions_parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output JSON")
 
     # Command: unsuspend
     unsuspend_parser = subparsers.add_parser("unsuspend", help="Unsuspend symbols blocked by streak losses")
@@ -110,7 +165,17 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
         "--theme",
         type=str,
         default=None,
-        choices=["retro_vintage", "modern_dark", "high_contrast", "daylight"],
+        choices=[
+            "retro_vintage",
+            "modern_dark",
+            "high_contrast",
+            "daylight",
+            "obsidian",
+            "swiss_precision_v5",
+            "alabaster",
+            "light",
+            "no_color",
+        ],
         help="TUI color theme",
     )
     tui_parser.add_argument(
@@ -224,6 +289,15 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     doctor_parser.add_argument(
         "-v", "--verbose", action="store_true", default=False, help="Show verbose diagnostic details"
     )
+    doctor_parser.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help="Output diagnostics as pure JSON"
+    )
+
+    # Command: completion
+    comp_parser = subparsers.add_parser("completion", help="Generate shell completion script")
+    comp_parser.add_argument(
+        "shell", choices=["bash", "zsh", "fish", "powershell"], help="Target shell for completion script"
+    )
 
     # Command: setup
     setup_parser = subparsers.add_parser("setup", help="Launch interactive onboarding setup wizard")
@@ -231,7 +305,7 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
     setup_parser.add_argument(
         "--section",
         type=str,
-        choices=["all", "mt5", "db", "llm", "risk"],
+        choices=["all", "mt5", "db", "llm", "risk", "telegram"],
         default="all",
         help="Configure specific section only",
     )
@@ -474,18 +548,25 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
         parsed.command = "ask"
         parsed.question = [parsed.query]
 
+    if getattr(parsed, "no_color", False):
+        os.environ["NO_COLOR"] = "1"
+
     if getattr(parsed, "profile", None):
         from monika.interfaces.cli.profile_manager import ProfileManager
 
         pm = ProfileManager()
-        pm.set_active_profile(parsed.profile)
-        p_cfg = pm.get_settings_path_for_active()
-        if p_cfg and not getattr(parsed, "config", None):
-            parsed.config = p_cfg
+        clean_prof = pm._validate_profile_name(parsed.profile, allow_default=True)
+        if clean_prof != "default":
+            prof_dir = pm._safe_profile_dir(clean_prof)
+            if not os.path.exists(prof_dir):
+                raise FileNotFoundError(f"Profile '{clean_prof}' does not exist at {prof_dir}")
+            p_cfg = os.path.join(prof_dir, "settings.yaml")
+            if os.path.exists(p_cfg) and not getattr(parsed, "config", None):
+                parsed.config = p_cfg
         # Isolate MT5 common files directory per profile
         if os.environ.get("MT5_COMMON_FILES_PATH"):
             os.environ["MT5_COMMON_FILES_PATH"] = os.path.join(
-                os.environ["MT5_COMMON_FILES_PATH"], "profiles", parsed.profile
+                os.environ["MT5_COMMON_FILES_PATH"], "profiles", clean_prof
             )
 
     if not parsed.command:

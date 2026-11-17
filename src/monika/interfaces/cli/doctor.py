@@ -37,22 +37,50 @@ logger = logging.getLogger("Monika.Interfaces.CLI.Doctor")
 class SystemDoctor(CoreSystemDoctor):
     """CLI specialization of SystemDoctor that renders rich terminal reports."""
 
-    def render_report(self) -> int:
-        """Render rich console report. Returns exit code (0 if OK/WARN, 1 if any FAIL)."""
+    def render_report(self, *, json_output: bool = False) -> int:
+        """Render rich console report (or pure JSON). Returns exit code (0 if OK/WARN, 1 if any FAIL)."""
+        has_fail = any(item.status not in ("OK", "FIXED", "WARN", "INFO") for item in self.diagnostics)
+        if json_output:
+            import json
+            import sys
+
+            payload = {
+                "healthy": not has_fail,
+                "diagnostics": [
+                    {
+                        "category": item.category,
+                        "name": item.name,
+                        "status": item.status,
+                        "message": item.message,
+                        "details": item.details,
+                    }
+                    for item in self.diagnostics
+                ],
+            }
+            sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+            return 1 if has_fail else 0
+
+        from rich.markup import escape
         from rich.table import Table
 
         console = get_console()
+        is_compact = console.width < 85
         table = Table(
             title=f"[{PHOSPHOR_AMBER}]MONIKA SYSTEM DOCTOR (UNIFIED DIAGNOSTIC REPORT)[/]",
             box=LEDGER_BOX,
             header_style=f"bold {PHOSPHOR_AMBER}",
         )
-        table.add_column("Category", style=f"bold {BRASS}", width=14)
-        table.add_column("Component", style=PAPER, width=24)
-        table.add_column("Status", justify="center", width=12)
-        table.add_column("Message", style=PAPER)
+        if is_compact:
+            table.add_column("Cat", style=f"bold {BRASS}", width=8, no_wrap=True)
+            table.add_column("Check", style=PAPER, width=14, no_wrap=True)
+            table.add_column("Stat", justify="center", width=8, no_wrap=True)
+            table.add_column("Details", style=PAPER, no_wrap=False, ratio=3)
+        else:
+            table.add_column("Category", style=f"bold {BRASS}", width=14)
+            table.add_column("Component", style=PAPER, width=24)
+            table.add_column("Status", justify="center", width=12)
+            table.add_column("Message", style=PAPER, no_wrap=False, ratio=3)
 
-        has_fail = False
         for item in self.diagnostics:
             if item.status == "OK":
                 st = stamp_ok("PASS")
@@ -64,11 +92,15 @@ class SystemDoctor(CoreSystemDoctor):
                 st = stamp_info("INFO")
             else:
                 st = stamp_err("FAIL")
-                has_fail = True
 
-            table.add_row(item.category, item.name, st, item.message)
-            if self.verbose and item.details:
-                table.add_row("", "", "", f"[dim]{item.details}[/]")
+            table.add_row(
+                escape(str(item.category)),
+                escape(str(item.name)),
+                st,
+                escape(str(item.message)),
+            )
+            if item.details and (self.verbose or item.status in ("FAIL", "WARN")):
+                table.add_row("", "", "", f"[dim]{escape(str(item.details))}[/]")
 
         console.print()
         console.print(table)

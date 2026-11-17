@@ -18,6 +18,7 @@ IGNORED_SYSTEM_ENV_VARS = {
     "COMSPEC",
     "ConEmuPID",
     "EDITOR",
+    "FORCE_COLOR",
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "LANG",

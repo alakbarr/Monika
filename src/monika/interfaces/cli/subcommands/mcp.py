@@ -24,8 +24,18 @@ class McpSubcommand(Subcommand):
         return parser
 
     async def execute(self, args: argparse.Namespace) -> int:
-        from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
+        import logging
+        import sys
+
+        from monika.interfaces.cli.context import silence_cli_console_logs
+
+        silence_cli_console_logs()
+        for handler in logging.getLogger().handlers:
+            if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                handler.setStream(sys.stderr)
+
         from monika.core.config.settings import load_settings
+        from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 
         cfg = load_settings(getattr(args, "config", None))
         dispatcher = MonikaMcpDispatcher(settings=cfg)

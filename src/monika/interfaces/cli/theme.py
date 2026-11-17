@@ -278,10 +278,41 @@ def get_theme(name: Optional[str] = None, *, color_system: Optional[str] = None)
     return base_pack
 
 
-def get_console() -> Console:
-    """Return a Rich Console preconfigured with Monika's unified Swiss Precision theme."""
+_CONSOLE_CACHE: dict[tuple[bool, bool, str], Console] = {}
+_ERR_CONSOLE_CACHE: dict[tuple[bool, bool, str], Console] = {}
+
+
+def reset_console() -> None:
+    """Clear cached Rich Console instances (useful for tests after env changes)."""
+    _CONSOLE_CACHE.clear()
+    _ERR_CONSOLE_CACHE.clear()
+
+
+def _console_flags() -> tuple[bool, bool, str]:
     no_color = bool(os.environ.get("NO_COLOR"))
-    return Console(theme=MONIKA_THEME, no_color=no_color)
+    force_color = (not no_color) and bool(os.environ.get("FORCE_COLOR"))
+    theme_name = os.environ.get("MONIKA_THEME", "obsidian")
+    return no_color, force_color, theme_name
+
+
+def get_console() -> Console:
+    """Return a cached Rich Console preconfigured with Monika's unified Swiss Precision theme."""
+    key = _console_flags()
+    if key not in _CONSOLE_CACHE:
+        no_color, force_color, _ = key
+        _CONSOLE_CACHE[key] = Console(theme=MONIKA_THEME, no_color=no_color, force_terminal=force_color or None)
+    return _CONSOLE_CACHE[key]
+
+
+def get_err_console() -> Console:
+    """Return a cached stderr Rich Console for diagnostics, warnings, and errors."""
+    key = _console_flags()
+    if key not in _ERR_CONSOLE_CACHE:
+        no_color, force_color, _ = key
+        _ERR_CONSOLE_CACHE[key] = Console(
+            stderr=True, theme=MONIKA_THEME, no_color=no_color, force_terminal=force_color or None
+        )
+    return _ERR_CONSOLE_CACHE[key]
 
 
 def stamp_ok(text: str = "OK") -> str:
@@ -747,30 +778,11 @@ def persist_theme_to_settings(theme_name: str, config_path: Optional[str] = None
     except Exception:
         pass
 
-    # 2. Fallback: Surgical regex replacement to preserve comments and structure 100%
+    # 2. Fallback: AtomicConfigWriter update_in_place
     try:
-        with open(target_path, "r", encoding="utf-8") as f:
-            content = f.read()
+        from monika.core.config.atomic_writer import AtomicConfigWriter
 
-        ui_match = re.search(r"^(ui:\s*)$", content, flags=re.MULTILINE)
-        if ui_match:
-            theme_pattern = r"(^ui:\s*\n(?:[ \t]*#[^\n]*\n)*[ \t]*theme:\s*)[^\n]+"
-            if re.search(theme_pattern, content, flags=re.MULTILINE):
-                new_content = re.sub(
-                    theme_pattern,
-                    rf'\g<1>"{norm_name}"',
-                    content,
-                    count=1,
-                    flags=re.MULTILINE,
-                )
-            else:
-                idx = ui_match.end()
-                new_content = content[:idx] + f'\n  theme: "{norm_name}"' + content[idx:]
-        else:
-            new_content = content.rstrip() + f'\n\nui:\n  theme: "{norm_name}"\n'
-
-        with open(target_path, "w", encoding="utf-8") as f:
-            f.write(new_content)
+        AtomicConfigWriter.update_in_place(target_path, {"ui": {"theme": norm_name}})
         return True
     except Exception:
         return False

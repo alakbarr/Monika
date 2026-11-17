@@ -129,11 +129,21 @@ async def get_overview():
         is_paper = bool(pt_config.get("enabled", True)) if isinstance(pt_config, dict) else True
         is_live = not is_paper
         trading_cfg = settings.get("trading", {}) if isinstance(settings.get("trading"), dict) else {}
+        from monika.core import paths as core_paths
+
+        ks_cfg = str(await cfg_repo.get("kill_switch") or "").strip().lower() == "true"
+        disk_ks = (core_paths.DATA_DIR / "kill_switch.flag").exists()
+        kill_switch_active = ks_cfg or disk_ks
+        sys_paused_cfg = str(await cfg_repo.get("system_paused") or "").strip().lower() == "true"
+        system_paused_active = sys_paused_cfg or bool(risk and risk.trading_paused)
 
         return {
-            "agent_status": "paused" if (risk and risk.trading_paused) else "active",
+            "agent_status": "halted" if kill_switch_active else ("paused" if system_paused_active else "active"),
             "is_live": is_live,
             "is_paper": is_paper,
+            "kill_switch": kill_switch_active,
+            "system_paused": system_paused_active,
+            "auto_execute": bool(trading_cfg.get("auto_execute", False)),
             "strategy_profile": trading_cfg.get("strategy_profile", "ai_only"),
             "decision_mode": trading_cfg.get("decision_mode", "ai_only"),
             "account_balance": round(balance, 2) if (balance and balance > 0) else None,

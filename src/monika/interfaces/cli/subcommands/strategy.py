@@ -78,9 +78,11 @@ class StrategySubcommand(Subcommand):
 
         if action == "list":
             settings = load_settings(cfg_path_arg) if cfg_path_arg else load_settings()
-            trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
-            risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg, dict) else {}
-            strats_cfg = trading_cfg.get("edge_strategy", {}).get("strategies", {})
+            trading_cfg = (settings.get("trading") or {}) if isinstance(settings, dict) else {}
+            risk_cfg = (trading_cfg.get("risk") or {}) if isinstance(trading_cfg, dict) else {}
+            strats_cfg = ((trading_cfg.get("edge_strategy") or {}) if isinstance(trading_cfg, dict) else {}).get(
+                "strategies", {}
+            )
             active_profile = str(trading_cfg.get("strategy_profile") or "ai_only")
             decision_mode = str(trading_cfg.get("decision_mode") or "ai_only")
             pt_cfg = trading_cfg.get("paper_trading") or settings.get("paper_trading") or {}
@@ -140,8 +142,10 @@ class StrategySubcommand(Subcommand):
                 "target_path": Path(cfg_path_arg) if cfg_path_arg else None,
             }
             if raw_max_usd is not None:
+                import math
+
                 clean_usd = str(raw_max_usd).strip().lower()
-                if clean_usd in ("none", "null", "uncap", "0"):
+                if clean_usd in ("none", "null", "uncap"):
                     kwargs["max_risk_amount_usd_override"] = None
                 else:
                     try:
@@ -149,8 +153,8 @@ class StrategySubcommand(Subcommand):
                     except ValueError:
                         console.print(f"[red]Invalid --max-risk-usd value: {raw_max_usd}[/red]")
                         return 2
-                    if parsed_usd < 10.0:
-                        console.print("[red]--max-risk-usd must be >= 10.0 or 'null'[/red]")
+                    if not math.isfinite(parsed_usd) or parsed_usd < 10.0:
+                        console.print("[red]--max-risk-usd must be a finite number >= 10.0 or 'null'[/red]")
                         return 2
                     kwargs["max_risk_amount_usd_override"] = parsed_usd
 

@@ -69,45 +69,50 @@ class DataSyncMixin(_TuiMixinBase):
         # Try API first
         if not self.standalone:
             try:
-                timeout = aiohttp.ClientTimeout(total=2.0)
+                timeout = aiohttp.ClientTimeout(total=3.0)
                 async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
-                    overview_res = await session.get(f"{self.api_url}/api/v1/overview")
-                    positions_res = await session.get(f"{self.api_url}/api/v1/positions?status=open")
-                    activity_res = await session.get(f"{self.api_url}/api/v1/activity?limit=30")
-                    tokens_res = await session.get(f"{self.api_url}/api/v1/tokens/summary")
-                    perf_res = await session.get(f"{self.api_url}/api/v1/paper-trading")
-                    signals_res = await session.get(f"{self.api_url}/api/v1/signals/mt5?limit=20")
-                    scorecard_res = await session.get(f"{self.api_url}/api/v1/risk/scorecard")
-                    yields_res = await session.get(f"{self.api_url}/api/v1/market/yields")
-                    fg_res = await session.get(f"{self.api_url}/api/v1/market/fear-greed")
-                    calendar_res = await session.get(f"{self.api_url}/api/v1/calendar/events?days_ahead=3&limit=25")
 
-                    if overview_res.status == 200 and positions_res.status == 200:
-                        ov = await overview_res.json()
-                        pos = await positions_res.json()
-                        act = await activity_res.json() if activity_res.status == 200 else []
-                        tok = await tokens_res.json() if tokens_res.status == 200 else {}
-                        perf = await perf_res.json() if perf_res.status == 200 else {}
-                        sig = await signals_res.json() if signals_res.status == 200 else []
-                        sc = await scorecard_res.json() if scorecard_res.status == 200 else []
-                        yd = await yields_res.json() if yields_res.status == 200 else {}
-                        fg = await fg_res.json() if fg_res.status == 200 else {}
-                        cal = await calendar_res.json() if calendar_res.status == 200 else []
+                    async def _fetch_json(path: str, default: Any) -> tuple[int, Any]:
+                        async with session.get(f"{self.api_url}{path}") as r:
+                            if r.status == 200:
+                                return r.status, await r.json()
+                            return r.status, default
+
+                    results = await asyncio.gather(
+                        _fetch_json("/api/v1/overview", {}),
+                        _fetch_json("/api/v1/positions?status=open", []),
+                        _fetch_json("/api/v1/activity?limit=30", []),
+                        _fetch_json("/api/v1/tokens/summary", {}),
+                        _fetch_json("/api/v1/paper-trading", {}),
+                        _fetch_json("/api/v1/signals/mt5?limit=20", []),
+                        _fetch_json("/api/v1/risk/scorecard", []),
+                        _fetch_json("/api/v1/market/yields", {}),
+                        _fetch_json("/api/v1/market/fear-greed", {}),
+                        _fetch_json("/api/v1/calendar/events?days_ahead=3&limit=25", []),
+                        return_exceptions=True,
+                    )
+                    ov_r, pos_r = results[0], results[1]
+                    if isinstance(ov_r, tuple) and ov_r[0] == 200 and isinstance(pos_r, tuple) and pos_r[0] == 200:
+
+                        def _val(idx: int, fallback: Any) -> Any:
+                            item = results[idx]
+                            return item[1] if isinstance(item, tuple) else fallback
+
                         return {
                             "source": "api",
-                            "overview": ov,
-                            "positions": pos,
-                            "activity": act,
-                            "tokens": tok,
-                            "performance": perf,
-                            "signals": sig,
-                            "scorecard": sc,
-                            "yields": yd,
-                            "fear_greed": fg,
-                            "calendar": cal,
+                            "overview": ov_r[1],
+                            "positions": pos_r[1],
+                            "activity": _val(2, []),
+                            "tokens": _val(3, {}),
+                            "performance": _val(4, {}),
+                            "signals": _val(5, []),
+                            "scorecard": _val(6, []),
+                            "yields": _val(7, {}),
+                            "fear_greed": _val(8, {}),
+                            "calendar": _val(9, []),
                         }
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("[TUI] Overview API fetch fallback to DB: %s", exc)
 
         # Fallback to direct DB query
         return await self._fetch_data_from_db()
@@ -354,14 +359,20 @@ class DataSyncMixin(_TuiMixinBase):
         if not hasattr(self, "_last_table_snapshots"):
             self._last_table_snapshots: dict[str, Any] = {}
 
-        # 1. State properties
-        self.kill_switch = bool(ov.get("kill_switch", False))
-        self.system_paused = bool(ov.get("system_paused", False))
+        # 1. State properties (fail-closed: also verify physical kill_switch.flag on disk)
+        from monika.core import paths as core_paths
+
+        disk_ks = (core_paths.DATA_DIR / "kill_switch.flag").exists()
+        self.kill_switch = bool(ov.get("kill_switch", False)) or disk_ks
+        self.system_paused = bool(ov.get("system_paused", False) or ov.get("trading_paused", False))
         self.auto_execute = bool(ov.get("auto_execute", False))
         self.daily_pnl = float(ov.get("daily_pnl", 0.0))
         self.daily_pnl_pct = ov.get("daily_pnl_pct")
         self.vix = ov.get("vix")
-        eq_raw = ov.get("equity") if ov.get("equity") is not None else ov.get("balance")
+        eq_raw = next(
+            (ov.get(k) for k in ("equity", "account_equity", "balance", "account_balance") if ov.get(k) is not None),
+            None,
+        )
         self.equity = float(eq_raw) if eq_raw is not None else None
 
         # Track history for sparklines
@@ -369,8 +380,17 @@ class DataSyncMixin(_TuiMixinBase):
         if self.vix is not None:
             self._vix_history = (self._vix_history + [float(self.vix)])[-40:]
 
-        real_count = sum(1 for p in positions if p.get("type") == "REAL" or "mt5_ticket" in p)
-        paper_count = sum(1 for p in positions if p.get("type") == "PAPER")
+        def _is_paper_pos(p: dict[str, Any]) -> bool:
+            if p.get("type") == "PAPER":
+                return True
+            if p.get("type") == "REAL":
+                return False
+            if "is_paper" in p:
+                return bool(p.get("is_paper"))
+            return False
+
+        paper_count = sum(1 for p in positions if _is_paper_pos(p))
+        real_count = len(positions) - paper_count
         self.real_count = real_count
         self.paper_count = paper_count
 
@@ -404,7 +424,12 @@ class DataSyncMixin(_TuiMixinBase):
                 table.add_columns("ID", "Type", "Symbol", "Side", "Lots", "Entry", "SL", "TP", "PnL")
 
         current_row_map = {(k.value if hasattr(k, "value") else str(k)): k for k in table.rows.keys()}
-        new_keys = set(str(p.get("id", "N/A")) for p in positions)
+
+        def _pos_row_key(item: dict[str, Any]) -> str:
+            p_type = item.get("type", "REAL" if "mt5_ticket" in item else "PAPER")
+            return f"{p_type}:{item.get('id', 'N/A')}"
+
+        new_keys = set(_pos_row_key(p) for p in positions)
 
         # Remove positions that have closed
         for old_id, row_key in list(current_row_map.items()):
@@ -442,8 +467,9 @@ class DataSyncMixin(_TuiMixinBase):
                 row_vals = [sym, dir_styled, vol_cell, entry_cell, pnl_styled]
             else:
                 row_vals = [pos_id, pos_type, sym, dir_styled, vol_cell, entry_cell, sl_cell, tp_cell, pnl_styled]
-            if pos_id in current_row_map:
-                r_key = current_row_map[pos_id]
+            row_key_str = f"{pos_type}:{pos_id}"
+            if row_key_str in current_row_map:
+                r_key = current_row_map[row_key_str]
                 for c_idx, val in enumerate(row_vals):
                     if c_idx < len(col_keys):
                         try:
@@ -451,7 +477,8 @@ class DataSyncMixin(_TuiMixinBase):
                         except Exception:
                             pass
             else:
-                table.add_row(*row_vals, key=pos_id)
+                added_key = table.add_row(*row_vals, key=row_key_str)
+                current_row_map[row_key_str] = added_key
 
         # 4. Update Activity Feed (append only unseen)
         activity_log = self.query_one("#activity_log", RichLog)
@@ -654,17 +681,27 @@ class DataSyncMixin(_TuiMixinBase):
             else:
                 pnl_pct = abs(float(self.daily_pnl_pct or 0.0))
                 dd_pass, cb_pass, ks_pass = pnl_pct < 3.0, not self.system_paused, not self.kill_switch
-                for name, curr, limit, _ in DETERMINISTIC_RISK_CHECKS:
+                ks_name = "Kill Switch"[:19] + "…" if (risk_narrow and len("Kill Switch") > 20) else "Kill Switch"
+                ks_curr = "Disarmed" if ks_pass else "HALTED"
+                ks_styled = f"[bold {t.profit}]{g_pass} PASS[/]" if ks_pass else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                formatted_rows.append((ks_name, ks_curr, "Disarmed", ks_styled))
+                raw_snapshot_items.append((ks_name, ks_curr, "Disarmed", ks_pass))
+
+                for name, _curr, limit, _ in DETERMINISTIC_RISK_CHECKS:
                     metric_name = (name[:19] + "…") if (risk_narrow and len(name) > 20) else name
                     if "Daily Drawdown" in name:
                         curr_str, pass_b = f"{pnl_pct:.2f}%", dd_pass
+                        st_styled = (
+                            f"[bold {t.profit}]{g_pass} PASS[/]" if pass_b else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                        )
                     elif "Trading Not Paused" in name:
                         curr_str, pass_b = ("Active" if cb_pass else "Paused"), cb_pass
-                    elif "Kill Switch" in name:
-                        curr_str, pass_b = ("Disarmed" if ks_pass else "HALTED"), ks_pass
+                        st_styled = (
+                            f"[bold {t.profit}]{g_pass} PASS[/]" if pass_b else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                        )
                     else:
-                        curr_str, pass_b = curr, True
-                    st_styled = f"[bold {t.profit}]{g_pass} PASS[/]" if pass_b else f"[bold {t.loss}]{g_fail} FAIL[/]"
+                        curr_str, pass_b = "STALE", False
+                        st_styled = f"[bold {t.warn}]? UNKNOWN[/]"
                     curr_cell = Text(curr_str, justify="right") if any(ch.isdigit() for ch in curr_str) else curr_str
                     limit_cell = Text(limit, justify="right") if any(ch.isdigit() for ch in limit) else limit
                     formatted_rows.append((metric_name, curr_cell, limit_cell, st_styled))

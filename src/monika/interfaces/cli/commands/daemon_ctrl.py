@@ -199,7 +199,7 @@ async def _cmd_pause(args: Any) -> None:
     console.print(f"{stamp_ok('PAUSE')} System trading paused successfully.")
 
 
-async def _cmd_resume(args: Any) -> None:
+async def _cmd_resume(args: Any) -> int:
     _ensure_daemon_imported()
     console = cli_main.get_console()
     if not getattr(args, "yes", False):
@@ -209,41 +209,70 @@ async def _cmd_resume(args: Any) -> None:
             )
             if conf.strip() != "RESUME":
                 console.print(f"{stamp_err('ABORT')} Operation aborted by operator.")
-                return
+                return 1
         else:
             console.print(
                 f"{stamp_err('FAILED')} Resume command in non-interactive environment requires '-y' / '--yes' flag."
             )
-            return
+            return 1
+
+    from monika.core import paths as core_paths
+
+    flag_active = (core_paths.DATA_DIR / "kill_switch.flag").exists()
+    if flag_active and not getattr(args, "clear_kill_switch", False):
+        console.print(
+            f"{stamp_err('BLOCKED')} Emergency disk kill_switch.flag is active. "
+            "Pass '--clear-kill-switch' explicitly to clear a kill-switch halt."
+        )
+        return 1
 
     await cli_main.init_db()
     async with cli_main.get_session() as session:
         await TradingService.resume_trading(session, actor="cli_admin")
+
+    from monika.interfaces.cli.context import DEFAULT_API_URL, resolve_api_headers
+
+    settings = (
+        cli_main.load_settings(getattr(args, "config", None))
+        if getattr(args, "config", None)
+        else cli_main.load_settings()
+    )
+    port = settings.get("dashboard", {}).get("port", 8000) if isinstance(settings, dict) else 8000
+    base_url = (getattr(args, "url", None) or f"http://127.0.0.1:{port}" or DEFAULT_API_URL).rstrip("/")
+    headers = resolve_api_headers(getattr(args, "token", None), settings if isinstance(settings, dict) else None)
     try:
         import aiohttp
 
-        settings = cli_main.load_settings()
-        port = settings.get("dashboard", {}).get("port", 8000)
-        async with aiohttp.ClientSession() as http_sess:
+        async with aiohttp.ClientSession(headers=headers) as http_sess:
             async with http_sess.post(
-                f"http://127.0.0.1:{port}/api/v1/actions/resume",
+                f"{base_url}/api/v1/actions/resume",
                 timeout=aiohttp.ClientTimeout(total=2.0),
             ) as resp:
                 if resp.status in (200, 201):
                     console.print(f"{stamp_ok('FORWARD')} Signal forwarded to running Dashboard daemon API.")
+                elif resp.status >= 400:
+                    console.print(f"{stamp_warn('API')} Dashboard API returned HTTP {resp.status} on resume.")
     except Exception:
         pass
     console.print(
         f"{stamp_ok('RESUME')} System trading resumed (all pause, kill-switch, and suspension flags cleared)."
     )
+    return 0
 
 
-async def _cmd_unsuspend(args: Any) -> None:
+async def _cmd_unsuspend(args: Any) -> int:
     _ensure_daemon_imported()
     console = cli_main.get_console()
+    is_all = bool(getattr(args, "all", False))
+    raw_sym = getattr(args, "symbol", None)
+    sym = raw_sym.strip().upper() if isinstance(raw_sym, str) and raw_sym.strip() else None
+    if not is_all and not sym:
+        console.print(
+            f"{stamp_err('USAGE')} Specify a symbol ('--symbol EURUSD') or pass '--all' to unsuspend all symbols."
+        )
+        return 2
+
     await cli_main.init_db()
-    is_all = getattr(args, "all", False) or not getattr(args, "symbol", None)
-    sym = None if is_all else args.symbol.strip().upper()
     cleared: List[str] = []
     ok = False
 
@@ -256,14 +285,22 @@ async def _cmd_unsuspend(args: Any) -> None:
         else:
             ok = await tracker.unsuspend_symbol(session, sym)
 
+    from monika.interfaces.cli.context import DEFAULT_API_URL, resolve_api_headers
+
+    settings = (
+        cli_main.load_settings(getattr(args, "config", None))
+        if getattr(args, "config", None)
+        else cli_main.load_settings()
+    )
+    port = settings.get("dashboard", {}).get("port", 8000) if isinstance(settings, dict) else 8000
+    base_url = (getattr(args, "url", None) or f"http://127.0.0.1:{port}" or DEFAULT_API_URL).rstrip("/")
+    headers = resolve_api_headers(getattr(args, "token", None), settings if isinstance(settings, dict) else None)
     try:
         import aiohttp
 
-        settings = cli_main.load_settings()
-        port = settings.get("dashboard", {}).get("port", 8000)
-        async with aiohttp.ClientSession() as http_sess:
+        async with aiohttp.ClientSession(headers=headers) as http_sess:
             async with http_sess.post(
-                f"http://127.0.0.1:{port}/api/v1/actions/unsuspend",
+                f"{base_url}/api/v1/actions/unsuspend",
                 json={"symbol": sym if not is_all else "ALL"},
                 timeout=aiohttp.ClientTimeout(total=2.0),
             ) as resp:
@@ -284,9 +321,10 @@ async def _cmd_unsuspend(args: Any) -> None:
             console.print(f"{stamp_ok('UNSUSPEND')} Successfully lifted trading suspension on symbol {sym}.")
         else:
             console.print(f"{stamp_info('STATUS')} Symbol {sym} not found in active suspension list.")
+    return 0
 
 
-async def _cmd_kill(args: Any) -> None:
+async def _cmd_kill(args: Any) -> int:
     _ensure_daemon_imported()
     console = cli_main.get_console()
     if not getattr(args, "yes", False):
@@ -296,45 +334,72 @@ async def _cmd_kill(args: Any) -> None:
             )
             if conf.strip() != "KILL":
                 console.print(f"{stamp_err('ABORT')} Operation aborted by operator.")
-                return
+                return 1
         else:
             console.print(
                 f"{stamp_err('FAILED')} Kill switch command in non-interactive environment requires '-y' / '--yes' flag."
             )
-            return
+            return 1
 
-    await cli_main.init_db()
-    async with cli_main.get_session() as session:
-        await TradingService.emergency_kill(session, reason="CLI Emergency Kill", actor="cli_admin")
+    from monika.interfaces.cli.context import DEFAULT_API_URL, latch_disk_kill_switch, resolve_api_headers
+
+    # Step 1 (<5ms): Latch disk kill_switch.flag and in-memory ESTOP FIRST, never blocked by DB/network
+    disk_latched = await asyncio.to_thread(latch_disk_kill_switch, "CLI Emergency Kill")
     console.print(f"{stamp_err('EMERGENCY KILL SWITCH')} EMERGENCY KILL SWITCH FLAG SET TO TRUE.")
+    if disk_latched:
+        console.print(f"{stamp_ok('DISK FLAG')} Local kill_switch.flag latched (<5ms fail-closed).")
 
-    # Route kill action through DB flag and Dashboard API safely (no second MT5Client instance)
-    api_notified = False
+    cfg_path = getattr(args, "config", None)
     try:
+        settings = cli_main.load_settings(cfg_path) if cfg_path else cli_main.load_settings()
+    except Exception:
+        settings = {}
+    port = settings.get("dashboard", {}).get("port", 8000) if isinstance(settings, dict) else 8000
+    base_url = (getattr(args, "url", None) or f"http://127.0.0.1:{port}" or DEFAULT_API_URL).rstrip("/")
+    headers = resolve_api_headers(getattr(args, "token", None), settings if isinstance(settings, dict) else None)
+
+    async def _persist_db_kill() -> bool:
+        async with asyncio.timeout(3.0):
+            await cli_main.init_db()
+            async with cli_main.get_session() as session:
+                await TradingService.emergency_kill(session, reason="CLI Emergency Kill", actor="cli_admin")
+            return True
+
+    async def _notify_api_kill() -> tuple[bool, Optional[int]]:
         import aiohttp
 
-        settings = cli_main.load_settings()
-        port = settings.get("dashboard", {}).get("port", 8000)
-        async with aiohttp.ClientSession() as http_sess:
+        async with aiohttp.ClientSession(headers=headers) as http_sess:
             async with http_sess.post(
-                f"http://127.0.0.1:{port}/api/v1/actions/emergency-kill",
-                timeout=aiohttp.ClientTimeout(total=2.0),
+                f"{base_url}/api/v1/actions/emergency-kill",
+                timeout=aiohttp.ClientTimeout(total=3.0),
             ) as resp:
-                if resp.status in (200, 201):
-                    api_notified = True
-                    console.print(f"{stamp_ok('FORWARD')} Signal forwarded to running Dashboard daemon API.")
-    except Exception:
-        pass
+                return resp.status in (200, 201), resp.status
 
-    if not api_notified:
+    db_res, api_res = await asyncio.gather(_persist_db_kill(), _notify_api_kill(), return_exceptions=True)
+    db_ok = db_res is True
+    api_ok = isinstance(api_res, tuple) and bool(api_res[0])
+
+    if api_ok:
+        console.print(f"{stamp_ok('FORWARD')} Signal forwarded to running Dashboard daemon API.")
+    elif isinstance(api_res, tuple) and api_res[1] is not None:
+        console.print(f"{stamp_warn('API')} Dashboard API returned HTTP {api_res[1]} on emergency-kill.")
+
+    if db_ok and not api_ok:
         console.print(
             f"{stamp_info('DATABASE')} Kill signal recorded in database. PositionGuardian will safely close all open positions."
         )
+    elif not db_ok:
+        console.print(f"{stamp_warn('DATABASE')} Could not record kill signal in DB: {db_res}")
+
+    if not (disk_latched or db_ok or api_ok):
+        console.print(f"{stamp_err('FAILED')} Emergency kill failed across disk, database, and API!")
+        return 1
 
     console.print(f"{stamp_err('HALTED')} All trading operations permanently halted.")
+    return 0
 
 
-async def _cmd_stop(args: Any) -> None:
+async def _cmd_stop(args: Any) -> int:
     """Stop running Monika daemon gracefully."""
     _ensure_daemon_imported()
     console = cli_main.get_console()
@@ -343,7 +408,7 @@ async def _cmd_stop(args: Any) -> None:
     pid = cli_main.get_daemon_pid()
     if not pid:
         console.print(f"{stamp_info('STOP')} No active Monika daemon found running.")
-        return
+        return 0
 
     import psutil
 
@@ -360,9 +425,12 @@ async def _cmd_stop(args: Any) -> None:
     # Try API shutdown first if API is up
     if not force:
         try:
+            from monika.interfaces.cli.context import resolve_api_headers
+
             url = getattr(args, "url", cli_main.DEFAULT_API_URL).rstrip("/")
+            headers = resolve_api_headers(getattr(args, "token", None))
             timeout = aiohttp.ClientTimeout(total=2.0)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with aiohttp.ClientSession(headers=headers, timeout=timeout) as session:
                 async with session.post(f"{url}/api/v1/actions/shutdown"):
                     pass
         except Exception:
@@ -375,30 +443,36 @@ async def _cmd_stop(args: Any) -> None:
             if not force:
                 proc.terminate()
                 try:
-                    proc.wait(timeout=5.0)
+                    await asyncio.to_thread(proc.wait, timeout=5.0)
                     stopped = True
                 except psutil.TimeoutExpired:
                     pass
             if not stopped and psutil.pid_exists(pid):
                 proc.kill()
                 try:
-                    proc.wait(timeout=3.0)
+                    await asyncio.to_thread(proc.wait, timeout=3.0)
                     stopped = True
                 except Exception:
                     pass
+        else:
+            stopped = True
     except psutil.NoSuchProcess:
         stopped = True
     except Exception as e:
-        console.print(f"{stamp_warn('STOP')} Catatan terminasi: {e}")
+        console.print(f"{stamp_warn('STOP')} Termination notice: {e}")
 
     pid_file = cli_main.get_pid_file_path()
-    if pid_file and os.path.exists(pid_file):
+    if stopped and pid_file and os.path.exists(pid_file):
         try:
             os.remove(pid_file)
         except Exception:
             pass
 
-    console.print(f"{stamp_ok('STOP')} Monika daemon (PID {pid}) stopped successfully.")
+    if stopped:
+        console.print(f"{stamp_ok('STOP')} Monika daemon (PID {pid}) stopped successfully.")
+        return 0
+    console.print(f"{stamp_err('STOP')} Failed to confirm termination of Monika daemon (PID {pid}).")
+    return 1
 
 
 async def _cmd_positions(args: Any) -> None:
@@ -516,6 +590,11 @@ async def _acli_run(args: Any) -> None:
         os.environ["PAPER_TRADING_MODE"] = "true"
 
     if mode == "live":
+        if active_tier == "trial":
+            logger.critical(
+                "Live capital execution is blocked on 'trial' tier. Run 'monika upgrade' to upgrade to PostgreSQL Full tier."
+            )
+            sys.exit(1)
         if not getattr(args, "confirm_live", False):
             if sys.stdin and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
                 confirmation = await asyncio.to_thread(
@@ -530,7 +609,10 @@ async def _acli_run(args: Any) -> None:
                     "Live capital execution requires explicit operator confirmation or '--confirm-live' flag. Aborting."
                 )
                 sys.exit(1)
-        settings.setdefault("trading", {})["auto_execute"] = True
+        settings.setdefault("paper_trading", {})["enabled"] = False
+        settings.setdefault("trading", {}).setdefault("paper_trading", {})["enabled"] = False
+        if getattr(args, "auto_execute", False):
+            settings.setdefault("trading", {})["auto_execute"] = True
         logger.warning("[WARNING] Starting in LIVE execution mode. Real capital will be traded via MT5.")
     else:
         settings.setdefault("paper_trading", {})["enabled"] = True
@@ -564,7 +646,8 @@ async def _acli_run(args: Any) -> None:
         tfm_cfg = settings.get("timesfm", {})
         if tfm_cfg.get("enabled", True) and tfm_cfg.get("mode", "sidecar") == "sidecar":
             logger.info("[TimesFM] Ensuring TimesFM 3.0 Sidecar is running...")
-            ensure_timesfm_sidecar_running(
+            await asyncio.to_thread(
+                ensure_timesfm_sidecar_running,
                 sidecar_url=str(tfm_cfg.get("sidecar_url", "http://127.0.0.1:8002")),
                 device=str(tfm_cfg.get("device", "cpu")),
                 model_id=str(tfm_cfg.get("model_id", "google/timesfm-3.0-pytorch")),

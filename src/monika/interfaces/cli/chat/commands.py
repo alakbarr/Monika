@@ -339,12 +339,12 @@ class ChatCommandRouter:
             agent = ChatAgent(settings=settings, user_id=self.session_id, interface="cli")
             deleted = await agent.reset(self.session_id)
             self.renderer.render_notice(
-                f"Sesi percakapan direset. {deleted} riwayat pesan dibersihkan dari memori.",
+                f"Conversation session reset. {deleted} message(s) cleared from memory.",
                 level="success",
             )
         except Exception as err:
             logger.debug(f"[ChatCommandRouter] Reset session failed: {err}")
-            self.renderer.render_notice("Sesi percakapan direset (tampilan dibersihkan).", level="info")
+            self.renderer.render_notice("Conversation session reset (display cleared).", level="info")
 
     def _handle_theme_switch(self, theme_name: str) -> None:
         """Switch palette across renderer and prompt manager."""
@@ -523,32 +523,52 @@ class ChatCommandRouter:
         console.print()
 
     def _handle_export(self, filepath: str, history: List[Dict[str, Any]]) -> None:
-        """Export session transcript to markdown or json."""
+        """Export session transcript to markdown or json safely with secret redaction."""
         if not history:
             self.renderer.render_notice("Transcript is empty; nothing to export.", level="warn")
             return
 
-        out_path = filepath.strip()
-        if not out_path:
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            out_path = f"monika_chat_export_{timestamp}.md"
+        from pathlib import Path
+        from rich.markup import escape
+
+        from monika.core.security.log_redactor import redact_sensitive_text
+
+        raw_name = filepath.strip()
+        if not raw_name:
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            out_path = Path(f"monika_chat_export_{timestamp}.md")
+        else:
+            out_path = Path(raw_name)
+            if out_path.name in (".env", "settings.yaml", "kill_switch.flag") or out_path.name.startswith(".env."):
+                self.renderer.render_notice("Refusing to overwrite protected configuration file.", level="error")
+                return
+
+        safe_history = [
+            {
+                "sender": entry.get("sender", "Unknown"),
+                "text": redact_sensitive_text(str(entry.get("text", ""))),
+            }
+            for entry in history
+        ]
 
         try:
-            if out_path.endswith(".json"):
+            if str(out_path).endswith(".json"):
                 with open(out_path, "w", encoding="utf-8") as f:
-                    json.dump(history, f, indent=2)
+                    json.dump(safe_history, f, indent=2)
             else:
                 with open(out_path, "w", encoding="utf-8") as f:
-                    f.write(f"# Monika Chat Transcript Export\n")
+                    f.write("# Monika Chat Transcript Export\n")
                     f.write(f"Session: `{self.session_id}` | Date: {datetime.now(timezone.utc).isoformat()}\n\n---\n\n")
-                    for entry in history:
-                        sender = entry.get("sender", "Unknown")
-                        text = entry.get("text", "")
+                    for entry in safe_history:
+                        sender = entry["sender"]
+                        text = entry["text"]
                         f.write(f"### {sender.upper()}\n\n{text}\n\n")
 
-            self.renderer.render_notice(f"Transcript exported successfully to [bold]{out_path}[/].", level="success")
+            self.renderer.render_notice(
+                f"Transcript exported successfully to [bold]{escape(str(out_path))}[/].", level="success"
+            )
         except Exception as e:
-            self.renderer.render_notice(f"Failed to export transcript: {e}", level="error")
+            self.renderer.render_notice(f"Failed to export transcript: {escape(str(e))}", level="error")
 
     def _handle_cron(self, arg: str) -> None:
         """Inspect and manage dynamic recurring cron schedules."""
@@ -640,28 +660,49 @@ class ChatCommandRouter:
             return False, str(e)
 
     async def _handle_mode_command(self, arg: str) -> None:
-        """Inspect or toggle trading execution mode (PAPER vs LIVE)."""
-        target_mode = arg.strip().lower()
-        if target_mode in ("paper", "live"):
-            mode_upper = target_mode.upper()
-        elif not target_mode:
+        """Inspect or switch trading execution mode (PAPER vs LIVE)."""
+        tokens = arg.strip().lower().split()
+        if not tokens:
             current = self.prompt_manager.active_mode.upper()
-            mode_upper = "LIVE" if current == "PAPER" else "PAPER"
-        else:
-            self.renderer.render_notice("Usage: /mode [paper | live]", level="warn")
+            self.renderer.render_notice(
+                f"Current execution mode: [bold]{current}[/]. Use '/mode paper' or '/mode live confirm' to switch.",
+                level="info",
+            )
             return
 
-        self.prompt_manager.update_telemetry(mode=mode_upper)
+        target_mode = tokens[0]
+        if target_mode not in ("paper", "live"):
+            self.renderer.render_notice("Usage: /mode [paper | live confirm]", level="warn")
+            return
+
+        if target_mode == "live" and (len(tokens) < 2 or tokens[1] != "confirm"):
+            self.renderer.render_notice(
+                "Switching to LIVE mode requires explicit confirmation: type '/mode live confirm'.",
+                level="warn",
+            )
+            return
+
+        mode_upper = target_mode.upper()
         headers = self._build_headers()
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3.0)) as session:
-                await session.put(
+                async with session.put(
                     f"{self.api_url}/api/v1/config/settings",
-                    json={"paper_trading": {"enabled": (mode_upper == "PAPER")}},
+                    json={"settings": {"paper_trading": {"enabled": (mode_upper == "PAPER")}}},
                     headers=headers,
-                )
-        except Exception:
-            pass
+                ) as resp:
+                    if resp.status >= 400:
+                        err_body = await resp.text()
+                        self.renderer.render_notice(
+                            f"Failed to switch mode to {mode_upper} (HTTP {resp.status}): {err_body[:160]}",
+                            level="error",
+                        )
+                        return
+        except Exception as exc:
+            self.renderer.render_notice(f"Failed to reach Dashboard API for mode switch: {exc}", level="error")
+            return
+
+        self.prompt_manager.update_telemetry(mode=mode_upper)
         self.renderer.render_notice(f"Trading execution mode switched to [bold]{mode_upper}[/].", level="success")
 
     async def _handle_close_command(self, arg: str) -> None:

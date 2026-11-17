@@ -81,67 +81,105 @@ class ActionsMixin(_TuiMixinBase):
             pass
         activity_log.write(f"[bold {self.theme_pack.accent}]⟳ Mid-stream steer injected into cycle:[/] {msg}")
 
+    def _safe_write_log(self, message: str, selector: str = "#activity_log") -> None:
+        """Write to a RichLog on the root dashboard screen safely even when a modal is active."""
+        try:
+            target_screen = self.screen_stack[0] if getattr(self, "screen_stack", None) else self
+            log_widget = target_screen.query_one(selector, RichLog)
+            log_widget.write(message)
+        except Exception:
+            pass
+
     async def action_quit(self) -> None:
         """Cleanly exit the dashboard."""
         if self._is_input_focused():
             return
         self.exit()
 
-    async def action_pause(self) -> None:
+    async def action_pause(self, force_hotkey: bool = False) -> None:
         """Pause system trading proposals."""
-        if self._is_input_focused():
+        if not force_hotkey and self._is_input_focused():
             return
-        activity_log = self.query_one("#activity_log", RichLog)
-        activity_log.write("[bold yellow]\\[PAUSED] Pausing system trading...[/]")
+        self._safe_write_log("[bold yellow]\\[PAUSED] Pausing system trading...[/]")
         from monika.application.services.trading_service import TradingService
-        from monika.infrastructure.database.db import get_session, init_db
+        from monika.infrastructure.database.db import get_session
 
-        await init_db()
-        async with get_session() as session:
-            await TradingService.pause_trading(session, reason="TUI Pause Action", actor="tui_operator")
-        try:
+        async def _db_pause() -> None:
+            async with asyncio.timeout(3.0):
+                async with get_session() as session:
+                    await TradingService.pause_trading(session, reason="TUI Pause Action", actor="tui_operator")
+
+        async def _api_pause() -> None:
             headers = {"X-API-Key": self.api_key} if getattr(self, "api_key", None) else {}
             base_url = (getattr(self, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
             async with aiohttp.ClientSession(headers=headers) as http_sess:
-                await http_sess.post(
+                async with http_sess.post(
                     f"{base_url}/api/v1/actions/pause",
-                    timeout=aiohttp.ClientTimeout(total=1.0),
-                )
-        except Exception:
-            pass
+                    timeout=aiohttp.ClientTimeout(total=2.0),
+                ) as resp:
+                    if resp.status >= 400:
+                        self._safe_write_log(f"[bold yellow]\\[WARNING] Pause API returned HTTP {resp.status}[/]")
+
+        await asyncio.gather(_db_pause(), _api_pause(), return_exceptions=True)
         await self.refresh_data()
 
-    def action_kill(self) -> None:
+    def action_kill(self, force_hotkey: bool = False) -> None:
         """Trigger emergency kill switch with operator confirmation."""
-        if self._is_input_focused():
+        if not force_hotkey and self._is_input_focused():
             return
 
         def handle_decision(confirmed: Optional[bool]) -> None:
             if confirmed:
-                asyncio.create_task(self._execute_kill())
+                task = asyncio.create_task(self._execute_kill())
+                bg = getattr(self, "_background_tasks", None)
+                if isinstance(bg, set):
+                    bg.add(task)
+                    task.add_done_callback(bg.discard)
 
         self.push_screen(KillConfirmModalScreen(), handle_decision)
 
     async def _execute_kill(self) -> None:
-        """Execute emergency kill switch after confirmation."""
-        activity_log = self.query_one("#activity_log", RichLog)
-        activity_log.write("[bold red]\\[EMERGENCY] TRIGGERING EMERGENCY KILL SWITCH...[/]")
+        """Execute emergency kill switch after confirmation (fail-closed, never blocked by DOM or DB)."""
         from monika.application.services.trading_service import TradingService
-        from monika.infrastructure.database.db import get_session, init_db
+        from monika.infrastructure.database.db import get_session
+        from monika.interfaces.cli.context import latch_disk_kill_switch
 
-        await init_db()
-        async with get_session() as session:
-            await TradingService.emergency_kill(session, reason="TUI Emergency Kill", actor="tui_operator")
-        try:
+        # Step 1 (<5ms): Latch disk kill_switch.flag and ESTOP BEFORE any DB/API/DOM call
+        disk_ok = await asyncio.to_thread(latch_disk_kill_switch, "TUI Emergency Kill")
+        self._safe_write_log("[bold red]\\[EMERGENCY] TRIGGERING EMERGENCY KILL SWITCH...[/]")
+        if disk_ok:
+            self._safe_write_log("[bold green]\\[OK] Disk kill_switch.flag latched.[/]")
+
+        async def _db_kill() -> bool:
+            async with asyncio.timeout(3.0):
+                async with get_session() as session:
+                    await TradingService.emergency_kill(session, reason="TUI Emergency Kill", actor="tui_operator")
+                return True
+
+        async def _api_kill() -> tuple[bool, Optional[int]]:
             headers = {"X-API-Key": self.api_key} if getattr(self, "api_key", None) else {}
             base_url = (getattr(self, "api_url", None) or "http://127.0.0.1:8000").rstrip("/")
             async with aiohttp.ClientSession(headers=headers) as http_sess:
-                await http_sess.post(
+                async with http_sess.post(
                     f"{base_url}/api/v1/kill",
-                    timeout=aiohttp.ClientTimeout(total=1.0),
-                )
-        except Exception:
-            pass
+                    timeout=aiohttp.ClientTimeout(total=3.0),
+                ) as resp:
+                    return resp.status < 300, resp.status
+
+        db_res, api_res = await asyncio.gather(_db_kill(), _api_kill(), return_exceptions=True)
+        db_ok = db_res is True
+        api_ok = isinstance(api_res, tuple) and bool(api_res[0])
+
+        if isinstance(api_res, tuple) and not api_ok:
+            self._safe_write_log(f"[bold red]\\[ERROR] Kill API returned HTTP {api_res[1]}[/]")
+        if not db_ok:
+            self._safe_write_log(f"[bold yellow]\\[WARNING] DB kill persistence error: {db_res}[/]")
+        if not (disk_ok or db_ok or api_ok):
+            self._safe_write_log("[bold red]\\[CRITICAL] EMERGENCY KILL FAILED ACROSS ALL LAYERS![/]")
+            try:
+                self.notify("EMERGENCY KILL FAILED! Check logs immediately.", severity="error")
+            except Exception:
+                pass
         await self.refresh_data()
 
     async def _send_inline_chat(self, prompt: str) -> None:
@@ -221,7 +259,7 @@ class ActionsMixin(_TuiMixinBase):
 
         activity_log = self.query_one("#activity_log", RichLog)
         parts = cmd_text.split()
-        cmd = parts[0].lower()
+        cmd = parts[0].lower().lstrip(":")
 
         # Route chat messages to inline_chat_log if on tab_chat
         try:
@@ -334,7 +372,12 @@ class ActionsMixin(_TuiMixinBase):
         elif cmd == "config":
             section_arg = parts[1] if len(parts) > 1 else None
             try:
-                cfg = load_settings()
+                from rich.markup import escape
+
+                from monika.interfaces.cli.commands.config_ctrl import _mask_config_secrets
+
+                cfg = await asyncio.to_thread(load_settings)
+                cfg = _mask_config_secrets(cfg)
                 if section_arg:
                     for p in section_arg.split("."):
                         if isinstance(cfg, dict) and p in cfg:
@@ -345,9 +388,11 @@ class ActionsMixin(_TuiMixinBase):
                 import yaml
 
                 preview = yaml.dump(cfg, default_flow_style=False, sort_keys=False)[:600]
-                activity_log.write(f"[bold cyan] Config ({section_arg or 'all'}):[/]\n{preview}")
+                activity_log.write(f"[bold cyan] Config ({escape(section_arg or 'all')}):[/]\n{escape(preview)}")
             except Exception as e:
-                activity_log.write(f"[red]Failed reading config: {e}[/]")
+                from rich.markup import escape
+
+                activity_log.write(f"[red]Failed reading config: {escape(str(e))}[/]")
         elif cmd == "sessions":
             try:
                 from sqlalchemy import desc, func, select

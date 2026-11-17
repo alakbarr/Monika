@@ -321,7 +321,13 @@ class SetupWizard:
                 console.print(f"  {status_icon} Component {k.upper()}")
 
         def _ask_step(prompt_text: str, default: str = "", password: bool = False) -> str:
-            val = Prompt.ask(prompt_text, default=default, password=password)
+            if password and default:
+                suffix = default[-4:] if len(default) > 4 else ""
+                hint = f" (configured: ****{suffix}; press Enter to keep)"
+                val = Prompt.ask(f"{prompt_text}{hint}", default="", password=True, show_default=False)
+                cleaned = clean_terminal_input(val)
+                return cleaned if cleaned else default
+            val = Prompt.ask(prompt_text, default=default, password=password, show_default=not password)
             return clean_terminal_input(val)
 
         # ── PACKAGE TIER SELECTION (Step 0) ──
@@ -1033,8 +1039,11 @@ class SetupWizard:
                                     f"  {stamp_ok('TELEGRAM SENT')} Test greeting delivered to your Telegram app!\n"
                                 )
                     except Exception as tg_err:
+                        from rich.markup import escape
+
+                        safe_err = str(tg_err).replace(bot_token, "***TOKEN***") if bot_token else str(tg_err)
                         console.print(
-                            f"  {stamp_warn('TELEGRAM TEST')} Note: Could not send test message ({tg_err}). Settings are still saved.\n"
+                            f"  {stamp_warn('TELEGRAM TEST')} Note: Could not send test message ({escape(safe_err)}). Settings are still saved.\n"
                         )
 
                 current_step += 1
@@ -1086,13 +1095,18 @@ class SetupWizard:
 
         # 1. Update .env atomically
         if env_updates:
-            env_ok = EnvFileManager.update_env_values(env_updates)
+            try:
+                env_ok = EnvFileManager.update_env_values(env_updates, allow_bootstrap_vars=True)
+            except Exception as env_err:
+                console.print(f"  {stamp_err('ENV ERROR')} Failed to save credentials: {env_err}")
+                return False
             if env_ok:
                 console.print(f"  {stamp_ok('ENV SAVED')} Credentials securely written to .env.")
                 for k, v in env_updates.items():
                     os.environ[k] = v
             else:
                 console.print(f"  {stamp_err('ENV ERROR')} Failed to save credentials to .env file.")
+                return False
 
         # 2. Update settings.yaml atomically
         try:

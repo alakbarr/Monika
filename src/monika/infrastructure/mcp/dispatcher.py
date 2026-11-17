@@ -46,6 +46,28 @@ class MonikaMcpDispatcher:
         self.name = name
         self.version = version
         self._quant_server = MonikaMcpServer(settings=self.settings)
+        self._guardrails = ToolGuardrailController(settings=self.settings)
+        self._allow_developer_tools = bool(
+            (self.settings.get("mcp", {}) if isinstance(self.settings, dict) else {}).get(
+                "allow_developer_tools", False
+            )
+        )
+
+    def _is_tool_exposed(self, tool_def: Any) -> bool:
+        if self._allow_developer_tools:
+            return True
+        name = str(getattr(tool_def, "name", "") or "")
+        if name in {
+            "terminal",
+            "write_file",
+            "execute_code",
+            "run_saved_script",
+            "propose_action",
+            "patch",
+            "apply_file_patch",
+        }:
+            return False
+        return True
 
     def get_tool_list(self) -> List[Dict[str, Any]]:
         """Combine quant tool definitions and dynamic UnifiedToolRegistry tools."""
@@ -55,8 +77,10 @@ class MonikaMcpDispatcher:
         for q_tool in self._quant_server.get_tool_definitions():
             combined_tools[q_tool["name"]] = q_tool
 
-        # 2. Unified Tool Registry tools
+        # 2. Unified Tool Registry tools (excluding developer/mutating tools unless explicitly enabled)
         for t in unified_tool_registry.list_tools(only_available=True):
+            if not self._is_tool_exposed(t):
+                continue
             input_model = getattr(t, "input_model", None)
             if (
                 input_model is not None
@@ -127,7 +151,7 @@ class MonikaMcpDispatcher:
             # Check if it's one of the dedicated quant tools
             quant_tool_names = {t["name"] for t in self._quant_server.get_tool_definitions()}
             if tool_name in quant_tool_names:
-                verdict = ToolGuardrailController().validate_tool_call(
+                verdict = self._guardrails.validate_tool_call(
                     tool_name,
                     tool_args if isinstance(tool_args, dict) else {},
                     context={"is_admin": False, "source": "mcp_dispatcher"},
@@ -138,26 +162,21 @@ class MonikaMcpDispatcher:
                         INVALID_PARAMS,
                         f"Guardrail blocked '{tool_name}': {verdict.reason}",
                     )
-                return await self._quant_server.handle_request(request)
+                res = await self._quant_server.handle_request(request)
+                if hasattr(self._guardrails, "record_tool_call"):
+                    self._guardrails.record_tool_call(tool_name, tool_args if isinstance(tool_args, dict) else {})
+                return res
 
             # Check if it's in the UnifiedToolRegistry
             t_def = unified_tool_registry.get_tool(tool_name)
-            if not t_def:
-                return make_error_response(req_id, INVALID_PARAMS, f"Tool '{tool_name}' not found")
+            if not t_def or not self._is_tool_exposed(t_def):
+                return make_error_response(req_id, INVALID_PARAMS, f"Tool '{tool_name}' not found or restricted")
 
             try:
-                # If tool has Pydantic input model, validate inputs
-                input_model = getattr(t_def, "input_model", None)
-                if input_model is not None and isinstance(input_model, type) and issubclass(input_model, BaseModel):
-                    validated = input_model(**tool_args)
-                    call_kwargs = validated.model_dump()
-                else:
-                    call_kwargs = tool_args
-
-                handler = t_def.handler
-                verdict = ToolGuardrailController().validate_tool_call(
+                call_args = tool_args if isinstance(tool_args, dict) else {}
+                verdict = self._guardrails.validate_tool_call(
                     tool_name,
-                    call_kwargs if isinstance(call_kwargs, dict) else {},
+                    call_args,
                     context={"is_admin": False, "source": "mcp_dispatcher"},
                 )
                 if not verdict.allowed:
@@ -166,11 +185,13 @@ class MonikaMcpDispatcher:
                         INVALID_PARAMS,
                         f"Guardrail blocked '{tool_name}': {verdict.reason}",
                     )
-                if t_def.is_async:
-                    result = await handler(**call_kwargs)
-                else:
-                    loop = asyncio.get_running_loop()
-                    result = await loop.run_in_executor(None, lambda: handler(**call_kwargs))
+                result = await unified_tool_registry.execute_tool(
+                    tool_name,
+                    call_args,
+                    context={"is_admin": False, "source": "mcp_dispatcher"},
+                )
+                if hasattr(self._guardrails, "record_tool_call"):
+                    self._guardrails.record_tool_call(tool_name, call_args)
 
                 return make_result_response(
                     req_id,

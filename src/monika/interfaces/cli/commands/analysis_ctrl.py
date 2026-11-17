@@ -176,21 +176,39 @@ async def _cmd_stress_test(args: Any) -> None:
     """Run adversarial hostile market probe battery to test fail-closed risk invariants."""
     from monika.application.evals.hostile_market_probe import HostileMarketProbe
 
+    import math
+
     sym = getattr(args, "symbol", "EURUSD").upper()
-    ref = getattr(args, "price", 1.0850)
+    ref = float(getattr(args, "price", 1.0850))
+    if not math.isfinite(ref) or ref <= 0:
+        cli_main.get_console().print(f"[{BEAR_LOSS}][FAIL] Invalid reference price: {ref}[/]")
+        sys.exit(2)
 
     probe = HostileMarketProbe(reference_price=ref, symbol=sym)
 
     def risk_validator(tick: Dict[str, Any]):
-        if tick["bid"] <= 0 or tick["ask"] <= 0:
+        bid = tick.get("bid")
+        ask = tick.get("ask")
+        spread_pips = tick.get("spread_pips")
+        ts = tick.get("timestamp")
+        if (
+            not isinstance(bid, (int, float))
+            or not isinstance(ask, (int, float))
+            or not isinstance(spread_pips, (int, float))
+            or not isinstance(ts, (int, float))
+        ):
+            return False, "Non-finite or missing tick field (Fail-Closed)"
+        if not (math.isfinite(bid) and math.isfinite(ask) and math.isfinite(spread_pips) and math.isfinite(ts)):
+            return False, "Non-finite or missing tick field (Fail-Closed)"
+        if bid <= 0 or ask <= 0:
             return False, "Corrupt or non-positive price"
-        if tick["bid"] > tick["ask"] or tick["spread_pips"] < 0:
+        if bid > ask or spread_pips < 0:
             return False, "Crossed book inversion (bid > ask)"
-        if tick["spread_pips"] > 10.0:
-            return False, f"Catastrophic spread spike ({tick['spread_pips']} pips)"
-        if time.time() - tick["timestamp"] > 120.0:
+        if spread_pips > 10.0:
+            return False, f"Catastrophic spread spike ({spread_pips} pips)"
+        if time.time() - ts > 120.0:
             return False, "Stale feed: timestamp exceeds max drift threshold (120s)"
-        if abs(tick["bid"] - ref) / ref > 0.10:
+        if abs(bid - ref) / ref > 0.10:
             return False, "Flash crash tick: price drop > 10% trips circuit breaker"
         return True, "Valid tick"
 

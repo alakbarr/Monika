@@ -87,11 +87,14 @@ def _register_daemon_subparser(subparsers: argparse._SubParsersAction) -> argpar
     sub = parser.add_subparsers(dest="daemon_action")
     sub.add_parser("status", help="Show system status and daemon state.")
     sub.add_parser("pause", help="Pause trading proposals.")
-    sub.add_parser("resume", help="Resume trading proposals.")
+    res_p = sub.add_parser("resume", help="Resume trading proposals.")
+    res_p.add_argument("-y", "--yes", action="store_true", help="Skip interactive confirmation.")
+    res_p.add_argument("--clear-kill-switch", action="store_true", default=False, help="Clear active kill switch flag.")
     kill_p = sub.add_parser("kill", help="Trigger emergency kill switch.")
     kill_p.add_argument("-y", "--yes", action="store_true", help="Bypass confirmation prompt.")
     stop_p = sub.add_parser("stop", help="Stop running Monika daemon.")
     stop_p.add_argument("-f", "--force", action="store_true", help="Force kill daemon.")
+    stop_p.add_argument("--url", type=str, default=None, help="Dashboard API base URL.")
     return parser
 
 

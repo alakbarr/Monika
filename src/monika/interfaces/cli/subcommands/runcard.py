@@ -32,7 +32,9 @@ class RunCardSubcommand(Subcommand):
         return parser
 
     async def execute(self, args: argparse.Namespace) -> int:
-        action = getattr(args, "runcard_action", "generate")
+        from rich.markup import escape
+
+        action = getattr(args, "runcard_action", None) or "generate"
         console = get_console()
 
         from monika.core.config.settings import load_settings
@@ -42,36 +44,44 @@ class RunCardSubcommand(Subcommand):
             out_path = getattr(args, "output", "run_card.json")
             console.print(f"{stamp_info('RUNCARD')} Generating signed execution run card...")
             try:
-                cfg = load_settings()
-            except Exception:
-                cfg = {}
+                cfg = load_settings(getattr(args, "config", None)) if getattr(args, "config", None) else load_settings()
+            except Exception as exc:
+                console.print(f"{stamp_err('ERROR')} Failed to load configuration (fail-closed): {escape(str(exc))}")
+                return 1
 
             card = RunCardGenerator.generate(settings=cfg, output_path=out_path)
-            console.print(f"{stamp_ok('SUCCESS')} Run card created at `{out_path}`.")
-            console.print(f"  • Run ID: [bold cyan]{card['run_id']}[/bold cyan]")
-            console.print(f"  • Git Commit: {card['git_info']['commit_hash'][:8]}")
-            console.print(f"  • Signature: [green]{card['signature'][:16]}...[/green]")
+            console.print(f"{stamp_ok('SUCCESS')} Run card created at `{escape(str(out_path))}`.")
+            console.print(f"  • Run ID: [bold cyan]{escape(str(card['run_id']))}[/bold cyan]")
+            console.print(f"  • Git Commit: {escape(str(card.get('git_info', {}).get('commit_hash', '')[:8]))}")
+            console.print(f"  • Signature: [green]{escape(str(card.get('signature', '')[:16]))}...[/green]")
             return 0
 
         elif action == "verify":
             in_path = getattr(args, "input", "run_card.json")
-            if not Path(in_path).exists():
-                console.print(f"{stamp_err('ERROR')} File not found: `{in_path}`.")
+            p = Path(in_path)
+            if not p.exists() or not p.is_file():
+                console.print(f"{stamp_err('ERROR')} File not found: `{escape(str(in_path))}`.")
                 return 1
 
-            console.print(f"{stamp_info('RUNCARD')} Verifying `{in_path}`...")
-            card = RunCardGenerator.load(in_path)
-            ok, reason = RunCardGenerator.verify(card)
+            console.print(f"{stamp_info('RUNCARD')} Verifying `{escape(str(in_path))}`...")
+            try:
+                card = RunCardGenerator.load(in_path)
+                ok, reason = RunCardGenerator.verify(card)
+            except Exception as exc:
+                console.print(f"{stamp_err('FAILED')} Could not parse run card: {escape(str(exc))}")
+                return 1
             if ok:
-                console.print(f"{stamp_ok('VERIFIED')} {reason}")
-                console.print(f"  • Run ID: {card.get('run_id')}")
-                console.print(f"  • Timestamp: {card.get('timestamp')}")
-                console.print(f"  • Mode: {card.get('config_fingerprint', {}).get('trading_mode')}")
+                console.print(f"{stamp_ok('VERIFIED')} {escape(str(reason))}")
+                console.print(f"  • Run ID: {escape(str(card.get('run_id')))}")
+                console.print(f"  • Timestamp: {escape(str(card.get('timestamp')))}")
+                console.print(f"  • Mode: {escape(str(card.get('config_fingerprint', {}).get('trading_mode')))}")
                 return 0
             else:
-                console.print(f"{stamp_err('FAILED')} {reason}")
+                console.print(f"{stamp_err('FAILED')} {escape(str(reason))}")
                 return 1
 
         else:
-            console.print(f"{stamp_warn('UNKNOWN')} Unknown runcard action: '{action}'. Use generate or verify.")
-            return 1
+            console.print(
+                f"{stamp_warn('UNKNOWN')} Unknown runcard action: '{escape(str(action))}'. Use generate or verify."
+            )
+            return 2

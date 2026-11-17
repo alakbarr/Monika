@@ -64,17 +64,31 @@ class UpgradeSubcommand(Subcommand):
         return parser
 
     async def execute(self, args: argparse.Namespace) -> int:
+        from urllib.parse import urlparse
+        from rich.markup import escape
+        from monika.interfaces.cli.context import is_daemon_running
+
         console = get_console()
+        if is_daemon_running():
+            console.print(
+                f"{stamp_err('DAEMON ACTIVE')} Monika trading daemon is currently running. "
+                "Stop it first (`monika stop`) before upgrading."
+            )
+            return 1
+
         console.print(f"\n[{PHOSPHOR_AMBER}]══════════════════════════════════════════════════════════════[/]")
         console.print(f"[{PHOSPHOR_AMBER}]       MONIKA — UPGRADE TO FULL PACKAGE                      [/]")
         console.print(f"[{PHOSPHOR_AMBER}]══════════════════════════════════════════════════════════════[/]\n")
 
         settings = load_settings()
         curr_tier = get_installation_tier(settings)
+        auto_yes = getattr(args, "yes", False)
 
         if curr_tier == "full":
             console.print(f"{stamp_ok('ALREADY FULL')} System is already configured in Full Package mode.")
-            re_run = Confirm.ask("Re-run upgrade checklist to verify all components?", default=False)
+            re_run = (
+                True if auto_yes else Confirm.ask("Re-run upgrade checklist to verify all components?", default=False)
+            )
             if not re_run:
                 return 0
 
@@ -115,9 +129,9 @@ class UpgradeSubcommand(Subcommand):
             console.print(
                 f"  [{MUTED}]Current DB is SQLite. Full Package requires PostgreSQL for concurrent processing.[/{MUTED}]"
             )
-            pg_url = Prompt.ask(
-                "PostgreSQL Connection URL (asyncpg format)",
-                default="postgresql+asyncpg://postgres:postgres@localhost:5432/trading_agent",
+            default_pg = "postgresql+asyncpg://postgres:postgres@localhost:5432/trading_agent"
+            pg_url = (
+                default_pg if auto_yes else Prompt.ask("PostgreSQL Connection URL (asyncpg format)", default=default_pg)
             )
             env_updates["DATABASE_URL"] = pg_url
 
@@ -125,16 +139,22 @@ class UpgradeSubcommand(Subcommand):
             from monika.interfaces.cli.setup_wizard import SetupWizard
 
             wizard = SetupWizard()
-            pg_ok = wizard._test_db_connection(pg_url)
+            pg_ok = await asyncio.to_thread(wizard._test_db_connection, pg_url)
 
             if not pg_ok:
-                if Confirm.ask(
-                    "PostgreSQL connection failed. Spawn local Docker PostgreSQL container (monika-postgres)?",
-                    default=True,
-                ):
+                spawn_docker = (
+                    True
+                    if auto_yes
+                    else Confirm.ask(
+                        "PostgreSQL connection failed. Spawn local Docker PostgreSQL container (monika-postgres)?",
+                        default=True,
+                    )
+                )
+                if spawn_docker:
                     try:
                         console.print(f"  {stamp_info('DOCKER')} Spawning container monika-postgres...")
-                        run_res = subprocess.run(
+                        run_res = await asyncio.to_thread(
+                            subprocess.run,
                             [
                                 "docker",
                                 "run",
@@ -151,28 +171,47 @@ class UpgradeSubcommand(Subcommand):
                             ],
                             capture_output=True,
                             text=True,
+                            timeout=30,
                         )
                         if run_res.returncode == 0:
                             console.print(f"  {stamp_ok('DOCKER')} PostgreSQL container active! Waiting 3s...")
                             await asyncio.sleep(3)
-                            pg_ok = wizard._test_db_connection(pg_url)
+                            pg_ok = await asyncio.to_thread(wizard._test_db_connection, pg_url)
                         else:
-                            console.print(f"  {stamp_warn('DOCKER')} Docker error: {run_res.stderr or run_res.stdout}")
+                            err_txt = escape((run_res.stderr or run_res.stdout or "")[:200])
+                            console.print(f"  {stamp_warn('DOCKER')} Docker error: {err_txt}")
                     except Exception as d_err:
-                        console.print(f"  {stamp_warn('DOCKER')} Docker execution failed: {d_err}")
+                        console.print(f"  {stamp_warn('DOCKER')} Docker execution failed: {escape(str(d_err))}")
 
-            if pg_ok or Confirm.ask("Continue with database migration (alembic upgrade head)?", default=True):
+            run_mig = pg_ok or (
+                True
+                if auto_yes
+                else Confirm.ask("Continue with database migration (alembic upgrade head)?", default=True)
+            )
+            if run_mig:
                 try:
                     console.print(f"  {stamp_info('ALEMBIC')} Running database migrations...")
-                    m_res = subprocess.run(["alembic", "upgrade", "head"], cwd=base_dir, capture_output=True, text=True)
+                    mig_env = {**os.environ, "DATABASE_URL": pg_url}
+                    m_res = await asyncio.to_thread(
+                        subprocess.run,
+                        [sys.executable, "-m", "alembic", "upgrade", "head"],
+                        cwd=base_dir,
+                        env=mig_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                    )
                     if m_res.returncode == 0:
                         console.print(f"  {stamp_ok('MIGRATION')} PostgreSQL schema initialized to latest revision.")
                     else:
-                        console.print(f"  {stamp_warn('MIGRATION')} Alembic warning: {m_res.stderr or m_res.stdout}")
+                        m_err = escape((m_res.stderr or m_res.stdout or "")[:200])
+                        console.print(f"  {stamp_warn('MIGRATION')} Alembic warning: {m_err}")
                 except Exception as m_err:
-                    console.print(f"  {stamp_warn('MIGRATION')} Failed to run alembic: {m_err}")
+                    console.print(f"  {stamp_warn('MIGRATION')} Failed to run alembic: {escape(str(m_err))}")
         else:
-            console.print(f"  {stamp_ok('DATABASE')} PostgreSQL already configured ({curr_db[:35]}...).")
+            parsed_db = urlparse(curr_db)
+            masked_host = f"{parsed_db.scheme}://***@{parsed_db.hostname or 'localhost'}{parsed_db.path}"
+            console.print(f"  {stamp_ok('DATABASE')} PostgreSQL already configured ({escape(masked_host)}).")
 
         # ── 2. Dashboard Frontend (Node.js & npm install) ──
         console.print(f"\n{stamp_info('DASHBOARD')} [bold {BRASS}]Phase 2: React 19 Web Dashboard[/]")
@@ -229,10 +268,19 @@ class UpgradeSubcommand(Subcommand):
         if not skip_weights:
             weights_script = os.path.join(base_dir, "scripts", "download_timesfm_weights.py")
             if os.path.exists(weights_script):
-                if Confirm.ask("Download Google TimesFM 3.0 model weights (~1.3 GB from Hugging Face)?", default=False):
+                dl_weights = (
+                    False
+                    if auto_yes
+                    else Confirm.ask(
+                        "Download Google TimesFM 3.0 model weights (~1.3 GB from Hugging Face)?", default=False
+                    )
+                )
+                if dl_weights:
                     try:
                         console.print(f"  {stamp_info('WEIGHTS')} Running download_timesfm_weights.py...")
-                        w_res = subprocess.run([sys.executable, weights_script], cwd=base_dir)
+                        w_res = await asyncio.to_thread(
+                            subprocess.run, [sys.executable, weights_script], cwd=base_dir, timeout=600
+                        )
                         if w_res.returncode == 0:
                             console.print(f"  {stamp_ok('TIMESFM')} Weights successfully downloaded and verified.")
                         else:
@@ -240,7 +288,9 @@ class UpgradeSubcommand(Subcommand):
                                 f"  {stamp_warn('TIMESFM')} TimesFM weights download completed with non-zero exit code."
                             )
                     except Exception as w_err:
-                        console.print(f"  {stamp_warn('TIMESFM')} Could not execute weights script: {w_err}")
+                        console.print(
+                            f"  {stamp_warn('TIMESFM')} Could not execute weights script: {escape(str(w_err))}"
+                        )
             else:
                 console.print(
                     f"  [{MUTED}]TimesFM download script not found at scripts/download_timesfm_weights.py.[/{MUTED}]"
@@ -251,18 +301,22 @@ class UpgradeSubcommand(Subcommand):
         # ── 5. Save Configuration & Marker ──
         console.print(f"\n{stamp_info('PERSIST')} [bold {BRASS}]Finalizing Upgrade Settings[/]")
         if env_updates:
-            EnvFileManager.update_env_values(env_updates)
+            EnvFileManager.update_env_values(env_updates, allow_bootstrap_vars=True)
             for k, v in env_updates.items():
                 os.environ[k] = v
             console.print(f"  {stamp_ok('ENV')} Environment credentials updated in .env.")
 
-        settings_path = "config/settings.yaml"
+        from monika.core.config.settings import resolve_config_path
+
+        settings_path = resolve_config_path()
 
         try:
             AtomicConfigWriter.update_in_place(settings_path, settings_updates)
             console.print(f"  {stamp_ok('SETTINGS')} settings.yaml updated with Full Package tier.")
         except Exception as e:
-            console.print(f"  {stamp_warn('SETTINGS')} Could not atomically update {settings_path}: {e}")
+            console.print(
+                f"  {stamp_warn('SETTINGS')} Could not atomically update {escape(str(settings_path))}: {escape(str(e))}"
+            )
 
         # Update .monika_tier file
         try:
@@ -272,8 +326,8 @@ class UpgradeSubcommand(Subcommand):
             tier_file = os.path.join(root_dir, ".monika_tier")
             with open(tier_file, "w", encoding="utf-8") as f:
                 f.write("full\n")
-        except Exception:
-            pass
+        except Exception as tier_err:
+            console.print(f"  {stamp_warn('TIER')} Could not write .monika_tier: {escape(str(tier_err))}")
 
         # ── 6. Run Doctor Check ──
         console.print(f"\n{stamp_info('DOCTOR')} Running system diagnostics verification...")
@@ -281,7 +335,7 @@ class UpgradeSubcommand(Subcommand):
 
         doc = SystemDoctor(fix=True, live_probes=True, verbose=False)
         await doc.run_diagnostics()
-        doc.render_report()
+        doc_exit = doc.render_report()
 
         console.print(f"\n[{PHOSPHOR_AMBER}]══════════════════════════════════════════════════════════════[/]")
         console.print(f"{stamp_ok('UPGRADE COMPLETE')} Monika is now upgraded to FULL PACKAGE!")
@@ -289,4 +343,4 @@ class UpgradeSubcommand(Subcommand):
         console.print(f"  • Windows: [bold {BRASS}]start_monika.bat[/]")
         console.print(f"  • Linux:   [bold {BRASS}]./start_monika.sh[/]")
         console.print(f"[{PHOSPHOR_AMBER}]══════════════════════════════════════════════════════════════[/]\n")
-        return 0
+        return doc_exit

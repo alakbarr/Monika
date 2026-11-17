@@ -34,7 +34,8 @@ class PluginInstallModalScreen(ModalScreen[Optional[bool]]):
     }
 
     #plugin_install_dialog {
-        width: 82;
+        width: 92%;
+        max-width: 78;
         height: auto;
         max-height: 88%;
         padding: 1 2;

@@ -31,7 +31,12 @@ ASCII_SPARK_RAMP = "._-=+*#%"
 def _use_ascii(explicit: Optional[bool]) -> bool:
     if explicit is not None:
         return explicit
-    return bool(os.environ.get("MONIKA_ASCII_ONLY", "").strip())
+    env_val = os.environ.get("MONIKA_ASCII_ONLY", "").strip().lower()
+    if env_val in ("1", "true", "yes", "on"):
+        return True
+    if env_val in ("0", "false", "no", "off"):
+        return False
+    return False
 
 
 def braille_sparkline(
@@ -60,25 +65,30 @@ def braille_sparkline(
     if not clean_vals:
         return empty_char * width
 
-    mn, mx = min(clean_vals), max(clean_vals)
-    rng = mx - mn
-    if rng <= 0.0:
-        rng = 1.0
+    window_vals = clean_vals[-width:] if use_ascii else clean_vals[-(width * 2) :]
+    mn, mx = min(window_vals), max(window_vals)
+    # Prevent float('inf') overflow on extreme finite ranges (e.g. [-1e308, 1e308])
+    half_mn, half_mx = mn * 0.5, mx * 0.5
+    half_rng = half_mx - half_mn
+    if not math.isfinite(half_rng) or half_rng <= 0.0:
+        half_rng = 0.5
+
+    def _norm_ratio(v: float) -> float:
+        r = ((v * 0.5) - half_mn) / half_rng
+        if not math.isfinite(r):
+            return 0.0
+        return max(0.0, min(1.0, r))
 
     if use_ascii:
-        norm_ascii = [int((v - mn) / rng * (len(ASCII_SPARK_RAMP) - 0.01)) for v in clean_vals]
-        if len(norm_ascii) > width:
-            norm_ascii = norm_ascii[-width:]
-        elif len(norm_ascii) < width:
+        norm_ascii = [int(_norm_ratio(v) * (len(ASCII_SPARK_RAMP) - 0.01)) for v in window_vals]
+        if len(norm_ascii) < width:
             norm_ascii = [0] * (width - len(norm_ascii)) + norm_ascii
         return "".join(ASCII_SPARK_RAMP[max(0, min(len(ASCII_SPARK_RAMP) - 1, idx))] for idx in norm_ascii)
 
     target = width * 2
-    norm = [int((v - mn) / rng * 3.99) for v in clean_vals]
+    norm = [int(_norm_ratio(v) * 3.99) for v in window_vals]
 
-    if len(norm) > target:
-        norm = norm[-target:]
-    elif len(norm) < target:
+    if len(norm) < target:
         norm = [0] * (target - len(norm)) + norm
 
     chars: List[str] = []

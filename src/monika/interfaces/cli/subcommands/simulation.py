@@ -31,18 +31,30 @@ class SimulationSubcommand(Subcommand):
         return parser
 
     async def execute(self, args: argparse.Namespace) -> int:
-        action = getattr(args, "sim_action", None) or getattr(args, "command", "backtest")
+        raw_action = getattr(args, "sim_action", None)
+        action = raw_action if raw_action and raw_action != "simulation" else "backtest"
         console = get_console()
 
         if action == "backtest":
             from monika.interfaces.cli.commands.analysis_ctrl import _cmd_backtest
 
-            await _cmd_backtest(args)
+            res = await _cmd_backtest(args)
+            return int(res) if isinstance(res, int) else 0
         elif action == "scenario":
+            import asyncio
+            import os
+
             from monika.application.backtest.batch_scenario_runner import BatchScenarioRunner, MarketScenario
 
+            raw_workers = getattr(args, "workers", 4)
+            workers = int(4 if raw_workers is None else raw_workers)
+            max_cap = min(32, max(1, os.cpu_count() or 4))
+            if workers < 1 or workers > max_cap:
+                console.print(f"[red]--workers must be between 1 and {max_cap}.[/red]")
+                return 2
+
             console.print(f"{stamp_info('SIMULATION')} Initializing Batch Scenario Runner...")
-            runner = BatchScenarioRunner(max_workers=getattr(args, "workers", 4))
+            runner = BatchScenarioRunner(max_workers=workers)
 
             # Default institutional scenario test matrix
             scenarios = [
@@ -67,8 +79,14 @@ class SimulationSubcommand(Subcommand):
                     synthetic_ticks=[{"price_delta": +0.0080}, {"price_delta": -0.0120}],
                 ),
             ]
-            results = runner.run_scenarios(scenarios, output_file_name=getattr(args, "output", "batch_results.jsonl"))
+            results = await asyncio.to_thread(
+                runner.run_scenarios,
+                scenarios,
+                output_file_name=getattr(args, "output", "batch_results.jsonl"),
+            )
             console.print(
                 f"{stamp_ok('COMPLETE')} Processed {len(results)} scenarios in parallel without lock contention."
             )
-        return 0
+            return 0
+        console.print(f"[red]Unknown simulation action: '{action}'. Use backtest or scenario.[/red]")
+        return 2

@@ -30,8 +30,22 @@ class EnvFileManager:
         """Returns the canonical root .env file path."""
         return str(get_repo_root() / ".env")
 
+    @staticmethod
+    def _format_env_value(val: str) -> str:
+        """Quote and escape .env values safely for python-dotenv."""
+        if any(c in val for c in (" ", "#", '"', "'", "\n", "\\", "$", "=")) or val != val.strip():
+            escaped_val = val.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+            return f'"{escaped_val}"'
+        return val
+
     @classmethod
-    def update_env_values(cls, updates: Dict[str, str], env_path: Optional[str] = None) -> bool:
+    def update_env_values(
+        cls,
+        updates: Dict[str, str],
+        env_path: Optional[str] = None,
+        *,
+        allow_bootstrap_vars: bool = False,
+    ) -> bool:
         """
         Atomically updates or inserts key-value pairs into the target .env file.
         Preserves existing comments, blank lines, and line ordering.
@@ -39,9 +53,9 @@ class EnvFileManager:
         from monika.core.config.security import validate_env_mutation
 
         for key, val in updates.items():
-            validate_env_mutation(key)
             if not isinstance(val, str):
                 val = str(val)
+            validate_env_mutation(key, value=val, allow_bootstrap_vars=allow_bootstrap_vars)
             if "\n" in val or "\r" in val:
                 raise ValueError(f"Environment variable value for '{key}' cannot contain literal newline characters.")
 
@@ -49,72 +63,83 @@ class EnvFileManager:
         target_dir = os.path.dirname(os.path.abspath(target_path))
         os.makedirs(target_dir, exist_ok=True)
 
-        lines: List[str] = []
-        if os.path.exists(target_path):
-            try:
-                with open(target_path, "r", encoding="utf-8", errors="replace") as f:
-                    lines = f.readlines()
-            except Exception as e:
-                logger.error(f"Failed to read existing env file {target_path}: {e}")
-                return False
+        import threading
 
-        remaining_updates = dict(updates)
-        new_lines: List[str] = []
-        key_pattern = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=")
+        _env_lock = getattr(cls, "_write_lock", None)
+        if _env_lock is None:
+            _env_lock = threading.RLock()
+            setattr(cls, "_write_lock", _env_lock)
 
-        for line in lines:
-            match = key_pattern.match(line.strip())
-            if match:
-                key = match.group(1)
-                if key in remaining_updates:
-                    val = remaining_updates.pop(key)
-                    # Quote value if it contains spaces or special characters
-                    if any(c in val for c in (" ", "#", '"', "'", "\n")):
-                        escaped_val = val.replace('"', '\\"')
-                        new_lines.append(f'{key}="{escaped_val}"\n')
-                    else:
-                        new_lines.append(f"{key}={val}\n")
-                    continue
-            new_lines.append(line if line.endswith("\n") else f"{line}\n")
-
-        # Append remaining keys at the end
-        if remaining_updates:
-            if new_lines and not new_lines[-1].strip() == "":
-                new_lines.append("\n")
-            new_lines.append("# Added by Setup Wizard\n")
-            for key, val in remaining_updates.items():
-                if any(c in val for c in (" ", "#", '"', "'", "\n")):
-                    escaped_val = val.replace('"', '\\"')
-                    new_lines.append(f'{key}="{escaped_val}"\n')
-                else:
-                    new_lines.append(f"{key}={val}\n")
-
-        # Write to temporary file in same directory for atomic replace
-        tmp_path: Optional[str] = None
         try:
-            fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=".env_tmp_", text=True)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.writelines(new_lines)
-            import time
+            from monika.core.security.credential_vault import _EncryptedFileVault
+        except Exception:
+            _EncryptedFileVault = None  # type: ignore[assignment]
 
-            for attempt in range(5):
+        with _env_lock:
+            lines: List[str] = []
+            if os.path.exists(target_path):
                 try:
-                    os.replace(tmp_path, target_path)
-                    break
-                except OSError:
-                    if attempt == 4:
-                        raise
-                    time.sleep(0.02 * (2**attempt))
-            logger.info(f"Successfully updated {len(updates)} key(s) in {target_path}")
-            return True
-        except Exception as e:
-            logger.error(f"Atomic update failed for {target_path}: {e}")
-            if tmp_path is not None and os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-            return False
+                    with open(target_path, "r", encoding="utf-8", errors="replace") as f:
+                        lines = f.readlines()
+                except Exception as e:
+                    logger.error(f"Failed to read existing env file {target_path}: {e}")
+                    return False
+
+            remaining_updates = {k: (v if isinstance(v, str) else str(v)) for k, v in updates.items()}
+            new_lines: List[str] = []
+            key_pattern = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=")
+
+            for line in lines:
+                match = key_pattern.match(line.strip())
+                if match:
+                    key = match.group(1)
+                    if key in remaining_updates:
+                        val = remaining_updates.pop(key)
+                        new_lines.append(f"{key}={cls._format_env_value(val)}\n")
+                        continue
+                new_lines.append(line if line.endswith("\n") else f"{line}\n")
+
+            # Append remaining keys at the end
+            if remaining_updates:
+                if new_lines and not new_lines[-1].strip() == "":
+                    new_lines.append("\n")
+                new_lines.append("# Added by Setup Wizard\n")
+                for key, val in remaining_updates.items():
+                    new_lines.append(f"{key}={cls._format_env_value(val)}\n")
+
+            # Write to temporary file in same directory for atomic replace
+            tmp_path: Optional[str] = None
+            try:
+                fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=".env_tmp_", text=True)
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.writelines(new_lines)
+                if _EncryptedFileVault is not None:
+                    try:
+                        from pathlib import Path
+
+                        _EncryptedFileVault._restrict_file_permissions(Path(tmp_path))
+                    except Exception:
+                        pass
+                import time
+
+                for attempt in range(5):
+                    try:
+                        os.replace(tmp_path, target_path)
+                        break
+                    except OSError:
+                        if attempt == 4:
+                            raise
+                        time.sleep(0.02 * (2**attempt))
+                logger.info(f"Successfully updated {len(updates)} key(s) in {target_path}")
+                return True
+            except Exception as e:
+                logger.error(f"Atomic update failed for {target_path}: {e}")
+                if tmp_path is not None and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                return False
 
     @classmethod
     def is_configured(cls, env_path: Optional[str] = None) -> bool:

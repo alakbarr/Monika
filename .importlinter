@@ -34,3 +34,11 @@ source_modules =
     monika.infrastructure
 forbidden_modules =
     monika.interfaces
+
+[importlinter:contract:5]
+name = CLI Interface Isolation
+type = forbidden
+source_modules =
+    monika.interfaces.cli
+forbidden_modules =
+    monika.interfaces.telegram

@@ -258,85 +258,40 @@ async def _cmd_logs(args: Any) -> None:
                             "description": item.description,
                         }
                     )
-    except asyncio.CancelledError, KeyboardInterrupt:
-        pass
+    except KeyboardInterrupt:
+        return
 
 
-async def _cmd_doctor(args: Any) -> None:
+async def _cmd_doctor(args: Any) -> int:
     from monika.interfaces.cli.context import silence_cli_console_logs
     from monika.interfaces.cli.doctor import SystemDoctor
-    from monika.interfaces.cli.theme import get_console
 
     silence_cli_console_logs()
     logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
 
+    live_flag = getattr(args, "live", False)
+    offline_flag = getattr(args, "offline", False)
     doc = SystemDoctor(
         fix=getattr(args, "fix", False),
-        live_probes=not getattr(args, "offline", False),
+        live_probes=True if live_flag else (not offline_flag),
         verbose=getattr(args, "verbose", False),
     )
     await doc.run_diagnostics()
-
-    console = get_console()
-    is_compact = console.width < 85
-
-    table = Table(
-        title=f"[{PHOSPHOR_AMBER}]MONIKA SYSTEM DOCTOR (UNIFIED DIAGNOSTIC REPORT)[/]",
-        box=get_ledger_box(),
-        header_style=f"bold {PHOSPHOR_AMBER}",
-    )
-    if is_compact:
-        table.add_column("Cat", style=f"bold {BRASS}", width=8, no_wrap=True)
-        table.add_column("Check", style=PAPER, width=14, no_wrap=True)
-        table.add_column("Stat", justify="center", width=8, no_wrap=True)
-        table.add_column("Details", style=PAPER, no_wrap=False, ratio=3)
-    else:
-        table.add_column("Category", style=f"bold {BRASS}", width=14)
-        table.add_column("Component", style=PAPER, width=24)
-        table.add_column("Status", justify="center", width=12)
-        table.add_column("Message", style=PAPER, no_wrap=False, ratio=3)
-
-    has_fail = False
-    for item in doc.diagnostics:
-        if item.status == "OK":
-            st = stamp_ok("PASS")
-        elif item.status == "FIXED":
-            st = stamp_ok("FIXED")
-        elif item.status == "WARN":
-            st = stamp_warn("WARN")
-        elif item.status == "INFO":
-            st = stamp_info("INFO")
-        else:
-            st = stamp_err("FAIL")
-            has_fail = True
-
-        table.add_row(item.category, item.name, st, item.message)
-        if doc.verbose and item.details:
-            table.add_row("", "", "", f"[dim]{item.details}[/]")
-
-    console.print()
-    console.print(table)
-    console.print()
-
-    if has_fail:
-        console.print(
-            f"[{PHOSPHOR_AMBER}]One or more critical checks failed. Resolve FAIL items before starting live trading.[/]\n"
-        )
-        sys.exit(1)
-    else:
-        console.print(f"{stamp_ok('SYSTEM HEALTHY')} All core diagnostic checks passed. System ready.\n")
+    return doc.render_report(json_output=getattr(args, "json", False))
 
 
-async def _cmd_setup(args: Any) -> None:
+async def _cmd_setup(args: Any) -> int:
     from monika.interfaces.cli.setup_wizard import SetupWizard
 
     wizard = SetupWizard(settings_path=getattr(args, "config", None))
     section = getattr(args, "section", "all")
     quick = getattr(args, "quick", False)
-    wizard.run_wizard(section=section, quick=quick)
+    ok = await asyncio.to_thread(wizard.run_wizard, section=section, quick=quick)
+    return 0 if ok else 1
 
 
-async def _cmd_profile(args: Any) -> None:
+async def _cmd_profile(args: Any) -> int:
+    from rich.markup import escape
     from monika.interfaces.cli.profile_manager import ProfileManager
 
     pm = ProfileManager()
@@ -345,6 +300,27 @@ async def _cmd_profile(args: Any) -> None:
 
     if action == "list":
         profiles = pm.list_profiles()
+        if getattr(args, "json", False):
+            import json
+
+            sys.stdout.write(
+                json.dumps(
+                    [
+                        {
+                            "name": p.name,
+                            "is_active": p.is_active,
+                            "path": p.path,
+                            "has_settings": p.has_settings,
+                            "has_env": p.has_env,
+                            "has_data": p.has_data,
+                        }
+                        for p in profiles
+                    ],
+                    indent=2,
+                )
+                + "\n"
+            )
+            return 0
         tbl = Table(
             title=f"[{PHOSPHOR_AMBER}]MONIKA PROFILES[/]",
             box=get_ledger_box(),
@@ -356,45 +332,61 @@ async def _cmd_profile(args: Any) -> None:
 
         for p in profiles:
             status = stamp_ok("ACTIVE") if p.is_active else f"[{MUTED}]STANDBY[/]"
-            tbl.add_row(p.name, status, p.path)
+            tbl.add_row(escape(p.name), status, escape(p.path))
         console.print()
         console.print(tbl)
         console.print()
+        return 0
     elif action == "use":
         name = getattr(args, "name", "default")
         try:
             pm.set_active_profile(name)
-            console.print(f"{stamp_ok('PROFILE')} Switched active profile to: [bold {BRASS}]{name}[/]")
+            console.print(f"{stamp_ok('PROFILE')} Switched active profile to: [bold {BRASS}]{escape(str(name))}[/]")
+            return 0
         except Exception as e:
-            console.print(f"{stamp_err('PROFILE')} Failed to switch profile: {e}")
+            console.print(f"{stamp_err('PROFILE')} Failed to switch profile: {escape(str(e))}")
+            return 1
     elif action == "create":
         name = getattr(args, "name", "")
         clone = getattr(args, "clone", None)
         try:
             p_dir = pm.create_profile(name, clone_from=clone)
-            console.print(f"{stamp_ok('PROFILE')} Created profile [bold {BRASS}]{name}[/] at {p_dir}")
+            console.print(
+                f"{stamp_ok('PROFILE')} Created profile [bold {BRASS}]{escape(str(name))}[/] at {escape(p_dir)}"
+            )
+            return 0
         except Exception as e:
-            console.print(f"{stamp_err('PROFILE')} Failed to create profile: {e}")
+            console.print(f"{stamp_err('PROFILE')} Failed to create profile: {escape(str(e))}")
+            return 1
     elif action == "delete":
         name = getattr(args, "name", "")
         try:
             pm.delete_profile(name)
-            console.print(f"{stamp_ok('PROFILE')} Deleted profile [bold {BRASS}]{name}[/]")
+            console.print(f"{stamp_ok('PROFILE')} Deleted profile [bold {BRASS}]{escape(str(name))}[/]")
+            return 0
         except Exception as e:
-            console.print(f"{stamp_err('PROFILE')} Failed to delete profile: {e}")
+            console.print(f"{stamp_err('PROFILE')} Failed to delete profile: {escape(str(e))}")
+            return 1
     elif action == "export":
         name = getattr(args, "name", "")
         zip_path = getattr(args, "zip_path", f"{name}.zip")
         try:
             out_path = pm.export_profile(name, zip_path)
-            console.print(f"{stamp_ok('PROFILE')} Exported profile [bold {BRASS}]{name}[/] to {out_path}")
+            console.print(
+                f"{stamp_ok('PROFILE')} Exported profile [bold {BRASS}]{escape(str(name))}[/] to {escape(out_path)}"
+            )
+            return 0
         except Exception as e:
-            console.print(f"{stamp_err('PROFILE')} Failed to export profile: {e}")
+            console.print(f"{stamp_err('PROFILE')} Failed to export profile: {escape(str(e))}")
+            return 1
     elif action == "import":
         zip_path = getattr(args, "zip_path", "")
         name = getattr(args, "name", None)
         try:
             target_dir = pm.import_profile(zip_path, new_name=name)
-            console.print(f"{stamp_ok('PROFILE')} Imported profile to {target_dir}")
+            console.print(f"{stamp_ok('PROFILE')} Imported profile to {escape(target_dir)}")
+            return 0
         except Exception as e:
-            console.print(f"{stamp_err('PROFILE')} Failed to import profile: {e}")
+            console.print(f"{stamp_err('PROFILE')} Failed to import profile: {escape(str(e))}")
+            return 1
+    return 2

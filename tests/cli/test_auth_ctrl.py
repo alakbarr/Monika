@@ -262,5 +262,5 @@ def test_login_opencode_success():
         patch("monika.interfaces.cli.commands.auth_ctrl.save_oauth_tokens") as mock_save,
     ):
         assert login_provider("opencode") == 0
-        mock_set.assert_called_once_with("OPENCODE_API_KEY", "oc_sk_123456")
+        mock_set.assert_called_once_with("OPENCODE_API_KEY", "oc_sk_123456", persist_to_os=True)
         mock_save.assert_called_once()
