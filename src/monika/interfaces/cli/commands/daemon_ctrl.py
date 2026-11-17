@@ -553,7 +553,7 @@ async def _acli_run(args: Any) -> None:
             logger.info(
                 "[Antigravity] Detected 'provider: antigravity' in settings.yaml. Ensuring Antigravity Bridge is running..."
             )
-            ensure_antigravity_bridge_running()
+            await asyncio.to_thread(ensure_antigravity_bridge_running)
     except Exception as exc:
         logger.warning("[Antigravity] Notice while checking Antigravity Bridge: %s", exc)
 

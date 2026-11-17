@@ -92,8 +92,8 @@ def extract_pseudo_tool_calls(
     if tools_found:
         return tools_found
 
-    # 2. Markdown code fences with JSON: ```json ... ```
-    fence_pattern = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
+    # 2. Markdown code fences with tool_call / JSON: ```tool_call ... ``` or ```json ... ```
+    fence_pattern = re.compile(r"```(?:tool_call|json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
     for m in fence_pattern.finditer(cleaned_text):
         body = m.group(1).strip()
         if not (body.startswith("{") and body.endswith("}")):

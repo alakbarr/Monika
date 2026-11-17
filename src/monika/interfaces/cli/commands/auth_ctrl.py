@@ -11,18 +11,16 @@ and logout for Z.AI (GLM), Gemini (Antigravity), Claude, and ChatGPT (Codex).
 from __future__ import annotations
 
 import getpass
-import http.server
 import json
 import logging
 import os
 import secrets
+import subprocess
 import sys
-import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import webbrowser
 from typing import TYPE_CHECKING, Any, Optional
 
 from rich.console import Console
@@ -44,22 +42,15 @@ from monika.interfaces.cli.theme import (
 if TYPE_CHECKING:
     from monika.core.security.credential_vault import vault
     from monika.infrastructure.auth import (
-        CALLBACK_PATH,
         DEFAULT_ANTIGRAVITY_PROXY_URL,
-        DEFAULT_CALLBACK_PORT,
-        OAuthCallbackHandler,
         check_antigravity_bridge_health,
         clear_oauth_accounts,
-        delete_oauth_account,
         delete_oauth_tokens,
-        exchange_antigravity_code,
         exchange_code_for_token,
         exchange_codex_code,
-        generate_antigravity_pkce,
+        find_agy_binary,
         generate_pkce_pair,
-        get_antigravity_authorization_url,
         get_antigravity_home,
-        get_antigravity_pool_summary,
         get_claude_authorization_url,
         get_claude_credentials_path,
         get_codex_cli_auth_path,
@@ -87,22 +78,15 @@ def _ensure_auth_imported() -> None:
     import monika.infrastructure.auth as _auth
 
     for attr in [
-        "CALLBACK_PATH",
         "DEFAULT_ANTIGRAVITY_PROXY_URL",
-        "DEFAULT_CALLBACK_PORT",
-        "OAuthCallbackHandler",
         "check_antigravity_bridge_health",
         "clear_oauth_accounts",
-        "delete_oauth_account",
         "delete_oauth_tokens",
-        "exchange_antigravity_code",
         "exchange_code_for_token",
         "exchange_codex_code",
-        "generate_antigravity_pkce",
+        "find_agy_binary",
         "generate_pkce_pair",
-        "get_antigravity_authorization_url",
         "get_antigravity_home",
-        "get_antigravity_pool_summary",
         "get_claude_authorization_url",
         "get_claude_credentials_path",
         "get_codex_cli_auth_path",
@@ -144,15 +128,12 @@ def handle_auth_command(args) -> int:
         return show_auth_status()
     if action == "login":
         provider = getattr(args, "provider", None)
-        tier = getattr(args, "tier", None)
         api_key = getattr(args, "api_key", None)
         no_input = bool(getattr(args, "no_input", False))
-        return login_provider(provider, tier=tier, api_key=api_key, no_input=no_input)
+        return login_provider(provider, api_key=api_key, no_input=no_input)
     if action == "logout":
         provider = getattr(args, "provider", None)
-        email = getattr(args, "email", None)
-        all_accounts = getattr(args, "all_accounts", False)
-        return logout_provider(provider, email=email, all_accounts=all_accounts)
+        return logout_provider(provider)
 
     console.print(f"{stamp_err('ERROR')} Unknown auth action: {action}")
     return 1
@@ -198,40 +179,31 @@ def show_auth_status() -> int:
         oc_detail = "Run 'monika auth login opencode'"
     table.add_row("OpenCode Go", "OpenCode Go / Zen ($10)", oc_status, oc_expiry, oc_detail)
 
-    # 3. Gemini (Antigravity Bridge / Google OAuth)
-    accounts = get_oauth_accounts("antigravity")
-    pool_summary = get_antigravity_pool_summary()
-    agy_rec = get_oauth_tokens("antigravity")
+    # 3. Google Antigravity (Official ACP CLI)
+    legacy_accounts = get_oauth_accounts("antigravity")
+    legacy_rec = get_oauth_tokens("antigravity")
     health = check_antigravity_bridge_health()
     installed = is_antigravity_installed()
-    if accounts:
-        paid_count = pool_summary.get("paid_accounts", 0)
-        free_count = pool_summary.get("free_accounts", 0)
-        active_count = pool_summary.get("active_accounts", 0)
-        agy_status = f"[{GREEN}]ACTIVE ({len(accounts)} Accounts Pool)[/]"
-        agy_expiry = f"[{GREEN}]{active_count} ready / {len(accounts)} total[/]"
-        agy_detail = f"{paid_count} Paid, {free_count} Free (Round-Robin)"
-    elif agy_rec and agy_rec.get("access_token"):
-        exp_ts = get_token_expiry_timestamp(agy_rec)
-        if is_token_expiring(agy_rec):
-            agy_status = f"[{YELLOW}]EXPIRING / REFRESHABLE[/]"
-        else:
-            agy_status = f"[{GREEN}]ACTIVE (OAuth Token)[/]"
-        agy_expiry = _format_expiry(exp_ts)
-        agy_detail = f"Source: {agy_rec.get('source', 'google_antigravity_oauth')}"
-    elif health.get("running") and health.get("authenticated"):
-        agy_status = f"[{GREEN}]ONLINE (Proxy Connected)[/]"
-        agy_expiry = f"[{MUTED}]Local Bridge Active[/]"
-        agy_detail = f"[{GREEN}]{health.get('proxy_url')}[/]"
+    agy_bin = find_agy_binary()
+    legacy_note = (
+        " [WARN: purge legacy vault tokens via 'monika auth logout antigravity']"
+        if (legacy_accounts or legacy_rec)
+        else ""
+    )
+    if health.get("running") and health.get("authenticated"):
+        tier_txt = health.get("tier") or "ACP Connected"
+        agy_status = f"[{GREEN}]ONLINE ({tier_txt})[/]"
+        agy_expiry = f"[{GREEN}]Official CLI Session[/]"
+        agy_detail = f"[{GREEN}]{health.get('proxy_url') or DEFAULT_ANTIGRAVITY_PROXY_URL}[/]{legacy_note}"
     elif installed:
         agy_status = f"[{YELLOW}]READY TO LOGIN[/]"
-        agy_expiry = f"[{MUTED}]CLI Detected[/]"
-        agy_detail = "Run 'monika auth login antigravity'"
+        agy_expiry = f"[{MUTED}]{agy_bin or get_antigravity_home()}[/]"
+        agy_detail = f"Run 'monika auth login antigravity' or 'agy acp --login'{legacy_note}"
     else:
-        agy_status = f"[{MUTED}]NOT CONFIGURED[/]"
+        agy_status = f"[{MUTED}]NOT INSTALLED[/]"
         agy_expiry = "—"
-        agy_detail = "Run 'monika auth login antigravity'"
-    table.add_row("Gemini", "Google Antigravity OAuth", agy_status, agy_expiry, agy_detail)
+        agy_detail = f"Install Antigravity CLI ('agy') & run 'agy acp --login'{legacy_note}"
+    table.add_row("Antigravity", "Official ACP CLI (agy)", agy_status, agy_expiry, agy_detail)
 
     # 4. Claude (Anthropic OAuth)
     claude_rec = get_oauth_tokens("anthropic")
@@ -283,36 +255,6 @@ def show_auth_status() -> int:
 
     console.print(table)
 
-    if accounts:
-        console.print(f"\n[bold {CYAN}]--- Antigravity Multi-Account Pool ({len(accounts)} accounts) ---[/]")
-        pool_table = Table(show_header=True, header_style=f"bold {CYAN}", box=get_ledger_box())
-        pool_table.add_column("Email / Account", min_width=20, ratio=2)
-        pool_table.add_column("Tier", min_width=12, no_wrap=True)
-        pool_table.add_column("Status", min_width=14, no_wrap=True)
-        pool_table.add_column("Expiry", min_width=16, ratio=1)
-        pool_table.add_column("Model Scope", min_width=18, ratio=2)
-
-        now = time.time()
-        for acc in accounts:
-            email = acc.get("email") or "primary"
-            tier = acc.get("tier", "free")
-            exp_ts = get_token_expiry_timestamp(acc)
-            cooldown_until = acc.get("cooldown_until", 0.0)
-
-            tier_str = f"[{GREEN}]PAID (Subs)[/]" if tier == "paid" else f"[{CYAN}]FREE TIER[/]"
-            scope_str = "Gemini 4 Argon & Pro" if tier == "paid" else "Gemini 3.8 & 3.5 Flash"
-
-            if cooldown_until > now:
-                remaining = int(cooldown_until - now)
-                status_str = f"[{YELLOW}]COOLDOWN ({remaining}s)[/]"
-            elif is_token_expiring(acc):
-                status_str = f"[{YELLOW}]EXPIRING / AUTO[/]"
-            else:
-                status_str = f"[{GREEN}]READY[/]"
-
-            pool_table.add_row(email, tier_str, status_str, _format_expiry(exp_ts), scope_str)
-        console.print(pool_table)
-
     console.print(f"\n[{MUTED}]Run 'python -m monika.interfaces.cli.main auth login <provider>' to authenticate.[/]\n")
     return 0
 
@@ -334,7 +276,6 @@ def _format_expiry(expiry_ts: Optional[float]) -> str:
 
 def login_provider(
     provider: Optional[str],
-    tier: Optional[str] = None,
     api_key: Optional[str] = None,
     no_input: bool = False,
 ) -> int:
@@ -358,8 +299,14 @@ def login_provider(
         return _login_claude()
     elif p in ("codex", "chatgpt", "openai"):
         return _login_codex()
-    elif p in ("antigravity", "gemini", "agy"):
-        return _login_antigravity(tier=tier)
+    elif p in ("antigravity", "agy"):
+        return _login_antigravity(no_input=no_input)
+    elif p == "gemini":
+        console.print(
+            f"{stamp_info('INFO')} Google AI Studio Gemini uses API keys (`GEMINI_API_KEY` / `GEMINI_API_KEYS` in `.env`)."
+        )
+        console.print(f"  [{MUTED}]To authenticate Google Antigravity CLI, run: monika auth login antigravity[/]\n")
+        return 1
     else:
         console.print(
             f"{stamp_err('ERROR')} Unknown provider '{provider}'. Choose from: zai, opencode, antigravity, claude, claude_agent, codex"
@@ -604,147 +551,61 @@ def _login_codex() -> int:
     return 1
 
 
-def _login_antigravity(tier: Optional[str] = None) -> int:
-    """Interactive Google Desktop OAuth login for Antigravity & Gemini subscriptions."""
-    console.print(f"\n[bold {BRASS}]=== GOOGLE GEMINI ANTIGRAVITY OAUTH SETUP ===[/]\n")
+def _login_antigravity(no_input: bool = False) -> int:
+    """Authenticate Google Antigravity via official `agy acp --login` CLI (zero OAuth spoofing)."""
+    console.print(f"\n[bold {BRASS}]=== GOOGLE ANTIGRAVITY OFFICIAL ACP CLI AUTHENTICATION ===[/]\n")
 
-    # Step 1: Check existing accounts and tokens
-    accounts = get_oauth_accounts("antigravity")
-    existing = get_oauth_tokens("antigravity")
-    if accounts or (existing and existing.get("access_token")):
-        total = len(accounts) if accounts else 1
-        console.print(f"  [{GREEN}]Found active Google Antigravity OAuth session ({total} account(s)).[/]")
-        if accounts:
-            for acc in accounts:
-                t = acc.get("tier", "free")
-                e = acc.get("email") or "primary"
-                console.print(f"    • {e} ([{GREEN if t == 'paid' else CYAN}]{t.upper()}[/])")
-        elif existing and existing.get("access_token"):
-            exp_ts = get_token_expiry_timestamp(existing)
-            console.print(f"  Status: {_format_expiry(exp_ts)}")
-        try:
-            ans = input("  Do you want to add/re-authenticate another account? [y/N]: ").strip().lower()
-        except EOFError, KeyboardInterrupt, OSError:
-            ans = "n"
-        if ans not in ("y", "yes"):
-            console.print(f"{stamp_ok('ACTIVE')} Existing Antigravity session retained.\n")
-            return 0
-
-    # Step 2: Determine Tier
-    if not tier or tier not in ("paid", "free"):
-        console.print("\n  [bold]Select Account Tier:[/]")
-        console.print("  [1] Paid / Subscription (Primary - Gemini 4 Argon & Gemini Pro)")
-        console.print("  [2] Free Tier (Rotated Round-Robin - Gemini 3.8 / 3.5 Flash)")
-        try:
-            choice = input("  Select tier [1=paid, 2=free] (default: 2): ").strip()
-            tier = "paid" if choice == "1" else "free"
-        except EOFError, KeyboardInterrupt, OSError:
-            tier = "free"
-
-    tier_label = "Paid Subscription" if tier == "paid" else "Free Tier"
-    console.print(f"  Target Tier: [bold {CYAN}]{tier_label}[/]\n")
-
-    home = get_antigravity_home()
-    if is_antigravity_installed():
-        console.print(f"{stamp_ok('DETECTED')} Google Antigravity CLI installation found at:")
-        console.print(f"  [{MUTED}]{home}[/]\n")
-
-    # Step 2: Prepare PKCE & Google Auth URL
-    console.print(f"  [{MUTED}]Preparing Google Desktop OAuth 2.0 PKCE flow...[/]")
-    verifier, challenge = generate_antigravity_pkce()
-    state = f"monika_agy_{secrets.token_hex(8)}"
-    redirect_uri = f"http://127.0.0.1:{DEFAULT_CALLBACK_PORT}{CALLBACK_PATH}"
-    auth_url = get_antigravity_authorization_url(challenge, state, redirect_uri=redirect_uri)
-
-    # Step 3: Start temporary local callback listener
-    server: Optional[http.server.HTTPServer] = None
-    ready_event = threading.Event()
-    OAuthCallbackHandler.expected_state = state
-    OAuthCallbackHandler.captured_code = None
-    OAuthCallbackHandler.captured_error = None
-    OAuthCallbackHandler.ready = ready_event
-
-    try:
-        server = http.server.HTTPServer(("127.0.0.1", DEFAULT_CALLBACK_PORT), OAuthCallbackHandler)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        logger.debug("Started local OAuth callback server on port %d", DEFAULT_CALLBACK_PORT)
-    except OSError as exc:
-        logger.warning(
-            "Could not bind port %d: %s. Proceeding with manual paste fallback.",
-            DEFAULT_CALLBACK_PORT,
-            exc,
-        )
-        server = None
-
-    console.print("\n  [bold]Follow these steps to authenticate your Google Account:[/]")
-    console.print("  1. Opening browser for Google Sign-In...")
-    try:
-        webbrowser.open(auth_url)
-    except Exception:
-        pass
-    console.print("     If the browser did not open automatically, visit:")
-    console.print(f"     [bold {CYAN}]{auth_url}[/]\n")
-    console.print("  2. Select your Google account and grant permissions on Google consent screen.")
-    console.print(f"  3. After sign-in, Google will redirect to localhost:{DEFAULT_CALLBACK_PORT} automatically.\n")
-
-    code: Optional[str] = None
-    if server:
-        console.print(f"  [{MUTED}]Waiting for browser redirect callback... (Press Ctrl+C to enter code manually)[/]")
-        try:
-            signaled = ready_event.wait(timeout=120.0)
-            if signaled:
-                if OAuthCallbackHandler.captured_error:
-                    console.print(f"{stamp_err('OAUTH ERROR')} {OAuthCallbackHandler.captured_error}")
-                    return 1
-                code = OAuthCallbackHandler.captured_code
-            else:
-                console.print(f"{stamp_warn('TIMEOUT')} Browser callback not received within 120 seconds.")
-        except KeyboardInterrupt:
-            console.print(f"\n{stamp_info('INTERRUPT')} Switching to manual code entry.")
-        finally:
-            try:
-                server.shutdown()
-                server.server_close()
-            except Exception:
-                pass
-
-    if not code:
+    legacy_accounts = get_oauth_accounts("antigravity")
+    legacy_token = get_oauth_tokens("antigravity")
+    if legacy_accounts or legacy_token:
+        clear_oauth_accounts("antigravity")
+        delete_oauth_tokens("antigravity")
         console.print(
-            f"\n  [{MUTED}]Paste the full redirect URL (http://127.0.0.1:8085/...) or the 'code' parameter below:[/]"
+            f"{stamp_info('CLEANUP')} Purged deprecated legacy Antigravity OAuth tokens from vault for account safety."
         )
-        try:
-            code_or_url = input("Paste code or redirect URL here: ").strip()
-        except EOFError, KeyboardInterrupt, OSError:
-            code_or_url = ""
-        if not code_or_url:
-            console.print(f"{stamp_err('ABORTED')} No authorization code provided.")
-            return 1
-        code = code_or_url
-        if "code=" in code_or_url:
-            parsed = urllib.parse.urlparse(code_or_url)
-            params = urllib.parse.parse_qs(parsed.query)
-            code = params.get("code", [code_or_url])[0]
 
-    console.print(f"{stamp_info('EXCHANGING')} Exchanging authorization code with Google OAuth endpoint...")
-    token_record = exchange_antigravity_code(code, verifier, redirect_uri=redirect_uri, tier=tier)
-    if token_record and token_record.get("access_token"):
-        account_email = token_record.get("email") or "primary"
+    agy_bin = find_agy_binary()
+    if not agy_bin:
+        console.print(f"{stamp_err('MISSING')} Official Antigravity CLI (`agy`) binary was not found.")
         console.print(
-            f"{stamp_ok('SUCCESS')} Successfully authenticated Google account: [bold {GREEN}]{account_email}[/]!"
+            f"  [{MUTED}]Install Google Antigravity CLI and ensure `agy` is on PATH or set ANTIGRAVITY_CLI_PATH.[/]\n"
         )
-        console.print(f"  Tier assigned: [bold {CYAN}]{tier.upper()}[/]")
+        return 1
 
-        pool = get_oauth_accounts("antigravity")
-        console.print(f"  Account pool now has [bold {GREEN}]{len(pool)}[/] account(s) registered.\n")
+    console.print(f"{stamp_ok('DETECTED')} Antigravity CLI binary: [bold {CYAN}]{agy_bin}[/]")
+    health = check_antigravity_bridge_health()
+    if health.get("healthy") and health.get("authenticated"):
+        console.print(
+            f"{stamp_ok('ACTIVE')} Official ACP bridge session is already authenticated (tier={health.get('tier')}).\n"
+        )
         return 0
 
-    console.print(f"{stamp_err('FAILED')} Token exchange failed. Please verify and try again.\n")
+    if no_input:
+        console.print(
+            f"{stamp_err('REQUIRED')} `--no-input` passed and Antigravity ACP bridge is not yet authenticated."
+        )
+        console.print(f"  [{MUTED}]Run interactively without `--no-input`: agy acp --login[/]\n")
+        return 1
+
+    console.print(f"  [{MUTED}]Launching official interactive sign-in: `{agy_bin} acp --login`...[/]\n")
+    try:
+        proc = subprocess.run([str(agy_bin), "acp", "--login"], check=False)
+    except OSError as exc:
+        console.print(f"{stamp_err('FAILED')} Could not launch `{agy_bin} acp --login`: {exc}\n")
+        return 1
+
+    if proc.returncode == 0:
+        console.print(
+            f"\n{stamp_ok('SUCCESS')} Official Antigravity CLI sign-in completed. Start Monika or run 'monika auth status'.\n"
+        )
+        return 0
+
+    console.print(f"\n{stamp_err('FAILED')} `{agy_bin} acp --login` exited with code {proc.returncode}.\n")
     return 1
 
 
-def logout_provider(provider: Optional[str], email: Optional[str] = None, all_accounts: bool = False) -> int:
-    """Remove OAuth tokens or accounts for a specific provider."""
+def logout_provider(provider: Optional[str]) -> int:
+    """Remove OAuth tokens or purge legacy Antigravity vault records for a provider."""
     _ensure_auth_imported()
     if not provider:
         console.print(
@@ -764,9 +625,15 @@ def logout_provider(provider: Optional[str], email: Optional[str] = None, all_ac
         "codex": "codex",
         "chatgpt": "codex",
         "antigravity": "antigravity",
-        "gemini": "antigravity",
         "agy": "antigravity",
     }
+    if p == "gemini":
+        console.print(
+            f"{stamp_info('INFO')} Gemini API keys (`GEMINI_API_KEY` / `GEMINI_API_KEYS`) are managed in `.env` / vault, "
+            "not via Antigravity CLI logout."
+        )
+        return 0
+
     target = mapping.get(p)
     if not target:
         console.print(
@@ -775,40 +642,13 @@ def logout_provider(provider: Optional[str], email: Optional[str] = None, all_ac
         return 1
 
     if target == "antigravity":
-        if all_accounts:
-            clear_oauth_accounts("antigravity")
-            delete_oauth_tokens("antigravity")
-            console.print(f"{stamp_ok('SUCCESS')} Cleared all Antigravity accounts from pool and vault.\n")
-            return 0
-        elif email:
-            deleted = delete_oauth_account("antigravity", email)
-            if deleted:
-                console.print(f"{stamp_ok('SUCCESS')} Removed account '{email}' from Antigravity pool.\n")
-                return 0
-            else:
-                console.print(f"{stamp_err('NOT FOUND')} Account '{email}' was not found in Antigravity pool.\n")
-                return 1
-        else:
-            accounts = get_oauth_accounts("antigravity")
-            if not accounts:
-                delete_oauth_tokens("antigravity")
-                console.print(f"{stamp_ok('SUCCESS')} No active Antigravity accounts found.\n")
-                return 0
-            if len(accounts) == 1:
-                acc_email = accounts[0].get("email") or "primary"
-                delete_oauth_account("antigravity", acc_email)
-                delete_oauth_tokens("antigravity")
-                console.print(f"{stamp_ok('SUCCESS')} Removed account '{acc_email}' from Antigravity pool.\n")
-                return 0
-
-            console.print(f"{stamp_warn('MULTIPLE ACCOUNTS')} Antigravity pool has {len(accounts)} accounts:")
-            for acc in accounts:
-                console.print(f"  • {acc.get('email')} ({acc.get('tier', 'free')})")
-            console.print("\nSpecify which account to remove with:")
-            console.print("  python -m monika.interfaces.cli.main auth logout antigravity --email <email>")
-            console.print("Or remove all accounts with:")
-            console.print("  python -m monika.interfaces.cli.main auth logout antigravity --all\n")
-            return 1
+        clear_oauth_accounts("antigravity")
+        delete_oauth_tokens("antigravity")
+        console.print(
+            f"{stamp_ok('SUCCESS')} Purged any legacy Antigravity vault OAuth records. "
+            "If you also want to sign out the OS Antigravity desktop/CLI session, sign out via the Antigravity app."
+        )
+        return 0
 
     # Delete from vault and oauth_store for other providers
     delete_oauth_tokens(target)

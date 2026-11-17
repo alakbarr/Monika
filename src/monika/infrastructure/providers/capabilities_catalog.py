@@ -169,6 +169,22 @@ MODEL_CAPABILITIES: Dict[str, ModelCapabilities] = {
         prompt_cache_strategy="anthropic_system_and_3",
     ),
     # Google Gemini
+    "gemini-4-hydrogen": ModelCapabilities(
+        supports_caching=True,
+        supports_structured_output=True,
+        max_output_tokens=65536,
+        context_window=1000000,
+        prompt_cache_strategy="gemini_context",
+        supports_native_thinking=True,
+    ),
+    "gemini-pro-orchestrator-g1-pro": ModelCapabilities(
+        supports_caching=True,
+        supports_structured_output=True,
+        max_output_tokens=65536,
+        context_window=1000000,
+        prompt_cache_strategy="gemini_context",
+        supports_native_thinking=True,
+    ),
     "gemini-4-argon": ModelCapabilities(
         supports_caching=True,
         supports_structured_output=True,

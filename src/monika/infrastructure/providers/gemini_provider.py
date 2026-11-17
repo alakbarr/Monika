@@ -90,20 +90,9 @@ class GeminiProvider(BaseLLMClient):
         paid_key = vault.get_secret("GEMINI_PAID_API_KEY") or os.getenv("GEMINI_PAID_API_KEY")
         if not paid_key:
             paid_key = vault.get_secret("GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY", cfg_api_key)
-        if not paid_key:
-            try:
-                from monika.infrastructure.auth.antigravity_bridge import resolve_antigravity_access_token
-
-                paid_key = resolve_antigravity_access_token()
-            except Exception:
-                pass
 
         raw_key = kwargs.get("api_key") or cfg_api_key or None
-        if raw_key and raw_key.startswith("ya29."):
-            paid_key = raw_key
-            self.api_key = None
-        else:
-            self.api_key = raw_key
+        self.api_key = raw_key
         self.paid_api_key = paid_key
 
         if not self.free_api_keys and not self.paid_api_key and not self.api_key:
@@ -116,9 +105,6 @@ class GeminiProvider(BaseLLMClient):
 
     def set_api_key(self, api_key: str) -> None:
         """Update active API key on this GeminiProvider instance."""
-        if api_key and api_key.startswith("ya29."):
-            self.paid_api_key = api_key
-            return
         super().set_api_key(api_key)
         self.api_key = api_key
 
@@ -165,8 +151,6 @@ class GeminiProvider(BaseLLMClient):
         """Menentukan apakah API key yang digunakan adalah GEMINI_PAID_API_KEY (berbayar)."""
         if not api_key:
             return False
-        if api_key.startswith("ya29."):
-            return True
         if self.paid_api_key and api_key == self.paid_api_key:
             return api_key not in self.free_api_keys
         return False
@@ -190,16 +174,6 @@ class GeminiProvider(BaseLLMClient):
                         f"[GeminiProvider] Global AI Budget is paused. Rejecting paid Gemini model/tier for '{self.model}'."
                     )
                     return None
-            except Exception:
-                pass
-
-            try:
-                from monika.infrastructure.auth.antigravity_bridge import resolve_antigravity_access_token
-
-                token = resolve_antigravity_access_token(tier="paid", model=self.model)
-                if token:
-                    self.paid_api_key = token
-                    return token
             except Exception:
                 pass
 
@@ -246,16 +220,6 @@ class GeminiProvider(BaseLLMClient):
         # 3. Check explicit self.api_key if provided and not in active cooldown
         if self.api_key and not self._is_key_cooling(self.api_key, now):
             return self.api_key
-
-        # 3. Rotate through Antigravity Free Accounts Pool (9 free accounts)
-        try:
-            from monika.infrastructure.auth.antigravity_bridge import resolve_antigravity_access_token
-
-            pool_token = resolve_antigravity_access_token(tier="free", model=self.model)
-            if pool_token:
-                return pool_token
-        except Exception:
-            pass
 
         # 4. If all free keys are in cooldown, pick the one that expires earliest for this model
         if self.free_api_keys:
@@ -373,13 +337,6 @@ class GeminiProvider(BaseLLMClient):
                 cls._key_cooldowns[api_key] = until
                 cls._cooling_models.setdefault(api_key, set()).add(canon)
                 cls.rotate_api_key()
-                if api_key.startswith("ya29."):
-                    try:
-                        from monika.infrastructure.auth.antigravity_bridge import mark_antigravity_account_cooldown
-
-                        mark_antigravity_account_cooldown(api_key, cooldown_sec, model=canon)
-                    except Exception:
-                        pass
                 logger.error(
                     f"Gemini key hit RPD quota for model '{canon}' in {method_name} ({mask_credential(api_key)}). "
                     f"Model cooldown {cooldown_sec / 3600.0:.1f}h until reset."
@@ -388,13 +345,6 @@ class GeminiProvider(BaseLLMClient):
                 cls._key_cooldowns[api_key] = until
                 cls._key_cooldowns[("ALL", api_key)] = until
                 cls.rotate_api_key()
-                if api_key.startswith("ya29."):
-                    try:
-                        from monika.infrastructure.auth.antigravity_bridge import mark_antigravity_account_cooldown
-
-                        mark_antigravity_account_cooldown(api_key, cooldown_sec)
-                    except Exception:
-                        pass
                 logger.error(
                     f"Gemini key hit RPD quota in {method_name} ({mask_credential(api_key)}). "
                     f"Cooldown {cooldown_sec / 3600.0:.1f}h."
@@ -447,13 +397,6 @@ class GeminiProvider(BaseLLMClient):
         else:
             cls._key_cooldowns[api_key] = until
         cls.rotate_api_key()
-        if api_key.startswith("ya29."):
-            try:
-                from monika.infrastructure.auth.antigravity_bridge import mark_antigravity_account_cooldown
-
-                mark_antigravity_account_cooldown(api_key, cooldown_sec, model=canon or None)
-            except Exception:
-                pass
 
         clean_detail = format_api_error_summary(status or (503 if is_overload else 429), body)
         if is_overload:
@@ -667,10 +610,7 @@ class GeminiProvider(BaseLLMClient):
                 logger.error("No Gemini API key available.")
                 return None
 
-            if api_key.startswith("ya29."):
-                headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-            else:
-                headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+            headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
 
             try:
                 is_paid_attempt = self._is_paid_key(api_key)
@@ -1348,10 +1288,7 @@ class GeminiProvider(BaseLLMClient):
                 break
 
             try:
-                if api_key.startswith("ya29."):
-                    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-                else:
-                    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+                headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
                 touch_cb = None
                 active_wd = getattr(self, "_active_watchdog", None)
                 if active_wd is not None and hasattr(active_wd, "advance_generation"):

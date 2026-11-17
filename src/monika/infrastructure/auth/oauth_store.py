@@ -367,7 +367,7 @@ def clear_oauth_accounts(provider: str) -> bool:
 
 def list_authenticated_providers() -> list[str]:
     """Return list of provider names that currently have active tokens stored in vault."""
-    known = ["anthropic", "codex", "opencode", "opencode_go", "claude_agent", "zai", "gemini", "antigravity"]
+    known = ["anthropic", "codex", "opencode", "opencode_go", "claude_agent", "zai", "gemini"]
     return [p for p in known if get_oauth_tokens(p) is not None or get_oauth_accounts(p)]
 
 

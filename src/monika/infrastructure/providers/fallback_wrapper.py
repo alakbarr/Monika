@@ -996,6 +996,7 @@ class FallbackClientWrapper(BaseLLMClient):
             FailoverReason.AUTH_PERMANENT,
             FailoverReason.BILLING_EXHAUSTED,
             FailoverReason.HARD_QUOTA_EXHAUSTED,
+            FailoverReason.MODEL_ENTITLEMENT,
             FailoverReason.MODEL_NOT_FOUND,
         ):
             cd_time = 7200.0 if reason.is_hard_quota_exhausted else 1800.0
@@ -1166,6 +1167,12 @@ class FallbackClientWrapper(BaseLLMClient):
                 slot_name, model
             )
             if not client:
+                ProviderCircuitBreaker.record_provider_failure(
+                    provider, is_server_or_timeout=False, reason="slot_client_unavailable", model=model
+                )
+                last_error = last_error or RuntimeError(
+                    f"[{self.task_role}] Slot {slot_name} client unavailable for {provider}/{model}"
+                )
                 continue
 
             slot_retries = 0

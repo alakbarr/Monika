@@ -298,7 +298,16 @@ class LLMFactory:
         ):
             return prov == "typesafe"
 
-        if prov in ("gemini", "antigravity", "agy", "vertex"):
+        if prov in ("antigravity", "agy"):
+            return cat.get("provider") in ("antigravity", "agy") or any(
+                any(
+                    k in n
+                    for k in ("gemini", "claude", "opus", "sonnet", "gpt-oss", "orchestrator", "hydrogen", "argon")
+                )
+                or n.startswith(("antigravity/", "antigravity:", "agy/", "agy:"))
+                for n in combined_names
+            )
+        if prov in ("gemini", "vertex"):
             return any("gemini" in n or "gemma" in n or n.startswith("google/") for n in combined_names)
         if prov == "anthropic":
             return any(

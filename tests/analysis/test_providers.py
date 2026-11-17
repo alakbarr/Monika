@@ -639,36 +639,32 @@ def test_gemini_stream_parser_schema_sanitizer_and_blocks():
 
 
 def test_gemini_keys_thinking_and_rate_limit_edges():
-    """Cover key management, cooldowns, antigravity bridge, thinking budget, and rate limit edge cases."""
+    """Cover key management, zero OAuth bridge spoofing, thinking budget, and rate limit edge cases."""
     import time
     from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
 
     GeminiProvider._key_cooldowns.clear()
 
-    # 1. Init with no keys at all & antigravity bridge failure
+    # 1. Init with no keys at all (must NOT call or depend on removed OAuth bridge helpers)
     with (
         patch.dict("os.environ", {}, clear=True),
         patch("monika.core.security.credential_vault.vault.get_secret", return_value=None),
-        patch(
-            "monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token",
-            side_effect=RuntimeError("no bridge"),
-        ),
     ):
         p_empty = GeminiProvider(model="gemini-1.5-flash", free_api_keys=[])
         assert p_empty._build_thinking_config() is None
         assert p_empty._is_paid_key(None) is False
+        assert p_empty._is_paid_key("ya29.spoofed_token") is False
 
-    # 2. Init with ya29 api_key & set_api_key
-    p_ya = GeminiProvider(model="gemini-2.5-flash", api_key="ya29.init_token", free_api_keys=["free1"])
-    assert p_ya.paid_api_key == "ya29.init_token"
-    assert p_ya._is_paid_key("ya29.init_token") is True
-    p_ya.set_api_key("AIzaFreeKey")
-    assert p_ya.api_key == "AIzaFreeKey"
-    p_ya.set_api_key("ya29.updated_token")
-    assert p_ya.paid_api_key == "ya29.updated_token"
+    # 2. Init with AI Studio keys & paid_api_key classification (ya29.* is never privileged)
+    p_ya = GeminiProvider(model="gemini-2.5-flash", api_key="AIzaInitKey", free_api_keys=["free1"])
     p_ya.paid_api_key = "paid_fixed"
     assert p_ya._is_paid_key("paid_fixed") is True
+    p_ya.set_api_key("AIzaFreeKey")
+    assert p_ya.api_key == "AIzaFreeKey"
+    p_ya.set_api_key("AIzaUpdatedPaid")
+    assert p_ya.api_key == "AIzaUpdatedPaid"
     assert p_ya._is_paid_key("unknown_key") is False
+    assert p_ya._is_paid_key("ya29.any_oauth") is False
 
     # 3. _build_thinking_config for 2.5 (off vs on) and 3.5 (on)
     assert p_ya._build_thinking_config() == {"thinkingBudget": 0}
@@ -689,66 +685,39 @@ def test_gemini_keys_thinking_and_rate_limit_edges():
         assert p_ya.thinking_budget == 4096
 
     # 4. _get_api_key branches (paid model, sticky reuse, sticky self.api_key, non-sticky fallbacks)
-    p_paid = GeminiProvider(model="gemini-4-argon", free_api_keys=["f1"], api_key="explicit_k")
+    p_paid = GeminiProvider(model="gemini-4-argon", free_api_keys=["f1", "f2"], api_key="explicit_k")
     p_paid.paid_api_key = "paid_k"
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token",
-        return_value="ya29.bridge_paid",
-    ):
-        assert p_paid._get_api_key() == "ya29.bridge_paid"
-
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token",
-        side_effect=RuntimeError("bridge down"),
-    ):
-        p_paid.paid_api_key = "paid_k"
-        assert p_paid._get_api_key() == "paid_k"
-        # Put paid_k in cooldown -> falls back to free/sticky
-        GeminiProvider._key_cooldowns["paid_k"] = time.time() + 100
-        assert p_paid._get_api_key(sticky=False) in ("f1", "f2")
-        k1 = p_paid._get_api_key(sticky=True)
-        assert k1 in ("f1", "f2")
-        # Second sticky call returns pinned _sticky_session_key directly
-        assert p_paid._get_api_key(sticky=True) == k1
+    assert p_paid._get_api_key() == "paid_k"
+    GeminiProvider._key_cooldowns["paid_k"] = time.time() + 100
+    assert p_paid._get_api_key(sticky=False) in ("f1", "f2")
+    k1 = p_paid._get_api_key(sticky=True)
+    assert k1 in ("f1", "f2")
+    assert p_paid._get_api_key(sticky=True) == k1
 
     # Sticky when free_api_keys is empty -> pins self.api_key
     p_single = GeminiProvider(model="gemini-3.5-flash", free_api_keys=[], api_key="single_k")
     assert p_single._get_api_key(sticky=False) == "single_k"
     assert p_single._get_api_key(sticky=True) == "single_k"
 
-    # Non-sticky when self.api_key is in cooldown -> tries antigravity free pool, then earliest free, then paid
+    # Non-sticky when self.api_key is in cooldown -> falls back to paid_api_key or earliest key
     GeminiProvider._key_cooldowns["single_k"] = time.time() + 100
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token",
-        return_value="ya29.free_pool",
-    ):
-        assert p_single._get_api_key(sticky=False) == "ya29.free_pool"
+    p_single.paid_api_key = "backup_paid"
+    assert p_single._get_api_key(sticky=False) == "backup_paid"
+    GeminiProvider._key_cooldowns["backup_paid"] = time.time() + 100
+    assert p_single._get_api_key(sticky=False) == "single_k"
 
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token",
-        side_effect=RuntimeError("no free pool"),
-    ):
-        p_single.paid_api_key = "backup_paid"
-        assert p_single._get_api_key(sticky=False) == "backup_paid"
-        GeminiProvider._key_cooldowns["backup_paid"] = time.time() + 100
-        assert p_single._get_api_key(sticky=False) == "single_k"
+    p_all_cool = GeminiProvider(model="gemini-3.5-flash", free_api_keys=["c1", "c2"])
+    GeminiProvider._key_cooldowns["c1"] = time.time() + 200
+    GeminiProvider._key_cooldowns["c2"] = time.time() + 50
+    assert p_all_cool._get_api_key(sticky=False) == "c2"
 
-        p_all_cool = GeminiProvider(model="gemini-3.5-flash", free_api_keys=["c1", "c2"])
-        GeminiProvider._key_cooldowns["c1"] = time.time() + 200
-        GeminiProvider._key_cooldowns["c2"] = time.time() + 50
-        assert p_all_cool._get_api_key(sticky=False) == "c2"
-
-    # 5. _is_transient_error and _handle_rate_limit_error with ya29 RPD, regex retry-after, and invalid float regex
+    # 5. _is_transient_error and _handle_rate_limit_error (RPD, regex retry-after, and invalid float regex)
     assert GeminiProvider._is_transient_error(RateLimitError("429", "limit")) is True
     assert GeminiProvider._is_transient_error(RuntimeError("service temporarily unavailable")) is True
 
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.mark_antigravity_account_cooldown",
-        side_effect=RuntimeError("mark err"),
-    ):
-        GeminiProvider._handle_rate_limit_error("ya29.rpd_tok", RuntimeError("exceeded your daily quota"), "gen")
-        GeminiProvider._handle_rate_limit_error("ya29.rpm_tok", RuntimeError("try again in 12.5s"), "gen")
-        GeminiProvider._handle_rate_limit_error("ya29.bad_num", RuntimeError("try again in ...s"), "gen")
+    GeminiProvider._handle_rate_limit_error("AIzaRpdTok", RuntimeError("exceeded your daily quota"), "gen")
+    GeminiProvider._handle_rate_limit_error("AIzaRpmTok", RuntimeError("try again in 12.5s"), "gen")
+    GeminiProvider._handle_rate_limit_error("AIzaBadNum", RuntimeError("try again in ...s"), "gen")
 
     GeminiProvider._key_cooldowns.clear()
 
@@ -966,13 +935,16 @@ async def test_gemini_run_tool_agent_and_chat_loop_full_branches():
         ]
         tools_spec = [{"name": "t1", "description": "desc", "input_schema": {"type": "object"}}]
 
-        # Streaming success with MAX_TOKENS, text, and tool_calls
+        # Streaming success with MAX_TOKENS, text, and tool_calls (explicit paid AI Studio key; ya29.* is never privileged)
         p_stream = GeminiProvider(
             model="gemini-3.5-flash",
             thinking_level="high",
-            free_api_keys=["ya29.tok"],
+            api_key="AIzaPaidKey",
+            free_api_keys=[],
             settings={"llm": {"providers": {"gemini": {"streaming": {"enabled": True}}}}},
         )
+        p_stream.paid_api_key = "AIzaPaidKey"
+        assert p_stream._is_paid_key("ya29.tok") is False
         stream_out = StreamResult(
             text="stream reply",
             finish_reason="MAX_TOKENS",

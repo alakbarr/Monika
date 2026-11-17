@@ -846,14 +846,17 @@ llm:
       enabled: false
       api_style: openai_compatible
       base_url: http://127.0.0.1:8877/v1
-      timeout_seconds: 180
+      timeout_seconds: 600
+      max_retries: 0
       streaming:
         enabled: true
-        idle_timeout_seconds: 60
-        first_chunk_timeout_seconds: 120
+        idle_timeout_seconds: 120
+        first_chunk_timeout_seconds: 180
         safety_timeout_seconds: 600
       features:
         tool_calling: true
+        reasoning: true
+        reasoning_effort: true
         thinking_budget: true
         json_mode: true
     codex:

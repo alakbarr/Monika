@@ -3,929 +3,563 @@
 # ==============================================================================
 
 """
-Unit tests for Google Gemini Antigravity Bridge detection and health check.
+Comprehensive tests for the hardened official Antigravity ACP Bridge (`antigravity_bridge.py`
+and `scripts/antigravity_bridge_server.py`).
 """
 
+from __future__ import annotations
+
+import base64
+from http.server import ThreadingHTTPServer
 import io
 import json
+import os
+from pathlib import Path
+import threading
+import time
+from typing import Any
 from unittest.mock import MagicMock, patch
+import urllib.error
+import urllib.request
 
 import pytest
 
-from monika.infrastructure.auth.antigravity_bridge import (
-    DEFAULT_ANTIGRAVITY_PROXY_URL,
-    check_antigravity_bridge_health,
-    get_antigravity_home,
-    is_antigravity_installed,
-)
+import monika.infrastructure.auth.antigravity_bridge as ag_auth
+import scripts.antigravity_bridge_server as bridge_srv
 
 
-def test_is_antigravity_installed(tmp_path):
-    mock_agy_dir = tmp_path / ".gemini" / "antigravity-cli"
-    mock_agy_dir.mkdir(parents=True)
-    (mock_agy_dir / "settings.json").touch()
+class _FakePipeProc:
+    """In-process OS-pipe-backed mock subprocess talking real ACP JSON-RPC 2.0 over stdio."""
 
-    with patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_home", return_value=mock_agy_dir):
-        assert is_antigravity_installed() is True
+    def __init__(self, handler_fn):
+        self.pid = 99999
+        in_r, in_w = os.pipe()
+        out_r, out_w = os.pipe()
+        err_r, err_w = os.pipe()
 
-    nonexistent = tmp_path / "nonexistent" / "agy"
-    with patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_home", return_value=nonexistent):
-        assert is_antigravity_installed() is False
+        self.stdin = os.fdopen(in_w, "w", encoding="utf-8", buffering=1)
+        self.stdout = os.fdopen(out_r, "r", encoding="utf-8", buffering=1)
+        self.stderr = os.fdopen(err_r, "r", encoding="utf-8", buffering=1)
 
+        self._child_in = os.fdopen(in_r, "r", encoding="utf-8", buffering=1)
+        self._child_out = os.fdopen(out_w, "w", encoding="utf-8", buffering=1)
+        self._child_err = os.fdopen(err_w, "w", encoding="utf-8", buffering=1)
+        self._returncode: int | None = None
+        self.permission_responses: list[dict[str, Any]] = []
+        self.recorded_requests: list[dict[str, Any]] = []
 
-def test_check_antigravity_bridge_health_online():
-    mock_resp_obj = MagicMock()
-    mock_resp_obj.status = 200
-    mock_resp_obj.__enter__.return_value = mock_resp_obj
+        self._thread = threading.Thread(
+            target=lambda: handler_fn(self),
+            daemon=True,
+        )
+        self._thread.start()
 
-    with patch("urllib.request.urlopen", return_value=mock_resp_obj):
-        health = check_antigravity_bridge_health("http://127.0.0.1:8877")
-        assert health["running"] is True
-        assert health["authenticated"] is True
-        assert "active and responsive" in health["message"]
+    def poll(self) -> int | None:
+        return self._returncode
 
+    def wait(self, timeout: float | None = None) -> int:
+        self._returncode = 0
+        self.close_pipes()
+        return 0
 
-def test_check_antigravity_bridge_health_offline():
-    with patch("urllib.request.urlopen", side_effect=Exception("Connection refused")):
-        health = check_antigravity_bridge_health("http://127.0.0.1:8877")
-        assert health["running"] is False
-        assert health["authenticated"] is False
-        assert "Could not connect" in health["message"]
+    def send_out(self, payload: dict[str, Any]) -> None:
+        self._child_out.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        self._child_out.flush()
 
-
-def test_generate_antigravity_pkce():
-    from monika.infrastructure.auth.antigravity_bridge import generate_antigravity_pkce
-
-    verifier, challenge = generate_antigravity_pkce()
-    assert len(verifier) >= 43
-    assert len(challenge) > 0
-    assert "=" not in challenge
-
-
-def test_get_antigravity_authorization_url():
-    from monika.infrastructure.auth.antigravity_bridge import get_antigravity_authorization_url
-
-    url = get_antigravity_authorization_url(code_challenge="test_challenge", state="test_state")
-    assert "https://accounts.google.com/o/oauth2/v2/auth" in url
-    assert "code_challenge=test_challenge" in url
-    assert "code_challenge_method=S256" in url
-    assert "state=test_state" in url
-    assert "response_type=code" in url
+    def close_pipes(self) -> None:
+        for stream in (self._child_out, self._child_err, self._child_in):
+            try:
+                stream.close()
+            except Exception:
+                pass
 
 
-def test_exchange_antigravity_code_success():
-    from monika.infrastructure.auth.antigravity_bridge import exchange_antigravity_code
+def test_find_agy_binary_discovery_order(tmp_path: Path):
+    fake_cli = tmp_path / ("agy.exe" if os.name == "nt" else "agy")
+    fake_cli.write_text("binary", encoding="utf-8")
 
-    mock_resp_data = json.dumps(
-        {
-            "access_token": "ya29.test_access_token",
-            "refresh_token": "1//test_refresh_token",
-            "expires_in": 3600,
-            "token_type": "Bearer",
-        }
-    ).encode("utf-8")
+    with patch.dict("os.environ", {"ANTIGRAVITY_CLI_PATH": str(fake_cli)}, clear=True):
+        assert ag_auth.find_agy_binary() == fake_cli
+        assert ag_auth.is_antigravity_installed() is True
 
-    mock_resp = MagicMock()
-    mock_resp.read.return_value = mock_resp_data
-    mock_resp.__enter__.return_value = mock_resp
+    with (
+        patch.dict("os.environ", {}, clear=True),
+        patch("monika.infrastructure.auth.antigravity_bridge.shutil.which", return_value=str(fake_cli)),
+    ):
+        assert ag_auth.find_agy_binary() == fake_cli
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
-        with patch("monika.infrastructure.auth.antigravity_bridge.save_oauth_tokens") as mock_save:
-            tokens = exchange_antigravity_code("test_code", "test_verifier")
-            assert tokens is not None
-            assert tokens["access_token"] == "ya29.test_access_token"
-            assert tokens["refresh_token"] == "1//test_refresh_token"
-            mock_save.assert_called_once()
+    with (
+        patch.dict("os.environ", {"ANTIGRAVITY_CLI_PATH": str(tmp_path / "missing.exe")}, clear=True),
+        patch("monika.infrastructure.auth.antigravity_bridge.shutil.which", return_value=None),
+        patch("pathlib.Path.is_file", return_value=False),
+    ):
+        assert ag_auth.find_agy_binary() is None
+        assert ag_auth.is_antigravity_installed() is False
 
 
-def test_exchange_antigravity_code_failure():
-    from monika.infrastructure.auth.antigravity_bridge import exchange_antigravity_code
+def test_is_antigravity_needed_in_settings_branches():
+    assert ag_auth.is_antigravity_needed_in_settings(None) is False
+    assert ag_auth.is_antigravity_needed_in_settings({}) is False
 
-    with patch("urllib.request.urlopen", side_effect=Exception("OAuth error")):
-        tokens = exchange_antigravity_code("invalid_code", "test_verifier")
-        assert tokens is None
-
-
-def test_refresh_antigravity_token_success():
-    from monika.infrastructure.auth.antigravity_bridge import refresh_antigravity_token
-
-    mock_resp_data = json.dumps(
-        {
-            "access_token": "ya29.refreshed_access_token",
-            "expires_in": 3600,
-            "token_type": "Bearer",
-        }
-    ).encode("utf-8")
-
-    mock_resp = MagicMock()
-    mock_resp.read.return_value = mock_resp_data
-    mock_resp.__enter__.return_value = mock_resp
-
-    with patch("urllib.request.urlopen", return_value=mock_resp):
-        with patch("monika.infrastructure.auth.antigravity_bridge.save_oauth_tokens") as mock_save:
-            tokens = refresh_antigravity_token("1//existing_refresh_token")
-            assert tokens is not None
-            assert tokens["access_token"] == "ya29.refreshed_access_token"
-            assert tokens["refresh_token"] == "1//existing_refresh_token"
-            mock_save.assert_called_once()
-
-
-def test_refresh_antigravity_token_empty():
-    from monika.infrastructure.auth.antigravity_bridge import refresh_antigravity_token
-
-    assert refresh_antigravity_token("") is None
-
-
-def test_resolve_antigravity_access_token_active():
-    from monika.infrastructure.auth.antigravity_bridge import resolve_antigravity_access_token
-
-    mock_record = {
-        "access_token": "ya29.valid_token",
-        "expires_at": 9999999999.0,
-    }
-    with patch("monika.infrastructure.auth.antigravity_bridge.get_oauth_accounts", return_value=[]):
-        with patch("monika.infrastructure.auth.antigravity_bridge.get_oauth_tokens", return_value=mock_record):
-            with patch("monika.infrastructure.auth.antigravity_bridge.is_token_expiring", return_value=False):
-                token = resolve_antigravity_access_token()
-                assert token == "ya29.valid_token"
-
-
-def test_resolve_antigravity_access_token_expired():
-    from monika.infrastructure.auth.antigravity_bridge import resolve_antigravity_access_token
-
-    mock_record = {
-        "access_token": "ya29.old_token",
-        "refresh_token": "1//refresh_token",
-        "expires_at": 100.0,
-    }
-    with patch("monika.infrastructure.auth.antigravity_bridge.get_oauth_accounts", return_value=[]):
-        with patch("monika.infrastructure.auth.antigravity_bridge.get_oauth_tokens", return_value=mock_record):
-            with patch("monika.infrastructure.auth.antigravity_bridge.is_token_expiring", return_value=True):
-                with patch(
-                    "monika.infrastructure.auth.antigravity_bridge.refresh_antigravity_token",
-                    return_value={"access_token": "ya29.new_token"},
-                ):
-                    token = resolve_antigravity_access_token()
-                    assert token == "ya29.new_token"
-
-
-def test_oauth_callback_handler_get():
-    import threading
-    from monika.infrastructure.auth.antigravity_bridge import OAuthCallbackHandler
-
-    ready_event = threading.Event()
-    OAuthCallbackHandler.expected_state = "expected_state_123"
-    OAuthCallbackHandler.captured_code = None
-    OAuthCallbackHandler.captured_error = None
-    OAuthCallbackHandler.ready = ready_event
-
-    mock_request = MagicMock()
-    mock_wfile = io.BytesIO()
-
-    # Subclass handler without invoking server loop
-    class TestHandler(OAuthCallbackHandler):
-        def __init__(self, path):
-            self.path = path
-            self.wfile = mock_wfile
-            self.rfile = io.BytesIO()
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    # 1. State mismatch
-    h1 = TestHandler("/oauth2callback?state=wrong_state&code=test_code")
-    h1.do_GET()
-    assert h1.status_code == 400
-    assert OAuthCallbackHandler.captured_error == "OAuth state mismatch."
-
-    # 2. Success callback
-    OAuthCallbackHandler.captured_error = None
-    h2 = TestHandler("/oauth2callback?state=expected_state_123&code=4/0A_valid_code")
-    h2.do_GET()
-    assert h2.status_code == 200
-    assert OAuthCallbackHandler.captured_code == "4/0A_valid_code"
-    assert ready_event.is_set()
-
-
-def test_is_antigravity_needed_in_settings():
-    from monika.infrastructure.auth.antigravity_bridge import is_antigravity_needed_in_settings
-
-    # 1. Empty or None
-    assert is_antigravity_needed_in_settings(None) is False
-    assert is_antigravity_needed_in_settings({}) is False
-
-    # 2. default_provider
-    assert is_antigravity_needed_in_settings({"llm": {"default_provider": "antigravity"}}) is True
-    assert is_antigravity_needed_in_settings({"llm": {"default_provider": "agy"}}) is True
-    assert is_antigravity_needed_in_settings({"llm": {"default_provider": "openrouter"}}) is False
-
-    # 3. task_roles with string provider
-    assert is_antigravity_needed_in_settings({"llm": {"task_roles": {"stage1": {"provider": "antigravity"}}}}) is True
-
-    # 4. task_roles with dict provider
     assert (
-        is_antigravity_needed_in_settings({"llm": {"task_roles": {"stage1": {"provider": {"primary": "antigravity"}}}}})
-        is True
+        ag_auth.is_antigravity_needed_in_settings(
+            {
+                "llm": {
+                    "providers": {"antigravity": {"enabled": False}},
+                    "task_roles": {"stage1": {"provider": "antigravity"}},
+                }
+            }
+        )
+        is False
     )
-
-    # 5. task_roles with primary_provider / fallback_provider
+    assert ag_auth.is_antigravity_needed_in_settings({"llm": {"providers": {"antigravity": {"enabled": True}}}}) is True
     assert (
-        is_antigravity_needed_in_settings({"llm": {"task_roles": {"stage1": {"primary_provider": "antigravity"}}}})
+        ag_auth.is_antigravity_needed_in_settings(
+            {"llm": {"task_roles": {"judge": {"provider": {"primary": "openrouter", "fallback_1": "agy"}}}}}
+        )
         is True
     )
     assert (
-        is_antigravity_needed_in_settings({"llm": {"task_roles": {"stage1": {"fallback_1_provider": "antigravity"}}}})
-        is True
-    )
-
-    # 6. task_roles with prefix
-    assert (
-        is_antigravity_needed_in_settings(
-            {"llm": {"task_roles": {"stage1": {"primary": "antigravity:gemini-3.8-flash"}}}}
+        ag_auth.is_antigravity_needed_in_settings(
+            {"llm": {"task_roles": {"judge": {"primary": "antigravity:gemini-4-hydrogen-xhigh"}}}}
         )
         is True
     )
 
 
-def test_ensure_antigravity_bridge_running_already_healthy():
-    from monika.infrastructure.auth.antigravity_bridge import ensure_antigravity_bridge_running
-
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
-        return_value={"healthy": True},
-    ):
-        assert ensure_antigravity_bridge_running(force_in_test=True) is True
-
-
-def test_ensure_antigravity_bridge_running_spawn_success():
-    from monika.infrastructure.auth.antigravity_bridge import ensure_antigravity_bridge_running
-
-    mock_proc = MagicMock()
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
-        side_effect=[{"healthy": False}, {"healthy": True}],
-    ):
-        with patch("subprocess.Popen", return_value=mock_proc) as mock_popen:
-            success = ensure_antigravity_bridge_running(wait_seconds=1.0, force_in_test=True)
-            assert success is True
-            assert mock_popen.called
-
-
-def test_antigravity_bridge_handler_large_prompt_via_stdin():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    # Mock request body with prompt > 32KB
-    large_text = "Market analysis data. " * 3000
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "messages": [{"role": "user", "content": large_text}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.stdout = json.dumps({"response": "SUCCESS_VIA_STDIN", "usage": {}})
-
-    with patch("subprocess.run", return_value=mock_proc) as mock_run:
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 200
-
-        # Verify that subprocess.run was called with input=... (stdin) and NOT -p
-        assert mock_run.called
-        call_args, call_kwargs = mock_run.call_args
-        cmd = call_args[0]
-        assert "-p" not in cmd
-        assert "--print" not in cmd
-        assert "--input-format" in cmd
-        assert "stream-json" in cmd
-        assert "input" in call_kwargs
-        assert large_text in call_kwargs["input"]
-        assert "cwd" in call_kwargs
-        assert "monika_antigravity_sandbox" in call_kwargs["cwd"]
-
-
-def test_antigravity_bridge_handler_stream_json_ndjson_response():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "messages": [{"role": "user", "content": "Hello"}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.stdout = (
-        '{"event":"init","init":{"model":"gemini-3.8-flash"}}\n'
-        '{"event":"step_update","step_update":{"state":"RUNNING"}}\n'
-        '{"event":"result","result":{"status":"SUCCESS","response":"PARSED_FROM_STREAM_NDJSON","usage":{"input_tokens":120,"output_tokens":45}}}\n'
-    )
-
-    with patch("subprocess.run", return_value=mock_proc):
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 200
-        resp = json.loads(mock_wfile.getvalue().decode("utf-8"))
-        assert resp["choices"][0]["message"]["content"] == "PARSED_FROM_STREAM_NDJSON"
-        assert resp["usage"]["prompt_tokens"] == 120
-        assert resp["usage"]["completion_tokens"] == 45
-
-
-def test_antigravity_bridge_handler_failure_returns_502():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-4-argon",
-        "messages": [{"role": "user", "content": "Test prompt"}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 1
-    mock_proc.stderr = "You are not logged into Antigravity."
-
-    with patch("subprocess.run", return_value=mock_proc):
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 502
-        response_data = json.loads(mock_wfile.getvalue().decode("utf-8"))
-        assert "error" in response_data
-        assert "You are not logged into Antigravity" in response_data["error"]["message"]
-
-
-def test_antigravity_bridge_detects_print_timeout_and_returns_504():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "messages": [{"role": "user", "content": "Complex prompt"}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.stdout = (
-        '{"event":"init","init":{"model":"gemini-3.8-flash"}}\n'
-        '{"event":"result","result":{"status":"SUCCESS","response":"","duration_seconds":170,"usage":{"input_tokens":0,"output_tokens":0},"finished_reason":"print_timeout"}}\n'
-    )
-    mock_proc.stderr = "error: print timeout after 170s with the turn still in progress"
-
-    with patch("subprocess.run", return_value=mock_proc):
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 504
-        response_data = json.loads(mock_wfile.getvalue().decode("utf-8"))
-        assert "error" in response_data
-        assert response_data["error"]["code"] == "gateway_timeout"
-        assert "print_timeout" in response_data["error"]["message"]
-
-
-def test_antigravity_bridge_rejects_empty_response_without_tools():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "messages": [{"role": "user", "content": "Prompt resulting in empty output"}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.stdout = (
-        '{"event":"init","init":{"model":"gemini-3.8-flash"}}\n'
-        '{"event":"result","result":{"status":"SUCCESS","response":"","usage":{"input_tokens":10,"output_tokens":0},"finished_reason":"stop"}}\n'
-    )
-    mock_proc.stderr = ""
-
-    with patch("subprocess.run", return_value=mock_proc):
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 502
-        response_data = json.loads(mock_wfile.getvalue().decode("utf-8"))
-        assert "error" in response_data
-        assert response_data["error"]["code"] == "antigravity_empty_response"
-
-
-def test_antigravity_bridge_dynamic_thinking_resolution():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    resolve_fn = mod.resolve_model_with_effort
-
-    # Flash with various thinking levels
-    assert resolve_fn("gemini-3.8-flash", {"reasoning_effort": "low"}) == ("gemini-3.8-flash-low", "low")
-    assert resolve_fn("gemini-3.8-flash", {"thinking": "medium"}) == ("gemini-3.8-flash-medium", "medium")
-    assert resolve_fn("gemini-3.8-flash", {"thinking_level": "high"}) == ("gemini-3.8-flash-high", "high")
-    assert resolve_fn("gemini-3.8-flash", {"reasoning_effort": "xhigh"}) == ("gemini-3.8-flash-high", "high")
-    assert resolve_fn("gemini-3.8-flash", {"thinking": "max"}) == ("gemini-3.8-flash-high", "high")
-    assert resolve_fn("gemini-3.8-flash", {"thinking": "none"}) == ("gemini-3.8-flash-low", "low")
-    assert resolve_fn("gemini-3.8-flash", {"thinking_budget": 0}) == ("gemini-3.8-flash-low", "low")
-    assert mod.normalize_effort(0) == "low"
-    assert mod.normalize_effort("0") == "low"
-    assert resolve_fn("gemini-3.8-flash", {}) == ("gemini-3.8-flash-medium", "medium")  # Smart default for flash
-
-    # Argon with various thinking levels
-    assert resolve_fn("gemini-4-argon", {"reasoning_effort": "low"}) == ("gemini-4-argon-low", "low")
-    assert resolve_fn("gemini-4-argon", {"thinking": "medium"}) == ("gemini-4-argon-medium", "medium")
-    assert resolve_fn("gemini-4-argon", {}) == ("gemini-4-argon-high", "high")  # Smart default for argon
-
-    # Explicit model string preserved
-    assert resolve_fn("gemini-3.8-flash-low", {}) == ("gemini-3.8-flash-low", "low")
-    assert resolve_fn("gemini-4-argon-high", {}) == ("gemini-4-argon-high", "high")
-
-
-def test_antigravity_bridge_passes_effort_and_flags_to_cli():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "reasoning_effort": "low",
-        "messages": [{"role": "user", "content": "Test prompt"}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.stdout = json.dumps({"response": "ok", "usage": {}})
-
-    with patch("subprocess.run", return_value=mock_proc) as mock_run:
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 200
-
-        cmd = mock_run.call_args[0][0]
-        assert "--model" in cmd
-        model_idx = cmd.index("--model")
-        assert cmd[model_idx + 1] == "gemini-3.8-flash-low"
-        assert "--effort" in cmd
-        effort_idx = cmd.index("--effort")
-        assert cmd[effort_idx + 1] == "low"
-        assert "--print-timeout" in cmd
-        assert "--disable-slash-commands" in cmd
-
-
-def test_antigravity_bridge_handles_connection_aborted_gracefully():
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    class AbortingBytesIO(io.BytesIO):
-        def write(self, b):
-            raise ConnectionAbortedError(
-                10053, "An established connection was aborted by the software in your host machine"
-            )
-
-    mock_wfile = AbortingBytesIO()
-    mock_rfile = io.BytesIO(b"")
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    handler = TestBridgeHandler()
-    # Must not raise ConnectionAbortedError
-    handler._send_json(502, {"error": "test abort"})
-
-
-def test_antigravity_bridge_tool_call_extraction_and_sandbox_isolation():
-    import importlib.util
-    from pathlib import Path
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "messages": [
-            {"role": "user", "content": "Evaluate EURUSD H1."},
-        ],
-        "tools": [
+def test_check_antigravity_bridge_health_version_and_url_normalization():
+    captured_urls: list[str] = []
+
+    def _fake_urlopen(req, timeout=3.0):
+        captured_urls.append(req.full_url)
+        cm = MagicMock()
+        body = json.dumps(
             {
-                "type": "function",
-                "function": {
-                    "name": "submit_asset_analysis",
-                    "description": "Submit asset analysis",
-                    "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}}},
-                },
+                "status": "healthy",
+                "healthy": True,
+                "authenticated": True,
+                "tier": "Google AI Pro",
+                "version": ag_auth.BRIDGE_PROTOCOL_VERSION,
+                "transport": "acp",
             }
-        ],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
+        ).encode("utf-8")
+        cm.__enter__.return_value = MagicMock(status=200, read=MagicMock(return_value=body))
+        return cm
 
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
+    with patch("monika.infrastructure.auth.antigravity_bridge.urllib.request.urlopen", side_effect=_fake_urlopen):
+        res1 = ag_auth.check_antigravity_bridge_health("http://127.0.0.1:8877/v1")
+        res2 = ag_auth.check_antigravity_bridge_health("http://127.0.0.1:8877")
+        assert captured_urls == ["http://127.0.0.1:8877/v1/health", "http://127.0.0.1:8877/v1/health"]
+        assert res1["healthy"] is True
+        assert res1["authenticated"] is True
+        assert res1["tier"] == "Google AI Pro"
+        assert res2["healthy"] is True
 
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
+    # Stale bridge protocol version fails health check safely
+    def _stale_urlopen(req, timeout=3.0):
+        cm = MagicMock()
+        body = json.dumps({"status": "ok", "healthy": True, "authenticated": True, "version": "1.0.0"}).encode("utf-8")
+        cm.__enter__.return_value = MagicMock(status=200, read=MagicMock(return_value=body))
+        return cm
 
-        def send_response(self, code, message=None):
-            self.status_code = code
+    with patch("monika.infrastructure.auth.antigravity_bridge.urllib.request.urlopen", side_effect=_stale_urlopen):
+        res_stale = ag_auth.check_antigravity_bridge_health("http://127.0.0.1:8877/v1")
+        assert res_stale["running"] is True
+        assert res_stale["healthy"] is False
 
-        def send_header(self, keyword, value):
-            pass
 
-        def end_headers(self):
-            pass
+def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
+    sandbox_dir = tmp_path / "sandbox"
+    sandbox_dir.mkdir(parents=True)
+    (sandbox_dir / ".bridge.pid").write_text("44444", encoding="utf-8")
 
-    mock_proc = MagicMock()
-    mock_proc.returncode = 0
-    mock_proc.stdout = json.dumps(
-        {
-            "status": "SUCCESS",
-            "response": '```tool_call\n{"name": "submit_asset_analysis", "arguments": {"symbol": "EURUSD", "action": "BUY"}}\n```',
-            "usage": {"input_tokens": 100, "output_tokens": 50},
-        }
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("cli", encoding="utf-8")
+
+    health_sequence = iter(
+        [
+            {"running": False, "healthy": False},
+            {"running": True, "healthy": False, "version": "1.0.0", "transport": None, "authenticated": False},
+            {
+                "running": True,
+                "healthy": True,
+                "version": ag_auth.BRIDGE_PROTOCOL_VERSION,
+                "transport": "acp",
+                "authenticated": True,
+                "tier": "Google AI Pro",
+            },
+        ]
     )
 
-    with patch("subprocess.run", return_value=mock_proc) as mock_run:
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 200
-
-        # Verify subprocess was executed in isolated sandbox
-        assert mock_run.called
-        call_args, call_kwargs = mock_run.call_args
-        assert "cwd" in call_kwargs
-        sandbox_path = Path(call_kwargs["cwd"])
-        assert "monika_antigravity_sandbox" in str(sandbox_path)
-        assert (sandbox_path / "AGENTS.md").exists()
-        assert (sandbox_path / "GEMINI.md").exists()
-
-        # Verify prompt had headless directives
-        input_prompt = call_kwargs["input"]
-        assert "CRITICAL EXECUTION DIRECTIVES" in input_prompt
-        assert "stateless computational backend model" in input_prompt
-
-        # Verify response payload has finish_reason: tool_calls
-        mock_wfile.seek(0)
-        resp_data = json.loads(mock_wfile.read().decode("utf-8"))
-        assert resp_data["choices"][0]["finish_reason"] == "tool_calls"
-        assert resp_data["choices"][0]["message"]["content"] is None
-        assert len(resp_data["choices"][0]["message"]["tool_calls"]) == 1
-        assert resp_data["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "submit_asset_analysis"
-
-
-def test_antigravity_bridge_handler_fast_liveness_ping():
-    """Verify that pure liveness 'ping' request returns pong immediately without invoking subprocess."""
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "messages": [{"role": "user", "content": "ping"}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
     with (
-        patch("os.path.exists", return_value=True),
-        patch("subprocess.run") as mock_run,
-        patch("subprocess.Popen") as mock_popen,
-    ):
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 200
-        assert not mock_run.called
-        assert not mock_popen.called
-
-        mock_wfile.seek(0)
-        resp = json.loads(mock_wfile.read().decode("utf-8"))
-        assert resp["choices"][0]["message"]["content"] == "pong"
-        assert resp["choices"][0]["finish_reason"] == "stop"
-
-
-def test_antigravity_bridge_handler_fast_liveness_ping_missing_binary():
-    """Verify that pure liveness 'ping' fails with 503 if agy binary is missing."""
-    import importlib.util
-    from monika.core.paths import get_repo_root
-
-    bridge_server_path = get_repo_root() / "scripts" / "antigravity_bridge_server.py"
-    spec = importlib.util.spec_from_file_location("antigravity_bridge_server", str(bridge_server_path))
-    assert spec and spec.loader
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-
-    HandlerClass = mod.AntigravityBridgeHandler
-
-    body_dict = {
-        "model": "gemini-3.8-flash",
-        "messages": [{"role": "user", "content": "ping"}],
-    }
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-
-    mock_wfile = io.BytesIO()
-    mock_rfile = io.BytesIO(body_bytes)
-
-    class TestBridgeHandler(HandlerClass):
-        def __init__(self):
-            self.path = "/v1/chat/completions"
-            self.headers = {"Content-Length": str(len(body_bytes))}
-            self.rfile = mock_rfile
-            self.wfile = mock_wfile
-            self._headers_buffer = []
-
-        def send_response(self, code, message=None):
-            self.status_code = code
-
-        def send_header(self, keyword, value):
-            pass
-
-        def end_headers(self):
-            pass
-
-    with patch("os.path.exists", return_value=False):
-        handler = TestBridgeHandler()
-        handler.do_POST()
-        assert handler.status_code == 503
-
-        mock_wfile.seek(0)
-        resp = json.loads(mock_wfile.read().decode("utf-8"))
-        assert resp["error"]["code"] == "agy_binary_missing"
-
-
-@pytest.mark.asyncio
-async def test_startup_checker_antigravity_ping():
-    """Verify that StartupChecker._check_api_keys finds antigravity model, calls ensure_bridge_running, and pings."""
-    from unittest.mock import AsyncMock, MagicMock, patch
-    from monika.application.agent.startup_checks import StartupChecker
-
-    settings = {
-        "llm": {
-            "providers": {
-                "antigravity": {"enabled": True},
-            },
-            "model_catalog": {
-                "gemini-3.8-flash": {"provider": "antigravity"},
-            },
-        }
-    }
-    checker = StartupChecker(settings)
-
-    mock_client = MagicMock()
-    mock_client.generate = AsyncMock(return_value="pong")
-    mock_client.last_served_model = "gemini-3.8-flash"
-
-    with (
+        patch("monika.infrastructure.auth.antigravity_bridge.get_antigravity_sandbox_dir", return_value=sandbox_dir),
+        patch("monika.infrastructure.auth.antigravity_bridge.find_agy_binary", return_value=fake_agy),
         patch(
-            "monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running",
-            return_value=True,
-        ) as mock_ensure,
-        patch(
-            "monika.infrastructure.providers.llm_factory.LLMFactory._create_client_instance",
-            return_value=mock_client,
+            "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
+            side_effect=lambda *a, **kw: next(health_sequence),
         ),
-        patch("monika.application.agent.startup_checks.logger.warning") as mock_warn,
+        patch("monika.infrastructure.auth.antigravity_bridge._kill_tracked_bridge_pid", return_value=True) as mock_kill,
+        patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen") as mock_popen,
+        patch("monika.infrastructure.auth.antigravity_bridge.time.sleep"),
     ):
-        ok, warns = await checker._check_api_keys()
-        assert ok is True
-        assert mock_ensure.called
-        assert mock_client.generate.called
-        for call_args in mock_warn.call_args_list:
-            msg = call_args[0][0]
-            assert "No model found in catalog for provider 'antigravity'" not in msg
-            assert "antigravity ping timed out" not in msg
+        assert ag_auth.ensure_antigravity_bridge_running("http://127.0.0.1:8899/v1", wait_seconds=2.0) is True
+        mock_kill.assert_called_once_with(sandbox_dir)
+        assert mock_popen.called
+        spawn_env = mock_popen.call_args.kwargs["env"]
+        assert spawn_env["ANTIGRAVITY_PORT"] == "8899"
+        assert spawn_env["ANTIGRAVITY_CLI_PATH"] == str(fake_agy)
+
+
+def test_bridge_env_allowlist_and_isolated_gemini_dir(tmp_path: Path):
+    with patch.dict(
+        "os.environ",
+        {
+            "PATH": "/usr/bin",
+            "HOME": str(tmp_path),
+            "LOCALAPPDATA": str(tmp_path),
+            "MT5_PASSWORD": "super-secret-mt5-password",
+            "DATABASE_URL": "postgresql://user:pass@localhost/db",
+            "TELEGRAM_BOT_TOKEN": "12345:SECRET",
+            "OPENROUTER_API_KEY": "sk-or-v1-secret",
+            "GEMINI_API_KEY": "AIzaSecret",
+        },
+        clear=True,
+    ):
+        clean_env = bridge_srv.build_clean_agy_env()
+        assert clean_env["PATH"] == "/usr/bin"
+        assert clean_env["HOME"] == str(tmp_path)
+        for secret_key in (
+            "MT5_PASSWORD",
+            "DATABASE_URL",
+            "TELEGRAM_BOT_TOKEN",
+            "OPENROUTER_API_KEY",
+            "GEMINI_API_KEY",
+        ):
+            assert secret_key not in clean_env
+
+    iso_dir = bridge_srv.ensure_isolated_gemini_dir(tmp_path / "iso_gemini")
+    cfg = json.loads((iso_dir / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
+    assert cfg["agentMode"] == "default"
+    assert cfg["toolPermission"] == "request-review"
+    assert cfg["allowNonWorkspaceAccess"] is False
+    assert cfg["notifications"] is False
+
+
+def test_resolve_model_with_effort_all_models():
+    assert bridge_srv.resolve_model_with_effort("gemini-3.8-flash", {"reasoning_effort": "low"}) == (
+        "gemini-3.8-flash-low",
+        "low",
+    )
+    assert bridge_srv.resolve_model_with_effort("gemini-3.8-flash", {"reasoning_effort": "xhigh"}) == (
+        "gemini-3.8-flash-high",
+        "high",
+    )
+    assert bridge_srv.resolve_model_with_effort("gemini-4-argon", {"reasoning_effort": "low"}) == (
+        "gemini-4-argon-low",
+        "low",
+    )
+    assert bridge_srv.resolve_model_with_effort("gemini-4-hydrogen", {"reasoning_effort": "xhigh"}) == (
+        "gemini-4-hydrogen-xhigh",
+        "xhigh",
+    )
+    assert bridge_srv.resolve_model_with_effort("gemini-4-hydrogen-xhigh", {}) == ("gemini-4-hydrogen-xhigh", "xhigh")
+    assert bridge_srv.resolve_model_with_effort("gemini-pro-orchestrator-g1-pro", {}) == (
+        "gemini-pro-orchestrator-g1-pro",
+        "high",
+    )
+    assert bridge_srv.resolve_model_with_effort("gpt-oss-120b", {}) == ("gpt-oss-120b-medium", "medium")
+    assert bridge_srv.resolve_model_with_effort("antigravity:claude-sonnet-5.5", {"reasoning_effort": "medium"}) == (
+        "claude-sonnet-5-5-medium",
+        "medium",
+    )
+
+
+def test_select_deny_option_and_quota_banner_detection():
+    assert bridge_srv._select_deny_option(
+        [{"optionId": "allow_once", "kind": "allow_once"}, {"optionId": "rej_a", "kind": "reject_always"}]
+    ) == {"outcome": {"outcome": "selected", "optionId": "rej_a"}}
+    assert bridge_srv._select_deny_option([{"optionId": "rej_o", "kind": "reject_once"}]) == {
+        "outcome": {"outcome": "selected", "optionId": "rej_o"}
+    }
+    assert bridge_srv._select_deny_option([{"optionId": "allow", "kind": "allow_always"}]) == {
+        "outcome": {"outcome": "cancelled"}
+    }
+
+    hit, retry_sec = bridge_srv._is_quota_banner_text(
+        "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 159h16m8s.",
+        usage=None,
+    )
+    assert hit is True
+    assert 30 <= retry_sec <= 1800
+
+    normal, _ = bridge_srv._is_quota_banner_text('{"action": "HOLD"}', usage={"inputTokens": 100, "outputTokens": 5})
+    assert normal is False
+
+
+def test_full_http_acp_bridge_roundtrip_auth_streaming_tools_and_permission_deny(tmp_path: Path, monkeypatch):
+    def _mock_agy_child(proc: _FakePipeProc) -> None:
+        while True:
+            line = proc._child_in.readline()
+            if not line:
+                break
+            req = json.loads(line)
+            proc.recorded_requests.append(req)
+            method = req.get("method")
+            rpc_id = req.get("id")
+            params = req.get("params") or {}
+
+            if method == "initialize":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                proc.send_out(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "sessionId": "sess-1",
+                            "_meta": {"antigravity": {"tier": {"name": "Google AI Pro", "id": "g1-pro-tier"}}},
+                            "models": {"availableModels": [{"modelId": "gemini-4-hydrogen-xhigh"}]},
+                        },
+                    }
+                )
+            elif method == "session/set_model":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+            elif method == "session/prompt":
+                sid = params["sessionId"]
+                blocks = params["prompt"]
+                text_in = blocks[0]["text"]
+
+                if "INJECT_PERMISSION" in text_in:
+                    # Simulate hostile prompt attempting a shell/file permission request
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 9001,
+                            "method": "session/request_permission",
+                            "params": {
+                                "sessionId": sid,
+                                "options": [{"optionId": "deny_always", "kind": "reject_always"}],
+                            },
+                        }
+                    )
+                    perm_reply_line = proc._child_in.readline()
+                    proc.permission_responses.append(json.loads(perm_reply_line))
+
+                if "QUOTA_BANNER" in text_in:
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": sid,
+                                "update": {
+                                    "sessionUpdate": "agent_message_chunk",
+                                    "content": {
+                                        "type": "text",
+                                        "text": "⚠ Individual quota reached. Resets in 2m10s.",
+                                    },
+                                },
+                            },
+                        }
+                    )
+                    proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {"stopReason": "end_turn", "usage": None}})
+                elif "TOOL_MODE" in text_in:
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": sid,
+                                "update": {
+                                    "sessionUpdate": "agent_message_chunk",
+                                    "content": {
+                                        "type": "text",
+                                        "text": 'Let me check.\n```tool_call\n{"name": "get_price", "arguments": {"symbol": "XAUUSD"}}\n```',
+                                    },
+                                },
+                            },
+                        }
+                    )
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": rpc_id,
+                            "result": {"stopReason": "end_turn", "usage": {"inputTokens": 42, "outputTokens": 12}},
+                        }
+                    )
+                else:
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": sid,
+                                "update": {
+                                    "sessionUpdate": "agent_thought_chunk",
+                                    "content": {"type": "text", "text": "thinking..."},
+                                },
+                            },
+                        }
+                    )
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": sid,
+                                "update": {
+                                    "sessionUpdate": "agent_message_chunk",
+                                    "content": {"type": "text", "text": '{"decision": "BUY"}'},
+                                },
+                            },
+                        }
+                    )
+                    proc.send_out(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": rpc_id,
+                            "result": {
+                                "stopReason": "end_turn",
+                                "usage": {"inputTokens": 100, "outputTokens": 15, "thoughtTokens": 5},
+                            },
+                        }
+                    )
+            elif method == "session/close":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+
+    fake_proc = _FakePipeProc(_mock_agy_child)
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("cli", encoding="utf-8")
+    state = bridge_srv.BridgeState()
+    worker = bridge_srv.AntigravityACPWorker(state)
+
+    monkeypatch.setattr(bridge_srv, "_STATE", state)
+    monkeypatch.setattr(bridge_srv, "_WORKER", worker)
+    monkeypatch.setattr(bridge_srv, "MIN_SPACING_SEC", 0.0)
+    monkeypatch.setattr(bridge_srv, "SPACING_JITTER_SEC", 0.0)
+    monkeypatch.setattr(bridge_srv, "_BRIDGE_AUTH_TOKEN", "secret-boot-token")
+    monkeypatch.setattr(bridge_srv, "find_agy_binary", lambda: fake_agy)
+    monkeypatch.setattr(bridge_srv, "get_antigravity_gemini_dir", lambda: tmp_path / "gemini")
+    monkeypatch.setattr(bridge_srv, "get_antigravity_sandbox_dir", lambda: tmp_path / "sandbox")
+    monkeypatch.setattr(bridge_srv.subprocess, "Popen", lambda *a, **kw: fake_proc)
+
+    worker.ensure_ready(probe_auth=True)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), bridge_srv.AntigravityBridgeHandler)
+    port = server.server_address[1]
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+
+    try:
+        # 1. GET /v1/health without auth works and returns no wildcard CORS
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/health", timeout=3.0) as h_resp:
+            assert h_resp.headers.get("Access-Control-Allow-Origin") is None
+            h_data = json.loads(h_resp.read().decode("utf-8"))
+            assert h_data["healthy"] is True
+            assert h_data["authenticated"] is True
+            assert h_data["tier"] == "Google AI Pro"
+            assert h_data["transport"] == "acp"
+
+        # 2. Missing bearer token on POST /v1/chat/completions fails closed with 401
+        bad_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(
+                {"model": "gemini-4-hydrogen-xhigh", "messages": [{"role": "user", "content": "hi"}]}
+            ).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_401:
+            urllib.request.urlopen(bad_req, timeout=3.0)
+        assert exc_401.value.code == 401
+
+        # 3. Authenticated multimodal + permission denial request
+        b64_img = base64.b64encode(b"pngbytes").decode("ascii")
+        ok_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(
+                {
+                    "model": "gemini-4-hydrogen-xhigh",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": "INJECT_PERMISSION analyze"},
+                                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_img}"}},
+                            ],
+                        }
+                    ],
+                }
+            ).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer secret-boot-token"},
+            method="POST",
+        )
+        with urllib.request.urlopen(ok_req, timeout=5.0) as resp:
+            assert resp.headers.get("Access-Control-Allow-Origin") is None
+            payload = json.loads(resp.read().decode("utf-8"))
+            assert payload["choices"][0]["message"]["content"] == '{"decision": "BUY"}'
+            assert payload["choices"][0]["message"]["reasoning_content"] == "thinking..."
+            assert payload["usage"]["prompt_tokens"] == 100
+            assert payload["usage"]["completion_tokens_details"]["reasoning_tokens"] == 5
+        assert fake_proc.permission_responses[-1]["result"]["outcome"]["optionId"] == "deny_always"
+
+        # Confirm multimodal block arrived in ACP prompt
+        prompt_reqs = [r for r in fake_proc.recorded_requests if r.get("method") == "session/prompt"]
+        assert prompt_reqs[-1]["params"]["prompt"][1] == {"type": "image", "mimeType": "image/png", "data": b64_img}
+
+        # 4. Streaming with tools buffers raw ```tool_call block out of delta.content
+        tool_stream_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(
+                {
+                    "model": "gemini-3.8-flash",
+                    "stream": True,
+                    "tools": [
+                        {"type": "function", "function": {"name": "get_price", "parameters": {"type": "object"}}}
+                    ],
+                    "messages": [{"role": "user", "content": "TOOL_MODE"}],
+                }
+            ).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer secret-boot-token"},
+            method="POST",
+        )
+        with urllib.request.urlopen(tool_stream_req, timeout=5.0) as s_resp:
+            raw_sse = s_resp.read().decode("utf-8")
+            assert "```tool_call" not in raw_sse
+            assert "get_price" in raw_sse
+            assert "[DONE]" in raw_sse
+
+        # 5. Streaming quota banner pre-output converts cleanly into HTTP 429
+        quota_stream_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(
+                {
+                    "model": "gemini-4-argon",
+                    "stream": True,
+                    "messages": [{"role": "user", "content": "QUOTA_BANNER"}],
+                }
+            ).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer secret-boot-token"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_429:
+            urllib.request.urlopen(quota_stream_req, timeout=5.0)
+        assert exc_429.value.code == 429
+        err_body = json.loads(exc_429.value.read().decode("utf-8"))
+        msg = err_body["error"]["message"].lower()
+        assert "429 rate limit" in msg
+        assert "rpm" not in msg and "tpm" not in msg and "retrydelay" not in msg
+
+        # 6. Per-model cooldown is isolated: gemini-4-argon is in cooldown, gemini-3.8-flash still works!
+        flash_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps({"model": "gemini-3.8-flash", "messages": [{"role": "user", "content": "ok"}]}).encode(),
+            headers={"Content-Type": "application/json", "Authorization": "Bearer secret-boot-token"},
+            method="POST",
+        )
+        with urllib.request.urlopen(flash_req, timeout=5.0) as ok_flash:
+            assert ok_flash.status == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.shutdown()
+        fake_proc.close_pipes()

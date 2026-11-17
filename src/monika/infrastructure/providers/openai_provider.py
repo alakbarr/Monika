@@ -42,7 +42,8 @@ class OpenAIProvider(OpenAIChatMixin):
     Note: Requires `openai` package installed.
     """
 
-    _UNSUPPORTED_PROMPT_CACHE_PROVIDERS: frozenset[str] = frozenset({"groq"})
+    _UNSUPPORTED_PROMPT_CACHE_PROVIDERS: frozenset[str] = frozenset({"groq", "antigravity", "agy"})
+    _propagate_classify_errors: bool = False
     _UNSUPPORTED_PROMPT_CACHE_MODELS: set[str] = {
         "qwen/qwen3.8-27b",
         "qwen3.8-27b",
@@ -95,17 +96,21 @@ class OpenAIProvider(OpenAIChatMixin):
         self.role = kwargs.get("role", getattr(self, "role", model))
         self.kwargs = kwargs
         self.last_served_model: Optional[str] = None
-        self._prompt_cache_key_supported: bool = True
+        cfg_prov = "antigravity" if target_prov == "agy" else target_prov
+        self._prompt_cache_key_supported: bool = target_prov not in self._UNSUPPORTED_PROMPT_CACHE_PROVIDERS
         if not allow_env_fallback and not self.api_key:
             self.client = None
             return
         try:
             from openai import AsyncOpenAI
 
-            provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get(target_prov, {}) or (
-                settings or {}
-            ).get("llm", {}).get("providers", {}).get("openai", {})
-            max_retries = provider_cfg.get("max_retries", 3)
+            providers_map = (settings or {}).get("llm", {}).get("providers", {})
+            provider_cfg = providers_map.get(cfg_prov, {}) or (
+                providers_map.get("openai", {}) if cfg_prov == "openai" else {}
+            )
+            explicit_retries = kwargs.get("max_retries")
+            max_retries = explicit_retries if explicit_retries is not None else provider_cfg.get("max_retries", 3)
+            self._configured_max_retries = max_retries
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
             base_url = kwargs.get("base_url") or provider_cfg.get("base_url")
             client_kwargs = {"api_key": self.api_key, "max_retries": max_retries, "timeout": timeout_sec}
@@ -134,8 +139,10 @@ class OpenAIProvider(OpenAIChatMixin):
         try:
             from openai import AsyncOpenAI
 
-            provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get(self._get_provider_name(), {})
-            max_retries = provider_cfg.get("max_retries", 3)
+            prov_key = self._get_provider_name()
+            cfg_prov = "antigravity" if prov_key == "agy" else prov_key
+            provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get(cfg_prov, {})
+            max_retries = getattr(self, "_configured_max_retries", provider_cfg.get("max_retries", 3))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
             base_url = getattr(self.client, "base_url", None) if self.client is not None else None
             client_kwargs: dict[str, Any] = {"api_key": api_key, "max_retries": max_retries, "timeout": timeout_sec}
@@ -1024,7 +1031,7 @@ class OpenAIProvider(OpenAIChatMixin):
                 "temperature": eff_temp,
             }
 
-            is_antigravity = provider_name == "antigravity"
+            is_antigravity = provider_name in ("antigravity", "agy")
             is_ollama = provider_name == "ollama" or "ollama" in self.__class__.__name__.lower()
             if is_ollama:
                 from monika.infrastructure.llm.constrained_sampling import (
@@ -1480,6 +1487,8 @@ class OpenAIProvider(OpenAIChatMixin):
                     continue
                 return None
             except Exception as e:
+                if getattr(self, "_propagate_classify_errors", False):
+                    raise
                 logger.warning(f"[{self.model}] classify_json exception ({type(e).__name__}): {e}")
                 if attempt == 0:
                     await asyncio.sleep(1.0)

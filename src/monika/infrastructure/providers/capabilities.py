@@ -590,6 +590,15 @@ def map_effort_for_model(
             lvl, lvl if lvl in ("low", "medium", "high") else "medium"
         )
 
+    if clean_prov in ("antigravity", "agy"):
+        if "hydrogen" in clean_model:
+            return {"minimal": "low", "max": "xhigh"}.get(
+                lvl, lvl if lvl in ("low", "medium", "high", "xhigh") else "medium"
+            )
+        return {"minimal": "low", "xhigh": "high", "max": "high"}.get(
+            lvl, lvl if lvl in ("low", "medium", "high") else "medium"
+        )
+
     return {"minimal": "low", "xhigh": "high", "max": "high"}.get(
         lvl, lvl if lvl in ("low", "medium", "high") else "medium"
     )

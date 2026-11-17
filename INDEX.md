@@ -11721,25 +11721,18 @@
 #### `__init__.py` - *OAuth and Subscription Credential Management for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/__init__.py`](src/monika/infrastructure/auth/__init__.py)
 
-#### `antigravity_bridge.py` - *Antigravity Bridge & Native Google OAuth Manager for Gemini Subscriptions.*
+#### `antigravity_bridge.py` - *Antigravity Official ACP Bridge Management for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/antigravity_bridge.py`](src/monika/infrastructure/auth/antigravity_bridge.py)
-- **Classes**:
-  - `class OAuthCallbackHandler(http.server.BaseHTTPRequestHandler)`: Temporary local HTTP listener capturing Google OAuth callback redirect.
-    - `log_message(format: str) -> None`
-    - `do_GET() -> None`
 - **Top-Level Functions**:
-  - `get_antigravity_home() -> Path`: Return path to Google Antigravity CLI data directory (~/.gemini/antigravity-cli).
-  - `is_antigravity_installed() -> bool`: Check if Antigravity CLI data directory exists.
-  - `generate_antigravity_pkce() -> tuple[str, str]`: Generate PKCE code_verifier and code_challenge (S256).
-  - `get_antigravity_authorization_url(code_challenge: str, state: str, redirect_uri: str) -> str`: Build official Google OAuth 2.0 authorization URL for browser login.
-  - `exchange_antigravity_code(code: str, code_verifier: str, redirect_uri: str, ...) -> dict[str, Any] | None`: Exchange authorization code for access and refresh tokens at Google OAuth endpoint.
-  - `refresh_antigravity_token(refresh_token: str | dict[str, Any], timeout: float) -> dict[str, Any] | None`: Exchange refresh token for fresh Antigravity access token.
-  - `mark_antigravity_account_cooldown(identifier: str | None, cooldown_seconds: float) -> None`: Mark an account (email or token) on cooldown after rate limit (HTTP 429) or transient error.
-  - `get_antigravity_pool_summary() -> dict[str, Any]`: Return summary statistics of active Antigravity account pool.
-  - `resolve_antigravity_access_token(tier: str | None, model: str | None) -> str | None`: Retrieve and automatically refresh active Google Antigravity access token from account pool.
-  - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity proxy server to verify it is responsive and authenticated.
-  - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Detect if any model or task role in settings is configured to use provider: antigravity.
-  - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float, open_terminal: bool, ...) -> bool`: Ensure the local Antigravity Bridge proxy server is running and responsive.
+  - `get_antigravity_home() -> Path`: Return the user's official Antigravity CLI config/auth directory.
+  - `get_antigravity_sandbox_dir() -> Path`: Return the isolated working directory used by the Monika Antigravity ACP bridge.
+  - `get_antigravity_gemini_dir() -> Path`: Return the isolated --gemini-dir used by the Monika Antigravity ACP bridge.
+  - `get_antigravity_bridge_token(sandbox_dir: Path | None) -> str | None`: Read the per-boot local bearer token written by the running Antigravity bridge.
+  - `find_agy_binary() -> Path | None`: Locate the official Google Antigravity CLI binary (`agy` / `agy.exe`).
+  - `is_antigravity_installed() -> bool`: Check whether the official Antigravity CLI (`agy`) binary is installed locally.
+  - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Check if settings explicitly enable or actively reference the Antigravity provider.
+  - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
+  - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
 
 #### `claude_oauth.py` - *Claude (Anthropic) OAuth Integration & Credential Resolver.*
 - **Path**: [`src/monika/infrastructure/auth/claude_oauth.py`](src/monika/infrastructure/auth/claude_oauth.py)
@@ -14870,8 +14863,8 @@
 - **Top-Level Functions**:
   - `handle_auth_command(args) -> int`: Entrypoint dispatcher for 'monika auth' subcommands.
   - `show_auth_status() -> int`: Display comprehensive status table for all supported subscription & OAuth providers.
-  - `login_provider(provider: Optional[str], tier: Optional[str], api_key: Optional[str], ...) -> int`: Authenticate with a specific subscription provider.
-  - `logout_provider(provider: Optional[str], email: Optional[str], all_accounts: bool) -> int`: Remove OAuth tokens or accounts for a specific provider.
+  - `login_provider(provider: Optional[str], api_key: Optional[str], no_input: bool) -> int`: Authenticate with a specific subscription provider.
+  - `logout_provider(provider: Optional[str]) -> int`: Remove OAuth tokens or purge legacy Antigravity vault records for a provider.
 
 #### `benchmark_ctrl.py` - *Benchmark Suite and Model Evaluation Commands for Monika.*
 - **Path**: [`src/monika/interfaces/cli/commands/benchmark_ctrl.py`](src/monika/interfaces/cli/commands/benchmark_ctrl.py)

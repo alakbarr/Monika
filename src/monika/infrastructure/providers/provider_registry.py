@@ -360,11 +360,13 @@ def _register_builtins():
     def _create_antigravity(model_name, settings, role_config, task_role="default", **kwargs):
         from monika.infrastructure.auth.antigravity_bridge import (
             DEFAULT_ANTIGRAVITY_PROXY_URL,
-            check_antigravity_bridge_health,
-            resolve_antigravity_access_token,
+            get_antigravity_bridge_token,
         )
-        from monika.infrastructure.providers.gemini_provider import GeminiProvider
-        from monika.infrastructure.providers.openai_provider import OpenAIProvider
+        from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
+        from monika.infrastructure.providers.circuit_breaker import EndpointBlackhole
+
+        if EndpointBlackhole.is_blackholed("antigravity"):
+            return None
 
         provider_config = kwargs.get("provider_config", {})
         base_url = provider_config.get("base_url") or kwargs.get("base_url") or DEFAULT_ANTIGRAVITY_PROXY_URL
@@ -372,71 +374,10 @@ def _register_builtins():
         max_tool_turns = role_config.get("max_tool_turns", 15)
         temperature = float(role_config.get("temperature", 0.0))
         thinking_level = kwargs.get("thinking_level", "none")
+        max_retries = provider_config.get("max_retries", 0)
+        bridge_token = kwargs.get("api_key") or get_antigravity_bridge_token() or "antigravity_local_token"
 
-        # 1. Healthy proxy (local or remote) -> use OpenAIProvider directly
-        is_local_bridge = "127.0.0.1" in base_url or "localhost" in base_url
-        if check_antigravity_bridge_health(base_url).get("healthy"):
-            return OpenAIProvider(
-                model=model_name,
-                max_tokens=max_tokens,
-                max_tool_turns=max_tool_turns,
-                thinking_level=thinking_level,
-                settings=settings,
-                temperature=temperature,
-                role=task_role,
-                api_key="antigravity_local_token",
-                provider_name="antigravity",
-                base_url=base_url,
-            )
-
-        # 2. Try auto-spawning local Antigravity Bridge proxy in a separate terminal if offline
-        from monika.infrastructure.auth.antigravity_bridge import ensure_antigravity_bridge_running
-
-        if is_local_bridge and ensure_antigravity_bridge_running(base_url):
-            return OpenAIProvider(
-                model=model_name,
-                max_tokens=max_tokens,
-                max_tool_turns=max_tool_turns,
-                thinking_level=thinking_level,
-                settings=settings,
-                temperature=temperature,
-                role=task_role,
-                api_key="antigravity_local_token",
-                provider_name="antigravity",
-                base_url=base_url,
-            )
-
-        # If remote custom_base was explicitly supplied and not local, return OpenAIProvider
-        custom_base = provider_config.get("base_url") or kwargs.get("base_url")
-        if custom_base and not is_local_bridge:
-            return OpenAIProvider(
-                model=model_name,
-                max_tokens=max_tokens,
-                max_tool_turns=max_tool_turns,
-                thinking_level=thinking_level,
-                settings=settings,
-                temperature=temperature,
-                role=task_role,
-                api_key="antigravity_local_token",
-                provider_name="antigravity",
-                base_url=base_url,
-            )
-
-        # 3. Native Google OAuth PKCE token available -> route directly to GeminiProvider without local proxy
-        oauth_token = resolve_antigravity_access_token()
-        if oauth_token:
-            return GeminiProvider(
-                model=model_name,
-                max_tokens=max_tokens,
-                max_tool_turns=max_tool_turns,
-                thinking_level=thinking_level,
-                settings=settings,
-                temperature=temperature,
-                api_key=oauth_token,
-            )
-
-        # 4. Fallback to default local proxy
-        return OpenAIProvider(
+        return AntigravityProvider(
             model=model_name,
             max_tokens=max_tokens,
             max_tool_turns=max_tool_turns,
@@ -444,9 +385,10 @@ def _register_builtins():
             settings=settings,
             temperature=temperature,
             role=task_role,
-            api_key="antigravity_local_token",
+            api_key=bridge_token,
             provider_name="antigravity",
             base_url=base_url,
+            max_retries=max_retries,
         )
 
     def _create_opencode(model_name, settings, role_config, task_role="default", **kwargs):

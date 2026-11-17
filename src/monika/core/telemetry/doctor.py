@@ -346,10 +346,31 @@ class SystemDoctor:
 
             from monika.core.security.credential_vault import vault
             from monika.infrastructure.auth import (
+                check_antigravity_bridge_health,
+                find_agy_binary,
                 get_claude_credentials_path,
                 get_codex_cli_auth_path,
                 get_oauth_tokens,
             )
+
+            agy_bin = find_agy_binary()
+            if agy_bin:
+                agy_health = check_antigravity_bridge_health(timeout=1.5)
+                if agy_health.get("healthy"):
+                    self._record(
+                        "Credentials",
+                        "ANTIGRAVITY_CLI",
+                        "OK",
+                        f"Official Antigravity CLI ({agy_bin}) & ACP Bridge active (tier={agy_health.get('tier')}).",
+                    )
+                    active_count += 1
+                else:
+                    self._record(
+                        "Credentials",
+                        "ANTIGRAVITY_CLI",
+                        "INFO",
+                        f"Antigravity CLI found at {agy_bin}; bridge status: {agy_health.get('message')}.",
+                    )
 
             if os.getenv("OPENCODE_API_KEY") or vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"):
                 self._record("Credentials", "OPENCODE_API_KEY", "OK", "OpenCode Go/Zen credentials configured.")

@@ -11,7 +11,7 @@ Validates:
 4. GeminiProvider OAuth Bearer token handling and Argon/Pro quota attribution.
 """
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -104,96 +104,158 @@ def test_model_catalog_alias_mapping():
     assert client_muse_or.model == "meta/muse-spark-1.2-contributor"
 
 
-def test_provider_registry_antigravity_direct_oauth_fallback():
-    settings = {"llm": {"providers": {"gemini": {}}}}
+def test_provider_registry_antigravity_acp_provider_creation():
+    from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
+    from monika.infrastructure.providers.circuit_breaker import EndpointBlackhole
+
+    EndpointBlackhole.reset()
+    settings = {"llm": {"providers": {"antigravity": {"enabled": True, "max_retries": 0}}}}
     role_config = {"max_tokens": 8192, "temperature": 0.0}
 
-    # Case 1: Local proxy is offline, but native Antigravity OAuth token is available
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
-        return_value={"running": False, "authenticated": False, "healthy": False},
+    with (
+        patch(
+            "monika.infrastructure.auth.antigravity_bridge.get_antigravity_bridge_token",
+            return_value="local-boot-token-123",
+        ),
+        patch("monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health") as mock_health,
+        patch("monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running") as mock_spawn,
     ):
-        with patch(
-            "monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token",
-            return_value="ya29.a0AfH6SMTestOAuthToken",
-        ):
-            client = ProviderRegistry.create_client(
-                provider_name="antigravity",
-                model_name="gemini-4-argon",
-                settings=settings,
-                role_config=role_config,
-            )
-            assert isinstance(client, GeminiProvider)
-            assert client.model == "gemini-4-argon"
-            assert client.paid_api_key == "ya29.a0AfH6SMTestOAuthToken"
-
-    # Case 2: Local proxy is online -> uses OpenAIProvider proxy
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
-        return_value={"running": True, "authenticated": True, "healthy": True},
-    ):
-        client_proxy = ProviderRegistry.create_client(
+        client = ProviderRegistry.create_client(
             provider_name="antigravity",
-            model_name="gemini-4-argon",
+            model_name="gemini-4-hydrogen-xhigh",
             settings=settings,
             role_config=role_config,
         )
-        assert isinstance(client_proxy, OpenAIProvider)
-        assert client_proxy.model == "gemini-4-argon"
-        assert client_proxy.provider_name == "antigravity"
+        assert isinstance(client, AntigravityProvider)
+        assert isinstance(client, OpenAIProvider)
+        assert not isinstance(client, GeminiProvider)
+        assert client.model == "gemini-4-hydrogen-xhigh"
+        assert client.provider_name == "antigravity"
+        assert client.api_key == "local-boot-token-123"
+        assert client._prompt_cache_key_supported is False
+        assert not mock_health.called
+        assert not mock_spawn.called
 
-    # Case 3: Local proxy was offline, but auto-spawn succeeded -> uses OpenAIProvider
-    with patch(
-        "monika.infrastructure.auth.antigravity_bridge.check_antigravity_bridge_health",
-        return_value={"running": False, "authenticated": False, "healthy": False},
+        # Verify agy alias resolves identically without blocking
+        client_agy = ProviderRegistry.create_client(
+            provider_name="agy",
+            model_name="claude-sonnet-5-5-medium",
+            settings=settings,
+            role_config=role_config,
+        )
+        assert isinstance(client_agy, AntigravityProvider)
+        assert client_agy.provider_name == "antigravity"
+
+    # Blackholed antigravity endpoint fails closed synchronously (returns None)
+    EndpointBlackhole.blackhole_endpoint("antigravity", ttl_seconds=30.0)
+    try:
+        blocked = ProviderRegistry.create_client(
+            provider_name="antigravity",
+            model_name="gemini-3.8-flash",
+            settings=settings,
+            role_config=role_config,
+        )
+        assert blocked is None
+    finally:
+        EndpointBlackhole.reset()
+
+
+def test_antigravity_model_compatibility_and_hydrogen_effort():
+    from monika.infrastructure.providers.capabilities import map_effort_for_model
+
+    factory = LLMFactory(settings={})
+    for model_id in (
+        "gemini-4-hydrogen-xhigh",
+        "gemini-4-argon",
+        "gemini-3.8-flash",
+        "claude-sonnet-5-5-medium",
+        "claude-opus-5-5-high",
+        "gpt-oss-120b-medium",
+        "gemini-pro-orchestrator-g1-pro",
     ):
-        with patch(
-            "monika.infrastructure.auth.antigravity_bridge.ensure_antigravity_bridge_running",
-            return_value=True,
-        ) as mock_spawn:
-            client_spawn = ProviderRegistry.create_client(
-                provider_name="antigravity",
-                model_name="gemini-3.8-flash",
-                settings=settings,
-                role_config=role_config,
-            )
-            assert isinstance(client_spawn, OpenAIProvider)
-            assert client_spawn.model == "gemini-3.8-flash"
-            assert client_spawn.provider_name == "antigravity"
-            assert mock_spawn.called
+        assert factory._is_model_compatible_with_provider(model_id, "antigravity") is True
+        assert factory._is_model_compatible_with_provider(model_id, "agy") is True
+
+    assert map_effort_for_model("xhigh", model_name="gemini-4-hydrogen", provider_name="antigravity") == "xhigh"
+    assert map_effort_for_model("max", model_name="gemini-4-hydrogen-xhigh", provider_name="agy") == "xhigh"
+    assert map_effort_for_model("xhigh", model_name="gemini-4-argon", provider_name="antigravity") == "high"
+    assert map_effort_for_model("minimal", model_name="gemini-3.8-flash", provider_name="antigravity") == "low"
 
 
-def test_gemini_provider_oauth_bearer_auth():
+@pytest.mark.asyncio
+async def test_antigravity_provider_classify_json_propagates_429_and_403_for_failover():
+    from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
+    from monika.infrastructure.providers.circuit_breaker import ProviderCircuitBreaker
+    from monika.infrastructure.providers.fallback_wrapper import FallbackClientWrapper
+    from monika.infrastructure.providers.provider_failover_classifier import FailoverReason, classify_error
+
+    err_429 = RuntimeError("429 model rate limit: Antigravity bridge busy serving another role")
+    reason_429, _ = classify_error(err_429)
+    assert reason_429 == FailoverReason.RATE_LIMIT_MODEL
+
+    err_403 = RuntimeError("403 permission denied: Antigravity model_entitlement rejected")
+    reason_403, _ = classify_error(err_403)
+    assert reason_403 == FailoverReason.MODEL_ENTITLEMENT
+
+    ag_client = AntigravityProvider(
+        model="gemini-3.8-flash",
+        api_key="tok",
+        settings={"llm": {"providers": {"antigravity": {"enabled": True, "max_retries": 0}}}},
+    )
+    ag_client.generate_content = MagicMock(side_effect=err_429)
+    with pytest.raises(RuntimeError, match="429 model rate limit"):
+        await ag_client.classify_json("hello", schema={"type": "object"})
+
+    ProviderCircuitBreaker.reset()
+    try:
+        test_settings = {
+            "llm": {
+                "providers": {
+                    "antigravity": {"enabled": True, "max_retries": 0},
+                    "openrouter": {"enabled": True},
+                },
+                "task_roles": {
+                    "stage2_per_asset_primary": {
+                        "primary": "gemini-3.8-flash",
+                        "fallback_1": "openrouter/free",
+                        "provider": {"primary": "antigravity", "fallback_1": "openrouter"},
+                    }
+                },
+            }
+        }
+        wrapper = LLMFactory(settings=test_settings).get_client_for_task("stage2_per_asset_primary")
+        assert isinstance(wrapper, FallbackClientWrapper)
+        fallback_client = MagicMock()
+        fallback_client.provider_name = "openrouter"
+        fallback_client.model = "openrouter/free"
+        fallback_client.supports_non_streaming = True
+        fallback_client.classify_json = AsyncMock(return_value={"ok": True})
+
+        async def _mock_slot(slot_name: str, model: str):
+            if slot_name == "primary":
+                return ag_client, "stage2_per_asset_primary", False
+            return fallback_client, "stage2_per_asset_primary", True
+
+        ag_client.generate_content = AsyncMock(side_effect=err_403)
+        with patch.object(wrapper, "_create_and_configure_slot_client", side_effect=_mock_slot):
+            out = await wrapper.classify_json("hello", schema={"type": "object"})
+            assert out.get("ok") is True
+            assert out.get("_is_fallback") is True
+            assert out.get("model_used") == "openrouter/free"
+            assert ProviderCircuitBreaker.is_model_blacklisted("antigravity", "gemini-3.8-flash") is True
+    finally:
+        ProviderCircuitBreaker.reset()
+        FallbackClientWrapper._shared_role_slot_cooldowns.pop("stage2_per_asset_primary", None)
+
+
+def test_gemini_provider_no_longer_uses_ya29_oauth_tokens():
     settings = {"llm": {"providers": {"gemini": {}}}}
-    oauth_token = "ya29.a0AfH6SMTestMockAccessToken"
-
-    with patch.dict("os.environ", {}, clear=True):
-        with patch("monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token", return_value=None):
-            provider = GeminiProvider(
-                model="gemini-4-argon",
-                api_key=oauth_token,
-                settings=settings,
-            )
-            assert provider._is_paid_key(oauth_token) is True
-            assert provider._get_api_key() == oauth_token
-
-
-def test_gemini_provider_argon_auto_paid_key_resolution():
-    settings = {"llm": {"providers": {"gemini": {}}}}
-    oauth_token = "ya29.a0AfH6SMRefreshedToken"
-
     with patch("monika.core.security.credential_vault.vault.get_secret", return_value=None):
         with patch.dict("os.environ", {}, clear=True):
-            with patch(
-                "monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token",
-                return_value=oauth_token,
-            ):
-                provider = GeminiProvider(
-                    model="gemini-4-argon",
-                    settings=settings,
-                )
-                assert provider.paid_api_key == oauth_token
-                assert provider._get_api_key() == oauth_token
+            provider = GeminiProvider(model="gemini-4-argon", settings=settings)
+            assert not provider.paid_api_key
+            assert provider._is_paid_key("ya29.a0AfH6SMTestMockAccessToken") is False
+            assert not provider._get_api_key()
 
 
 def test_gemini_rate_limiter_argon_and_free_keys():

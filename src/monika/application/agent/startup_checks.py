@@ -697,9 +697,6 @@ class StartupChecker:
                     "ninerouter": "kr/claude-sonnet-4.5",
                     "9router": "kr/claude-sonnet-4.5",
                     "nine_router": "kr/claude-sonnet-4.5",
-                    "antigravity": "gemini-3.8-flash",
-                    "agy": "gemini-3.8-flash",
-                    "antigravity_bridge": "gemini-3.8-flash",
                 }
 
                 def _prov_match(p1: str, p2: str) -> bool:
@@ -715,7 +712,9 @@ class StartupChecker:
                     return False
 
                 test_model = None
-                if provider_name in preferred_ping_models and preferred_ping_models[provider_name] in model_catalog:
+                if provider_name in ("antigravity", "agy", "antigravity_bridge"):
+                    test_model = "antigravity-acp-bridge"
+                elif provider_name in preferred_ping_models and preferred_ping_models[provider_name] in model_catalog:
                     test_model = preferred_ping_models[provider_name]
                 else:
                     for m_name, m_info in model_catalog.items():
@@ -743,14 +742,23 @@ class StartupChecker:
                             pass
 
                     if prov_name in ("antigravity", "agy", "antigravity_bridge"):
-                        try:
-                            from monika.infrastructure.auth.antigravity_bridge import (
-                                ensure_antigravity_bridge_running,
-                            )
+                        from monika.infrastructure.auth.antigravity_bridge import (
+                            check_antigravity_bridge_health,
+                            ensure_antigravity_bridge_running,
+                        )
 
-                            ensure_antigravity_bridge_running()
-                        except Exception:
-                            pass
+                        async with asyncio.timeout(ping_timeout):
+                            await asyncio.to_thread(ensure_antigravity_bridge_running)
+                            health = await asyncio.to_thread(check_antigravity_bridge_health)
+                        if health.get("healthy"):
+                            logger.info(
+                                f"  [OK] {prov_name} ACP Bridge ready (tier={health.get('tier')}, transport={health.get('transport')})"
+                            )
+                        else:
+                            logger.warning(
+                                f"  [WARN] {prov_name} ACP Bridge degraded ({health.get('message')}). System will rely on fallback providers."
+                            )
+                        return
 
                     client = factory._create_client_instance(model_id, {"max_tokens": 64})
                     if client:

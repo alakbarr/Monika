@@ -192,6 +192,7 @@ flowchart TD
   - **SSRF Guard:** Restricts tool and scraper access to private or local network ranges (`127.0.0.1`, `10.0.0.0/8`, `192.168.0.0/16`).
   - **Terminal Guard & Prompt Injection Scanner:** Inspects inputs and shell commands to prevent prompt injection and unauthorized command execution.
   - **Credential Vault:** Encrypts and redacts secrets from logs, transcripts, and model prompts.
+  - **Antigravity ACP Sandbox:** Routes Antigravity inference strictly through the official `agy acp --include-default-customizations=false --gemini-dir <isolated_dir> --sandbox --stdio` process with allowlisted environment variables, automatic `session/request_permission` denial, per-boot localhost bearer authentication, and zero spoofed OAuth client impersonation.
 
 ### FR-7: Omnichannel Gateway & Remote Supervision
 - **FR-7.1 (Supervision Bot & Voice Safety Gate):** Telegram bot supporting operator commands (`/status`, `/positions`, `/brief`, `/risk`, `/pause`, `/resume`, `/kill`) with voice note processing (Whisper speech-to-text) protected by `VoiceSafetyGate`.

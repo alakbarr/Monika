@@ -142,8 +142,7 @@ class TestGeminiAndNewsFixes(unittest.IsolatedAsyncioTestCase):
         # Cleanup cooldown
         GeminiProvider._key_cooldowns.pop("key-b", None)
 
-    @patch("monika.infrastructure.auth.antigravity_bridge.resolve_antigravity_access_token", return_value=None)
-    def test_gemini_key_rotation_fallback_earliest_cooldown(self, _mock_token):
+    def test_gemini_key_rotation_fallback_earliest_cooldown(self):
         """Verify that when all keys are in cooldown, it picks the key that expires earliest."""
         import time
 

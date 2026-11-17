@@ -407,15 +407,9 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
             "codex",
             "chatgpt",
             "antigravity",
-            "gemini",
+            "agy",
         ],
         help="Provider name to login",
-    )
-    login_p.add_argument(
-        "--tier",
-        choices=["paid", "free"],
-        default=None,
-        help="Subscription tier for this account: 'paid' (subs) or 'free' (default)",
     )
     login_p.add_argument(
         "--api-key",
@@ -446,20 +440,9 @@ def parse_args(args_list: Optional[List[str]] = None) -> argparse.Namespace:
             "codex",
             "chatgpt",
             "antigravity",
-            "gemini",
+            "agy",
         ],
         help="Provider name to logout",
-    )
-    logout_p.add_argument(
-        "--email",
-        default=None,
-        help="Specific account email to remove from account pool",
-    )
-    logout_p.add_argument(
-        "--all",
-        action="store_true",
-        dest="all_accounts",
-        help="Clear all accounts in the pool for this provider",
     )
 
     # Modular subcommands registry
