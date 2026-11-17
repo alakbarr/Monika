@@ -14080,6 +14080,15 @@
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Menghasilkan output JSON valid.*
     - `async run_tool_agent(messages: list, tools: list, system_prompt: str | tuple, ...) -> Any` - *Low-level multi-turn tool-calling. (Digunakan internal atau by agent_from_messages).*
 
+#### `antigravity_provider.py` - *AntigravityProvider — Dedicated client for Monika's local Google Antigravity ACP bridge.*
+- **Path**: [`src/monika/infrastructure/providers/antigravity_provider.py`](src/monika/infrastructure/providers/antigravity_provider.py)
+- **Classes**:
+  - `class AntigravityProvider(OpenAIProvider)`: OpenAI-compatible client targeting the local hardened Antigravity ACP bridge.
+    - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
+    - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
+    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
+    - `async run_tool_agent(messages: list, tools: list, system_prompt: str, ...)`
+
 #### `backend_identity.py` - *Backend Identity & Failure Scope Routing for Fast-Skip Failover Chains.*
 - **Path**: [`src/monika/infrastructure/providers/backend_identity.py`](src/monika/infrastructure/providers/backend_identity.py)
 - **Classes**:

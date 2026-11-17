@@ -1910,6 +1910,7 @@ Monika/
 │       │   ├── providers/
 │       │   │   ├── __init__.py
 │       │   │   ├── anthropic_provider.py
+│       │   │   ├── antigravity_provider.py
 │       │   │   ├── backend_identity.py
 │       │   │   ├── base_provider.py
 │       │   │   ├── capabilities.py
@@ -3368,6 +3369,7 @@ Monika/
 │   │   └── OVERVIEW.md
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
+│   │   ├── antigravity_bridge_acp_hardening.md
 │   │   ├── autonomous_runtime_and_orchestrator_hardening.md
 │   │   ├── comprehensive_harness_enhancement_spec.md
 │   │   ├── database_architecture_modernization.md
@@ -3482,4 +3484,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3151
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3153
