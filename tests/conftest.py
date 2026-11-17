@@ -467,18 +467,43 @@ def isolate_dashboard_credentials_in_tests(monkeypatch):
 def isolate_disk_kill_switch_flag(monkeypatch, tmp_path_factory, request):
     """
     Mencegah file flag kill switch lokal pada disk (data/kill_switch.flag)
-    mempolusi unit test (AGENTS.md §5.6).
-    Mengarahkan DATA_DIR ke direktori sementara yang bersih.
+    dan file sentinel ESTOP mempolusi unit test (AGENTS.md §5.6).
+    Mengarahkan DATA_DIR dan sentinel ESTOP ke direktori sementara yang bersih.
     """
     if "test_paths.py" in request.node.nodeid:
+        yield
         return
-    try:
-        import monika.core.paths as core_paths
 
-        clean_data_dir = tmp_path_factory.mktemp("isolated_data")
-        monkeypatch.setattr(core_paths, "DATA_DIR", clean_data_dir)
-    except Exception:
-        pass
+    import os
+    import monika.application.agent.estop as estop_mod
+    import monika.core.paths as core_paths
+
+    clean_data_dir = tmp_path_factory.mktemp("isolated_data")
+    monkeypatch.setattr(core_paths, "DATA_DIR", clean_data_dir)
+
+    initial_monika_home = os.environ.get("MONIKA_HOME", "").strip()
+
+    def _isolated_estop_file() -> Path:
+        current_monika_home = os.environ.get("MONIKA_HOME", "").strip()
+        if current_monika_home and current_monika_home != initial_monika_home:
+            return Path(current_monika_home) / "ESTOP"
+        return clean_data_dir / "ESTOP"
+
+    monkeypatch.setattr(estop_mod, "get_estop_file_path", _isolated_estop_file)
+    if "test_p0_safety_and_invariants" not in request.node.nodeid:
+        monkeypatch.setattr(
+            estop_mod,
+            "get_estop_candidate_paths",
+            lambda: [_isolated_estop_file()],
+        )
+
+    try:
+        yield
+    finally:
+        (clean_data_dir / "ESTOP").unlink(missing_ok=True)
+        current_monika_home = os.environ.get("MONIKA_HOME", "").strip()
+        if current_monika_home and current_monika_home != initial_monika_home:
+            (Path(current_monika_home) / "ESTOP").unlink(missing_ok=True)
 
 
 @pytest.fixture(autouse=True)
