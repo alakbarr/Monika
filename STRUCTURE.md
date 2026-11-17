@@ -2609,6 +2609,7 @@ Monika/
 │   │   ├── test_auth_ctrl.py
 │   │   ├── test_busy_input.py
 │   │   ├── test_chat_suite.py
+│   │   ├── test_cli_hardening_and_modernization.py
 │   │   ├── test_doctor_and_profile.py
 │   │   ├── test_platform_compat.py
 │   │   ├── test_plugin_cli.py
@@ -3484,4 +3485,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3153
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3154
