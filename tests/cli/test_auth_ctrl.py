@@ -18,7 +18,7 @@ from monika.interfaces.cli.commands.auth_ctrl import (
 )
 
 
-def test_show_auth_status_runs_cleanly_offline():
+def test_show_auth_status_runs_cleanly_offline_unauthenticated():
     with (
         patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_accounts", return_value=[]),
         patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_tokens", return_value=None),
@@ -26,10 +26,52 @@ def test_show_auth_status_runs_cleanly_offline():
             "monika.interfaces.cli.commands.auth_ctrl.check_antigravity_bridge_health",
             return_value={"running": False, "authenticated": False, "message": "Bridge offline"},
         ),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.probe_agy_cli_auth_status",
+            return_value={"installed": True, "authenticated": False, "tier": None, "message": "unauthenticated"},
+        ),
         patch("monika.interfaces.cli.commands.auth_ctrl.is_antigravity_installed", return_value=True),
         patch("monika.interfaces.cli.commands.auth_ctrl.find_agy_binary", return_value=Path(r"C:\bin\agy.exe")),
     ):
         assert show_auth_status() == 0
+
+
+def test_show_auth_status_bridge_idle_but_cli_authenticated():
+    captured_rows: list[tuple[str, ...]] = []
+
+    class _RecordingConsole:
+        def print(self, obj, *args, **kwargs):
+            if hasattr(obj, "rows") and hasattr(obj, "columns"):
+                for r in range(len(obj.rows)):
+                    captured_rows.append(tuple(str(col._cells[r]) for col in obj.columns))
+
+    with (
+        patch("monika.interfaces.cli.commands.auth_ctrl.console", _RecordingConsole()),
+        patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_accounts", return_value=[]),
+        patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_tokens", return_value=None),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.check_antigravity_bridge_health",
+            return_value={"running": False, "authenticated": False, "message": "Bridge offline"},
+        ),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.probe_agy_cli_auth_status",
+            return_value={
+                "installed": True,
+                "authenticated": True,
+                "tier": "Google AI Pro",
+                "agy_path": r"C:\bin\agy.exe",
+                "message": "OK",
+            },
+        ),
+        patch("monika.interfaces.cli.commands.auth_ctrl.is_antigravity_installed", return_value=True),
+        patch("monika.interfaces.cli.commands.auth_ctrl.find_agy_binary", return_value=Path(r"C:\bin\agy.exe")),
+    ):
+        assert show_auth_status() == 0
+
+    agy_row = next(r for r in captured_rows if r[0] == "Antigravity")
+    assert "AUTHENTICATED (Google AI Pro)" in agy_row[2]
+    assert "READY TO LOGIN" not in agy_row[2]
+    assert "Bridge idle" in agy_row[4]
 
 
 def test_show_auth_status_with_online_acp_and_legacy_warning():
@@ -80,6 +122,10 @@ def test_login_antigravity_purges_legacy_and_runs_official_cli():
             return_value={"running": False, "authenticated": False, "healthy": False},
         ),
         patch(
+            "monika.interfaces.cli.commands.auth_ctrl.probe_agy_cli_auth_status",
+            return_value={"installed": True, "authenticated": False, "tier": None, "message": "unauthenticated"},
+        ),
+        patch(
             "monika.interfaces.cli.commands.auth_ctrl.subprocess.run",
             return_value=SimpleNamespace(returncode=0),
         ) as mock_run,
@@ -116,6 +162,27 @@ def test_login_antigravity_no_input_and_missing_binary():
         patch(
             "monika.interfaces.cli.commands.auth_ctrl.check_antigravity_bridge_health",
             return_value={"running": False, "authenticated": False, "healthy": False},
+        ),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.probe_agy_cli_auth_status",
+            return_value={"installed": True, "authenticated": True, "tier": "Google AI Pro", "message": "OK"},
+        ),
+        patch("monika.interfaces.cli.commands.auth_ctrl.subprocess.run") as mock_run,
+    ):
+        assert login_provider("antigravity", no_input=True) == 0
+        mock_run.assert_not_called()
+
+    with (
+        patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_accounts", return_value=[]),
+        patch("monika.interfaces.cli.commands.auth_ctrl.get_oauth_tokens", return_value=None),
+        patch("monika.interfaces.cli.commands.auth_ctrl.find_agy_binary", return_value=Path(r"C:\bin\agy.exe")),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.check_antigravity_bridge_health",
+            return_value={"running": False, "authenticated": False, "healthy": False},
+        ),
+        patch(
+            "monika.interfaces.cli.commands.auth_ctrl.probe_agy_cli_auth_status",
+            return_value={"installed": True, "authenticated": False, "tier": None, "message": "unauthenticated"},
         ),
     ):
         assert login_provider("antigravity", no_input=True) == 1

@@ -210,6 +210,55 @@ def test_ensure_antigravity_bridge_running_stale_pid_and_spawn(tmp_path: Path):
         assert spawn_env["ANTIGRAVITY_CLI_PATH"] == str(fake_agy)
 
 
+def test_probe_agy_cli_auth_status_acp_handshake(tmp_path: Path):
+    def _mock_probe_child(proc: _FakePipeProc) -> None:
+        while True:
+            line = proc._child_in.readline()
+            if not line:
+                break
+            req = json.loads(line)
+            proc.recorded_requests.append(req)
+            method = req.get("method")
+            rpc_id = req.get("id")
+            if method == "initialize":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                proc.send_out(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": rpc_id,
+                        "result": {
+                            "sessionId": "probe-sess",
+                            "_meta": {"antigravity": {"tier": {"name": "Google AI Pro"}}},
+                        },
+                    }
+                )
+            elif method == "session/close":
+                proc.send_out({"jsonrpc": "2.0", "id": rpc_id, "result": {}})
+
+    fake_proc = _FakePipeProc(_mock_probe_child)
+    fake_agy = tmp_path / "agy.exe"
+    fake_agy.write_text("cli", encoding="utf-8")
+
+    with (
+        patch("monika.infrastructure.auth.antigravity_bridge.find_agy_binary", return_value=fake_agy),
+        patch(
+            "monika.infrastructure.auth.antigravity_bridge.get_antigravity_gemini_dir", return_value=tmp_path / "gem"
+        ),
+        patch(
+            "monika.infrastructure.auth.antigravity_bridge.get_antigravity_sandbox_dir", return_value=tmp_path / "sbx"
+        ),
+        patch("monika.infrastructure.auth.antigravity_bridge.subprocess.Popen", return_value=fake_proc),
+        patch("monika.infrastructure.auth.antigravity_bridge._terminate_pid_tree", return_value=True),
+    ):
+        res = ag_auth.probe_agy_cli_auth_status(timeout=5.0)
+    fake_proc.close_pipes()
+    assert res["installed"] is True
+    assert res["authenticated"] is True
+    assert res["tier"] == "Google AI Pro"
+    assert [r["method"] for r in fake_proc.recorded_requests] == ["initialize", "session/new", "session/close"]
+
+
 def test_bridge_env_allowlist_and_isolated_gemini_dir(tmp_path: Path):
     with patch.dict(
         "os.environ",

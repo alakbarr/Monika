@@ -351,11 +351,12 @@ class SystemDoctor:
                 get_claude_credentials_path,
                 get_codex_cli_auth_path,
                 get_oauth_tokens,
+                probe_agy_cli_auth_status,
             )
 
             agy_bin = find_agy_binary()
             if agy_bin:
-                agy_health = check_antigravity_bridge_health(timeout=1.5)
+                agy_health = check_antigravity_bridge_health(timeout=0.6)
                 if agy_health.get("healthy"):
                     self._record(
                         "Credentials",
@@ -365,12 +366,23 @@ class SystemDoctor:
                     )
                     active_count += 1
                 else:
-                    self._record(
-                        "Credentials",
-                        "ANTIGRAVITY_CLI",
-                        "INFO",
-                        f"Antigravity CLI found at {agy_bin}; bridge status: {agy_health.get('message')}.",
-                    )
+                    cli_probe = probe_agy_cli_auth_status(timeout=6.0)
+                    if cli_probe.get("authenticated"):
+                        self._record(
+                            "Credentials",
+                            "ANTIGRAVITY_CLI",
+                            "OK",
+                            f"Official Antigravity CLI authenticated (tier={cli_probe.get('tier')}); "
+                            "local ACP bridge idle (auto-starts on run).",
+                        )
+                        active_count += 1
+                    else:
+                        self._record(
+                            "Credentials",
+                            "ANTIGRAVITY_CLI",
+                            "INFO",
+                            f"Antigravity CLI found at {agy_bin}; session not authenticated ({cli_probe.get('message')}).",
+                        )
 
             if os.getenv("OPENCODE_API_KEY") or vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"):
                 self._record("Credentials", "OPENCODE_API_KEY", "OK", "OpenCode Go/Zen credentials configured.")

@@ -17,11 +17,13 @@ import json
 import logging
 import os
 from pathlib import Path
+import queue
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 import urllib.error
@@ -294,6 +296,28 @@ def check_antigravity_bridge_health(proxy_url: str | None = None, timeout: float
         }
 
 
+def _terminate_pid_tree(pid: int) -> bool:
+    """Terminate a spawned process tree safely by PID."""
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        if sys.platform == "win32":
+            taskkill_exe = shutil.which("taskkill") or r"C:\Windows\System32\taskkill.exe"
+            subprocess.run(
+                [taskkill_exe, "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            return True
+        os.kill(pid, signal.SIGTERM)
+        return True
+    except OSError as exc:
+        logger.debug("[Antigravity] PID %d cleanup error: %s", pid, exc)
+        return False
+
+
 def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
     """Terminate only a bridge process tracked in sandbox `.bridge.pid` (never unrelated PIDs)."""
     pid_path = sandbox_dir / ".bridge.pid"
@@ -306,44 +330,227 @@ def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
         pid_path.unlink(missing_ok=True)
         return False
 
-    if pid <= 0 or pid == os.getpid():
-        pid_path.unlink(missing_ok=True)
-        return False
-
-    terminated = False
     try:
-        if sys.platform == "win32":
-            taskkill_exe = shutil.which("taskkill") or r"C:\Windows\System32\taskkill.exe"
-            subprocess.run(
-                [taskkill_exe, "/F", "/T", "/PID", str(pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-            )
-            terminated = True
-        else:
-            os.kill(pid, signal.SIGTERM)
-            terminated = True
-    except OSError as exc:
-        logger.debug("[Antigravity] Tracked PID %d cleanup error: %s", pid, exc)
+        return _terminate_pid_tree(pid)
     finally:
         pid_path.unlink(missing_ok=True)
-    return terminated
 
 
-def _build_bridge_process_env(port: int, agy_path: Path | None) -> dict[str, str]:
-    """Build a sanitized environment for the bridge daemon without trading/broker secrets."""
+def _build_agy_clean_env() -> dict[str, str]:
+    """Build a sanitized allowlist environment for `agy` without trading/broker secrets."""
     clean_env = get_sanitized_environment()
     for key in _BRIDGE_ENV_PASSTHROUGH_KEYS:
         val = os.environ.get(key)
         if val:
             clean_env[key] = val
+    return clean_env
+
+
+def _build_bridge_process_env(port: int, agy_path: Path | None) -> dict[str, str]:
+    """Build a sanitized environment for the bridge daemon without trading/broker secrets."""
+    clean_env = _build_agy_clean_env()
     clean_env["ANTIGRAVITY_PORT"] = str(port)
     clean_env["PYTHONUNBUFFERED"] = "1"
     if agy_path is not None:
         clean_env["ANTIGRAVITY_CLI_PATH"] = str(agy_path)
     return clean_env
+
+
+def _prepare_isolated_probe_dirs() -> tuple[Path, Path]:
+    """Ensure isolated `--gemini-dir` and sandbox `cwd` exist before ACP auth probing."""
+    gemini_dir = get_antigravity_gemini_dir()
+    cli_dir = gemini_dir / "antigravity-cli"
+    cli_dir.mkdir(parents=True, exist_ok=True)
+    settings_path = cli_dir / "settings.json"
+    if not settings_path.exists():
+        settings_path.write_text(
+            json.dumps(
+                {
+                    "agentMode": "default",
+                    "toolPermission": "request-review",
+                    "allowNonWorkspaceAccess": False,
+                    "notifications": False,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+    sandbox_dir = get_antigravity_sandbox_dir()
+    sandbox_dir.mkdir(parents=True, exist_ok=True)
+    return gemini_dir, sandbox_dir
+
+
+def _wait_rpc_response(
+    msg_queue: queue.Queue[dict[str, Any] | None], target_id: int, deadline: float
+) -> dict[str, Any]:
+    """Wait on stdout queue until response with `target_id` arrives or deadline expires."""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Timed out waiting for ACP rpc id={target_id}")
+        item = msg_queue.get(timeout=remaining)
+        if item is None:
+            raise EOFError("ACP process closed stdout unexpectedly")
+        if item.get("id") == target_id:
+            return item
+
+
+def probe_agy_cli_auth_status(timeout: float = 8.0) -> dict[str, Any]:
+    """
+    Verify official OS-level Antigravity CLI login status via a zero-inference
+    `initialize -> session/new -> session/close` ACP handshake in isolated sandbox.
+
+    Never reads token files directly and consumes zero inference tokens.
+    """
+    agy_bin = find_agy_binary()
+    if agy_bin is None:
+        return {
+            "installed": False,
+            "authenticated": False,
+            "tier": None,
+            "agy_path": None,
+            "message": "Antigravity CLI binary `agy` not found",
+        }
+
+    gemini_dir, sandbox_dir = _prepare_isolated_probe_dirs()
+    cmd = [
+        str(agy_bin),
+        "acp",
+        "--include-default-customizations=false",
+        "--gemini-dir",
+        str(gemini_dir),
+        "--sandbox",
+        "--stdio",
+    ]
+    popen_kwargs: dict[str, Any] = {}
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    proc: subprocess.Popen[str] | None = None
+    msg_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(sandbox_dir),
+            env=_build_agy_clean_env(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+            **popen_kwargs,
+        )
+        if proc.stdin is None or proc.stdout is None:
+            return {
+                "installed": True,
+                "authenticated": False,
+                "tier": None,
+                "agy_path": str(agy_bin),
+                "message": "ACP stdio pipes unavailable",
+            }
+
+        stdout_stream = proc.stdout
+
+        def _drain() -> None:
+            try:
+                for line in stdout_stream:
+                    raw = line.strip()
+                    if not raw:
+                        continue
+                    try:
+                        parsed = json.loads(raw)
+                        if isinstance(parsed, dict):
+                            msg_queue.put(parsed)
+                    except json.JSONDecodeError:
+                        continue
+            finally:
+                msg_queue.put(None)
+
+        threading.Thread(target=_drain, daemon=True).start()
+        deadline = time.monotonic() + max(timeout, 2.0)
+
+        proc.stdin.write(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": 1,
+                        "clientCapabilities": {},
+                        "clientInfo": {"name": "monika-auth-probe", "version": BRIDGE_PROTOCOL_VERSION},
+                    },
+                }
+            )
+            + "\n"
+        )
+        proc.stdin.flush()
+        _wait_rpc_response(msg_queue, 1, deadline)
+
+        proc.stdin.write(
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "session/new",
+                    "params": {"cwd": str(sandbox_dir), "mcpServers": []},
+                }
+            )
+            + "\n"
+        )
+        proc.stdin.flush()
+        sess_resp = _wait_rpc_response(msg_queue, 2, deadline)
+
+        if "error" in sess_resp and sess_resp["error"]:
+            err = sess_resp["error"]
+            err_msg = str(err.get("message") if isinstance(err, dict) else err)
+            return {
+                "installed": True,
+                "authenticated": False,
+                "tier": None,
+                "agy_path": str(agy_bin),
+                "message": err_msg,
+            }
+
+        result = sess_resp.get("result") or {}
+        sid = str(result.get("sessionId") or "")
+        tier_obj = (result.get("_meta") or {}).get("antigravity", {}).get("tier")
+        tier_name = tier_obj.get("name") if isinstance(tier_obj, dict) else None
+        if sid:
+            try:
+                proc.stdin.write(
+                    json.dumps({"jsonrpc": "2.0", "id": 3, "method": "session/close", "params": {"sessionId": sid}})
+                    + "\n"
+                )
+                proc.stdin.flush()
+            except OSError:
+                pass
+        return {
+            "installed": True,
+            "authenticated": bool(sid),
+            "tier": tier_name,
+            "agy_path": str(agy_bin),
+            "message": "OK" if sid else "Empty ACP sessionId",
+        }
+    except Exception as exc:
+        return {
+            "installed": True,
+            "authenticated": False,
+            "tier": None,
+            "agy_path": str(agy_bin),
+            "message": str(exc),
+        }
+    finally:
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except OSError:
+                pass
+            if proc.poll() is None:
+                _terminate_pid_tree(proc.pid)
 
 
 def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds: float = 12.0) -> bool:

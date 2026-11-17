@@ -18,6 +18,7 @@ from monika.infrastructure.auth.antigravity_bridge import (
     get_antigravity_sandbox_dir,
     is_antigravity_installed,
     is_antigravity_needed_in_settings,
+    probe_agy_cli_auth_status,
 )
 from monika.infrastructure.auth.claude_oauth import (
     CLAUDE_OAUTH_CLIENT_ID,
@@ -94,6 +95,7 @@ __all__ = [
     "is_token_expiring",
     "list_authenticated_providers",
     "poll_codex_authorization",
+    "probe_agy_cli_auth_status",
     "read_claude_code_credentials",
     "read_codex_cli_credentials",
     "refresh_claude_token",

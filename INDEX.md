@@ -11732,6 +11732,7 @@
   - `is_antigravity_installed() -> bool`: Check whether the official Antigravity CLI (`agy`) binary is installed locally.
   - `is_antigravity_needed_in_settings(settings: dict[str, Any] | None) -> bool`: Check if settings explicitly enable or actively reference the Antigravity provider.
   - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
+  - `probe_agy_cli_auth_status(timeout: float) -> dict[str, Any]`: Verify official OS-level Antigravity CLI login status via a zero-inference
   - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
 
 #### `claude_oauth.py` - *Claude (Anthropic) OAuth Integration & Credential Resolver.*

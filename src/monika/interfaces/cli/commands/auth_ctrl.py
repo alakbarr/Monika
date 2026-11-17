@@ -60,6 +60,7 @@ if TYPE_CHECKING:
         is_antigravity_installed,
         is_token_expiring,
         poll_codex_authorization,
+        probe_agy_cli_auth_status,
         read_claude_code_credentials,
         read_codex_cli_credentials,
         request_codex_device_code,
@@ -96,6 +97,7 @@ def _ensure_auth_imported() -> None:
         "is_antigravity_installed",
         "is_token_expiring",
         "poll_codex_authorization",
+        "probe_agy_cli_auth_status",
         "read_claude_code_credentials",
         "read_codex_cli_credentials",
         "request_codex_device_code",
@@ -182,7 +184,7 @@ def show_auth_status() -> int:
     # 3. Google Antigravity (Official ACP CLI)
     legacy_accounts = get_oauth_accounts("antigravity")
     legacy_rec = get_oauth_tokens("antigravity")
-    health = check_antigravity_bridge_health()
+    health = check_antigravity_bridge_health(timeout=0.6)
     installed = is_antigravity_installed()
     agy_bin = find_agy_binary()
     legacy_note = (
@@ -196,9 +198,16 @@ def show_auth_status() -> int:
         agy_expiry = f"[{GREEN}]Official CLI Session[/]"
         agy_detail = f"[{GREEN}]{health.get('proxy_url') or DEFAULT_ANTIGRAVITY_PROXY_URL}[/]{legacy_note}"
     elif installed:
-        agy_status = f"[{YELLOW}]READY TO LOGIN[/]"
-        agy_expiry = f"[{MUTED}]{agy_bin or get_antigravity_home()}[/]"
-        agy_detail = f"Run 'monika auth login antigravity' or 'agy acp --login'{legacy_note}"
+        cli_probe = probe_agy_cli_auth_status(timeout=8.0)
+        if cli_probe.get("authenticated"):
+            tier_txt = cli_probe.get("tier") or "Authenticated"
+            agy_status = f"[{GREEN}]AUTHENTICATED ({tier_txt})[/]"
+            agy_expiry = f"[{GREEN}]Official CLI Session[/]"
+            agy_detail = f"[{MUTED}]Bridge idle (auto-starts on run); CLI: {agy_bin}[/]{legacy_note}"
+        else:
+            agy_status = f"[{YELLOW}]READY TO LOGIN[/]"
+            agy_expiry = f"[{MUTED}]{agy_bin or get_antigravity_home()}[/]"
+            agy_detail = f"Run 'monika auth login antigravity' or 'agy acp --login'{legacy_note}"
     else:
         agy_status = f"[{MUTED}]NOT INSTALLED[/]"
         agy_expiry = "—"
@@ -573,10 +582,18 @@ def _login_antigravity(no_input: bool = False) -> int:
         return 1
 
     console.print(f"{stamp_ok('DETECTED')} Antigravity CLI binary: [bold {CYAN}]{agy_bin}[/]")
-    health = check_antigravity_bridge_health()
+    health = check_antigravity_bridge_health(timeout=0.6)
     if health.get("healthy") and health.get("authenticated"):
         console.print(
             f"{stamp_ok('ACTIVE')} Official ACP bridge session is already authenticated (tier={health.get('tier')}).\n"
+        )
+        return 0
+
+    cli_probe = probe_agy_cli_auth_status(timeout=8.0)
+    if cli_probe.get("authenticated"):
+        console.print(
+            f"{stamp_ok('ACTIVE')} Official Antigravity CLI session is already authenticated "
+            f"(tier={cli_probe.get('tier')}). Bridge will auto-start when Monika runs.\n"
         )
         return 0
 
