@@ -64,7 +64,10 @@ def test_list_authenticated_providers_excludes_legacy_antigravity_vault(tmp_path
 
 def test_serial_execution_lock_overflow_returns_429_rate_limit_model(monkeypatch):
     state = bridge_srv.BridgeState()
-    state.execution_lock.acquire()
+    acquired_slots = 0
+    for _ in range(bridge_srv.MAX_CONCURRENT_SESSIONS):
+        assert state.execution_sem.acquire(blocking=False) is True
+        acquired_slots += 1
     monkeypatch.setattr(bridge_srv, "_STATE", state)
     monkeypatch.setattr(bridge_srv, "BUSY_WAIT_SEC", 0.05)
     monkeypatch.setattr(bridge_srv, "_BRIDGE_AUTH_TOKEN", None)
@@ -89,7 +92,8 @@ def test_serial_execution_lock_overflow_returns_429_rate_limit_model(monkeypatch
         reason, _ = classify_error(RuntimeError(msg))
         assert reason == FailoverReason.RATE_LIMIT_MODEL
     finally:
-        state.execution_lock.release()
+        for _ in range(acquired_slots):
+            state.execution_sem.release()
         server.shutdown()
         server.server_close()
 
