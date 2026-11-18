@@ -972,7 +972,8 @@ Monika/
 │       │   │   └── worktree.py
 │       │   ├── risk/
 │       │   │   ├── __init__.py
-│       │   │   └── quant_scorecard.py
+│       │   │   ├── quant_scorecard.py
+│       │   │   └── trailing_math.py
 │       │   ├── security/
 │       │   │   ├── __init__.py
 │       │   │   ├── credential_vault.py
@@ -2887,6 +2888,7 @@ Monika/
 │   │   ├── test_flash_crash_risk_gate.py
 │   │   ├── test_fortress_invariants.py
 │   │   ├── test_hybrid_8asset_profile_b_fortress.py
+│   │   ├── test_hybrid_core_primitives.py
 │   │   ├── test_invariant_registry.py
 │   │   ├── test_invariants_and_replay.py
 │   │   ├── test_p0a_fortress_defaults.py
@@ -3487,4 +3489,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3156
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3158

@@ -12,6 +12,11 @@ from sqlalchemy import func, select
 import monika.core.primitives.clock as clock
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.application.backtest.report_generator import ReportGenerator
+from monika.core.config.risk_defaults import (
+    DEFAULT_ALLOW_HEDGING,
+    DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
+)
+from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT
 from monika.domain.risk.position_sizing import PositionSizer
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import (
@@ -720,12 +725,26 @@ class PointInTimeBacktestEngine:
         )
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
 
+        ai_trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        ai_risk_cfg = ai_trading_cfg.get("risk", {}) if isinstance(ai_trading_cfg, dict) else {}
+        allow_hedging = bool(ai_trading_cfg.get("allow_hedging", DEFAULT_ALLOW_HEDGING))
+        metals_cap = int(ai_risk_cfg.get("metals_max_concurrent", 3) or 3)
+
         for symbol in symbols:
-            if any(
-                v.get("symbol") == symbol and v.get("expiry", current_time) > current_time
-                for v in active_positions.values()
+            ai_pos_key = f"{symbol}:{AI_DISCRETIONARY_SLOT}"
+            if (
+                ai_pos_key in active_positions
+                and active_positions[ai_pos_key].get("expiry", current_time) > current_time
             ):
                 continue
+            if symbol in ("XAUUSD", "XAGUSD"):
+                open_met = sum(
+                    1
+                    for v in active_positions.values()
+                    if v.get("symbol") in ("XAUUSD", "XAGUSD") and v.get("expiry", current_time) > current_time
+                )
+                if open_met >= metals_cap:
+                    continue
 
             is_eq = is_equity_cfd_symbol(symbol)
             tf_query = "D1" if is_eq else "H1"
@@ -791,10 +810,25 @@ class PointInTimeBacktestEngine:
 
             try:
                 req_threshold, _ = await compute_unified_confluence_threshold(
-                    session, symbol, self.settings, as_of=current_time, is_backtest=True
+                    session,
+                    symbol,
+                    self.settings,
+                    as_of=current_time,
+                    is_backtest=True,
+                    source_strategy_id=AI_DISCRETIONARY_SLOT,
                 )
             except Exception:
-                req_threshold = 7
+                req_threshold = int(
+                    ai_trading_cfg.get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
+                )
+
+            if not allow_hedging and any(
+                v.get("symbol") == symbol
+                and v.get("expiry", current_time) > current_time
+                and str(v.get("direction") or "").lower() != direction
+                for v in active_positions.values()
+            ):
+                continue
 
             try:
                 regime_data = await classify_market_regime(session, symbol, self.settings, as_of=current_time)
@@ -869,6 +903,7 @@ class PointInTimeBacktestEngine:
                         confidence=0.80,
                         priced_in_score=3,
                         decision_source="point_in_time_pipeline",
+                        source_strategy_id=AI_DISCRETIONARY_SLOT,
                         entry_price=entry_price,
                         stop_loss=stop_loss,
                         take_profit=take_profit,
@@ -916,8 +951,9 @@ class PointInTimeBacktestEngine:
                     self.trades.append(trade)
             else:
                 self.trades.append(trade)
-            active_positions[symbol] = {
+            active_positions[f"{symbol}:{AI_DISCRETIONARY_SLOT}"] = {
                 "symbol": symbol,
+                "source_strategy_id": AI_DISCRETIONARY_SLOT,
                 "direction": direction,
                 "volume": float(sizing.recommended_lots or 0.1),
                 "entry_price": float(entry_price),

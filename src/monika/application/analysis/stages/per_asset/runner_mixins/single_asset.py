@@ -114,11 +114,25 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         # SSVP Context Coherence Check
         coherence_injection = await self._compute_ssvp_coherence(session, symbol, brief_check)
 
-        # Phase 4: Dynamic Threshold calculation
-        from monika.application.analysis.calculators.adaptive_policy import AdaptiveRiskPolicy
+        # Phase 4: Dynamic Threshold calculation (Unified SSoT)
+        from monika.application.analysis.calculators.unified_threshold_calculator import (
+            compute_unified_confluence_threshold,
+        )
+        from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT
 
-        adaptive_policy = AdaptiveRiskPolicy(self.settings)
-        effective_threshold, threshold_reason = await adaptive_policy.get_effective_threshold(session, symbol)
+        raw_brief_conf = getattr(brief_check, "confidence", None) if brief_check else None
+        brief_conf = (
+            float(raw_brief_conf)
+            if isinstance(raw_brief_conf, (int, float)) and not isinstance(raw_brief_conf, bool)
+            else None
+        )
+        effective_threshold, threshold_reason = await compute_unified_confluence_threshold(
+            session,
+            symbol,
+            self.settings,
+            stage1_confidence=brief_conf,
+            source_strategy_id=AI_DISCRETIONARY_SLOT,
+        )
         self._last_threshold_reason = threshold_reason  # Store for debugging if needed
         logger.info(
             f"[{symbol}] Adaptive Threshold: {effective_threshold}/{DEFAULT_MAX_CONFLUENCE_SCORE} ({threshold_reason})"

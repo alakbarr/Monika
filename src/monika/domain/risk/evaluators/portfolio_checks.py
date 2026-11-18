@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
+from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.risk.evaluators.base import (
     _RiskGateMixinBase,
@@ -58,11 +59,14 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
         """Limits portfolio concentration across strategy factor families with profile-aware capacity."""
-        strat_id = getattr(analysis, "source_strategy_id", None)
+        raw_strat_id = getattr(analysis, "source_strategy_id", None)
+        dec_source = getattr(analysis, "decision_source", None)
         factor_family = getattr(analysis, "strategy_factor_family", None)
         if isinstance(analysis, dict):
-            strat_id = strat_id or analysis.get("source_strategy_id") or analysis.get("strategy_id")
+            raw_strat_id = raw_strat_id or analysis.get("source_strategy_id") or analysis.get("strategy_id")
+            dec_source = dec_source or analysis.get("decision_source")
             factor_family = factor_family or analysis.get("strategy_factor_family") or analysis.get("factor_family")
+        strat_id = resolve_effective_strategy_slot(raw_strat_id, dec_source) or raw_strat_id
 
         if not strat_id and not factor_family:
             return True, "factor_exposure_na"
@@ -77,6 +81,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             "mean_reversion_equity": int(risk_cfg.get("us_equity_max_concurrent", 12)),
             "breakout_metals": int(risk_cfg.get("metals_breakout_max_concurrent", 1)),
             "trend_metals": int(risk_cfg.get("metals_trend_max_concurrent", 1)),
+            "ai_discretionary": int(risk_cfg.get("max_concurrent_positions", 10)),
         }
         limit_val = risk_cfg.get("max_positions_per_factor_family")
         if isinstance(limit_val, dict):
@@ -90,19 +95,35 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         else:
             max_family_limit = int(family_defaults.get(factor_family, 3))
 
+        async def _resolve_entry_family(entry: Any) -> str | None:
+            e_strat = (
+                entry.get("source_strategy_id") or entry.get("strategy_id")
+                if isinstance(entry, dict)
+                else getattr(entry, "source_strategy_id", None)
+            )
+            e_dec = entry.get("decision_source") if isinstance(entry, dict) else getattr(entry, "decision_source", None)
+            slot = resolve_effective_strategy_slot(e_strat, e_dec)
+            if slot:
+                return get_strategy_factor_family(slot)
+            ana_id = entry.get("analysis_id") if isinstance(entry, dict) else getattr(entry, "analysis_id", None)
+            if ana_id:
+                ana_row = await session.get(AssetAnalysis, ana_id)
+                ana_slot = (
+                    resolve_effective_strategy_slot(
+                        getattr(ana_row, "source_strategy_id", None),
+                        getattr(ana_row, "decision_source", None),
+                    )
+                    if ana_row
+                    else None
+                )
+                if ana_slot:
+                    return get_strategy_factor_family(ana_slot)
+            return None
+
         current_count = 0
         if simulated_positions is not None:
             for p in simulated_positions:
-                p_fam = None
-                p_strat = getattr(p, "source_strategy_id", None)
-                if p_strat:
-                    p_fam = get_strategy_factor_family(str(p_strat))
-                elif getattr(p, "analysis_id", None):
-                    p_ana = await session.get(AssetAnalysis, p.analysis_id)
-                    ana_strat = getattr(p_ana, "source_strategy_id", None) if p_ana else None
-                    if p_ana and ana_strat:
-                        p_fam = get_strategy_factor_family(str(ana_strat))
-                if p_fam == factor_family:
+                if await _resolve_entry_family(p) == factor_family:
                     current_count += 1
         else:
             from sqlalchemy import select
@@ -112,16 +133,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 pos_stmt = pos_stmt.where(Position.is_paper == is_paper)
             open_positions = (await session.execute(pos_stmt)).scalars().all()
             for pos in open_positions:
-                pos_fam = None
-                pos_strat = getattr(pos, "source_strategy_id", None)
-                if pos_strat:
-                    pos_fam = get_strategy_factor_family(str(pos_strat))
-                elif getattr(pos, "analysis_id", None):
-                    pos_ana = await session.get(AssetAnalysis, pos.analysis_id)
-                    ana_strat = getattr(pos_ana, "source_strategy_id", None) if pos_ana else None
-                    if pos_ana and ana_strat:
-                        pos_fam = get_strategy_factor_family(str(ana_strat))
-                if pos_fam == factor_family:
+                if await _resolve_entry_family(pos) == factor_family:
                     current_count += 1
 
         if current_count >= max_family_limit:

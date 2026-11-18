@@ -1103,6 +1103,22 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             and analysis.decision in ("buy", "sell")
             and (is_edge_signal or is_concordant_source(decision_source))
         ):
+            eff_min_conf = int(trading_cfg.get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE))
+            if is_concordant_source(decision_source):
+                try:
+                    from monika.application.analysis.calculators.unified_threshold_calculator import (
+                        compute_unified_confluence_threshold,
+                    )
+
+                    u_thresh, _ = await compute_unified_confluence_threshold(
+                        session,
+                        symbol,
+                        self.settings,
+                        source_strategy_id=getattr(analysis, "source_strategy_id", None),
+                    )
+                    eff_min_conf = int(u_thresh)
+                except Exception:
+                    pass
             scorecard_ok, scorecard_reason = evaluate_analysis_scorecard(
                 decision_source=decision_source,
                 quant_scorecard=extract_quant_scorecard(analysis),
@@ -1110,7 +1126,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                 priced_in_score=getattr(analysis, "priced_in_score", None),
                 min_confidence=min_confidence,
                 min_rr_ratio=min_rr_ratio,
-                min_confluence=int(trading_cfg.get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)),
+                min_confluence=eff_min_conf,
             )
             if not scorecard_ok:
                 elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000

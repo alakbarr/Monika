@@ -28,6 +28,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
+from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.risk.evaluators.base import bind_module_models, resolve_model
 
@@ -509,6 +510,10 @@ class RiskGate(
         source_strategy_id = getattr(analysis, "source_strategy_id", None) or (
             analysis.get("source_strategy_id") if isinstance(analysis, dict) else None
         )
+        decision_source = getattr(analysis, "decision_source", None) or (
+            analysis.get("decision_source") if isinstance(analysis, dict) else None
+        )
+        effective_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source) or source_strategy_id
 
         if not is_backtest:
             from monika.core.paths import DATA_DIR
@@ -618,7 +623,8 @@ class RiskGate(
                         pair_group_id=effective_pair_group,
                         is_paper=effective_is_paper,
                         direction=direction,
-                        source_strategy_id=source_strategy_id,
+                        source_strategy_id=effective_slot,
+                        decision_source=decision_source,
                     ),
                 ),
                 (
@@ -637,7 +643,7 @@ class RiskGate(
                         as_of=as_of,
                         is_backtest=is_backtest,
                         is_paper=effective_is_paper,
-                        source_strategy_id=source_strategy_id,
+                        source_strategy_id=effective_slot,
                     ),
                 ),
                 (

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import monika.core.primitives.clock as clock
+from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 
 logger = logging.getLogger("TradingAgent.SignalArbitrator")
 
@@ -827,9 +828,37 @@ class SignalArbitrator:
             q_meta = (
                 quant_signal.get("meta", {}) if isinstance(quant_signal, dict) else getattr(quant_signal, "meta", {})
             )
-            is_incubating = bool(q_meta.get("is_incubating", False)) if isinstance(q_meta, dict) else False
-            if not is_incubating and "incubating" in quant_strat_id.lower():
-                is_incubating = True
+            _explicit_incubating = bool(q_meta.get("is_incubating", False)) if isinstance(q_meta, dict) else False
+            if not _explicit_incubating and "incubating" in quant_strat_id.lower():
+                _explicit_incubating = True
+            is_incubating = _explicit_incubating
+
+            is_orthogonal_core = (
+                q_pretrade_profile in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20", "london_gold_brk")
+                or (isinstance(q_meta, dict) and bool(q_meta.get("macro_gate_exempt")))
+                or quant_strat_id
+                in ("london_gold_breakout", "asia_brk_metals", "metals_donchian_trend", "connors_rsi2_equity")
+            )
+            is_validated_orthogonal = False
+            if is_orthogonal_core and not _explicit_incubating:
+                try:
+                    from monika.application.analysis.strategies.base_strategy import StrategyTier
+                    from monika.application.analysis.strategies.registry import StrategyRegistry
+                    from monika.domain.risk.ports import get_default_evidence_store
+
+                    q_tier = StrategyRegistry.get_tier(quant_strat_id, symbol=symbol)
+                    if q_tier == StrategyTier.VALIDATED:
+                        is_validated_orthogonal = True
+                    elif q_tier != StrategyTier.QUARANTINED:
+                        ev_store = get_default_evidence_store()
+                        if ev_store is not None:
+                            try:
+                                ev_ok, _ = ev_store.is_strategy_eligible_to_trade(quant_strat_id, symbol=symbol)
+                            except TypeError:
+                                ev_ok, _ = ev_store.is_strategy_eligible_to_trade(quant_strat_id)
+                            is_validated_orthogonal = bool(ev_ok)
+                except Exception:
+                    is_validated_orthogonal = False
 
             try:
                 from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
@@ -846,7 +875,7 @@ class SignalArbitrator:
                         arbitration_reason=f"Quant strategy {quant_strat_id} is quarantined/decayed by StrategyDecayMonitor.",
                         meta={"quarantined_strategy": quant_strat_id},
                     )
-                if is_explicitly_tracked:
+                if is_explicitly_tracked and not is_validated_orthogonal:
                     if hasattr(decay_mon, "is_live_ready"):
                         is_incubating = is_incubating or (not decay_mon.is_live_ready(quant_strat_id))
                     else:
@@ -961,18 +990,25 @@ class SignalArbitrator:
 
             # 4f. If LLM is waiting ("wait") and Quant has active valid signal:
             if l_dir == "wait" and q_dir in ("buy", "sell"):
-                if not is_incubating and not has_llm_exhaustion and tfm_confirms:
+                can_override_wait = (
+                    not is_incubating
+                    and not has_llm_exhaustion
+                    and (tfm_confirms or (is_validated_orthogonal and not tfm_opposes))
+                )
+                if can_override_wait:
                     effective_mult = min(0.90, quant_priority_risk_mult + 0.15)
+                    override_note = (
+                        f"with TimesFM directional confirmation (skew={tfm_skew:+.2f})."
+                        if tfm_confirms
+                        else f"as EvidenceStore-validated orthogonal strategy (TimesFM skew={tfm_skew:+.2f})."
+                    )
                     return ArbitrationResult(
                         symbol=symbol,
                         decision=q_dir,
                         confidence=q_conf,
                         risk_multiplier=round(effective_mult, 2),
                         selected_source="quant",
-                        arbitration_reason=(
-                            f"Quant signal {quant_strat_id} executed while LLM is in {l_dir} "
-                            f"with TimesFM directional confirmation (skew={tfm_skew:+.2f})."
-                        ),
+                        arbitration_reason=f"Quant signal {quant_strat_id} executed while LLM is in {l_dir} {override_note}",
                         entry_price=_get_q("entry_price"),
                         stop_loss=_get_q("stop_loss"),
                         take_profit=_get_q("take_profit"),
@@ -1248,10 +1284,11 @@ async def compute_empirical_arbitrator_weights(
                 except ValueError, TypeError:
                     pass
 
-            # Quant Brier extraction: only evaluate when explicit strategy_confidence is available
+            # Quant Brier extraction: only evaluate when explicit quant source is available
             rec_src = getattr(rec, "decision_source", "") or ""
-            has_quant_src = rec_src in ("quant", "strategy_runner", "concordant") or (
-                ana and getattr(ana, "source_strategy_id", None) is not None
+            ana_strat = getattr(ana, "source_strategy_id", None) if ana else None
+            has_quant_src = not is_ai_discretionary_source(ana_strat, rec_src) and (
+                rec_src in ("quant", "strategy_runner", "concordant") or ana_strat is not None
             )
             if has_quant_src:
                 q_conf = None

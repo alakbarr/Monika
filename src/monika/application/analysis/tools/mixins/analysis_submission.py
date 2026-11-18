@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.schemas import SubmitAssetAnalysisSchema
+from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT
 from monika.application.analysis.tools.mixins.base import (
     FACTOR_CONSISTENCY_TOLERANCE,
     FACTOR_POINT_MAP,
@@ -1286,6 +1287,10 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                 playbook_id = (m_pb.group(1).strip() if m_pb else s_pb)[:50]
         if playbook_id:
             logger.info(f"[{symbol}] AssetAnalysis linked to empirical playbook: {playbook_id}")
+        is_actionable_dec = str(decision or "").lower() in ("buy", "sell")
+        stored_strategy_id = AI_DISCRETIONARY_SLOT if is_actionable_dec else playbook_id
+        if is_actionable_dec and playbook_id and f"[Playbook: {playbook_id}]" not in rationale:
+            rationale = f"{rationale}\n\n[Playbook: {playbook_id}]".strip()
 
         if decision in ("buy", "sell") and entry_price and atr_value_for_validation:
             proximity_warnings = await self._validate_smc_entry_proximity(
@@ -1349,8 +1354,10 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                 existing.context_snapshot_id = context_snapshot_id
                 existing.ssvp_cds_score_at_analysis = context_cds_score
                 existing.decision_source = "llm_stage2"
-                if playbook_id:
-                    existing.source_strategy_id = playbook_id
+                if stored_strategy_id is not None:
+                    existing.source_strategy_id = stored_strategy_id
+                elif not playbook_id:
+                    existing.source_strategy_id = None
                 existing_rationale = existing.rationale or ""
                 if key_news_events_considered:
                     news_strs = [str(x).strip() for x in key_news_events_considered if str(x).strip()]
@@ -1394,7 +1401,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             context_snapshot_id=context_snapshot_id,
             ssvp_cds_score_at_analysis=context_cds_score,
             decision_source="llm_stage2",
-            source_strategy_id=playbook_id,
+            source_strategy_id=stored_strategy_id,
         )
 
         # Capture latest price bar at the exact moment analysis is persisted

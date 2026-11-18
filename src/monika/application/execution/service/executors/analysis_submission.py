@@ -21,7 +21,7 @@ from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.application.execution.effect_gate import AbortRequested
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceMixinBase, find_open_symbol_conflict
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.execution.sizing_calculator import SizingCalculator
 from monika.domain.risk.position_sizing import PositionSizer
@@ -39,7 +39,10 @@ from monika.infrastructure.database.models import (
     TradePlanLeg,
 )
 from monika.core.analytics.paper_tracker import PaperTracker
-from monika.core.risk.quant_scorecard import extract_quant_scorecard
+from monika.core.risk.quant_scorecard import (
+    extract_quant_scorecard,
+    resolve_effective_strategy_slot,
+)
 
 if TYPE_CHECKING:
     from monika.application.execution.service.executors.analysis_preflight import PreflightContext
@@ -194,43 +197,15 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
             # Concurrency safety: Re-check portfolio limits under execution lock
             # immediately prior to MT5 order placement to prevent concurrent execution races.
             try:
-                from sqlalchemy import func as _func
-                from sqlalchemy import select as _select
-
-                from monika.infrastructure.database.models import Position as _Position
-
-                # Check for existing open position scoped to (symbol, is_paper, source_strategy_id) under mutex
-                pos_res = await session.execute(
-                    _select(_Position.id, _Position.source_strategy_id, _Position.direction).where(
-                        _Position.symbol == symbol, _Position.status == "open", _Position.is_paper == is_paper_mode
-                    )
+                req_slot = resolve_effective_strategy_slot(ana_strat_id, ana_decision_src)
+                symbol_open_exists = await find_open_symbol_conflict(
+                    session,
+                    symbol=symbol,
+                    req_slot=req_slot,
+                    direction=decision,
+                    is_paper=is_paper_mode,
+                    settings=self.settings,
                 )
-                pos_rows = pos_res.all() if hasattr(pos_res, "all") else None
-                symbol_open_exists = None
-                req_dir_low = str(decision or "").lower().strip()
-                allow_hedging = bool(
-                    (self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}).get(
-                        "allow_hedging", True
-                    )
-                )
-                if isinstance(pos_rows, (list, tuple)) and pos_rows:
-                    for row in pos_rows:
-                        if not isinstance(row, (tuple, list)):
-                            symbol_open_exists = row
-                            break
-                        rid = row[0] if len(row) > 0 else row
-                        r_strat = row[1] if len(row) > 1 else None
-                        r_dir = row[2] if len(row) > 2 else None
-                        if not ana_strat_id or not r_strat or str(r_strat) == str(ana_strat_id):
-                            symbol_open_exists = rid
-                            break
-                        if req_dir_low and r_dir and req_dir_low != str(r_dir).lower().strip() and not allow_hedging:
-                            symbol_open_exists = rid
-                            break
-                elif not (isinstance(pos_rows, (list, tuple)) and type(pos_res).__module__.startswith("sqlalchemy")):
-                    symbol_open_exists = (
-                        pos_res.scalar_one_or_none() if hasattr(pos_res, "scalar_one_or_none") else None
-                    )
                 if symbol_open_exists:
                     elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
                     logger.warning(
@@ -256,40 +231,35 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         elapsed_ms=elapsed,
                     )
 
-                from monika.infrastructure.database.models import Order as _Order
-                from monika.infrastructure.database.models import OrderStatus as _OrderStatus
-
                 if is_paper_mode:
-                    from monika.infrastructure.database.models import PaperTradeRecord as _PaperTradeRecord
+                    from monika.infrastructure.database.models import PaperTradeRecord
 
                     re_check_open_count = (
                         await session.execute(
-                            _select(_func.count())
-                            .select_from(_PaperTradeRecord)
-                            .where(_PaperTradeRecord.status == "open")
+                            select(func.count()).select_from(PaperTradeRecord).where(PaperTradeRecord.status == "open")
                         )
                     ).scalar_one_or_none() or 0
                 else:
                     re_check_open_count = (
                         await session.execute(
-                            _select(_func.count())
-                            .select_from(_Position)
-                            .where(_Position.status == "open", _Position.is_paper == False)
+                            select(func.count())
+                            .select_from(Position)
+                            .where(Position.status == "open", Position.is_paper == False)
                         )
                     ).scalar_one_or_none() or 0
 
                 re_check_pending_orders = (
                     await session.execute(
-                        _select(_func.count())
-                        .select_from(_Order)
+                        select(func.count())
+                        .select_from(Order)
                         .where(
-                            _Order.is_paper == is_paper_mode,
-                            _Order.status.in_(
+                            Order.is_paper == is_paper_mode,
+                            Order.status.in_(
                                 [
-                                    _OrderStatus.SUBMITTED,
-                                    _OrderStatus.INTENT_COMMITTED,
-                                    _OrderStatus.ACCEPTED,
-                                    _OrderStatus.PARTIALLY_FILLED,
+                                    OrderStatus.SUBMITTED,
+                                    OrderStatus.INTENT_COMMITTED,
+                                    OrderStatus.ACCEPTED,
+                                    OrderStatus.PARTIALLY_FILLED,
                                 ]
                             ),
                         )
@@ -600,6 +570,45 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             risk_checks_failed=verdict.checks_failed + ["pre_mt5_position_recheck"],
                             risk_rejection_reasons=[
                                 f"Race condition guard: {re_check_open_count} positions open (limit={max_concurrent}). Position filled between risk check and execution."
+                            ],
+                            executed=False,
+                            mt5_ticket=None,
+                            executed_price=None,
+                            executed_lots=None,
+                            mt5_error=None,
+                            position_id=None,
+                            timestamp=start,
+                            elapsed_ms=elapsed,
+                        )
+                    lock_conflict = await find_open_symbol_conflict(
+                        session,
+                        symbol=symbol,
+                        req_slot=req_slot,
+                        direction=decision,
+                        is_paper=is_paper_mode,
+                        settings=self.settings,
+                    )
+                    if lock_conflict is not None:
+                        elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
+                        logger.warning(
+                            f"[Pre-MT5 Lock Re-check] BLOCKED {symbol}: Slot/paper/hedging conflict (id={lock_conflict})"
+                        )
+                        await self._transition_order_state(
+                            session,
+                            order,
+                            OrderStatus.REJECTED,
+                            reason=f"Mutex slot/hedging guard: conflicting exposure (id={lock_conflict})",
+                        )
+                        return ExecutionResult(
+                            symbol=symbol,
+                            analysis_id=analysis.id,
+                            decision=decision,
+                            sizing=sizing,
+                            risk_approved=False,
+                            risk_checks_passed=verdict.checks_passed,
+                            risk_checks_failed=verdict.checks_failed + ["pre_mt5_duplicate_guard"],
+                            risk_rejection_reasons=[
+                                f"Duplicate/opposite exposure already active under execution lock (id={lock_conflict})"
                             ],
                             executed=False,
                             mt5_ticket=None,

@@ -951,6 +951,7 @@
 - **Top-Level Functions**:
   - `resolve_effective_strategy_slot(source_strategy_id: str | None, decision_source: str | None) -> str | None`: Resolve canonical slot ownership for duplicate, cooldown, and hedging guards.
   - `is_ai_discretionary_source(source_strategy_id: str | None, decision_source: str | None) -> bool`: Return True when the trade resolves to the canonical AI discretionary slot.
+  - `find_conflicting_exposure_row(res_obj: Any) -> Any | None`: Inspect ``(id, source_strategy_id, direction, [decision_source])`` rows for slot/hedging conflicts.
   - `is_quantitative_source(decision_source: str | None) -> bool`: Return True when a decision source is a quantitative (non-LLM) proposal.
   - `is_concordant_source(decision_source: str | None) -> bool`: Return True for the concordant source (LLM and quant agreed).
   - `evaluate_analysis_scorecard() -> tuple[bool, str]`: Single source of truth for the analysis scorecard requirement.
@@ -958,6 +959,12 @@
   - `attach_quant_scorecard(analysis: Any, scorecard: dict[str, Any]) -> None`: Persist a scorecard on an ``AssetAnalysis`` using the existing JSON column.
   - `extract_quant_scorecard(analysis: Any) -> dict[str, Any] | None`: Return the explicit scorecard, or ``None`` when it is missing/malformed.
   - `validate_quant_scorecard(scorecard: dict[str, Any] | None) -> tuple[bool, str]`: Validate an explicit quant scorecard against the canonical risk contract.
+
+#### `trailing_math.py` - *Shared R-multiple trailing and breakeven stop math across live, paper, and backtest paths.*
+- **Path**: [`src/monika/core/risk/trailing_math.py`](src/monika/core/risk/trailing_math.py)
+- **Top-Level Functions**:
+  - `parse_trailing_override(raw: Any) -> dict[str, Any]`: Decode dict/JSON trailing override payload into a normalized dict.
+  - `compute_r_ratchet_stop() -> tuple[float | None, str]`: Return a stricter ``(new_sl, reason)`` if an R-multiple BE or ratchet tier triggered.
 
 ### Folder: `src/monika/core/security` <a id="folder-srcmonikacoresecurity"></a>
 
@@ -7833,7 +7840,7 @@
 - **Classes**:
   - `class StrategyRegistry`
     - `invalidate_tier_cache(strategy_id: Optional[str]) -> None` - *Invalidate strategy tier cache for one strategy or all strategies.*
-    - `get_tier(strategy_id: str) -> StrategyTier`
+    - `get_tier(strategy_id: str, symbol: Optional[str]) -> StrategyTier`
     - `register(strategy_cls: Type[EdgeStrategy], overwrite: bool) -> Type[EdgeStrategy]`
     - `get_strategy_counts() -> tuple[int, dict[str, int]]` - *Returns total registered count and count per instrument.*
     - `log_summary() -> None` - *Logs concise summary of registered strategies: total and per instrument.*
@@ -10270,6 +10277,8 @@
 
 #### `base.py` - *Base typing infrastructure for modular execution service mixins.*
 - **Path**: [`src/monika/application/execution/service/base.py`](src/monika/application/execution/service/base.py)
+- **Top-Level Functions**:
+  - `async find_open_symbol_conflict(session: Any) -> Any | None`: Check open ``Position`` and (when ``is_paper``) ``PaperTradeRecord`` for slot or netting conflicts.
 
 #### `emergency_manager.py`
 - **Path**: [`src/monika/application/execution/service/emergency_manager.py`](src/monika/application/execution/service/emergency_manager.py)

@@ -458,17 +458,39 @@ class StrategyEvidenceStore:
                 f"Strategy evidence is STALE ({ev.evidence_age_days} days old >= 180d). Re-validation required.",
             )
 
-        if symbol and ev.symbol and ev.symbol.upper() == symbol.upper():
-            if ev.gross_return < 0.0:
+        ev_sym_up = (ev.symbol or "").strip().upper()
+        is_multi_ev = ev_sym_up in (
+            "",
+            "*",
+            "ALL",
+            "EQUITY",
+            "US_EQUITIES",
+            "US_EQUITIES_303",
+            "METALS",
+        ) or ev_sym_up.startswith("MULTI(")
+        if symbol and ev_sym_up and not is_multi_ev and ev_sym_up != symbol.strip().upper():
+            return (
+                False,
+                f"Strategy {strategy_id} evidence applies to {ev.symbol}, not {symbol}.",
+            )
+
+        target_label = symbol or (ev.symbol or "ALL")
+        if ev.gross_return < 0.0:
+            return (
+                False,
+                f"Strategy {strategy_id} has negative gross return ({ev.gross_return:.4f}) on {target_label}.",
+            )
+        all_regime = ev.regime_breakdown.get("ALL")
+        if all_regime is not None:
+            if all_regime.trade_count >= 5 and all_regime.profit_factor < 1.0:
                 return (
                     False,
-                    f"Strategy {strategy_id} has negative gross return ({ev.gross_return:.4f}) on {symbol}.",
+                    f"Strategy {strategy_id} has sub-breakeven profit factor ({all_regime.profit_factor:.2f}) on {target_label}.",
                 )
-            all_regime = ev.regime_breakdown.get("ALL")
-            if all_regime and all_regime.trade_count >= 5 and all_regime.profit_factor < 1.0:
+            if not all_regime.is_reliable:
                 return (
                     False,
-                    f"Strategy {strategy_id} has sub-breakeven profit factor ({all_regime.profit_factor:.2f}) on {symbol}.",
+                    f"Strategy {strategy_id} evidence is statistically unreliable on {target_label} (is_reliable=False).",
                 )
 
         if ev.breakeven_bps < min_breakeven_bps:

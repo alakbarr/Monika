@@ -22,8 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.execution.effect_gate import AbortRequested
+from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
 from monika.core.validation.data_validator import is_spread_acceptable
-from monika.application.execution.service.base import _ExecutionServiceMixinBase
+from monika.application.execution.service.base import _ExecutionServiceMixinBase, find_open_symbol_conflict
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.execution.sizing_calculator import SizingCalculator
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult, get_instrument_spec
@@ -558,6 +559,46 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             )
 
             eff_is_paper = bool(getattr(self, "dry_run", True))
+            plan_strat = (
+                order_plan.get("source_strategy_id")
+                if isinstance(order_plan, dict)
+                else getattr(analysis_obj, "source_strategy_id", None)
+            )
+            plan_dec_src = (
+                order_plan.get("decision_source")
+                if isinstance(order_plan, dict)
+                else getattr(analysis_obj, "decision_source", None)
+            )
+            req_slot = resolve_effective_strategy_slot(plan_strat, plan_dec_src)
+            dup_id = await find_open_symbol_conflict(
+                session,
+                symbol=symbol,
+                req_slot=req_slot,
+                direction=decision,
+                is_paper=eff_is_paper,
+                settings=self.settings,
+            )
+            if dup_id is not None:
+                elapsed = (clock.now() - start).total_seconds() * 1000
+                return ExecutionResult(
+                    symbol=symbol,
+                    analysis_id=eff_analysis_id,
+                    decision=decision,
+                    sizing=sizing,
+                    risk_approved=False,
+                    risk_checks_passed=verdict.checks_passed,
+                    risk_checks_failed=verdict.checks_failed + ["pre_mt5_duplicate_guard"],
+                    risk_rejection_reasons=[f"Duplicate/opposite position already active on {symbol} (id={dup_id})"],
+                    executed=False,
+                    mt5_ticket=None,
+                    executed_price=None,
+                    executed_lots=None,
+                    mt5_error=None,
+                    position_id=None,
+                    timestamp=start,
+                    elapsed_ms=elapsed,
+                )
+
             open_exposures = await fetch_open_exposure_positions(session, is_paper=eff_is_paper)
             corr_lim = int(self.settings.get("trading", {}).get("risk", {}).get("correlation_limit", 3) or 3)
             conc_ok, conc_reason = check_single_proposal_concentration(
@@ -600,16 +641,6 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 else (target_price if target_price > 0 else current_price)
             )
             # Order Lifecycle: PENDING_SUBMIT -> INTENT_COMMITTED -> SUBMITTED
-            plan_strat = (
-                order_plan.get("source_strategy_id")
-                if isinstance(order_plan, dict)
-                else getattr(analysis_obj, "source_strategy_id", None)
-            )
-            plan_dec_src = (
-                order_plan.get("decision_source")
-                if isinstance(order_plan, dict)
-                else getattr(analysis_obj, "decision_source", None)
-            )
             order = OrderCreator.create_order(
                 symbol=symbol,
                 order_type=order_type,

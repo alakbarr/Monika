@@ -31,7 +31,7 @@ class StrategyRegistry:
     _load_interval: float = 60.0
     MAX_SYNTHESIZED_PER_SYMBOL: int = 5
     SYNTHESIZED_DIR: Path = get_runtime_strategies_dir()
-    _tier_cache: dict[str, tuple[float, StrategyTier]] = {}
+    _tier_cache: dict[str | tuple[str, Optional[str]], tuple[float, StrategyTier]] = {}
     _tier_cache_ttl: float = 60.0
     _instance_cache: dict[Any, Any] = {}
 
@@ -41,15 +41,17 @@ class StrategyRegistry:
         cls._instance_cache.clear()
         if strategy_id:
             cls._tier_cache.pop(strategy_id, None)
+            for k in [k for k in list(cls._tier_cache.keys()) if isinstance(k, tuple) and k[0] == strategy_id]:
+                cls._tier_cache.pop(k, None)
         else:
             cls._tier_cache.clear()
 
     @classmethod
-    def get_tier(cls, strategy_id: str) -> StrategyTier:
-        return cls._resolve_tier(strategy_id)
+    def get_tier(cls, strategy_id: str, symbol: Optional[str] = None) -> StrategyTier:
+        return cls._resolve_tier(strategy_id, symbol=symbol)
 
     @classmethod
-    def _resolve_tier(cls, strategy_id: str) -> StrategyTier:
+    def _resolve_tier(cls, strategy_id: str, symbol: Optional[str] = None) -> StrategyTier:
         if strategy_id in cls.QUARANTINED_STRATEGY_IDS:
             return StrategyTier.QUARANTINED
         try:
@@ -63,13 +65,16 @@ class StrategyRegistry:
             evidence_store = get_default_evidence_store()
             if evidence_store is None:
                 return StrategyTier.EXPERIMENTAL
-            eligible, reason = evidence_store.is_strategy_eligible_to_trade(strategy_id)
+            try:
+                eligible, reason = evidence_store.is_strategy_eligible_to_trade(strategy_id, symbol=symbol)
+            except TypeError:
+                eligible, reason = evidence_store.is_strategy_eligible_to_trade(strategy_id)
             if eligible:
                 if decay_mon.is_monitored(strategy_id) and not decay_mon.is_live_ready(strategy_id):
                     logger.debug(f"[StrategyRegistry] {strategy_id} has evidence but pending paper incubation")
                     return StrategyTier.EXPERIMENTAL
                 return StrategyTier.VALIDATED
-            logger.debug(f"[StrategyRegistry] {strategy_id} remains experimental: {reason}")
+            logger.debug(f"[StrategyRegistry] {strategy_id} ({symbol or '*'}) remains experimental: {reason}")
         except Exception as exc:
             logger.warning(f"[StrategyRegistry] Evidence lookup failed for {strategy_id}: {exc}")
         return StrategyTier.EXPERIMENTAL

@@ -59,6 +59,36 @@ def is_ai_discretionary_source(
     return resolve_effective_strategy_slot(source_strategy_id, decision_source) == AI_DISCRETIONARY_SLOT
 
 
+def find_conflicting_exposure_row(
+    res_obj: Any,
+    *,
+    req_slot: str | None,
+    req_direction: str | None = None,
+    allow_hedging: bool = False,
+) -> Any | None:
+    """Inspect ``(id, source_strategy_id, direction, [decision_source])`` rows for slot/hedging conflicts."""
+    req_dir = str(req_direction or "").lower().strip() or None
+    rows = res_obj.all() if hasattr(res_obj, "all") else None
+    if isinstance(rows, (list, tuple)) and rows:
+        for row in rows:
+            is_seq_row = isinstance(row, (tuple, list)) or hasattr(row, "_mapping")
+            if not is_seq_row:
+                return row
+            rid = row[0] if len(row) > 0 else row
+            r_strat = row[1] if len(row) > 1 else None
+            r_dir = row[2] if len(row) > 2 else None
+            r_dec = row[3] if len(row) > 3 else None
+            r_slot = resolve_effective_strategy_slot(r_strat, r_dec)
+            if not req_slot or not r_slot or r_slot == req_slot:
+                return rid
+            if req_dir and r_dir and req_dir != str(r_dir).lower().strip() and not allow_hedging:
+                return rid
+        return None
+    if isinstance(rows, (list, tuple)) and type(res_obj).__module__.startswith("sqlalchemy"):
+        return None
+    return res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
+
+
 def is_quantitative_source(decision_source: str | None) -> bool:
     """Return True when a decision source is a quantitative (non-LLM) proposal.
 
@@ -323,6 +353,7 @@ __all__ = [
     "build_quant_scorecard",
     "evaluate_analysis_scorecard",
     "extract_quant_scorecard",
+    "find_conflicting_exposure_row",
     "is_ai_discretionary_source",
     "is_concordant_source",
     "is_quantitative_source",

@@ -10,6 +10,12 @@ import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import StrategyTier
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.application.graph.state import TradingState
+from monika.core.risk.quant_scorecard import (
+    AI_DISCRETIONARY_SLOT,
+    extract_quant_scorecard,
+    is_concordant_source,
+    is_quantitative_source,
+)
 from monika.core.validation.data_validator import is_equity_market_closed
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from monika.infrastructure.database.db import get_session
@@ -327,10 +333,27 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                                 continue
 
                         cs = ana.confluence_score
-                        is_edge_signal = getattr(ana, "decision_source", None) == "edge_registry" or bool(
-                            getattr(ana, "source_strategy_id", None)
+                        dec_source = getattr(ana, "decision_source", None)
+                        is_edge_signal = is_quantitative_source(dec_source) or (
+                            is_concordant_source(dec_source) and cs is None and extract_quant_scorecard(ana) is not None
                         )
                         if not is_edge_signal:
+                            eff_min_confluence = min_confluence
+                            try:
+                                from monika.application.analysis.calculators.unified_threshold_calculator import (
+                                    compute_unified_confluence_threshold,
+                                )
+
+                                eff_thresh, _ = await compute_unified_confluence_threshold(
+                                    session,
+                                    sym,
+                                    scheduler.settings,
+                                    source_strategy_id=getattr(ana, "source_strategy_id", None)
+                                    or AI_DISCRETIONARY_SLOT,
+                                )
+                                eff_min_confluence = int(eff_thresh)
+                            except Exception:
+                                eff_min_confluence = min_confluence
                             if cs is None:
                                 exec_results[sym] = "blocked_missing_confluence_score"
                                 await DecisionLogger.log_paper_whatif(
@@ -346,7 +369,7 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                                     ssvp_cds_score=ana.ssvp_cds_score_at_analysis,
                                 )
                                 continue
-                            if cs < min_confluence:
+                            if cs < eff_min_confluence:
                                 exec_results[sym] = f"skipped_low_confluence_{cs}"
                                 await DecisionLogger.log_paper_whatif(
                                     session,
@@ -369,7 +392,7 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
 
                                     await send_proposal_notifications(
                                         [(sym, r)],
-                                        banner_notice=f"Auto-execution bypassed: Confluence score ({cs}/{DEFAULT_MAX_CONFLUENCE_SCORE}) below automated threshold ({min_confluence}).",
+                                        banner_notice=f"Auto-execution bypassed: Confluence score ({cs}/{DEFAULT_MAX_CONFLUENCE_SCORE}) below automated threshold ({eff_min_confluence}).",
                                     )
                                 except Exception as notify_err:
                                     logger.error(f"Failed to dispatch fallback proposal for {sym}: {notify_err}")

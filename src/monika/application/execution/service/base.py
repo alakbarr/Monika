@@ -68,4 +68,63 @@ class _ExecutionServiceMixinBase:
         async def execute_preplanned_order(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
-__all__ = ["_ExecutionServiceMixinBase"]
+async def find_open_symbol_conflict(
+    session: Any,
+    *,
+    symbol: str,
+    req_slot: str | None,
+    direction: str | None,
+    is_paper: bool,
+    settings: dict[str, Any] | None,
+) -> Any | None:
+    """Check open ``Position`` and (when ``is_paper``) ``PaperTradeRecord`` for slot or netting conflicts."""
+    from sqlalchemy import select
+
+    from monika.core.config.risk_defaults import DEFAULT_ALLOW_HEDGING
+    from monika.core.risk.quant_scorecard import find_conflicting_exposure_row
+    from monika.infrastructure.database.models import PaperTradeRecord, Position
+
+    trading_cfg = settings.get("trading", {}) if isinstance(settings, dict) else {}
+    allow_hedging = bool(
+        (trading_cfg if isinstance(trading_cfg, dict) else {}).get("allow_hedging", DEFAULT_ALLOW_HEDGING)
+    )
+    pos_res = await session.execute(
+        select(
+            Position.id,
+            Position.source_strategy_id,
+            Position.direction,
+            Position.decision_source,
+        ).where(
+            Position.symbol == symbol,
+            Position.status == "open",
+            Position.is_paper == is_paper,
+        )
+    )
+    conflict = find_conflicting_exposure_row(
+        pos_res,
+        req_slot=req_slot,
+        req_direction=direction,
+        allow_hedging=allow_hedging,
+    )
+    if conflict is not None or not is_paper:
+        return conflict
+    paper_res = await session.execute(
+        select(
+            PaperTradeRecord.id,
+            PaperTradeRecord.source_strategy_id,
+            PaperTradeRecord.direction,
+            PaperTradeRecord.decision_source,
+        ).where(
+            PaperTradeRecord.symbol == symbol,
+            PaperTradeRecord.status.in_(["open", "pending"]),
+        )
+    )
+    return find_conflicting_exposure_row(
+        paper_res,
+        req_slot=req_slot,
+        req_direction=direction,
+        allow_hedging=allow_hedging,
+    )
+
+
+__all__ = ["_ExecutionServiceMixinBase", "find_open_symbol_conflict"]

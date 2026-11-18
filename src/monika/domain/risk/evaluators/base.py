@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 
+from monika.core.config.risk_defaults import DEFAULT_ALLOW_HEDGING
 from monika.domain.models_resolver import bind_module_models, resolve_model
 
 
@@ -119,19 +120,19 @@ class _RiskGateMixinBase:
         return 10000.0
 
     def _is_hedging_allowed(self) -> bool:
-        """Return False only if account or settings explicitly disallow simultaneous opposite positions."""
+        """Return False unless account or settings explicitly enable simultaneous opposite positions."""
         settings = getattr(self, "settings", None)
         if isinstance(settings, dict):
             trading_cfg = settings.get("trading", {})
-            if isinstance(trading_cfg, dict) and trading_cfg.get("allow_hedging") is False:
-                return False
-            if settings.get("allow_hedging") is False:
-                return False
+            if isinstance(trading_cfg, dict) and trading_cfg.get("allow_hedging") is not None:
+                return bool(trading_cfg.get("allow_hedging"))
+            if settings.get("allow_hedging") is not None:
+                return bool(settings.get("allow_hedging"))
         mt5_client = getattr(self, "_mt5", None)
         cached_hedge = getattr(mt5_client, "_cached_allow_hedging", None)
-        if cached_hedge is False:
-            return False
-        return True
+        if cached_hedge is not None:
+            return bool(cached_hedge)
+        return DEFAULT_ALLOW_HEDGING
 
 
 __all__ = [

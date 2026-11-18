@@ -27,6 +27,8 @@ async def compute_unified_confluence_threshold(
     stage1_confidence: float | None = None,
     as_of: Optional[datetime] = None,
     is_backtest: bool = False,
+    is_paper: Optional[bool] = None,
+    source_strategy_id: Optional[str] = None,
 ) -> tuple[int, str]:
     """
     Satu-satunya sumber kebenaran untuk effective confluence threshold.
@@ -39,11 +41,14 @@ async def compute_unified_confluence_threshold(
 
     # 1. Edge-based base (AdaptiveRiskPolicy)
     policy = AdaptiveRiskPolicy(settings)
-    adaptive_base, adaptive_reason = await policy.get_effective_threshold(session, symbol, as_of=as_of)
+    raw_base, adaptive_reason = await policy.get_effective_threshold(session, symbol, as_of=as_of)
+    adaptive_base = int(round(float(raw_base)))
     reasons.append(f"adaptive_base={adaptive_base}({adaptive_reason})")
 
     # 2. Stage1 confidence
-    stage1_conf = stage1_confidence
+    stage1_conf: float | None = None
+    if isinstance(stage1_confidence, (int, float)) and not isinstance(stage1_confidence, bool):
+        stage1_conf = float(stage1_confidence)
     if stage1_conf is not None:
         if stage1_conf < 0.25:
             penalties.append((1, f"very_low_macro(brief_confidence={stage1_conf:.0%})"))
@@ -62,19 +67,61 @@ async def compute_unified_confluence_threshold(
     except Exception:
         pass
 
-    # 4. Consecutive SL: check if the last 3 closed trades strictly hit stop-loss
+    # 4. Consecutive SL: check if the last 3 closed trades strictly hit stop-loss (scoped to paper/live & slot)
     try:
+        from sqlalchemy import or_
+
+        from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, resolve_effective_strategy_slot
         from monika.infrastructure.database.models import PaperTradeRecord
 
-        trades_stmt = (
-            select(PaperTradeRecord).where(PaperTradeRecord.symbol == symbol).where(PaperTradeRecord.status == "closed")
+        eff_is_paper = (
+            is_paper
+            if is_paper is not None
+            else bool((settings or {}).get("trading", {}).get("paper_trading", {}).get("enabled", True))
         )
-        if as_of:
-            trades_stmt = trades_stmt.where(PaperTradeRecord.closed_at <= as_of)
-        trades_stmt = trades_stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(3)
-        recent_trades = (await session.execute(trades_stmt)).scalars().all()
-        if len(recent_trades) == 3 and all(t.exit_reason == "sl_hit" for t in recent_trades):
-            penalties.append((1, f"3_consecutive_sl_hits({symbol})"))
+        slot = resolve_effective_strategy_slot(source_strategy_id, None) if source_strategy_id else None
+        if eff_is_paper:
+            trades_stmt = (
+                select(PaperTradeRecord)
+                .where(PaperTradeRecord.symbol == symbol)
+                .where(PaperTradeRecord.status == "closed")
+            )
+            if slot == AI_DISCRETIONARY_SLOT:
+                trades_stmt = trades_stmt.where(
+                    or_(
+                        PaperTradeRecord.source_strategy_id == AI_DISCRETIONARY_SLOT,
+                        PaperTradeRecord.source_strategy_id.is_(None),
+                    )
+                )
+            elif slot:
+                trades_stmt = trades_stmt.where(PaperTradeRecord.source_strategy_id == slot)
+            if as_of:
+                trades_stmt = trades_stmt.where(PaperTradeRecord.closed_at <= as_of)
+            trades_stmt = trades_stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(3)
+            recent_trades = (await session.execute(trades_stmt)).scalars().all()
+            if len(recent_trades) == 3 and all(t.exit_reason == "sl_hit" for t in recent_trades):
+                penalties.append((1, f"3_consecutive_sl_hits({symbol})"))
+        else:
+            from monika.infrastructure.database.models import TradeOutcome
+
+            out_stmt = (
+                select(TradeOutcome).where(TradeOutcome.symbol == symbol).where(TradeOutcome.exit_reason.is_not(None))
+            )
+            if slot == AI_DISCRETIONARY_SLOT:
+                out_stmt = out_stmt.where(
+                    or_(
+                        TradeOutcome.source_strategy_id == AI_DISCRETIONARY_SLOT,
+                        TradeOutcome.source_strategy_id.is_(None),
+                    )
+                )
+            elif slot:
+                out_stmt = out_stmt.where(TradeOutcome.source_strategy_id == slot)
+            if as_of:
+                out_stmt = out_stmt.where(TradeOutcome.closed_at <= as_of)
+            out_stmt = out_stmt.order_by(TradeOutcome.closed_at.desc()).limit(3)
+            recent_outcomes = (await session.execute(out_stmt)).scalars().all()
+            if len(recent_outcomes) == 3 and all(o.exit_reason == "sl_hit" for o in recent_outcomes):
+                penalties.append((1, f"3_consecutive_sl_hits({symbol})"))
     except Exception:
         pass
 

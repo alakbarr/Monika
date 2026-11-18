@@ -11,9 +11,17 @@ from sqlalchemy import select
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, StrategyTier
 from monika.application.analysis.strategies.decay_monitor import DecayState, get_strategy_decay_monitor
-from monika.application.analysis.strategies.pretrade_gate import evaluate_pretrade_gate
+from monika.application.analysis.strategies.pretrade_gate import (
+    TOXIC_PAIRS,
+    TOXIC_STRATEGIES,
+    evaluate_pretrade_gate,
+)
 from monika.application.analysis.strategies.registry import StrategyRegistry
-from monika.core.risk.quant_scorecard import attach_quant_scorecard, build_quant_scorecard
+from monika.core.risk.quant_scorecard import (
+    attach_quant_scorecard,
+    build_quant_scorecard,
+    resolve_effective_strategy_slot,
+)
 from monika.core.validation.data_validator import validate_data_freshness
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from monika.infrastructure.database.db import get_session
@@ -233,7 +241,7 @@ class EdgeStrategyRunner:
             for symbol in valid_symbols:
                 # 1. Pre-check: Scope duplicate position guard ke (symbol, is_paper, source_strategy_id)
                 res_pos = await session.execute(
-                    select(Position.id, Position.source_strategy_id).where(
+                    select(Position.id, Position.source_strategy_id, Position.decision_source).where(
                         Position.symbol == symbol,
                         Position.status == "open",
                         Position.is_paper == eff_is_paper,
@@ -242,7 +250,11 @@ class EdgeStrategyRunner:
                 res_paper = None
                 if eff_is_paper:
                     res_paper = await session.execute(
-                        select(PaperTradeRecord.id, PaperTradeRecord.source_strategy_id).where(
+                        select(
+                            PaperTradeRecord.id,
+                            PaperTradeRecord.source_strategy_id,
+                            PaperTradeRecord.decision_source,
+                        ).where(
                             PaperTradeRecord.symbol == symbol,
                             PaperTradeRecord.status.in_(["open", "pending"]),
                         )
@@ -259,8 +271,10 @@ class EdgeStrategyRunner:
                     if isinstance(rows, (list, tuple)):
                         for row in rows:
                             sid = row[1] if len(row) > 1 else None
-                            if sid:
-                                blocked_strategies.add(str(sid))
+                            dec_src = row[2] if len(row) > 2 else None
+                            slot = resolve_effective_strategy_slot(sid, dec_src)
+                            if slot:
+                                blocked_strategies.add(slot)
                             else:
                                 legacy_block_all = True
                         return
@@ -302,7 +316,11 @@ class EdgeStrategyRunner:
                     try:
                         if not sig.direction:
                             continue
-                        if sig.strategy_id in blocked_strategies:
+                        if sig.strategy_id in TOXIC_STRATEGIES or (sig.strategy_id, symbol.upper()) in TOXIC_PAIRS:
+                            logger.debug(f"[{sig.strategy_id}] Suppressed toxic strategy/pair on {symbol}.")
+                            continue
+                        sig_slot = resolve_effective_strategy_slot(sig.strategy_id, "edge_registry") or sig.strategy_id
+                        if sig_slot in blocked_strategies:
                             logger.debug(f"[{sig.strategy_id}] Active position already exists for {symbol}, skipping.")
                             continue
                         if await self._is_disabled(session, sig.strategy_id, symbol):
@@ -317,7 +335,7 @@ class EdgeStrategyRunner:
                             continue
 
                         # Evidence Store & Tier Admission Gate:
-                        tier = StrategyRegistry.get_tier(sig.strategy_id)
+                        tier = StrategyRegistry.get_tier(sig.strategy_id, symbol=symbol)
                         if tier == StrategyTier.QUARANTINED:
                             logger.debug(f"[{sig.strategy_id}] Suppressed: Strategy is QUARANTINED.")
                             continue
@@ -648,9 +666,12 @@ class EdgeStrategyRunner:
                 .where(AssetAnalysis.symbol == sig.symbol)
                 .where(
                     or_(
-                        AssetAnalysis.decision_source.in_(["llm_debate", "llm_stage2", "langgraph_stage2"]),
+                        AssetAnalysis.decision_source.in_(
+                            ["llm_debate", "llm_stage2", "langgraph_stage2", "ai_confluence"]
+                        ),
                         AssetAnalysis.decision_source.like("%gemini%"),
                         AssetAnalysis.decision_source.like("%claude%"),
+                        AssetAnalysis.source_strategy_id == "ai_confluence",
                         AssetAnalysis.source_strategy_id.is_(None),
                     )
                 )
@@ -818,7 +839,7 @@ class EdgeStrategyRunner:
             analyses_to_execute.append(hedge_analysis)
 
         # Evidence Store Gate: Unvalidated/Experimental Alphas blocked from live execution
-        tier = StrategyRegistry.get_tier(sig.strategy_id)
+        tier = StrategyRegistry.get_tier(sig.strategy_id, symbol=sig.symbol)
         is_live = not bool(self.settings.get("trading", {}).get("paper_trading", {}).get("enabled", True))
         if is_live and tier != StrategyTier.VALIDATED:
             logger.warning(

@@ -23,8 +23,10 @@ from monika.core.config.risk_defaults import (
     DEFAULT_MIN_RR_RATIO,
 )
 from monika.core.risk.quant_scorecard import (
+    AI_DISCRETIONARY_SLOT,
     evaluate_analysis_scorecard,
     extract_quant_scorecard,
+    is_concordant_source,
     is_quantitative_source,
 )
 
@@ -251,19 +253,39 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             try:
                 import inspect
 
-                from monika.domain.risk.ports import get_default_adaptive_risk_policy
+                from monika.domain.risk.ports import (
+                    get_default_adaptive_risk_policy,
+                    get_default_unified_threshold_calculator,
+                )
 
-                policy = get_default_adaptive_risk_policy(self.settings)
-                if policy is not None:
-                    sig = inspect.signature(policy.get_effective_threshold)
-                    if "as_of" in sig.parameters:
-                        eff_thresh, reason = await policy.get_effective_threshold(session, analysis.symbol, as_of=as_of)
-                    else:
-                        eff_thresh, reason = await policy.get_effective_threshold(session, analysis.symbol)
+                eff_thresh = None
+                reason = ""
+                unified_calc = get_default_unified_threshold_calculator()
+                if unified_calc is not None:
+                    sig_u = inspect.signature(unified_calc)
+                    u_kwargs: dict[str, Any] = {}
+                    if "as_of" in sig_u.parameters:
+                        u_kwargs["as_of"] = as_of
+                    if "is_backtest" in sig_u.parameters:
+                        u_kwargs["is_backtest"] = as_of is not None
+                    if "source_strategy_id" in sig_u.parameters:
+                        u_kwargs["source_strategy_id"] = getattr(analysis, "source_strategy_id", None)
+                    eff_thresh, reason = await unified_calc(session, analysis.symbol, self.settings, **u_kwargs)
+                else:
+                    policy = get_default_adaptive_risk_policy(self.settings)
+                    if policy is not None:
+                        sig = inspect.signature(policy.get_effective_threshold)
+                        if "as_of" in sig.parameters:
+                            eff_thresh, reason = await policy.get_effective_threshold(
+                                session, analysis.symbol, as_of=as_of
+                            )
+                        else:
+                            eff_thresh, reason = await policy.get_effective_threshold(session, analysis.symbol)
+                if eff_thresh is not None:
                     min_confluence = int(eff_thresh)
-                    logger.debug(f"[{analysis.symbol}] RiskGate adaptive threshold: {eff_thresh} ({reason})")
+                    logger.debug(f"[{analysis.symbol}] RiskGate unified threshold: {eff_thresh} ({reason})")
             except Exception as e:
-                logger.debug(f"AdaptiveRiskPolicy lookup in RiskGate non-fatal: {e}")
+                logger.debug(f"Unified threshold lookup in RiskGate non-fatal: {e}")
 
         passed, reason = evaluate_analysis_scorecard(
             decision_source=decision_source,
@@ -347,11 +369,11 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             dec_source = getattr(analysis, "decision_source", None)
             strat_id = getattr(analysis, "source_strategy_id", None) or getattr(analysis, "strategy_id", None)
 
-            # Bug #38: Discretionary SMC playbook IDs (e.g. ENGINE_1_POI_RETEST) are exempt from quant evidence store backtests
-            if not is_quantitative_source(dec_source):
+            # Bug #38: Discretionary SMC / AI confluence analyses are exempt from quant evidence store backtests
+            if not is_quantitative_source(dec_source) and not is_concordant_source(dec_source):
                 if (
                     not strat_id
-                    or strat_id in ("general", "default")
+                    or strat_id in ("general", "default", AI_DISCRETIONARY_SLOT)
                     or str(strat_id).startswith("ENGINE_")
                     or "POI_" in str(strat_id)
                 ):

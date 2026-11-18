@@ -16,6 +16,10 @@ from datetime import datetime, timedelta, timezone, UTC
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
+from monika.core.risk.quant_scorecard import (
+    find_conflicting_exposure_row,
+    resolve_effective_strategy_slot,
+)
 from monika.domain.entities.order_status import OrderStatus
 from monika.domain.risk.evaluators.base import (
     _RiskGateMixinBase,
@@ -529,10 +533,12 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         is_paper: bool | None = None,
         direction: str | None = None,
         source_strategy_id: str | None = None,
+        decision_source: str | None = None,
     ) -> tuple[bool, str]:
-        """Pastikan tidak ada posisi duplikat untuk tuple (symbol, is_paper, source_strategy_id)."""
+        """Pastikan tidak ada posisi duplikat untuk tuple (symbol, is_paper, slot) atau opposite direction saat netting."""
         req_dir = str(direction).lower().strip() if direction else None
         allow_hedging = self._is_hedging_allowed()
+        req_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
 
         if simulated_positions is not None:
             for pos in simulated_positions:
@@ -543,24 +549,33 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 pos_strat = getattr(pos, "source_strategy_id", None) or (
                     pos.get("source_strategy_id") if isinstance(pos, dict) else None
                 )
+                pos_dec = getattr(pos, "decision_source", None) or (
+                    pos.get("decision_source") if isinstance(pos, dict) else None
+                )
                 pos_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else None)
                 if pos_sym == symbol:
                     if pair_group_id and pos_group == pair_group_id:
                         continue
-                    if source_strategy_id and pos_strat and str(pos_strat) != str(source_strategy_id):
+                    pos_slot = resolve_effective_strategy_slot(pos_strat, pos_dec)
+                    if req_slot and pos_slot and pos_slot != req_slot:
                         if req_dir and pos_dir and req_dir != str(pos_dir).lower().strip() and not allow_hedging:
                             return (
                                 False,
-                                f"Netting account disallows opposite-direction {symbol} ({pos_strat} {pos_dir} vs {source_strategy_id} {req_dir})",
+                                f"Netting account disallows opposite-direction {symbol} ({pos_slot} {pos_dir} vs {req_slot} {req_dir})",
                             )
                         continue
                     return False, f"Already have an open simulated position for {symbol}"
             return True, "no duplicate (simulated)"
 
-        from sqlalchemy import func, or_, select
+        from sqlalchemy import func, select
 
-        # Check pending/in-flight orders scoped by is_paper and source_strategy_id
-        pending_stmt = select(Order.id).where(
+        # Check pending/in-flight orders scoped by is_paper and canonical slot (+ opposite direction if netting)
+        pending_stmt = select(
+            Order.id,
+            Order.source_strategy_id,
+            Order.direction,
+            Order.decision_source,
+        ).where(
             Order.symbol == symbol,
             Order.status.in_(
                 [
@@ -573,45 +588,34 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         )
         if is_paper is not None and hasattr(Order, "is_paper"):
             pending_stmt = pending_stmt.where(Order.is_paper == is_paper)
-        if source_strategy_id and hasattr(Order, "source_strategy_id"):
-            pending_stmt = pending_stmt.where(
-                or_(Order.source_strategy_id == source_strategy_id, Order.source_strategy_id.is_(None))
-            )
-        pending_order = (await session.execute(pending_stmt.limit(1))).scalar_one_or_none()
+        pending_res = await session.execute(pending_stmt)
+        pending_order = find_conflicting_exposure_row(
+            pending_res,
+            req_slot=req_slot,
+            req_direction=req_dir,
+            allow_hedging=allow_hedging,
+        )
         if pending_order is not None and not pair_group_id:
             return False, f"Already have an active pending/in-flight order for {symbol} (id={pending_order})"
 
-        def _find_conflicting_row(res_obj: Any) -> Any | None:
-            rows = res_obj.all() if hasattr(res_obj, "all") else None
-            if isinstance(rows, (list, tuple)) and rows:
-                for row in rows:
-                    is_seq_row = isinstance(row, (tuple, list)) or hasattr(row, "_mapping")
-                    if not is_seq_row:
-                        return row
-                    rid = row[0] if len(row) > 0 else row
-                    r_strat = row[1] if len(row) > 1 else None
-                    r_dir = row[2] if len(row) > 2 else None
-                    if not source_strategy_id or not r_strat or str(r_strat) == str(source_strategy_id):
-                        return rid
-                    if req_dir and r_dir and req_dir != str(r_dir).lower().strip() and not allow_hedging:
-                        return rid
-                return None
-            if isinstance(rows, (list, tuple)) and type(res_obj).__module__.startswith("sqlalchemy"):
-                return None
-            return res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
-
-        # Phase 0: in paper mode the PaperTradeRecord IS the exposure (scoped by source_strategy_id).
+        # Phase 0: in paper mode the PaperTradeRecord IS the exposure (scoped by canonical slot).
         if is_paper and not pair_group_id:
             paper_res = await session.execute(
                 select(
                     PaperTradeRecord.id,
                     PaperTradeRecord.source_strategy_id,
                     PaperTradeRecord.direction,
+                    PaperTradeRecord.decision_source,
                 )
                 .where(PaperTradeRecord.symbol == symbol)
                 .where(PaperTradeRecord.status == "open")
             )
-            existing_paper = _find_conflicting_row(paper_res)
+            existing_paper = find_conflicting_exposure_row(
+                paper_res,
+                req_slot=req_slot,
+                req_direction=req_dir,
+                allow_hedging=allow_hedging,
+            )
             if existing_paper is not None:
                 return False, f"Already have an open paper trade for {symbol} (id={existing_paper})"
 
@@ -646,14 +650,24 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             return True, "no duplicate (pair group leg allowed)"
 
         existing_stmt = (
-            select(Position.id, Position.source_strategy_id, Position.direction)
+            select(
+                Position.id,
+                Position.source_strategy_id,
+                Position.direction,
+                Position.decision_source,
+            )
             .where(Position.symbol == symbol)
             .where(Position.status == "open")
         )
         if is_paper is not None:
             existing_stmt = existing_stmt.where(Position.is_paper == is_paper)
         existing_res = await session.execute(existing_stmt)
-        existing = _find_conflicting_row(existing_res)
+        existing = find_conflicting_exposure_row(
+            existing_res,
+            req_slot=req_slot,
+            req_direction=req_dir,
+            allow_hedging=allow_hedging,
+        )
 
         if existing is not None:
             return False, f"Already have an open position for {symbol} (id={existing})"

@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import monika.core.primitives.clock as clock
 from monika.application.execution.execution_service import ExecutionService
 from monika.application.graph.state import TradingState, merge_dicts, merge_lists
+from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, is_quantitative_source
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import ActivityLog, AssetAnalysis, SystemConfig, TradeTrigger
 
@@ -238,19 +239,36 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
             confluence = int(getattr(ana, "confluence_score", 0) or 0)
 
             # Per-trade confidence threshold override (e.g. forced via operator or proposal)
+            sym_min_confluence = min_confluence
+            if not is_quantitative_source(r.get("decision_source")) and not r.get("is_preplanned"):
+                try:
+                    from monika.application.analysis.calculators.unified_threshold_calculator import (
+                        compute_unified_confluence_threshold,
+                    )
+
+                    eff_c, _ = await compute_unified_confluence_threshold(
+                        session,
+                        sym,
+                        settings,
+                        source_strategy_id=getattr(ana, "source_strategy_id", None) or AI_DISCRETIONARY_SLOT,
+                    )
+                    sym_min_confluence = int(eff_c)
+                except Exception:
+                    sym_min_confluence = min_confluence
+
             conf_override = r.get("confidence_override") or (
                 r.get("metadata", {}).get("confidence_override") if isinstance(r.get("metadata"), dict) else None
             )
             if conf_override is not None:
                 effective_min_conf = float(conf_override)
-                effective_min_confluence = min_confluence
-            # Edge strategies or preplanned orders may have custom thresholds
-            elif r.get("source_strategy_id") or r.get("is_preplanned"):
+                effective_min_confluence = sym_min_confluence
+            # Quant edge strategies or preplanned orders may use quantitative thresholds
+            elif is_quantitative_source(r.get("decision_source")) or r.get("is_preplanned"):
                 effective_min_conf = min_confidence - 0.05
-                effective_min_confluence = max(4, min_confluence - 3)
+                effective_min_confluence = max(4, sym_min_confluence - 3)
             else:
                 effective_min_conf = min_confidence
-                effective_min_confluence = min_confluence
+                effective_min_confluence = sym_min_confluence
 
             if calibrated_conf >= effective_min_conf and confluence >= effective_min_confluence:
                 surviving.append((sym, r))
@@ -348,6 +366,18 @@ async def reactive_risk_gate_node(state: ReactiveState, config: Optional[Runnabl
     return res
 
 
+def _attach_trade_metadata(ana_obj: Any, payload: Any) -> None:
+    """Attach trailing override JSON and original trade metadata onto an AssetAnalysis instance."""
+    if ana_obj is None or not isinstance(payload, dict):
+        return
+    t_json = payload.get("trailing_override_json")
+    if not t_json and isinstance(payload.get("trailing_override"), dict):
+        t_json = json.dumps(payload["trailing_override"])
+    if t_json:
+        setattr(ana_obj, "_trailing_override_json", str(t_json))
+    setattr(ana_obj, "_trade_meta", payload)
+
+
 async def reactive_execution_node(state: ReactiveState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     """Execute risk-approved trades via ExecutionService with proper DB status updates."""
     actionable = list(state.get("actionable_trades") or [])
@@ -426,6 +456,8 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
                 execution_results["paired"] = "blocked: one or both legs rejected by risk gate"
         elif len(analyses_to_execute) == 1 and hasattr(exec_svc, "execute_analysis"):
             ana_target = analyses_to_execute[0]
+            _payload = next((r_item for s_item, r_item in actionable if s_item == ana_target.symbol), None)
+            _attach_trade_metadata(ana_target, _payload)
             if auto_execute:
                 try:
                     res = await exec_svc.execute_analysis(session, ana_target, equity)
@@ -457,6 +489,7 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
                 ana = await session.get(AssetAnalysis, analysis_id)
                 if not ana:
                     continue
+                _attach_trade_metadata(ana, r)
 
                 if auto_execute:
                     try:

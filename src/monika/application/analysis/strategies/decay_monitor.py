@@ -168,14 +168,20 @@ class StrategyDecayMonitor:
         """
         if strategy_id in QUARANTINED_STRATEGY_IDS:
             return False
-        health = self.get_health(strategy_id)
-        return health.state in (DecayState.ACTIVE, DecayState.MONITORING)
+        health = self._health_map.get(strategy_id)
+        if health is None:
+            return True
+        if health.state in (DecayState.ACTIVE, DecayState.MONITORING):
+            return True
+        return False
 
     def is_live_ready(self, strategy_id: str) -> bool:
         """Check if strategy is healthy, unquarantined, and has passed the paper incubation gate."""
         if strategy_id in QUARANTINED_STRATEGY_IDS:
             return False
-        health = self.get_health(strategy_id)
+        health = self._health_map.get(strategy_id)
+        if health is None:
+            return False
         return self.is_tradeable(strategy_id) and health.is_incubation_passed
 
     def record_trade_outcome(
