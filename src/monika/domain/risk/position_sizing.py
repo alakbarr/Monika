@@ -473,7 +473,7 @@ class PositionSizer:
                     if provider
                     else None
                 )
-                if tfm_fc:
+                if isinstance(tfm_fc, dict) and tfm_fc:
                     vol_ratio = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
                     if vol_ratio >= 1.40:
                         risk_pct *= 0.75
