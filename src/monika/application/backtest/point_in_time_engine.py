@@ -601,6 +601,8 @@ class PointInTimeBacktestEngine:
                             slot_decay_multiplier=slot_mult,
                             enforce_risk_ceiling=True,
                             strategy_id=sid,
+                            source_strategy_id=sid,
+                            decision_source="quant",
                             is_paper=True,
                             as_of=current_time,
                             is_backtest=True,
@@ -885,6 +887,9 @@ class PointInTimeBacktestEngine:
                 stop_loss=stop_loss,
                 take_profit=take_profit,
                 account_equity=self.equity,
+                source_strategy_id=AI_DISCRETIONARY_SLOT,
+                decision_source="point_in_time_pipeline",
+                is_ai_discretionary=True,
                 is_paper=True,
                 as_of=current_time,
                 is_backtest=True,
@@ -1088,6 +1093,8 @@ class PointInTimeBacktestEngine:
                         stop_loss=analysis.stop_loss,
                         take_profit=analysis.take_profit,
                         account_equity=self.equity,
+                        source_strategy_id=getattr(analysis, "source_strategy_id", None),
+                        decision_source=getattr(analysis, "decision_source", None),
                         is_paper=True,
                         as_of=analysis.generated_at,
                         is_backtest=True,
@@ -1276,6 +1283,10 @@ class PointInTimeBacktestEngine:
                                         stop_loss=sl_p,
                                         take_profit=tp_p,
                                         account_equity=self.equity,
+                                        source_strategy_id=res.get("source_strategy_id")
+                                        or res.get("strategy_id")
+                                        or AI_DISCRETIONARY_SLOT,
+                                        decision_source=res.get("decision_source"),
                                         is_paper=True,
                                         as_of=current_time,
                                     )

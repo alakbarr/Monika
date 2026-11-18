@@ -21,7 +21,9 @@ from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from monika.infrastructure.database.db import get_session
 
 logger = logging.getLogger("TradingAgent.Graph.ExecutionNode")
-_QUANT_PROFILE_STRATS = frozenset({"connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend"})
+_QUANT_PROFILE_STRATS = frozenset(
+    {"connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend", "london_gold_breakout"}
+)
 
 
 async def execution_node(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
@@ -105,7 +107,7 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                     or sym in METALS_SESSION_SYMBOLS
                     or (
                         strat_id in _QUANT_PROFILE_STRATS
-                        and StrategyRegistry.get_tier(strat_id) == StrategyTier.VALIDATED
+                        and StrategyRegistry.get_tier(strat_id, symbol=sym) == StrategyTier.VALIDATED
                     )
                     or (is_equity_cfd_symbol(sym) and not is_equity_market_closed(now_utc))
                 ):
@@ -219,7 +221,7 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                 item_strat_id = str(r.get("source_strategy_id") or "").strip() if isinstance(r, dict) else ""
                 exempt_sym_wr_block = (
                     item_strat_id in _QUANT_PROFILE_STRATS
-                    and StrategyRegistry.get_tier(item_strat_id) == StrategyTier.VALIDATED
+                    and StrategyRegistry.get_tier(item_strat_id, symbol=sym) == StrategyTier.VALIDATED
                 )
                 if sym_stats.get("blocked") and not exempt_sym_wr_block:
                     logger.warning(f"Auto-execute blocked for {sym}: symbol WR < 35%")

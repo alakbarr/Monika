@@ -1,12 +1,14 @@
 import math
 from abc import ABC, abstractmethod
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+import monika.core.primitives.clock as clock
 
 
 class StrategyTier(str, Enum):
@@ -174,7 +176,12 @@ class EdgeStrategy(ABC):
             if not self.cfg.get("enabled", True):
                 return False
         elif isinstance(self.settings, dict) and self.settings.get("trading", {}).get("decision_mode") == "ai_only":
-            if self.strategy_id in ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend"):
+            if self.strategy_id in (
+                "connors_rsi2_equity",
+                "asia_brk_metals",
+                "metals_donchian_trend",
+                "london_gold_breakout",
+            ):
                 return False
         return not self.applicable_symbols or symbol in self.applicable_symbols
 
@@ -226,6 +233,27 @@ class EdgeStrategy(ABC):
         aliases = _REGIME_ALIASES.get(norm_regime, {norm_regime})
         return bool(aliases.intersection(self.compatible_regimes))
 
+    @staticmethod
+    def _current_bucket_start(ref_utc: datetime, norm_tf: str) -> datetime:
+        utc_dt = ref_utc.replace(tzinfo=timezone.utc) if ref_utc.tzinfo is None else ref_utc.astimezone(timezone.utc)
+        if norm_tf == "M1":
+            return utc_dt.replace(second=0, microsecond=0)
+        if norm_tf == "M5":
+            return utc_dt.replace(minute=(utc_dt.minute // 5) * 5, second=0, microsecond=0)
+        if norm_tf == "M15":
+            return utc_dt.replace(minute=(utc_dt.minute // 15) * 15, second=0, microsecond=0)
+        if norm_tf == "M30":
+            return utc_dt.replace(minute=(utc_dt.minute // 30) * 30, second=0, microsecond=0)
+        if norm_tf == "H1":
+            return utc_dt.replace(minute=0, second=0, microsecond=0)
+        if norm_tf == "H4":
+            return utc_dt.replace(hour=(utc_dt.hour // 4) * 4, minute=0, second=0, microsecond=0)
+        if norm_tf == "D1":
+            return utc_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        if norm_tf == "W1":
+            return (utc_dt - timedelta(days=utc_dt.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        return utc_dt.replace(second=0, microsecond=0)
+
     async def get_historical_candles(
         self,
         session: AsyncSession,
@@ -233,9 +261,24 @@ class EdgeStrategy(ABC):
         timeframe: str = "H1",
         limit: int = 100,
         as_of: Optional[Any] = None,
+        closed_only: bool = True,
     ) -> list[CandleDict]:
         """Built-in helper for quantitative strategies to retrieve historical OHLCV candles."""
         norm_tf = timeframe.upper()
+        ref_utc = (EdgeStrategy.parse_candle_utc(as_of) if as_of is not None else None) or clock.now()
+        cur_bucket = self._current_bucket_start(ref_utc, norm_tf) if closed_only else None
+
+        def _filter_closed(raw_bars: list[Any]) -> list[CandleDict]:
+            if cur_bucket is None:
+                return [CandleDict(c) for c in raw_bars[-limit:]]
+            out: list[CandleDict] = []
+            for c in raw_bars:
+                ts_val = c.get("timestamp") if isinstance(c, dict) else getattr(c, "timestamp", None)
+                ts_utc = EdgeStrategy.parse_candle_utc(ts_val)
+                if ts_utc is not None and ts_utc >= cur_bucket:
+                    continue
+                out.append(CandleDict(c))
+            return out[-limit:]
 
         # Check in-memory Zero-Copy RingBuffer first (sub-microsecond latency, 0 DB roundtrips)
         if as_of is None:
@@ -244,9 +287,10 @@ class EdgeStrategy(ABC):
 
                 hub = RingBufferHub.get_instance()
                 if hub.has_buffer(symbol, norm_tf):
-                    hub_candles = hub.get_latest_candles(symbol, norm_tf, limit)
-                    if len(hub_candles) >= min(limit, 20):
-                        return [CandleDict(c) for c in hub_candles]
+                    hub_candles = hub.get_latest_candles(symbol, norm_tf, limit + (1 if closed_only else 0))
+                    filtered_hub = _filter_closed(hub_candles)
+                    if len(filtered_hub) >= min(limit, 20):
+                        return filtered_hub
             except Exception:
                 pass
 
@@ -254,7 +298,7 @@ class EdgeStrategy(ABC):
 
         from monika.infrastructure.database.models import PriceOHLCV
 
-        cache_key = (symbol, norm_tf, str(as_of) if as_of is not None else None)
+        cache_key = (symbol, norm_tf, str(as_of) if as_of is not None else None, bool(closed_only))
 
         # Check session-level in-memory cache to eliminate N+1 DB query storms
         if hasattr(session, "info") and isinstance(session.info, dict):
@@ -264,20 +308,24 @@ class EdgeStrategy(ABC):
                 if cached:
                     return cached[-limit:]
             elif as_of is None and (symbol, norm_tf) in candle_cache:
-                cached = candle_cache[(symbol, norm_tf)]
+                cached = _filter_closed(candle_cache[(symbol, norm_tf)])
                 if cached:
-                    return cached[-limit:]
+                    return cached
 
             series_cache = session.info.get("candle_series_cache")
             if as_of is not None and isinstance(series_cache, dict) and (symbol, norm_tf) in series_cache:
                 as_of_utc = EdgeStrategy.parse_candle_utc(as_of)
                 if as_of_utc is not None:
                     ts_list, candles_tup = series_cache[(symbol, norm_tf)]
-                    end_idx = bisect_right(ts_list, as_of_utc)
+                    end_idx = (
+                        bisect_left(ts_list, cur_bucket) if cur_bucket is not None else bisect_right(ts_list, as_of_utc)
+                    )
                     return list(candles_tup[max(0, end_idx - limit) : end_idx])
 
         stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == norm_tf)
-        if as_of is not None:
+        if cur_bucket is not None:
+            stmt = stmt.where(PriceOHLCV.timestamp < cur_bucket)
+        elif as_of is not None:
             stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
         stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(limit)
 

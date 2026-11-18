@@ -200,6 +200,48 @@ class PositionSizer:
         computed_pct = min(eff_pct * downside_factor * upside_factor, ceiling_pct)
         return computed_pct, ceiling_pct
 
+    def _resolve_ai_risk_multiplier(
+        self,
+        *,
+        risk_cfg: dict[str, Any],
+        is_ai_discretionary: bool = False,
+        source_strategy_id: str | None = None,
+        decision_source: str | None = None,
+    ) -> float:
+        """Resolve clamped ai_risk_multiplier in hybrid mode for AI discretionary trades."""
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        decision_mode = (
+            str(
+                (trading_cfg.get("decision_mode") if isinstance(trading_cfg, dict) else None)
+                or (self.settings.get("decision_mode") if isinstance(self.settings, dict) else None)
+                or "ai"
+            )
+            .strip()
+            .lower()
+        )
+        if decision_mode != "hybrid":
+            return 1.0
+
+        from monika.core.risk.quant_scorecard import is_ai_discretionary_source
+
+        explicit_slot = source_strategy_id is not None or decision_source is not None
+        is_ai = bool(is_ai_discretionary) or (
+            explicit_slot and is_ai_discretionary_source(source_strategy_id, decision_source)
+        )
+        if not is_ai:
+            return 1.0
+
+        raw_mult = risk_cfg.get("ai_risk_multiplier", 1.0) if isinstance(risk_cfg, dict) else 1.0
+        if raw_mult is None or isinstance(raw_mult, bool):
+            return 1.0
+        try:
+            mult = float(raw_mult)
+        except TypeError, ValueError:
+            return 1.0
+        if not math.isfinite(mult):
+            return 1.0
+        return max(0.1, min(1.5, mult))
+
     def update_settings(self, new_settings: dict[str, Any]) -> None:
         """Refresh runtime risk parameters when active strategy profile or YAML config changes."""
         if not isinstance(new_settings, dict):
@@ -369,6 +411,16 @@ class PositionSizer:
             slot_decay_mult=slot_decay_mult,
             enforce_ceiling=enforce_ceiling,
         )
+        ai_mult = self._resolve_ai_risk_multiplier(
+            risk_cfg=risk_cfg,
+            is_ai_discretionary=bool(kwargs.get("is_ai_discretionary", False)),
+            source_strategy_id=kwargs.get("source_strategy_id"),
+            decision_source=kwargs.get("decision_source"),
+        )
+        if ai_mult != 1.0:
+            risk_pct *= ai_mult
+            if risk_ceiling is not None and ai_mult < 1.0:
+                risk_ceiling *= ai_mult
         base_risk_pct = risk_pct
 
         streak_applied = False
@@ -875,6 +927,16 @@ class PositionSizer:
             slot_decay_mult=slot_decay,
             enforce_ceiling=enforce_ceiling,
         )
+        ai_mult = self._resolve_ai_risk_multiplier(
+            risk_cfg=risk_cfg,
+            is_ai_discretionary=bool(kwargs.get("is_ai_discretionary", False)),
+            source_strategy_id=kwargs.get("source_strategy_id"),
+            decision_source=kwargs.get("decision_source"),
+        )
+        if ai_mult != 1.0:
+            risk_pct *= ai_mult
+            if risk_ceiling is not None and ai_mult < 1.0:
+                risk_ceiling *= ai_mult
         is_cent = False
         if isinstance(self.settings, dict):
             is_cent = bool(self.settings.get("trading", {}).get("risk", {}).get("is_cent_account", False))
@@ -917,6 +979,9 @@ class PositionSizer:
                 risk_pct *= 0.50
             else:
                 risk_pct *= 0.25
+
+        if risk_ceiling is not None and risk_pct > risk_ceiling:
+            risk_pct = risk_ceiling
 
         spec = self._get_instrument_spec(symbol)
         if spec is None:

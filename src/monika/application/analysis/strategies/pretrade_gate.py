@@ -126,7 +126,7 @@ async def evaluate_pretrade_gate(
 
         sig_meta = getattr(signal, "meta", None)
         pretrade_profile = sig_meta.get("pretrade_profile") if isinstance(sig_meta, dict) else None
-        if pretrade_profile in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20"):
+        if pretrade_profile in ("equity_d1_mr", "metals_m15_brk", "metals_h4_don20", "london_gold_brk"):
             return True, f"ok:{pretrade_profile}"
 
     # If strategy_type is not provided and no signal, rollover check is the universal gate

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import (
+    AI_DISCRETIONARY_SLOT,
     find_conflicting_exposure_row,
     resolve_effective_strategy_slot,
 )
@@ -72,12 +73,13 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         is_backtest: bool = False,
         proposed_sizing: Any = None,
         is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
     ) -> tuple[bool, str]:
         """Check apakah symbol ini sedang dalam losing streak yang berbahaya."""
         if is_backtest:
             return (True, "consecutive_losses_backtest_ok")
 
-        from sqlalchemy import select
+        from sqlalchemy import or_, select
 
         trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings.get("trading"), dict) else {}
         auto_execute = trading_cfg.get("auto_execute", False)
@@ -98,17 +100,24 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
 
         # Check recent losses (limited to past 7 days lookback)
         cutoff = clock.now() - timedelta(days=7)
-        recent = (
-            (
-                await session.execute(
-                    select(PaperTradeRecord)
-                    .where(PaperTradeRecord.symbol == symbol)
-                    .where(PaperTradeRecord.status == "closed")
-                    .where(PaperTradeRecord.closed_at >= cutoff)
-                    .order_by(PaperTradeRecord.closed_at.desc())
-                    .limit(max_consecutive + 1)
+        streak_stmt = (
+            select(PaperTradeRecord)
+            .where(PaperTradeRecord.symbol == symbol)
+            .where(PaperTradeRecord.status == "closed")
+            .where(PaperTradeRecord.closed_at >= cutoff)
+        )
+        if source_strategy_id and hasattr(PaperTradeRecord, "source_strategy_id"):
+            if source_strategy_id == AI_DISCRETIONARY_SLOT:
+                streak_stmt = streak_stmt.where(
+                    or_(
+                        PaperTradeRecord.source_strategy_id == AI_DISCRETIONARY_SLOT,
+                        PaperTradeRecord.source_strategy_id.is_(None),
+                    )
                 )
-            )
+            else:
+                streak_stmt = streak_stmt.where(PaperTradeRecord.source_strategy_id == source_strategy_id)
+        recent = (
+            (await session.execute(streak_stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(max_consecutive + 1)))
             .scalars()
             .all()
         )

@@ -75,15 +75,15 @@ class LondonGoldBreakoutStrategy(EdgeStrategy):
             )
 
         now = as_of or clock.now()
-        # European / London Expansion window: 06:00 - 08:00 UTC
-        if now.hour not in (6, 7, 8):
+        # European / London Expansion window: 06:00 - 09:59 UTC
+        if now.hour not in (6, 7, 8, 9):
             return EdgeSignal(
                 strategy_id=self.strategy_id,
                 symbol=symbol,
                 direction=None,
                 valid=False,
                 confidence=0.0,
-                rationale="Outside European / London expansion window (06:00 - 08:00 UTC).",
+                rationale="Outside European / London expansion window (06:00 - 09:59 UTC).",
                 tags=["outside_window"],
             )
 
@@ -194,5 +194,8 @@ class LondonGoldBreakoutStrategy(EdgeStrategy):
                 "ema_20": ema_20,
                 "sl_mult": self.sl_mult,
                 "tp_mult": self.tp_mult,
+                "macro_gate_exempt": True,
+                "pretrade_profile": "london_gold_brk",
+                "trailing_override": {"skip_trade_plan": True},
             },
         )

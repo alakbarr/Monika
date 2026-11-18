@@ -10,11 +10,11 @@ Bypasses LLM re-analysis in the critical execution path.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import sys
 import time
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import select, update
@@ -364,6 +364,8 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 )
             account_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
 
+        pre_plan_strat = order_plan.get("source_strategy_id") if isinstance(order_plan, dict) else None
+        pre_plan_dec_src = order_plan.get("decision_source") if isinstance(order_plan, dict) else None
         sizing = await self.sizer.calculate_with_session(
             session=session,
             symbol=symbol,
@@ -373,6 +375,8 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             take_profit=tp_price,
             account_equity=account_equity,
             enforce_risk_ceiling=True,
+            source_strategy_id=pre_plan_strat,
+            decision_source=pre_plan_dec_src,
             is_paper=bool(getattr(self, "dry_run", True)),
         )
 
@@ -438,6 +442,19 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
 
         priced_in_val = order_plan.get("priced_in_score")
         eff_priced_in = int(priced_in_val) if priced_in_val is not None else 5
+        eff_trailing_override_json = order_plan.get("trailing_override_json") if isinstance(order_plan, dict) else None
+        if (
+            not eff_trailing_override_json
+            and isinstance(order_plan, dict)
+            and isinstance(order_plan.get("trailing_override"), dict)
+        ):
+            eff_trailing_override_json = json.dumps(order_plan["trailing_override"])
+        eff_source_strategy = (
+            order_plan.get("source_strategy_id") if isinstance(order_plan, dict) else None
+        ) or getattr(analysis_obj, "source_strategy_id", None)
+        eff_decision_source = (order_plan.get("decision_source") if isinstance(order_plan, dict) else None) or getattr(
+            analysis_obj, "decision_source", None
+        )
 
         analysis_for_gate = analysis_obj or AssetAnalysis(
             id=eff_analysis_id,
@@ -448,7 +465,11 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             confidence=float(order_plan.get("confidence", 0.0)),
             confluence_score=int(order_plan.get("confluence_score", 0)),
             priced_in_score=eff_priced_in,
+            source_strategy_id=eff_source_strategy,
+            decision_source=eff_decision_source,
         )
+        if eff_trailing_override_json and not getattr(analysis_for_gate, "_trailing_override_json", None):
+            setattr(analysis_for_gate, "_trailing_override_json", str(eff_trailing_override_json))
 
         verdict = await self.gate.check(
             session=session,
@@ -908,11 +929,14 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                             entry_price=mt5_result.get("price") or current_price,
                             sl=sl_price,
                             tp=tp_price,
-                            opened_at=datetime.now(timezone.utc),
+                            opened_at=clock.now(),
                             status="open",
                             is_paper=self.dry_run,
                             source_strategy_id=getattr(order, "source_strategy_id", None),
                             decision_source=getattr(order, "decision_source", None),
+                            trailing_override_json=str(eff_trailing_override_json)
+                            if eff_trailing_override_json
+                            else None,
                         )
                         session.add(pos)
                         await session.flush()

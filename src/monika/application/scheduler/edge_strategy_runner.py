@@ -3,8 +3,9 @@ import json
 import logging
 import re
 import time
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
@@ -153,6 +154,69 @@ class EdgeStrategyRunner:
 
         return False
 
+    @staticmethod
+    def _is_nyse_equity_open_window(now_utc: datetime) -> bool:
+        """Return True strictly during the 09:30-09:45 ET NYSE opening evaluation window."""
+        from monika.core.validation.data_validator import _is_nyse_holiday
+
+        utc_dt = now_utc.replace(tzinfo=timezone.utc) if now_utc.tzinfo is None else now_utc.astimezone(timezone.utc)
+        et_dt = utc_dt.astimezone(ZoneInfo("America/New_York"))
+        if et_dt.weekday() >= 5 or _is_nyse_holiday(et_dt.date()):
+            return False
+        mins = et_dt.hour * 60 + et_dt.minute
+        return (9 * 60 + 30) <= mins <= (9 * 60 + 45)
+
+    async def _poll_equity_open_snapshots(self, symbols: list[str], now_utc: datetime) -> int:
+        """Populate (SYMBOL, 'D1') MarketSnapshotService with live NYSE open quotes in bounded batches."""
+        if not symbols:
+            return 0
+        mt5_client = (
+            getattr(self.market_data_scheduler, "_mt5", None)
+            or getattr(self.execution_service, "mt5", None)
+            or getattr(self.execution_service, "mt5_client", None)
+        )
+        if mt5_client is None or not hasattr(mt5_client, "get_current_price"):
+            return 0
+
+        from monika.application.services.market_snapshot_service import MarketSnapshotService
+
+        snap_svc = MarketSnapshotService.get_instance()
+        sem = asyncio.Semaphore(16)
+        updated = 0
+
+        async def _fetch_one(sym: str) -> None:
+            nonlocal updated
+            async with sem:
+                try:
+                    quote = await mt5_client.get_current_price(sym)
+                    if not isinstance(quote, dict):
+                        return
+                    bid = float(quote.get("bid", 0.0) or 0.0)
+                    ask = float(quote.get("ask", 0.0) or 0.0)
+                    last = float(quote.get("last", 0.0) or 0.0)
+                    mid = last if last > 0 else ((bid + ask) / 2.0 if bid > 0 and ask > 0 else max(bid, ask))
+                    if mid <= 0:
+                        return
+                    eff_ask = ask if ask > 0 else mid
+                    eff_bid = bid if bid > 0 else mid
+                    snap_svc.set_snapshot(
+                        sym,
+                        "D1",
+                        timestamp=now_utc,
+                        open_=mid,
+                        high=mid,
+                        low=mid,
+                        close=mid,
+                        volume=0.0,
+                        indicators={"ask": eff_ask, "bid": eff_bid},
+                    )
+                    updated += 1
+                except Exception as exc:
+                    logger.debug(f"[EdgeStrategyRunner] Open quote poll skipped for {sym}: {exc}")
+
+        await asyncio.gather(*(_fetch_one(s) for s in symbols))
+        return updated
+
     async def run_once(self):
         trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
         decision_mode = str(trading_cfg.get("decision_mode") or "").lower()
@@ -176,6 +240,11 @@ class EdgeStrategyRunner:
         tier1_upper = {str(s).strip().upper() for s in tier1_universe if s}
         tier2_equities = [s for s in universe if is_equity_cfd_symbol(s) and s.upper() not in tier1_upper]
         tier1_non_eq = [s for s in universe if s not in tier2_equities]
+        now_utc = clock.now()
+        active_tier2 = tier2_equities if (tier2_equities and self._is_nyse_equity_open_window(now_utc)) else []
+        active_universe = [*tier1_non_eq, *active_tier2]
+        if not active_universe:
+            return
 
         data_quality_cfg = self.settings.get("data_quality", {}) if isinstance(self.settings, dict) else {}
         max_ohlcv = data_quality_cfg.get("max_ohlcv_age_hours", {"H4": 8.0})
@@ -206,21 +275,25 @@ class EdgeStrategyRunner:
                 errors_accum.extend(t1_errs)
                 stale_symbols.update(_extract_stale(t1_errs, tier1_non_eq))
 
-            if tier2_equities:
+            if active_tier2:
                 d1_max_age = dict(max_ohlcv) if isinstance(max_ohlcv, dict) else {}
                 d1_max_age.setdefault("D1", 96.0)
                 t2_freshness = await validate_data_freshness(
                     session,
-                    symbols=tier2_equities,
+                    symbols=active_tier2,
                     timeframes=["D1"],
                     max_ohlcv_age_hours=d1_max_age,
                     log_warning=False,
                 )
                 t2_errs = list(t2_freshness.get("errors", []) or [])
                 errors_accum.extend(t2_errs)
-                stale_symbols.update(_extract_stale(t2_errs, tier2_equities))
+                stale_symbols.update(_extract_stale(t2_errs, active_tier2))
 
-            valid_symbols = [s for s in universe if s not in stale_symbols]
+            valid_symbols = [s for s in active_universe if s not in stale_symbols]
+            if active_tier2 and valid_symbols:
+                valid_tier2 = [s for s in valid_symbols if s in set(active_tier2)]
+                if valid_tier2:
+                    await self._poll_equity_open_snapshots(valid_tier2, now_utc)
             if not valid_symbols:
                 # Trigger on-demand sync jika semua data stale
                 if self.market_data_scheduler and hasattr(self.market_data_scheduler, "sync_now"):
@@ -446,7 +519,8 @@ class EdgeStrategyRunner:
                     )
                     orthogonal_multi = any(
                         bool((getattr(c, "meta", None) or {}).get("pretrade_profile"))
-                        or c.strategy_id in ("asia_brk_metals", "metals_donchian_trend", "connors_rsi2_equity")
+                        or c.strategy_id
+                        in ("asia_brk_metals", "metals_donchian_trend", "connors_rsi2_equity", "london_gold_breakout")
                         for c in candidates
                     )
                     if orthogonal_multi:

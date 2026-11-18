@@ -163,9 +163,31 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             from monika.infrastructure.database.models import PaperTradeRecord
 
             try:
-                from monika.core.config.strategy_profiles import STRATEGY_PROFILES
+                from monika.core.config.strategy_profiles import STRATEGY_PROFILES, StrategyProfileService
 
-                profile_strat_ids = ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend")
+                fallback_strats = (
+                    "connors_rsi2_equity",
+                    "asia_brk_metals",
+                    "metals_donchian_trend",
+                    "london_gold_breakout",
+                )
+                raw_prof_name = str(self.settings.get("trading", {}).get("strategy_profile") or "").strip()
+                prof_spec = None
+                if raw_prof_name:
+                    try:
+                        resolved_prof_id = StrategyProfileService.resolve_profile_id(raw_prof_name)
+                        prof_spec = STRATEGY_PROFILES.get(resolved_prof_id)
+                    except ValueError:
+                        prof_spec = None
+                if prof_spec and prof_spec.strategies:
+                    enabled_strats = tuple(
+                        sid
+                        for sid, cfg in prof_spec.strategies.items()
+                        if isinstance(cfg, dict) and cfg.get("enabled", True)
+                    )
+                    profile_strat_ids = enabled_strats or fallback_strats
+                else:
+                    profile_strat_ids = fallback_strats
                 ana_strat_id = getattr(analysis, "source_strategy_id", None)
                 active_mode = str(self.settings.get("trading", {}).get("decision_mode") or "").strip().lower()
                 scope_to_profile = isinstance(ana_strat_id, str) and (
@@ -907,6 +929,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
             "connors_rsi2_equity",
             "asia_brk_metals",
             "metals_donchian_trend",
+            "london_gold_breakout",
         )
         is_metals_quant = isinstance(ana_strat_id, str) and ana_strat_id in (
             "asia_brk_metals",
@@ -963,7 +986,11 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     elapsed_ms=0,
                 ), None
 
-            sizing_kwargs: dict[str, Any] = {"enforce_risk_ceiling": True}
+            sizing_kwargs: dict[str, Any] = {
+                "enforce_risk_ceiling": True,
+                "source_strategy_id": ana_strat_id,
+                "decision_source": getattr(analysis, "decision_source", None),
+            }
             if signal_risk_mult is not None:
                 sizing_kwargs["signal_risk_multiplier"] = signal_risk_mult
             if is_profile_quant or is_metals_quant:

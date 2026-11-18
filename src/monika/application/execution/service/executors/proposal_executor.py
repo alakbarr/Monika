@@ -9,6 +9,7 @@ Handles admission validation, idempotency guards, and plugin waterfall hooks.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -136,6 +137,26 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
         analysis_id = meta.get("analysis_id") or getattr(ana_obj, "id", None)
         priced_in_score = meta.get("priced_in_score") or getattr(ana_obj, "priced_in_score", None)
         pair_group_id = meta.get("pair_group_id") or getattr(ana_obj, "pair_group_id", None)
+        source_strategy_id = (
+            getattr(proposal, "source_strategy_id", None)
+            or meta.get("source_strategy_id")
+            or getattr(ana_obj, "source_strategy_id", None)
+        )
+        decision_source = (
+            getattr(proposal, "decision_source", None)
+            or meta.get("decision_source")
+            or getattr(ana_obj, "decision_source", None)
+        )
+        trailing_override_json = (
+            getattr(ana_obj, "_trailing_override_json", None)
+            or meta.get("trailing_override_json")
+            or (json.dumps(meta["trailing_override"]) if isinstance(meta.get("trailing_override"), dict) else None)
+            or (
+                json.dumps(proposal.trailing_override)
+                if isinstance(getattr(proposal, "trailing_override", None), dict)
+                else None
+            )
+        )
 
         order_plan = {
             "symbol": proposal.symbol,
@@ -148,6 +169,9 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
             "priced_in_score": priced_in_score,
             "analysis_id": analysis_id,
             "pair_group_id": pair_group_id,
+            "source_strategy_id": source_strategy_id,
+            "decision_source": decision_source,
+            "trailing_override_json": str(trailing_override_json) if trailing_override_json else None,
         }
 
         # Pre-order waterfall hook

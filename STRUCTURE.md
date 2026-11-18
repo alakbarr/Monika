@@ -2889,6 +2889,7 @@ Monika/
 │   │   ├── test_fortress_invariants.py
 │   │   ├── test_hybrid_8asset_profile_b_fortress.py
 │   │   ├── test_hybrid_core_primitives.py
+│   │   ├── test_hybrid_phase_ab_gates.py
 │   │   ├── test_invariant_registry.py
 │   │   ├── test_invariants_and_replay.py
 │   │   ├── test_p0a_fortress_defaults.py
@@ -3489,4 +3490,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3158
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3159

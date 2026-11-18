@@ -75,7 +75,7 @@ class MarketDataScheduler:
             return None
         mins = et_dt.hour * 60 + et_dt.minute
         day_str = et_dt.date().isoformat()
-        if (9 * 60 + 25) <= mins <= (10 * 60 + 15):
+        if (8 * 60 + 30) <= mins <= (10 * 60 + 15):
             return (day_str, "open")
         if mins >= (16 * 60):
             return (day_str, "close")

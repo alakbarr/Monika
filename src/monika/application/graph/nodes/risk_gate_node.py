@@ -33,6 +33,7 @@ from monika.application.graph.nodes.risk.portfolio_synthesis import (
     apply_portfolio_synthesis_reduction,
 )
 from monika.application.graph.nodes.risk.proposal_notifier import send_proposal_notifications
+from monika.core.risk.quant_scorecard import is_ai_discretionary_source
 from monika.application.graph.nodes.risk.quant_arbitration import run_quant_arbitration
 from monika.application.graph.nodes.risk.rejection_auditor import audit_trade_rejection
 from monika.application.graph.state import TradingState
@@ -255,6 +256,9 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                                     or (getattr(ana, "source_strategy_id", "") if ana is not None else "")
                                     or ""
                                 )
+                                pre_dec_src = r.get("decision_source") or (
+                                    getattr(ana, "decision_source", None) if ana is not None else None
+                                )
                                 pre_slot_mult = None
                                 if pre_strat_id in (
                                     "asia_brk_metals",
@@ -275,6 +279,9 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                                     signal_risk_multiplier=pre_sig_mult,
                                     slot_decay_multiplier=pre_slot_mult,
                                     enforce_risk_ceiling=True,
+                                    source_strategy_id=pre_strat_id or None,
+                                    decision_source=pre_dec_src,
+                                    is_ai_discretionary=is_ai_discretionary_source(pre_strat_id or None, pre_dec_src),
                                     is_paper=is_paper,
                                 )
                                 if sizing_res and sizing_res.recommended_lots > 0:

@@ -208,6 +208,7 @@ class PositionGuardian:
                             "equity_sma5_d1",
                             "metals_m15_be65",
                             "metals_h4_ema20_trail",
+                            "ai_r_ratchet",
                         ):
                             continue
                     except Exception:

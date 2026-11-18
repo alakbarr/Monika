@@ -9,6 +9,8 @@ from typing import Any, Dict, Optional
 
 from sqlalchemy import select
 
+from monika.core.risk.quant_scorecard import is_ai_discretionary_source
+from monika.core.risk.trailing_math import AI_R_RATCHET_MODE, R_TRAILING_MODES, compute_r_ratchet_stop
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
 from monika.domain.risk.position_sizing import DEFAULT_INSTRUMENTS, get_instrument_spec
 from monika.infrastructure.database.db import get_session
@@ -254,6 +256,11 @@ class OutcomeEvaluator:
                 }
 
         strat_id = str(getattr(trade, "source_strategy_id", "") or "").lower()
+        dec_src = str(getattr(trade, "decision_source", "") or "").lower()
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings.get("trading"), dict) else {}
+        decision_mode = (
+            str(trading_cfg.get("decision_mode") or self.settings.get("decision_mode") or "").strip().lower()
+        )
         eff_exit_mode = exit_mode
         if eff_exit_mode is None:
             if strat_id == "connors_rsi2_equity":
@@ -262,12 +269,14 @@ class OutcomeEvaluator:
                 eff_exit_mode = "metals_m15_be65"
             elif strat_id == "metals_donchian_trend":
                 eff_exit_mode = "metals_h4_ema20_trail"
+            elif (strat_id or dec_src) and decision_mode == "hybrid" and is_ai_discretionary_source(strat_id, dec_src):
+                eff_exit_mode = AI_R_RATCHET_MODE
 
         if timeframe:
             req_tf = timeframe.upper()
         elif eff_exit_mode == "equity_sma5_d1":
             req_tf = "D1"
-        elif eff_exit_mode == "metals_m15_be65":
+        elif eff_exit_mode in R_TRAILING_MODES:
             req_tf = "M15"
         elif eff_exit_mode == "metals_h4_ema20_trail":
             req_tf = "H4"
@@ -498,25 +507,32 @@ class OutcomeEvaluator:
                     break
 
             # Post-SL/TP bar close mechanics for custom exit strategies (strictly zero-lookahead)
-            if eff_exit_mode == "metals_m15_be65":
-                if init_sl_dist > 0:
-                    if is_buy and (float(bar.high) - float(trade.entry_price)) >= (0.65 * init_sl_dist):
-                        cur_sl = max(cur_sl, float(trade.entry_price) + 0.15 * init_sl_dist)
-                    elif not is_buy and (float(trade.entry_price) - float(bar.low)) >= (0.65 * init_sl_dist):
-                        cur_sl = min(cur_sl, float(trade.entry_price) - 0.15 * init_sl_dist)
-                age_h = (bar_dt - trade_entry_time).total_seconds() / 3600.0
-                if (bar_dt.weekday() == 4 and bar_dt.strftime("%H:%M") >= "20:30") or age_h >= eff_hold_hours:
-                    reason = "friday_close" if bar_dt.weekday() == 4 else "max_hold_12h"
-                    outcome = self._calculate_outcome(
-                        trade,
-                        bar.timestamp,
-                        float(bar.close),
-                        reason,
-                        bar=bar,
-                        apply_costs=apply_costs,
-                        atr_pips=atr_pips,
-                    )
-                    break
+            if eff_exit_mode in R_TRAILING_MODES:
+                fav_px = float(bar.high) if is_buy else float(bar.low)
+                ratchet_sl, _ = compute_r_ratchet_stop(
+                    direction="buy" if is_buy else "sell",
+                    entry_price=float(trade.entry_price),
+                    initial_sl=float(trade.stop_loss),
+                    current_sl=cur_sl,
+                    favorable_price=fav_px,
+                    override_cfg={"mode": eff_exit_mode},
+                )
+                if ratchet_sl is not None:
+                    cur_sl = ratchet_sl
+                if eff_exit_mode == "metals_m15_be65":
+                    age_h = (bar_dt - trade_entry_time).total_seconds() / 3600.0
+                    if (bar_dt.weekday() == 4 and bar_dt.strftime("%H:%M") >= "20:30") or age_h >= eff_hold_hours:
+                        reason = "friday_close" if bar_dt.weekday() == 4 else "max_hold_12h"
+                        outcome = self._calculate_outcome(
+                            trade,
+                            bar.timestamp,
+                            float(bar.close),
+                            reason,
+                            bar=bar,
+                            apply_costs=apply_costs,
+                            atr_pips=atr_pips,
+                        )
+                        break
             elif eff_exit_mode == "metals_h4_ema20_trail":
                 b_close = float(bar.close)
                 ref_prev = prev_bar_close if prev_bar_close is not None else b_close

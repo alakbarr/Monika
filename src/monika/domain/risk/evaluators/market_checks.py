@@ -520,7 +520,13 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 or p_meta.get("macro_gate_exempt")
                 or p_tmeta.get("macro_gate_exempt")
                 or (proposal.get("macro_gate_exempt") if isinstance(proposal, dict) else False)
-                or p_strat in ("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend")
+                or p_strat
+                in (
+                    "connors_rsi2_equity",
+                    "asia_brk_metals",
+                    "metals_donchian_trend",
+                    "london_gold_breakout",
+                )
             )
             macro_override = bool(
                 getattr(proposal, "macro_catalyst_override", False)

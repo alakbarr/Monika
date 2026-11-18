@@ -211,9 +211,31 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
             try:
                 from monika.application.services.market_snapshot_service import MarketSnapshotService
 
-                snap = MarketSnapshotService.get_instance().get_snapshot(symbol)
-                if isinstance(snap, dict) and float(snap.get("close", 0.0) or 0.0) > 0:
-                    tick_info = {"ask": snap["close"], "bid": snap["close"]}
+                snap = MarketSnapshotService.get_instance().get_snapshot(symbol, "D1")
+                snap_px = (
+                    float(snap.get("close", 0.0) or 0.0)
+                    if isinstance(snap, dict)
+                    else float(getattr(snap, "close", 0.0) or 0.0)
+                )
+                if snap_px > 0:
+                    snap_ind = (
+                        snap.get("indicators", {})
+                        if isinstance(snap, dict)
+                        else (getattr(snap, "indicators", None) or {})
+                    )
+                    ask_raw = (
+                        snap_ind.get("ask")
+                        or (snap.get("ask") if isinstance(snap, dict) else getattr(snap, "ask", 0.0))
+                        or snap_px
+                    )
+                    bid_raw = (
+                        snap_ind.get("bid")
+                        or (snap.get("bid") if isinstance(snap, dict) else getattr(snap, "bid", 0.0))
+                        or snap_px
+                    )
+                    ask_px = float(ask_raw) if float(ask_raw or 0.0) > 0 else snap_px
+                    bid_px = float(bid_raw) if float(bid_raw or 0.0) > 0 else snap_px
+                    tick_info = {"ask": ask_px, "bid": bid_px}
             except Exception:
                 pass
         if isinstance(tick_info, dict) and float(tick_info.get("ask", 0.0) or 0.0) > 0:

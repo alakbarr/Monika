@@ -9,11 +9,11 @@ Records execution outcomes to ActivityLog and persists Position & MT5Signal reco
 
 import json
 import logging
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import monika.core.primitives.clock as clock
 from monika.domain.risk.position_sizing import SizingResult
 from monika.infrastructure.database.models import ActivityLog, AssetAnalysis, MT5Signal, OrderLog, Position
 
@@ -54,6 +54,24 @@ class TradeAuditLogger:
 
             eff_strategy = source_strategy_id or getattr(analysis, "source_strategy_id", None)
             eff_decision_source = decision_source or getattr(analysis, "decision_source", None)
+            eff_trailing_override = trailing_override_json
+            raw_sl = getattr(analysis, "stop_loss", None)
+            if (
+                isinstance(eff_trailing_override, str)
+                and eff_trailing_override
+                and isinstance(raw_sl, (int, float))
+                and not isinstance(raw_sl, bool)
+                and float(raw_sl) > 0.0
+            ):
+                try:
+                    from monika.core.risk.trailing_math import parse_trailing_override
+
+                    ov_dict = parse_trailing_override(eff_trailing_override)
+                    if ov_dict and "initial_sl" not in ov_dict:
+                        ov_dict["initial_sl"] = float(raw_sl)
+                        eff_trailing_override = json.dumps(ov_dict)
+                except Exception:
+                    pass
             pos = Position(
                 order_id=order_id,
                 analysis_id=analysis.id,
@@ -68,13 +86,13 @@ class TradeAuditLogger:
                 tp=analysis.take_profit,
                 slippage_pips=slippage_pips,
                 partially_filled=partially_filled,
-                opened_at=datetime.now(timezone.utc),
+                opened_at=clock.now(),
                 status="open",
                 is_paper=dry_run,
                 pair_group_id=pair_group_id,
                 source_strategy_id=eff_strategy,
                 decision_source=eff_decision_source,
-                trailing_override_json=trailing_override_json,
+                trailing_override_json=eff_trailing_override,
             )
             session.add(pos)
 
@@ -84,7 +102,7 @@ class TradeAuditLogger:
                 action=analysis.decision,
                 status="executed",
                 mt5_ticket=mt5_result.get("ticket"),
-                executed_at=datetime.now(timezone.utc),
+                executed_at=clock.now(),
             )
             session.add(signal)
 

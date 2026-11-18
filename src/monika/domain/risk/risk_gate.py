@@ -671,7 +671,12 @@ class RiskGate(
                 (
                     "consecutive_losses",
                     self._check_consecutive_losses(
-                        session, symbol, is_backtest=is_backtest, proposed_sizing=sizing, is_paper=effective_is_paper
+                        session,
+                        symbol,
+                        is_backtest=is_backtest,
+                        proposed_sizing=sizing,
+                        is_paper=effective_is_paper,
+                        source_strategy_id=effective_slot,
                     ),
                 ),
                 ("data_freshness", self._check_data_freshness(session, symbol, as_of=as_of, is_backtest=is_backtest)),

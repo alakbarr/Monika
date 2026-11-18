@@ -41,8 +41,10 @@ from monika.infrastructure.database.models import (
 from monika.core.analytics.paper_tracker import PaperTracker
 from monika.core.risk.quant_scorecard import (
     extract_quant_scorecard,
+    is_ai_discretionary_source,
     resolve_effective_strategy_slot,
 )
+from monika.core.risk.trailing_math import AI_R_RATCHET_OVERRIDE
 
 if TYPE_CHECKING:
     from monika.application.execution.service.executors.analysis_preflight import PreflightContext
@@ -129,10 +131,29 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
         t_meta: dict[str, Any] = _raw_sub_meta if isinstance(_raw_sub_meta, dict) else {}
         if not t_override_json and isinstance(t_meta.get("trailing_override"), dict):
             t_override_json = json.dumps(t_meta["trailing_override"])
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        decision_mode = (
+            str(
+                (trading_cfg.get("decision_mode") if isinstance(trading_cfg, dict) else None)
+                or (self.settings.get("decision_mode") if isinstance(self.settings, dict) else None)
+                or "ai"
+            )
+            .strip()
+            .lower()
+        )
+        if (
+            not t_override_json
+            and decision_mode == "hybrid"
+            and decision in ("buy", "sell")
+            and is_ai_discretionary_source(ana_strat_id, ana_decision_src)
+        ):
+            t_override_json = json.dumps(AI_R_RATCHET_OVERRIDE)
+            setattr(analysis, "_trailing_override_json", t_override_json)
         skip_trade_plan = str(ana_strat_id or "") in (
             "connors_rsi2_equity",
             "asia_brk_metals",
             "metals_donchian_trend",
+            "london_gold_breakout",
         )
         if t_override_json and not skip_trade_plan:
             try:
@@ -580,13 +601,17 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             timestamp=start,
                             elapsed_ms=elapsed,
                         )
-                    lock_conflict = await find_open_symbol_conflict(
-                        session,
-                        symbol=symbol,
-                        req_slot=req_slot,
-                        direction=decision,
-                        is_paper=is_paper_mode,
-                        settings=self.settings,
+                    lock_conflict = (
+                        await find_open_symbol_conflict(
+                            session,
+                            symbol=symbol,
+                            req_slot=req_slot,
+                            direction=decision,
+                            is_paper=is_paper_mode,
+                            settings=self.settings,
+                        )
+                        if total_exposure_count > 0
+                        else None
                     )
                     if lock_conflict is not None:
                         elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000

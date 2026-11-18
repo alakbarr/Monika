@@ -12,6 +12,7 @@ Strategi:
 """
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -20,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import Position, PriceOHLCV, TechnicalIndicator
 
@@ -64,7 +66,7 @@ class TrailingStopManager:
         if not self.enabled or not self.execution_service:
             return {"skipped": True, "reason": "disabled_or_no_execution_service"}
 
-        now = datetime.now(timezone.utc)
+        now = clock.now()
         weekday = now.weekday()
         hour = now.hour
         # Market close window for forex (crypto 24/7 is exempt)
@@ -162,7 +164,7 @@ class TrailingStopManager:
 
         news_window_minutes = self.settings.get("trading", {}).get("risk", {}).get("news_window_minutes", 30)
         window = timedelta(minutes=news_window_minutes)
-        now = datetime.now(timezone.utc)
+        now = clock.now()
 
         # Minimum hold time check: 15 minutes hold required before auto-breakeven/trailing stop
         opened_at_val = getattr(pos, "opened_at", None)
@@ -328,7 +330,7 @@ class TrailingStopManager:
                 logger.debug(f"Failed to parse trailing_override_json for ticket {pos.mt5_ticket}: {e}")
 
         custom_handled = False
-        if custom_mode in ("equity_sma5_d1", "metals_m15_be65", "metals_h4_ema20_trail"):
+        if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail", *R_TRAILING_MODES):
             custom_handled, custom_sl, custom_reason, early_close_res = await self._evaluate_custom_exit_mode(
                 session=session,
                 pos=pos,
@@ -592,12 +594,13 @@ class TrailingStopManager:
                         if tracked:
                             tracked.current_sl = new_sl
                             tracked.last_sl_update = clock.now().timestamp()
-                        if pos.analysis_id:
+                        if getattr(pos, "is_paper", False) is not True and pos.analysis_id:
                             try:
                                 from monika.core.analytics.paper_tracker import PaperTracker
 
                                 tracker = PaperTracker(self.settings)
                                 await tracker.update_paper_trade_sl(session, pos.analysis_id, new_sl)
+                                await session.commit()
                             except Exception as e:
                                 logger.debug(f"Paper trade SL sync failed (non-fatal): {e}")
                     return {
@@ -718,17 +721,30 @@ class TrailingStopManager:
         sym_aliases = symbol_query_aliases(pos.symbol)
 
         async def _resolve_risk_distance() -> float:
+            from monika.infrastructure.database.models import PaperTradeRecord
+
             orig_sl = override_cfg.get("initial_sl")
             if isinstance(orig_sl, (int, float)) and not isinstance(orig_sl, bool) and float(orig_sl) > 0:
                 return abs(entry - float(orig_sl))
             if getattr(pos, "analysis_id", None):
+                pt_sl = (
+                    await session.execute(
+                        select(PaperTradeRecord.initial_stop_loss)
+                        .where(PaperTradeRecord.analysis_id == pos.analysis_id)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if isinstance(pt_sl, (int, float)) and not isinstance(pt_sl, bool) and float(pt_sl) > 0:
+                    return abs(entry - float(pt_sl))
                 ana_sl = (
                     await session.execute(select(AssetAnalysis.stop_loss).where(AssetAnalysis.id == pos.analysis_id))
                 ).scalar_one_or_none()
                 if isinstance(ana_sl, (int, float)) and not isinstance(ana_sl, bool) and float(ana_sl) > 0:
                     return abs(entry - float(ana_sl))
             if current_sl is not None and current_sl > 0:
-                return abs(entry - float(current_sl))
+                c_sl = float(current_sl)
+                if (pos.direction == "buy" and c_sl < entry) or (pos.direction == "sell" and c_sl > entry):
+                    return abs(entry - c_sl)
             return 0.0
 
         if mode == "equity_sma5_d1":
@@ -810,49 +826,55 @@ class TrailingStopManager:
                 )
             return True, None, "", None
 
-        if mode == "metals_m15_be65":
-            max_hold_hours = float(override_cfg.get("max_hold_hours", 12.0))
-            friday_cutoff = str(override_cfg.get("friday_close_utc", "20:30"))
-            min_int = now_utc.minute if isinstance(getattr(now_utc, "minute", None), int) else 0
-            is_friday_cutoff = now_utc.weekday() == 4 and f"{now_utc.hour:02d}:{min_int:02d}" >= friday_cutoff
-            if age_hours >= max_hold_hours or is_friday_cutoff:
-                close_reason = (
-                    f"metals_m15_be65_friday_close ({friday_cutoff} UTC)"
-                    if is_friday_cutoff
-                    else f"metals_m15_be65_max_hold ({age_hours:.1f}h >= {max_hold_hours:.1f}h)"
-                )
-                ok = await self._close_position_with_paper_sync(
-                    session,
-                    pos,
-                    requested_by="trailing_stop_manager_metals_be65",
-                    reason=close_reason,
-                    exit_price=current_price,
-                )
-                return (
-                    True,
-                    None,
-                    close_reason,
-                    {
-                        "symbol": pos.symbol,
-                        "ticket": pos.mt5_ticket,
-                        "action": "closed",
-                        "reason": close_reason,
-                        "success": ok,
-                    },
-                )
+        if mode in R_TRAILING_MODES:
+            if mode == "metals_m15_be65":
+                max_hold_hours = float(override_cfg.get("max_hold_hours", 12.0))
+                friday_cutoff = str(override_cfg.get("friday_close_utc", "20:30"))
+                min_int = now_utc.minute if isinstance(getattr(now_utc, "minute", None), int) else 0
+                is_friday_cutoff = now_utc.weekday() == 4 and f"{now_utc.hour:02d}:{min_int:02d}" >= friday_cutoff
+                if age_hours >= max_hold_hours or is_friday_cutoff:
+                    close_reason = (
+                        f"metals_m15_be65_friday_close ({friday_cutoff} UTC)"
+                        if is_friday_cutoff
+                        else f"metals_m15_be65_max_hold ({age_hours:.1f}h >= {max_hold_hours:.1f}h)"
+                    )
+                    ok = await self._close_position_with_paper_sync(
+                        session,
+                        pos,
+                        requested_by="trailing_stop_manager_metals_be65",
+                        reason=close_reason,
+                        exit_price=current_price,
+                    )
+                    return (
+                        True,
+                        None,
+                        close_reason,
+                        {
+                            "symbol": pos.symbol,
+                            "ticket": pos.mt5_ticket,
+                            "action": "closed",
+                            "reason": close_reason,
+                            "success": ok,
+                        },
+                    )
 
             risk_dist = await _resolve_risk_distance()
-            be_trigger_r = float(override_cfg.get("be_trigger_r", 0.65))
-            be_lock_r = float(override_cfg.get("be_lock_r", 0.15))
-            if risk_dist > 0:
-                if pos.direction == "buy" and (current_price - entry) >= (be_trigger_r * risk_dist):
-                    be_sl = entry + (be_lock_r * risk_dist)
-                    if be_sl > (current_sl or 0.0):
-                        return True, be_sl, f"metals_m15_be65 (+{be_lock_r:.2f}R BE @ +{be_trigger_r:.2f}R)", None
-                elif pos.direction == "sell" and (entry - current_price) >= (be_trigger_r * risk_dist):
-                    be_sl = entry - (be_lock_r * risk_dist)
-                    if current_sl is None or current_sl <= 0 or be_sl < current_sl:
-                        return True, be_sl, f"metals_m15_be65 (+{be_lock_r:.2f}R BE @ +{be_trigger_r:.2f}R)", None
+            if risk_dist <= 0.0:
+                return True, None, "", None
+            initial_sl = (entry - risk_dist) if pos.direction == "buy" else (entry + risk_dist)
+            ratchet_sl, ratchet_reason = compute_r_ratchet_stop(
+                direction=pos.direction,
+                entry_price=entry,
+                initial_sl=initial_sl,
+                current_sl=current_sl,
+                favorable_price=current_price,
+                override_cfg=override_cfg,
+            )
+            if ratchet_sl is not None:
+                if "initial_sl" not in override_cfg:
+                    override_cfg["initial_sl"] = float(initial_sl)
+                    pos.trailing_override_json = json.dumps(override_cfg)
+                return True, ratchet_sl, ratchet_reason, None
             return True, None, "", None
 
         if mode == "metals_h4_ema20_trail":
@@ -1020,7 +1042,7 @@ class TrailingStopManager:
         # Throttle DB checks per symbol to at most once per second to prevent DB pool thrashing
         if not hasattr(self, "_last_tick_check"):
             self._last_tick_check = {}
-        evt_time = getattr(event, "timestamp", None) or datetime.now(timezone.utc)
+        evt_time = getattr(event, "timestamp", None) or clock.now()
         now_ts = evt_time.timestamp()
         if now_ts - self._last_tick_check.get(sym_clean, 0) < 1.0:
             return

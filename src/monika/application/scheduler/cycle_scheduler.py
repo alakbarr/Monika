@@ -203,7 +203,12 @@ class CycleScheduler:
                     if active_prof in STRATEGY_PROFILES and active_prof != "ai_only":
                         stats = await tracker.get_statistics(
                             perf_session,
-                            strategy_ids=("connors_rsi2_equity", "asia_brk_metals", "metals_donchian_trend"),
+                            strategy_ids=(
+                                "connors_rsi2_equity",
+                                "asia_brk_metals",
+                                "metals_donchian_trend",
+                                "london_gold_breakout",
+                            ),
                         )
                     else:
                         stats = await tracker.get_statistics(perf_session)

@@ -19,10 +19,11 @@ Spesifikasi:
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
+import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import EventBus, TickPriceEvent
+from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop, parse_trailing_override
 
 logger = logging.getLogger("TradingAgent.Execution.OrderEmulator")
 
@@ -420,21 +421,10 @@ class ClientOrderEmulator:
         reason = ""
 
         # Honor per-ticket trailing_override_json custom strategy modes before generic ATR trailing
-        override_cfg: Dict[str, Any] = {}
         raw_meta = getattr(pos, "metadata", None)
         meta = raw_meta if isinstance(raw_meta, dict) else {}
         raw_ov = meta.get("trailing_override") or meta.get("trailing_override_json")
-        if isinstance(raw_ov, dict):
-            override_cfg = raw_ov
-        elif isinstance(raw_ov, str) and raw_ov:
-            import json
-
-            try:
-                parsed_ov = json.loads(raw_ov)
-                if isinstance(parsed_ov, dict):
-                    override_cfg = parsed_ov
-            except Exception:
-                override_cfg = {}
+        override_cfg = parse_trailing_override(raw_ov)
 
         if override_cfg.get("disabled") or override_cfg.get("enabled") is False:
             return None
@@ -444,28 +434,20 @@ class ClientOrderEmulator:
             return None
 
         atr = pos.atr
-        if custom_mode == "metals_m15_be65":
+        if custom_mode in R_TRAILING_MODES:
             initial_sl = float(meta.get("initial_sl") or current_sl or 0.0)
-            risk_dist = abs(entry - initial_sl)
-            be_trigger_r = float(override_cfg.get("be_trigger_r", 0.65))
-            be_lock_r = float(override_cfg.get("be_lock_r", 0.15))
-            if risk_dist > 0.0 and not pos.breakeven_activated:
-                if pos.direction == "buy":
-                    profit_distance = current_price - entry
-                    if profit_distance >= (be_trigger_r * risk_dist):
-                        be_sl = entry + (be_lock_r * risk_dist)
-                        if be_sl > current_sl:
-                            new_sl = be_sl
-                            reason = f"be_triggered metals_m15_be65 (+{be_lock_r:.2f}R @ +{be_trigger_r:.2f}R)"
-                elif pos.direction == "sell":
-                    profit_distance = entry - current_price
-                    if profit_distance >= (be_trigger_r * risk_dist):
-                        be_sl = entry - (be_lock_r * risk_dist)
-                        if current_sl <= 0 or be_sl < current_sl:
-                            new_sl = be_sl
-                            reason = f"be_triggered metals_m15_be65 (+{be_lock_r:.2f}R @ +{be_trigger_r:.2f}R)"
-            if new_sl is None:
+            cand_sl, cand_reason = compute_r_ratchet_stop(
+                direction=pos.direction,
+                entry_price=entry,
+                initial_sl=initial_sl,
+                current_sl=current_sl,
+                favorable_price=current_price,
+                override_cfg=override_cfg,
+            )
+            if cand_sl is None:
                 return None
+            new_sl = cand_sl
+            reason = cand_reason
         else:
             if atr <= 0:
                 return None
@@ -574,10 +556,10 @@ class ClientOrderEmulator:
                 success = await self._dispatch_sl_modification(pos.ticket, new_sl, reason, pos.analysis_id)
                 if success:
                     pos.current_sl = new_sl
-                    pos.last_sl_update = datetime.now(timezone.utc).timestamp()
-                    if "be_triggered" in reason:
+                    pos.last_sl_update = clock.now().timestamp()
+                    if "be_triggered" in reason or "r_ratchet" in reason:
                         pos.breakeven_activated = True
-                    if "trailing_stop" in reason:
+                    if "trailing_stop" in reason or "r_ratchet" in reason:
                         pos.trailing_activated = True
                         pos.breakeven_activated = True
                 else:
