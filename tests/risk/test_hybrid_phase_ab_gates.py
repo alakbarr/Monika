@@ -608,8 +608,10 @@ async def test_reactive_graph_and_execution_node_withhold_discount_and_forward_t
     mock_sched._execution_service = mock_sched.execution_service
     mock_sched._get_symbol_paper_stats = AsyncMock(return_value={"blocked": False})
 
+    fixed_active_utc = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
     with (
         patch("monika.application.graph.nodes.execution_node.get_session", _rg_ctx),
+        patch("monika.application.graph.nodes.execution_node.clock.now", return_value=fixed_active_utc),
         patch(
             "monika.application.analysis.calculators.unified_threshold_calculator.compute_unified_confluence_threshold",
             AsyncMock(return_value=(10, "ssot_10")),

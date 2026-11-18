@@ -304,6 +304,8 @@ async def test_position_sizer_streak_scaling_and_min_lot_rejection(mock_session)
     sizer = PositionSizer()
     mock_repo = AsyncMock()
     mock_repo.get_loss_streak.return_value = 4  # Streak >= 3
+    mock_repo.get_latest_timesfm_forecast.return_value = None
+    mock_repo.get_recent_price_bars.return_value = []
 
     with patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value=mock_repo):
         # Small equity where scaled lot drops below 0.01 min_lot

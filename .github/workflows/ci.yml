@@ -49,6 +49,12 @@ jobs:
         run: |
           lint-imports
 
+      - name: Run Domain Purity AST Guards
+        env:
+          PYTHONPATH: src
+        run: |
+          python tests/architecture/test_layer_contracts.py
+
       - name: Verify Documentation Synchronization
         run: |
           python scripts/generate_ast_docs.py --check
