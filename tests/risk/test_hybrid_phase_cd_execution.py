@@ -622,3 +622,70 @@ async def test_connors_rsi2_reads_d1_asset_market_snapshot_and_runner_polls_open
     assert count == 1
     snap_d1 = MarketSnapshotService.get_instance().get_snapshot("#MSFT", "D1")
     assert snap_d1 is not None and snap_d1.indicators.get("ask") == pytest.approx(200.04)
+
+
+@pytest.mark.asyncio
+async def test_check_correlation_exposure_uses_normalized_risk_units_not_max_lot(db_session):
+    """High max_lot_per_symbol (100.0) must not inflate DynamicCorrelationMatrix heat 100x past correlation_limit."""
+    from unittest.mock import patch
+
+    from monika.domain.risk.position_sizing import SizingResult
+    from monika.domain.risk.risk_gate import RiskGate
+
+    settings = {
+        "trading": {
+            "decision_mode": "hybrid",
+            "allow_hedging": False,
+            "risk": {
+                "risk_percent_per_trade": 2.0,
+                "max_lot_per_symbol": 100.0,
+                "correlation_limit": 3,
+                "correlation_threshold": 0.65,
+                "max_portfolio_heat_pct": 21.5,
+            },
+        }
+    }
+    gate = RiskGate(settings=settings, mt5_client=None)
+    existing_xau = [{"symbol": "XAUUSD", "direction": "sell", "volume": 0.04, "risk_pct": 1.5}]
+    sizing_ok = SizingResult(
+        symbol="XAUUSD",
+        direction="sell",
+        entry_price=2600.0,
+        stop_loss=2630.0,
+        take_profit=2540.0,
+        account_equity=10000.0,
+        risk_percent=2.0,
+        risk_amount_usd=200.0,
+        sl_distance_price=30.0,
+        sl_distance_pips=300.0,
+        pip_value_per_lot=10.0,
+        raw_lots=0.066,
+        recommended_lots=0.06,
+        rr_ratio=2.0,
+        is_valid=True,
+    )
+    corr_pair = {"XAUUSD": {"XAUUSD": 1.0}}
+    with patch.object(gate.dynamic_correlation_matrix, "get_matrix", AsyncMock(return_value=corr_pair)):
+        ok_two, reason_two = await gate.check_correlation_exposure(
+            db_session,
+            "XAUUSD",
+            "sell",
+            volume=0.06,
+            simulated_positions=existing_xau,
+            sizing=sizing_ok,
+            account_equity=10000.0,
+        )
+        assert ok_two is True, f"Orthogonal 2nd XAUUSD falsely inflated with max_lot=100: {reason_two}"
+
+        over_positions = [{"symbol": "XAUUSD", "direction": "sell", "volume": 0.05, "risk_pct": 2.0} for _ in range(3)]
+        ok_four, reason_four = await gate.check_correlation_exposure(
+            db_session,
+            "XAUUSD",
+            "sell",
+            volume=0.05,
+            simulated_positions=over_positions,
+            sizing=sizing_ok,
+            account_equity=10000.0,
+        )
+        assert ok_four is False
+        assert "Correlated exposure limit exceeded" in reason_four

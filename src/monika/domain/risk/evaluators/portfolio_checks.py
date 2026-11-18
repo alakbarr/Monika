@@ -504,7 +504,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 pos_list.append(
                     {
                         "symbol": str(p_sym),
-                        "volume": _risk_unit_for_pos(str(p_sym), float(p_vol), raw_pos=pos) * max_lot,
+                        "volume": _risk_unit_for_pos(str(p_sym), float(p_vol), raw_pos=pos),
                         "direction": str(p_dir),
                     }
                 )
@@ -524,7 +524,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 candidate_pos = {
                     "symbol": symbol,
                     "direction": direction,
-                    "volume": cand_risk_unit * max_lot,
+                    "volume": cand_risk_unit,
                 }
                 all_positions = pos_list + [candidate_pos]
                 symbols = list(set([p["symbol"] for p in all_positions]))
