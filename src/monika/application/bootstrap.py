@@ -390,6 +390,7 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
             register_risk_hook_emitter,
             register_strategy_factor_family_resolver,
             register_timesfm_alpha_calculator,
+            register_unified_threshold_calculator,
         )
         from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 
@@ -412,6 +413,12 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
         from monika.application.analysis.calculators.adaptive_policy import AdaptiveRiskPolicy
 
         register_adaptive_risk_policy_factory(lambda settings=None: AdaptiveRiskPolicy(settings=settings or {}))
+
+        from monika.application.analysis.calculators.unified_threshold_calculator import (
+            compute_unified_confluence_threshold,
+        )
+
+        register_unified_threshold_calculator(compute_unified_confluence_threshold)
 
         from monika.application.analysis.strategies.evidence_store import EvidenceStore
 

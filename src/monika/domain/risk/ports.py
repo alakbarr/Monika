@@ -220,6 +220,7 @@ class RiskPortRegistry:
     notifier: Any | None = None
     session_factory: Any | None = None
     data_freshness_validator: Any | None = None
+    unified_threshold_calculator: Any | None = None
 
     @classmethod
     def reset(cls) -> None:
@@ -239,6 +240,7 @@ class RiskPortRegistry:
         cls.notifier = None
         cls.session_factory = None
         cls.data_freshness_validator = None
+        cls.unified_threshold_calculator = None
 
 
 def register_data_freshness_validator(validator: Any) -> None:
@@ -402,6 +404,16 @@ def get_default_adaptive_risk_policy(settings: dict[str, Any] | None = None) -> 
     return None
 
 
+def register_unified_threshold_calculator(fn: Any) -> None:
+    """Register unified confluence threshold calculator coroutine from application layer."""
+    RiskPortRegistry.unified_threshold_calculator = fn
+
+
+def get_default_unified_threshold_calculator() -> Any:
+    """Returns registered unified confluence threshold calculator coroutine or None."""
+    return RiskPortRegistry.unified_threshold_calculator
+
+
 def register_evidence_store_factory(factory: Any) -> None:
     """Register evidence store factory from application layer."""
     RiskPortRegistry.evidence_store_factory = factory
@@ -433,6 +445,8 @@ _BUILTIN_FACTOR_FAMILIES: dict[str, str] = {
     "connors_rsi2_equity": "mean_reversion_equity",
     "asia_brk_metals": "breakout_metals",
     "metals_donchian_trend": "trend_metals",
+    "london_gold_breakout": "trend_metals",
+    "ai_confluence": "ai_discretionary",
 }
 
 

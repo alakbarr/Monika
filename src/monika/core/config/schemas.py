@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, Field, SecretStr, model_validator
 
 from monika.core.config.risk_defaults import (
+    DEFAULT_AI_RISK_MULTIPLIER,
+    DEFAULT_ALLOW_HEDGING,
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
     DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT,
@@ -47,9 +49,10 @@ class RiskConfig(SubscriptableConfig):
     max_daily_drawdown_percent: float | None = Field(default=DEFAULT_MAX_DAILY_DRAWDOWN_PERCENT, ge=0.5, le=15.0)
     max_weekly_drawdown_percent: float | None = Field(default=DEFAULT_MAX_WEEKLY_DRAWDOWN_PERCENT, ge=1.0, le=25.0)
     max_concurrent_positions: int | None = Field(default=5, ge=1, le=50)
-    us_equity_max_concurrent: int | None = Field(default=12, ge=1, le=30)
+    us_equity_max_concurrent: int | None = Field(default=12, ge=0, le=30)
     metals_max_concurrent: int | None = Field(default=2, ge=1, le=6)
     metals_risk_multiplier: float | None = Field(default=1.5, ge=0.5, le=3.0)
+    ai_risk_multiplier: float | None = Field(default=DEFAULT_AI_RISK_MULTIPLIER, ge=0.1, le=1.5)
     slot_decay_weights: list[float] | None = None
     max_portfolio_heat_pct: float | None = Field(default=4.0, ge=0.5, le=25.0)
     max_daily_trades: int | None = Field(default=10, ge=1, le=100)
@@ -189,6 +192,7 @@ class IndicatorsConfig(SubscriptableConfig):
 class TradingConfig(SubscriptableConfig):
     strategy_profile: str | None = Field(default="ai_only")
     decision_mode: Literal["ai_only", "hybrid", "quant_profile"] | None = Field(default="ai_only")
+    allow_hedging: bool | None = Field(default=DEFAULT_ALLOW_HEDGING)
     cost_mode: str | None = "standard"
     auto_execute: bool | None = False
     auto_execute_min_confluence: int | None = Field(default=DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE, ge=1, le=20)

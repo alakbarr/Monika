@@ -17,6 +17,46 @@ QUANT_SCORECARD_KEY = "quant_scorecard"
 QUANT_SCORECARD_VERSION = 1
 
 _QUANT_DECISION_SOURCES = ("edge_registry",)
+AI_DISCRETIONARY_SLOT = "ai_confluence"
+_AI_DECISION_SOURCES = frozenset(
+    {
+        "llm_stage2",
+        "llm_debate",
+        "langgraph_stage2",
+        "ai_confluence",
+        "point_in_time_pipeline",
+        "ai_agent",
+    }
+)
+
+
+def resolve_effective_strategy_slot(
+    source_strategy_id: str | None,
+    decision_source: str | None = None,
+) -> str | None:
+    """Resolve canonical slot ownership for duplicate, cooldown, and hedging guards.
+
+    Discretionary AI analyses map to the single canonical ``"ai_confluence"``
+    slot even when historical DB rows left ``source_strategy_id=None`` or stored
+    an arbitrary playbook label, while unknown/manual ``(None, None)`` rows
+    return ``None`` so callers fail closed as a symbol-wide blocker.
+    """
+    dec = str(decision_source or "").strip().lower()
+    if dec in _AI_DECISION_SOURCES and not is_quantitative_source(dec) and not is_concordant_source(dec):
+        return AI_DISCRETIONARY_SLOT
+    if isinstance(source_strategy_id, str):
+        cleaned = source_strategy_id.strip()
+        if cleaned:
+            return cleaned
+    return None
+
+
+def is_ai_discretionary_source(
+    source_strategy_id: str | None = None,
+    decision_source: str | None = None,
+) -> bool:
+    """Return True when the trade resolves to the canonical AI discretionary slot."""
+    return resolve_effective_strategy_slot(source_strategy_id, decision_source) == AI_DISCRETIONARY_SLOT
 
 
 def is_quantitative_source(decision_source: str | None) -> bool:
@@ -276,13 +316,16 @@ def validate_quant_scorecard(
 
 
 __all__ = [
+    "AI_DISCRETIONARY_SLOT",
     "QUANT_SCORECARD_KEY",
     "QUANT_SCORECARD_VERSION",
     "attach_quant_scorecard",
     "build_quant_scorecard",
     "evaluate_analysis_scorecard",
     "extract_quant_scorecard",
+    "is_ai_discretionary_source",
     "is_concordant_source",
     "is_quantitative_source",
+    "resolve_effective_strategy_slot",
     "validate_quant_scorecard",
 ]

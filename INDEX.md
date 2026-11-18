@@ -949,6 +949,8 @@
 #### `quant_scorecard.py` - *Explicit, persisted scorecard for quantitative (non-LLM) trade proposals.*
 - **Path**: [`src/monika/core/risk/quant_scorecard.py`](src/monika/core/risk/quant_scorecard.py)
 - **Top-Level Functions**:
+  - `resolve_effective_strategy_slot(source_strategy_id: str | None, decision_source: str | None) -> str | None`: Resolve canonical slot ownership for duplicate, cooldown, and hedging guards.
+  - `is_ai_discretionary_source(source_strategy_id: str | None, decision_source: str | None) -> bool`: Return True when the trade resolves to the canonical AI discretionary slot.
   - `is_quantitative_source(decision_source: str | None) -> bool`: Return True when a decision source is a quantitative (non-LLM) proposal.
   - `is_concordant_source(decision_source: str | None) -> bool`: Return True for the concordant source (LLM and quant agreed).
   - `evaluate_analysis_scorecard() -> tuple[bool, str]`: Single source of truth for the analysis scorecard requirement.
@@ -4936,6 +4938,8 @@
   - `async emit_risk_hook(hook_name: str) -> None`: Safely emit a risk lifecycle hook via registered emitter.
   - `register_adaptive_risk_policy_factory(factory: Any) -> None`: Register adaptive risk policy factory from application layer.
   - `get_default_adaptive_risk_policy(settings: dict[str, Any] | None) -> Any`: Returns registered default AdaptiveRiskPolicy instance or None.
+  - `register_unified_threshold_calculator(fn: Any) -> None`: Register unified confluence threshold calculator coroutine from application layer.
+  - `get_default_unified_threshold_calculator() -> Any`: Returns registered unified confluence threshold calculator coroutine or None.
   - `register_evidence_store_factory(factory: Any) -> None`: Register evidence store factory from application layer.
   - `get_default_evidence_store() -> Any`: Returns registered EvidenceStore instance or None.
   - `register_copula_tail_risk_fitter(fitter: Any) -> None`: Register Archimedean copula tail risk fitting function from application layer.

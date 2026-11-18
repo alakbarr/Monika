@@ -6,6 +6,7 @@ learning:
 trading:
   strategy_profile: ai_only
   decision_mode: ai_only
+  allow_hedging: false
   cost_mode: standard
   stage1_self_consistency_enabled: true
   caveman_mode: true
@@ -93,6 +94,7 @@ trading:
     dynamic_risk_max_pct: 1.0
     dynamic_risk_lookback_trades: 20
     risk_percent_per_trade: 1.0
+    ai_risk_multiplier: 1.0
     min_rr_ratio: 1.5
     max_daily_drawdown_percent: 4.0
     max_concurrent_positions: 5
