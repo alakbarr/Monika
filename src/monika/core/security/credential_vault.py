@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -31,18 +32,28 @@ logger = logging.getLogger("monika.core.security.credential_vault")
 # Immutable freeze flag evaluated at import time to prevent prompt injection manipulation
 _REDACT_ENABLED: bool = True
 
-# Exact-byte FIFO redaction buffer for dynamic credential scrubbing
-_VAULT_REDACTION_VALUES: collections.deque = collections.deque(maxlen=1000)
+# Exact-byte FIFO redaction buffer for dynamic credential scrubbing (protected by _REDACTION_LOCK)
+_REDACTION_LOCK = threading.RLock()
+_VAULT_REDACTION_VALUES: collections.deque[str] = collections.deque(maxlen=1000)
+_GLOBAL_REDACTION_VERSION: int = 0
+
+_REDACTED_MARKER_RE = re.compile(r"\*\*\*\[REDACTED\]\*\*\*|\[REDACTED(?:_[A-Z0-9_]+)?\]")
 
 # Common API key and credential patterns
 SECRET_PATTERNS = [
     re.compile(r"sk-ant-[a-zA-Z0-9_\-]{20,}"),  # Anthropic
+    re.compile(r"sk-[a-f0-9]{32}"),  # DeepSeek 32-hex
     re.compile(r"sk-[a-zA-Z0-9_\-]{20,}"),  # OpenAI
     re.compile(r"oc_sk_[A-Za-z0-9_\-]{12,}"),  # OpenCode Console / Go / Zen
     re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]+"),  # JWTs
     re.compile(r"AIza[0-9A-Za-z\-_]{20,}"),  # Google Gemini
     re.compile(r"gsk_[a-zA-Z0-9_\-]{20,}"),  # Groq
-    re.compile(r"(password|passwd|pwd|token|api_key|secret)\s*[:=]\s*['\"]?([^'\"\s,}&]+)", re.IGNORECASE),
+    re.compile(r"tvly-[a-zA-Z0-9_\-]{20,}|\btvly-key-[a-zA-Z0-9_\-]{16,}"),  # Tavily
+    re.compile(r"(?:(?<=bot)|\b)[0-9]{8,10}:[a-zA-Z0-9_\-]{35}\b"),  # Telegram Bot Token
+    re.compile(
+        r"(password|passwd|pwd|token|api_key|secret)\s*[:=]\s*['\"]?(?!\[REDACTED|%(?:\([^)]+\))?[#0\- +]*(?:\d+|\*)?(?:\.\d+)?[hlL]?[diouxXeEfFgGcrs](?=['\"\r\n\s,}&]|$))([^'\"\s,}&]+)",
+        re.IGNORECASE,
+    ),
 ]
 
 
@@ -173,24 +184,49 @@ class _EncryptedFileVault:
     """
 
     def __init__(self, vault_path: Path | None = None):
-        if vault_path is None:
-            from monika.core.paths import DATA_DIR
-
-            base_dir = DATA_DIR / "vault"
-            self.vault_path = base_dir / "vault.enc"
-            self.key_path = base_dir / "vault.key"
-        else:
-            self.vault_path = vault_path
-            self.key_path = self.vault_path.with_suffix(".key")
-
+        self._explicit_vault_path: Path | None = vault_path
+        self._explicit_key_path: Path | None = vault_path.with_suffix(".key") if vault_path is not None else None
         self._fernet = None
         self._raw_key: bytes | None = None
         self._initialized: bool = False
+        self._initialized_path: Path | None = None
+        self._lock = threading.RLock()
+
+    @property
+    def vault_path(self) -> Path:
+        if self._explicit_vault_path is not None:
+            return self._explicit_vault_path
+        from monika.core.paths import get_data_dir
+
+        return get_data_dir() / "vault" / "vault.enc"
+
+    @vault_path.setter
+    def vault_path(self, value: Path | None) -> None:
+        self._explicit_vault_path = value
+
+    @property
+    def key_path(self) -> Path:
+        if self._explicit_key_path is not None:
+            return self._explicit_key_path
+        if self._explicit_vault_path is not None:
+            return self._explicit_vault_path.with_suffix(".key")
+        from monika.core.paths import get_data_dir
+
+        return get_data_dir() / "vault" / "vault.key"
+
+    @key_path.setter
+    def key_path(self, value: Path | None) -> None:
+        self._explicit_key_path = value
 
     def _ensure_initialized(self) -> None:
-        if not self._initialized:
-            self._init_backend()
-            self._initialized = True
+        with self._lock:
+            current_path = self.vault_path
+            if not self._initialized or self._initialized_path != current_path:
+                self._fernet = None
+                self._raw_key = None
+                self._init_backend()
+                self._initialized = True
+                self._initialized_path = current_path
 
     @staticmethod
     def _restrict_file_permissions(path: Path) -> None:
@@ -253,6 +289,12 @@ class _EncryptedFileVault:
         except Exception as e:
             logger.debug(f"EncryptedFileVault init skipped: {e}")
 
+    def _derive_v2_subkeys(self) -> tuple[bytes, bytes]:
+        assert self._raw_key is not None
+        enc_key = hmac.new(self._raw_key, b"v2:enc", hashlib.sha256).digest()
+        mac_key = hmac.new(self._raw_key, b"v2:mac", hashlib.sha256).digest()
+        return enc_key, mac_key
+
     def _encrypt(self, plaintext: str) -> bytes:
         self._ensure_initialized()
         data = plaintext.encode("utf-8")
@@ -262,30 +304,66 @@ class _EncryptedFileVault:
         if not self._raw_key:
             return b""
 
-        # Authenticated CTR-Mode Keystream Fallback (Random Nonce + HMAC)
+        # Authenticated CTR-Mode Keystream Fallback (domain-separated HKDF-like subkeys)
         import secrets
 
+        enc_key, mac_key = self._derive_v2_subkeys()
         nonce = secrets.token_bytes(16)
         keystream = bytearray()
         counter = 0
         while len(keystream) < len(data):
-            keystream.extend(hmac.new(self._raw_key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest())
+            keystream.extend(hmac.new(enc_key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest())
             counter += 1
         cipher = bytes(b ^ keystream[i] for i, b in enumerate(data))
-        tag = hmac.new(self._raw_key, nonce + cipher, hashlib.sha256).digest()
-        return nonce + tag + cipher
+        tag = hmac.new(mac_key, b"v2:" + nonce + cipher, hashlib.sha256).digest()
+        return b"v2:" + nonce + tag + cipher
 
     def _decrypt(self, ciphertext: bytes) -> str | None:
         self._ensure_initialized()
         if not ciphertext or not self._raw_key:
             return None
+
+        # Fernet ciphertexts always begin with base64-encoded version byte 0x80 ("gAAAAA"):
+        # never silently downgrade a failed Fernet payload to legacy keystream fallback.
+        if ciphertext.startswith(b"gAAAAA"):
+            if self._fernet is None:
+                logger.error("Fernet ciphertext encountered but Fernet backend is unavailable.")
+                return None
+            try:
+                return self._fernet.decrypt(ciphertext).decode("utf-8")
+            except Exception:
+                logger.error("Fernet vault ciphertext failed authentication/decryption!")
+                return None
+
+        if ciphertext.startswith(b"v2:"):
+            if len(ciphertext) < 51:
+                return None
+            enc_key, mac_key = self._derive_v2_subkeys()
+            nonce = ciphertext[3:19]
+            tag = ciphertext[19:51]
+            cipher = ciphertext[51:]
+            expected_tag = hmac.new(mac_key, b"v2:" + nonce + cipher, hashlib.sha256).digest()
+            if not hmac.compare_digest(tag, expected_tag):
+                logger.error("Vault v2 ciphertext authentication tag mismatch!")
+                return None
+            keystream = bytearray()
+            counter = 0
+            while len(keystream) < len(cipher):
+                keystream.extend(hmac.new(enc_key, nonce + counter.to_bytes(4, "big"), hashlib.sha256).digest())
+                counter += 1
+            plain = bytes(b ^ keystream[i] for i, b in enumerate(cipher))
+            try:
+                return plain.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                return None
+
         if self._fernet is not None:
             try:
                 return self._fernet.decrypt(ciphertext).decode("utf-8")
             except Exception:
                 pass
 
-        # Authenticated CTR-Mode Keystream Fallback Decrypt
+        # Legacy non-Fernet CTR-Mode Keystream Decrypt (backward compatibility)
         if len(ciphertext) < 48:
             # Check legacy 32-byte tag format
             if len(ciphertext) >= 32:
@@ -375,9 +453,13 @@ class CredentialVault:
 
     def __init__(self, target_prefix: str | None = None):
         self.target_prefix = target_prefix or self.TARGET_PREFIX
+        self._lock = threading.RLock()
         self._mem_store: dict[str, str] = {}
         self._registered_secrets: set[str] = set()
         self._opaque_handles: dict[str, str] = {}  # handle -> key
+        self._exact_cache_key: tuple[int, int] | None = None
+        self._exact_cache_re: re.Pattern[str] | None = None
+        self._local_redaction_version: int = 0
         self._win_mgr = _WindowsCredManager()
         self._file_vault = _EncryptedFileVault()
 
@@ -393,33 +475,39 @@ class CredentialVault:
         is_mutable_oauth = key.startswith("OAUTH_")
 
         # 1. In-memory cache (bypass for mutable OAuth keys so cross-process refreshes stay visible)
-        if not is_mutable_oauth and key in self._mem_store:
-            val = self._mem_store[key]
-            self.register_secret(val)
-            return val
+        if not is_mutable_oauth:
+            with self._lock:
+                if key in self._mem_store:
+                    val = self._mem_store[key]
+                    self.register_secret(val)
+                    return val
 
         # 2. Windows Credential Manager
         if self._win_mgr.available:
             target = f"{self.target_prefix}{key}"
             val = self._win_mgr.read_credential(target)
             if val is not None:
-                self._mem_store[key] = val
-                self.register_secret(val)
+                with self._lock:
+                    self._mem_store[key] = val
+                    self.register_secret(val)
                 return val
 
         # 3. Encrypted File Vault
         file_store = self._file_vault.load_store()
         if key in file_store:
             val = file_store[key]
-            self._mem_store[key] = val
-            self.register_secret(val)
+            with self._lock:
+                self._mem_store[key] = val
+                self.register_secret(val)
             return val
 
         # 3b. In-memory fallback for mutable OAuth keys (e.g., persist_to_os=False in tests)
-        if is_mutable_oauth and key in self._mem_store:
-            val = self._mem_store[key]
-            self.register_secret(val)
-            return val
+        if is_mutable_oauth:
+            with self._lock:
+                if key in self._mem_store:
+                    val = self._mem_store[key]
+                    self.register_secret(val)
+                    return val
 
         # 4. Environment variables
         env_val = os.environ.get(key)
@@ -439,8 +527,9 @@ class CredentialVault:
         if not key or value is None:
             return False
 
-        self._mem_store[key] = value
-        self.register_secret(value)
+        with self._lock:
+            self._mem_store[key] = value
+            self.register_secret(value)
 
         success = True
         if persist_to_os:
@@ -455,13 +544,15 @@ class CredentialVault:
         return success
 
     def delete_secret(self, key: str) -> bool:
-        """Remove a secret from memory and OS/file vaults."""
+        """Remove a secret from memory and OS/file vaults, plus unreferenced redaction cache."""
         removed = False
-        if key in self._mem_store:
-            val = self._mem_store.pop(key)
-            if val in self._registered_secrets:
-                self._registered_secrets.remove(val)
-            removed = True
+        removed_values: list[str] = []
+
+        with self._lock:
+            if key in self._mem_store:
+                val = self._mem_store.pop(key)
+                removed_values.append(val)
+                removed = True
 
         if self._win_mgr.available:
             target = f"{self.target_prefix}{key}"
@@ -470,9 +561,25 @@ class CredentialVault:
 
         store = self._file_vault.load_store()
         if key in store:
-            store.pop(key)
+            removed_val = store.pop(key)
+            if removed_val:
+                removed_values.append(removed_val)
             self._file_vault.save_store(store)
             removed = True
+
+        if removed_values:
+            global _GLOBAL_REDACTION_VERSION
+            with self._lock, _REDACTION_LOCK:
+                remaining_mem = set(self._mem_store.values())
+                for val in removed_values:
+                    if val and val not in remaining_mem:
+                        self._registered_secrets.discard(val)
+                        while val in _VAULT_REDACTION_VALUES:
+                            _VAULT_REDACTION_VALUES.remove(val)
+                self._local_redaction_version += 1
+                _GLOBAL_REDACTION_VERSION += 1
+                self._exact_cache_key = None
+                self._exact_cache_re = None
 
         return removed
 
@@ -483,39 +590,65 @@ class CredentialVault:
         """
         h = hashlib.sha256(f"{self.target_prefix}:{key}".encode("utf-8")).hexdigest()[:12]
         handle = f"vault_handle_{h}"
-        self._opaque_handles[handle] = key
+        with self._lock:
+            self._opaque_handles[handle] = key
         return handle
 
     def resolve_opaque_handle(self, handle: str) -> str | None:
         """Resolve an opaque handle back to its secret value server-side."""
-        if handle in self._opaque_handles:
-            key = self._opaque_handles[handle]
+        with self._lock:
+            key = self._opaque_handles.get(handle)
+        if key is not None:
             return self.get_secret(key)
         return None
+
+    def clear_redaction_cache(self) -> None:
+        """Clear registered redaction strings for this vault instance."""
+        with self._lock:
+            self._registered_secrets.clear()
+            self._local_redaction_version += 1
+            self._exact_cache_key = None
+            self._exact_cache_re = None
 
     def register_secret(self, value: str) -> None:
         """Register a secret string in exact-byte and pattern masking buffers."""
         if value and len(value) >= 4:
-            self._registered_secrets.add(value)
-            _VAULT_REDACTION_VALUES.append(value)
+            global _GLOBAL_REDACTION_VERSION
+            with self._lock, _REDACTION_LOCK:
+                self._registered_secrets.add(value)
+                _VAULT_REDACTION_VALUES.append(value)
+                self._local_redaction_version += 1
+                _GLOBAL_REDACTION_VERSION += 1
+                self._exact_cache_key = None
+                self._exact_cache_re = None
+
+    def _get_exact_redaction_regex(self) -> re.Pattern[str] | None:
+        with self._lock, _REDACTION_LOCK:
+            cache_key = (self._local_redaction_version, _GLOBAL_REDACTION_VERSION)
+            if self._exact_cache_key == cache_key:
+                return self._exact_cache_re
+            all_secrets = sorted(
+                set(self._registered_secrets) | set(_VAULT_REDACTION_VALUES),
+                key=len,
+                reverse=True,
+            )
+            compiled = re.compile("|".join(re.escape(s) for s in all_secrets)) if all_secrets else None
+            self._exact_cache_key = cache_key
+            self._exact_cache_re = compiled
+            return compiled
 
     def mask_sensitive(self, text: str) -> str:
-        """Mask all registered secrets, dynamic exact-bytes, and regex patterns."""
+        """Mask structured regex patterns first, then exact registered secrets outside markers."""
         if not _REDACT_ENABLED or not text:
             return text
 
         masked = str(text)
 
-        # 1. Mask exact registered secrets (deduplicated & sorted by length descending)
-        all_secrets = sorted(set(self._registered_secrets) | set(_VAULT_REDACTION_VALUES), key=len, reverse=True)
-        for secret in all_secrets:
-            if secret in masked:
-                masked = masked.replace(secret, "***[REDACTED]***")
-
-        # 2. Mask known regex key patterns
+        # 1. Mask known structured regex key patterns FIRST so short exact-byte secrets
+        #    do not tear long tokens (e.g. Telegram bot tokens) before pattern matching.
         for pattern in SECRET_PATTERNS:
 
-            def _replace_match(m):
+            def _replace_match(m: re.Match[str]) -> str:
                 full_m = m.group(0)
                 if "[REDACTED" in full_m or "***[REDACTED]***" in full_m:
                     return full_m
@@ -525,6 +658,20 @@ class CredentialVault:
                 return "***[REDACTED]***"
 
             masked = pattern.sub(_replace_match, masked)
+
+        # 2. Mask exact registered secrets in non-redacted segments using a single compiled regex pass
+        exact_re = self._get_exact_redaction_regex()
+        if exact_re is not None:
+            parts: list[str] = []
+            pos = 0
+            for marker_match in _REDACTED_MARKER_RE.finditer(masked):
+                if marker_match.start() > pos:
+                    parts.append(exact_re.sub("***[REDACTED]***", masked[pos : marker_match.start()]))
+                parts.append(marker_match.group(0))
+                pos = marker_match.end()
+            if pos < len(masked):
+                parts.append(exact_re.sub("***[REDACTED]***", masked[pos:]))
+            masked = "".join(parts)
 
         return masked
 
@@ -591,3 +738,18 @@ def create_opaque_handle(key: str) -> str:
 def resolve_opaque_handle(handle: str) -> str | None:
     """Resolve opaque handle to plaintext secret."""
     return vault.resolve_opaque_handle(handle)
+
+
+def reset_redaction_state_for_testing(*, clear_mem_store: bool = True) -> None:
+    """Reset volatile global/vault redaction state cleanly between tests."""
+    global _GLOBAL_REDACTION_VERSION
+    with vault._lock, _REDACTION_LOCK:
+        _VAULT_REDACTION_VALUES.clear()
+        vault._registered_secrets.clear()
+        vault._opaque_handles.clear()
+        if clear_mem_store:
+            vault._mem_store.clear()
+        vault._local_redaction_version += 1
+        _GLOBAL_REDACTION_VERSION += 1
+        vault._exact_cache_key = None
+        vault._exact_cache_re = None

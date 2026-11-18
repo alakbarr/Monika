@@ -1,8 +1,18 @@
-import sys
-from monika.core.config.audit_settings_keys import audit_keys, flatten_dict
+import importlib.util
+from pathlib import Path
+
+
+def _load_audit_script():
+    script_path = Path(__file__).resolve().parents[2] / "scripts" / "audit_settings_keys.py"
+    spec = importlib.util.spec_from_file_location("scripts_audit_settings_keys", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def test_flatten_dict_nested():
+    mod = _load_audit_script()
     data = {
         "a": 1,
         "b": {
@@ -12,7 +22,7 @@ def test_flatten_dict_nested():
             },
         },
     }
-    flat = flatten_dict(data)
+    flat = mod.flatten_dict(data)
     assert flat == {
         "a": 1,
         "b.c": 2,
@@ -20,14 +30,7 @@ def test_flatten_dict_nested():
     }
 
 
-def test_audit_settings_keys_importable_without_scripts_in_syspath(monkeypatch):
-    # Ensure importing without 'scripts' directory in sys.path succeeds
-    filtered_path = [p for p in sys.path if not p.endswith("scripts")]
-    monkeypatch.setattr(sys, "path", filtered_path)
-
-    import monika.core.config.audit_settings_keys as mod
-
-    assert hasattr(mod, "flatten_dict")
-    assert hasattr(mod, "audit_keys")
+def test_audit_settings_keys_script_exports():
+    mod = _load_audit_script()
     assert callable(mod.flatten_dict)
     assert callable(mod.audit_keys)

@@ -153,18 +153,48 @@ class MT5ConnectionMixin(MT5MixinBase):
                     metrics.set_gauge("mt5_secondary_connected", 1.0 if self.active_gateway == "secondary" else 0.0)
                 except Exception:
                     pass
+            else:
+                try:
+                    from monika.core.telemetry.metrics_exporter import metrics
+
+                    metrics.set_gauge("active_gateway_is_primary", 0.0)
+                    metrics.set_gauge("mt5_primary_connected", 0.0)
+                    metrics.set_gauge("mt5_secondary_connected", 0.0)
+                except Exception:
+                    pass
             return success
         except MT5ProfileMismatchError as pe:
             logger.critical(f"MT5 [{self.active_gateway.upper()}] Profile Mismatch: {pe}")
             self._connected = False
+            try:
+                from monika.core.telemetry.metrics_exporter import metrics
+
+                metrics.set_gauge("mt5_primary_connected", 0.0)
+                metrics.set_gauge("mt5_secondary_connected", 0.0)
+            except Exception:
+                pass
             raise
         except (ConnectionError, TimeoutError) as ce:
             logger.error(f"MT5 [{self.active_gateway.upper()}] Connection failed or timed out: {ce}")
             self._connected = False
+            try:
+                from monika.core.telemetry.metrics_exporter import metrics
+
+                metrics.set_gauge("mt5_primary_connected", 0.0)
+                metrics.set_gauge("mt5_secondary_connected", 0.0)
+            except Exception:
+                pass
             return False
         except Exception as e:
             logger.error(f"MT5 [{self.active_gateway.upper()}] Init unexpectedly failed: {e}")
             self._connected = False
+            try:
+                from monika.core.telemetry.metrics_exporter import metrics
+
+                metrics.set_gauge("mt5_primary_connected", 0.0)
+                metrics.set_gauge("mt5_secondary_connected", 0.0)
+            except Exception:
+                pass
             return False
 
     async def failover_to_secondary(self) -> bool:

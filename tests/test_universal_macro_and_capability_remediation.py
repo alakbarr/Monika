@@ -32,7 +32,7 @@ from monika.application.analysis.tools.handlers.trade_intel import (
     handle_generate_docx_report,
     handle_generate_pptx_deck,
 )
-from monika.core.analytics.chart_generator import generate_smc_candlestick_chart
+from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
 import json
 from unittest.mock import MagicMock, AsyncMock
 

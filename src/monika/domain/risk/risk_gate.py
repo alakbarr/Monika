@@ -516,9 +516,9 @@ class RiskGate(
         effective_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source) or source_strategy_id
 
         if not is_backtest:
-            from monika.core.paths import DATA_DIR
+            from monika.core.paths import get_data_dir
 
-            flag_file = DATA_DIR / "kill_switch.flag"
+            flag_file = get_data_dir() / "kill_switch.flag"
             if flag_file.exists():
                 return RiskVerdict(
                     approved=False,

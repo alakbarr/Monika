@@ -218,7 +218,7 @@ async def _cmd_resume(args: Any) -> int:
 
     from monika.core import paths as core_paths
 
-    flag_active = (core_paths.DATA_DIR / "kill_switch.flag").exists()
+    flag_active = (core_paths.get_data_dir() / "kill_switch.flag").exists()
     if flag_active and not getattr(args, "clear_kill_switch", False):
         console.print(
             f"{stamp_err('BLOCKED')} Emergency disk kill_switch.flag is active. "
@@ -277,7 +277,7 @@ async def _cmd_unsuspend(args: Any) -> int:
     ok = False
 
     async with cli_main.get_session() as session:
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.paper_tracker import PaperTracker
 
         tracker = PaperTracker()
         if is_all or not sym:

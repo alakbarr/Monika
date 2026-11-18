@@ -362,8 +362,8 @@ class TestNewsWatcher:
     @pytest.mark.asyncio
     @patch("asyncio.sleep", new_callable=AsyncMock)
     @patch("monika.application.scheduler.news_watcher.get_session")
-    @patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused", new_callable=AsyncMock)
-    @patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused", new_callable=AsyncMock)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False)
     async def test_trigger_reanalysis_budget_paused_suppresses_runs(
         self, mock_cached_paused, mock_is_paused, mock_get_sess, mock_sleep, settings
     ):
@@ -393,9 +393,9 @@ class TestNewsWatcher:
     @pytest.mark.asyncio
     @patch("asyncio.sleep", new_callable=AsyncMock)
     @patch("monika.application.scheduler.news_watcher.get_session")
-    @patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused", new_callable=AsyncMock)
-    @patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False)
-    @patch("monika.core.analytics.cost_tracker.CostTracker.evaluate_budget", new_callable=AsyncMock)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused", new_callable=AsyncMock)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.evaluate_budget", new_callable=AsyncMock)
     async def test_trigger_reanalysis_near_budget_filters_idle_assets(
         self,
         mock_eval_budget,
@@ -478,9 +478,9 @@ class TestNewsWatcher:
     @pytest.mark.asyncio
     @patch("asyncio.sleep", new_callable=AsyncMock)
     @patch("monika.application.scheduler.news_watcher.get_session")
-    @patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused", new_callable=AsyncMock)
-    @patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False)
-    @patch("monika.core.analytics.cost_tracker.CostTracker.evaluate_budget", new_callable=AsyncMock)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused", new_callable=AsyncMock)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False)
+    @patch("monika.infrastructure.database.cost_tracker.CostTracker.evaluate_budget", new_callable=AsyncMock)
     async def test_trigger_reanalysis_weekly_near_budget_filters_idle_assets(
         self,
         mock_eval_budget,

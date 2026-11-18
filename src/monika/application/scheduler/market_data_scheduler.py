@@ -21,7 +21,7 @@ from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.core.validation.data_validator import is_crypto_symbol, is_forex_market_closed
+from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
 from monika.application.services.market_structure_service import (
     MarketStructureService as MarketStructureAnalyzer,
 )
@@ -68,7 +68,7 @@ class MarketDataScheduler:
         """Determine NYSE D1 ingestion window ('open' post-09:30 ET, 'close' post-16:00 ET) or None."""
         from zoneinfo import ZoneInfo
 
-        from monika.core.validation.data_validator import _is_nyse_holiday
+        from monika.application.validation.data_validator import _is_nyse_holiday
 
         et_dt = now_utc.astimezone(ZoneInfo("America/New_York"))
         if et_dt.weekday() >= 5 or _is_nyse_holiday(et_dt.date()):

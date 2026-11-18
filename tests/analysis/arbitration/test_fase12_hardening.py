@@ -11,7 +11,7 @@ from monika.application.analysis.debate.deterministic_risk import (
 from monika.application.analysis.evaluation.decision_quality import DecisionQualityEvaluator
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
 from monika.application.analysis.strategies.decay_monitor import StrategyDecayMonitor
-from monika.core.calibration.confidence_calibrator import fit_platt_scaling
+from monika.application.calibration.confidence_calibrator import fit_platt_scaling
 from monika.core.calibration.cot_thresholds import get_cot_extreme_thresholds, cot_extreme_score
 from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 from tests.conftest import create_mock_async_session

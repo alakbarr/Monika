@@ -222,6 +222,22 @@ class AgentLifecycleMixin:
         global_startup_watchdog.report_progress("component_initialization", lease_seconds=60.0)
         self._init_components()
 
+        # Configure optional OTLP tracing export from settings.yaml
+        try:
+            from monika.core.telemetry.tracing.otlp_exporter import global_otlp_exporter
+
+            obs_cfg = self.settings.get("observability", {}) if isinstance(self.settings, dict) else {}
+            otlp_cfg = obs_cfg.get("otlp", {}) if isinstance(obs_cfg, dict) else {}
+            if isinstance(otlp_cfg, dict):
+                global_otlp_exporter.configure(
+                    enabled=bool(otlp_cfg.get("enabled", False)),
+                    endpoint=otlp_cfg.get("endpoint"),
+                    batch_size=otlp_cfg.get("batch_size"),
+                    flush_interval_s=otlp_cfg.get("flush_interval_s"),
+                )
+        except Exception as otlp_err:
+            logger.warning(f"[OTLP] Failed to configure OTLP exporter at startup: {otlp_err}")
+
         # Connect MT5 / Broker Gateway Adapter
         global_startup_watchdog.report_progress("broker_connection", lease_seconds=45.0)
         try:
@@ -248,16 +264,25 @@ class AgentLifecycleMixin:
         # Start recovery AFTER MT5 connected
         self._recovery_task = asyncio.create_task(self._post_restart_recovery())
 
-        # Non-blocking crash-recovery scan for pending TurnJournals & RepairLedger
+        # Non-blocking crash-recovery scan for pending TurnJournals, TurnMarkers & RepairLedger
         try:
             from monika.application.agent.harness.turn_journal import get_turn_journal
+            from monika.core.primitives.turn_marker import TurnMarkerManager
             from monika.infrastructure.database.repair_ledger import RepairLedger
             from monika.infrastructure.database.session_db_wal import SessionDbWal
 
             journal_res = await asyncio.to_thread(get_turn_journal().recover_pending_journals)
+            interrupted_marker = await asyncio.to_thread(TurnMarkerManager().check_interrupted)
+            if interrupted_marker is not None:
+                logger.warning(
+                    f"[Recovery] Detected interrupted {interrupted_marker.task_type} marker "
+                    f"(session={interrupted_marker.session_id}, symbol={interrupted_marker.symbol}, "
+                    f"attempts={interrupted_marker.attempts})."
+                )
             repair_res = await asyncio.to_thread(lambda: RepairLedger(SessionDbWal()).run_all_repairs())
             logger.info(
                 f"[Recovery] TurnJournal={journal_res.get('broker_reconciliation_required', False)}, "
+                f"TurnMarker={interrupted_marker.session_id if interrupted_marker else 'none'}, "
                 f"RepairLedger={repair_res.get('total_repairs', 0)}"
             )
         except Exception as rec_err:
@@ -615,6 +640,14 @@ class AgentLifecycleMixin:
         except Exception as e:
             logger.warning(f"  [WARN] TelegramBot stop failed: {e}")
 
+        # Flush and stop OTLP trace exporter cleanly
+        try:
+            from monika.core.telemetry.tracing.otlp_exporter import global_otlp_exporter
+
+            global_otlp_exporter.shutdown()
+        except Exception as otlp_stop_err:
+            logger.debug(f"OTLP exporter shutdown failed (non-fatal): {otlp_stop_err}")
+
         # Write shutdown activity log
         try:
             await self._activity_log.system(
@@ -663,7 +696,7 @@ class AgentLifecycleMixin:
 
         # Flush and stop batched telemetry before closing DB pool
         try:
-            from monika.core.telemetry.batched_sink import disable_batched_telemetry
+            from monika.infrastructure.database.telemetry_sinks import disable_batched_telemetry
 
             await disable_batched_telemetry()
             logger.info("  [OK] Batched telemetry flushed and closed")

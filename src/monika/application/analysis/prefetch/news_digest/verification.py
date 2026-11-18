@@ -846,7 +846,9 @@ Respond JSON array of objects:
         if breaking_pct > 20:
             logger.warning(f"[NewsClassification] RATE ANOMALY: {breaking_pct:.0f}% item BREAKING (ambang: 20%).")
             try:
-                from monika.core.analytics.news_classification_tracker import compute_news_classification_calibration
+                from monika.application.analytics.news_classification_tracker import (
+                    compute_news_classification_calibration,
+                )
                 from monika.infrastructure.database.models import SystemConfig
 
                 calib = await compute_news_classification_calibration(session, days_back=3)

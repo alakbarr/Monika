@@ -77,34 +77,9 @@ class InMemoryTraceStore:
             if sink is not None:
                 await sink.persist_spans(to_flush)
                 return len(to_flush)
-        except Exception:
-            pass
-
-        try:
-            import uuid
-            from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.database.models import TradingEvent
-
-            count = 0
-            async with get_session() as session:
-                for span in to_flush:
-                    event = TradingEvent(
-                        id=str(uuid.uuid4()),
-                        event_type="trace.span_evicted",
-                        correlation_id=span.trace_id,
-                        causation_id=span.parent_span_id,
-                        payload=span.to_dict(),
-                        actor="trace_store",
-                        ts_created=datetime.now(UTC),
-                    )
-                    session.add(event)
-                    count += 1
-                await session.commit()
-            logger.debug(f"[TraceStore] Persisted {count} evicted trace spans to DB.")
-            return count
         except Exception as e:
-            logger.debug(f"[TraceStore] Could not persist evicted spans to DB: {e}")
-            return 0
+            logger.debug(f"[TraceStore] Could not persist evicted spans via sink: {e}")
+        return 0
 
     def search_spans(
         self,

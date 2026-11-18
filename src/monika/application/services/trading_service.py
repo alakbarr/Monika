@@ -895,9 +895,9 @@ class TradingService:
         await session.commit()
 
         # Ensure physical disk kill switch flag is removed
-        from monika.core.paths import DATA_DIR
+        from monika.core.paths import get_data_dir
 
-        disk_flag = DATA_DIR / "kill_switch.flag"
+        disk_flag = get_data_dir() / "kill_switch.flag"
         if disk_flag.exists():
             try:
                 disk_flag.unlink(missing_ok=True)

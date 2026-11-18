@@ -572,7 +572,7 @@ class SignalArbitrator:
 
             # Skenario A: Sinyal Searah (Concordant Agreement)
             if q_dir in ("buy", "sell") and q_dir == l_dir:
-                from monika.core.calibration.confidence_calibrator import get_calibrated_confidence
+                from monika.application.calibration.confidence_calibrator import get_calibrated_confidence
 
                 # Kalibrasi kepercayaan LLM sebelum pooling dengan probabilitas quant
                 l_calibrated = await get_calibrated_confidence(session, l_conf) if session else l_conf

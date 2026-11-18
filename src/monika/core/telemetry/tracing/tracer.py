@@ -92,6 +92,10 @@ class Span:
             error=self.error,
         )
         global_trace_store.record_span(record)
+        from monika.core.telemetry.tracing.otlp_exporter import global_otlp_exporter
+
+        if global_otlp_exporter.is_enabled:
+            global_otlp_exporter.export_span(record.to_dict())
 
     def __enter__(self):
         self._token_span_id = _current_span_id.set(self.span_id)

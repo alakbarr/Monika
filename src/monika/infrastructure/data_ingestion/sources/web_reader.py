@@ -11,15 +11,21 @@ Useful for deep research, earnings calls, economic reports, and news verificatio
 """
 
 import asyncio
-import ipaddress
 import logging
 import re
-import socket
 from typing import Any, Dict, Optional
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
 from bs4 import BeautifulSoup
+
+from monika.core.security.ssrf_guard import (
+    SSRFPinningResolver,
+    SSRFViolationError,
+    async_validate_request_url,
+    is_ip_private_or_reserved,
+    validate_request_url,
+)
 
 logger = logging.getLogger("TradingAgent.WebReader")
 
@@ -82,18 +88,7 @@ def is_challenge_or_empty(status: int, content: str = "", html: str = "") -> boo
 
 def is_prohibited_ip(ip_str: str) -> bool:
     """Check if IP address is loopback, private, link-local, multicast, or reserved."""
-    try:
-        ip = ipaddress.ip_address(ip_str)
-        return (
-            ip.is_loopback
-            or ip.is_private
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        )
-    except ValueError:
-        return True
+    return is_ip_private_or_reserved(ip_str)
 
 
 async def validate_url_ip(url: str) -> Optional[str]:
@@ -102,27 +97,10 @@ async def validate_url_ip(url: str) -> Optional[str]:
     loopback, or cloud-metadata IPs. Returns None if safe, or error message string if prohibited.
     """
     try:
-        parsed = urlparse(url)
-        if parsed.scheme not in ("http", "https"):
-            return f"Invalid or prohibited URL scheme: '{parsed.scheme}'"
-        if parsed.port and parsed.port not in (80, 443, 8080, 8443):
-            return f"Prohibited port: {parsed.port}"
-        hostname = parsed.hostname
-        if not hostname:
-            return "Missing hostname in URL"
-
-        loop = asyncio.get_running_loop()
-        addr_info = await loop.getaddrinfo(hostname, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM)
-        if not addr_info:
-            return f"Could not resolve host '{hostname}'"
-
-        for entry in addr_info:
-            sockaddr = entry[4]
-            ip_str = str(sockaddr[0])
-            if is_prohibited_ip(ip_str):
-                return f"SSRF blocked: Host '{hostname}' resolves to prohibited IP ({ip_str})"
-
+        await async_validate_request_url(url)
         return None
+    except SSRFViolationError as ssrf_err:
+        return f"SSRF blocked: {ssrf_err}"
     except Exception as e:
         return f"DNS resolution failed: {e}"
 
@@ -151,22 +129,10 @@ class WebReader:
     def _read_url_with_browser_sync(self, url: str) -> Optional[Dict[str, Any]]:
         """Synchronously opens Chromium via BaseScraper, waits for load, and extracts HTML."""
         try:
-            parsed = urlparse(url)
-            if parsed.scheme not in ("http", "https"):
-                logger.warning(f"WebReader browser blocked invalid scheme: {parsed.scheme}")
-                return None
-            if parsed.port and parsed.port not in (80, 443, 8080, 8443):
-                logger.warning(f"WebReader browser blocked prohibited port: {parsed.port}")
-                return None
-            hostname = parsed.hostname
-            if not hostname:
-                return None
-            addr_info = socket.getaddrinfo(hostname, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM)
-            for entry in addr_info:
-                ip_str = str(entry[4][0])
-                if is_prohibited_ip(ip_str):
-                    logger.warning(f"WebReader browser SSRF blocked: {hostname} -> {ip_str}")
-                    return None
+            url = validate_request_url(url)
+        except SSRFViolationError as ssrf_err:
+            logger.warning(f"WebReader browser SSRF blocked for {url}: {ssrf_err}")
+            return None
         except Exception as e:
             logger.warning(f"WebReader browser DNS validation error for {url}: {e}")
             return None
@@ -329,7 +295,12 @@ class WebReader:
                         "engine": "http",
                     }
 
-                async with aiohttp.ClientSession(timeout=self.timeout, headers=DEFAULT_HEADERS) as session:
+                connector = aiohttp.TCPConnector(resolver=SSRFPinningResolver())
+                async with aiohttp.ClientSession(
+                    connector=connector,
+                    timeout=self.timeout,
+                    headers=DEFAULT_HEADERS,
+                ) as session:
                     async with session.get(current_url, allow_redirects=False) as response:
                         if response.status in (301, 302, 303, 307, 308):
                             location = response.headers.get("Location")

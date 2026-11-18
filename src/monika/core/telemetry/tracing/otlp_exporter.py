@@ -8,15 +8,40 @@ Exports spans in OTLP/HTTP JSON format to any OTel-compatible backend
 ponytail: No-op when disabled. Single class, no heavy framework dependencies.
 """
 
+from __future__ import annotations
+
 import asyncio
+from collections import deque
 import json
 import logging
 import threading
-import time
-from collections import deque
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Set
+from urllib.parse import urlparse
+
+from monika.core.security.ssrf_guard import SSRFPinningResolver, validate_request_url
 
 logger = logging.getLogger("TradingAgent.OTLPExporter")
+
+_OTLP_ALLOWED_PORTS = {80, 443, 4317, 4318, 8080, 8443}
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _is_loopback_endpoint(endpoint: str) -> bool:
+    parsed = urlparse((endpoint or "").strip())
+    host = (parsed.hostname or "").strip().rstrip(".").lower()
+    if host in _LOOPBACK_HOSTS and parsed.scheme.lower() in ("http", "https"):
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+        return 1 <= port <= 65535
+    return False
+
+
+def _validate_otlp_endpoint(endpoint: str) -> str:
+    clean = (endpoint or "").strip()
+    if not clean:
+        raise ValueError("OTLP endpoint cannot be empty")
+    if _is_loopback_endpoint(clean):
+        return clean
+    return validate_request_url(clean, allowed_ports=_OTLP_ALLOWED_PORTS)
 
 
 class OTLPSpanExporter:
@@ -30,17 +55,19 @@ class OTLPSpanExporter:
         enabled: bool = False,
     ):
         self._endpoint = endpoint
-        self._batch_size = batch_size
-        self._flush_interval = flush_interval_s
-        self._enabled = enabled
+        self._batch_size = max(1, int(batch_size))
+        self._flush_interval = max(0.5, float(flush_interval_s))
+        self._enabled = bool(enabled)
         self._buffer: deque = deque(maxlen=5000)
         self._lock = threading.Lock()
+        self._stop_event = threading.Event()
         self._flush_thread: threading.Thread | None = None
         self._inflight_tasks: Set[asyncio.Task[Any]] = set()
 
         if self._enabled:
+            self._endpoint = _validate_otlp_endpoint(self._endpoint)
             self._start_flush_thread()
-            logger.info(f"[OTLPExporter] Enabled, exporting to {endpoint}")
+            logger.info(f"[OTLPExporter] Enabled, exporting to {self._endpoint}")
         else:
             logger.debug("[OTLPExporter] Disabled (observability.otlp.enabled = false)")
 
@@ -48,7 +75,50 @@ class OTLPSpanExporter:
     def is_enabled(self) -> bool:
         return self._enabled
 
-    def export_span(self, span_dict: dict[str, Any]):
+    def configure(
+        self,
+        *,
+        enabled: bool | None = None,
+        endpoint: str | None = None,
+        batch_size: int | None = None,
+        flush_interval_s: float | None = None,
+    ) -> None:
+        """Dynamically reconfigure OTLP exporter at daemon startup or settings reload."""
+        was_enabled = self._enabled
+        if was_enabled:
+            self.shutdown()
+
+        with self._lock:
+            if endpoint is not None:
+                self._endpoint = endpoint.strip() or self._endpoint
+            if batch_size is not None:
+                self._batch_size = max(1, int(batch_size))
+            if flush_interval_s is not None:
+                self._flush_interval = max(0.5, float(flush_interval_s))
+            target_enabled = self._enabled if enabled is None else bool(enabled)
+            if target_enabled:
+                self._endpoint = _validate_otlp_endpoint(self._endpoint)
+            self._enabled = target_enabled
+
+        if self._enabled:
+            self._start_flush_thread()
+            logger.info(f"[OTLPExporter] Configured and enabled, exporting to {self._endpoint}")
+        else:
+            logger.debug("[OTLPExporter] Configured in disabled state")
+
+    def shutdown(self) -> None:
+        """Stop background flush worker and flush pending spans synchronously."""
+        with self._lock:
+            self._enabled = False
+            thread = self._flush_thread
+            self._flush_thread = None
+        self._stop_event.set()
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
+        if len(self._buffer) > 0:
+            self._flush()
+
+    def export_span(self, span_dict: dict[str, Any]) -> None:
         """Queue a span for export. No-op if disabled."""
         if not self._enabled:
             return
@@ -82,7 +152,7 @@ class OTLPSpanExporter:
         }
 
     async def flush_async(self) -> bool:
-        """Non-blocking OTLP/HTTP export via aiohttp with 5s timeout."""
+        """Non-blocking OTLP/HTTP export via aiohttp with SSRF pinning and 5s timeout."""
         with self._lock:
             if not self._buffer:
                 return True
@@ -90,11 +160,15 @@ class OTLPSpanExporter:
         try:
             import aiohttp
 
+            endpoint = _validate_otlp_endpoint(self._endpoint)
             payload = self._build_payload(batch)
+            connector = (
+                None if _is_loopback_endpoint(endpoint) else aiohttp.TCPConnector(resolver=SSRFPinningResolver())
+            )
             async with asyncio.timeout(5.0):
-                async with aiohttp.ClientSession() as session:
+                async with aiohttp.ClientSession(connector=connector) as session:
                     async with session.post(
-                        self._endpoint,
+                        endpoint,
                         json=payload,
                         headers={"Content-Type": "application/json"},
                     ) as resp:
@@ -111,7 +185,7 @@ class OTLPSpanExporter:
         attrs = []
         for k, v in span.get("attributes", {}).items():
             if isinstance(v, bool):
-                val_dict = {"boolValue": v}
+                val_dict: dict[str, Any] = {"boolValue": v}
             elif isinstance(v, int):
                 val_dict = {"intValue": str(v)}
             elif isinstance(v, float):
@@ -135,7 +209,7 @@ class OTLPSpanExporter:
             },
         }
 
-    def _flush(self):
+    def _flush(self) -> None:
         with self._lock:
             if not self._buffer:
                 return
@@ -143,20 +217,10 @@ class OTLPSpanExporter:
         try:
             import urllib.request
 
-            payload = {
-                "resourceSpans": [
-                    {
-                        "resource": {
-                            "attributes": [
-                                {"key": "service.name", "value": {"stringValue": "monika"}},
-                            ]
-                        },
-                        "scopeSpans": [{"spans": batch}],
-                    }
-                ]
-            }
+            endpoint = _validate_otlp_endpoint(self._endpoint)
+            payload = self._build_payload(batch)
             req = urllib.request.Request(
-                self._endpoint,
+                endpoint,
                 data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
@@ -167,11 +231,13 @@ class OTLPSpanExporter:
         except Exception as e:
             logger.debug(f"[OTLPExporter] Export error (non-fatal): {e}")
 
-    def _start_flush_thread(self):
-        def _loop():
-            while self._enabled:
-                time.sleep(self._flush_interval)
-                self._flush()
+    def _start_flush_thread(self) -> None:
+        self._stop_event.clear()
+
+        def _loop() -> None:
+            while self._enabled and not self._stop_event.wait(self._flush_interval):
+                if self._enabled:
+                    self._flush()
 
         self._flush_thread = threading.Thread(target=_loop, daemon=True, name="otlp-flush")
         self._flush_thread.start()

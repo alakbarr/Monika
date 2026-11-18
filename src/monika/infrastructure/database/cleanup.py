@@ -419,7 +419,7 @@ async def run_post_cleanup_maintenance(engine: Optional[AsyncEngine] = None, for
                 market_closed = False
                 try:
                     from monika.core.primitives import clock
-                    from monika.core.validation.data_validator import is_forex_market_closed
+                    from monika.core.validation.market_calendar import is_forex_market_closed
 
                     now_utc = clock.now()
                     market_closed = is_forex_market_closed(now_utc)

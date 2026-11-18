@@ -27,7 +27,7 @@ class BatchOrchestratorMixin(_RunnerMixinBase):
         Fixes race condition where NewsWatcher/TriggerChecker/PositionExitReviewer call
         run_one() concurrently on the same instance and read stale cross-cycle values.
         """
-        from monika.core.calibration.confidence_calibrator import get_calibrated_confidence
+        from monika.application.calibration.confidence_calibrator import get_calibrated_confidence
         from monika.infrastructure.database.models import FundamentalBrief
 
         try:

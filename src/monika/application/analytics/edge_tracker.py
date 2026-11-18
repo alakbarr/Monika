@@ -15,69 +15,14 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.core.analytics.trade_metrics import binomial_confidence_interval, is_trade_win
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.infrastructure.database.models import PaperTradeRecord, SystemConfig
 
 logger = logging.getLogger("TradingAgent.EdgeTracker")
 
 
-def binomial_confidence_interval(wins: int, total: int, confidence: float = 0.95) -> tuple[float, float]:
-    """Wilson score interval untuk win rate confidence interval."""
-    if total == 0:
-        return (0.0, 1.0)
-
-    z = 1.96 if confidence == 0.95 else 1.645  # z-score
-    p_hat = wins / total
-
-    denominator = 1 + z**2 / total
-    center = (p_hat + z**2 / (2 * total)) / denominator
-    margin = (z * math.sqrt(p_hat * (1 - p_hat) / total + z**2 / (4 * total**2))) / denominator
-    return (max(0.0, center - margin), min(1.0, center + margin))
-
-
 __all__ = ["binomial_confidence_interval", "is_trade_win", "compute_edge_status"]
-
-
-def is_trade_win(r) -> bool:
-    """Evaluasi apakah record trade adalah WIN (berdasarkan PnL positif atau exit reason yang menguntungkan).
-    Mendukung objek ORM (PaperTradeRecord), class instance, dan mapping/dict.
-    """
-    if r is None:
-        return False
-
-    # 1. Ekstraksi nilai pnl_pct, realized_pnl, exit_reason
-    if isinstance(r, dict):
-        pnl = r.get("pnl_pct")
-        pnl_usd = r.get("realized_pnl")
-        exit_reason = r.get("exit_reason", "")
-    else:
-        pnl = getattr(r, "pnl_pct", None)
-        pnl_usd = getattr(r, "realized_pnl", None)
-        exit_reason = getattr(r, "exit_reason", "")
-
-    # 2. Cek pnl_pct (mendukung int, float, dan Decimal)
-    if isinstance(pnl, (int, float, Decimal)):
-        try:
-            val = float(pnl)
-            if not math.isnan(val) and val != 0:
-                return val > 0
-        except ValueError, TypeError:
-            pass
-
-    # 3. Cek realized_pnl (mendukung int, float, dan Decimal)
-    if isinstance(pnl_usd, (int, float, Decimal)):
-        try:
-            val_usd = float(pnl_usd)
-            if not math.isnan(val_usd) and val_usd != 0:
-                return val_usd > 0
-        except ValueError, TypeError:
-            pass
-
-    # 4. Jika pnl bernilai 0.0 atau None, fallback ke exit_reason
-    if isinstance(exit_reason, str):
-        return exit_reason in ("tp_hit", "partial_tp")
-
-    return False
 
 
 async def compute_edge_status(session: AsyncSession) -> dict:

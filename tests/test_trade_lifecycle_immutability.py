@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, Position, PriceOHLCV
 
 

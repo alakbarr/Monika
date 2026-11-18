@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 @pytest.mark.asyncio
 async def test_paper_trade_detection(db_session):
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
     from monika.infrastructure.database.models import PaperTradeRecord
     from sqlalchemy import select
 

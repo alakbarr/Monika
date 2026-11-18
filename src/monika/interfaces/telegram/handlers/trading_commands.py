@@ -408,7 +408,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_unauthorized(update)
         if not self._is_admin(update):
             return await self._reject_non_admin(update)
-        from monika.core.analytics.cost_tracker import CostTracker
+        from monika.infrastructure.database.cost_tracker import CostTracker
         from monika.domain.risk.risk_gate import RiskGate
         from monika.infrastructure.database.db import get_session
 
@@ -436,7 +436,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
         if not self._is_admin(update):
             return await self._reject_non_admin(update)
 
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.paper_tracker import PaperTracker
         from monika.infrastructure.database.db import get_session
 
         tracker = PaperTracker(self.settings)
@@ -511,7 +511,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             return
 
         target = ctx.args[0].strip().upper()
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.paper_tracker import PaperTracker
         from monika.infrastructure.database.db import get_session
 
         tracker = PaperTracker(self.settings)

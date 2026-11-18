@@ -16,6 +16,12 @@ DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE: float = 0.60
 DEFAULT_MIN_VERIFIABLE_CONFLUENCE: int = 4
 DEFAULT_AI_RISK_MULTIPLIER: float = 1.0
 DEFAULT_ALLOW_HEDGING: bool = False
+DEFAULT_VIX_THRESHOLDS: dict[str, int] = {
+    "normal": 20,
+    "caution": 25,
+    "defensive": 30,
+    "pause": 40,
+}
 
 
 def _merge_config_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
@@ -57,5 +63,6 @@ __all__ = [
     "DEFAULT_MIN_VERIFIABLE_CONFLUENCE",
     "DEFAULT_AI_RISK_MULTIPLIER",
     "DEFAULT_ALLOW_HEDGING",
+    "DEFAULT_VIX_THRESHOLDS",
     "get_timesfm_config",
 ]

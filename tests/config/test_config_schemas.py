@@ -147,25 +147,38 @@ def test_m3_m4_complete_schemas_and_return_model():
 
 
 def test_subscriptable_config_dict_mapping_parity():
-    """Verify SubscriptableConfig provides complete dict-like mapping access."""
-    data = {"max_daily_drawdown_percent": 3.5, "max_weekly_drawdown_percent": 7.0, "custom_extra_key": "active_val"}
-    cfg = RiskConfig.model_validate(data)
-    assert cfg["max_daily_drawdown_percent"] == 3.5
-    assert cfg.get("max_weekly_drawdown_percent") == 7.0
-    assert cfg.get("non_existent", "fallback") == "fallback"
-    assert "max_daily_drawdown_percent" in cfg
-    assert "custom_extra_key" in cfg
-    assert "totally_missing" not in cfg
+    """Verify RiskConfig rejects extra keys (extra='forbid') while SubscriptableConfig keeps dict-like mapping parity."""
+    from pydantic import ConfigDict
+    from monika.core.config.schemas import SubscriptableConfig
 
-    # Test keys, values, items
-    keys = cfg.keys()
+    class _DynamicSubscriptable(SubscriptableConfig):
+        model_config = ConfigDict(extra="allow")
+        max_daily_drawdown_percent: float = 3.5
+
+    # RiskConfig must reject unknown keys strictly (A4)
+    with pytest.raises(ValidationError):
+        RiskConfig.model_validate({"max_daily_drawdown_percent": 3.5, "custom_extra_key": "active_val"})
+
+    valid_cfg = RiskConfig.model_validate({"max_daily_drawdown_percent": 3.5, "max_weekly_drawdown_percent": 7.0})
+    assert valid_cfg["max_daily_drawdown_percent"] == 3.5
+    assert valid_cfg.get("max_weekly_drawdown_percent") == 7.0
+    assert valid_cfg.get("non_existent", "fallback") == "fallback"
+    assert "max_daily_drawdown_percent" in valid_cfg
+    assert "totally_missing" not in valid_cfg
+
+    dyn_cfg = _DynamicSubscriptable.model_validate(
+        {"max_daily_drawdown_percent": 3.5, "custom_extra_key": "active_val"}
+    )
+    assert dyn_cfg["custom_extra_key"] == "active_val"
+    assert "custom_extra_key" in dyn_cfg
+    keys = dyn_cfg.keys()
     assert "max_daily_drawdown_percent" in keys
     assert "custom_extra_key" in keys
 
-    items = dict(cfg.items())
+    items = dict(dyn_cfg.items())
     assert items["max_daily_drawdown_percent"] == 3.5
     assert items["custom_extra_key"] == "active_val"
-    assert len(cfg.values()) == len(keys)
+    assert len(dyn_cfg.values()) == len(keys)
 
 
 def test_harness_evals_benchmark_schemas():

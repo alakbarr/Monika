@@ -182,8 +182,12 @@ def test_env_sanitizer_redacts_credentials():
     assert "ANTHROPIC_API_KEY" not in clean_env
     assert "DATABASE_URL" not in clean_env
     assert "OPENAI_API_KEY" not in clean_env
+    assert "SAFE_PARAM" not in clean_env
     assert clean_env.get("PATH") == "C:\\Windows\\system32"
-    assert clean_env.get("SAFE_PARAM") == "standard_value"
+
+    explicit_env = sanitize_environment(dirty_env, allowed_keys=("SAFE_PARAM",))
+    assert explicit_env.get("SAFE_PARAM") == "standard_value"
+    assert "OPENAI_API_KEY" not in explicit_env
 
 
 def test_output_spiller_truncation():

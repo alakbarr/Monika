@@ -47,7 +47,7 @@ HARDLINE_BLOCKLIST_PATTERNS = [
     re.compile(r"echo\s+.*\|\s*sudo\s+-S\b", re.IGNORECASE),
     # Direct access to shadow/credentials
     re.compile(
-        r"\b(cat|type|more|less|head|tail|Get-Content|gc)\s+.*(/etc/shadow|/etc/passwd|\.ssh/id_|\.env)\b",
+        r"\b(cat|type|more|less|head|tail|Get-Content|gc)\s+.*(/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|vault\.enc|vault\.key|settings\.yaml)\b",
         re.IGNORECASE,
     ),
     # Interpreter-based secret reads (e.g. python -c "open('.env').read()")
@@ -56,13 +56,13 @@ HARDLINE_BLOCKLIST_PATTERNS = [
         r"\b(?:open|read|read_text|read_bytes|readalltext|readallbytes|opentext|"
         r"readfile|readfilesync|load|loads|require)\b[^\n]*"
         r"(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|"
-        r"id_rsa|id_ed25519|credentials[^\s]*\.json)",
+        r"id_rsa|id_ed25519|credentials[^\s]*\.json|vault\.enc|vault\.key|settings\.yaml)",
         re.IGNORECASE,
     ),
     re.compile(
         r"\b(?:python[0-9.]*|py|node|ruby|perl|php|powershell|pwsh|bash|sh|zsh)\b[^\n]*"
         r"(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|"
-        r"id_rsa|id_ed25519|credentials[^\s]*\.json)[^\n]*"
+        r"id_rsa|id_ed25519|credentials[^\s]*\.json|vault\.enc|vault\.key|settings\.yaml)[^\n]*"
         r"\b(?:open|read|read_text|read_bytes|readalltext|readallbytes|opentext|"
         r"readfile|readfilesync|load|loads|require)\b",
         re.IGNORECASE,
@@ -86,16 +86,16 @@ HARDLINE_BLOCKLIST_PATTERNS = [
     ),
     # .NET Reflection secret access & destructive write
     re.compile(
-        r"\[System\.IO\.File\]::(?:ReadAllText|ReadAllBytes|ReadAllLines|ReadLines|WriteAllText|WriteAllBytes|Delete|OpenText)\b[^\n]*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|id_rsa|id_ed25519|credentials[^\s]*\.json)",
+        r"\[System\.IO\.File\]::(?:ReadAllText|ReadAllBytes|ReadAllLines|ReadLines|WriteAllText|WriteAllBytes|Delete|OpenText)\b[^\n]*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|id_rsa|id_ed25519|credentials[^\s]*\.json|vault\.enc|vault\.key|settings\.yaml)",
         re.IGNORECASE,
     ),
     re.compile(
-        r"\b(?:Clear-Content|Set-Content)\s+.*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|id_rsa|id_ed25519|credentials[^\s]*\.json)",
+        r"\b(?:Clear-Content|Set-Content)\s+.*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|id_rsa|id_ed25519|credentials[^\s]*\.json|vault\.enc|vault\.key|settings\.yaml)",
         re.IGNORECASE,
     ),
     # Advanced wipe / secure deletion
     re.compile(
-        r"\b(?:shred|srm|wipe)\s+.*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|id_rsa|id_ed25519|credentials[^\s]*\.json|/|\\|\*)",
+        r"\b(?:shred|srm|wipe)\s+.*(?:/etc/shadow|/etc/passwd|\.ssh/id_|\.env(?!\.example)|\.pem|\.key|id_rsa|id_ed25519|credentials[^\s]*\.json|vault\.enc|vault\.key|settings\.yaml|/|\\|\*)",
         re.IGNORECASE,
     ),
     # Pipeline destructive deletion
@@ -116,6 +116,9 @@ PROTECTED_TARGETS: set[str] = {
     ".pgpass",
     "authorized_keys",
     "known_hosts",
+    "vault.enc",
+    "vault.key",
+    "settings.yaml",
     "AIAgent_EA.mq5",  # Protected MQL5 EA source code
     "kill_switch.flag",  # Protected emergency kill-switch latch
 }
@@ -126,6 +129,7 @@ PROTECTED_DIRECTORIES: set[str] = {
     ".gnupg",
     ".kube",
     ".docker",
+    "vault",
     "system32",
     "etc",
     "usr",
@@ -172,13 +176,15 @@ def deobfuscate_command(cmd_line: str) -> str:
 
 
 def extract_powershell_encoded_command(cmd_line: str) -> str | None:
-    """Extract and base64-decode PowerShell -EncodedCommand / -enc payload."""
-    match = re.search(
-        r"(?:powershell|pwsh)(?:\.exe)?(?:\s+-[A-Za-z0-9]+)*\s+-(?:e|enc|encodedcommand)\s+([A-Za-z0-9+/=]+)",
-        cmd_line,
+    """Extract and base64-decode PowerShell -e / -enc / -EncodedCommand (quoted, backticked, or unquoted)."""
+    ps_pattern = re.compile(
+        r"(?:powershell|pwsh)(?:\.exe)?(?:\s+[^\s]+)*?\s+['\"]?-(?:e|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand)['\"]?\s+['\"]?([A-Za-z0-9+/=]{4,})['\"]?",
         re.IGNORECASE,
     )
-    if match:
+    for variant in (cmd_line, deobfuscate_command(cmd_line)):
+        match = ps_pattern.search(variant)
+        if not match:
+            continue
         raw_b64 = match.group(1).strip()
         import base64
 
@@ -227,7 +233,15 @@ def is_hardline_blocked_command(cmd_line: str) -> tuple[bool, str]:
 
     encoded_payload = extract_powershell_encoded_command(cmd_line)
     if encoded_payload:
-        candidates.extend([encoded_payload, deobfuscate_command(encoded_payload)])
+        unwrapped_enc = unwrap_command_quotes(encoded_payload)
+        candidates.extend(
+            [
+                encoded_payload,
+                deobfuscate_command(encoded_payload),
+                unwrapped_enc,
+                deobfuscate_command(unwrapped_enc),
+            ]
+        )
 
     for pattern in HARDLINE_BLOCKLIST_PATTERNS:
         for candidate in candidates:
@@ -340,6 +354,8 @@ def is_secret_credential_file(filename: str) -> bool:
         ".git-credentials",
         ".netrc",
         ".pgpass",
+        "vault.enc",
+        "vault.key",
     }:
         return True
     return False

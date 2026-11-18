@@ -189,7 +189,8 @@ async def test_f1_1_signal_arbitrator_dynamic_brier_weighting():
         AsyncMock(return_value=(0.30, 0.70)),
     ):
         with patch(
-            "monika.core.calibration.confidence_calibrator.get_calibrated_confidence", AsyncMock(return_value=0.75)
+            "monika.application.calibration.confidence_calibrator.get_calibrated_confidence",
+            AsyncMock(return_value=0.75),
         ):
             res = await arbitrator.arbitrate(
                 session=mock_session,
@@ -264,7 +265,10 @@ async def test_f1_2_notifier_persistent_disk_outbox(tmp_path):
 @pytest.mark.asyncio
 async def test_f1_3_multi_regime_partitioned_calibration():
     """Verify regime-partitioned Platt calibration fitting and retrieval."""
-    from monika.core.calibration.confidence_calibrator import compute_confidence_calibration, get_calibrated_confidence
+    from monika.application.calibration.confidence_calibrator import (
+        compute_confidence_calibration,
+        get_calibrated_confidence,
+    )
 
     mock_session = create_mock_async_session()
 

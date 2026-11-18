@@ -313,7 +313,7 @@ class TestPerAssetStage:
         "monika.application.analysis.stages.per_asset_stage.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
-    @patch("monika.core.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
+    @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
     async def test_check_data_coherence_for_analysis_success(self, mock_coherence, mock_clock):
         stage = PerAssetStage(get_test_settings())
         mock_session = create_mock_async_session()
@@ -348,7 +348,7 @@ class TestPerAssetStage:
         "monika.application.analysis.stages.per_asset_stage.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
-    @patch("monika.core.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
+    @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
     async def test_check_data_coherence_for_analysis_vix_date_object(self, mock_coherence, mock_clock):
         stage = PerAssetStage(get_test_settings())
         mock_session = create_mock_async_session()
@@ -382,7 +382,7 @@ class TestPerAssetStage:
         "monika.application.analysis.stages.per_asset_stage.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
-    @patch("monika.core.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
+    @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
     async def test_check_data_coherence_for_analysis_vix_stale(self, mock_coherence, mock_clock):
         stage = PerAssetStage(get_test_settings())
         mock_session = create_mock_async_session()
@@ -416,7 +416,7 @@ class TestPerAssetStage:
         "monika.application.analysis.stages.per_asset_stage.clock.now",
         return_value=datetime(2026, 8, 25, 12, 0, 0, tzinfo=timezone.utc),
     )
-    @patch("monika.core.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
+    @patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock)
     async def test_check_data_coherence_for_analysis_missing_vix(self, mock_coherence, mock_clock):
         stage = PerAssetStage(get_test_settings())
         mock_session = create_mock_async_session()

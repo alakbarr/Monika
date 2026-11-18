@@ -186,7 +186,7 @@ class TestCycleScheduler:
     @patch("monika.infrastructure.data_ingestion.sources.fred_treasury_yield.FREDDataFetcher")
     @patch("monika.infrastructure.data_ingestion.sources.cftc_cot.CFTCCOTFetcher")
     @patch("monika.infrastructure.data_ingestion.sources.dxy_yfinance.DXYFetcher")
-    @patch("monika.core.analytics.paper_tracker.PaperTracker")
+    @patch("monika.application.analytics.paper_tracker.PaperTracker")
     async def test_refresh_data_sources(
         self,
         mock_paper_tracker,
@@ -284,21 +284,22 @@ class TestCycleScheduler:
     @pytest.mark.asyncio
     @patch("monika.infrastructure.database.db.get_session")
     @patch(
-        "monika.core.analytics.strategy_edge_tracker.apply_disable_flags", side_effect=Exception("Strategy DB Error")
+        "monika.application.analytics.strategy_edge_tracker.apply_disable_flags",
+        side_effect=Exception("Strategy DB Error"),
     )
     @patch(
-        "monika.core.calibration.cds_threshold_calibrator.run_calibration_if_due",
+        "monika.application.calibration.cds_threshold_calibrator.run_calibration_if_due",
         return_value={"status": "calibrated", "recommendations": ["tighten"]},
     )
     @patch(
-        "monika.core.analytics.adversarial_outcome_tracker.compute_adversarial_check_correlation",
+        "monika.application.analytics.adversarial_outcome_tracker.compute_adversarial_check_correlation",
         side_effect=ImportError("Mock import error"),
     )
     @patch(
-        "monika.core.analytics.news_classification_tracker.compute_news_classification_calibration",
+        "monika.application.analytics.news_classification_tracker.compute_news_classification_calibration",
         return_value={"over_classification_suspected": False},
     )
-    @patch("monika.core.calibration.confidence_calibrator.apply_calibration_correction", return_value=None)
+    @patch("monika.application.calibration.confidence_calibrator.apply_calibration_correction", return_value=None)
     @patch("monika.application.analysis.memory.lesson_consolidator.consolidate_lessons_to_playbook", return_value=None)
     async def test_run_daily_calibrations_fault_tolerance(
         self, mock_consolidate, mock_confidence, mock_news, mock_adv, mock_cds, mock_strategy, mock_db_session, settings

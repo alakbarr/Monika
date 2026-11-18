@@ -368,7 +368,7 @@ async def action_pause_trading(request: Request):
 @require_role(Role.ADMIN)
 async def action_unsuspend_symbols(request: Request):
     """Lift trading suspension on all instruments or specific symbol."""
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
     from monika.infrastructure.database.db import AsyncSessionLocal
 
     try:

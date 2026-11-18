@@ -454,7 +454,7 @@ class PointInTimeBacktestEngine:
         from datetime import date as _date
         from zoneinfo import ZoneInfo
 
-        from monika.core.validation.data_validator import _is_nyse_holiday
+        from monika.application.validation.data_validator import _is_nyse_holiday
 
         ny_tz = ZoneInfo("America/New_York")
         marks: Dict[datetime, list[bool]] = {}

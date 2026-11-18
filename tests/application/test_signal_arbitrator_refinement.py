@@ -33,7 +33,7 @@ async def test_signal_arbitrator_concordant_flat_risk_multiplier():
 
     mock_session = MagicMock()
     with patch(
-        "monika.core.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
     ) as mock_cal:
         mock_cal.return_value = 0.75
         res = await arbitrator.arbitrate(
@@ -77,7 +77,7 @@ async def test_signal_arbitrator_concordant_preserves_llm_structural_levels_with
 
     mock_session = MagicMock()
     with patch(
-        "monika.core.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
     ) as mock_cal:
         mock_cal.return_value = 0.82
         res = await arbitrator.arbitrate(

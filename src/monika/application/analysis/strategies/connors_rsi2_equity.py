@@ -14,7 +14,7 @@ import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
 from monika.core.paths import get_repo_root
-from monika.core.validation.data_validator import _is_nyse_holiday
+from monika.application.validation.data_validator import _is_nyse_holiday
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 
 logger = logging.getLogger("TradingAgent.ConnorsRsi2Equity")

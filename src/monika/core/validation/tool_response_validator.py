@@ -1,4 +1,5 @@
 import json
+import math
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -65,21 +66,25 @@ class ToolResponseValidator:
         if missing:
             return (result, False, f"Tool {tool_name} missing: {missing}")
 
-        # Numeric range check
+        # Numeric range check (fail closed on missing, non-numeric, or non-finite values)
         path = checks.get("path")
         if path:
             try:
                 curr: Any = result
                 for key in path:
                     curr = curr[key]
+                if isinstance(curr, bool):
+                    raise TypeError("boolean value cannot satisfy numeric range")
                 numeric_val = float(curr)
+                if not math.isfinite(numeric_val):
+                    return (result, False, f"{tool_name} value {numeric_val} at {path} is non-finite")
                 min_v = checks.get("min_value", float("-inf"))
                 max_v = checks.get("max_value", float("inf"))
                 if not (min_v <= numeric_val <= max_v):
                     warning = f"{tool_name} value {numeric_val} outside valid range [{min_v}, {max_v}]"
                     return (result, False, warning)
-            except KeyError, TypeError, ValueError:
-                pass  # Path doesn't exist or not numeric, skip check
+            except (KeyError, TypeError, ValueError) as exc:
+                return (result, False, f"{tool_name} invalid or missing numeric field {path}: {exc}")
 
         # Staleness warning check
         if checks.get("forbidden_stale") and result.get(checks.get("stale_key", "")):

@@ -88,15 +88,27 @@ def get_data_dir() -> Path:
 
 
 def get_logs_dir() -> Path:
-    """Return canonical logs directory, ensuring it exists."""
-    LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    return LOGS_DIR
+    """Return canonical logs directory (respecting MONIKA_LOGS_DIR / MONIKA_HOME), ensuring it exists."""
+    monika_logs_dir = os.environ.get("MONIKA_LOGS_DIR", "").strip()
+    if monika_logs_dir:
+        resolved = Path(monika_logs_dir).resolve()
+    else:
+        monika_home = os.environ.get("MONIKA_HOME", "").strip()
+        resolved = (Path(monika_home).resolve() / "logs") if monika_home else LOGS_DIR
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def get_config_dir() -> Path:
-    """Return canonical config directory, ensuring it exists."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    return CONFIG_DIR
+    """Return canonical config directory (respecting MONIKA_CONFIG_DIR / MONIKA_HOME), ensuring it exists."""
+    monika_config_dir = os.environ.get("MONIKA_CONFIG_DIR", "").strip()
+    if monika_config_dir:
+        resolved = Path(monika_config_dir).resolve()
+    else:
+        monika_home = os.environ.get("MONIKA_HOME", "").strip()
+        resolved = (Path(monika_home).resolve() / "config") if monika_home else CONFIG_DIR
+    resolved.mkdir(parents=True, exist_ok=True)
+    return resolved
 
 
 def get_profiles_dir() -> Path:
@@ -185,25 +197,31 @@ def atomic_write_text(target: Union[str, Path], content: str, encoding: str = "u
 
 
 def resolve_data_path(rel_or_name: str) -> Path:
-    """Resolve a filename or sub-path inside the canonical data directory."""
-    get_data_dir()
+    """Resolve a filename or sub-path safely inside the canonical data directory."""
+    data_root = get_data_dir().resolve()
     clean_name = rel_or_name.replace("\\", "/").replace("trading-agent/data/", "").lstrip("/")
-    target = (DATA_DIR / Path(clean_name)).resolve()
+    target = (data_root / Path(clean_name)).resolve()
+    if not target.is_relative_to(data_root):
+        raise ValueError(f"Path traversal outside data directory rejected: {rel_or_name}")
     if not target.exists():
-        repo_data = (REPO_ROOT / "data" / Path(clean_name)).resolve()
-        if repo_data.exists():
+        repo_root_data = (REPO_ROOT / "data").resolve()
+        repo_data = (repo_root_data / Path(clean_name)).resolve()
+        if repo_data.is_relative_to(repo_root_data) and repo_data.exists():
             return repo_data
     return target
 
 
 def resolve_config_path(rel_or_name: str) -> Path:
-    """Resolve a config filename, checking active config/ first, then repo config/."""
-    get_config_dir()
+    """Resolve a config filename safely inside active config/ first, then repo config/."""
+    cfg_root = get_config_dir().resolve()
     clean_name = rel_or_name.replace("\\", "/").replace("trading-agent/config/", "").lstrip("/")
-    target = (CONFIG_DIR / Path(clean_name)).resolve()
+    target = (cfg_root / Path(clean_name)).resolve()
+    if not target.is_relative_to(cfg_root):
+        raise ValueError(f"Path traversal outside config directory rejected: {rel_or_name}")
     if target.exists():
         return target
-    repo_cfg = (REPO_ROOT / "config" / Path(clean_name)).resolve()
-    if repo_cfg.exists():
+    repo_cfg_root = (REPO_ROOT / "config").resolve()
+    repo_cfg = (repo_cfg_root / Path(clean_name)).resolve()
+    if repo_cfg.is_relative_to(repo_cfg_root) and repo_cfg.exists():
         return repo_cfg
     return target

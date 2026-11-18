@@ -256,7 +256,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         try:
             from sqlalchemy import select
 
-            from monika.core.analytics.chart_generator import generate_candlestick_chart_async
+            from monika.application.analytics.chart_generator import generate_candlestick_chart_async
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import PriceOHLCV
 
@@ -324,7 +324,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         try:
             from sqlalchemy import select
 
-            from monika.core.analytics.chart_generator import generate_smc_candlestick_chart
+            from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import FVGZone, OrderBlock, PriceOHLCV
 

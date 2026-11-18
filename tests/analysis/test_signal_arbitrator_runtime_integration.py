@@ -67,7 +67,9 @@ async def test_signal_arbitrator_concordant_boost_runtime():
 
     from unittest.mock import patch
 
-    with patch("monika.core.calibration.confidence_calibrator.get_calibrated_confidence", AsyncMock(return_value=0.80)):
+    with patch(
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", AsyncMock(return_value=0.80)
+    ):
         res = await arbitrator.arbitrate(
             session=mock_session,
             symbol="EURUSD",

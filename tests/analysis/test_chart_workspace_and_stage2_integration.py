@@ -33,7 +33,7 @@ from monika.application.analysis.calculators.confluence_calculator import calcul
 from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
 from monika.application.analysis.validators.in_harness_grounding import extract_verified_anchors
 from monika.application.services.technical_indicator_service import TechnicalIndicatorService
-from monika.core.analytics.chart_generator import generate_configured_workspace_chart_async
+from monika.application.analytics.chart_generator import generate_configured_workspace_chart_async
 from monika.domain.indicators.technical import (
     CHART_WORKSPACE_PRESETS,
     compute_cvd_series,

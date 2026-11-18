@@ -854,37 +854,15 @@ Monika/
 │       ├── core/
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
-│       │   │   ├── adversarial_outcome_tracker.py
-│       │   │   ├── agent_performance_monitor.py
-│       │   │   ├── analysis_tracker.py
-│       │   │   ├── cds_outcome_tracker.py
-│       │   │   ├── chart_generator.py
-│       │   │   ├── cost_tracker.py
-│       │   │   ├── edge_tracker.py
-│       │   │   ├── models_dev_sync.py
-│       │   │   ├── news_classification_tracker.py
 │       │   │   ├── paper_analytics.py
-│       │   │   ├── paper_suspension.py
-│       │   │   ├── paper_tracker.py
-│       │   │   ├── pdf_report_generator.py
-│       │   │   ├── performance_reviewer.py
-│       │   │   ├── pricing.py
-│       │   │   ├── specialist_tracker.py
-│       │   │   ├── strategy_edge_tracker.py
-│       │   │   ├── token_auditor.py
-│       │   │   └── trade_autopsy.py
+│       │   │   └── pricing.py
 │       │   ├── calibration/
 │       │   │   ├── __init__.py
-│       │   │   ├── cds_threshold_calibrator.py
-│       │   │   ├── confidence_calibrator.py
-│       │   │   ├── cot_thresholds.py
-│       │   │   └── prescreen_calibrator.py
+│       │   │   └── cot_thresholds.py
 │       │   ├── config/
 │       │   │   ├── __init__.py
 │       │   │   ├── atomic_writer.py
-│       │   │   ├── audit_settings_keys.py
 │       │   │   ├── config_manager.py
-│       │   │   ├── config_migrations.py
 │       │   │   ├── env_file_manager.py
 │       │   │   ├── hot_reload.py
 │       │   │   ├── key_validator.py
@@ -984,8 +962,6 @@ Monika/
 │       │   │   ├── ssrf_guard.py
 │       │   │   ├── supply_chain_quarantine.py
 │       │   │   ├── terminal_guard.py
-│       │   │   ├── threat_detector.py
-│       │   │   ├── threat_scanner.py
 │       │   │   └── tool_classification.py
 │       │   ├── serialization/
 │       │   │   ├── __init__.py
@@ -1012,9 +988,7 @@ Monika/
 │       │   │   │   └── tracer.py
 │       │   │   ├── __init__.py
 │       │   │   ├── activity_logger.py
-│       │   │   ├── batched_sink.py
 │       │   │   ├── delegation_live_log.py
-│       │   │   ├── doctor.py
 │       │   │   ├── metrics_exporter.py
 │       │   │   ├── operator_feedback.py
 │       │   │   ├── report_writer.py
@@ -1024,8 +998,6 @@ Monika/
 │       │   │   └── trading_cycle_event_log.py
 │       │   ├── validation/
 │       │   │   ├── __init__.py
-│       │   │   ├── data_temporal_validator.py
-│       │   │   ├── data_validator.py
 │       │   │   ├── indicator_sanitizer.py
 │       │   │   └── tool_response_validator.py
 │       │   ├── __init__.py
@@ -1676,7 +1648,6 @@ Monika/
 │       │   │   ├── idempotency_guard.py
 │       │   │   ├── mt5_client.py
 │       │   │   ├── mt5_compat.py
-│       │   │   ├── paper_tracker.py
 │       │   │   └── rate_throttler.py
 │       │   ├── browser/
 │       │   │   ├── __init__.py
@@ -3492,4 +3463,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3161
+**Total Tracked Directories**: 301 | **Total Tracked Files**: 3132

@@ -166,22 +166,27 @@ def compute_stochastic_polars(
         k_out, d_out = res
         return pl.DataFrame({"stoch_k": k_out, "stoch_d": d_out})
 
-    lowest_l = (
-        h_s.rolling_min(window_size=k_period, min_samples=k_period)
-        if not isinstance(l_s, pl.Series)
-        else l_s.rolling_min(window_size=k_period, min_samples=k_period)
-    )
-    highest_h = (
-        h_s.rolling_max(window_size=k_period, min_samples=k_period)
-        if isinstance(h_s, pl.Series)
-        else pl.Series("high", h_s).rolling_max(window_size=k_period, min_samples=k_period)
-    )
-    denom = highest_h - lowest_l
-    safe_denom = pl.when(denom == 0.0).then(1.0).otherwise(denom)
-
+    l_series = l_s if isinstance(l_s, pl.Series) else pl.Series("low", l_s)
+    h_series = h_s if isinstance(h_s, pl.Series) else pl.Series("high", h_s)
     c_series = c_s if isinstance(c_s, pl.Series) else pl.Series("close", c_s)
-    k = ((c_series - lowest_l) / safe_denom) * 100.0
-    d = k.rolling_mean(window_size=d_period, min_samples=d_period)
+
+    lowest_l = l_series.rolling_min(window_size=k_period, min_samples=k_period)
+    highest_h = h_series.rolling_max(window_size=k_period, min_samples=k_period)
+    denom = highest_h - lowest_l
+    safe_denom = pl.when(pl.col("denom").abs() > 1e-12).then(pl.col("denom")).otherwise(1.0)
+    k = (
+        pl.DataFrame({"c": c_series, "l": lowest_l, "denom": denom})
+        .select(
+            pl.when(pl.col("denom").is_null())
+            .then(None)
+            .when(pl.col("denom").abs() <= 1e-12)
+            .then(50.0)
+            .otherwise(((pl.col("c") - pl.col("l")) / safe_denom) * 100.0)
+        )
+        .to_series()
+        .alias("stoch_k")
+    )
+    d = k.rolling_mean(window_size=d_period, min_samples=d_period).alias("stoch_d")
 
     return pl.DataFrame({"stoch_k": k, "stoch_d": d})
 
@@ -391,9 +396,31 @@ def compute_macd_polars(
 
     ema_fast = close.ewm_mean(span=fast, adjust=False)
     ema_slow = close.ewm_mean(span=slow, adjust=False)
-    macd_line = ema_fast - ema_slow
-    signal_line = macd_line.ewm_mean(span=signal, adjust=False)
-    hist = macd_line - signal_line
+    raw_macd = ema_fast - ema_slow
+    n = len(close)
+    idx = pl.arange(0, n, eager=True)
+    macd_line = (
+        pl.DataFrame({"m": raw_macd, "idx": idx})
+        .select(pl.when(pl.col("idx") >= (slow - 1)).then(pl.col("m")).otherwise(None))
+        .to_series()
+        .alias("macd")
+    )
+
+    sig_tail = macd_line.slice(slow - 1).ewm_mean(span=signal, adjust=False)
+    pad_len = min(slow - 1, n)
+    raw_signal = (
+        pl.concat([pl.Series("s", [None] * pad_len, dtype=pl.Float64), sig_tail.cast(pl.Float64)])
+        if pad_len > 0
+        else sig_tail.cast(pl.Float64)
+    )
+    sig_start = slow + signal - 2
+    signal_line = (
+        pl.DataFrame({"s": raw_signal, "idx": idx})
+        .select(pl.when(pl.col("idx") >= sig_start).then(pl.col("s")).otherwise(None))
+        .to_series()
+        .alias("macd_signal")
+    )
+    hist = (macd_line - signal_line).alias("macd_diff")
 
     return pl.DataFrame(
         {

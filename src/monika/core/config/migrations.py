@@ -20,13 +20,6 @@ SUPPORT_FLOOR_VERSION = 1
 
 DEFAULT_SUBSETS: dict[str, Any] = {
     "_config_version": CURRENT_CONFIG_VERSION,
-    "token_budget": {
-        "monthly_limit_usd": 150.0,
-        "daily_limit_usd": 15.0,
-        "cycle_limit_usd": 3.0,
-        "warning_threshold_pct": 80.0,
-        "critical_threshold_pct": 95.0,
-    },
     "execution": {
         "adapter_type": "live",
         "remote_gateway_url": "http://127.0.0.1:8080",
@@ -37,18 +30,10 @@ DEFAULT_SUBSETS: dict[str, Any] = {
         "min_trades_for_live": 50,
         "min_win_rate_for_live": 0.55,
     },
-    "learning_loop": {
-        "auto_promote_playbooks": True,
-        "consecutive_loss_limit": 3,
-        "min_win_rate": 0.55,
-    },
     "harness": {
         "compaction_cooldown_seconds": 120.0,
         "max_context_chars": 100000,
         "retain_recent_turns": 2,
-    },
-    "evals": {
-        "simulation_clock_enabled": True,
     },
     "benchmark": {
         "max_drift_pct": 15.0,
@@ -105,10 +90,72 @@ def require_parseable_config(path: Union[str, Path]) -> None:
         ) from exc
 
 
+def _cleanup_legacy_keys(settings: dict[str, Any]) -> list[str]:
+    """Translate or remove deprecated YAML keys so strict Pydantic validation passes."""
+    cleaned: list[str] = []
+
+    if "token_budget" in settings:
+        tb = settings.pop("token_budget")
+        if isinstance(tb, dict):
+            ct = settings.setdefault("cost_tracking", {})
+            if isinstance(ct, dict):
+                key_map = {
+                    "monthly_limit_usd": "monthly_budget_usd",
+                    "daily_limit_usd": "daily_budget_usd",
+                    "warning_threshold_pct": "alert_threshold_pct",
+                }
+                for old_k, new_k in key_map.items():
+                    if old_k in tb and new_k not in ct:
+                        ct[new_k] = tb[old_k]
+        cleaned.append("Removed deprecated 'token_budget' section (translated into 'cost_tracking')")
+
+    if "learning_loop" in settings:
+        settings.pop("learning_loop", None)
+        cleaned.append("Removed deprecated 'learning_loop' section")
+
+    exec_sec = settings.get("execution")
+    if isinstance(exec_sec, dict):
+        for dead_key in ("broker", "ibkr"):
+            if dead_key in exec_sec:
+                exec_sec.pop(dead_key, None)
+                cleaned.append(f"Removed deprecated 'execution.{dead_key}'")
+
+    tg_sec = settings.get("telegram")
+    if isinstance(tg_sec, dict) and "notification_events" in tg_sec:
+        tg_sec.pop("notification_events", None)
+        cleaned.append("Removed deprecated 'telegram.notification_events'")
+
+    harness_sec = settings.get("harness")
+    if isinstance(harness_sec, dict):
+        for dead_key in ("enable_legacy_turn6_tool_stubbing", "enable_prefetch_distillation"):
+            if dead_key in harness_sec:
+                harness_sec.pop(dead_key, None)
+                cleaned.append(f"Removed deprecated 'harness.{dead_key}'")
+
+    # Normalize legacy risk.max_drawdown_pct alias into max_daily_drawdown_percent
+    risk_containers: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(settings.get("risk"), dict):
+        risk_containers.append(("risk", settings["risk"]))
+    trading_sec = settings.get("trading")
+    if isinstance(trading_sec, dict) and isinstance(trading_sec.get("risk"), dict):
+        risk_containers.append(("trading.risk", trading_sec["risk"]))
+
+    for label, risk_dict in risk_containers:
+        if "max_drawdown_pct" in risk_dict:
+            legacy_dd = risk_dict.pop("max_drawdown_pct")
+            if legacy_dd is not None and "max_daily_drawdown_percent" not in risk_dict:
+                risk_dict["max_daily_drawdown_percent"] = legacy_dd
+            if legacy_dd is not None and "daily_drawdown_limit" not in risk_dict:
+                risk_dict["daily_drawdown_limit"] = legacy_dd
+            cleaned.append(f"Migrated '{label}.max_drawdown_pct' -> '{label}.max_daily_drawdown_percent'")
+
+    return cleaned
+
+
 def _apply_v1_to_v2(cfg: dict[str, Any]) -> dict[str, Any]:
     """Applies schema updates from v1 to v2."""
     settings = copy.deepcopy(cfg)
-    v2_subsets = ["token_budget", "execution", "paper_trading", "learning_loop"]
+    v2_subsets = ["execution", "paper_trading"]
     for section in v2_subsets:
         default_vals = DEFAULT_SUBSETS.get(section, {})
         if section not in settings:
@@ -124,7 +171,7 @@ def _apply_v1_to_v2(cfg: dict[str, Any]) -> dict[str, Any]:
 def _apply_v2_to_v3(cfg: dict[str, Any]) -> dict[str, Any]:
     """Applies schema updates from v2 to v3."""
     settings = copy.deepcopy(cfg)
-    v3_subsets = ["harness", "evals", "benchmark", "security"]
+    v3_subsets = ["harness", "benchmark", "security"]
     for section in v3_subsets:
         default_vals = DEFAULT_SUBSETS.get(section, {})
         if section not in settings:
@@ -154,7 +201,7 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
     version = settings.get("_config_version", 1)
 
     if version < 2:
-        v2_subsets = ["token_budget", "execution", "paper_trading", "learning_loop"]
+        v2_subsets = ["execution", "paper_trading"]
         for section in v2_subsets:
             default_vals = DEFAULT_SUBSETS.get(section, {})
             if section not in settings:
@@ -170,7 +217,7 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         version = 2
 
     if version < 3:
-        v3_subsets = ["harness", "evals", "benchmark", "security"]
+        v3_subsets = ["harness", "benchmark", "security"]
         for section in v3_subsets:
             default_vals = DEFAULT_SUBSETS.get(section, {})
             if section not in settings:
@@ -185,6 +232,7 @@ def migrate_settings(raw_settings: dict[str, Any]) -> tuple[dict[str, Any], list
         applied.append("Upgraded config version to 3")
         version = 3
 
+    applied.extend(_cleanup_legacy_keys(settings))
     return settings, applied
 
 
@@ -227,6 +275,10 @@ def migrate_config(config: dict[str, Any]) -> tuple[dict[str, Any], bool]:
             migrated_cfg = MIGRATION_REGISTRY[next_ver](migrated_cfg)
         migrated_cfg["_config_version"] = next_ver
         current_ver = next_ver
+        was_migrated = True
+
+    cleaned = _cleanup_legacy_keys(migrated_cfg)
+    if cleaned:
         was_migrated = True
 
     return migrated_cfg, was_migrated

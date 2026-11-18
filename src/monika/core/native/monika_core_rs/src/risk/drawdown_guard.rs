@@ -33,13 +33,17 @@ pub fn evaluate_drawdown_breaker(
     max_drawdown_pct: f64,
     daily_loss_limit_pct: f64,
 ) -> CircuitBreakerStatus {
-    // Fail-closed guard: missing or corrupt equity halts trading immediately
-    if current_equity.is_nan()
+    // Fail-closed guard: missing, non-finite, or non-positive equity / limits halt trading immediately
+    if !current_equity.is_finite()
         || current_equity <= 0.0
-        || peak_equity.is_nan()
+        || !peak_equity.is_finite()
         || peak_equity <= 0.0
-        || daily_start_equity.is_nan()
+        || !daily_start_equity.is_finite()
         || daily_start_equity <= 0.0
+        || !max_drawdown_pct.is_finite()
+        || max_drawdown_pct <= 0.0
+        || !daily_loss_limit_pct.is_finite()
+        || daily_loss_limit_pct <= 0.0
     {
         return CircuitBreakerStatus {
             is_breached: 1,
@@ -133,10 +137,17 @@ mod tests {
 
     #[test]
     fn test_evaluate_drawdown_breaker_breached() {
-        // Current $9,400 -> Current DD = 6.0% >= 5% (Breached!)
-        let status = evaluate_drawdown_breaker(9400.0, 10000.0, 9800.0, 5.0, 3.0);
+        // Peak $10,000, Day start $9,500, Current $9,400
+        // Max DD limit 5%, Daily loss limit 3%
+        // Current DD: 6.0% >= 5% (MaxDD), Daily DD: 1.05% < 3% (Safe) -> breach_reason = 1
+        let status = evaluate_drawdown_breaker(9400.0, 10000.0, 9500.0, 5.0, 3.0);
         assert_eq!(status.is_breached, 1);
-        assert_eq!(status.breach_reason, 1); // MaxDrawdown breached
+        assert_eq!(status.breach_reason, 1);
+
+        // Peak $10,000, Day start $9,800, Current $9,400 -> MaxDD 6.0% & Daily 4.08% -> Both (3)
+        let both = evaluate_drawdown_breaker(9400.0, 10000.0, 9800.0, 5.0, 3.0);
+        assert_eq!(both.is_breached, 1);
+        assert_eq!(both.breach_reason, 3);
     }
 
     #[test]
@@ -144,5 +155,9 @@ mod tests {
         let status = evaluate_drawdown_breaker(f64::NAN, 10000.0, 9800.0, 5.0, 3.0);
         assert_eq!(status.is_breached, 1);
         assert_eq!(status.breach_reason, 4); // InvalidState fail closed
+
+        let neg_lim = evaluate_drawdown_breaker(9900.0, 10000.0, 9900.0, -5.0, 3.0);
+        assert_eq!(neg_lim.is_breached, 1);
+        assert_eq!(neg_lim.breach_reason, 4);
     }
 }

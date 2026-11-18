@@ -91,7 +91,9 @@ async def test_signal_arbitrator_concordant_boost():
         "decision_source": "llm_debate",
     }
 
-    with patch("monika.core.calibration.confidence_calibrator.get_calibrated_confidence", AsyncMock(return_value=0.75)):
+    with patch(
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", AsyncMock(return_value=0.75)
+    ):
         result = await arbitrator.arbitrate(
             session=mock_session, symbol="BTCUSD", quant_signal=quant_sig, llm_decision=llm_dec, vix_level=16.0
         )

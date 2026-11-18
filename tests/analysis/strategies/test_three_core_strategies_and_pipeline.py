@@ -761,7 +761,7 @@ async def test_execution_node_outside_hours_wr_exempt_and_trailing_forward(db_se
         clock.frozen_time(now_dt),
         patch("monika.application.graph.nodes.execution_node.get_session", _sess_ctx),
         patch(
-            "monika.core.calibration.confidence_calibrator.get_calibrated_confidence",
+            "monika.application.calibration.confidence_calibrator.get_calibrated_confidence",
             AsyncMock(return_value=0.82),
         ),
         patch(

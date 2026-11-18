@@ -17,7 +17,7 @@ from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.application.backtest.walk_forward_engine import WalkForwardEngine, WalkForwardFold, WalkForwardResult
 from monika.infrastructure.llm.prompt_ab_test import PromptABTest
 from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
-from monika.core.analytics.performance_reviewer import evaluate_candidate_lessons
+from monika.application.analytics.performance_reviewer import evaluate_candidate_lessons
 
 
 # ============================================================================

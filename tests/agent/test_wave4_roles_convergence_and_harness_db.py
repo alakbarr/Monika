@@ -23,7 +23,7 @@ from monika.application.analysis.recursive_harness import (
     ScenarioBasedProbeRunner,
     get_harness_service,
 )
-from monika.core.analytics.cost_tracker import get_general_budget_roles
+from monika.infrastructure.database.cost_tracker import get_general_budget_roles
 from monika.core.config.role_profiles import (
     ROLE_CAPABILITY_PROFILES,
     get_role_capability_profile,

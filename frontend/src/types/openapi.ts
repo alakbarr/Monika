@@ -233,6 +233,18 @@ export interface ModifyPositionRequest {
   tp?: number | null;
 }
 
+export interface OperatorFeedbackRequest {
+  /** Feedback category */
+  category: string;
+  /** Operator rationale note */
+  note?: string;
+  operator_id?: string;
+  /** Feedback score from 1 (poor) to 5 (excellent) */
+  rating: number;
+  symbol?: string | null;
+  target_event_seq?: number | null;
+}
+
 export interface OverrideRiskRequest {
   auto_execute?: boolean | null;
   /** Remove fixed USD risk cap (max_risk_amount_usd=None) for pure % compounding */
@@ -600,6 +612,12 @@ export interface ApiEndpoints {
   };
   'GET /api/v1/news/sentiment': {
     summary: 'Get Aggregated Sentiment';
+  };
+  'GET /api/v1/observability/cycles/{cycle_id}/feedback': {
+    summary: 'List Cycle Operator Feedback';
+  };
+  'POST /api/v1/observability/cycles/{cycle_id}/feedback': {
+    summary: 'Submit Cycle Operator Feedback';
   };
   'GET /api/v1/observability/cycles/{cycle_id}/lineage': {
     summary: 'Get Cycle Decision Lineage';

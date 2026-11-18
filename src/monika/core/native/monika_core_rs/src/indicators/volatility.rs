@@ -91,7 +91,7 @@ pub fn bollinger_bands(
     num_std: f64,
 ) -> Result<BollingerBandsResult> {
     let len = arr.len();
-    if len < period || period == 0 {
+    if len < period || period == 0 || !num_std.is_finite() || num_std < 0.0 {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out_mid = vec![f64::NAN; len];
@@ -127,7 +127,15 @@ pub extern "C" fn monika_bollinger_bands_f64(
     out_upper_ptr: *mut f64,
     out_lower_ptr: *mut f64,
 ) -> i32 {
-    if arr_ptr.is_null() || out_mid_ptr.is_null() || out_upper_ptr.is_null() || out_lower_ptr.is_null() || len < period || period == 0 {
+    if arr_ptr.is_null()
+        || out_mid_ptr.is_null()
+        || out_upper_ptr.is_null()
+        || out_lower_ptr.is_null()
+        || len < period
+        || period == 0
+        || !num_std.is_finite()
+        || num_std < 0.0
+    {
         return -1;
     }
     let arr = unsafe { slice::from_raw_parts(arr_ptr, len) };
@@ -146,15 +154,28 @@ pub extern "C" fn monika_bollinger_bands_f64(
     for i in (period - 1)..len {
         let start = i + 1 - period;
         let mut sum = 0.0_f64;
-        let mut sq_sum = 0.0_f64;
+        let mut has_nan = false;
         for k in start..=i {
             let v = arr[k];
+            if !v.is_finite() {
+                has_nan = true;
+                break;
+            }
             sum += v;
-            sq_sum += v * v;
+        }
+        if has_nan {
+            out_mid[i] = f64::NAN;
+            out_upper[i] = f64::NAN;
+            out_lower[i] = f64::NAN;
+            continue;
         }
         let mean = sum / p_f;
-        let var = ((sq_sum / p_f) - (mean * mean)).max(0.0);
-        let std = var.sqrt();
+        let mut sq_diff = 0.0_f64;
+        for k in start..=i {
+            let d = arr[k] - mean;
+            sq_diff += d * d;
+        }
+        let std = (sq_diff / p_f).max(0.0).sqrt();
 
         out_mid[i] = mean;
         out_upper[i] = mean + num_std * std;

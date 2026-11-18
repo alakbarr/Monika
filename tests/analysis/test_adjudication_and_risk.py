@@ -22,7 +22,7 @@ async def test_consecutive_losses_lookback_cutoff():
     mock_session.execute.return_value = mock_result
 
     with patch(
-        "monika.core.analytics.paper_tracker.PaperTracker.get_suspended_symbols", new=AsyncMock(return_value=[])
+        "monika.application.analytics.paper_tracker.PaperTracker.get_suspended_symbols", new=AsyncMock(return_value=[])
     ):
         allowed, reason = await gate._check_consecutive_losses(mock_session, "EURUSD")
         assert allowed is True

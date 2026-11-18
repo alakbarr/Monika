@@ -25,38 +25,11 @@ from monika.application.analysis.tools.environments.base_environment import (
     BaseExecutionEnvironment,
     ExecutionOutcome,
 )
+from monika.core.security.env_sanitizer import DANGEROUS_INJECTION_KEYS, get_sanitized_environment
 from monika.core.security.nt_guard import sanitize_path
 from monika.core.security.terminal_guard import CommandSecurityViolationError, validate_command
 
 logger = logging.getLogger("TradingAgent.Analysis.Tools.Environments.Tier2Kernel")
-
-_SAFE_SYSTEM_ENV_KEYS = {
-    "PATH",
-    "SYSTEMROOT",
-    "TEMP",
-    "TMP",
-    "PYTHONPATH",
-    "COMSPEC",
-    "PATHEXT",
-    "WINDIR",
-    "USERPROFILE",
-    "HOMEPATH",
-    "HOMEDRIVE",
-    "LANG",
-    "LC_ALL",
-    "LOCALAPPDATA",
-    "APPDATA",
-    "PROGRAMDATA",
-    "COMMONPROGRAMFILES",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "NUMBER_OF_PROCESSORS",
-    "PROCESSOR_ARCHITECTURE",
-    "PROCESSOR_IDENTIFIER",
-    "OS",
-    "SYSTEMDRIVE",
-    "PUBLIC",
-}
 
 
 class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
@@ -69,18 +42,15 @@ class Tier2HostKernelEnvironment(BaseExecutionEnvironment):
         return True
 
     def _prepare_sanitized_env(self, extra_env: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-        env: Dict[str, str] = {}
-        for k, v in os.environ.items():
-            if k.upper() in _SAFE_SYSTEM_ENV_KEYS:
-                env[k] = v
+        env = get_sanitized_environment()
         if extra_env:
             for ek, ev in extra_env.items():
                 ek_upper = ek.upper()
-                if any(
+                if ek_upper in DANGEROUS_INJECTION_KEYS or any(
                     bad in ek_upper
                     for bad in ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL", "DATABASE_URL")
                 ):
-                    logger.warning(f"[Tier2Kernel] Blocked sensitive extra_env key: {ek}")
+                    logger.warning(f"[Tier2Kernel] Blocked sensitive or dangerous extra_env key: {ek}")
                     continue
                 env[ek] = ev
         return env

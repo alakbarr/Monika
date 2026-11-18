@@ -14,7 +14,7 @@ from hypothesis import given, settings as hyp_settings
 from hypothesis import strategies as st
 
 from monika.application.execution.service.self_healing_executor import MT5SelfHealingExecutor
-from monika.core.validation.data_validator import (
+from monika.application.validation.data_validator import (
     is_crypto_symbol,
     is_equity_market_closed,
     is_spread_acceptable,

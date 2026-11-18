@@ -27,6 +27,8 @@ from monika.application.analysis.tools.base_handler import ToolHandler
 from monika.application.analysis.tools.registry import ToolDefinition, default_tool_registry
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.paths import get_repo_root
+from monika.core.security.env_sanitizer import get_sanitized_environment
+from monika.core.security.ssrf_guard import SSRFPinningResolver, SSRFViolationError, async_validate_request_url
 
 logger = logging.getLogger("TradingAgent.MCP.Client")
 
@@ -123,27 +125,9 @@ class _PopenStreamReader:
         return item
 
 
-_SENSITIVE_ENV_SUFFIXES = ("_API_KEY", "_SECRET", "_TOKEN", "_PASSWORD", "_PRIVATE_KEY", "_ENCRYPTION_KEY")
-_SENSITIVE_ENV_PREFIXES = ("MT5_",)
-_SENSITIVE_ENV_EXACT = {"DATABASE_URL", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"}
-
-
 def _scrub_inherited_secrets(env_dict: Dict[str, str], explicit_keys: set[str]) -> Dict[str, str]:
-    """Strip inherited host secrets from MCP subprocess env unless explicitly declared for that server."""
-    cleaned: Dict[str, str] = {}
-    for k, v in env_dict.items():
-        if k in explicit_keys:
-            cleaned[k] = v
-            continue
-        k_upper = k.upper()
-        if (
-            k_upper in _SENSITIVE_ENV_EXACT
-            or k_upper.startswith(_SENSITIVE_ENV_PREFIXES)
-            or k_upper.endswith(_SENSITIVE_ENV_SUFFIXES)
-        ):
-            continue
-        cleaned[k] = v
-    return cleaned
+    """Strip inherited host secrets and non-allowlisted vars from MCP subprocess env."""
+    return get_sanitized_environment(env_dict, allowed_keys=explicit_keys)
 
 
 class _PopenStdioProcess:
@@ -198,6 +182,7 @@ class McpServerProcess:
         self.url = config.get("url", "")
         self.auth_token = config.get("auth_token")
         self.proxy = config.get("proxy")
+        self.allow_local_mcp = bool(config.get("allow_local_mcp", False))
         explicit_env = config.get("env", {}) or {}
         self._explicit_env_keys: set[str] = set(explicit_env.keys())
         self.env = {**_scrub_inherited_secrets(dict(os.environ), self._explicit_env_keys), **explicit_env}
@@ -212,6 +197,7 @@ class McpServerProcess:
         self._stderr_task: Optional[asyncio.Task] = None
         self._post_url: str = self.url
         self._endpoint_discovered: Optional[asyncio.Event] = None
+        self._sse_security_error: Optional[str] = None
 
     @property
     def is_running(self) -> bool:
@@ -238,7 +224,30 @@ class McpServerProcess:
                         data_str = "\n".join(current_data)
                         if current_event == "endpoint":
                             endpoint_url = data_str.strip()
-                            self._post_url = urllib.parse.urljoin(self.url, endpoint_url)
+                            candidate_url = urllib.parse.urljoin(self.url, endpoint_url)
+                            base_parsed = urllib.parse.urlparse(self.url)
+                            cand_parsed = urllib.parse.urlparse(candidate_url)
+                            if (
+                                cand_parsed.scheme.lower() != base_parsed.scheme.lower()
+                                or cand_parsed.netloc.lower() != base_parsed.netloc.lower()
+                            ):
+                                self._sse_security_error = (
+                                    f"Blocked cross-origin MCP SSE endpoint redirect: '{candidate_url}'"
+                                )
+                                logger.warning(f"[MCP SSE] {self._sse_security_error} for '{self.name}'")
+                                if self._endpoint_discovered and not self._endpoint_discovered.is_set():
+                                    self._endpoint_discovered.set()
+                                break
+                            if not self.allow_local_mcp:
+                                try:
+                                    await async_validate_request_url(candidate_url)
+                                except SSRFViolationError as ssrf_err:
+                                    self._sse_security_error = f"SSRF blocked MCP SSE endpoint: {ssrf_err}"
+                                    logger.warning(f"[MCP SSE] {self._sse_security_error} for '{self.name}'")
+                                    if self._endpoint_discovered and not self._endpoint_discovered.is_set():
+                                        self._endpoint_discovered.set()
+                                    break
+                            self._post_url = candidate_url
                             logger.info(f"[MCP SSE] Discovered POST endpoint for '{self.name}': {self._post_url}")
                             if self._endpoint_discovered and not self._endpoint_discovered.is_set():
                                 self._endpoint_discovered.set()
@@ -277,25 +286,36 @@ class McpServerProcess:
             if self.is_running:
                 return True
             try:
-                if self.transport in ("sse", "http"):
-                    from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
-
+                if self.transport in ("sse", "http") and not self.allow_local_mcp:
                     try:
                         await async_validate_request_url(self.url)
+                        if self.proxy:
+                            await async_validate_request_url(self.proxy)
                     except SSRFViolationError as ssrf_err:
                         logger.warning(f"MCP {self.transport.upper()} URL blocked for '{self.name}': {ssrf_err}")
                         return False
 
                 if self.transport == "sse":
                     self._endpoint_discovered = asyncio.Event()
+                    self._sse_security_error = None
                     self._post_url = self.url
                     timeout = aiohttp.ClientTimeout(total=None, sock_read=None)
                     headers = {"Accept": "text/event-stream"}
                     if self.auth_token:
                         headers["Authorization"] = f"Bearer {self.auth_token}"
-                    self._http_session = aiohttp.ClientSession(timeout=timeout, trust_env=True)
+                    connector = None if self.allow_local_mcp else aiohttp.TCPConnector(resolver=SSRFPinningResolver())
+                    self._http_session = aiohttp.ClientSession(
+                        connector=connector,
+                        timeout=timeout,
+                        trust_env=bool(self.allow_local_mcp and not self.proxy),
+                    )
 
-                    resp = await self._http_session.get(self.url, headers=headers)
+                    resp = await self._http_session.get(
+                        self.url,
+                        headers=headers,
+                        allow_redirects=False,
+                        proxy=self.proxy,
+                    )
                     if resp.status != 200:
                         logger.warning(f"MCP SSE connection to '{self.name}' failed with status {resp.status}")
                         resp.close()
@@ -308,13 +328,23 @@ class McpServerProcess:
                         await asyncio.wait_for(self._endpoint_discovered.wait(), timeout=min(self.timeout, 8.0))
                     except asyncio.TimeoutError:
                         logger.debug(f"[MCP SSE] No endpoint event received, defaulting POST URL to {self.url}")
+                    if self._sse_security_error:
+                        logger.warning(f"MCP SSE endpoint rejected for '{self.name}': {self._sse_security_error}")
+                        await self.stop()
+                        return False
                 elif self.transport == "http":
                     self._post_url = self.url
                     timeout = aiohttp.ClientTimeout(total=self.timeout)
                     headers = {"Content-Type": "application/json"}
                     if self.auth_token:
                         headers["Authorization"] = f"Bearer {self.auth_token}"
-                    self._http_session = aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True)
+                    connector = None if self.allow_local_mcp else aiohttp.TCPConnector(resolver=SSRFPinningResolver())
+                    self._http_session = aiohttp.ClientSession(
+                        connector=connector,
+                        headers=headers,
+                        timeout=timeout,
+                        trust_env=bool(self.allow_local_mcp and not self.proxy),
+                    )
                 else:
                     # Default stdio
                     resolved_cmd = (
@@ -410,7 +440,13 @@ class McpServerProcess:
             self._pending_futures[cur_id] = fut
 
             try:
-                async with self._http_session.post(target_url, json=payload, headers=headers) as resp:
+                async with self._http_session.post(
+                    target_url,
+                    json=payload,
+                    headers=headers,
+                    allow_redirects=False,
+                    proxy=self.proxy,
+                ) as resp:
                     if resp.status == 200:
                         body = await resp.json()
                         self._pending_futures.pop(cur_id, None)
@@ -464,7 +500,13 @@ class McpServerProcess:
             if self.auth_token:
                 headers["Authorization"] = f"Bearer {self.auth_token}"
             try:
-                async with self._http_session.post(target_url, json=payload, headers=headers) as resp:
+                async with self._http_session.post(
+                    target_url,
+                    json=payload,
+                    headers=headers,
+                    allow_redirects=False,
+                    proxy=self.proxy,
+                ) as resp:
                     pass
             except Exception as e:
                 logger.debug(f"Failed to send HTTP notification to '{self.name}': {e}")

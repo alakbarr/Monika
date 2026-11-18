@@ -237,7 +237,7 @@ class FallbackClientWrapper(BaseLLMClient):
         if bypass_budget:
             return False
         try:
-            from monika.core.analytics.cost_tracker import CostTracker
+            from monika.infrastructure.database.cost_tracker import CostTracker
 
             return bool(CostTracker.is_budget_paused_cached())
         except Exception as e:

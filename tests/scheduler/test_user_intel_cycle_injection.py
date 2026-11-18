@@ -55,7 +55,7 @@ class TestUserIntelCycleInjection:
                 patch("monika.domain.indicators.technical.TechnicalIndicatorCalculator") as mock_calc,
                 patch("monika.domain.indicators.structure.MarketStructureAnalyzer") as mock_analyzer,
                 patch(
-                    "monika.core.validation.data_validator.validate_data_freshness",
+                    "monika.application.validation.data_validator.validate_data_freshness",
                     new=AsyncMock(return_value={"errors": [], "warnings": []}),
                 ),
             ):

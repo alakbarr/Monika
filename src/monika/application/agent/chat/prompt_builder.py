@@ -654,7 +654,7 @@ class PromptBuilderMixin(_ChatAgentMixinBase):
                 dynamic_lines.append("## Current Open Live Positions (MT5): None.")
 
             # Paper Trading status snapshot
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
             from monika.infrastructure.database.models import PaperTradeRecord, TradeTrigger, UserPreference
 
             tracker = PaperTracker(self.settings)

@@ -494,7 +494,10 @@ async def test_stage1_databundler_correlates_recent_usd_event():
                 )
             ),
         ),
-        patch("monika.core.validation.data_validator.validate_data_freshness", AsyncMock(return_value={"ready": True})),
+        patch(
+            "monika.application.validation.data_validator.validate_data_freshness",
+            AsyncMock(return_value={"ready": True}),
+        ),
     ):
         compressed_json, satisfied, bundled_data = await bundler.prefetch_all_data()
 
@@ -600,7 +603,10 @@ async def test_stage1_databundler_multi_event_correlation():
                 )
             ),
         ),
-        patch("monika.core.validation.data_validator.validate_data_freshness", AsyncMock(return_value={"ready": True})),
+        patch(
+            "monika.application.validation.data_validator.validate_data_freshness",
+            AsyncMock(return_value={"ready": True}),
+        ),
     ):
         _, _, bundled_data = await bundler.prefetch_all_data()
 

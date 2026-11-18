@@ -11,11 +11,11 @@ import pytest
 
 
 def test_pdf_report_generator_relocation(tmp_path):
-    """Verify PDFReportGenerator canonical import and fallback functionality."""
+    """Verify PDFReportGenerator canonical import and functionality without deleted shim."""
+    import importlib.util
     from monika.core.telemetry.reporting.pdf_report_generator import PDFReportGenerator as CanonicalPDF
-    from monika.core.analytics.pdf_report_generator import PDFReportGenerator as ShimPDF
 
-    assert CanonicalPDF is ShimPDF
+    assert importlib.util.find_spec("monika.core.analytics.pdf_report_generator") is None
 
     gen = CanonicalPDF(output_dir=str(tmp_path))
     metrics = {

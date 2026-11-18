@@ -21,6 +21,7 @@ import yaml
 
 from monika.application.plugins.engine.contract import PluginCategory, PluginOrigin
 from monika.application.plugins.engine.engine import PluginEngine, get_plugin_engine
+from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
 logger = logging.getLogger("TradingAgent.Harness.Installer")
 
@@ -98,10 +99,39 @@ def is_package_revoked(package_or_id: str, catalog_file: Optional[Path] = None) 
     return False, ""
 
 
-def validate_package_spec(spec: str) -> Tuple[bool, str]:
+def _extract_pkg_name_and_version(spec_clean: str) -> Tuple[str, str]:
+    """Extract package identifier and version string for supply-chain quarantine checks."""
+    if _SAFE_GIT_URL_RE.match(spec_clean):
+        without_ref, _, ref = spec_clean.rpartition("@")
+        target = without_ref if "@" in spec_clean else spec_clean
+        repo_name = Path(target.split("/")[-1]).name
+        if repo_name.endswith(".git"):
+            repo_name = repo_name[:-4]
+        return repo_name or spec_clean, ref or "0.0.0"
+
+    if _SAFE_WHEEL_PATH_RE.match(spec_clean):
+        stem = Path(spec_clean).stem
+        parts = stem.split("-")
+        name = parts[0] if parts else stem
+        ver = parts[1] if len(parts) > 1 else "0.0.0"
+        return name, ver
+
+    parts = re.split(r"([=><~^!]=?)", spec_clean, maxsplit=1)
+    name = parts[0].strip()
+    ver = parts[2].strip() if len(parts) >= 3 else "0.0.0"
+    return name, ver
+
+
+def validate_package_spec(
+    spec: str,
+    *,
+    release_date: Any = None,
+    expected_sha256: Optional[str] = None,
+    package_bytes: Optional[bytes] = None,
+) -> Tuple[bool, str]:
     """
     Validate that a package specification string is safe for execution via pip.
-    Guards against command injection, arbitrary shell tokens, and kill_list packages.
+    Guards against command injection, kill_list packages, typosquatting, hash mismatch, and 14-day quarantine.
     """
     if not spec or not isinstance(spec, str):
         return False, "Package specification cannot be empty."
@@ -122,18 +152,36 @@ def validate_package_spec(spec: str) -> Tuple[bool, str]:
         return False, revoke_reason
 
     # Match against allowed patterns
-    if _SAFE_PACKAGE_RE.match(spec_clean):
-        return True, ""
-    if _SAFE_GIT_URL_RE.match(spec_clean):
-        return True, ""
-    if _SAFE_WHEEL_PATH_RE.match(spec_clean):
-        return True, ""
-
-    return False, (
-        f"Invalid package specification: '{spec_clean}'. "
-        "Allowed formats: standard package name (e.g. monika-plugin-deepseek), "
-        "GitHub/GitLab HTTPS URL, or local .whl file."
+    is_allowed_format = bool(
+        _SAFE_PACKAGE_RE.match(spec_clean)
+        or _SAFE_GIT_URL_RE.match(spec_clean)
+        or _SAFE_WHEEL_PATH_RE.match(spec_clean)
     )
+    if not is_allowed_format:
+        return False, (
+            f"Invalid package specification: '{spec_clean}'. "
+            "Allowed formats: standard package name (e.g. monika-plugin-deepseek), "
+            "GitHub/GitLab HTTPS URL, or local .whl file."
+        )
+
+    pkg_name, pkg_ver = _extract_pkg_name_and_version(spec_clean)
+    resolved_bytes = package_bytes
+    if resolved_bytes is None and expected_sha256 and _SAFE_WHEEL_PATH_RE.match(spec_clean):
+        whl_path = Path(spec_clean)
+        if whl_path.is_file():
+            resolved_bytes = whl_path.read_bytes()
+
+    verdict = SupplyChainQuarantine().evaluate_package(
+        pkg_name,
+        pkg_ver,
+        release_date=release_date,
+        package_bytes=resolved_bytes,
+        expected_sha256=expected_sha256,
+    )
+    if not verdict.allowed:
+        return False, f"Security Violation ({verdict.status}): {verdict.reason}"
+
+    return True, ""
 
 
 def run_pip_install(spec: str, timeout_sec: int = 180) -> Tuple[bool, str]:

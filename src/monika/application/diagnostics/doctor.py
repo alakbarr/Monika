@@ -240,7 +240,7 @@ class SystemDoctor:
 
     def check_market_session(self) -> None:
         """Checks whether the global financial markets are open or in weekend closure."""
-        from monika.core.validation.data_validator import is_forex_market_closed
+        from monika.application.validation.data_validator import is_forex_market_closed
 
         now_utc = datetime.datetime.now(datetime.timezone.utc)
         is_weekend = is_forex_market_closed(now_utc)
@@ -499,40 +499,40 @@ class SystemDoctor:
 
                     await session.execute(text("SELECT 1"))
 
-                # Check for active blocking locks in PostgreSQL
-                try:
-                    lock_res = await session.execute(
-                        text("""
-                        SELECT pid, usename, pg_blocking_pids(pid) AS blocked_by, query
-                        FROM pg_stat_activity
-                        WHERE cardinality(pg_blocking_pids(pid)) > 0;
-                    """)
-                    )
-                    blocked_rows = lock_res.fetchall()
-                    if blocked_rows:
-                        self._record(
-                            "Database",
-                            "PostgreSQL-Locks",
-                            "WARN",
-                            f"Detected {len(blocked_rows)} blocked transaction(s) in PostgreSQL.",
+                    # Check for active blocking locks in PostgreSQL
+                    try:
+                        lock_res = await session.execute(
+                            text("""
+                            SELECT pid, usename, pg_blocking_pids(pid) AS blocked_by, query
+                            FROM pg_stat_activity
+                            WHERE cardinality(pg_blocking_pids(pid)) > 0;
+                        """)
                         )
-                    else:
-                        self._record(
-                            "Database", "PostgreSQL-Locks", "OK", "No deadlocks or blocked transactions detected."
-                        )
-                except Exception:
-                    pass
+                        blocked_rows = lock_res.fetchall()
+                        if blocked_rows:
+                            self._record(
+                                "Database",
+                                "PostgreSQL-Locks",
+                                "WARN",
+                                f"Detected {len(blocked_rows)} blocked transaction(s) in PostgreSQL.",
+                            )
+                        else:
+                            self._record(
+                                "Database", "PostgreSQL-Locks", "OK", "No deadlocks or blocked transactions detected."
+                            )
+                    except Exception:
+                        pass
 
-                # Check Alembic version table
-                try:
-                    alembic_res = await session.execute(text("SELECT version_num FROM alembic_version;"))
-                    ver = alembic_res.scalar_one_or_none()
-                    if ver:
-                        self._record("Database", "Alembic-Version", "OK", f"Current migration head revision: {ver}")
-                    else:
-                        self._record("Database", "Alembic-Version", "WARN", "alembic_version table is empty.")
-                except Exception:
-                    self._record("Database", "Alembic-Version", "WARN", "alembic_version table not initialized.")
+                    # Check Alembic version table
+                    try:
+                        alembic_res = await session.execute(text("SELECT version_num FROM alembic_version;"))
+                        ver = alembic_res.scalar_one_or_none()
+                        if ver:
+                            self._record("Database", "Alembic-Version", "OK", f"Current migration head revision: {ver}")
+                        else:
+                            self._record("Database", "Alembic-Version", "WARN", "alembic_version table is empty.")
+                    except Exception:
+                        self._record("Database", "Alembic-Version", "WARN", "alembic_version table not initialized.")
 
             db_type_label = "SQLite" if "sqlite" in os.getenv("DATABASE_URL", "") else "PostgreSQL"
             self._record("Database", db_type_label, "OK", f"{db_type_label} connection successful (SELECT 1 passed).")

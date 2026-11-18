@@ -92,7 +92,7 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
             if not stored or time.time() > stored.get("expires", 0):
                 await query.edit_message_text("[PERINGATAN] Confirmation expired or invalid.")
                 return
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
             from monika.infrastructure.database.db import get_session
 
             tracker = PaperTracker(self.settings)

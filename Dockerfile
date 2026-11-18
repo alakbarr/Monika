@@ -6,7 +6,14 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Core Trading Agent (Clean Architecture)
+# Stage 2: Build Native Rust Kernels
+FROM rust:slim AS rust-builder
+WORKDIR /build/monika_core_rs
+COPY src/monika/core/native/monika_core_rs/Cargo.toml src/monika/core/native/monika_core_rs/Cargo.lock ./
+COPY src/monika/core/native/monika_core_rs/src ./src
+RUN cargo build --release --offline
+
+# Stage 3: Core Trading Agent (Clean Architecture)
 FROM python:3.14-slim
 
 WORKDIR /app
@@ -19,6 +26,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir --no-deps -e .
 
 COPY src/ ./src/
+COPY --from=rust-builder /build/monika_core_rs/target/release/libmonika_core_rs.so /app/src/monika/core/native/monika_core_rs/target/release/libmonika_core_rs.so
 COPY config/ ./config/
 COPY skills/ ./skills/
 COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist

@@ -603,7 +603,7 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
             "H4": "4h",
             "D1": "1D",
         }
-        from monika.core.validation.data_validator import is_crypto_symbol
+        from monika.application.validation.data_validator import is_crypto_symbol
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
         is_eq = is_equity_cfd_symbol(symbol)

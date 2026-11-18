@@ -41,15 +41,15 @@ class MetricsCollector:
         self._summary_counts: dict[str, int] = {}
         self._summary_sums: dict[str, float] = {}
 
-        # Inisialisasi default baseline
+        # Inisialisasi fail-closed baseline (zeroed until observed from live components)
         self.set_gauge("agent_uptime_seconds", 0.0)
         self.set_gauge("open_positions_count", 0.0)
         self.set_gauge("floating_pnl_usd", 0.0)
-        self.set_gauge("account_equity_usd", 10000.0)
-        self.set_gauge("vix_current_level", 15.0)
-        self.set_gauge("mt5_primary_connected", 1.0)
+        self.set_gauge("account_equity_usd", 0.0)
+        self.set_gauge("vix_current_level", 0.0)
+        self.set_gauge("mt5_primary_connected", 0.0)
         self.set_gauge("mt5_secondary_connected", 0.0)
-        self.set_gauge("active_gateway_is_primary", 1.0)
+        self.set_gauge("active_gateway_is_primary", 0.0)
 
     @staticmethod
     def _format_labels(labels: dict[str, Any]) -> str:

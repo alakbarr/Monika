@@ -1,10 +1,4 @@
+# Cross-platform Cargo config; win_linker.cmd delegates cleanly to MSVC when installed
+# or auto-discovers Windows SDK + compiles compat/crt_shim.rs on MSVC-less hosts.
 [target.x86_64-pc-windows-msvc]
-linker = "rust-lld"
-rustflags = [
-    "-L", "native=D:\\monika\\src\\monika\\core\\native\\monika_core_rs\\compat",
-    "-L", "native=C:\\Program Files (x86)\\Windows Kits\\10\\Lib\\10.0.26100.0\\um\\x64",
-    "-L", "native=C:\\Program Files (x86)\\Windows Kits\\10\\Lib\\10.0.26100.0\\ucrt\\x64",
-    "-C", "link-arg=D:\\monika\\src\\monika\\core\\native\\monika_core_rs\\compat\\crt_data.lib",
-    "-C", "link-arg=ucrt.lib",
-    "-C", "link-arg=ntdll.lib",
-]
+linker = "compat/win_linker.cmd"

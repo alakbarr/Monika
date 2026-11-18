@@ -18,6 +18,7 @@ import yaml
 from monika.application.plugins.manager.extension_loader import load_single_plugin, teardown_single_plugin
 from monika.application.plugins.manager.manager import PluginManager, get_plugin_manager
 from monika.application.plugins.manifest import PluginManifest
+from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
 logger = logging.getLogger("TradingAgent.Plugins.Loader")
 
@@ -113,16 +114,52 @@ class PluginLoader:
         if not os.path.isdir(plugins_dir):
             return []
 
+        quarantine = SupplyChainQuarantine()
         discovered = []
         for root, dirs, files in os.walk(plugins_dir):
             if "plugin.yaml" in files:
                 manifest_file = os.path.join(root, "plugin.yaml")
                 try:
-                    manifest = load_manifest_file(manifest_file)
-                    if manifest.enabled:
-                        discovered.append((manifest, root))
-                    else:
+                    with open(manifest_file, "r", encoding="utf-8") as mf:
+                        raw_meta = yaml.safe_load(mf) or {}
+                    manifest = PluginManifest(**raw_meta)
+                    if not manifest.enabled:
                         logger.info(f"Skipping disabled plugin: {manifest.name}")
+                        continue
+
+                    release_date = raw_meta.get("release_date") or (
+                        manifest.config.get("release_date") if isinstance(manifest.config, dict) else None
+                    )
+                    expected_sha256 = raw_meta.get("sha256") or (
+                        manifest.config.get("sha256") if isinstance(manifest.config, dict) else None
+                    )
+                    pkg_bytes: Optional[bytes] = None
+                    if expected_sha256 and manifest.entrypoint:
+                        ep_rel = manifest.entrypoint.split(":", 1)[0].replace(".", os.sep) + ".py"
+                        ep_candidate = os.path.join(root, ep_rel)
+                        if not os.path.isfile(ep_candidate):
+                            ep_candidate = os.path.join(
+                                root, manifest.entrypoint.split(":", 1)[0].split(".")[-1] + ".py"
+                            )
+                        if os.path.isfile(ep_candidate):
+                            with open(ep_candidate, "rb") as ef:
+                                pkg_bytes = ef.read()
+
+                    verdict = quarantine.evaluate_package(
+                        manifest.name,
+                        manifest.version,
+                        release_date=release_date,
+                        package_bytes=pkg_bytes,
+                        expected_sha256=expected_sha256,
+                    )
+                    if not verdict.allowed:
+                        logger.warning(
+                            f"[Plugins.Loader] SupplyChainQuarantine blocked plugin '{manifest.name}' "
+                            f"({verdict.status}): {verdict.reason}"
+                        )
+                        continue
+
+                    discovered.append((manifest, root))
                 except Exception as e:
                     logger.warning(f"Invalid plugin manifest in {root}: {e}")
         return discovered

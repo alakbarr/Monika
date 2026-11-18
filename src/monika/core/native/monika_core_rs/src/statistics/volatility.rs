@@ -66,21 +66,32 @@ pub extern "C" fn monika_yang_zhang_f64(
     let n_f = n as f64;
     let k = 0.34 / (1.34 + ((n_f + 1.0) / (n_f - 1.0)));
 
-    let mut log_oc = vec![0.0_f64; len];
-    let mut log_co = vec![0.0_f64; len];
-    let mut rs_term = vec![0.0_f64; len];
+    let mut log_oc = vec![f64::NAN; len];
+    let mut log_co = vec![f64::NAN; len];
+    let mut rs_term = vec![f64::NAN; len];
+    let mut bar_valid = vec![false; len];
 
     for i in 0..len {
-        let op = opens[i].max(1e-6);
-        let hp = highs[i].max(op);
-        let lp = lows[i].max(1e-6);
-        let cp = closes[i].max(1e-6);
+        let o = opens[i];
+        let h = highs[i];
+        let l = lows[i];
+        let c = closes[i];
+        if !o.is_finite() || !h.is_finite() || !l.is_finite() || !c.is_finite() || o <= 0.0 || h <= 0.0 || l <= 0.0 || c <= 0.0 {
+            continue;
+        }
+        let op = o.max(1e-6);
+        let hp = h.max(op);
+        let lp = l.max(1e-6);
+        let cp = c.max(1e-6);
+        bar_valid[i] = true;
 
         log_oc[i] = (cp / (op + 1e-12)).ln();
 
-        if i > 0 {
+        if i > 0 && closes[i - 1].is_finite() && closes[i - 1] > 0.0 {
             let cp_prev = closes[i - 1].max(1e-6);
             log_co[i] = (op / (cp_prev + 1e-12)).ln();
+        } else if i == 0 {
+            log_co[i] = 0.0;
         }
 
         let lho = (hp / (op + 1e-12)).ln();
@@ -91,13 +102,23 @@ pub extern "C" fn monika_yang_zhang_f64(
     }
 
     for i in n..len {
+        let start = i + 1 - n;
         let mut rs_sum = 0.0_f64;
         let mut co_sum = 0.0_f64;
         let mut oc_sum = 0.0_f64;
-        for j in (i - n + 1)..=i {
+        let mut has_invalid = false;
+        for j in start..=i {
+            if !bar_valid[j] || !log_co[j].is_finite() {
+                has_invalid = true;
+                break;
+            }
             rs_sum += rs_term[j];
             co_sum += log_co[j];
             oc_sum += log_oc[j];
+        }
+        if has_invalid {
+            out[i] = f64::NAN;
+            continue;
         }
         let rs_mean = rs_sum / n_f;
         let co_mean = co_sum / n_f;
@@ -105,7 +126,7 @@ pub extern "C" fn monika_yang_zhang_f64(
 
         let mut co_var_sum = 0.0_f64;
         let mut oc_var_sum = 0.0_f64;
-        for j in (i - n + 1)..=i {
+        for j in start..=i {
             let d_co = log_co[j] - co_mean;
             co_var_sum += d_co * d_co;
             let d_oc = log_oc[j] - oc_mean;

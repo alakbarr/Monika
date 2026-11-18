@@ -13,7 +13,7 @@ class TestMain:
     @patch("sqlalchemy.ext.asyncio.AsyncEngine.connect")
     @patch("anthropic.AsyncAnthropic")
     @patch("monika.infrastructure.brokers.mt5_client.MT5Client")
-    @patch("monika.core.analytics.paper_tracker.PaperTracker")
+    @patch("monika.application.analytics.paper_tracker.PaperTracker")
     async def test_startup_checks_success(self, mock_tracker, mock_mt5, mock_anthropic, mock_connect, mock_getenv):
         mock_tracker_inst = MagicMock()
         mock_tracker_inst.get_statistics = AsyncMock(return_value={"total_trades": 60, "win_rate_pct": 55.0})

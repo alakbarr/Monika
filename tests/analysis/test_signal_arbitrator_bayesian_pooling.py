@@ -44,7 +44,9 @@ async def test_signal_arbitrator_bayesian_pooling_concordant():
     session = create_mock_async_session()
 
     # Mock confidence calibrator to return raw score
-    with patch("monika.core.calibration.confidence_calibrator.get_calibrated_confidence", side_effect=lambda s, c: c):
+    with patch(
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", side_effect=lambda s, c: c
+    ):
         res = await arbitrator.arbitrate(
             session=session,
             symbol="EURUSD",

@@ -85,7 +85,9 @@ async def test_kelly_criterion_zero_allocation_on_negative_expectancy():
 
     mock_session = AsyncMock()
     # Mock PaperTracker stats with win_rate = 20% (Kelly = 0.2 - (0.8/1.3) = -0.415 <= 0)
-    with patch("monika.core.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock) as mock_stats:
+    with patch(
+        "monika.application.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
+    ) as mock_stats:
         mock_stats.return_value = {
             "by_symbol": {
                 "EURUSD": {

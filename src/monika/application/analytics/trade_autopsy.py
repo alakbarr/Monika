@@ -1,16 +1,40 @@
 import json
 import logging
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.core.primitives.clock import clock, ensure_utc
 from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, SystemConfig
 
 logger = logging.getLogger("TradingAgent.TradeAutopsy")
+MAX_AUTOPSY_ROWS = 200
 
 
-async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> dict:
+async def _prune_excess_autopsies(session: AsyncSession, max_rows: int = MAX_AUTOPSY_ROWS) -> None:
+    """Keep autopsy_* SystemConfig rows bounded to max_rows most recent entries."""
+    try:
+        stale_keys = (
+            (
+                await session.execute(
+                    select(SystemConfig.key)
+                    .where(SystemConfig.key.like("autopsy_%"))
+                    .order_by(SystemConfig.updated_at.desc(), SystemConfig.key.desc())
+                    .offset(max_rows)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        valid_keys = [k for k in stale_keys if isinstance(k, str) and k.startswith("autopsy_")]
+        if valid_keys:
+            await session.execute(delete(SystemConfig).where(SystemConfig.key.in_(valid_keys)))
+    except Exception as exc:
+        logger.debug(f"[AUTOPSY] Pruning skipped (non-fatal): {exc}")
+
+
+async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord, *, commit: bool = True) -> dict:
     """
     Analyze why a trade succeeded or failed.
     Returns dict with patterns detected.
@@ -26,16 +50,21 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> d
         return {}
 
     patterns = []
-    from monika.core.analytics.edge_tracker import is_trade_win
+    from monika.application.analytics.edge_tracker import is_trade_win
 
     was_loss = not is_trade_win(trade)
+
+    opened_utc = ensure_utc(trade.opened_at)
 
     # Pattern 1: Was trade entered during high-VIX?
     from monika.infrastructure.database.models import VIXData
 
     vix_at_entry = (
         await session.execute(
-            select(VIXData).where(VIXData.date <= trade.opened_at).order_by(VIXData.date.desc()).limit(1)
+            select(VIXData)
+            .where(VIXData.date <= (opened_utc or trade.opened_at))
+            .order_by(VIXData.date.desc())
+            .limit(1)
         )
     ).scalar_one_or_none()
 
@@ -53,8 +82,9 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> d
 
     if analysis.brief_id:
         brief = await session.get(FundamentalBrief, analysis.brief_id)
-        if brief and brief.generated_at:
-            brief_age_at_entry = (trade.opened_at - brief.generated_at).total_seconds() / 3600
+        brief_gen_utc = ensure_utc(brief.generated_at) if brief else None
+        if brief_gen_utc is not None and opened_utc is not None:
+            brief_age_at_entry = (opened_utc - brief_gen_utc).total_seconds() / 3600
             if brief_age_at_entry > 4.0 and was_loss:
                 patterns.append(
                     {
@@ -75,8 +105,8 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> d
         )
 
     # Pattern 4: Session at entry
-    if trade.opened_at:
-        hour = trade.opened_at.hour
+    if opened_utc is not None:
+        hour = opened_utc.hour
         if 21 <= hour <= 23 and was_loss:
             patterns.append(
                 {
@@ -96,7 +126,7 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> d
             pass
 
     if patterns:
-        # Save patterns to SystemConfig for future reference
+        # Save patterns to SystemConfig with bounded max-200 retention
         key = f"autopsy_{trade.symbol}_{trade.id}"
         await SystemConfig.upsert(
             session,
@@ -107,11 +137,14 @@ async def run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> d
                     "patterns": patterns,
                     "outcome": trade.exit_reason,
                     "pnl_pct": trade.pnl_pct,
-                    "analyzed_at": datetime.now(UTC).isoformat(),
+                    "analyzed_at": (ensure_utc(clock.now()) or datetime.now(UTC)).isoformat(),
                 }
             ),
         )
-        await session.commit()
+        await session.flush()
+        await _prune_excess_autopsies(session, max_rows=MAX_AUTOPSY_ROWS)
+        if commit:
+            await session.commit()
 
         logger.info(f"[AUTOPSY] {trade.symbol} {trade.exit_reason}: {len(patterns)} patterns detected")
 
@@ -155,7 +188,7 @@ async def summarize_recent_patterns(session: AsyncSession, hours_back: int = 24)
 
     from monika.infrastructure.database.models import SystemConfig
 
-    since = datetime.now(UTC) - timedelta(hours=hours_back)
+    since = (ensure_utc(clock.now()) or datetime.now(UTC)) - timedelta(hours=hours_back)
     has_critical = False
     patterns_found = []
 
@@ -182,10 +215,8 @@ async def summarize_recent_patterns(session: AsyncSession, hours_back: int = 24)
                 analyzed_at_str = data.get("analyzed_at", "")
                 if not analyzed_at_str:
                     continue
-                analyzed_at = datetime.fromisoformat(analyzed_at_str)
-                if analyzed_at.tzinfo is None:
-                    analyzed_at = analyzed_at.replace(tzinfo=UTC)
-                if analyzed_at < since:
+                analyzed_at = ensure_utc(datetime.fromisoformat(analyzed_at_str))
+                if analyzed_at is None or analyzed_at < since:
                     continue
 
                 patterns = data.get("patterns", [])

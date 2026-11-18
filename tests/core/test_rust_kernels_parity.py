@@ -5,6 +5,7 @@
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 
 from monika.application.backtest.monte_carlo_engine import MonteCarloStressTester
@@ -14,6 +15,7 @@ from monika.core.native.rust_bridge import (
     macd_f64,
     monte_carlo_simulate_f64,
     rolling_corr_f64,
+    sma_f64,
     stochastic_f64,
     ts_argmax_f64,
     ts_argmin_f64,
@@ -21,6 +23,7 @@ from monika.core.native.rust_bridge import (
     yang_zhang_f64,
 )
 from monika.domain.indicators.factor_primitives import decay_linear, ts_corr, ts_rank
+from monika.domain.indicators.polars_indicators import compute_macd_polars, compute_stochastic_polars
 
 
 def test_rust_accelerator_available():
@@ -230,3 +233,59 @@ def test_ts_argmax_argmin_parity():
     # Index 4: [20, 5, 40] -> max 40 at offset 2, min 5 at offset 1
     assert max_idx[4] == 2.0
     assert min_idx[4] == 1.0
+
+
+def test_polars_stochastic_and_macd_rust_vs_fallback_parity(monkeypatch):
+    rng = np.random.default_rng(777)
+    n = 60
+    close = 100.0 + np.cumsum(rng.normal(0, 0.8, size=n))
+    high = close + rng.uniform(0.2, 1.5, size=n)
+    low = close - rng.uniform(0.2, 1.5, size=n)
+    # Inject flat-bar region (indices 25..35) to verify identical 50.0 handling
+    high[25:35] = 105.0
+    low[25:35] = 105.0
+    close[25:35] = 105.0
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    stoch_rust = compute_stochastic_polars(pl.Series("high", high), low, close, k_period=5, d_period=3)
+    macd_rust = compute_macd_polars(pl.Series("close", close), fast=6, slow=12, signal=4)
+
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    stoch_fb = compute_stochastic_polars(pl.Series("high", high), low, close, k_period=5, d_period=3)
+    macd_fb = compute_macd_polars(pl.Series("close", close), fast=6, slow=12, signal=4)
+
+    for col in ("stoch_k", "stoch_d"):
+        r_arr = stoch_rust[col].to_numpy()
+        f_arr = stoch_fb[col].to_numpy()
+        r_nan = np.isnan(r_arr)
+        f_nan = np.isnan(f_arr)
+        np.testing.assert_array_equal(r_nan, f_nan)
+        np.testing.assert_allclose(r_arr[~r_nan], f_arr[~f_nan], atol=1e-9)
+
+    for col in ("macd", "macd_signal", "macd_diff"):
+        r_arr = macd_rust[col].to_numpy()
+        f_arr = macd_fb[col].to_numpy()
+        r_nan = np.isnan(r_arr)
+        f_nan = np.isnan(f_arr)
+        np.testing.assert_array_equal(r_nan, f_nan)
+        np.testing.assert_allclose(r_arr[~r_nan], f_arr[~f_nan], atol=1e-9)
+
+
+def test_sma_nan_recovery_and_yang_zhang_non_finite():
+    arr = np.array([1.0, 2.0, np.nan, 4.0, 5.0, 6.0, 7.0], dtype=np.float64)
+    out = sma_f64(arr, 3)
+    assert out is not None
+    assert np.isnan(out[2]) and np.isnan(out[3]) and np.isnan(out[4])
+    # Once NaN exits rolling window at index 5 ([4, 5, 6]), SMA must recover
+    assert out[5] == pytest.approx(5.0)
+    assert out[6] == pytest.approx(6.0)
+
+    bad = np.full(30, 10.0, dtype=np.float64)
+    bad[5] = np.nan
+    good = np.full(30, 10.0, dtype=np.float64)
+    yz_bad = yang_zhang_f64(bad, good, good, good, window=14)
+    assert yz_bad is not None
+    # Windows containing corrupted bar 5 (indices 14..18 for 14-bar lookback) fail closed as NaN
+    assert np.isnan(yz_bad[14:19]).all()
+    # Once corrupted bar leaves the window at index 19, Yang-Zhang recovers cleanly
+    assert np.allclose(yz_bad[19:], 0.0)

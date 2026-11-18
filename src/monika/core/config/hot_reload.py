@@ -1,57 +1,87 @@
+from __future__ import annotations
+
 import asyncio
+import copy
 import logging
 import os
+import threading
 from typing import Any, Optional
 
-import yaml
+from monika.core.config.atomic_writer import AtomicConfigWriter
 
 logger = logging.getLogger("TradingAgent.ConfigHotReload")
 
+_SPLIT_CONFIG_FILENAMES: tuple[str, ...] = (
+    "risk.yaml",
+    "llm.yaml",
+    "scheduler.yaml",
+    "strategies.yaml",
+)
+
 
 class ConfigReloader:
-    """Watches configuration file for changes and updates subscribing components dynamically (Phase 6.1)."""
+    """Watches configuration files (main + modular splits) and updates subscribing components dynamically."""
 
     def __init__(
         self,
         config_path: str,
-        risk_gate=None,
-        notifier=None,
+        risk_gate: Any = None,
+        notifier: Any = None,
         check_interval_seconds: float = 10.0,
-        subscribers: list | None = None,
+        subscribers: list[Any] | None = None,
     ):
         self.config_path = config_path
         self.risk_gate = risk_gate
         self.notifier = notifier
         self.check_interval_seconds = check_interval_seconds
-        self.subscribers = list(subscribers or [])
+        self._lock = threading.RLock()
+        self.subscribers: list[Any] = list(subscribers or [])
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self.last_mtime: float | None = None
-        if os.path.exists(self.config_path):
-            try:
-                self.last_mtime = os.path.getmtime(self.config_path)
-            except Exception:
-                pass
+        self._watched_mtimes: dict[str, float] = self._collect_mtimes()
+        if self.config_path in self._watched_mtimes:
+            self.last_mtime = self._watched_mtimes[self.config_path]
 
-    def subscribe(self, callback) -> None:
+    def _watched_paths(self) -> list[str]:
+        paths = [self.config_path]
+        if self.config_path:
+            cfg_dir = os.path.dirname(os.path.abspath(self.config_path))
+            for filename in _SPLIT_CONFIG_FILENAMES:
+                paths.append(os.path.join(cfg_dir, filename))
+        return paths
+
+    def _collect_mtimes(self) -> dict[str, float]:
+        mtimes: dict[str, float] = {}
+        for path in self._watched_paths():
+            if os.path.exists(path):
+                try:
+                    mtimes[path] = os.path.getmtime(path)
+                except OSError:
+                    pass
+        return mtimes
+
+    def subscribe(self, callback: Any) -> None:
         """Register a subscriber callback or object with on_config_reloaded."""
-        if callback not in self.subscribers:
-            self.subscribers.append(callback)
+        with self._lock:
+            if callback not in self.subscribers:
+                self.subscribers.append(callback)
 
     def check_and_reload(self) -> bool:
-        """Check if file was modified and reload parameters. Returns True if reloaded."""
+        """Check if main or split config files were modified and reload safely. Returns True if reloaded."""
         if not os.path.exists(self.config_path):
             return False
 
-        try:
-            current_mtime = os.path.getmtime(self.config_path)
-            if self.last_mtime is not None and current_mtime <= self.last_mtime:
+        with self._lock:
+            current_mtimes = self._collect_mtimes()
+            changed = current_mtimes != self._watched_mtimes
+            if not changed:
                 return False
 
             try:
                 from monika.core.config.settings import load_settings
 
-                new_config = load_settings(self.config_path)
+                new_config = load_settings(self.config_path, validate=True)
             except Exception as load_err:
                 logger.warning(
                     f"[HotReload] Failed to load validated settings from {self.config_path}; "
@@ -59,15 +89,16 @@ class ConfigReloader:
                 )
                 return False
 
-            if new_config and isinstance(new_config, dict):
-                # Extract risk section and validate
-                trading_sec = new_config.get("trading")
-                if isinstance(trading_sec, dict):
-                    risk_dict = trading_sec.get("risk")
-                else:
-                    risk_dict = new_config.get("risk")
+            if not (new_config and isinstance(new_config, dict)):
+                return False
 
-                if isinstance(risk_dict, dict) and risk_dict and self.risk_gate is not None:
+            config_snapshot = copy.deepcopy(new_config)
+
+            if self.risk_gate is not None:
+                trading_sec = config_snapshot.get("trading")
+                risk_dict = trading_sec.get("risk") if isinstance(trading_sec, dict) else config_snapshot.get("risk")
+
+                if isinstance(risk_dict, dict) and risk_dict:
                     try:
                         from monika.core.config.schemas import RiskConfig
 
@@ -79,32 +110,39 @@ class ConfigReloader:
                         )
                         return False
 
-                    self.risk_gate.update_parameters(new_config)
+                    self.risk_gate.update_parameters(config_snapshot)
                     if hasattr(self.risk_gate, "settings") and isinstance(self.risk_gate.settings, dict):
-                        if "agent_architecture" in new_config:
-                            self.risk_gate.settings.setdefault("agent_architecture", {}).update(
-                                new_config.get("agent_architecture", {})
+                        updated_settings = copy.deepcopy(self.risk_gate.settings)
+                        if "agent_architecture" in config_snapshot and isinstance(
+                            config_snapshot.get("agent_architecture"), dict
+                        ):
+                            updated_settings.setdefault("agent_architecture", {}).update(
+                                config_snapshot["agent_architecture"]
                             )
-                        if "trading" in new_config:
-                            self.risk_gate.settings.setdefault("trading", {}).update(new_config.get("trading", {}))
+                        if "trading" in config_snapshot and isinstance(config_snapshot.get("trading"), dict):
+                            updated_settings.setdefault("trading", {}).update(config_snapshot["trading"])
+                        if "risk" in config_snapshot and isinstance(config_snapshot.get("risk"), dict):
+                            updated_settings.setdefault("risk", {}).update(config_snapshot["risk"])
+                        self.risk_gate.settings.clear()
+                        self.risk_gate.settings.update(updated_settings)
 
-                # Notify all subscribing components
-                for sub in self.subscribers:
-                    try:
-                        if callable(sub):
-                            sub(new_config)
-                        elif hasattr(sub, "on_config_reloaded"):
-                            sub.on_config_reloaded(new_config)
-                    except Exception as sub_err:
-                        logger.warning(f"[HotReload] Subscriber notification error: {sub_err}")
+            self._watched_mtimes = current_mtimes
+            self.last_mtime = current_mtimes.get(self.config_path)
+            subs_snapshot = list(self.subscribers)
 
-                self.last_mtime = current_mtime
-                logger.info(f"[HotReload] Reloaded configuration from {self.config_path}")
-                self._dispatch_notification("Configuration hot-reloaded.")
-                return True
-        except Exception as e:
-            logger.error(f"[HotReload] Error reloading config from {self.config_path}: {e}")
-        return False
+        # Notify subscriber snapshot outside state lock to prevent lock inversion
+        for sub in subs_snapshot:
+            try:
+                if callable(sub):
+                    sub(copy.deepcopy(config_snapshot))
+                elif hasattr(sub, "on_config_reloaded"):
+                    sub.on_config_reloaded(copy.deepcopy(config_snapshot))
+            except Exception as sub_err:
+                logger.warning(f"[HotReload] Subscriber notification error: {sub_err}")
+
+        logger.info(f"[HotReload] Reloaded configuration from {self.config_path}")
+        self._dispatch_notification("Configuration hot-reloaded.")
+        return True
 
     def _dispatch_notification(self, message: str) -> None:
         """Schedule notifier.send_info safely from either an event-loop thread or a worker thread."""
@@ -144,8 +182,8 @@ class ConfigReloader:
             except Exception:
                 pass
 
-    async def watch_and_reload(self, shutdown_event: asyncio.Event | None = None):
-        """Continuous background task watching config file."""
+    async def watch_and_reload(self, shutdown_event: asyncio.Event | None = None) -> None:
+        """Continuous background task watching config files."""
         self._loop = asyncio.get_running_loop()
         while shutdown_event is None or not shutdown_event.is_set():
             try:
@@ -162,10 +200,6 @@ class ConfigReloader:
 class RiskParameterReloader(ConfigReloader):
     """Backward-compatible alias for ConfigReloader focusing on RiskGate."""
 
-    pass
-
-
-from monika.core.config.atomic_writer import AtomicConfigWriter
 
 __all__ = [
     "ConfigReloader",

@@ -5,15 +5,14 @@
 # ==============================================================================
 
 import asyncio
-import ipaddress
 import json
 import re
-import socket
 import sys
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
+from monika.core.security.ssrf_guard import validate_request_url
 from monika.infrastructure.mcp.protocol import (
     INVALID_REQUEST,
     LATEST_PROTOCOL_VERSION,
@@ -27,27 +26,11 @@ from monika.infrastructure.mcp.protocol import (
 def validate_safe_url(url: str) -> None:
     """Validate that the URL does not resolve to private, loopback, or cloud metadata IPs."""
     parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https"):
+    if parsed.scheme.lower() not in ("http", "https"):
         raise ValueError("URL must start with http:// or https://")
-    hostname = parsed.hostname
-    if not hostname:
+    if not parsed.hostname:
         raise ValueError("URL must include a valid hostname")
-
-    lowered = hostname.lower()
-    if lowered in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
-        raise PermissionError(f"Access to private/local network address '{hostname}' is forbidden.")
-
-    try:
-        addr_info = socket.getaddrinfo(hostname, None)
-        for _, _, _, _, sockaddr in addr_info:
-            ip_str = sockaddr[0]
-            ip = ipaddress.ip_address(ip_str)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-                raise PermissionError(f"Access to private/local network IP '{ip_str}' is forbidden.")
-            if str(ip) in ("169.254.169.254", "169.254.170.2"):
-                raise PermissionError("Access to cloud metadata endpoint is forbidden.")
-    except socket.gaierror as e:
-        raise ValueError(f"Could not resolve hostname '{hostname}': {e}")
+    validate_request_url(url)
 
 
 class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):

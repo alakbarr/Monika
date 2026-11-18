@@ -11,13 +11,9 @@ pub fn sma(arr: &[f64], period: usize) -> Result<Vec<f64>> {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![f64::NAN; arr.len()];
-    let p_f = period as f64;
-    let mut sum: f64 = arr[..period].iter().sum();
-    out[period - 1] = sum / p_f;
-
-    for i in period..arr.len() {
-        sum += arr[i] - arr[i - period];
-        out[i] = sum / p_f;
+    let code = monika_sma_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr());
+    if code != 0 {
+        return Err(MonikaError::MathError("SMA calculation failed".into()));
     }
     Ok(out)
 }
@@ -41,14 +37,32 @@ pub extern "C" fn monika_sma_f64(
 
     let p_f = period as f64;
     let mut sum = 0.0_f64;
+    let mut bad_count: usize = 0;
+
     for i in 0..period {
-        sum += arr[i];
+        let v = arr[i];
+        if v.is_finite() {
+            sum += v;
+        } else {
+            bad_count += 1;
+        }
     }
-    out[period - 1] = sum / p_f;
+    out[period - 1] = if bad_count == 0 { sum / p_f } else { f64::NAN };
 
     for i in period..len {
-        sum += arr[i] - arr[i - period];
-        out[i] = sum / p_f;
+        let add_v = arr[i];
+        if add_v.is_finite() {
+            sum += add_v;
+        } else {
+            bad_count += 1;
+        }
+        let sub_v = arr[i - period];
+        if sub_v.is_finite() {
+            sum -= sub_v;
+        } else {
+            bad_count -= 1;
+        }
+        out[i] = if bad_count == 0 { sum / p_f } else { f64::NAN };
     }
     0
 }
@@ -243,7 +257,13 @@ pub fn supertrend(
     multiplier: f64,
 ) -> Result<SupertrendResult> {
     let len = highs.len();
-    if len != lows.len() || len != closes.len() || len < period || period < 2 || multiplier <= 0.0 {
+    if len != lows.len()
+        || len != closes.len()
+        || len < period
+        || period < 2
+        || !multiplier.is_finite()
+        || multiplier <= 0.0
+    {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out_st = vec![f64::NAN; len];
@@ -286,6 +306,7 @@ pub extern "C" fn monika_supertrend_f64(
         || out_dir_ptr.is_null()
         || len < period
         || period < 2
+        || !multiplier.is_finite()
         || multiplier <= 0.0
     {
         return -1;

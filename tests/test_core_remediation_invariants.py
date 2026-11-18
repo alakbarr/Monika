@@ -9,7 +9,10 @@ from unittest.mock import AsyncMock, MagicMock
 from monika.infrastructure.database.models import BacktestRun, BacktestTrade, PaperTradeRecord, AssetAnalysis
 from monika.application.backtest.report_generator import ReportGenerator
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
-from monika.core.calibration.confidence_calibrator import compute_confidence_calibration, apply_calibration_correction
+from monika.application.calibration.confidence_calibrator import (
+    compute_confidence_calibration,
+    apply_calibration_correction,
+)
 from monika.application.analysis.schemas.pydantic_schemas import SubmitFundamentalBriefSchema
 from monika.domain.risk.position_sizing import PositionSizer, InstrumentSpec
 

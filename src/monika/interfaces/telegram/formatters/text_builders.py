@@ -27,7 +27,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
 
     async def _build_stats_text(self) -> str:
         try:
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
             from monika.infrastructure.database.db import get_session
             from monika.interfaces.telegram.message_formatter import format_stats_slip
 
@@ -256,7 +256,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
     async def _build_risk_text(self) -> str:
         from sqlalchemy import select
 
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.paper_tracker import PaperTracker
         from monika.infrastructure.database.db import get_session
         from monika.infrastructure.database.models import RiskState
         from monika.interfaces.telegram.message_formatter import format_risk_slip
@@ -319,7 +319,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
             # Statistical edge info
             edge_summary = None
             try:
-                from monika.core.analytics.paper_tracker import PaperTracker
+                from monika.application.analytics.paper_tracker import PaperTracker
 
                 tracker = PaperTracker(self.settings)
                 async with get_session() as session:
@@ -749,7 +749,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
 
     async def _build_tokens_text(self) -> str:
         try:
-            from monika.core.analytics.token_auditor import TokenAuditor
+            from monika.application.analytics.token_auditor import TokenAuditor
 
             summary = await TokenAuditor.get_summary(hours=24)
             if not summary or summary["total_calls"] == 0:
@@ -1096,7 +1096,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
 
             # Fetch tracker stats for expectancy and suspended symbols
             try:
-                from monika.core.analytics.paper_tracker import PaperTracker
+                from monika.application.analytics.paper_tracker import PaperTracker
 
                 tracker = PaperTracker()
                 async with get_session() as tracker_session:
@@ -1118,7 +1118,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
                         lines.append(f"  [DIJEDA] Suspended Symbols: {', '.join(suspended)}")
                     lines.append("")
 
-                    from monika.core.analytics.analysis_tracker import get_direction_accuracy_report
+                    from monika.application.analytics.analysis_tracker import get_direction_accuracy_report
 
                     dir_acc = await get_direction_accuracy_report(tracker_session, 7)
                     if dir_acc and "error" not in dir_acc and not dir_acc.get("insufficient_data"):
@@ -1176,7 +1176,7 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
                 for sym, data in sorted(by_symbol.items(), key=lambda x: x[1]["pnl"], reverse=True):
                     lines.append(f"  {sym}: {data['count']} trades, `{'${:+.2f}'.format(data['pnl'])}`")
             try:
-                from monika.core.analytics.analysis_tracker import compute_model_source_performance
+                from monika.application.analytics.analysis_tracker import compute_model_source_performance
 
                 async with get_session() as src_session:
                     source_perf = await compute_model_source_performance(src_session, days_back=7)

@@ -509,7 +509,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
 
                 # Buka record paper trade untuk pelacakan (berlaku untuk dry-run & live)
                 try:
-                    from monika.core.analytics.paper_tracker import PaperTracker
+                    from monika.application.analytics.paper_tracker import PaperTracker
 
                     paper_tracker = PaperTracker(self.settings)
                     await paper_tracker.open_paper_trade(session, primary, risk_pct=sizing_primary.risk_percent)

@@ -143,7 +143,7 @@ async def test_adhoc_scheduler_proxy_get_symbol_paper_stats():
 
 @pytest.mark.asyncio
 async def test_paper_tracker_get_statistics_accepts_symbol():
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
 
     tracker = PaperTracker()
     mock_session = create_mock_async_session()

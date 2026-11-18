@@ -11,6 +11,7 @@ import pytest
 from monika.core.native.rust_bridge import (
     is_rust_accelerator_available,
     sim_align_timeframes_i64,
+    sim_batch_trade_outcomes_f64,
     sim_trade_outcome_f64,
     sim_performance_summary_f64,
     sim_equity_and_drawdown_f64,
@@ -205,3 +206,47 @@ def test_sim_fail_closed_on_nan(require_rust):
     # Must fail closed on NaN
     assert sim_performance_summary_f64(nan_returns) is None
     assert sim_equity_and_drawdown_f64(nan_returns) is None
+
+
+def test_sim_batch_trade_outcomes_rust_vs_fallback_parity(monkeypatch, require_rust):
+    opens = np.array([1.1000, 1.1010, 1.1040, 1.1030, 1.0940, 1.0960], dtype=np.float64)
+    highs = np.array([1.1020, 1.1120, 1.1060, 1.1050, 1.0970, 1.0980], dtype=np.float64)
+    lows = np.array([1.0990, 1.1005, 1.1010, 1.0940, 1.0920, 1.0950], dtype=np.float64)
+    closes = np.array([1.1010, 1.1100, 1.1030, 1.0950, 1.0930, 1.0970], dtype=np.float64)
+    times = np.array([100, 200, 300, 400, 500, 600], dtype=np.int64)
+
+    # Trade 0 (Buy at bar 0 -> bar 1 hits TP 1.1100)
+    # Trade 1 (Buy at bar 2 -> bar 3 hits SL 1.0950)
+    # Trade 2 (Sell at bar 5 [end of history] -> time_exit default)
+    dirs = [1, 1, -1]
+    sigs = [0, 2, 5]
+    entries = [1.1010, 1.1030, 1.0970]
+    sls = [1.0960, 1.0950, 1.1020]
+    tps = [1.1100, 1.1150, 1.0900]
+
+    monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+    rust_out = sim_batch_trade_outcomes_f64(
+        dirs, sigs, entries, sls, tps, opens, highs, lows, closes, times, slippage_cost=0.0001, max_hold_bars=3
+    )
+    monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+    fb_out = sim_batch_trade_outcomes_f64(
+        dirs, sigs, entries, sls, tps, opens, highs, lows, closes, times, slippage_cost=0.0001, max_hold_bars=3
+    )
+
+    assert rust_out is not None and fb_out is not None
+    assert len(rust_out) == len(fb_out) == 3
+    for r, f in zip(rust_out, fb_out):
+        assert r["exit_reason"] == f["exit_reason"]
+        assert r["bars_held"] == f["bars_held"]
+        assert r["exit_timestamp"] == f["exit_timestamp"]
+        assert np.isclose(r["exit_price"], f["exit_price"])
+        assert np.isclose(r["r_multiple"], f["r_multiple"])
+
+    # Invalid negative slippage or signal index must fail closed
+    assert sim_batch_trade_outcomes_f64([1], [-1], [1.1], [1.09], [1.12], opens, highs, lows, closes, times) is None
+    assert (
+        sim_batch_trade_outcomes_f64(
+            [1], [0], [1.1], [1.09], [1.12], opens, highs, lows, closes, times, slippage_cost=-1.0
+        )
+        is None
+    )

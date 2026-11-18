@@ -1,10 +1,10 @@
 from tests.conftest import create_mock_async_session
 import pytest
 from unittest.mock import AsyncMock, MagicMock
-from monika.core.analytics.edge_tracker import is_trade_win
-from monika.core.analytics.specialist_tracker import compute_specialist_reliability
-from monika.core.analytics.adversarial_outcome_tracker import compute_adversarial_check_correlation
-from monika.core.analytics.trade_autopsy import run_trade_autopsy
+from monika.application.analytics.edge_tracker import is_trade_win
+from monika.application.analytics.specialist_tracker import compute_specialist_reliability
+from monika.application.analytics.adversarial_outcome_tracker import compute_adversarial_check_correlation
+from monika.application.analytics.trade_autopsy import run_trade_autopsy
 
 
 def test_is_trade_win_variations():
@@ -52,10 +52,12 @@ def test_is_trade_win_variations():
 
 def test_package_level_analytics_exports():
     import monika.core.analytics as ua
+    from monika.application.analytics.edge_tracker import compute_edge_status
 
     assert hasattr(ua, "is_trade_win")
-    assert hasattr(ua, "compute_edge_status")
     assert hasattr(ua, "binomial_confidence_interval")
+    assert hasattr(ua, "compute_closed_trade_metrics")
+    assert callable(compute_edge_status)
     assert ua.is_trade_win({"pnl_pct": 1.0}) is True
 
 

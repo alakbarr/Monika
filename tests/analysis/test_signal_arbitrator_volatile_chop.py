@@ -105,7 +105,9 @@ async def test_signal_arbitrator_linear_opinion_pool_concordant():
         "rationale": "Bullish momentum aligned",
     }
 
-    with patch("monika.core.calibration.confidence_calibrator.get_calibrated_confidence", AsyncMock(return_value=0.70)):
+    with patch(
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", AsyncMock(return_value=0.70)
+    ):
         result = await arbitrator.arbitrate(
             session=mock_session,
             symbol="XAUUSD",

@@ -20,7 +20,7 @@ from monika.application.analysis.strategies.hypothesis_registry import (
     HypothesisStatus,
     StrategyHypothesis,
 )
-from monika.core.analytics.chart_generator import (
+from monika.application.analytics.chart_generator import (
     generate_candlestick_chart,
     generate_configured_workspace_chart,
 )

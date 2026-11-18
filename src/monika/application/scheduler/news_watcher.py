@@ -812,7 +812,7 @@ class NewsWatcher:
                         logger.debug(f"NewsWatcher Jev shock check error (non-fatal): {shock_err}")
 
                 # AI budget circuit breaker: hard pause
-                from monika.core.analytics.cost_tracker import CostTracker
+                from monika.infrastructure.database.cost_tracker import CostTracker
 
                 if CostTracker.is_budget_paused_cached() or await CostTracker.is_budget_paused(
                     session_inner, settings=self.settings

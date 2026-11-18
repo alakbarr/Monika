@@ -6,7 +6,7 @@
 
 """
 CLI presentation layer for Monika System Doctor.
-Delegates diagnostic checks to `monika.core.telemetry.doctor.SystemDoctor` and renders
+Delegates diagnostic checks to `monika.application.diagnostics.doctor.SystemDoctor` and renders
 rich console tables and stamps.
 """
 
@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
-from monika.core.telemetry.doctor import (
+from monika.application.diagnostics.doctor import (
     DiagnosticItem,
     SystemDoctor as CoreSystemDoctor,
 )

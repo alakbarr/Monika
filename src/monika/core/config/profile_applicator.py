@@ -15,6 +15,7 @@ Deterministic, multi-provider mapping for all 61 canonical task roles across 6 o
 
 import logging
 import os
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("TradingAgent.ProfileApplicator")
@@ -122,37 +123,44 @@ PROFILE_METADATA = {
 
 
 class ProfileApplicator:
-    """Generates complete 49-role LLM configuration dictionary based on profile and available keys."""
+    """Generates complete canonical task-role LLM configuration dictionary based on profile and available keys."""
 
-    @staticmethod
-    def detect_available_providers(env_dict: dict[str, str] | None = None) -> dict[str, bool]:
+    _CREDENTIAL_PROBE: Callable[[dict[str, str]], dict[str, bool]] | None = None
+
+    @classmethod
+    def register_credential_probe(cls, probe: Callable[[dict[str, str]], dict[str, bool]] | None) -> None:
+        """Register an optional outer-layer credential probe for OAuth/CLI subscription providers."""
+        cls._CREDENTIAL_PROBE = probe
+
+    @classmethod
+    def detect_available_providers(
+        cls,
+        env_dict: dict[str, str] | None = None,
+        credential_probe: Callable[[dict[str, str]], dict[str, bool]] | None = None,
+    ) -> dict[str, bool]:
         """Detect which providers have valid API keys or subscription credentials (zero subprocesses)."""
         import shutil
-        from pathlib import Path
 
-        env = env_dict if env_dict is not None else os.environ
+        env = dict(env_dict) if env_dict is not None else dict(os.environ)
         has_vault_opencode = False
         has_codex = bool(env.get("CODEX_ACCESS_TOKEN"))
-        has_claude_agent = False
+        has_claude_agent = bool(shutil.which("claude") or env.get("CLAUDE_CLI_PATH") or env.get("OPENCODE_CLAUDE_PATH"))
         if env_dict is None:
             try:
                 from monika.core.security.credential_vault import vault
-                from monika.infrastructure.auth import (
-                    get_claude_credentials_path,
-                    get_codex_cli_auth_path,
-                    get_oauth_tokens,
-                )
 
-                has_vault_opencode = bool(vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"))
-                has_codex = has_codex or bool(get_oauth_tokens("codex")) or Path(get_codex_cli_auth_path()).exists()
-                has_claude_agent = bool(
-                    shutil.which("claude")
-                    or env.get("CLAUDE_CLI_PATH")
-                    or env.get("OPENCODE_CLAUDE_PATH")
-                    or Path(get_claude_credentials_path()).exists()
-                )
+                has_vault_opencode = bool(vault.get_secret("OPENCODE_API_KEY"))
             except Exception:
                 pass
+            probe_fn = credential_probe or cls._CREDENTIAL_PROBE
+            if probe_fn is not None:
+                try:
+                    probed = probe_fn(env) or {}
+                    has_vault_opencode = has_vault_opencode or bool(probed.get("opencode", False))
+                    has_codex = has_codex or bool(probed.get("codex", False))
+                    has_claude_agent = has_claude_agent or bool(probed.get("claude_agent", False))
+                except Exception:
+                    pass
         return {
             "gemini": bool(env.get("GEMINI_API_KEY") or env.get("GEMINI_API_KEYS")),
             "openrouter": bool(env.get("OPENROUTER_API_KEY") or env.get("OPENROUTER_API_KEYS")),
@@ -249,7 +257,7 @@ class ProfileApplicator:
             heavy_primary = "kr/claude-sonnet-4.5"
             heavy_fallback = "kr/claude-sonnet-4.5-thinking"
         elif has_groq:
-            heavy_primary = "groq-compound"
+            heavy_primary = "groq-qwen3.8-27b"
             heavy_fallback = "groq-gpt-oss-20b"
         else:
             heavy_primary = "gemini-3.5-flash-lite"
@@ -278,8 +286,8 @@ class ProfileApplicator:
             debater_primary = "zai:glm-5.3"
             debater_fallback = "zai:glm-5.3-flash"
         elif has_groq and profile_key in ("simple_task_high_freq", "low_latency_smart"):
-            debater_primary = "groq-compound"
-            debater_fallback = "groq-compound-mini"
+            debater_primary = "groq-qwen3.8-27b"
+            debater_fallback = "groq-gpt-oss-20b"
         elif has_openrouter:
             debater_primary = "openrouter/google/gemini-3.5-flash"
             debater_fallback = "openrouter/free"
@@ -293,20 +301,20 @@ class ProfileApplicator:
             debater_primary = "kr/claude-sonnet-4.5"
             debater_fallback = "kr/claude-sonnet-4.5-thinking"
         elif has_groq:
-            debater_primary = "groq-compound"
-            debater_fallback = "groq-compound-mini"
+            debater_primary = "groq-qwen3.8-27b"
+            debater_fallback = "groq-gpt-oss-20b"
         else:
             debater_primary = "gemini-3.5-flash-lite"
             debater_fallback = "gemini-3.1-flash-lite"
 
         # Fast screening / classification / micro-gates models (High rate-limit tolerance: 500 RPD)
         if has_groq and profile_key in ("simple_task_high_freq", "low_latency_smart", "low_latency_cheap"):
-            fast_primary = "groq-compound-mini"
+            fast_primary = "groq-gpt-oss-20b"
             fast_fallback = _first_enabled_fallback(
                 fast_primary,
                 [
                     (has_gemini, "gemini-3.1-flash-lite"),
-                    (has_groq, "groq-gpt-oss-20b"),
+                    (has_groq, "groq-qwen3.8-27b"),
                 ],
             )
         elif has_gemini:
@@ -325,8 +333,8 @@ class ProfileApplicator:
             fast_primary = "zai:glm-5.3-flash"
             fast_fallback = "zai:glm-4.7"
         elif has_groq:
-            fast_primary = "groq-compound-mini"
-            fast_fallback = "groq-gpt-oss-20b"
+            fast_primary = "groq-gpt-oss-20b"
+            fast_fallback = "groq-qwen3.8-27b"
         elif has_openrouter:
             fast_primary = "openrouter/free"
             fast_fallback = "openrouter/google/gemini-3.5-flash"

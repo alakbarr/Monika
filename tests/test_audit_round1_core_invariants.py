@@ -44,7 +44,7 @@ from monika.application.analysis.schemas.pydantic_schemas import coerce_float
 from monika.application.analysis.prefetch.news_digest import _format_news_item_for_prompt
 from monika.application.analysis.calculators.macro_priced_in_calculator import calculate_macro_priced_in_baseline
 from monika.application.analysis.arbitration.signal_arbitrator import compute_empirical_arbitrator_weights
-from monika.core.analytics.cost_tracker import CostTracker
+from monika.infrastructure.database.cost_tracker import CostTracker
 
 
 # ==============================================================================
@@ -230,7 +230,7 @@ async def test_cost_tracker_nested_config_reading():
     # Settings with root-level cost_tracking
     settings = {"cost_tracking": {"monthly_budget_usd": 250.0, "alert_threshold_pct": 80.0}}
 
-    with patch("monika.core.analytics.cost_tracker.AgentNotifier", return_value=mock_notifier):
+    with patch("monika.infrastructure.database.cost_tracker.AgentNotifier", return_value=mock_notifier):
         # 240 / 250 = 96% -> should trigger budget exceeded alert
         await CostTracker._check_budget(mock_session, history=[], latest_cost=1.0, settings=settings)
         mock_notifier.send_critical.assert_awaited_once()

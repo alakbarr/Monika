@@ -4,8 +4,10 @@ High-throughput JSON serialization utilities powered by orjson with standard lib
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from decimal import Decimal
 import json
+from pathlib import Path
 from typing import Any, Callable, Optional, Union
 from uuid import UUID
 
@@ -24,6 +26,10 @@ def is_orjson_available() -> bool:
 
 def default_serializer(obj: Any) -> Any:
     """Default serializer for types not natively handled by orjson."""
+    if isinstance(obj, (datetime, date)):
+        return obj.isoformat()
+    if isinstance(obj, Path):
+        return str(obj)
     if isinstance(obj, Decimal):
         return str(obj)
     if isinstance(obj, (set, frozenset)):
@@ -65,7 +71,7 @@ def dumps_bytes(
             # Fall back to stdlib json if edge case unsupported by orjson occurs
             pass
 
-    return json.dumps(obj, default=default, sort_keys=sort_keys, indent=indent).encode("utf-8")
+    return json.dumps(obj, default=default, sort_keys=sort_keys, indent=indent, allow_nan=False).encode("utf-8")
 
 
 def dumps(

@@ -20,8 +20,8 @@ from monika.application.scheduler.position_guardian import PositionGuardian
 from monika.application.scheduler.position_state_cache import ActivePositionStateCache
 from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
 from monika.application.scheduler.trigger_checker import TriggerChecker
-from monika.core.analytics.paper_suspension import check_and_suspend_poor_performers
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_suspension import check_and_suspend_poor_performers
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.domain.execution.order_emulator import ClientOrderEmulator
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import canonical_tick_symbol, symbol_query_aliases

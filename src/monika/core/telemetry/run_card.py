@@ -144,16 +144,23 @@ class RunCardGenerator:
             or models_cfg.get("macro_research", def_model),
         }
 
-        # 4. Institutional Invariant Checklist
+        # 4. Institutional Invariant Checklist evaluated dynamically against cfg
+        exec_cfg = cfg.get("execution", {})
+        mem_cfg = cfg.get("memory", {})
+        bt_cfg = cfg.get("backtest", {})
+        try:
+            risk_pct_val = float(risk_cfg.get("risk_percent_per_trade", 1.0) or 0.0)
+        except ValueError, TypeError:
+            risk_pct_val = 0.0
         invariant_checklist = {
-            "hard_login_pinning": True,
-            "two_phase_commit_disk_sync": True,
-            "exact_decimal_math": True,
-            "purged_wfe_leakage_block": True,
-            "copula_tail_risk_floor": True,
-            "bounded_operator_mandate_ttl": True,
-            "ebbinghaus_memory_decay": True,
-            "fail_closed_risk_fortress": True,
+            "hard_login_pinning": bool(mt5_cfg.get("account") and mt5_cfg.get("strict_login_pinning", True)),
+            "two_phase_commit_disk_sync": bool(exec_cfg.get("two_phase_commit", True)),
+            "exact_decimal_math": bool(risk_cfg.get("exact_decimal_math", True)),
+            "purged_wfe_leakage_block": bool(bt_cfg.get("purged_wfe_enabled", True)),
+            "copula_tail_risk_floor": bool(risk_cfg.get("copula_tail_risk_floor", True)),
+            "bounded_operator_mandate_ttl": bool(float(risk_cfg.get("bounded_mandate_ttl_days", 30) or 0) > 0),
+            "ebbinghaus_memory_decay": bool(mem_cfg.get("ebbinghaus_decay_enabled", True)),
+            "fail_closed_risk_fortress": bool(risk_cfg.get("fail_closed", True) and risk_pct_val > 0.0),
         }
 
         card_body = {

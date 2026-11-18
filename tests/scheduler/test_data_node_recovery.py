@@ -68,7 +68,7 @@ async def test_data_node_htf_w1_graceful_degradation():
 
     with (
         patch(
-            "monika.core.validation.data_validator.validate_data_freshness",
+            "monika.application.validation.data_validator.validate_data_freshness",
             new_callable=AsyncMock,
             return_value=validation_w1_only,
         ),
@@ -103,22 +103,22 @@ async def test_data_node_htf_w1_graceful_degradation():
             return_value=None,
         ),
         patch(
-            "monika.core.analytics.paper_tracker.PaperTracker.should_regenerate_performance_notes",
+            "monika.application.analytics.paper_tracker.PaperTracker.should_regenerate_performance_notes",
             new_callable=AsyncMock,
             return_value=(False, "ok"),
         ),
         patch(
-            "monika.core.analytics.performance_reviewer.should_regenerate_fundamental_notes",
+            "monika.application.analytics.performance_reviewer.should_regenerate_fundamental_notes",
             new_callable=AsyncMock,
             return_value=(False, "ok"),
         ),
         patch(
-            "monika.core.analytics.analysis_tracker.detect_score_inflation",
+            "monika.application.analytics.analysis_tracker.detect_score_inflation",
             new_callable=AsyncMock,
             return_value={"insufficient_data": True},
         ),
         patch(
-            "monika.core.analytics.analysis_tracker.compute_and_persist_factor_point_overrides",
+            "monika.application.analytics.analysis_tracker.compute_and_persist_factor_point_overrides",
             new_callable=AsyncMock,
             return_value={},
         ),
@@ -152,7 +152,7 @@ async def test_data_node_active_recovery_flow():
 
     with (
         patch(
-            "monika.core.validation.data_validator.validate_data_freshness",
+            "monika.application.validation.data_validator.validate_data_freshness",
             mock_validate,
         ),
         patch(
@@ -191,22 +191,22 @@ async def test_data_node_active_recovery_flow():
             return_value=None,
         ),
         patch(
-            "monika.core.analytics.paper_tracker.PaperTracker.should_regenerate_performance_notes",
+            "monika.application.analytics.paper_tracker.PaperTracker.should_regenerate_performance_notes",
             new_callable=AsyncMock,
             return_value=(False, "ok"),
         ),
         patch(
-            "monika.core.analytics.performance_reviewer.should_regenerate_fundamental_notes",
+            "monika.application.analytics.performance_reviewer.should_regenerate_fundamental_notes",
             new_callable=AsyncMock,
             return_value=(False, "ok"),
         ),
         patch(
-            "monika.core.analytics.analysis_tracker.detect_score_inflation",
+            "monika.application.analytics.analysis_tracker.detect_score_inflation",
             new_callable=AsyncMock,
             return_value={"insufficient_data": True},
         ),
         patch(
-            "monika.core.analytics.analysis_tracker.compute_and_persist_factor_point_overrides",
+            "monika.application.analytics.analysis_tracker.compute_and_persist_factor_point_overrides",
             new_callable=AsyncMock,
             return_value={},
         ),
@@ -238,7 +238,7 @@ async def test_data_node_per_asset_quarantine():
 
     with (
         patch(
-            "monika.core.validation.data_validator.validate_data_freshness",
+            "monika.application.validation.data_validator.validate_data_freshness",
             new_callable=AsyncMock,
             return_value=val_partial,
         ),
@@ -273,22 +273,22 @@ async def test_data_node_per_asset_quarantine():
             return_value=None,
         ),
         patch(
-            "monika.core.analytics.paper_tracker.PaperTracker.should_regenerate_performance_notes",
+            "monika.application.analytics.paper_tracker.PaperTracker.should_regenerate_performance_notes",
             new_callable=AsyncMock,
             return_value=(False, "ok"),
         ),
         patch(
-            "monika.core.analytics.performance_reviewer.should_regenerate_fundamental_notes",
+            "monika.application.analytics.performance_reviewer.should_regenerate_fundamental_notes",
             new_callable=AsyncMock,
             return_value=(False, "ok"),
         ),
         patch(
-            "monika.core.analytics.analysis_tracker.detect_score_inflation",
+            "monika.application.analytics.analysis_tracker.detect_score_inflation",
             new_callable=AsyncMock,
             return_value={"insufficient_data": True},
         ),
         patch(
-            "monika.core.analytics.analysis_tracker.compute_and_persist_factor_point_overrides",
+            "monika.application.analytics.analysis_tracker.compute_and_persist_factor_point_overrides",
             new_callable=AsyncMock,
             return_value={},
         ),

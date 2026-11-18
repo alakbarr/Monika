@@ -108,7 +108,7 @@ class RiskEvaluatorMixin(_ExecutionServiceMixinBase):
             if not risk_cfg.get("dynamic_risk_scaling", False):
                 return base_risk_pct
 
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
 
             tracker = PaperTracker(self.settings)
             stats = await tracker.get_statistics(session)

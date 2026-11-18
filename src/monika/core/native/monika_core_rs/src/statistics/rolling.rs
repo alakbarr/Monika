@@ -256,7 +256,7 @@ pub extern "C" fn monika_ts_argmax_f64(
     }
 
     for i in (window - 1)..len {
-        let start = i - window + 1;
+        let start = i + 1 - window;
         let mut max_val = f64::NEG_INFINITY;
         let mut max_idx = 0usize;
         let mut has_nan = false;
@@ -308,7 +308,7 @@ pub extern "C" fn monika_ts_argmin_f64(
     }
 
     for i in (window - 1)..len {
-        let start = i - window + 1;
+        let start = i + 1 - window;
         let mut min_val = f64::INFINITY;
         let mut min_idx = 0usize;
         let mut has_nan = false;
@@ -365,7 +365,7 @@ pub extern "C" fn monika_ts_mean_f64(
 
     let w_f = window as f64;
     for i in (window - 1)..len {
-        let start = i - window + 1;
+        let start = i + 1 - window;
         let mut sum = 0.0;
         let mut has_nan = false;
         for offset in 0..window {
@@ -412,7 +412,7 @@ pub extern "C" fn monika_ts_sum_f64(
     }
 
     for i in (window - 1)..len {
-        let start = i - window + 1;
+        let start = i + 1 - window;
         let mut sum = 0.0;
         let mut has_nan = false;
         for offset in 0..window {
@@ -464,7 +464,7 @@ pub extern "C" fn monika_ts_std_f64(
 
     let w_f = window as f64;
     for i in (window - 1)..len {
-        let start = i - window + 1;
+        let start = i + 1 - window;
         let mut sum = 0.0;
         let mut has_nan = false;
         for offset in 0..window {
@@ -525,7 +525,7 @@ pub extern "C" fn monika_ts_max_f64(
     }
 
     for i in (window - 1)..len {
-        let start = i - window + 1;
+        let start = i + 1 - window;
         let mut max_val = f64::NEG_INFINITY;
         let mut has_nan = false;
         for offset in 0..window {
@@ -574,7 +574,7 @@ pub extern "C" fn monika_ts_min_f64(
     }
 
     for i in (window - 1)..len {
-        let start = i - window + 1;
+        let start = i + 1 - window;
         let mut min_val = f64::INFINITY;
         let mut has_nan = false;
         for offset in 0..window {

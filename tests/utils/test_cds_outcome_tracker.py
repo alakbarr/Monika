@@ -1,5 +1,5 @@
 import pytest
-from monika.core.analytics.cds_outcome_tracker import compute_cds_outcome_correlation
+from monika.application.analytics.cds_outcome_tracker import compute_cds_outcome_correlation
 
 
 @pytest.mark.asyncio

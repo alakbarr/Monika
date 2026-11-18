@@ -8,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 
 pytest.importorskip("matplotlib")
 pytest.importorskip("mplfinance")
-from monika.core.analytics.chart_generator import generate_candlestick_chart
+from monika.application.analytics.chart_generator import generate_candlestick_chart
 
 
 def test_generate_candlestick_chart_valid():

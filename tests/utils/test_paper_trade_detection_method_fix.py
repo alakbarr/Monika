@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import sqlalchemy as sa
 
 from monika.infrastructure.database.models import PaperTradeRecord, AssetAnalysis, Position, PriceOHLCV
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 
 
 def test_papertraderecord_model_column_lengths():

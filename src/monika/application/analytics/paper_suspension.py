@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.core.primitives.clock import ensure_utc
 from monika.infrastructure.database.models import PaperTradeRecord, SystemConfig
 
 logger = logging.getLogger("TradingAgent.PaperTracker")
@@ -40,11 +41,21 @@ async def get_suspended_symbols(session: AsyncSession) -> list[str]:
         import json
 
         data = json.loads(cfg.value)
-        now = clock.now()
-        # Filter out suspensions that have expired
-        active = [s for s in data if datetime.fromisoformat(s["until"]) > now]
-        return [s["symbol"] for s in active]
-    except Exception:
+        now = ensure_utc(clock.now()) or clock.now()
+        active_syms: list[str] = []
+        for entry in data:
+            if not isinstance(entry, dict) or not entry.get("until") or not entry.get("symbol"):
+                continue
+            try:
+                until_dt = ensure_utc(datetime.fromisoformat(str(entry["until"])))
+            except (ValueError, TypeError) as dt_err:
+                logger.warning(f"[PaperSuspension] Malformed suspension timestamp for {entry.get('symbol')}: {dt_err}")
+                continue
+            if until_dt is not None and until_dt > now:
+                active_syms.append(str(entry["symbol"]))
+        return active_syms
+    except Exception as exc:
+        logger.warning(f"[PaperSuspension] Failed to parse suspended_symbols config: {exc}")
         return []
 
 
@@ -70,7 +81,11 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
         return []
 
     newly_suspended = []
-    max_consecutive_losses = settings.get("trading", {}).get("risk", {}).get("max_consecutive_losses_per_symbol", 3)
+    raw_max_losses = settings.get("trading", {}).get("risk", {}).get("max_consecutive_losses_per_symbol", 3)
+    try:
+        max_consecutive_losses = max(1, int(raw_max_losses))
+    except ValueError, TypeError:
+        max_consecutive_losses = 3
     suspension_hours = paper_cfg.get(
         "suspension_hours",
         settings.get("trading", {}).get("risk", {}).get("suspension_hours_after_consecutive_losses", 12),
@@ -89,7 +104,7 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
         except Exception:
             current = []
 
-    now = clock.now()
+    now = ensure_utc(clock.now()) or clock.now()
 
     for symbol in asset_universe:
         # FIX INFINITE LOOP: Cek apakah simbol ini sebelumnya pernah di-suspend
@@ -100,8 +115,8 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
         last_suspended_until = None
         if prev_entry and "until" in prev_entry:
             try:
-                last_suspended_until = datetime.fromisoformat(prev_entry["until"])
-            except Exception:
+                last_suspended_until = ensure_utc(datetime.fromisoformat(str(prev_entry["until"])))
+            except ValueError, TypeError:
                 last_suspended_until = None
 
         query = (
@@ -138,13 +153,13 @@ async def check_and_suspend_poor_performers(session: AsyncSession, settings: dic
             sid_until = None
             if sid_prev and "until" in sid_prev:
                 try:
-                    sid_until = datetime.fromisoformat(sid_prev["until"])
-                except Exception:
+                    sid_until = ensure_utc(datetime.fromisoformat(str(sid_prev["until"])))
+                except ValueError, TypeError:
                     sid_until = None
 
             consecutive_losses = 0
             for trade in strat_trades:
-                t_closed = getattr(trade, "closed_at", None)
+                t_closed = ensure_utc(getattr(trade, "closed_at", None))
                 if (
                     sid_until is not None
                     and sid_until <= now

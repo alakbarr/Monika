@@ -220,8 +220,8 @@
   - `get_repo_root() -> Path`: Return repository root directory.
   - `get_base_dir() -> Path`: Return base root directory (either REPO_ROOT or MONIKA_HOME).
   - `get_data_dir() -> Path`: Return canonical data directory (respecting MONIKA_DATA_DIR / MONIKA_HOME), ensuring it exists.
-  - `get_logs_dir() -> Path`: Return canonical logs directory, ensuring it exists.
-  - `get_config_dir() -> Path`: Return canonical config directory, ensuring it exists.
+  - `get_logs_dir() -> Path`: Return canonical logs directory (respecting MONIKA_LOGS_DIR / MONIKA_HOME), ensuring it exists.
+  - `get_config_dir() -> Path`: Return canonical config directory (respecting MONIKA_CONFIG_DIR / MONIKA_HOME), ensuring it exists.
   - `get_profiles_dir() -> Path`: Return canonical profiles directory, ensuring it exists.
   - `get_subagent_logs_dir() -> Path`: Return canonical subagent logs directory, ensuring it exists.
   - `get_builtin_skills_dir() -> Path`: Return canonical skills directory (backward compatibility alias).
@@ -232,8 +232,8 @@
   - `get_runtime_strategies_dir() -> Path`: Return dynamic runtime strategies directory inside DATA_DIR.
   - `get_runtime_playbooks_dir() -> Path`: Return dynamic runtime playbooks directory inside runtime skills.
   - `atomic_write_text(target: Union[str, Path], content: str, encoding: str, ...) -> None`: Atomically writes text using a temporary file and os.replace with backoff retry.
-  - `resolve_data_path(rel_or_name: str) -> Path`: Resolve a filename or sub-path inside the canonical data directory.
-  - `resolve_config_path(rel_or_name: str) -> Path`: Resolve a config filename, checking active config/ first, then repo config/.
+  - `resolve_data_path(rel_or_name: str) -> Path`: Resolve a filename or sub-path safely inside the canonical data directory.
+  - `resolve_config_path(rel_or_name: str) -> Path`: Resolve a config filename safely inside active config/ first, then repo config/.
 
 #### `platform.py` - *Universal Cross-Platform & Event Loop Compatibility Engine.*
 - **Path**: [`src/monika/core/platform.py`](src/monika/core/platform.py)
@@ -253,142 +253,14 @@
 
 ### Folder: `src/monika/core/analytics` <a id="folder-srcmonikacoreanalytics"></a>
 
-#### `__init__.py` - *Analytics utilities package.*
+#### `__init__.py` - *Pure domain-agnostic analytics primitives and pricing helpers.*
 - **Path**: [`src/monika/core/analytics/__init__.py`](src/monika/core/analytics/__init__.py)
-
-#### `adversarial_outcome_tracker.py`
-- **Path**: [`src/monika/core/analytics/adversarial_outcome_tracker.py`](src/monika/core/analytics/adversarial_outcome_tracker.py)
-- **Top-Level Functions**:
-  - `async compute_adversarial_check_correlation(session: AsyncSession, days_back: int) -> dict`: Mengecek apakah verdict adversarial_check (approve/hard_block/recommend_block)
-
-#### `agent_performance_monitor.py` - *Agent Performance Monitor - tracks accuracy metrics per agent type.*
-- **Path**: [`src/monika/core/analytics/agent_performance_monitor.py`](src/monika/core/analytics/agent_performance_monitor.py)
-- **Top-Level Functions**:
-  - `async compute_agent_accuracy_report(session: AsyncSession, days_back: int, horizon_start_h: int, ...) -> dict`: Compute accuracy metrics for each agent stage.
-  - `async compute_dynamic_escalation_threshold(session: AsyncSession, base_limit: int) -> int`: Compute dynamic Opus escalation budget/limit.
-  - `async compute_agent_accuracy_report_multi_horizon(session: AsyncSession, days_back: int) -> dict`: Menggabungkan akurasi horizon pendek (4-8h, sinyal taktis) dan horizon panjang
-  - `async get_currency_confidence_ceiling(session: AsyncSession, days_back: int) -> dict`: Establish hard boundaries on confidence based on historical win rates.
-
-#### `analysis_tracker.py` - *Analysis Quality Tracker.*
-- **Path**: [`src/monika/core/analytics/analysis_tracker.py`](src/monika/core/analytics/analysis_tracker.py)
-- **Top-Level Functions**:
-  - `async compute_analysis_quality_report(session: AsyncSession, days_back: int) -> dict`: Hitung laporan kualitas analisis: profil win rate berdasarkan parameter konfluensi.
-  - `async get_adaptive_threshold_hints(session: AsyncSession) -> dict`: Usulkan penyesuaian threshold konfluensi dinamis per aset berdasarkan performa terkini.
-  - `async get_per_asset_bias_report(session: AsyncSession, days_back: int) -> dict`: Deteksi bias terarah sistematis per aset.
-  - `async analyze_debate_impact(session: AsyncSession, days_back: int) -> dict`: (Phase 3): Analyzes the impact of the multi-agent debate stage.
-  - `async compute_factor_effectiveness(session: AsyncSession, days_back: int) -> dict`: Analisa efektivitas faktor konfluensi dari confluence_factors_json.
-  - `async get_confluence_calibration_status(session: AsyncSession) -> dict`: Cek kalibrasi threshold konfluensi (misal 7/20) berdasarkan tingkat keberhasilan skor secara riil.
-  - `async get_direction_accuracy_report(session: AsyncSession, days_back: int) -> dict`: Menghitung akurasi prediksi arah market (ground truth), terlepas dari hit SL/TP.
-  - `async detect_score_inflation(session: AsyncSession, days_back: int) -> dict`: Deteksi apakah model secara sistematis meningkatkan/menurunkan
-  - `async compute_factor_weights_recommendation(session: AsyncSession, min_trades: int) -> dict`: Berdasarkan historical paper trade data, hitung:
-  - `async compute_dynamic_factor_weights(session: AsyncSession) -> str`: Returns a dynamically generated prompt note overriding factor weights based on live win rates.
-  - `async compute_model_source_performance(session: AsyncSession, days_back: int) -> dict`: Kelompokkan trade paper yang closed berdasarkan decision_source
-  - `async compute_and_persist_factor_point_overrides(session: AsyncSession, min_trades: int) -> dict`: Ubah rekomendasi kualitatif (STRONG/WEAK/NEGATIVE) menjadi delta poin numerik
-
-#### `cds_outcome_tracker.py` - *CDS-Outcome Correlation Tracker*
-- **Path**: [`src/monika/core/analytics/cds_outcome_tracker.py`](src/monika/core/analytics/cds_outcome_tracker.py)
-- **Top-Level Functions**:
-  - `async compute_cds_outcome_correlation(session: AsyncSession, days_back: int) -> dict`: Analyze whether high CDS at analysis time correlates with poor trade outcomes.
-  - `async auto_calibrate_cds_threshold(session: AsyncSession, current_threshold: float, min_trades: int) -> tuple[float, str]`: Auto-calibrate CDS threshold based on empirical outcome correlation.
-
-#### `chart_generator.py` - *Generator Grafik Candlestick Headless (PNG) menggunakan mplfinance.*
-- **Path**: [`src/monika/core/analytics/chart_generator.py`](src/monika/core/analytics/chart_generator.py)
-- **Top-Level Functions**:
-  - `generate_candlestick_chart(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> io.BytesIO`: Menghasilkan gambar PNG candlestick dari daftar baris data OHLCV.
-  - `async generate_candlestick_chart_async(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> io.BytesIO`: Async wrapper non-blocking untuk eksekusi render grafik di thread terpisah.
-  - `generate_smc_candlestick_chart(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, str | None]`: Renders dark-theme candlestick chart with SMC overlays:
-  - `generate_equity_curve_chart(records: list[dict], title: str, save_to_disk: bool) -> tuple[io.BytesIO, str | None]`: Renders a dark-themed portfolio equity curve with drawdown fill band.
-  - `generate_configured_workspace_chart(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, Optional[str]]`: Renders dark-theme multi-panel chart configured by canonical workspace presets.
-  - `async generate_configured_workspace_chart_async(ohlcv_rows: list[dict], symbol: str, timeframe: str, ...) -> tuple[io.BytesIO, Optional[str]]`: Async wrapper non-blocking running workspace chart generation in a worker thread.
-
-#### `cost_tracker.py`
-- **Path**: [`src/monika/core/analytics/cost_tracker.py`](src/monika/core/analytics/cost_tracker.py)
-- **Classes**:
-  - `class CostTracker`
-    - `async log_cycle_cost(session: AsyncSession, stage1_input: int, stage1_output: int, ...) -> float` - *Mencatat biaya API dari satu siklus analisis dan mengeceknya terhadap anggaran.*
-    - `invalidate_cache() -> None` - *Clear cached budget pause state so updated user limits take effect immediately.*
-    - `async check_and_update_budget_status(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
-    - `async evaluate_budget(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan dan harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
-    - `is_budget_paused_cached() -> bool` - *Synchronous in-memory check if AI budget is paused.*
-    - `async is_budget_paused(session: AsyncSession, settings: dict | None, force_recheck: bool) -> bool` - *Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).*
-    - `async clear_budget_pause(session: AsyncSession) -> None` - *Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran).*
-    - `async get_rolling_7day_cost(session: AsyncSession) -> dict` - *Mengembalikan metrik pengeluaran 7 hari terakhir berbasis TokenUsageLog (SSOT).*
-- **Top-Level Functions**:
-  - `get_general_budget_roles() -> tuple[str, ...]`: Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases.
-
-#### `edge_tracker.py` - *Edge Tracker — Statistical significance testing untuk memantau apakah sistem*
-- **Path**: [`src/monika/core/analytics/edge_tracker.py`](src/monika/core/analytics/edge_tracker.py)
-- **Top-Level Functions**:
-  - `binomial_confidence_interval(wins: int, total: int, confidence: float) -> tuple[float, float]`: Wilson score interval untuk win rate confidence interval.
-  - `is_trade_win(r) -> bool`: Evaluasi apakah record trade adalah WIN (berdasarkan PnL positif atau exit reason yang menguntungkan).
-  - `async compute_edge_status(session: AsyncSession) -> dict`: Compute apakah sistem memiliki statistical edge.
-
-#### `models_dev_sync.py` - *Dynamic Model Pricing Synchronizer.*
-- **Path**: [`src/monika/core/analytics/models_dev_sync.py`](src/monika/core/analytics/models_dev_sync.py)
-- **Classes**:
-  - `class ModelsDevSync`: Synchronizer for upstream dynamic LLM pricing data.
-    - `get_cache_path() -> str`
-    - `load_cache() -> dict[str, Any]` - *Load locally cached pricing data.*
-    - `save_cache(data: dict[str, Any], etag: str | None)` - *Persist pricing data and metadata to disk.*
-    - `async sync_pricing() -> dict[str, Any]` - *Conditionally fetch latest pricing using HTTP ETag validation.*
-    - `get_model_pricing(model_name: str) -> dict[str, float] | None` - *Lookup pricing rates (USD per 1M tokens) for a given model.*
-
-#### `news_classification_tracker.py`
-- **Path**: [`src/monika/core/analytics/news_classification_tracker.py`](src/monika/core/analytics/news_classification_tracker.py)
-- **Top-Level Functions**:
-  - `async snapshot_classification_for_tracking(session: AsyncSession, news_item: NewsItem) -> None`
-  - `async resolve_pending_news_outcomes(session: AsyncSession, min_age_hours: float) -> int`
-  - `async compute_and_apply_tier_calibration(session: AsyncSession, days_back: int) -> dict`: Memperluas auto-correction news classification ke tier HIGH dan MEDIUM, bukan hanya
-  - `async compute_news_classification_calibration(session: AsyncSession, days_back: int) -> dict`: Alias resmi — ini nama fungsi yang benar-benar dipanggil oleh
 
 #### `paper_analytics.py` - *Statistical Aggregation & Equity Curve Simulation for Paper Trading.*
 - **Path**: [`src/monika/core/analytics/paper_analytics.py`](src/monika/core/analytics/paper_analytics.py)
 - **Top-Level Functions**:
   - `aggregate_trade_statistics(results: Sequence[Any]) -> dict[str, Any]`: Aggregate win-rate, profit-factor, Sharpe, and breakdown metrics from closed trade records.
   - `calculate_equity_curve(records: Sequence[Any], starting_equity: float) -> dict[str, Any]`: Simulate equity curve, peak equity, and maximum drawdown percentage.
-
-#### `paper_suspension.py` - *Symbol Suspension & Streak Policy Engine for Paper Trading.*
-- **Path**: [`src/monika/core/analytics/paper_suspension.py`](src/monika/core/analytics/paper_suspension.py)
-- **Top-Level Functions**:
-  - `async get_suspended_symbols(session: AsyncSession) -> list[str]`: Return list of symbols currently suspended due to poor performance
-  - `async check_and_suspend_poor_performers(session: AsyncSession, settings: dict) -> list[str]`: Auto-suspend symbols with consecutive losses.
-  - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict`: Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.
-  - `async unsuspend_symbol(session: AsyncSession, symbol: str) -> bool`: Buka suspensi untuk simbol tertentu.
-  - `async unsuspend_all(session: AsyncSession) -> list[str]`: Buka suspensi untuk semua simbol.
-  - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict], ...) -> dict`: Mengambil status streak loss dan suspensi untuk simbol tertentu.
-  - `async check_recent_streak(session: AsyncSession, lookback: int) -> dict`: Deteksi losing streak mendadak (misal: 5 kerugian beruntun memicu alarm).
-
-#### `paper_tracker.py` - *Paper Tracker — Melacak estimasi PnL (profit and loss) untuk mode dry_run.*
-- **Path**: [`src/monika/core/analytics/paper_tracker.py`](src/monika/core/analytics/paper_tracker.py)
-- **Classes**:
-  - `class PaperTracker`: Memantau posisi paper trade terbuka & melikuidasi saat menyentuh SL/TP.
-    - `__init__(settings: dict | None)`
-    - `async update_paper_trade_sl(session: AsyncSession, analysis_id: int, new_sl: float) -> None` - *Update the *current* stop loss for an open paper trade (used by TrailingStopManager).*
-    - `async open_paper_trade(session: AsyncSession, analysis: AssetAnalysis, risk_pct: float) -> None` - *Open a paper trade respecting the entry condition type.*
-    - `async check_and_close_trades(session: AsyncSession) -> list[dict]` - *Check and close paper trades using adaptive TF and strategy exit modes.*
-    - `async get_suspended_symbols(session: AsyncSession) -> list[str]` - *Return list of symbols currently suspended due to poor performance*
-    - `async check_and_suspend_poor_performers(session: AsyncSession, settings: dict) -> list[str]` - *Auto-suspend symbols with consecutive losses.*
-    - `async suspend_symbol(session: AsyncSession, symbol: str, duration_hours: float, ...) -> dict` - *Suspend trading untuk simbol tertentu secara manual dengan durasi waktu.*
-    - `async unsuspend_symbol(session: AsyncSession, symbol: str) -> bool` - *Unsuspend trading for a symbol*
-    - `async unsuspend_all(session: AsyncSession) -> list[str]` - *Unsuspend all symbols*
-    - `async get_streak_status(session: AsyncSession, symbol: str, settings: Optional[dict]) -> dict` - *Mengambil status streak loss dan suspensi untuk simbol tertentu.*
-    - `async get_statistics(session: AsyncSession, days_back: int | None, symbol: str | None, ...) -> dict` - *Hitung win rate dan statistik performa komprehensif.*
-    - `async check_and_alert_winrate(session: AsyncSession, settings: dict, min_trades: int) -> None` - *Kirim alert jika win rate jatuh di bawah batas minimum (breakeven).*
-    - `async should_regenerate_performance_notes(session: AsyncSession) -> tuple[bool, str]` - *Returns (should_regenerate: bool, reason: str).*
-    - `async check_recent_streak(session: AsyncSession, lookback: int) -> dict` - *Deteksi losing streak mendadak.*
-    - `async simulate_equity_curve(session: AsyncSession, starting_equity: float) -> dict` - *Simulasikan kurva ekuitas (equity curve) untuk hitung max drawdown & growth.*
-
-#### `pdf_report_generator.py` - *Backward-compatibility re-export shim for PDFReportGenerator.*
-- **Path**: [`src/monika/core/analytics/pdf_report_generator.py`](src/monika/core/analytics/pdf_report_generator.py)
-
-#### `performance_reviewer.py` - *Performance Reviewer — Peninjau performa trading mingguan.*
-- **Path**: [`src/monika/core/analytics/performance_reviewer.py`](src/monika/core/analytics/performance_reviewer.py)
-- **Top-Level Functions**:
-  - `async generate_fundamental_performance_review(session: AsyncSession) -> str | None`: Analisa akurasi Stage 1 Fundamental Bias dan hasilkan evaluasi.
-  - `async generate_weekly_review(session: AsyncSession, settings: dict) -> str | None`: Analisa riwayat paper trade 30 hari terakhir.
-  - `async analyze_failure_patterns(session: AsyncSession, records) -> list[str]`: Identify specific, actionable failure patterns.
-  - `async should_regenerate_fundamental_notes(session: AsyncSession) -> tuple[bool, str]`
-  - `async evaluate_candidate_lessons(session: AsyncSession, settings: dict | None) -> dict`: Evaluates CandidateLesson records in shadow mode against out-of-sample holdout trades.
 
 #### `pricing.py` - *Production Pricing Engine — Sumber Tunggal Kebenaran (Single Source of Truth)*
 - **Path**: [`src/monika/core/analytics/pricing.py`](src/monika/core/analytics/pricing.py)
@@ -410,68 +282,14 @@
   - `cost_usd(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Menghitung estimasi biaya pemanggilan API dalam USD (kembalian float).
   - `cost_decimal_from_canonical(model_name: str, usage: CanonicalUsage, provider: str | dict[str, Any] | None) -> Decimal`: Calculate Decimal USD cost directly from CanonicalUsage.
   - `cost_from_canonical(model_name: str, usage: CanonicalUsage, provider: str | dict[str, Any] | None) -> float`: Calculate USD cost directly from CanonicalUsage.
-  - `async fetch_openrouter_pricing_async(cache_path: str | None) -> dict[str, Price]`: Fetches live model pricing from OpenRouter API (/api/v1/models) with local disk caching.
-
-#### `specialist_tracker.py`
-- **Path**: [`src/monika/core/analytics/specialist_tracker.py`](src/monika/core/analytics/specialist_tracker.py)
-- **Top-Level Functions**:
-  - `async compute_specialist_reliability(session: AsyncSession, days_back: int) -> dict`
-  - `async check_specialist_model_quality(session: AsyncSession, settings: dict) -> dict`: Rekomendasi human-in-the-loop (bukan auto-switch) untuk upgrade model specialist
-
-#### `strategy_edge_tracker.py`
-- **Path**: [`src/monika/core/analytics/strategy_edge_tracker.py`](src/monika/core/analytics/strategy_edge_tracker.py)
-- **Top-Level Functions**:
-  - `async compute_strategy_pair_stats(session, settings: dict) -> dict`: Per (strategy_id, symbol): trades, win_rate, profit_factor, expectancy_R.
-  - `async apply_disable_flags(session, settings: dict) -> list[str]`: Writes SystemConfig 'strategy_disabled_{strategy_id}_{symbol}'='true' for underperformers.
-
-#### `token_auditor.py` - *Token Auditor Service — Layanan audit analitik konsumsi token AI multi-dimensi.*
-- **Path**: [`src/monika/core/analytics/token_auditor.py`](src/monika/core/analytics/token_auditor.py)
-- **Classes**:
-  - `class TokenAuditor`: Layanan audit komprehensif untuk melacak dan menganalisis konsumsi token AI.
-    - `async get_summary(hours: int) -> dict[str, Any]` - *Mengembalikan ringkasan global konsumsi token dan estimasi biaya.*
-    - `async get_role_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token yang dikelompokkan per task role.*
-    - `async get_subsystem_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token per kategori subsistem.*
-    - `async get_symbol_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token per instrumen aset / simbol.*
-    - `async get_provider_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian utilisasi per provider & model AI.*
-    - `async get_recent_logs(limit: int) -> list[dict[str, Any]]` - *Mengambil record log token terbaru dengan metadata lengkap.*
-    - `async get_stage_and_slot_breakdown(hours: int) -> list[dict[str, Any]]` - *Mengembalikan rincian konsumsi token yang dikelompokkan per stage subsistem dan slot model (primary vs fallback).*
-    - `async get_cache_performance_audit(hours: int) -> dict[str, Any]` - *Audit komprehensif performa cache prompt (rasio hit cache per model dan global).*
-    - `async get_cycle_cost_breakdown(cycle_id: str | None, hours: int) -> dict[str, Any]` - *PR-21: Return hierarchical cost accumulation per cycle, per model, and per role.*
-
-#### `trade_autopsy.py`
-- **Path**: [`src/monika/core/analytics/trade_autopsy.py`](src/monika/core/analytics/trade_autopsy.py)
-- **Top-Level Functions**:
-  - `async run_trade_autopsy(session: AsyncSession, trade: PaperTradeRecord) -> dict`: Analyze why a trade succeeded or failed.
-  - `async summarize_recent_patterns(session: AsyncSession, hours_back: int) -> dict`: Summarize recent failure patterns from trade autopsy records.
 
 ### Folder: `src/monika/core/calibration` <a id="folder-srcmonikacorecalibration"></a>
-
-#### `cds_threshold_calibrator.py` - *CDS Threshold Calibrator*
-- **Path**: [`src/monika/core/calibration/cds_threshold_calibrator.py`](src/monika/core/calibration/cds_threshold_calibrator.py)
-- **Top-Level Functions**:
-  - `async run_calibration_if_due(session: AsyncSession, settings: dict) -> dict`: Run CDS threshold calibration if enough data and time have passed.
-
-#### `confidence_calibrator.py`
-- **Path**: [`src/monika/core/calibration/confidence_calibrator.py`](src/monika/core/calibration/confidence_calibrator.py)
-- **Top-Level Functions**:
-  - `fit_platt_scaling(confidences: list[float], outcomes: list[int], max_iter: int) -> tuple[float, float]`: Fits logistic sigmoid parameters A and B using Newton-Raphson method with Platt's bayesian prior.
-  - `fit_isotonic_pav(confidences: list[float], outcomes: list[int]) -> list[dict[str, float]]`: Pool-Adjacent-Violators (PAV) algorithm for non-parametric isotonic regression.
-  - `calibrate_probability(raw_conf: float, platt_params: tuple[float, float] | None, pav_bins: list[dict[str, float]] | None) -> float`: Evaluates calibrated probability from raw model confidence using Platt Scaling or Isotonic PAV.
-  - `async compute_confidence_calibration(session: AsyncSession) -> dict`
-  - `async get_calibrated_confidence(session: AsyncSession, raw_conf: float, regime: str | None) -> float`: Reads saved Platt parameters from SystemConfig and returns calibrated probability.
-  - `async apply_calibration_correction(session: AsyncSession, settings: dict) -> None`
 
 #### `cot_thresholds.py`
 - **Path**: [`src/monika/core/calibration/cot_thresholds.py`](src/monika/core/calibration/cot_thresholds.py)
 - **Top-Level Functions**:
   - `get_cot_extreme_thresholds(symbol: str, history_percentiles: list | None) -> dict`: Single source of truth for COT extreme thresholds (using long % of total leveraged positions).
   - `cot_extreme_score(symbol: str, current_percentile: float, history_percentiles: list | None) -> int`: Returns +1 if extreme short (bullish for asset), -1 if extreme long (bearish), 0 if neutral
-
-#### `prescreen_calibrator.py`
-- **Path**: [`src/monika/core/calibration/prescreen_calibrator.py`](src/monika/core/calibration/prescreen_calibrator.py)
-- **Top-Level Functions**:
-  - `async resolve_pending_prescreen_logs(session) -> int`
-  - `async compute_prescreen_skip_quality(session) -> dict`
 
 ### Folder: `src/monika/core/config` <a id="folder-srcmonikacoreconfig"></a>
 
@@ -488,12 +306,6 @@
     - `write(path: Union[str, Path], data: dict[str, Any]) -> Path` - *Atomically writes full data dict to YAML path using temporary file and atomic replace.*
     - `update_in_place(path: Union[str, Path], update_dict: dict[str, Any]) -> Path` - *Selectively merges update_dict into an existing YAML file while strictly preserving*
 
-#### `audit_settings_keys.py` - *Audit queried settings keys in codebase against config/settings.yaml.*
-- **Path**: [`src/monika/core/config/audit_settings_keys.py`](src/monika/core/config/audit_settings_keys.py)
-- **Top-Level Functions**:
-  - `flatten_dict(d: Dict[str, Any], parent_key: str, sep: str) -> Dict[str, Any]`
-  - `audit_keys() -> None`
-
 #### `config_manager.py` - *File: config/config_manager.py*
 - **Path**: [`src/monika/core/config/config_manager.py`](src/monika/core/config/config_manager.py)
 - **Classes**:
@@ -508,9 +320,6 @@
     - `stop_watcher() -> None` - *Stops background file watcher.*
     - `stop() -> None` - *Standard lifecycle stop alias.*
 
-#### `config_migrations.py` - *Configuration Version Migrations Backward Compatibility Facade.*
-- **Path**: [`src/monika/core/config/config_migrations.py`](src/monika/core/config/config_migrations.py)
-
 #### `env_file_manager.py` - *Atomic .env file manager.*
 - **Path**: [`src/monika/core/config/env_file_manager.py`](src/monika/core/config/env_file_manager.py)
 - **Classes**:
@@ -522,11 +331,11 @@
 #### `hot_reload.py`
 - **Path**: [`src/monika/core/config/hot_reload.py`](src/monika/core/config/hot_reload.py)
 - **Classes**:
-  - `class ConfigReloader`: Watches configuration file for changes and updates subscribing components dynamically (Phase 6.1).
-    - `__init__(config_path: str, risk_gate, notifier, ...)`
-    - `subscribe(callback) -> None` - *Register a subscriber callback or object with on_config_reloaded.*
-    - `check_and_reload() -> bool` - *Check if file was modified and reload parameters. Returns True if reloaded.*
-    - `async watch_and_reload(shutdown_event: asyncio.Event | None)` - *Continuous background task watching config file.*
+  - `class ConfigReloader`: Watches configuration files (main + modular splits) and updates subscribing components dynamically.
+    - `__init__(config_path: str, risk_gate: Any, notifier: Any, ...)`
+    - `subscribe(callback: Any) -> None` - *Register a subscriber callback or object with on_config_reloaded.*
+    - `check_and_reload() -> bool` - *Check if main or split config files were modified and reload safely. Returns True if reloaded.*
+    - `async watch_and_reload(shutdown_event: asyncio.Event | None) -> None` - *Continuous background task watching config files.*
   - `class RiskParameterReloader(ConfigReloader)`: Backward-compatible alias for ConfigReloader focusing on RiskGate.
 
 #### `key_validator.py` - *Fuzzy configuration key validation with 'did you mean' suggestions.*
@@ -546,8 +355,9 @@
 #### `profile_applicator.py` - *Profile Applicator for Monika LLM Task Roles.*
 - **Path**: [`src/monika/core/config/profile_applicator.py`](src/monika/core/config/profile_applicator.py)
 - **Classes**:
-  - `class ProfileApplicator`: Generates complete 49-role LLM configuration dictionary based on profile and available keys.
-    - `detect_available_providers(env_dict: dict[str, str] | None) -> dict[str, bool]` - *Detect which providers have valid API keys or subscription credentials (zero subprocesses).*
+  - `class ProfileApplicator`: Generates complete canonical task-role LLM configuration dictionary based on profile and available keys.
+    - `register_credential_probe(probe: Callable[[dict[str, str]], dict[str, bool]] | None) -> None` - *Register an optional outer-layer credential probe for OAuth/CLI subscription providers.*
+    - `detect_available_providers(env_dict: dict[str, str] | None, credential_probe: Callable[[dict[str, str]], dict[str, bool]] | None) -> dict[str, bool]` - *Detect which providers have valid API keys or subscription credentials (zero subprocesses).*
     - `build_task_roles_config(profile_key: str, available_providers: dict[str, bool] | None) -> dict[str, Any]` - *Build complete task_roles dictionary for all 61 canonical roles deterministically.*
     - `apply_profile_to_settings(settings_path: str, profile_key: str, available_providers: dict[str, bool] | None) -> bool` - *Atomically applies profile to settings.yaml, fully replacing task_roles*
 
@@ -557,6 +367,7 @@
   - `class CredentialResolver(Protocol)`: Protocol for resolving and updating credentials without hard-coupling to infrastructure.
 - **Top-Level Functions**:
   - `register_config_listener(listener: Callable[[dict[str, Any]], None]) -> None`: Register a callback that receives configuration updates.
+  - `unregister_config_listener(listener: Callable[[dict[str, Any]], None]) -> None`: Remove a previously registered configuration listener.
   - `notify_config_listeners(config: dict[str, Any]) -> None`: Notify all registered listeners about updated configuration.
 
 #### `risk_defaults.py` - *Canonical risk-contract defaults shared by code and ``settings.example.yaml``.*
@@ -575,17 +386,21 @@
   - `validate_literal_task_roles_in_src(src_root: Optional[Path | str]) -> List[Tuple[str, int, str, str]]`: AST-scan production source files under `src/monika/` for literal task role strings passed to
   - `validate_all_62_role_profiles() -> Dict[str, RoleCapabilityProfile]`: Deprecated backward-compatible wrapper around `validate_all_role_profiles` (61 canonical roles).
 
-#### `schemas.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4).*
+#### `schemas.py` - *Pydantic Schemas for strongly-typed configuration validation (H6, M-3, M-4, Wave 5 strict extra='forbid').*
 - **Path**: [`src/monika/core/config/schemas.py`](src/monika/core/config/schemas.py)
 - **Classes**:
-  - `class SubscriptableConfig(BaseModel)`
+  - `class SubscriptableConfig(BaseModel)`: Strict dictionary-subscriptable Pydantic configuration base model.
     - `get(item: str, default: Any) -> Any`
     - `keys() -> list[str]`
     - `values() -> list[Any]`
     - `items() -> list[tuple[str, Any]]`
+  - `class VixThresholdsConfig(SubscriptableConfig)`
+    - `validate_ascending_thresholds() -> VixThresholdsConfig`
+  - `class FlashCrashSymbolRuleConfig(SubscriptableConfig)`
+  - `class FlashCrashConfig(SubscriptableConfig)`
   - `class RiskConfig(SubscriptableConfig)`
   - `class PaperTradingConfig(SubscriptableConfig)`
-  - `class TaskRoleConfig(BaseModel)`
+  - `class TaskRoleConfig(SubscriptableConfig)`
   - `class SmallRolesAnchorConfig(SubscriptableConfig)`
   - `class CacheWarmingConfig(SubscriptableConfig)`
   - `class CycleBudgetConfig(SubscriptableConfig)`
@@ -595,19 +410,82 @@
   - `class SchedulerConfig(SubscriptableConfig)`
   - `class ExecutionConfig(SubscriptableConfig)`
   - `class IndicatorsConfig(SubscriptableConfig)`
+  - `class PositionReviewConfig(SubscriptableConfig)`
+  - `class PositionGuardianConfig(SubscriptableConfig)`
+  - `class WeekendManagementConfig(SubscriptableConfig)`
+  - `class SignalArbitrationConfig(SubscriptableConfig)`
+  - `class EdgeStatsTrackerConfig(SubscriptableConfig)`
+  - `class EdgeTrendTrailingConfig(SubscriptableConfig)`
+  - `class EdgeGapFadeConfig(SubscriptableConfig)`
+  - `class EdgeTsmMomentumConfig(SubscriptableConfig)`
+  - `class EdgeXauTrendEngineConfig(SubscriptableConfig)`
+  - `class EdgeBtcDonchianBreakoutConfig(SubscriptableConfig)`
+  - `class EdgeXtiPairsReadinessConfig(SubscriptableConfig)`
+  - `class EdgeLiquiditySweepConfig(SubscriptableConfig)`
+  - `class EdgeMacroBiasConfig(SubscriptableConfig)`
+  - `class EdgeVolumeProfileConfig(SubscriptableConfig)`
+  - `class EdgeVolatilityRegimeConfig(SubscriptableConfig)`
+  - `class EdgeStrategyConfig(SubscriptableConfig)`
+  - `class TradingScheduleConfig(SubscriptableConfig)`
+  - `class TriggerCheckerConfig(SubscriptableConfig)`
+  - `class TrailingStopConfig(SubscriptableConfig)`
+  - `class TimesFMExpectancyGateConfig(SubscriptableConfig)`
+  - `class TimesFMConfig(SubscriptableConfig)`
+  - `class MT5Config(SubscriptableConfig)`
   - `class TradingConfig(SubscriptableConfig)`
   - `class UIConfig(SubscriptableConfig)`
   - `class DomainBudgetConfig(SubscriptableConfig)`
   - `class HarnessConfig(SubscriptableConfig)`
   - `class EvalsConfig(SubscriptableConfig)`
-  - `class BenchmarkCandidateConfig(BaseModel)`
-  - `class BenchmarkTierConfig(BaseModel)`
+  - `class BenchmarkCandidateConfig(SubscriptableConfig)`
+  - `class BenchmarkTierConfig(SubscriptableConfig)`
   - `class BenchmarkConfig(SubscriptableConfig)`
   - `class SecurityConfig(SubscriptableConfig)`
+  - `class DatabaseBackupConfig(SubscriptableConfig)`
   - `class DatabaseConfig(SubscriptableConfig)`
   - `class TelegramConfig(SubscriptableConfig)`
   - `class GuardianConfig(SubscriptableConfig)`
   - `class MemorySupervisorConfig(SubscriptableConfig)`
+  - `class OtlpConfig(SubscriptableConfig)`
+  - `class ObservabilityConfig(SubscriptableConfig)`
+  - `class LearningConfig(SubscriptableConfig)`
+  - `class AdversarialCheckConfig(SubscriptableConfig)`
+  - `class ConfidenceCalibrationConfig(SubscriptableConfig)`
+  - `class DataQualityConfig(SubscriptableConfig)`
+  - `class SsvpCdsThresholdsConfig(SubscriptableConfig)`
+  - `class SsvpConfig(SubscriptableConfig)`
+  - `class NewsClassificationControlConfig(SubscriptableConfig)`
+  - `class ScrapingSourceConfig(SubscriptableConfig)`
+  - `class ScrapingConfig(SubscriptableConfig)`
+  - `class DataSourcesConfig(SubscriptableConfig)`
+  - `class DiscordNotificationConfig(SubscriptableConfig)`
+  - `class NotificationsConfig(SubscriptableConfig)`
+  - `class ClaudeConfig(SubscriptableConfig)`
+  - `class DataRetentionDaysConfig(SubscriptableConfig)`
+  - `class WalkForwardConfig(SubscriptableConfig)`
+  - `class BacktestConfig(SubscriptableConfig)`
+  - `class AgenticAnalysisConfig(SubscriptableConfig)`
+  - `class AnalysisConfig(SubscriptableConfig)`
+  - `class AgentArchitectureConfig(SubscriptableConfig)`
+  - `class SearchConfig(SubscriptableConfig)`
+  - `class PatternAutoBootstrapConfig(SubscriptableConfig)`
+  - `class PatternSimilarityConfig(SubscriptableConfig)`
+  - `class ScenarioTreeConfig(SubscriptableConfig)`
+  - `class ContextCompactionConfig(SubscriptableConfig)`
+  - `class ProgressiveToolsConfig(SubscriptableConfig)`
+  - `class GepaEvolutionConfig(SubscriptableConfig)`
+  - `class VerificationEngineConfig(SubscriptableConfig)`
+  - `class AlphaDiscoveryConfig(SubscriptableConfig)`
+  - `class StrategySynthesisConfig(SubscriptableConfig)`
+  - `class NewsSliceScheduleConfig(SubscriptableConfig)`
+  - `class NewsClassificationConfig(SubscriptableConfig)`
+  - `class ObsidianWorkspaceConfig(SubscriptableConfig)`
+  - `class ExcelWorkspaceConfig(SubscriptableConfig)`
+  - `class GoogleWorkspaceConfig(SubscriptableConfig)`
+  - `class WorkspaceConfig(SubscriptableConfig)`
+  - `class McpServerConfig(SubscriptableConfig)`
+  - `class McpClientConfig(SubscriptableConfig)`
+  - `class McpConfig(SubscriptableConfig)`
   - `class TradingAgentConfig(SubscriptableConfig)`
     - `validate_all_sections() -> TradingAgentConfig`
 
@@ -714,6 +592,7 @@
     - `latest_timestamp() -> Optional[int]`
     - `append_or_update(timestamp: int, open_: float, high: float, ...) -> bool`
     - `get_latest_candles(count: int, out_array: np.ndarray) -> int` - *Copies directly into a NumPy structured array with CANDLE_DTYPE.*
+    - `get_latest_arrays(count: int) -> Optional[dict[str, np.ndarray]]` - *Copies latest candles directly into contiguous 1D column arrays.*
 - **Top-Level Functions**:
   - `is_rust_accelerator_available() -> bool`: Check if the native Rust accelerator is compiled, loadable, and enabled.
   - `vpin_fractional_f64(prices: np.ndarray, volumes: np.ndarray, bucket_volume: float, ...) -> Optional[float]`: Compute VPIN using Rust fractional volume bucket slicing kernel.
@@ -759,6 +638,7 @@
   - `ts_min_f64(arr: np.ndarray, window: int) -> Optional[np.ndarray]`: Rolling minimum with strict warmup -> NaN.
   - `sim_align_timeframes_i64(primary_timestamps: np.ndarray, secondary_timestamps: np.ndarray) -> Optional[np.ndarray]`: Monotonic multi-timeframe timestamp alignment for zero-lookahead backtesting.
   - `sim_trade_outcome_f64(direction: int, entry_price: float, sl: float, ...) -> Optional[dict[str, Any]]`: Simulates zero-lookahead forward intra-bar trade outcome.
+  - `sim_batch_trade_outcomes_f64(directions: Sequence[int] | np.ndarray, signal_bar_indices: Sequence[int] | np.ndarray, entry_prices: Sequence[float] | np.ndarray, ...) -> Optional[list[dict[str, Any]]]`: Batch zero-lookahead forward intra-bar trade outcome simulation across one OHLCV series.
   - `sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]`: Computes performance summary metrics: win rate, profit factor, max drawdown,
   - `sim_equity_and_drawdown_f64(returns: np.ndarray) -> Optional[tuple[np.ndarray, np.ndarray, float]]`: Computes compound equity curve, drawdown percentage curve, and maximum drawdown percentage.
   - `risk_round_lot_down_f64(raw: float, step: float) -> float`: Rounds lot size down to the nearest lot_step (fail closed, never round up).
@@ -979,11 +859,12 @@
     - `__init__(target_prefix: str | None)`
     - `get_secret(key: str, default: str | None) -> str | None` - *Retrieve a secret by key.*
     - `set_secret(key: str, value: str, persist_to_os: bool) -> bool` - *Store a secret in the vault.*
-    - `delete_secret(key: str) -> bool` - *Remove a secret from memory and OS/file vaults.*
+    - `delete_secret(key: str) -> bool` - *Remove a secret from memory and OS/file vaults, plus unreferenced redaction cache.*
     - `create_opaque_handle(key: str) -> str` - *Create a model-blind opaque handle for a secret key.*
     - `resolve_opaque_handle(handle: str) -> str | None` - *Resolve an opaque handle back to its secret value server-side.*
+    - `clear_redaction_cache() -> None` - *Clear registered redaction strings for this vault instance.*
     - `register_secret(value: str) -> None` - *Register a secret string in exact-byte and pattern masking buffers.*
-    - `mask_sensitive(text: str) -> str` - *Mask all registered secrets, dynamic exact-bytes, and regex patterns.*
+    - `mask_sensitive(text: str) -> str` - *Mask structured regex patterns first, then exact registered secrets outside markers.*
     - `redact(text: str) -> str` - *Alias for mask_sensitive to redact sensitive text.*
   - `class SensitiveMaskingFilter(logging.Filter)`: Logging filter to automatically redact passwords and tokens from log records.
     - `__init__(vault_instance: CredentialVault | None)`
@@ -995,11 +876,12 @@
   - `mask_sensitive(text: str) -> str`: Mask secrets and tokens in string.
   - `create_opaque_handle(key: str) -> str`: Create a model-blind opaque handle.
   - `resolve_opaque_handle(handle: str) -> str | None`: Resolve opaque handle to plaintext secret.
+  - `reset_redaction_state_for_testing() -> None`: Reset volatile global/vault redaction state cleanly between tests.
 
 #### `env_sanitizer.py` - *Strict environment variable scrubbing for programmatic tool execution and subprocesses.*
 - **Path**: [`src/monika/core/security/env_sanitizer.py`](src/monika/core/security/env_sanitizer.py)
 - **Top-Level Functions**:
-  - `get_sanitized_environment(base_env: Optional[Dict[str, str]]) -> Dict[str, str]`: Produce a scrubbed environment dictionary for child process execution.
+  - `get_sanitized_environment(base_env: Optional[Dict[str, str]]) -> Dict[str, str]`: Produce a strictly allowlisted environment dictionary for child process execution.
 
 #### `log_redactor.py` - *Log Redaction Utility (H7).*
 - **Path**: [`src/monika/core/security/log_redactor.py`](src/monika/core/security/log_redactor.py)
@@ -1027,7 +909,7 @@
   - `class InjectionScanResult`
   - `class PromptInjectionScanner`: Multi-layer adversarial injection, jailbreak, and financial manipulation detector.
     - `sanitize_unicode(text: str) -> str` - *Strips invisible and BiDi characters, and applies NFKC normalization.*
-    - `scan(text: str, threshold: float) -> InjectionScanResult` - *Scans input string and returns risk assessment.*
+    - `scan(text: str, threshold: float) -> InjectionScanResult` - *Scans input string using overlapping windows up to MAX_TOTAL_SCAN_CHARS and returns risk assessment.*
     - `assert_safe(text: str, threshold: float) -> str` - *Helper that raises PromptInjectionThreatDetected if unsafe, or returns sanitized text.*
     - `sanitize_or_block(text: str, source: str, threshold: float) -> str` - *Evaluates content for threats. If unsafe, blocks content and returns a safety warning.*
     - `is_clean(text: str, threshold: float) -> bool` - *Returns True if input text contains zero detected threat patterns.*
@@ -1036,9 +918,14 @@
 - **Path**: [`src/monika/core/security/ssrf_guard.py`](src/monika/core/security/ssrf_guard.py)
 - **Classes**:
   - `class SSRFViolationError(PermissionError)`: Raised when an outbound URL violates SSRF safety rules.
+  - `class SSRFPinningResolver(AbstractResolver)`: aiohttp DNS resolver pinning connections directly to SSRF-validated public IPs.
+    - `async resolve(host: str, port: int, family: socket.AddressFamily) -> list[ResolveResult]`
+    - `async close() -> None`
 - **Top-Level Functions**:
   - `canonicalize_ip_or_host(host_str: str) -> str`: Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
-  - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private or link-local ranges.
+  - `is_ip_private_or_reserved(ip_str: str) -> bool`: Checks whether an IP address belongs to private, loopback, link-local, or mapped ranges.
+  - `resolve_and_validate_ips(hostname: str, port: int, family: int) -> list[ResolveResult]`: Resolve hostname synchronously and return pinned public IP ResolveResults or fail closed.
+  - `async async_resolve_and_validate_ips(hostname: str, port: int, family: int) -> list[ResolveResult]`: Resolve hostname asynchronously in a worker thread and return pinned public IP ResolveResults.
   - `validate_request_url(url: str, allowed_ports: set[int] | None) -> str`: Validates that a URL is safe for outbound requests.
   - `async async_validate_request_url(url: str, allowed_ports: set[int] | None) -> str`: Async counterpart to validate_request_url that offloads DNS resolution to a worker thread.
   - `is_url_safe(url: str) -> bool`: Safe boolean checker that does not raise exceptions.
@@ -1065,27 +952,13 @@
   - `class CommandSecurityViolationError(SecurityViolationError)`: Raised when command execution violates terminal security policy.
 - **Top-Level Functions**:
   - `deobfuscate_command(cmd_line: str) -> str`: De-obfuscates command line strings to defeat evasion techniques such as:
-  - `extract_powershell_encoded_command(cmd_line: str) -> str | None`: Extract and base64-decode PowerShell -EncodedCommand / -enc payload.
+  - `extract_powershell_encoded_command(cmd_line: str) -> str | None`: Extract and base64-decode PowerShell -e / -enc / -EncodedCommand (quoted, backticked, or unquoted).
   - `unwrap_command_quotes(cmd_line: str) -> str`: Unwrap nested quotes and execution wrappers (e.g. sh -c '...', bash -c '...', powershell -Command '...')
   - `is_hardline_blocked_command(cmd_line: str) -> tuple[bool, str]`: Evaluate command line string against hardline blocklist.
   - `assert_safe_write_path(target_path: str, safe_root: str | None) -> str`: Ensure the target write path is inside MONIKA_WRITE_SAFE_ROOT and does not target
   - `is_secret_credential_file(filename: str) -> bool`: Check if filename matches sensitive credential or private key patterns.
   - `assert_safe_read_path(target_path: str, safe_root: str | None) -> str`: Ensure the target read path is inside designated roots and does not read
   - `validate_command(cmd_line: str) -> None`: Validate command line string against hardline blocklist. Raises if blocked.
-
-#### `threat_detector.py` - *Multi-Scope Content Threat & Prompt Injection Detector.*
-- **Path**: [`src/monika/core/security/threat_detector.py`](src/monika/core/security/threat_detector.py)
-- **Classes**:
-  - `class ThreatDetector`: Security scanner detecting adversarial promptware and covert unicode injection.
-    - `scan(text: str, scope: str) -> list[dict[str, Any]]` - *Scan text for prompt injections, secret exfiltration, and unicode obfuscation.*
-    - `sanitize(text: str) -> str` - *Strips invisible unicode, neutralizes BiDi overrides, and normalizes characters.*
-    - `is_clean(text: str, scope: str) -> bool` - *Helper returning True if input has zero threat findings.*
-
-#### `threat_scanner.py` - *Prompt injection threat scanner and sanitizer tailored to trading safety.*
-- **Path**: [`src/monika/core/security/threat_scanner.py`](src/monika/core/security/threat_scanner.py)
-- **Top-Level Functions**:
-  - `scan_content(text: str) -> list[tuple[str, str]]`: Scans input text for prompt injection and trade manipulation patterns.
-  - `sanitize_or_block(text: str, source: str) -> str`: Evaluates content for threats via PromptInjectionScanner.
 
 #### `tool_classification.py` - *Canonical ToolCapability classification contract across core, domain, application, and infrastructure.*
 - **Path**: [`src/monika/core/security/tool_classification.py`](src/monika/core/security/tool_classification.py)
@@ -1143,15 +1016,15 @@
 - **Path**: [`src/monika/core/streaming/streaming_lease.py`](src/monika/core/streaming/streaming_lease.py)
 - **Classes**:
   - `class LeaseAcquisitionTimeoutError(TimeoutError)`: Raised when acquiring a stream writer lease exceeds timeout.
-  - `class LeaseExpiredOrInvalidError(RuntimeError)`: Raised when an operation is attempted on an invalid or expired lease.
+  - `class LeaseExpiredOrInvalidError(RuntimeError)`: Raised when an operation is attempted on an invalid, evicted, or released lease.
   - `class LeaseRecord`
-  - `class StreamWriterLeaseCoordinator`: Coordinates exclusive stream write locks across output surfaces.
+  - `class StreamWriterLeaseCoordinator`: Coordinates exclusive stream write locks across output surfaces safely
     - `__init__(default_duration_sec: float)`
     - `async acquire_lease(surface_id: str, owner: str, timeout_sec: float, ...) -> AsyncIterator[StreamWriterLeaseHandle]` - *Acquires an exclusive single-writer stream lease for a designated surface ID.*
   - `class StreamWriterLeaseHandle`: Handle held by active writer allowing chunk emission and heartbeat refreshes.
     - `__init__(coordinator: StreamWriterLeaseCoordinator, record: LeaseRecord, surface_lock: asyncio.Lock, ...)`
     - `is_valid() -> bool`
-    - `heartbeat() -> None` - *Extends the lease expiration time from now.*
+    - `heartbeat() -> None` - *Extends the lease expiration time from monotonic now.*
     - `async write(chunk: str, writer_fn: Callable[[str], Any] | None) -> None` - *Dispatches a chunk through writer_fn if lease is valid and active.*
 - **Top-Level Functions**:
   - `get_stream_lease_coordinator() -> StreamWriterLeaseCoordinator`: Returns the process-wide StreamWriterLeaseCoordinator singleton.
@@ -1184,20 +1057,6 @@
   - `setup_logging(log_dir: str, level: int, max_bytes: int, ...) -> logging.Logger`: Setup root logger with non-blocking QueueHandler and RedactingFormatter.
   - `get_activity_logger() -> ActivityLogger`: Mendapatkan singleton instance `ActivityLogger`.
 
-#### `batched_sink.py`
-- **Path**: [`src/monika/core/telemetry/batched_sink.py`](src/monika/core/telemetry/batched_sink.py)
-- **Classes**:
-  - `class BatchedTelemetrySink`: High-performance batched telemetry sink implementing TelemetrySink.
-    - `__init__(flush_interval_seconds: float, max_batch_size: int, max_queue_size: int) -> None`
-    - `start() -> None` - *Start the background batch flusher task.*
-    - `async stop() -> None` - *Gracefully stop and flush all queued telemetry.*
-    - `async persist_activity(category: str, description: str, related_id: Optional[int], ...) -> Optional[int]` - *Dual-lane activity persistence.*
-    - `async persist_spans(spans: list[Any]) -> None` - *Persist evicted tracing spans.*
-    - `async flush() -> int` - *Flush all pending activities to database in a single transaction.*
-- **Top-Level Functions**:
-  - `enable_batched_telemetry(flush_interval_seconds: float) -> BatchedTelemetrySink`: Enable global batched telemetry sink for high-throughput non-stop operation.
-  - `async disable_batched_telemetry() -> None`: Disable and flush global batched telemetry sink.
-
 #### `delegation_live_log.py` - *Subagent Delegation Live Transcript & Streaming Logger.*
 - **Path**: [`src/monika/core/telemetry/delegation_live_log.py`](src/monika/core/telemetry/delegation_live_log.py)
 - **Classes**:
@@ -1206,27 +1065,6 @@
     - `emit_event(event_type: str, content: str, metadata: dict[str, Any] | None) -> None` - *Record a structured event: 'start', 'thought', 'tool_call', 'tool_result', 'chunk', 'finish', 'error'.*
     - `get_recent_events(limit: int) -> list[dict[str, Any]]` - *Read the most recent events from the log file.*
     - `close() -> None` - *Close log file handle.*
-
-#### `doctor.py` - *Canonical diagnostic and self-healing telemetry engine for Monika.*
-- **Path**: [`src/monika/core/telemetry/doctor.py`](src/monika/core/telemetry/doctor.py)
-- **Classes**:
-  - `class DiagnosticItem`
-  - `class SystemDoctor`: Performs deep environmental and functional sanity checks with unified StartupChecker and auto-fix.
-    - `__init__(fix: bool, live_probes: bool, verbose: bool)`
-    - `check_runtime_environment(settings: Optional[dict]) -> None` - *Verify Python runtime, MONIKA_HOME/DATA_DIR boundaries, vault permissions, and Guardian/Watchdog.*
-    - `async check_directories() -> None` - *Verify required directories exist and are writable.*
-    - `check_dependencies(settings: Optional[dict]) -> None` - *Verify system binaries and critical python packages with tier awareness.*
-    - `check_market_session() -> None` - *Checks whether the global financial markets are open or in weekend closure.*
-    - `check_configuration(settings: dict) -> None` - *Check settings.yaml and modular split files.*
-    - `check_credentials(settings: dict) -> None` - *Check API keys and credential definitions in environment without reading .env directly.*
-    - `check_mt5(settings: dict) -> None` - *Check MT5 terminal and account settings.*
-    - `async check_database_migrations() -> None` - *Verify database connectivity, active DBA transaction locks, and schema migrations.*
-    - `async check_startup_checker_suite(settings: dict) -> None` - *Execute unified 11-step StartupChecker from agent/startup_checks.py.*
-    - `check_wal_integrity_and_repair() -> None` - *Verify SQLite WAL database files integrity and clear stale locks.*
-    - `check_database_url_and_offline_integrity(settings: Optional[dict]) -> None` - *Validate DATABASE_URL formatting and perform offline file/integrity checks.*
-    - `async check_redis(settings: dict) -> None` - *Verify Redis cache connectivity if configured or using localhost.*
-    - `async check_price_data_integrity() -> None` - *Verify that price_ohlcv has 0 duplicate bars and canonical timestamps.*
-    - `async run_diagnostics() -> List[DiagnosticItem]` - *Runs the entire unified battery of doctor checks.*
 
 #### `metrics_exporter.py` - *Prometheus / OpenMetrics Exporter untuk AI Trading Agent.*
 - **Path**: [`src/monika/core/telemetry/metrics_exporter.py`](src/monika/core/telemetry/metrics_exporter.py)
@@ -1276,7 +1114,8 @@
 - **Path**: [`src/monika/core/telemetry/sinks.py`](src/monika/core/telemetry/sinks.py)
 - **Classes**:
   - `class TelemetrySink(Protocol)`: Protocol for decoupled telemetry and span persistence.
-    - `async persist_activity(category: str, description: str, related_id: int | None, ...) -> int | None` - *Persist an activity log entry.*
+    - `async persist_activity(category: str, description: str, related_id: int | None, ...) -> int | None` - *Persist a single activity log entry.*
+    - `async persist_activity_bulk(entries: list[dict[str, Any]], session: Any) -> int` - *Persist multiple activity log entries in a batch.*
     - `async persist_spans(spans: list[Any]) -> None` - *Persist evicted tracing spans.*
   - `class TelemetrySinkRegistry`: Centralized, resettable registry for telemetry sink.
     - `set(sink: TelemetrySink | None) -> None`
@@ -1401,8 +1240,10 @@
   - `class OTLPSpanExporter`: Batched OTLP/HTTP span exporter. Flushes every N spans or T seconds.
     - `__init__(endpoint: str, batch_size: int, flush_interval_s: float, ...)`
     - `is_enabled() -> bool`
-    - `export_span(span_dict: dict[str, Any])` - *Queue a span for export. No-op if disabled.*
-    - `async flush_async() -> bool` - *Non-blocking OTLP/HTTP export via aiohttp with 5s timeout.*
+    - `configure() -> None` - *Dynamically reconfigure OTLP exporter at daemon startup or settings reload.*
+    - `shutdown() -> None` - *Stop background flush worker and flush pending spans synchronously.*
+    - `export_span(span_dict: dict[str, Any]) -> None` - *Queue a span for export. No-op if disabled.*
+    - `async flush_async() -> bool` - *Non-blocking OTLP/HTTP export via aiohttp with SSRF pinning and 5s timeout.*
 
 #### `spans.py`
 - **Path**: [`src/monika/core/telemetry/tracing/spans.py`](src/monika/core/telemetry/tracing/spans.py)
@@ -1430,24 +1271,6 @@
   - `get_tracer() -> AgentTracer`
 
 ### Folder: `src/monika/core/validation` <a id="folder-srcmonikacorevalidation"></a>
-
-#### `data_temporal_validator.py` - *IMP-10: Temporal Relationship Tracking untuk Multi-Hop Queries.*
-- **Path**: [`src/monika/core/validation/data_temporal_validator.py`](src/monika/core/validation/data_temporal_validator.py)
-- **Classes**:
-  - `class DataTemporalValidator`: Validates temporal consistency across data sources.
-    - `async check_data_freshness_chain(session: AsyncSession, symbol: str, as_of: datetime | None) -> dict` - *Check apakah semua data yang digunakan dalam analysis chain*
-    - `async validate_and_warn(session: AsyncSession, symbol: str, as_of: datetime | None) -> str` - *Convenience method: run check and return warning string for bundle injection.*
-
-#### `data_validator.py` - *Validator Data — Cek kebaruan (freshness) data di DB sebelum analisis.*
-- **Path**: [`src/monika/core/validation/data_validator.py`](src/monika/core/validation/data_validator.py)
-- **Top-Level Functions**:
-  - `is_crypto_symbol(symbol: str) -> bool`: Cek apakah simbol merupakan aset crypto 24/7.
-  - `is_equity_market_closed(dt: datetime) -> bool`: Cek apakah sesi reguler saham AS (NYSE/NASDAQ: 09:30 - 16:00 America/New_York) sedang tutup,
-  - `is_forex_market_closed(dt: datetime) -> bool`: Cek apakah pasar Forex/Komoditas sedang tutup (Weekend).
-  - `is_market_reopen_window(dt: datetime) -> bool`: Jendela pembukaan kembali pasar Forex (Minggu 22:00 UTC - Senin 04:00 UTC).
-  - `async validate_data_freshness(session: AsyncSession, symbols: list[str], timeframes: list[str], ...) -> dict`: Cek apakah data cukup baru untuk analisis (Timeframe duration & Market hours aware).
-  - `is_spread_acceptable(symbol: str, bid: float, ask: float) -> bool`: Memeriksa apakah spread dalam batas aman (maks 5x spread normal).
-  - `async check_data_coherence(session: AsyncSession, symbol: str, max_age_hours: float | None, ...) -> dict`: Pastikan semua data teknikal untuk satu simbol
 
 #### `indicator_sanitizer.py`
 - **Path**: [`src/monika/core/validation/indicator_sanitizer.py`](src/monika/core/validation/indicator_sanitizer.py)
@@ -11738,6 +11561,8 @@
 
 #### `__init__.py` - *OAuth and Subscription Credential Management for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/__init__.py`](src/monika/infrastructure/auth/__init__.py)
+- **Top-Level Functions**:
+  - `detect_subscription_provider_flags(env: dict[str, str] | None) -> dict[str, bool]`: Probe OAuth stores and CLI credential files for subscription-backed LLM providers.
 
 #### `antigravity_bridge.py` - *Antigravity Official ACP Bridge Management for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/antigravity_bridge.py`](src/monika/infrastructure/auth/antigravity_bridge.py)
@@ -11977,9 +11802,6 @@
   - `is_mt5linux_available() -> bool`: Mengecek apakah paket RPC bridge (rpyc, pymt5linux, atau mt5linux) tersedia.
   - `get_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Mengembalikan instance atau modul MetaTrader5 yang tepat sesuai lingkungan runtime:
   - `ensure_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Memastikan modul `MetaTrader5` terdaftar di `sys.modules`.
-
-#### `paper_tracker.py` - *Execution Paper Tracker Facade.*
-- **Path**: [`src/monika/infrastructure/brokers/paper_tracker.py`](src/monika/infrastructure/brokers/paper_tracker.py)
 
 #### `rate_throttler.py` - *Order Rate Throttler (Leaky-Bucket / Sliding-Window Limiter).*
 - **Path**: [`src/monika/infrastructure/brokers/rate_throttler.py`](src/monika/infrastructure/brokers/rate_throttler.py)
@@ -12753,7 +12575,6 @@
 #### `adapters.py` - *Adapter: Mengonversi dataclass scraper menjadi model SQLAlchemy ORM.*
 - **Path**: [`src/monika/infrastructure/database/adapters.py`](src/monika/infrastructure/database/adapters.py)
 - **Top-Level Functions**:
-  - `extract_currency_tags(text: str) -> Optional[str]`: Ekstrak tag mata uang dari teks dengan mencocokkan keyword (word boundary regex).
   - `parse_timestamp(ts) -> Optional[datetime.datetime]`: Parsing berbagai format timestamp menjadi UTC datetime (timezone-aware).
   - `scraped_news_to_model(news: ScrapedNews) -> NewsItem`: Konversi dataclass ScrapedNews menjadi model ORM NewsItem.
   - `calendar_event_to_model(event: CalendarEvent) -> EconomicCalendar`: Konversi dataclass CalendarEvent menjadi model ORM EconomicCalendar.
@@ -14364,6 +14185,7 @@
   - `get_model_pricing(model_name: str) -> Price`: Lookup Price dataclass for a given model identifier.
   - `calculate_cost(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate USD turn cost using production pricing catalog.
   - `calculate_cost_decimal(model_name: str, input_tokens: int, output_tokens: int, ...) -> Decimal`: Calculate USD turn cost with institutional Decimal precision.
+  - `async fetch_openrouter_pricing_async(cache_path: str | None) -> dict[str, Price]`: Fetches live model pricing from OpenRouter API (/api/v1/models) with local disk caching.
 
 #### `provider_failover_classifier.py` - *Structured Error Classification Pipeline.*
 - **Path**: [`src/monika/infrastructure/providers/provider_failover_classifier.py`](src/monika/infrastructure/providers/provider_failover_classifier.py)
@@ -15347,6 +15169,8 @@
 
 #### `observability.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/observability.py`](src/monika/interfaces/dashboard/routes/observability.py)
+- **Classes**:
+  - `class OperatorFeedbackRequest(BaseModel)`
 - **Top-Level Functions**:
   - `async get_traces(cycle_id: Optional[str], trace_id: Optional[str], kind: Optional[str], ...)`: Retrieve distributed trace spans from the in-memory trace store.
   - `async get_trace_tree(trace_id: str)`: Retrieve hierarchical trace tree for a specific trace_id.
@@ -15357,6 +15181,8 @@
   - `async get_tool_latencies()`: Histogram dan distribusi latensi eksekusi tool handler.
   - `async get_trade_trajectories(limit: int)`: Retrieve logged trade decision trajectories from TradeTrajectoryLogger JSONL logs.
   - `async get_cycle_decision_lineage(cycle_id: str, target_seq: Optional[int])`: Retrieve decision lineage and SHA-256 chain integrity for a trading cycle from TradingCycleEventLog.
+  - `async submit_cycle_operator_feedback(cycle_id: str, payload: OperatorFeedbackRequest, request: Request)`: Record operator feedback for a trading cycle and append it to the cryptographic cycle log.
+  - `async list_cycle_operator_feedback(cycle_id: str, request: Request)`: Retrieve recorded operator feedback items for a trading cycle.
 
 #### `plugins.py`
 - **Path**: [`src/monika/interfaces/dashboard/routes/plugins.py`](src/monika/interfaces/dashboard/routes/plugins.py)

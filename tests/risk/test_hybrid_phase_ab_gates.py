@@ -550,7 +550,7 @@ async def test_reactive_graph_and_execution_node_withhold_discount_and_forward_t
             AsyncMock(return_value=(10, "ssot_10")),
         ),
         patch(
-            "monika.core.calibration.confidence_calibrator.get_calibrated_confidence",
+            "monika.application.calibration.confidence_calibrator.get_calibrated_confidence",
             AsyncMock(return_value=0.85),
         ),
     ):
@@ -615,7 +615,7 @@ async def test_reactive_graph_and_execution_node_withhold_discount_and_forward_t
             AsyncMock(return_value=(10, "ssot_10")),
         ),
         patch(
-            "monika.core.calibration.confidence_calibrator.get_calibrated_confidence",
+            "monika.application.calibration.confidence_calibrator.get_calibrated_confidence",
             AsyncMock(return_value=0.85),
         ),
         patch(

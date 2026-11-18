@@ -65,7 +65,7 @@ class TestChatAgentToolUnderstanding:
         )
 
         with patch(
-            "monika.core.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
+            "monika.application.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
         ) as mock_stats:
             mock_stats.return_value = {"total_trades": 10, "win_rate_pct": 70.0, "total_pnl_pct": 5.4}
             prompt = await agent._build_system_prompt(mock_session)
@@ -176,7 +176,7 @@ class TestChatAgentToolUnderstanding:
         with patch("monika.interfaces.telegram.chat_agent.get_session") as mock_get_session:
             mock_get_session.return_value.__aenter__.return_value = mock_session
             with patch(
-                "monika.core.analytics.paper_tracker.PaperTracker._close_linked_position", new_callable=AsyncMock
+                "monika.application.analytics.paper_tracker.PaperTracker._close_linked_position", new_callable=AsyncMock
             ):
                 result = await agent._execute_action(action)
                 assert "[OK] Paper trade #5 (XAUUSD) closed manually @ 2650.00000" in result

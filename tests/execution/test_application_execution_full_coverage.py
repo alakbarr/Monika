@@ -405,13 +405,13 @@ async def test_order_executor_lifecycle_reconciliation_risk_eval_trade_confirm_f
 
     exec_obj.settings["trading"] = {"risk": {"dynamic_risk_scaling": True}}
     with patch(
-        "monika.core.analytics.paper_tracker.PaperTracker.get_statistics",
+        "monika.application.analytics.paper_tracker.PaperTracker.get_statistics",
         AsyncMock(return_value={"by_symbol": {"EURUSD": {"trades": 1}}}),
     ):
         assert await exec_obj._get_dynamic_risk_percent(MagicMock(), "EURUSD", 1.0) == 1.0
 
     with patch(
-        "monika.core.analytics.paper_tracker.PaperTracker.get_statistics",
+        "monika.application.analytics.paper_tracker.PaperTracker.get_statistics",
         AsyncMock(side_effect=RuntimeError("perf err")),
     ):
         assert await exec_obj._get_dynamic_risk_percent(MagicMock(), "EURUSD", 1.0) == 1.0
@@ -1160,7 +1160,7 @@ async def test_position_synchronizer_full_coverage() -> None:
     paper_db_pos = MagicMock(status="open", is_paper=True, analysis_id=99, sl=1.08, tp=1.12)
     with (
         patch.object(ps_mod, "get_session", return_value=_make_cm_session(_FakeSession(scalar_vals=[paper_db_pos]))),
-        patch("monika.core.analytics.paper_tracker.PaperTracker.update_paper_trade_sl", AsyncMock()),
+        patch("monika.application.analytics.paper_tracker.PaperTracker.update_paper_trade_sl", AsyncMock()),
     ):
         res_mod_p = await ps.modify_position_sl_tp(404, sl=1.09, tp=1.13)
         assert res_mod_p["paper"] is True
@@ -1840,7 +1840,7 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
             patch.object(svc, "_save_position", AsyncMock(return_value=801)),
             patch.object(svc, "_log_result", AsyncMock()),
             patch(
-                "monika.core.analytics.paper_tracker.PaperTracker.open_paper_trade",
+                "monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade",
                 AsyncMock(side_effect=RuntimeError("pt err")),
             ),
             patch(
@@ -2100,7 +2100,7 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
                     patch.object(svc, "_transition_order_state", AsyncMock()),
                     patch.object(svc, "_save_position", AsyncMock(return_value=902)),
                     patch(
-                        "monika.core.analytics.paper_tracker.PaperTracker.open_paper_trade",
+                        "monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade",
                         AsyncMock(side_effect=RuntimeError("pt err")),
                     ),
                 ):
@@ -2649,7 +2649,7 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
 
     # 2. risk_evaluator.py: 125, 137-147
     with patch(
-        "monika.core.analytics.paper_tracker.PaperTracker.get_statistics",
+        "monika.application.analytics.paper_tracker.PaperTracker.get_statistics",
         AsyncMock(
             side_effect=[
                 {"by_symbol": {"EURUSD": {"trades": 20, "win_rate": 60.0, "payoff_ratio": 2.0}}},
@@ -2956,7 +2956,7 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             patch.object(svc, "_transition_order_state", AsyncMock()),
             patch.object(svc, "_save_position", AsyncMock(return_value=11)),
             patch.object(svc, "_log_result", AsyncMock()),
-            patch("monika.core.analytics.paper_tracker.PaperTracker.open_paper_trade", AsyncMock()),
+            patch("monika.application.analytics.paper_tracker.PaperTracker.open_paper_trade", AsyncMock()),
             patch(
                 "monika.application.analysis.memory.decision_log.DecisionLogger.log_decision",
                 AsyncMock(side_effect=RuntimeError("dl err")),

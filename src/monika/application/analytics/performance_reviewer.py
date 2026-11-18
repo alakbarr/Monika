@@ -32,7 +32,7 @@ async def generate_fundamental_performance_review(session: AsyncSession) -> str 
     Analisa akurasi Stage 1 Fundamental Bias dan hasilkan evaluasi.
     Buat file markdown (catatan evaluasi performa fundamental) & kembalikan kontennya.
     """
-    from monika.core.analytics.agent_performance_monitor import compute_agent_accuracy_report
+    from monika.application.analytics.agent_performance_monitor import compute_agent_accuracy_report
 
     report = await compute_agent_accuracy_report(session, days_back=30)
     stage1 = report.get("stage1_bias_accuracy", {})
@@ -103,7 +103,7 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
     """
     since = datetime.now(UTC) - timedelta(days=30)
 
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
 
     tracker = PaperTracker()
     stats = await tracker.get_statistics(session)
@@ -310,7 +310,7 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
             lines.append(f"- {day}: {wr:.0f}% WR ({data['total']} trades) {flag}")
 
     try:
-        from monika.core.analytics.analysis_tracker import compute_factor_effectiveness
+        from monika.application.analytics.analysis_tracker import compute_factor_effectiveness
 
         factor_data = await compute_factor_effectiveness(session, days_back=30)
         if not factor_data.get("insufficient_data") and factor_data.get("total_trades_analyzed", 0) >= 10:
@@ -341,7 +341,7 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
 
     # Generate specific recommendations untuk confluence threshold
     try:
-        from monika.core.analytics.analysis_tracker import get_confluence_calibration_status
+        from monika.application.analytics.analysis_tracker import get_confluence_calibration_status
 
         calibration = await get_confluence_calibration_status(session)
         if not calibration.get("insufficient_data") and calibration.get("recommendation") != "MAINTAIN":
@@ -375,7 +375,7 @@ async def generate_weekly_review(session: AsyncSession, settings: dict) -> str |
     try:
         import json
 
-        from monika.core.analytics.analysis_tracker import compute_factor_weights_recommendation
+        from monika.application.analytics.analysis_tracker import compute_factor_weights_recommendation
         from monika.infrastructure.database.models import SystemConfig
 
         weight_recs = await compute_factor_weights_recommendation(session, min_trades=30)
@@ -503,7 +503,7 @@ async def analyze_failure_patterns(session: AsyncSession, records) -> list[str]:
 async def should_regenerate_fundamental_notes(session: AsyncSession) -> tuple[bool, str]:
     from sqlalchemy import select
 
-    from monika.core.analytics.agent_performance_monitor import compute_agent_accuracy_report
+    from monika.application.analytics.agent_performance_monitor import compute_agent_accuracy_report
     from monika.infrastructure.database.models import SystemConfig
 
     report = await compute_agent_accuracy_report(session, days_back=14)
@@ -598,31 +598,15 @@ async def evaluate_candidate_lessons(session: AsyncSession, settings: dict | Non
 
         cand.evaluated_trades_count = len(eval_cohort)
 
-        # FAST-PATH CORROBORATION (3-Strike Pattern):
-        # If candidate setup has accumulated at least 3 out-of-sample trades and ALL 3 were wins (100% win rate),
-        # or at least 4 trades with win rate >= 75%, promote to playbook immediately!
-        if len(eval_cohort) >= 3:
-            fast_wins = sum(
-                1 for t in eval_cohort if t.exit_reason == "tp_hit" or (t.pnl_pct is not None and t.pnl_pct > 0)
-            )
-            fast_wr = (fast_wins / len(eval_cohort)) * 100.0
-            if (len(eval_cohort) == 3 and fast_wins == 3) or (len(eval_cohort) >= 4 and fast_wr >= 75.0):
-                cand.status = "promoted"
-                cand.promoted_at = now
-                cand.win_rate_delta = round(fast_wr - 50.0, 2)
-                await promote_lesson_to_playbook(f"### {cand.symbol}\n{cand.lesson_text}")
-                logger.info(
-                    f"[AdaptiveMemory][Fast-Path] Candidate lesson promoted early for {cand.symbol}: {len(eval_cohort)} trades, WR={fast_wr:.1f}%"
-                )
-                evaluated_summary["promoted"] += 1
-                continue
-
+        # Require statistically meaningful minimum sample size (never promote on 3 lucky trades)
         min_required = 15 if (target_tags and eval_cohort is not post_trades) else 25
         if len(eval_cohort) < min_required:
             evaluated_summary["pending"] += 1
             continue
 
-        wins = sum(1 for t in eval_cohort if t.exit_reason == "tp_hit" or (t.pnl_pct is not None and t.pnl_pct > 0))
+        from monika.core.analytics.trade_metrics import is_trade_win
+
+        wins = sum(1 for t in eval_cohort if is_trade_win(t))
         post_wr = (wins / len(eval_cohort)) * 100.0
 
         # Query baseline win rate prior to proposal

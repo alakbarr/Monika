@@ -373,7 +373,7 @@ class Stage2DataBundler:
         warnings = []
         is_forex_closed = False
         try:
-            from monika.core.validation.data_validator import is_forex_market_closed
+            from monika.application.validation.data_validator import is_forex_market_closed
 
             is_forex_closed = is_forex_market_closed(now)
         except Exception:
@@ -453,7 +453,7 @@ class Stage2DataBundler:
         # Validate pipeline data freshness
         freshness_warnings = []
         try:
-            from monika.core.validation.data_validator import validate_data_freshness
+            from monika.application.validation.data_validator import validate_data_freshness
 
             freshness = await validate_data_freshness(
                 self.executor.session, [symbol], ["M15", "H1", "H4", "D1"], require_macro_data=False
@@ -688,7 +688,7 @@ class Stage2DataBundler:
         try:
             from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
             from monika.application.services.technical_indicator_service import TechnicalIndicatorService
-            from monika.core.analytics.chart_generator import generate_configured_workspace_chart_async
+            from monika.application.analytics.chart_generator import generate_configured_workspace_chart_async
             from monika.infrastructure.database.repositories.user_preference_repository import (
                 SqlAlchemyUserPreferenceRepository,
             )
@@ -771,7 +771,7 @@ class Stage2DataBundler:
         cost_mode = settings.get("trading", {}).get("cost_mode", "standard")
 
         if cost_mode != "lite":
-            from monika.core.validation.data_validator import check_data_coherence
+            from monika.application.validation.data_validator import check_data_coherence
 
             active_settings = self.settings or settings or {}
             coherence = await check_data_coherence(
@@ -794,7 +794,7 @@ class Stage2DataBundler:
 
         # IMP-10: Temporal consistency check
         try:
-            from monika.core.validation.data_temporal_validator import DataTemporalValidator
+            from monika.application.validation.data_temporal_validator import DataTemporalValidator
 
             temporal_warning = await DataTemporalValidator.validate_and_warn(self.executor.session, symbol)
             if temporal_warning:

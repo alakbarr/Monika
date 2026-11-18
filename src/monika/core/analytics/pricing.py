@@ -538,7 +538,8 @@ def is_paid_model(
     if p.input > 0.0 or p.output > 0.0:
         return True
 
-    return False
+    # Fail closed as paid when model/provider cannot be proven free-tier
+    return True
 
 
 def is_free_tier(
@@ -796,70 +797,6 @@ def cost_from_canonical(
         is_already_uncached=True,
         cache_creation_tokens=usage.cache_creation_tokens,
     )
-
-
-async def fetch_openrouter_pricing_async(cache_path: str | None = None) -> dict[str, Price]:
-    """
-    Fetches live model pricing from OpenRouter API (/api/v1/models) with local disk caching.
-    Provides instant fallback to static PRICING dictionary on network failure or rate limit.
-    """
-    import json
-    import os
-    from pathlib import Path
-
-    import aiohttp
-
-    from monika.core.paths import DATA_DIR
-
-    cache_file = Path(cache_path) if cache_path else (DATA_DIR / "openrouter_pricing.json")
-    # Check fresh cache (less than 24 hours)
-    if cache_file.exists():
-        try:
-            if time.time() - cache_file.stat().st_mtime < 86400:
-                with open(cache_file, encoding="utf-8") as f:
-                    data = json.load(f)
-                    res = {}
-                    for m_id, p in data.items():
-                        res[m_id] = Price(
-                            input=float(p.get("input", 0.0)),
-                            cached_input=float(p.get("cached_input", 0.0)),
-                            output=float(p.get("output", 0.0)),
-                            cache_write=float(p.get("cache_write", 0.0)) if "cache_write" in p else None,
-                        )
-                    return res
-        except Exception:
-            pass
-
-    url = "https://openrouter.ai/api/v1/models"
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8.0)) as session:
-            async with session.get(url) as resp:
-                if resp.status == 200:
-                    body = await resp.json()
-                    models_data = body.get("data", [])
-                    extracted: dict[str, dict[str, float]] = {}
-                    for item in models_data:
-                        mid = item.get("id")
-                        pricing = item.get("pricing", {})
-                        if mid and pricing:
-                            in_rate = float(pricing.get("prompt", 0.0)) * 1000000.0
-                            out_rate = float(pricing.get("completion", 0.0)) * 1000000.0
-                            extracted[mid] = {
-                                "input": in_rate,
-                                "cached_input": in_rate * 0.5,
-                                "output": out_rate,
-                            }
-                    cache_file.parent.mkdir(parents=True, exist_ok=True)
-                    with open(cache_file, "w", encoding="utf-8") as f:
-                        json.dump(extracted, f, indent=2)
-                    return {
-                        k: Price(input=v["input"], cached_input=v["cached_input"], output=v["output"])
-                        for k, v in extracted.items()
-                    }
-    except Exception as e:
-        logger.debug(f"[Pricing] OpenRouter live pricing fetch fallback to static: {e}")
-
-    return PRICING
 
 
 # Alias for backward compatibility

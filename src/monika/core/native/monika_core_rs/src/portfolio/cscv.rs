@@ -15,10 +15,12 @@ pub fn cscv_pbo_from_chunks(
     n_combos: usize,
     half_s: usize,
 ) -> Result<(isize, Vec<f64>)> {
-    if chunk_sums.len() != n_partitions * n_strats
-        || chunk_sq_sums.len() != n_partitions * n_strats
+    let expected_chunks = n_partitions.checked_mul(n_strats).ok_or(MonikaError::InvalidLength)?;
+    let expected_combos = n_combos.checked_mul(half_s).ok_or(MonikaError::InvalidLength)?;
+    if chunk_sums.len() != expected_chunks
+        || chunk_sq_sums.len() != expected_chunks
         || chunk_counts.len() != n_partitions
-        || is_combos.len() != n_combos * half_s
+        || is_combos.len() != expected_combos
     {
         return Err(MonikaError::InvalidLength);
     }
@@ -57,28 +59,51 @@ pub extern "C" fn monika_cscv_pbo_from_chunks_f64(
         || chunk_counts_ptr.is_null()
         || is_combos_ptr.is_null()
         || out_oos_ranks_ptr.is_null()
+        || n_partitions < 2
+        || n_strats == 0
+        || n_combos == 0
+        || half_s == 0
+        || half_s >= n_partitions
     {
         return -1;
     }
-    let chunk_sums = unsafe { slice::from_raw_parts(chunk_sums_ptr, n_partitions * n_strats) };
-    let chunk_sq_sums = unsafe { slice::from_raw_parts(chunk_sq_sums_ptr, n_partitions * n_strats) };
+    let Some(chunk_len) = n_partitions.checked_mul(n_strats) else {
+        return -1;
+    };
+    let Some(combos_len) = n_combos.checked_mul(half_s) else {
+        return -1;
+    };
+    let chunk_sums = unsafe { slice::from_raw_parts(chunk_sums_ptr, chunk_len) };
+    let chunk_sq_sums = unsafe { slice::from_raw_parts(chunk_sq_sums_ptr, chunk_len) };
     let chunk_counts = unsafe { slice::from_raw_parts(chunk_counts_ptr, n_partitions) };
-    let is_combos = unsafe { slice::from_raw_parts(is_combos_ptr, n_combos * half_s) };
+    let is_combos = unsafe { slice::from_raw_parts(is_combos_ptr, combos_len) };
     let out_ranks = unsafe { slice::from_raw_parts_mut(out_oos_ranks_ptr, n_combos) };
 
-    // Precompute total sums across all partitions per strategy
+    // Validate chunk inputs before division or indexing
     let mut tot_sums = vec![0.0_f64; n_strats];
     let mut tot_sq_sums = vec![0.0_f64; n_strats];
     let mut tot_count: usize = 0;
     for c in 0..n_partitions {
-        tot_count += chunk_counts[c];
+        if chunk_counts[c] == 0 {
+            return -1;
+        }
+        tot_count = match tot_count.checked_add(chunk_counts[c]) {
+            Some(v) => v,
+            None => return -1,
+        };
         let base = c * n_strats;
         for j in 0..n_strats {
-            tot_sums[j] += chunk_sums[base + j];
-            tot_sq_sums[j] += chunk_sq_sums[base + j];
+            let s = chunk_sums[base + j];
+            let sq = chunk_sq_sums[base + j];
+            if !s.is_finite() || !sq.is_finite() {
+                return -1;
+            }
+            tot_sums[j] += s;
+            tot_sq_sums[j] += sq;
         }
     }
 
+    let mut seen_parts = vec![false; n_partitions];
     let mut is_sum = vec![0.0_f64; n_strats];
     let mut is_sq = vec![0.0_f64; n_strats];
     let mut oos_sr = vec![f64::NEG_INFINITY; n_strats];
@@ -87,15 +112,23 @@ pub extern "C" fn monika_cscv_pbo_from_chunks_f64(
     for combo_idx in 0..n_combos {
         is_sum.fill(0.0);
         is_sq.fill(0.0);
+        seen_parts.fill(false);
         let mut is_n: usize = 0;
         let combo_slice = &is_combos[combo_idx * half_s..(combo_idx + 1) * half_s];
         for &c_idx in combo_slice {
+            if c_idx >= n_partitions || seen_parts[c_idx] {
+                return -1;
+            }
+            seen_parts[c_idx] = true;
             is_n += chunk_counts[c_idx];
             let base = c_idx * n_strats;
             for j in 0..n_strats {
                 is_sum[j] += chunk_sums[base + j];
                 is_sq[j] += chunk_sq_sums[base + j];
             }
+        }
+        if is_n <= 1 || tot_count <= is_n + 1 {
+            return -1;
         }
         let oos_n = tot_count - is_n;
         let is_nf = is_n as f64;

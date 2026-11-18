@@ -419,7 +419,7 @@ async def inject_telemetry_reliability_into_fact_sheet(session, fact_sheet: dict
 
     # 1. Specialist Reliability & Trust Weights
     try:
-        from monika.core.analytics.specialist_tracker import compute_specialist_reliability
+        from monika.application.analytics.specialist_tracker import compute_specialist_reliability
 
         rel = await compute_specialist_reliability(session, days_back=45)
         specialists = rel.get("specialists", {})

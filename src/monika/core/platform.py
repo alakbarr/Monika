@@ -178,13 +178,20 @@ async def safe_subprocess_run(
     Returns:
         Tuple of (returncode, stdout_str, stderr_str)
     """
+    if env is None:
+        from monika.core.security.env_sanitizer import get_sanitized_environment
+
+        effective_env = get_sanitized_environment(allowed_keys=())
+    else:
+        effective_env = env
+
     if IS_WINDOWS:
 
         def _sync_exec():
             proc = subprocess.run(
                 cmd,
                 cwd=str(cwd) if cwd else None,
-                env=env or os.environ.copy(),
+                env=effective_env,
                 timeout=timeout,
                 capture_output=capture_output,
                 text=True,
@@ -200,7 +207,7 @@ async def safe_subprocess_run(
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
                 cwd=str(cwd) if cwd else None,
-                env=env or os.environ.copy(),
+                env=effective_env,
                 stdout=asyncio.subprocess.PIPE if capture_output else None,
                 stderr=asyncio.subprocess.PIPE if capture_output else None,
                 **kwargs,
@@ -219,7 +226,7 @@ async def safe_subprocess_run(
                 p = subprocess.run(
                     cmd,
                     cwd=str(cwd) if cwd else None,
-                    env=env or os.environ.copy(),
+                    env=effective_env,
                     timeout=timeout,
                     capture_output=capture_output,
                     text=True,

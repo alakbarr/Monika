@@ -3,12 +3,14 @@ import inspect
 import logging
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from monika.application.graph.state import merge_dicts
 from monika.application.graph.workflow import build_trading_graph
 from monika.application.scheduler.cycle_scheduler import CycleScheduler
+from monika.core.primitives.turn_marker import TurnMarker, TurnMarkerManager
 from monika.infrastructure.database.db import get_session
 
 logger = logging.getLogger("TradingAgent.GraphCycleScheduler")
@@ -565,7 +567,7 @@ class GraphCycleScheduler(CycleScheduler):
 
             # TAMBAHKAN: Edge tracking
             try:
-                from monika.core.analytics.edge_tracker import compute_edge_status
+                from monika.application.analytics.edge_tracker import compute_edge_status
 
                 async with get_session() as session:
                     edge_data = await compute_edge_status(session)
@@ -595,7 +597,7 @@ class GraphCycleScheduler(CycleScheduler):
             if hours_since_pattern_check >= 12:
                 self._last_pattern_check = datetime.now(timezone.utc)
                 try:
-                    from monika.core.analytics.trade_autopsy import summarize_recent_patterns
+                    from monika.application.analytics.trade_autopsy import summarize_recent_patterns
 
                     async with get_session() as session:
                         pattern_summary = await summarize_recent_patterns(session, hours_back=24)
@@ -695,7 +697,7 @@ class GraphCycleScheduler(CycleScheduler):
             except Exception as e:
                 logger.warning(f"Failed to load prior cycle state: {e}")
 
-            from monika.core.validation.data_validator import is_crypto_symbol, is_forex_market_closed
+            from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
 
             weekend_symbols_override = None
             if not forced and is_forex_market_closed(start):
@@ -747,8 +749,19 @@ class GraphCycleScheduler(CycleScheduler):
                 "is_negotiable_rejection": False,
             }
 
-            # Stream the graph execution with distributed cycle_span
+            # Stream the graph execution with distributed cycle_span and crash-recovery turn marker
             final_state = dict(state)
+            turn_marker_mgr = TurnMarkerManager()
+            turn_marker_mgr.record_start(
+                TurnMarker(
+                    session_id=cycle_id,
+                    task_type="recurring_cycle",
+                    symbol=",".join(active_symbols[:5]) if active_symbols else None,
+                    stage="graph_execution",
+                    started_at=time.time(),
+                    context={"forced": forced},
+                )
+            )
             try:
                 from monika.core.telemetry.tracing.spans import cycle_span
 
@@ -778,6 +791,8 @@ class GraphCycleScheduler(CycleScheduler):
             except Exception as e:
                 logger.error(f"Graph execution failed: {e}")
                 final_state["errors"] = final_state.get("errors", []) + [str(e)]
+            finally:
+                turn_marker_mgr.clear()
 
             # FIX-INF-01: Tambah SSVP CDS monitoring alert jika konsisten tinggi
             try:
@@ -835,7 +850,7 @@ class GraphCycleScheduler(CycleScheduler):
             summary_data = final_state.get("summary", {})
             if summary_data.get("api_cost_usd") is None:
                 try:
-                    from monika.core.analytics.cost_tracker import CostTracker
+                    from monika.infrastructure.database.cost_tracker import CostTracker
 
                     stage1_in = summary_data.get("fundamental", {}).get("input_tokens", 0)
                     stage1_out = summary_data.get("fundamental", {}).get("output_tokens", 0)
@@ -871,7 +886,7 @@ class GraphCycleScheduler(CycleScheduler):
                     await self._check_system_health_trend(session)
 
                     # Task 1.3: Confidence Calibration Check
-                    from monika.core.calibration.confidence_calibrator import compute_confidence_calibration
+                    from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
 
                     calibration = await compute_confidence_calibration(session)
                     if not calibration.get("confidence_is_calibrated") and calibration.get("total_analyzed", 0) >= 30:
@@ -910,7 +925,7 @@ class GraphCycleScheduler(CycleScheduler):
 
             # Cost projection check (cost tracking itself sudah dilakukan di execution_node.py)
             try:
-                from monika.core.analytics.cost_tracker import CostTracker
+                from monika.infrastructure.database.cost_tracker import CostTracker
 
                 async with get_session() as session:
                     rolling = await CostTracker.get_rolling_7day_cost(session)
@@ -1227,7 +1242,7 @@ class GraphCycleScheduler(CycleScheduler):
         from monika.infrastructure.database.models import CyclePerformance
 
         try:
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
 
             await PaperTracker(self.settings).check_and_alert_winrate(session, self.settings, min_trades=10)
         except Exception as e:

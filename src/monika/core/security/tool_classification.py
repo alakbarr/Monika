@@ -446,27 +446,43 @@ def is_safe_read_only_terminal(cmd: str) -> bool:
     cmd_clean = cmd.strip()
     if not cmd_clean:
         return False
-    cmd_lower = cmd_clean.lower()
 
-    has_secret_ref = any(
-        s in cmd_lower
-        for s in (
-            ".env",
-            "secret",
-            "credentials",
-            "id_rsa",
-            "id_ed25519",
-            ".key",
-            ".pem",
-            "shadow",
-            "passwd",
-            ".ssh",
+    from monika.core.security.terminal_guard import deobfuscate_command
+
+    candidates = [cmd_clean, deobfuscate_command(cmd_clean)]
+    for candidate in candidates:
+        cand_lower = candidate.lower()
+        has_secret_ref = any(
+            s in cand_lower
+            for s in (
+                ".env",
+                "secret",
+                "credentials",
+                "id_rsa",
+                "id_ed25519",
+                ".key",
+                ".pem",
+                "shadow",
+                "passwd",
+                ".ssh",
+                "vault.enc",
+                "vault.key",
+                "settings.yaml",
+                "vault/",
+                "vault\\",
+            )
         )
-    )
-    if has_secret_ref:
-        return False
+        if has_secret_ref:
+            return False
 
-    has_forbidden = any(ch in cmd_clean for ch in (";", "&", ">", "<", "`", "\n", "\r")) or "$(" in cmd_clean
+        # Reject mutating flags on find (-delete/-exec/-ok) and git (-o/--output/config)
+        if re.search(r"(?:^|\s)-(?:delete|exec|execdir|ok|fprint|fprintf)\b", cand_lower):
+            return False
+        if re.search(r"\bgit\b[^\n]*(?:\s(?:--output|-o)(?:=|\s|$)|\bconfig\b)", cand_lower):
+            return False
+
+    cmd_eval = deobfuscate_command(cmd_clean)
+    has_forbidden = any(ch in cmd_eval for ch in (";", "&", ">", "<", "`", "\n", "\r")) or "$(" in cmd_eval
     if has_forbidden:
         return False
 
@@ -479,10 +495,10 @@ def is_safe_read_only_terminal(cmd: str) -> bool:
         first_word = seg_lower.split()[0]
         return first_word in _SINGLE_WORD_READ_ONLY_STARTERS
 
-    if "|" not in cmd_clean:
-        return _is_read_only_head(cmd_clean)
+    if "|" not in cmd_eval:
+        return _is_read_only_head(cmd_eval)
 
-    segments = [s.strip() for s in cmd_clean.split("|")]
+    segments = [s.strip() for s in cmd_eval.split("|")]
     if not segments or not segments[0]:
         return False
     if not _is_read_only_head(segments[0]):

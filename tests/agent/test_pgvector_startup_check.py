@@ -52,7 +52,7 @@ async def test_startup_check_pgvector_present():
         with patch("monika.infrastructure.database.db.AsyncSessionLocal", mock_session_factory):
             with (
                 patch(
-                    "monika.core.analytics.cost_tracker.CostTracker.check_and_update_budget_status",
+                    "monika.infrastructure.database.cost_tracker.CostTracker.check_and_update_budget_status",
                     new_callable=AsyncMock,
                 ) as mock_budget,
                 patch(

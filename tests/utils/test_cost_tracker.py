@@ -3,7 +3,7 @@ from tests.conftest import create_mock_async_session
 import pytest
 import json
 from unittest.mock import MagicMock, AsyncMock, patch
-from monika.core.analytics.cost_tracker import CostTracker
+from monika.infrastructure.database.cost_tracker import CostTracker
 from monika.core.analytics.pricing import (
     cost_usd,
     cost_usd_decimal,

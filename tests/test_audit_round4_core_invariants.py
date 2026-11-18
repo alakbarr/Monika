@@ -35,7 +35,7 @@ from monika.core.primitives import clock
 # =========================================================================
 @pytest.mark.asyncio
 async def test_cost_tracker_daily_spend_circuit_breaker_key_compatibility():
-    from monika.core.analytics.cost_tracker import CostTracker
+    from monika.infrastructure.database.cost_tracker import CostTracker
 
     current_day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 

@@ -410,11 +410,11 @@ class TestDashboardAPI:
         assert data["total"] == 1
         assert data["items"][0]["condition"] == {"level": 1.0850}
 
-    @patch("monika.core.analytics.token_auditor.TokenAuditor.get_summary")
-    @patch("monika.core.analytics.token_auditor.TokenAuditor.get_role_breakdown")
-    @patch("monika.core.analytics.token_auditor.TokenAuditor.get_subsystem_breakdown")
-    @patch("monika.core.analytics.token_auditor.TokenAuditor.get_symbol_breakdown")
-    @patch("monika.core.analytics.token_auditor.TokenAuditor.get_recent_logs")
+    @patch("monika.application.analytics.token_auditor.TokenAuditor.get_summary")
+    @patch("monika.application.analytics.token_auditor.TokenAuditor.get_role_breakdown")
+    @patch("monika.application.analytics.token_auditor.TokenAuditor.get_subsystem_breakdown")
+    @patch("monika.application.analytics.token_auditor.TokenAuditor.get_symbol_breakdown")
+    @patch("monika.application.analytics.token_auditor.TokenAuditor.get_recent_logs")
     def test_get_tokens_endpoints(self, mock_logs, mock_syms, mock_subs, mock_roles, mock_sum):
         mock_sum.return_value = {"total_calls": 5, "total_cost_usd": 0.05}
         mock_roles.return_value = [{"task_role": "market_analyst", "sum_total": 1200}]

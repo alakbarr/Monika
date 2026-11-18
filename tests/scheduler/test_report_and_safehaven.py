@@ -34,15 +34,15 @@ class TestReportAndSafeHaven:
 
         with (
             patch(
-                "monika.core.analytics.analysis_tracker.get_direction_accuracy_report",
+                "monika.application.analytics.analysis_tracker.get_direction_accuracy_report",
                 AsyncMock(return_value={"direction_accuracy_4h": 65.0}),
             ),
             patch(
-                "monika.core.analytics.analysis_tracker.compute_factor_effectiveness",
+                "monika.application.analytics.analysis_tracker.compute_factor_effectiveness",
                 AsyncMock(return_value={"yields": {"win_rate": 70}}),
             ),
             patch(
-                "monika.core.analytics.edge_tracker.compute_edge_status",
+                "monika.application.analytics.edge_tracker.compute_edge_status",
                 AsyncMock(
                     return_value={
                         "status": "positive_edge",
@@ -54,7 +54,7 @@ class TestReportAndSafeHaven:
                 ),
             ),
             patch(
-                "monika.core.analytics.analysis_tracker.analyze_debate_impact",
+                "monika.application.analytics.analysis_tracker.analyze_debate_impact",
                 AsyncMock(return_value={"judge_alignment_pct": 75}),
             ),
             patch(
@@ -63,7 +63,7 @@ class TestReportAndSafeHaven:
             ),
             patch("monika.infrastructure.llm.memory_compressor.compress_agent_memory", AsyncMock()),
             patch(
-                "monika.core.analytics.specialist_tracker.check_specialist_model_quality",
+                "monika.application.analytics.specialist_tracker.check_specialist_model_quality",
                 AsyncMock(return_value={"alerts": []}),
             ),
         ):
@@ -137,7 +137,7 @@ class TestReportAndSafeHaven:
         mock_session.execute.side_effect = mock_execute_fn
 
         with patch(
-            "monika.core.calibration.prescreen_calibrator.compute_prescreen_skip_quality",
+            "monika.application.calibration.prescreen_calibrator.compute_prescreen_skip_quality",
             AsyncMock(return_value={"local_heuristic": {"false_skip_rate_pct": 10.0}}),
         ):
             # EURUSD and EUR/USD should be skipped due to non-safe-haven pause

@@ -60,6 +60,37 @@ from monika.infrastructure.auth.oauth_store import (
     save_oauth_tokens,
 )
 
+
+def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dict[str, bool]:
+    """Probe OAuth stores and CLI credential files for subscription-backed LLM providers."""
+    import os
+    import shutil
+    from pathlib import Path
+
+    env_map = env if env is not None else os.environ
+    flags = {"opencode": False, "codex": bool(env_map.get("CODEX_ACCESS_TOKEN")), "claude_agent": False}
+    try:
+        from monika.core.security.credential_vault import vault
+
+        flags["opencode"] = bool(vault.get_secret("OPENCODE_API_KEY") or get_oauth_tokens("opencode"))
+    except Exception:
+        pass
+    try:
+        flags["codex"] = flags["codex"] or bool(get_oauth_tokens("codex")) or Path(get_codex_cli_auth_path()).exists()
+    except Exception:
+        pass
+    try:
+        flags["claude_agent"] = bool(
+            shutil.which("claude")
+            or env_map.get("CLAUDE_CLI_PATH")
+            or env_map.get("OPENCODE_CLAUDE_PATH")
+            or Path(get_claude_credentials_path()).exists()
+        )
+    except Exception:
+        pass
+    return flags
+
+
 __all__ = [
     "BRIDGE_PROTOCOL_VERSION",
     "CLAUDE_OAUTH_CLIENT_ID",
@@ -74,6 +105,7 @@ __all__ = [
     "decode_jwt_claims",
     "delete_oauth_account",
     "delete_oauth_tokens",
+    "detect_subscription_provider_flags",
     "ensure_antigravity_bridge_running",
     "exchange_code_for_token",
     "exchange_codex_code",

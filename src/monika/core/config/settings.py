@@ -2,10 +2,13 @@
 # File: config/settings.py
 # ==============================================================================
 
+import hashlib
 import json
 import logging
 import os
 import re
+import threading
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional, Union, overload
 
@@ -111,6 +114,43 @@ DEFAULT_DAILY_BUDGET_USD = 3.0
 logger = logging.getLogger("TradingAgent.Config")
 
 _LKG_SETTINGS_CACHE: dict[str, Any] = {}
+_LKG_WRITE_LOCK = threading.RLock()
+
+
+def _write_lkg_good_backup(path: str, raw_content: str | None) -> None:
+    """Atomically update `<path>.good` ONLY after validation passes and content changed."""
+    if not raw_content or not isinstance(path, str):
+        return
+    if path.endswith(".example.yaml") or os.getenv("MONIKA_DISABLE_CONFIG_LKG_WRITE", "") == "1":
+        return
+    if not os.path.isfile(path):
+        return
+
+    good_backup_path = f"{path}.good"
+    new_digest = hashlib.sha256(raw_content.encode("utf-8")).hexdigest()
+    tmp_path = f"{good_backup_path}.{uuid.uuid4().hex}.tmp"
+    with _LKG_WRITE_LOCK:
+        try:
+            if os.path.isfile(good_backup_path):
+                with open(good_backup_path, encoding="utf-8") as gf:
+                    existing_digest = hashlib.sha256(gf.read().encode("utf-8")).hexdigest()
+                if existing_digest == new_digest:
+                    return
+            parent_dir = os.path.dirname(os.path.abspath(good_backup_path))
+            os.makedirs(parent_dir, exist_ok=True)
+            with open(tmp_path, "w", encoding="utf-8") as tf:
+                tf.write(raw_content)
+                tf.flush()
+                os.fsync(tf.fileno())
+            os.replace(tmp_path, good_backup_path)
+        except Exception as exc:
+            logger.debug(f"Failed writing validated LKG backup {good_backup_path}: {exc}")
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]:
@@ -191,6 +231,7 @@ def load_settings(
 ) -> Union[dict[str, Any], TradingAgentConfig]:
     """Memuat pengaturan utama dari file YAML beserta file split modular jika ada."""
     settings: dict[str, Any]
+    raw_yaml_text: str | None = None
     if isinstance(path, dict):
         settings = dict(path)
     else:
@@ -200,15 +241,9 @@ def load_settings(
         good_backup_path = f"{path}.good"
         try:
             with open(path, "r", encoding="utf-8") as f:
-                raw_loaded = yaml.safe_load(f)
+                raw_yaml_text = f.read()
+                raw_loaded = yaml.safe_load(raw_yaml_text)
                 settings = dict(raw_loaded) if isinstance(raw_loaded, dict) else {}
-            # Update last-known-good disk backup on successful load
-            try:
-                import shutil
-
-                shutil.copy2(path, good_backup_path)
-            except Exception:
-                pass
         except Exception as read_err:
             logger.error(f"Failed to parse settings at {path}: {read_err}")
             try:
@@ -247,8 +282,13 @@ def load_settings(
                         split_data: dict[str, Any] = dict(raw_split) if isinstance(raw_split, dict) else {}
                     if section == "risk":
                         trading_val = settings.get("trading")
-                        if isinstance(trading_val, dict) and isinstance(trading_val.get("risk"), dict):
-                            trading_val["risk"] = _deep_merge(trading_val["risk"], split_data)
+                        if isinstance(trading_val, dict):
+                            raw_tr_risk = trading_val.get("risk")
+                            existing_tr_risk: dict[str, Any] = raw_tr_risk if isinstance(raw_tr_risk, dict) else {}
+                            trading_val["risk"] = _deep_merge(existing_tr_risk, split_data)
+                            root_risk_existing = settings.get("risk")
+                            if isinstance(root_risk_existing, dict):
+                                settings["risk"] = _deep_merge(root_risk_existing, split_data)
                         else:
                             risk_val = settings.get("risk")
                             settings["risk"] = _deep_merge(risk_val if isinstance(risk_val, dict) else {}, split_data)
@@ -399,12 +439,26 @@ def load_settings(
                 except Exception as q_err:
                     logger.warning(f"Failed loading quant_universe_file '{quf}': {q_err}")
 
-        # Sinkronisasi risk: max_daily_drawdown_percent <-> daily_drawdown_limit
-        risk_cfg = None
-        if isinstance(trading_cfg, dict) and isinstance(trading_cfg.get("risk"), dict):
-            risk_cfg = trading_cfg["risk"]
-        elif isinstance(settings.get("risk"), dict):
-            risk_cfg = settings["risk"]
+    # Apply schema versioning and migrations before strict alias sync & validation
+    if isinstance(settings, dict):
+        settings, _ = migrate_config(settings)
+
+    # Symmetric normalization of risk section (`risk` <-> `trading.risk`) & drawdown aliases
+    if isinstance(settings, dict):
+        trading_cfg = settings.get("trading")
+        root_risk = settings.get("risk")
+        trading_risk = trading_cfg.get("risk") if isinstance(trading_cfg, dict) else None
+        if isinstance(root_risk, dict) and isinstance(trading_cfg, dict):
+            merged_risk = _deep_merge(root_risk, trading_risk if isinstance(trading_risk, dict) else {})
+            settings["risk"] = merged_risk
+            trading_cfg["risk"] = merged_risk
+            risk_cfg: dict[str, Any] | None = merged_risk
+        elif isinstance(trading_risk, dict):
+            risk_cfg = trading_risk
+        elif isinstance(root_risk, dict):
+            risk_cfg = root_risk
+        else:
+            risk_cfg = None
 
         if isinstance(risk_cfg, dict):
             dd_pct = risk_cfg.get("max_daily_drawdown_percent")
@@ -414,9 +468,7 @@ def load_settings(
             elif dd_limit is not None and dd_pct is None:
                 risk_cfg["max_daily_drawdown_percent"] = float(dd_limit)
 
-    # Apply schema versioning and migrations
     if isinstance(settings, dict):
-        settings, _ = migrate_config(settings)
         llm_section = settings.get("llm")
         if isinstance(llm_section, dict):
             task_roles_section = llm_section.get("task_roles")
@@ -464,10 +516,23 @@ def load_settings(
                     if canonical_role not in task_roles_section:
                         task_roles_section[canonical_role] = generated_cfg
 
+    validated_for_lkg = False
     if validate or return_model:
         model = validate_config(settings)
+        validated_for_lkg = True
         if return_model:
+            if isinstance(path, str):
+                _write_lkg_good_backup(path, raw_yaml_text)
             return model
+    elif isinstance(path, str) and raw_yaml_text and os.path.isfile(path):
+        try:
+            validate_config(settings)
+            validated_for_lkg = True
+        except Exception as lkg_val_err:
+            logger.warning(f"Skipping .good LKG backup update for {path} due to schema validation error: {lkg_val_err}")
+
+    if isinstance(path, str) and validated_for_lkg:
+        _write_lkg_good_backup(path, raw_yaml_text)
 
     # Cache last-known-good configuration in memory
     if isinstance(settings, dict) and settings:

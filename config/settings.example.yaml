@@ -326,12 +326,6 @@ trading:
     - BTCUSD
     - XBRUSD
 execution:
-  broker: mt5  # mt5 | ibkr | multi | simulated
-  ibkr:
-    enabled: false
-    host: 127.0.0.1
-    port: 7497
-    client_id: 1
   max_price_staleness_seconds: 120
   max_analysis_age_for_execute_minutes: 30
   max_analysis_age_hours: 0.5
@@ -564,13 +558,6 @@ telegram:
   pool_timeout: 5.0
   get_updates_read_timeout: 30.0
   proxy_url: ""
-  notification_events:
-    - order_executed
-    - order_closed
-    - trigger_fired
-    - circuit_breaker
-    - scraper_failure
-    - mt5_disconnected
 notifications:
   discord:
     enabled: false
@@ -2969,7 +2956,7 @@ llm:
         ollama: none
         openai_compatible: none
       thinking_budget: 0
-      max_tokens: 4096
+      max_tokens: 2048
       temperature: 0.0
       fallback_1: glm-5.3-flash
       fallback_2: gemini-3.8-flash
@@ -3456,7 +3443,7 @@ benchmark:
         - "openrouter/free"
         - "z-ai/glm-5.2:free"
         - "google/gemma-4-31b:free"
-        - "groq:groq-compound-mini"
+        - "groq:groq-gpt-oss-20b"
     system_one:
       name: "System One Fast Deciders (<100ms)"
       description: "Sub-100ms deterministic classification for realtime market shocks
@@ -3548,9 +3535,7 @@ harness:
   compaction_cooldown_seconds: 120.0
   max_context_chars: 100000
   retain_recent_turns: 2
-  enable_legacy_turn6_tool_stubbing: false  # When false, maintains 100% byte-stable tool schemas across turns to preserve KV-cache
   preserve_tool_prefix: true                # Appends dynamically loaded tools after baseline tools to prevent shifting indices at token 0
-  enable_prefetch_distillation: false       # When false, avoids rewriting token 0 prefetch data to maintain full KV-cache hit rate
   domain_budgets:
     trading:
       max_turn_cost_usd: 1.50
@@ -3603,3 +3588,10 @@ memory_supervisor:
   compact_mb: 2800.0
   hard_limit_mb: 3400.0
   cooldown_seconds: 300.0
+
+observability:
+  otlp:
+    enabled: false
+    endpoint: "http://localhost:4318/v1/traces"
+    batch_size: 50
+    flush_interval_s: 10.0

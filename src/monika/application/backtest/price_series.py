@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 import polars as pl
 from monika.core.dataframe.polars_bridge import to_polars
-from monika.core.validation.data_validator import _is_nyse_holiday
+from monika.application.validation.data_validator import _is_nyse_holiday
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession

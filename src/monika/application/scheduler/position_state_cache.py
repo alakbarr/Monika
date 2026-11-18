@@ -130,11 +130,11 @@ class ActivePositionStateCache:
             if self.is_fresh() and not is_mock:
                 return
 
-            from monika.core.paths import DATA_DIR
+            from monika.core.paths import get_data_dir
             from monika.infrastructure.database.models import Position, SystemConfig
             from sqlalchemy import select
 
-            disk_flag = (DATA_DIR / "kill_switch.flag").exists()
+            disk_flag = (get_data_dir() / "kill_switch.flag").exists()
 
             if session_factory is None:
                 from monika.infrastructure.database.db import get_session

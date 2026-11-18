@@ -132,7 +132,7 @@ pub extern "C" fn monika_stochastic_f64(
     for i in (k_period - 1)..len {
         let mut min_l = f64::INFINITY;
         let mut max_h = f64::NEG_INFINITY;
-        for j in (i - k_period + 1)..=i {
+        for j in (i + 1 - k_period)..=i {
             if lows[j] < min_l {
                 min_l = lows[j];
             }
@@ -152,7 +152,7 @@ pub extern "C" fn monika_stochastic_f64(
     if len > min_d_idx {
         for i in min_d_idx..len {
             let mut sum_k = 0.0_f64;
-            for j in (i - d_period + 1)..=i {
+            for j in (i + 1 - d_period)..=i {
                 sum_k += out_k[j];
             }
             out_d[i] = sum_k / (d_period as f64);

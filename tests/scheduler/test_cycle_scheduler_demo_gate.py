@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 import pytest
 from monika.application.scheduler.cycle_scheduler import CycleScheduler
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.infrastructure.brokers.mt5.client import MT5Client
 from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, Position
 
@@ -49,7 +49,7 @@ async def test_paper_gate_demo_account_allows_auto_execute(monkeypatch):
     # Mock PaperTracker statistics to return 3 trades
     mock_tracker = MagicMock()
     mock_tracker.get_statistics = AsyncMock(return_value={"total_trades": 3, "win_rate_pct": 0.0})
-    monkeypatch.setattr("monika.core.analytics.paper_tracker.PaperTracker", lambda *args, **kwargs: mock_tracker)
+    monkeypatch.setattr("monika.application.analytics.paper_tracker.PaperTracker", lambda *args, **kwargs: mock_tracker)
 
     # Mock session
     mock_session = AsyncMock()
@@ -81,7 +81,7 @@ async def test_paper_gate_real_account_suppresses_auto_execute(monkeypatch):
 
     mock_tracker = MagicMock()
     mock_tracker.get_statistics = AsyncMock(return_value={"total_trades": 3, "win_rate_pct": 0.0})
-    monkeypatch.setattr("monika.core.analytics.paper_tracker.PaperTracker", lambda *args, **kwargs: mock_tracker)
+    monkeypatch.setattr("monika.application.analytics.paper_tracker.PaperTracker", lambda *args, **kwargs: mock_tracker)
 
     mock_session = AsyncMock()
     mock_result = MagicMock()

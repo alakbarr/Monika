@@ -16,7 +16,7 @@ tokens_router = router
 @router.get("/api/v1/tokens/summary", tags=["Token Audit"])
 async def get_tokens_summary(hours: int = Query(24, ge=1, le=720, description="Time window in hours")):
     """Get global summary of token consumption, prompt cache savings, and estimated USD cost."""
-    from monika.core.analytics.token_auditor import TokenAuditor
+    from monika.application.analytics.token_auditor import TokenAuditor
     from monika.infrastructure.llm.context_tracker import get_context_tracker
 
     res = await TokenAuditor.get_summary(hours=hours)
@@ -36,7 +36,7 @@ async def get_context_tracker_metrics():
 @router.get("/api/v1/tokens/roles", tags=["Token Audit"])
 async def get_tokens_by_role(hours: int = Query(24, ge=1, le=720, description="Time window in hours")):
     """Get breakdown of token consumption by 32 AI task roles."""
-    from monika.core.analytics.token_auditor import TokenAuditor
+    from monika.application.analytics.token_auditor import TokenAuditor
 
     roles = await TokenAuditor.get_role_breakdown(hours=hours)
     return {"total_roles": len(roles), "items": roles}
@@ -45,7 +45,7 @@ async def get_tokens_by_role(hours: int = Query(24, ge=1, le=720, description="T
 @router.get("/api/v1/tokens/subsystems", tags=["Token Audit"])
 async def get_tokens_by_subsystem(hours: int = Query(24, ge=1, le=720, description="Time window in hours")):
     """Get breakdown of token consumption by subsystem (stage1, stage2, debate, news, etc.)."""
-    from monika.core.analytics.token_auditor import TokenAuditor
+    from monika.application.analytics.token_auditor import TokenAuditor
 
     subsystems = await TokenAuditor.get_subsystem_breakdown(hours=hours)
     return {"total_subsystems": len(subsystems), "items": subsystems}
@@ -54,7 +54,7 @@ async def get_tokens_by_subsystem(hours: int = Query(24, ge=1, le=720, descripti
 @router.get("/api/v1/tokens/symbols", tags=["Token Audit"])
 async def get_tokens_by_symbol(hours: int = Query(24, ge=1, le=720, description="Time window in hours")):
     """Get breakdown of token consumption per currency symbol."""
-    from monika.core.analytics.token_auditor import TokenAuditor
+    from monika.application.analytics.token_auditor import TokenAuditor
 
     symbols = await TokenAuditor.get_symbol_breakdown(hours=hours)
     return {"total_symbols": len(symbols), "items": symbols}
@@ -63,7 +63,7 @@ async def get_tokens_by_symbol(hours: int = Query(24, ge=1, le=720, description=
 @router.get("/api/v1/tokens/recent", tags=["Token Audit"])
 async def get_tokens_recent(limit: int = Query(default=50, ge=1, le=200, description="Max records to return")):
     """Get recent token log records with full audit metadata."""
-    from monika.core.analytics.token_auditor import TokenAuditor
+    from monika.application.analytics.token_auditor import TokenAuditor
 
     logs = await TokenAuditor.get_recent_logs(limit=limit)
     return {"total": len(logs), "items": logs}
@@ -75,7 +75,7 @@ async def get_tokens_by_cycle(
     hours: int = Query(24, ge=1, le=720, description="Time window in hours"),
 ):
     """Get per-turn cost tracking and cost accumulator per cycle per model per role (PR-21)."""
-    from monika.core.analytics.token_auditor import TokenAuditor
+    from monika.application.analytics.token_auditor import TokenAuditor
 
     return await TokenAuditor.get_cycle_cost_breakdown(cycle_id=cycle_id, hours=hours)
 
@@ -83,7 +83,7 @@ async def get_tokens_by_cycle(
 @router.get("/api/v1/tokens/per-turn-cost", tags=["Token Audit"])
 async def get_per_turn_cost_metrics(hours: int = Query(24, ge=1, le=720, description="Time window in hours")):
     """Get average and aggregated turn cost metrics across AI models and roles (PR-21)."""
-    from monika.core.analytics.token_auditor import TokenAuditor
+    from monika.application.analytics.token_auditor import TokenAuditor
 
     data = await TokenAuditor.get_cycle_cost_breakdown(hours=hours)
     return {

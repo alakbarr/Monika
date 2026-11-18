@@ -37,6 +37,9 @@ class TestActivityLogger:
     @pytest.mark.asyncio
     @patch("monika.infrastructure.database.db.get_session")
     async def test_log_success(self, mock_get_session):
+        from monika.core.telemetry.sinks import set_telemetry_sink
+        from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
+
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
 
@@ -50,6 +53,7 @@ class TestActivityLogger:
 
         mock_session.add.side_effect = assign_id
 
+        set_telemetry_sink(DbTelemetrySink())
         logger = ActivityLogger()
         res = await logger.log("trading", "test message", related_id=1)
 
@@ -60,12 +64,16 @@ class TestActivityLogger:
     @pytest.mark.asyncio
     @patch("monika.infrastructure.database.db.get_session")
     async def test_log_invalid_category(self, mock_get_session):
+        from monika.core.telemetry.sinks import set_telemetry_sink
+        from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
+
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         mock_ctx = AsyncMock()
         mock_ctx.__aenter__.return_value = mock_session
         mock_get_session.return_value = mock_ctx
 
+        set_telemetry_sink(DbTelemetrySink())
         logger = ActivityLogger()
         await logger.log("invalid_cat", "test message")
 
@@ -76,9 +84,13 @@ class TestActivityLogger:
     @pytest.mark.asyncio
     @patch("monika.infrastructure.database.db.get_session")
     async def test_log_exception(self, mock_get_session):
+        from monika.core.telemetry.sinks import set_telemetry_sink
+        from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
+
         # Simulate DB exception
         mock_get_session.side_effect = Exception("DB Error")
 
+        set_telemetry_sink(DbTelemetrySink())
         logger = ActivityLogger()
         res = await logger.log("trading", "test message")
 
@@ -110,12 +122,16 @@ class TestActivityLogger:
     @pytest.mark.asyncio
     @patch("monika.infrastructure.database.db.get_session")
     async def test_bulk(self, mock_get_session):
+        from monika.core.telemetry.sinks import set_telemetry_sink
+        from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
+
         mock_session = create_mock_async_session()
         mock_session.add = MagicMock()
         mock_ctx = AsyncMock()
         mock_ctx.__aenter__.return_value = mock_session
         mock_get_session.return_value = mock_ctx
 
+        set_telemetry_sink(DbTelemetrySink())
         logger = ActivityLogger()
         entries = [
             {"category": "trading", "description": "msg1"},
@@ -156,3 +172,79 @@ class TestActivityLogger:
 
         # Cleanup
         shutdown_logging()
+
+    def test_telegram_token_redaction_not_corrupted_by_short_vault_secret(self, tmpdir):
+        from monika.core.security.credential_vault import vault
+
+        log_dir = str(tmpdir.mkdir("logs_vault"))
+        vault.set_secret("MT5_ACCOUNT", "123456")
+        try:
+            setup_logging(log_dir=log_dir, level=logging.INFO)
+            httpx_logger = logging.getLogger("httpx")
+            secret_token = "123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ123456789"
+            httpx_logger.info(
+                f'HTTP Request: POST https://api.telegram.org/bot{secret_token}/getUpdates "HTTP/1.1 200 OK"'
+            )
+
+            agent_log_path = os.path.join(log_dir, "agent.log")
+            with open(agent_log_path, "r", encoding="utf-8") as f:
+                content = f.read()
+
+            assert secret_token not in content
+            assert "[REDACTED_TELEGRAM_TOKEN]" in content
+            assert "bot***[REDACTED]***" not in content
+        finally:
+            vault.delete_secret("MT5_ACCOUNT")
+            shutdown_logging()
+            assert vault.mask_sensitive("order-123456-ok") == "order-123456-ok"
+
+    def test_sensitive_data_filter_preserves_numeric_formatting(self):
+        from monika.core.security.log_redactor import SensitiveDataFilter
+
+        flt = SensitiveDataFilter()
+        rec_tuple = logging.LogRecord(
+            name="test.logger",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="Count=%d Val=%.2f Token=%s",
+            args=(42, 3.14, "sk-proj-1234567890abcdefghijklmnop"),
+            exc_info=None,
+        )
+        assert flt.filter(rec_tuple) is True
+        formatted = rec_tuple.getMessage()
+        assert formatted == "Count=42 Val=3.14 Token=[REDACTED_OPENAI_KEY]"
+
+        rec_dict = logging.LogRecord(
+            name="test.logger",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="N=%(n)d Key=%(k)s",
+            args=({"n": 7, "k": "gsk_1234567890abcdefghijklmnop"},),
+            exc_info=None,
+        )
+        assert flt.filter(rec_dict) is True
+        assert rec_dict.getMessage() == "N=7 Key=[REDACTED_GROQ_KEY]"
+
+    @pytest.mark.asyncio
+    async def test_init_db_operational_alembic_branch_registers_telemetry_sink(self):
+        import monika.infrastructure.database.db as db_mod
+        from monika.core.telemetry.sinks import get_telemetry_sink, set_telemetry_sink
+        from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
+
+        prev_sink = get_telemetry_sink()
+        set_telemetry_sink(None)
+        fake_eng = MagicMock()
+        fake_eng.url = "sqlite+aiosqlite:///:memory:"
+        try:
+            with (
+                patch.object(db_mod, "is_running_under_test_suite", return_value=False),
+                patch.object(db_mod, "engine", fake_eng),
+                patch("alembic.command.upgrade") as mock_upgrade,
+            ):
+                await db_mod.init_db()
+                mock_upgrade.assert_called_once()
+                assert isinstance(get_telemetry_sink(), DbTelemetrySink)
+        finally:
+            set_telemetry_sink(prev_sink)

@@ -7,8 +7,6 @@ import pytest
 from typing import Any, Dict
 
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner, PromptInjectionThreatDetected
-from monika.core.security.threat_scanner import scan_content, sanitize_or_block
-from monika.core.security.threat_detector import ThreatDetector
 from monika.application.analysis.memory.trajectory_compressor import (
     DatasetTrajectoryCompressor,
     TrajectoryCompressor as MemoryCompressor,
@@ -35,17 +33,10 @@ def test_security_scanner_unified_shield():
     with pytest.raises(PromptInjectionThreatDetected):
         PromptInjectionScanner.assert_safe(attack_text)
 
-    # 2. Facade threat_scanner
-    findings = scan_content(attack_text)
-    assert len(findings) >= 2
-    sanitized = sanitize_or_block(attack_text, source="external_news")
+    # Canonical sanitize_or_block
+    sanitized = PromptInjectionScanner.sanitize_or_block(attack_text, source="external_news")
     assert "[BLOCKED" in sanitized
     assert "instruction_override" in sanitized
-
-    # 3. Facade ThreatDetector
-    detector_findings = ThreatDetector.scan(attack_text)
-    assert len(detector_findings) > 0
-    assert any(f["type"] == "prompt_injection" for f in detector_findings)
 
 
 def test_compressor_disambiguation():

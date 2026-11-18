@@ -13,7 +13,7 @@ from monika.application.services.market_snapshot_service import (
     AssetMarketSnapshot,
     MarketSnapshotService,
 )
-from monika.core.telemetry.batched_sink import (
+from monika.infrastructure.database.telemetry_sinks import (
     BatchedTelemetrySink,
     disable_batched_telemetry,
     enable_batched_telemetry,

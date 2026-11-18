@@ -25,7 +25,7 @@ async def compute_analysis_quality_report(session: AsyncSession, days_back: int 
     Hitung laporan kualitas analisis: profil win rate berdasarkan parameter konfluensi.
     Identifikasi kondisi sistematis untung/rugi.
     """
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
 
     tracker = PaperTracker()
     stats = await tracker.get_statistics(session, days_back=days_back)

@@ -62,13 +62,13 @@ class TestTelegramToolsIntegration:
 
         with (
             patch(
-                "monika.core.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
+                "monika.application.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
             ) as mock_stats,
             patch(
-                "monika.core.analytics.paper_tracker.PaperTracker.simulate_equity_curve", new_callable=AsyncMock
+                "monika.application.analytics.paper_tracker.PaperTracker.simulate_equity_curve", new_callable=AsyncMock
             ) as mock_curve,
             patch(
-                "monika.core.analytics.paper_tracker.PaperTracker.get_suspended_symbols", new_callable=AsyncMock
+                "monika.application.analytics.paper_tracker.PaperTracker.get_suspended_symbols", new_callable=AsyncMock
             ) as mock_susp,
         ):
             mock_stats.return_value = {
@@ -259,7 +259,7 @@ class TestTelegramToolsIntegration:
 
         mock_cg = MagicMock()
         mock_cg.generate_candlestick_chart.return_value = io.BytesIO(b"fake_png_bytes")
-        with patch.dict(sys.modules, {"monika.core.analytics.chart_generator": mock_cg}):
+        with patch.dict(sys.modules, {"monika.application.analytics.chart_generator": mock_cg}):
             res = await executor.execute("get_chart", {"symbol": "EURUSD", "timeframe": "H4", "candles": 20})
         assert "chart_id" in res
         assert res["symbol"] == "EURUSD"

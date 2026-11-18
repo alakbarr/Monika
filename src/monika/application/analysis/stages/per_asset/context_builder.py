@@ -549,7 +549,7 @@ class ContextBuilderMixin:
         adaptive_note = await self._compute_final_threshold_note(session, symbol, effective_stage1_confidence)
 
         try:
-            from monika.core.analytics.analysis_tracker import compute_dynamic_factor_weights
+            from monika.application.analytics.analysis_tracker import compute_dynamic_factor_weights
 
             dynamic_weights = await compute_dynamic_factor_weights(session)
             if dynamic_weights:
@@ -1174,7 +1174,7 @@ class ContextBuilderMixin:
 
         note = ""
         try:
-            from monika.core.analytics.analysis_tracker import get_per_asset_bias_report
+            from monika.application.analytics.analysis_tracker import get_per_asset_bias_report
 
             bias_report = await get_per_asset_bias_report(session)
             flagged = bias_report.get("flagged_combinations", {})
@@ -1257,8 +1257,11 @@ class ContextBuilderMixin:
     async def _get_performance_context(self, session: AsyncSession, symbol: str) -> str:
         """Menyusun metrik akurasi (win rate & PnL) untuk evaluasi bias (feedback loop)."""
         try:
-            from monika.core.analytics.analysis_tracker import get_adaptive_threshold_hints, get_per_asset_bias_report
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.analysis_tracker import (
+                get_adaptive_threshold_hints,
+                get_per_asset_bias_report,
+            )
+            from monika.application.analytics.paper_tracker import PaperTracker
 
             # Dapatkan statistik paper trading untuk simbol ini
             tracker = PaperTracker()

@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from monika.application.analysis.strategies.registry import StrategyRegistry, STRATEGY_REGISTRY
 from monika.application.backtest.isolated_strategy_harness import HarnessMetrics
 from monika.domain.indicators.candlestick_patterns import detect_candlestick_patterns
-from monika.core.analytics.chart_generator import generate_smc_candlestick_chart
+from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
 from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
 from monika.application.analysis.calculators.volume_profile import compute_anchored_vwap
 from monika.application.analysis.calculators.intraday_level_optimizer import compute_optimal_levels

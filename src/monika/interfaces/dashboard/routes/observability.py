@@ -7,8 +7,11 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from monika.interfaces.dashboard.rbac import Role, require_role
 
 logger = logging.getLogger("TradingAgent.DashboardAPI.Observability")
 
@@ -694,4 +697,56 @@ async def get_cycle_decision_lineage(cycle_id: str, target_seq: Optional[int] = 
         "lineage": lineage,
         "start_time": reconstruction.get("start_time"),
         "end_time": reconstruction.get("end_time"),
+    }
+
+
+class OperatorFeedbackRequest(BaseModel):
+    rating: int = Field(ge=1, le=5, description="Feedback score from 1 (poor) to 5 (excellent)")
+    category: str = Field(min_length=1, max_length=64, description="Feedback category")
+    note: str = Field(default="", max_length=2000, description="Operator rationale note")
+    operator_id: str = Field(default="operator", min_length=1, max_length=64)
+    symbol: Optional[str] = Field(default=None, max_length=32)
+    target_event_seq: Optional[int] = Field(default=None, ge=1)
+
+
+@observability_router.post("/observability/cycles/{cycle_id}/feedback", tags=["Observability"])
+@require_role(Role.OPERATOR)
+async def submit_cycle_operator_feedback(
+    cycle_id: str,
+    payload: OperatorFeedbackRequest,
+    request: Request,
+):
+    """Record operator feedback for a trading cycle and append it to the cryptographic cycle log."""
+    from monika.core.telemetry.operator_feedback import get_operator_feedback_manager
+
+    mgr = get_operator_feedback_manager()
+    try:
+        fb = mgr.submit_feedback(
+            cycle_id=cycle_id,
+            rating=payload.rating,
+            category=payload.category,
+            note=payload.note,
+            operator_id=payload.operator_id,
+            symbol=payload.symbol,
+            target_event_seq=payload.target_event_seq,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"status": "recorded", "feedback": fb.to_dict()}
+
+
+@observability_router.get("/observability/cycles/{cycle_id}/feedback", tags=["Observability"])
+@require_role(Role.VIEWER)
+async def list_cycle_operator_feedback(
+    cycle_id: str,
+    request: Request,
+):
+    """Retrieve recorded operator feedback items for a trading cycle."""
+    from monika.core.telemetry.operator_feedback import get_operator_feedback_manager
+
+    records = get_operator_feedback_manager().get_feedback_for_cycle(cycle_id)
+    return {
+        "cycle_id": cycle_id,
+        "total": len(records),
+        "feedback": [r.to_dict() for r in records],
     }

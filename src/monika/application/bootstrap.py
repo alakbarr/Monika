@@ -242,6 +242,14 @@ def bootstrap_runtime() -> None:
     _install_console_guards()
     _install_happy_eyeballs()
 
+    try:
+        from monika.core.config.profile_applicator import ProfileApplicator
+        from monika.infrastructure.auth import detect_subscription_provider_flags
+
+        ProfileApplicator.register_credential_probe(detect_subscription_provider_flags)
+    except Exception:
+        pass
+
     BootstrapRuntime.set_initialized(True)
     logger.debug("Runtime bootstrap initialized: UTF-8 hardened, RFC 8305 Happy Eyeballs active.")
 
@@ -442,7 +450,7 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
             lambda s: get_broker(s.get("broker", {}).get("active_broker", "mt5") if isinstance(s, dict) else "mt5")
         )
 
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.paper_tracker import PaperTracker
         from monika.domain.risk.ports import register_suspended_symbols_provider
 
         register_suspended_symbols_provider(lambda settings=None: PaperTracker(settings))
@@ -475,7 +483,7 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
         register_notifier(_notifier_factory)
         register_session_factory(get_session)
 
-        from monika.core.validation.data_validator import validate_data_freshness
+        from monika.application.validation.data_validator import validate_data_freshness
         from monika.domain.risk.ports import register_data_freshness_validator
 
         register_data_freshness_validator(validate_data_freshness)
@@ -498,7 +506,7 @@ def bootstrap_application(
     """
     bootstrap_runtime()
     try:
-        from monika.core.telemetry.batched_sink import enable_batched_telemetry
+        from monika.infrastructure.database.telemetry_sinks import enable_batched_telemetry
 
         enable_batched_telemetry(flush_interval_seconds=2.0)
     except Exception as e:

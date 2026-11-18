@@ -151,7 +151,7 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
         summary["per_asset"] = {"skipped": True, "reason": "fundamental_failed"}
 
         try:
-            from monika.core.analytics.cost_tracker import CostTracker
+            from monika.infrastructure.database.cost_tracker import CostTracker
 
             cycle_id_val = state.get("cycle_id")
             s1_in = int(summary.get("fundamental", {}).get("input_tokens", 0) or 0)

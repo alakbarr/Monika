@@ -22,8 +22,8 @@ from monika.core.primitives.clock import clock, ensure_utc, frozen_time, now, se
 from monika.core.primitives.event_bus import AppEvent, EventBus
 from monika.core.primitives.turn_marker import TurnMarker, TurnMarkerManager
 from monika.core.primitives.worktree import SubagentWorktree
-from monika.core.validation.data_temporal_validator import DataTemporalValidator
-from monika.core.validation.data_validator import is_spread_acceptable
+from monika.application.validation.data_temporal_validator import DataTemporalValidator
+from monika.application.validation.data_validator import is_spread_acceptable
 from monika.domain.risk.position_sizing import SizingResult
 from monika.domain.risk.risk_gate import RiskGate
 
@@ -226,9 +226,11 @@ def test_config_migrations_discrete_ladder():
     migrated, was_migrated = migrate_config(v1_config)
     assert was_migrated is True
     assert migrated["_config_version"] == CURRENT_CONFIG_VERSION
-    assert "token_budget" in migrated
+    assert "execution" in migrated
     assert "paper_trading" in migrated
     assert "security" in migrated
+    assert "token_budget" not in migrated
+    assert "learning_loop" not in migrated
 
     # Idempotent on current version
     migrated_again, modified_again = migrate_config(migrated)

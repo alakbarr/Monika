@@ -62,7 +62,7 @@ async def test_signal_arbitrator_dynamic_empirical_brier_weighting():
 # =========================================================================
 @pytest.mark.asyncio
 async def test_performance_reviewer_causal_setup_attribution():
-    from monika.core.analytics.performance_reviewer import evaluate_candidate_lessons
+    from monika.application.analytics.performance_reviewer import evaluate_candidate_lessons
     from monika.infrastructure.database.models import CandidateLesson, PaperTradeRecord
 
     mock_session = create_mock_async_session()

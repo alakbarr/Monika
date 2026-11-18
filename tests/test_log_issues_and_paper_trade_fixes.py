@@ -7,7 +7,7 @@ from monika.application.protocol.enhanced_cds import get_cds_thresholds, compute
 from monika.application.analysis.tools.tool_executor import ToolExecutor
 from monika.application.scheduler.trigger_checker import TriggerChecker
 from monika.infrastructure.database.models import TradeTrigger, PaperTradeRecord, AssetAnalysis, PriceOHLCV
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 
 
 def test_enhanced_cds_new_thresholds():

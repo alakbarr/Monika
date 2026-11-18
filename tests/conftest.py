@@ -50,8 +50,8 @@ register_event_publisher(TradingEventStore)
 register_session_factory(get_session)
 
 from monika.domain.risk.ports import register_data_freshness_validator, register_suspended_symbols_provider
-from monika.core.validation.data_validator import validate_data_freshness
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.validation.data_validator import validate_data_freshness
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.domain.market.playbook_screener import PlaybookRegistry
 from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
@@ -70,6 +70,16 @@ os.environ.setdefault("MONIKA_RUNTIME_DATA_DIR", _test_rt_dir)
 _cache_dir = os.path.join(tempfile.gettempdir(), "monika_test_cache", "matplotlib")
 os.makedirs(_cache_dir, exist_ok=True)
 os.environ.setdefault("MPLCONFIGDIR", _cache_dir)
+
+import atexit
+import shutil
+
+_isolated_cfg_root = Path(tempfile.mkdtemp(prefix="monika_test_cfg_"))
+_isolated_example_cfg = _repo_root / "config" / "settings.example.yaml"
+if _isolated_example_cfg.is_file():
+    shutil.copy2(_isolated_example_cfg, _isolated_cfg_root / "settings.yaml")
+os.environ.setdefault("MONIKA_CONFIG_DIR", str(_isolated_cfg_root))
+atexit.register(shutil.rmtree, _isolated_cfg_root, ignore_errors=True)
 
 import _thread
 import threading
@@ -390,14 +400,14 @@ def reset_service_container():
         pass
 
     try:
-        from monika.core.telemetry import batched_sink
         from monika.core.telemetry.sinks import set_telemetry_sink
+        from monika.infrastructure.database import telemetry_sinks
 
-        if batched_sink._GLOBAL_BATCHED_SINK is not None:
-            sink = batched_sink._GLOBAL_BATCHED_SINK
+        if telemetry_sinks._GLOBAL_BATCHED_SINK is not None:
+            sink = telemetry_sinks._GLOBAL_BATCHED_SINK
             if sink._flusher_task and not sink._flusher_task.done():
                 sink._flusher_task.cancel()
-            batched_sink._GLOBAL_BATCHED_SINK = None
+            telemetry_sinks._GLOBAL_BATCHED_SINK = None
         set_telemetry_sink(None)
     except Exception:
         pass
@@ -412,14 +422,14 @@ def reset_service_container():
         pass
 
     try:
-        from monika.core.telemetry import batched_sink
         from monika.core.telemetry.sinks import set_telemetry_sink
+        from monika.infrastructure.database import telemetry_sinks
 
-        if batched_sink._GLOBAL_BATCHED_SINK is not None:
-            sink = batched_sink._GLOBAL_BATCHED_SINK
+        if telemetry_sinks._GLOBAL_BATCHED_SINK is not None:
+            sink = telemetry_sinks._GLOBAL_BATCHED_SINK
             if sink._flusher_task and not sink._flusher_task.done():
                 sink._flusher_task.cancel()
-            batched_sink._GLOBAL_BATCHED_SINK = None
+            telemetry_sinks._GLOBAL_BATCHED_SINK = None
         set_telemetry_sink(None)
     except Exception:
         pass
@@ -532,21 +542,38 @@ def allow_tradingagent_log_propagation():
 import pytest_asyncio
 
 
+@pytest.fixture(autouse=True)
+def isolate_repo_local_settings_in_tests(monkeypatch, request):
+    """Prevent untracked/gitignored developer config/settings.yaml from leaking into unit tests (AGENTS.md §5.6)."""
+    if "test_paths.py" in request.node.nodeid:
+        return
+    if not os.environ.get("MONIKA_CONFIG_DIR"):
+        monkeypatch.setenv("MONIKA_CONFIG_DIR", str(_isolated_cfg_root))
+
+
 @pytest_asyncio.fixture
 async def db_session():
     """Async database session fixture using in-memory SQLite."""
     from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+    from monika.core.telemetry.sinks import get_telemetry_sink, set_telemetry_sink
     from monika.infrastructure.database.models import Base
+    from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
-    async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
-    async with async_session() as session:
-        yield session
+    prev_sink = get_telemetry_sink()
+    if prev_sink is None:
+        set_telemetry_sink(DbTelemetrySink())
 
-    await engine.dispose()
+    async_session = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with async_session() as session:
+            yield session
+    finally:
+        set_telemetry_sink(prev_sink)
+        await engine.dispose()
 
 
 from unittest.mock import AsyncMock, MagicMock
@@ -636,7 +663,7 @@ def reset_executed_analysis_ids():
     except Exception:
         pass
     try:
-        from monika.core.analytics.paper_tracker import _SL_UPDATED_AT
+        from monika.application.analytics.paper_tracker import _SL_UPDATED_AT
 
         _SL_UPDATED_AT.clear()
     except Exception:
@@ -683,3 +710,22 @@ def isolate_prompt_section_registry():
     _clear()
     yield
     _clear()
+
+
+@pytest.fixture(autouse=True)
+def isolate_credential_vault_and_logging(monkeypatch, tmp_path):
+    """Isolate global CredentialVault caches, OS/file backends, and logging handlers between tests."""
+    from monika.core.security.credential_vault import reset_redaction_state_for_testing, vault
+    from monika.core.telemetry.activity_logger import shutdown_logging
+
+    isolated_vault_dir = tmp_path / "_isolated_vault"
+    monkeypatch.setattr(vault._win_mgr, "available", False, raising=False)
+    monkeypatch.setattr(vault._file_vault, "_explicit_vault_path", isolated_vault_dir / "vault.enc", raising=False)
+    monkeypatch.setattr(vault._file_vault, "_explicit_key_path", isolated_vault_dir / "vault.key", raising=False)
+    monkeypatch.setattr(vault._file_vault, "_initialized", False, raising=False)
+    monkeypatch.setattr(vault._file_vault, "_initialized_path", None, raising=False)
+
+    reset_redaction_state_for_testing()
+    yield
+    reset_redaction_state_for_testing()
+    shutdown_logging()

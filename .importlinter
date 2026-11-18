@@ -7,6 +7,9 @@ type = forbidden
 source_modules =
     monika.core
 forbidden_modules =
+    monika.domain
+    monika.application
+    monika.infrastructure
     monika.interfaces
 
 [importlinter:contract:2]

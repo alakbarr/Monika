@@ -35,11 +35,11 @@ from monika.application.analysis.tools.tools_definitions import (
 )
 from monika.application.analysis.validators.fundamental_verifier import verify_fundamental_brief
 from monika.application.protocol.brief_contamination_guard import BriefContaminationGuard
-from monika.core.analytics.agent_performance_monitor import (
+from monika.application.analytics.agent_performance_monitor import (
     compute_dynamic_escalation_threshold,
     get_currency_confidence_ceiling,
 )
-from monika.core.analytics.cost_tracker import CostTracker
+from monika.infrastructure.database.cost_tracker import CostTracker
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import ActivityLog, EconomicCalendar, FundamentalBrief, SystemConfig
 from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
@@ -402,7 +402,7 @@ class FundamentalStage:
         except Exception as p_err:
             logger.debug(f"Dynamic performance notes load failed (non-fatal): {p_err}")
         try:
-            from monika.core.analytics.analysis_tracker import compute_factor_effectiveness
+            from monika.application.analytics.analysis_tracker import compute_factor_effectiveness
 
             factor_data = await compute_factor_effectiveness(session, days_back=30)
 

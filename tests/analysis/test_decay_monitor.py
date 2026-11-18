@@ -138,7 +138,7 @@ async def test_decay_monitor_suppresses_registry_evaluation():
 @pytest.mark.asyncio
 async def test_paper_tracker_records_decay_outcome():
     from unittest.mock import AsyncMock, MagicMock
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
 
     monitor = get_strategy_decay_monitor()
     strat_id = "test_paper_alpha"

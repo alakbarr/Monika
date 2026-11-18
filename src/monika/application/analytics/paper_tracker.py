@@ -9,9 +9,11 @@ dan mensimulasikan hasil jika harga mengenai SL atau TP.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import math
+import weakref
 from datetime import datetime, timedelta, timezone, UTC
 from typing import Any, Dict, List, Optional
 
@@ -34,7 +36,7 @@ def _get_paper_initial_balance(settings: dict[str, Any] | None) -> float:
 
 
 from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord, Position, PriceOHLCV
-from monika.core.analytics import paper_suspension
+from monika.application.analytics import paper_suspension
 from monika.core.analytics.paper_analytics import (
     _group_by_symbol,
     _group_by_symbol_direction,
@@ -44,8 +46,28 @@ from monika.core.analytics.paper_analytics import (
 
 logger = logging.getLogger("TradingAgent.PaperTracker")
 
-_PAPER_TRACKER_LOCK = asyncio.Lock()
-_SL_UPDATED_AT: dict[int, datetime] = {}
+_PAPER_TRACKER_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+_SL_UPDATED_AT: dict[tuple[str, int], datetime] = {}
+
+
+def _get_paper_tracker_lock() -> asyncio.Lock:
+    """Return a loop-scoped AsyncIO lock so tests across event loops never clash."""
+    loop = asyncio.get_running_loop()
+    lock = _PAPER_TRACKER_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _PAPER_TRACKER_LOCKS[loop] = lock
+    return lock
+
+
+def _savepoint_ctx(session: AsyncSession) -> Any:
+    """Return an async SAVEPOINT context manager when supported by the session, else nullcontext."""
+    begin_nested = getattr(session, "begin_nested", None)
+    if callable(begin_nested):
+        ctx = begin_nested()
+        if hasattr(ctx, "__aenter__"):
+            return ctx
+    return contextlib.nullcontext()
 
 
 class PaperTracker:
@@ -83,10 +105,10 @@ class PaperTracker:
         setattr(trade, "sl_updated_at", at_ts)
         tid = getattr(trade, "id", None)
         if tid is not None:
-            _SL_UPDATED_AT[int(tid)] = at_ts
+            _SL_UPDATED_AT[("trade", int(tid))] = at_ts
         aid = getattr(trade, "analysis_id", None)
         if aid is not None and aid > 0:
-            _SL_UPDATED_AT[int(aid)] = at_ts
+            _SL_UPDATED_AT[("analysis", int(aid))] = at_ts
 
         cfg = parse_trailing_override(getattr(trade, "trailing_override_json", None))
         cfg["sl_updated_at"] = at_ts.isoformat()
@@ -383,13 +405,13 @@ class PaperTracker:
 
         opened_utc = _utc(getattr(trade, "opened_at", None))
         sl_time = getattr(trade, "sl_updated_at", None)
-        if not sl_time and trade.id in _SL_UPDATED_AT:
-            candidate = _SL_UPDATED_AT[trade.id]
+        if not sl_time and trade.id is not None and ("trade", int(trade.id)) in _SL_UPDATED_AT:
+            candidate = _SL_UPDATED_AT[("trade", int(trade.id))]
             cand_utc = _utc(candidate)
             if not opened_utc or (cand_utc is not None and cand_utc >= opened_utc):
                 sl_time = candidate
-        if not sl_time and trade.analysis_id and trade.analysis_id in _SL_UPDATED_AT:
-            candidate = _SL_UPDATED_AT[trade.analysis_id]
+        if not sl_time and trade.analysis_id and ("analysis", int(trade.analysis_id)) in _SL_UPDATED_AT:
+            candidate = _SL_UPDATED_AT[("analysis", int(trade.analysis_id))]
             cand_utc = _utc(candidate)
             if not opened_utc or (cand_utc is not None and cand_utc >= opened_utc):
                 sl_time = candidate
@@ -944,7 +966,7 @@ class PaperTracker:
 
     async def check_and_close_trades(self, session: AsyncSession) -> list[dict]:
         """Check and close paper trades using adaptive TF and strategy exit modes."""
-        async with _PAPER_TRACKER_LOCK:
+        async with _get_paper_tracker_lock():
             closed = []
             open_trades = (
                 (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
@@ -1046,9 +1068,10 @@ class PaperTracker:
                     if result:
                         current_closed_item = result
                         closed.append(result)
-                        _SL_UPDATED_AT.pop(trade.id, None)
+                        if trade.id is not None:
+                            _SL_UPDATED_AT.pop(("trade", int(trade.id)), None)
                         if trade.analysis_id:
-                            _SL_UPDATED_AT.pop(trade.analysis_id, None)
+                            _SL_UPDATED_AT.pop(("analysis", int(trade.analysis_id)), None)
                         await self._close_linked_position(session, trade)
                         pnl_text = f"{result['pnl_pct']:.2f}%" if result["pnl_pct"] is not None else "UNVERIFIED"
                         logger.info(
@@ -1060,14 +1083,16 @@ class PaperTracker:
 
                         # IMP-11: Record individual factor outcomes for attribution analysis
                         try:
-                            await self._record_factor_outcomes(session, trade)
+                            async with _savepoint_ctx(session):
+                                await self._record_factor_outcomes(session, trade)
                         except Exception as e:
                             logger.debug(f"Factor outcome recording failed (non-fatal): {e}")
 
                         try:
-                            from monika.core.analytics.trade_autopsy import run_trade_autopsy
+                            from monika.application.analytics.trade_autopsy import run_trade_autopsy
 
-                            await run_trade_autopsy(session, trade)
+                            async with _savepoint_ctx(session):
+                                await run_trade_autopsy(session, trade, commit=False)
                         except Exception as e:
                             logger.debug(f"Trade autopsy failed (non-fatal): {e}")
 
@@ -1179,9 +1204,10 @@ class PaperTracker:
                             trade.exit_reason = "max_holding_time"
                             trade.pnl_pct = round(pnl_pct, 4) if pnl_pct is not None else None
                             trade.holding_hours = age_hours
-                            _SL_UPDATED_AT.pop(trade.id, None)
+                            if trade.id is not None:
+                                _SL_UPDATED_AT.pop(("trade", int(trade.id)), None)
                             if trade.analysis_id:
-                                _SL_UPDATED_AT.pop(trade.analysis_id, None)
+                                _SL_UPDATED_AT.pop(("analysis", int(trade.analysis_id)), None)
                             await self._close_linked_position(session, trade)
                             logger.warning(
                                 f"[PAPER] Force-closed {trade.symbol} after {age_hours:.0f}h (max holding time), "
@@ -1195,9 +1221,17 @@ class PaperTracker:
                             }
                             closed.append(current_closed_item)
                             try:
-                                await self._record_factor_outcomes(session, trade)
+                                async with _savepoint_ctx(session):
+                                    await self._record_factor_outcomes(session, trade)
                             except Exception as e:
                                 logger.debug(f"Factor outcome recording failed (non-fatal): {e}")
+                            try:
+                                from monika.application.analytics.trade_autopsy import run_trade_autopsy
+
+                                async with _savepoint_ctx(session):
+                                    await run_trade_autopsy(session, trade, commit=False)
+                            except Exception as e:
+                                logger.debug(f"Trade autopsy failed (non-fatal): {e}")
                             try:
                                 await self._record_decay_outcome(session, trade)
                             except Exception as e:

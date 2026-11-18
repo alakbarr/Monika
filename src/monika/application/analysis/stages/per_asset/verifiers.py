@@ -332,7 +332,7 @@ class VerifiersMixin:
                 return False, f"Failed to parse ATR_14 value: {e}"
 
         # 1. Check TechnicalIndicator vs OHLCV coherence
-        from monika.core.validation.data_validator import check_data_coherence
+        from monika.application.validation.data_validator import check_data_coherence
 
         coherence = await check_data_coherence(
             session,

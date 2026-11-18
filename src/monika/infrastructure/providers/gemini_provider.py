@@ -167,7 +167,7 @@ class GeminiProvider(BaseLLMClient):
         if is_paid_request:
             # Check global budget circuit breaker
             try:
-                from monika.core.analytics.cost_tracker import CostTracker
+                from monika.infrastructure.database.cost_tracker import CostTracker
 
                 if CostTracker.is_budget_paused_cached():
                     logger.warning(

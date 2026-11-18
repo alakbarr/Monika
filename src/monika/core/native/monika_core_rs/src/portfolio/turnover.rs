@@ -151,14 +151,28 @@ pub fn solve_turnover_aware(
     if n == 0 || max_iter == 0 {
         return Err(MonikaError::InvalidDimensions("Length n and max_iter must be > 0".into()));
     }
-    if cov.len() < n * n {
+    let Some(cov_len) = n.checked_mul(n) else {
+        return Err(MonikaError::InvalidDimensions("n*n overflow".into()));
+    };
+    if cov.len() < cov_len {
         return Err(MonikaError::InvalidDimensions("Covariance length < n*n".into()));
     }
-    if w_prev.len() < n || asset_bounds.len() < n || group_indices.len() < n {
-        return Err(MonikaError::InvalidDimensions("Input vector length mismatch".into()));
+    if w_prev.len() < n || asset_bounds.len() < n || group_indices.len() < n || group_caps.is_empty() {
+        return Err(MonikaError::InvalidDimensions("Input vector length mismatch or empty groups".into()));
     }
-
+    if !churn_penalty.is_finite() || churn_penalty < 0.0 || !lambda_risk.is_finite() || lambda_risk < 0.0 {
+        return Err(MonikaError::InvalidDimensions("Non-finite or negative regularization parameter".into()));
+    }
     let num_groups = group_caps.len();
+    if !returns.iter().all(|v| v.is_finite())
+        || !cov[..cov_len].iter().all(|v| v.is_finite())
+        || !w_prev[..n].iter().all(|v| v.is_finite())
+        || !asset_bounds[..n].iter().all(|v| v.is_finite() && *v >= 0.0)
+        || !group_caps.iter().all(|v| v.is_finite() && *v > 0.0)
+        || group_indices[..n].iter().any(|&g| g >= num_groups)
+    {
+        return Err(MonikaError::InvalidDimensions("Non-finite input or group index out of bounds".into()));
+    }
 
     let mut w = vec![0.0; n];
     project_with_groups_rs(w_prev, asset_bounds, group_indices, group_caps, num_groups, n, &mut w);
@@ -222,13 +236,17 @@ pub extern "C" fn monika_solve_turnover_aware_f64(
         || group_caps_ptr.is_null()
         || out_weights_ptr.is_null()
         || n == 0
+        || num_groups == 0
         || max_iter == 0
     {
         return -1;
     }
+    let Some(cov_len) = n.checked_mul(n) else {
+        return -1;
+    };
 
     let returns = unsafe { slice::from_raw_parts(returns_ptr, n) };
-    let cov = unsafe { slice::from_raw_parts(cov_ptr, n * n) };
+    let cov = unsafe { slice::from_raw_parts(cov_ptr, cov_len) };
     let w_prev = unsafe { slice::from_raw_parts(w_prev_ptr, n) };
     let asset_bounds = unsafe { slice::from_raw_parts(asset_bounds_ptr, n) };
     let group_indices = unsafe { slice::from_raw_parts(group_indices_ptr, n) };

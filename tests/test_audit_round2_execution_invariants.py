@@ -117,7 +117,7 @@ async def test_signal_arbitrator_concordant_atr_gap_guard_quant_priority():
 
     mock_session = create_mock_async_session()
     with patch(
-        "monika.core.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
     ) as mock_cal:
         mock_cal.return_value = 0.55
         res = await arbitrator.arbitrate(
@@ -166,7 +166,7 @@ async def test_signal_arbitrator_concordant_decisive_llm_keeps_its_levels():
 
     mock_session = create_mock_async_session()
     with patch(
-        "monika.core.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
     ) as mock_cal:
         mock_cal.return_value = 0.75
         res = await arbitrator.arbitrate(
@@ -232,7 +232,7 @@ async def test_signal_arbitrator_dynamic_bayesian_boost():
 
     mock_session = create_mock_async_session()
     with patch(
-        "monika.core.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
+        "monika.application.calibration.confidence_calibrator.get_calibrated_confidence", new_callable=AsyncMock
     ) as mock_cal:
         # High calibrated confidence triggers dynamic boost +0.02 (0.05 -> 0.07)
         mock_cal.return_value = 0.85

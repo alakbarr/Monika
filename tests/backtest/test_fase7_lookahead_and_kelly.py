@@ -10,7 +10,7 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from monika.application.execution.service.risk_evaluator import RiskEvaluatorMixin
-from monika.core.analytics.paper_tracker import _group_by_symbol
+from monika.application.analytics.paper_tracker import _group_by_symbol
 from scripts.update_index_toc import generate_toc
 
 
@@ -73,7 +73,7 @@ async def test_risk_evaluator_uses_realized_payoff_ratio():
     }
 
     with patch(
-        "monika.core.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
+        "monika.application.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
     ) as mock_get_stats:
         mock_get_stats.return_value = mock_stats
         session = AsyncMock()
@@ -108,7 +108,7 @@ async def test_risk_evaluator_negative_expectancy_returns_zero():
     }
 
     with patch(
-        "monika.core.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
+        "monika.application.analytics.paper_tracker.PaperTracker.get_statistics", new_callable=AsyncMock
     ) as mock_get_stats:
         mock_get_stats.return_value = mock_stats
         session = AsyncMock()

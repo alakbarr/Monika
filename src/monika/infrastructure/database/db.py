@@ -363,22 +363,30 @@ async def init_db() -> None:
                 alembic_cfg.set_main_option("sqlalchemy.url", db_url)
                 await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
                 logger.info("Database schema synchronized to Alembic head successfully.")
-                return
             else:
                 raise FileNotFoundError(f"Alembic configuration file not found at {alembic_ini}")
         except Exception as e:
             logger.critical(f"Alembic migration failed in operational environment: {e}")
             raise RuntimeError(f"Database schema migration failed in operational environment: {e}") from e
+    else:
+        try:
+            eng = engine if engine is not None else get_engine()
+            get_sessionmaker()
+            async with eng.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            logger.info("Database tables verified via metadata.create_all.")
+        except Exception as e:
+            logger.error(f"Error initializing database: {e}")
+            raise
 
     try:
-        eng = engine if engine is not None else get_engine()
-        get_sessionmaker()
-        async with eng.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        logger.info("Database tables verified via metadata.create_all.")
-    except Exception as e:
-        logger.error(f"Error initializing database: {e}")
-        raise
+        from monika.core.telemetry.sinks import get_telemetry_sink, set_telemetry_sink
+        from monika.infrastructure.database.telemetry_sinks import DbTelemetrySink
+
+        if get_telemetry_sink() is None:
+            set_telemetry_sink(DbTelemetrySink())
+    except Exception as exc:
+        logger.debug(f"Default DbTelemetrySink registration skipped: {exc}")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

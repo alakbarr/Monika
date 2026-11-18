@@ -14,7 +14,7 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 
 logger = logging.getLogger("TradingAgent.TradingCycleEventLog")
 
@@ -81,7 +81,7 @@ class TradingCycleEventLog:
         cls._instance = None
 
     def __init__(self, storage_dir: Path | None = None):
-        self.storage_dir = Path(storage_dir) if storage_dir else (DATA_DIR / "cycle_events")
+        self.storage_dir = Path(storage_dir) if storage_dir else (get_data_dir() / "cycle_events")
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         # In-memory index: cycle_id -> list of CycleEvent
@@ -227,31 +227,35 @@ def verify_chain_integrity(events: list[CycleEvent]) -> tuple[bool, str | None]:
         return True, None
 
     for i, ev in enumerate(events):
-        # 1. Monotonic sequence and parent hash check
+        # 1. Fail closed on missing hashes or broken chain links
+        if not ev.prev_hash:
+            return False, f"Missing prev_hash at seq {ev.seq}"
+        if not ev.chain_hash:
+            return False, f"Missing chain_hash at seq {ev.seq}"
+
         if i == 0:
             expected_genesis = hashlib.sha256(f"genesis:{ev.cycle_id}".encode("utf-8")).hexdigest()
-            if ev.prev_hash and ev.prev_hash != expected_genesis:
+            if ev.prev_hash != expected_genesis:
                 return False, f"Genesis hash mismatch at seq {ev.seq}: expected {expected_genesis}, got {ev.prev_hash}"
         else:
             prev_ev = events[i - 1]
             if ev.seq != prev_ev.seq + 1:
                 return False, f"Sequence gap: seq {ev.seq} does not follow {prev_ev.seq}"
-            if ev.prev_hash and prev_ev.chain_hash and ev.prev_hash != prev_ev.chain_hash:
+            if ev.prev_hash != prev_ev.chain_hash:
                 return False, f"Broken hash chain at seq {ev.seq}: prev_hash {ev.prev_hash} != {prev_ev.chain_hash}"
 
         # 2. Re-compute hash and verify payload integrity
-        if ev.chain_hash:
-            computed = compute_event_hash(
-                prev_hash=ev.prev_hash or "",
-                seq=ev.seq,
-                cycle_id=ev.cycle_id,
-                event_type=ev.event_type,
-                timestamp=ev.timestamp,
-                payload=ev.payload,
-                source_event_seqs=ev.source_event_seqs,
-            )
-            if computed != ev.chain_hash:
-                return False, f"Tampered event payload at seq {ev.seq}: computed {computed} != recorded {ev.chain_hash}"
+        computed = compute_event_hash(
+            prev_hash=ev.prev_hash,
+            seq=ev.seq,
+            cycle_id=ev.cycle_id,
+            event_type=ev.event_type,
+            timestamp=ev.timestamp,
+            payload=ev.payload,
+            source_event_seqs=ev.source_event_seqs,
+        )
+        if computed != ev.chain_hash:
+            return False, f"Tampered event payload at seq {ev.seq}: computed {computed} != recorded {ev.chain_hash}"
 
     return True, None
 

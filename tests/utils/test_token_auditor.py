@@ -3,7 +3,7 @@ Unit test untuk TokenAuditor service.
 """
 
 import pytest
-from monika.core.analytics.token_auditor import TokenAuditor
+from monika.application.analytics.token_auditor import TokenAuditor
 
 
 from contextlib import asynccontextmanager
@@ -41,7 +41,7 @@ async def test_token_auditor_summary_and_breakdowns(db_session):
     async def mock_get_session():
         yield db_session
 
-    with patch("monika.core.analytics.token_auditor.get_session", side_effect=mock_get_session):
+    with patch("monika.application.analytics.token_auditor.get_session", side_effect=mock_get_session):
         summary = await TokenAuditor.get_summary(hours=24)
         assert isinstance(summary, dict)
         assert summary["total_calls"] == 1
@@ -128,7 +128,7 @@ async def test_token_auditor_cache_normalization_and_bounding(db_session):
     async def mock_get_session():
         yield db_session
 
-    with patch("monika.core.analytics.token_auditor.get_session", side_effect=mock_get_session):
+    with patch("monika.application.analytics.token_auditor.get_session", side_effect=mock_get_session):
         summary = await TokenAuditor.get_summary(hours=24)
         assert summary["cache_hit_rate_pct"] <= 100.0
         assert summary["cache_hit_rate_pct"] == 100.0

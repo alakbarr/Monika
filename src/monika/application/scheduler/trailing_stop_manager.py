@@ -139,7 +139,7 @@ class TrailingStopManager:
             for pos in open_positions:
                 if pos.pair_group_id and not pos.pair_group_id.startswith("tranche_"):
                     continue
-                from monika.core.validation.data_validator import is_crypto_symbol
+                from monika.application.validation.data_validator import is_crypto_symbol
 
                 if self._is_forex_blocked and not is_crypto_symbol(pos.symbol):
                     continue
@@ -596,7 +596,7 @@ class TrailingStopManager:
                             tracked.last_sl_update = clock.now().timestamp()
                         if getattr(pos, "is_paper", False) is not True and pos.analysis_id:
                             try:
-                                from monika.core.analytics.paper_tracker import PaperTracker
+                                from monika.application.analytics.paper_tracker import PaperTracker
 
                                 tracker = PaperTracker(self.settings)
                                 await tracker.update_paper_trade_sl(session, pos.analysis_id, new_sl)
@@ -704,7 +704,7 @@ class TrailingStopManager:
         from datetime import timedelta
         from zoneinfo import ZoneInfo
 
-        from monika.core.validation.data_validator import _is_nyse_holiday
+        from monika.application.validation.data_validator import _is_nyse_holiday
         from monika.domain.market.instrument_identity import symbol_query_aliases
         from monika.infrastructure.database.models import AssetAnalysis
 
@@ -1082,7 +1082,7 @@ class TrailingStopManager:
                 for pos in positions:
                     if pos.pair_group_id:
                         continue
-                    from monika.core.validation.data_validator import is_crypto_symbol
+                    from monika.application.validation.data_validator import is_crypto_symbol
 
                     if self._is_forex_blocked and not is_crypto_symbol(pos.symbol):
                         continue

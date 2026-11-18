@@ -47,7 +47,7 @@ class CycleScheduler:
         self._scraper_runner = ScraperRunner(settings)
         self._stage1_consecutive_failures = 0
         self._max_stage1_failures_before_alert = 2
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.paper_tracker import PaperTracker
 
         self._paper_tracker = PaperTracker(settings)
         self._execution_service: Optional[Any] = None
@@ -149,7 +149,7 @@ class CycleScheduler:
             "effective_auto_execute": self.settings.get("trading", {}).get("auto_execute", False),
         }
         try:
-            from monika.core.analytics.cost_tracker import CostTracker
+            from monika.infrastructure.database.cost_tracker import CostTracker
 
             async with get_session() as budget_check:
                 try:
@@ -174,7 +174,7 @@ class CycleScheduler:
         except Exception as e:
             logger.debug(f"Pre-cycle budget check failed (non-fatal): {e}")
         if not forced:
-            from monika.core.validation.data_validator import validate_data_freshness
+            from monika.application.validation.data_validator import validate_data_freshness
 
             async with get_session() as session:
                 proxy = self.asset_universe[0:1] if self.asset_universe else ["EURUSD"]
@@ -192,7 +192,7 @@ class CycleScheduler:
             try:
                 from sqlalchemy import select
 
-                from monika.core.analytics.paper_tracker import PaperTracker
+                from monika.application.analytics.paper_tracker import PaperTracker
                 from monika.infrastructure.database.models import SystemConfig
 
                 async with get_session() as perf_session:
@@ -266,7 +266,7 @@ class CycleScheduler:
                         result["effective_auto_execute"] = self.settings.get("trading", {}).get("auto_execute", False)
                     if paper_trades >= min_paper_trades:
                         try:
-                            from monika.core.analytics.edge_tracker import compute_edge_status
+                            from monika.application.analytics.edge_tracker import compute_edge_status
 
                             edge_status = await compute_edge_status(perf_session)
                             if edge_status.get("status") == "no_edge" and edge_status.get("total_trades", 0) >= 50:
@@ -647,7 +647,7 @@ class CycleScheduler:
 
                 # 0. Strategy Edge tracker
                 try:
-                    from monika.core.analytics.strategy_edge_tracker import apply_disable_flags
+                    from monika.application.analytics.strategy_edge_tracker import apply_disable_flags
 
                     disabled = await apply_disable_flags(session, self.settings)
                     if disabled:
@@ -657,7 +657,7 @@ class CycleScheduler:
 
                 # 1. CDS Threshold Calibration
                 try:
-                    from monika.core.calibration.cds_threshold_calibrator import run_calibration_if_due
+                    from monika.application.calibration.cds_threshold_calibrator import run_calibration_if_due
 
                     cds_result = await run_calibration_if_due(session, self.settings)
                     if cds_result.get("status") == "calibrated" and cds_result.get("recommendations"):
@@ -666,7 +666,7 @@ class CycleScheduler:
                     logger.error(f"CDS threshold calibration failed: {e}")
 
                 try:
-                    from monika.core.analytics.cds_outcome_tracker import auto_calibrate_cds_threshold
+                    from monika.application.analytics.cds_outcome_tracker import auto_calibrate_cds_threshold
 
                     new_thresh, reason = await auto_calibrate_cds_threshold(session)
                     logger.info(f"CDS Outcome auto-calibration: {new_thresh} ({reason})")
@@ -675,7 +675,9 @@ class CycleScheduler:
 
                 # 2. Adversarial Correlation Check
                 try:
-                    from monika.core.analytics.adversarial_outcome_tracker import compute_adversarial_check_correlation
+                    from monika.application.analytics.adversarial_outcome_tracker import (
+                        compute_adversarial_check_correlation,
+                    )
 
                     adv_result = await compute_adversarial_check_correlation(session)
                     if adv_result.get("status") == "analyzed":
@@ -703,7 +705,7 @@ class CycleScheduler:
 
                 # IMP-2: News classification calibration
                 try:
-                    from monika.core.analytics.news_classification_tracker import (
+                    from monika.application.analytics.news_classification_tracker import (
                         compute_news_classification_calibration,
                     )
 
@@ -725,7 +727,7 @@ class CycleScheduler:
 
                 # IMP-9: Confidence calibration
                 try:
-                    from monika.core.calibration.confidence_calibrator import apply_calibration_correction
+                    from monika.application.calibration.confidence_calibrator import apply_calibration_correction
 
                     await apply_calibration_correction(session, self.settings)
                 except (ImportError, AttributeError) as e:
@@ -768,12 +770,12 @@ class CycleScheduler:
             from sqlalchemy import select
 
             from monika.application.protocol.coherence_flag_tracker import compute_coherence_override_impact
-            from monika.core.analytics.analysis_tracker import (
+            from monika.application.analytics.analysis_tracker import (
                 analyze_debate_impact,
                 compute_factor_effectiveness,
                 get_direction_accuracy_report,
             )
-            from monika.core.analytics.edge_tracker import compute_edge_status
+            from monika.application.analytics.edge_tracker import compute_edge_status
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.llm.memory_compressor import compress_agent_memory
 
@@ -789,7 +791,7 @@ class CycleScheduler:
                 await compress_agent_memory(session, self.settings)
 
                 # IMP-10: Cek kualitas model specialist
-                from monika.core.analytics.specialist_tracker import check_specialist_model_quality
+                from monika.application.analytics.specialist_tracker import check_specialist_model_quality
 
                 spec_qual = await check_specialist_model_quality(session, self.settings)
 
@@ -914,7 +916,7 @@ class CycleScheduler:
 
                 paper_stats = {}
                 try:
-                    from monika.core.analytics.paper_tracker import PaperTracker
+                    from monika.application.analytics.paper_tracker import PaperTracker
 
                     tracker = PaperTracker()
                     paper_stats = await tracker.get_statistics(session)
@@ -925,7 +927,7 @@ class CycleScheduler:
                 if not getattr(self, "_mt5", None):
                     health_score -= 3
                 try:
-                    from monika.core.analytics.cost_tracker import CostTracker
+                    from monika.infrastructure.database.cost_tracker import CostTracker
 
                     rolling = await CostTracker.get_rolling_7day_cost(session)
                     from monika.core.config.settings import DEFAULT_MONTHLY_BUDGET_USD
@@ -993,7 +995,7 @@ class CycleScheduler:
                 lines.append(f"\n<b>Open Positions ({len(open_pos)}):</b>")
 
                 try:
-                    from monika.core.analytics.analysis_tracker import get_confluence_calibration_status
+                    from monika.application.analytics.analysis_tracker import get_confluence_calibration_status
 
                     calib = await get_confluence_calibration_status(session)
                     if not calib.get("insufficient_data"):
@@ -1066,7 +1068,7 @@ class CycleScheduler:
                     logger.debug(f"Quant tearsheet in daily report failed: {e}")
 
                 try:
-                    from monika.core.analytics.analysis_tracker import compute_analysis_quality_report
+                    from monika.application.analytics.analysis_tracker import compute_analysis_quality_report
 
                     quality_report = await compute_analysis_quality_report(session, days_back=30)
                     if quality_report.get("total_outcomes", 0) >= 5:
@@ -1081,7 +1083,7 @@ class CycleScheduler:
                     logger.warning(f"Analysis quality report failed: {e}")
 
                 try:
-                    from monika.core.calibration.prescreen_calibrator import compute_prescreen_skip_quality
+                    from monika.application.calibration.prescreen_calibrator import compute_prescreen_skip_quality
 
                     skip_qual = await compute_prescreen_skip_quality(session)
                     if not skip_qual.get("insufficient_data"):
@@ -1096,7 +1098,7 @@ class CycleScheduler:
                     logger.warning(f"Prescreen skip quality check failed: {e}")
 
                 try:
-                    from monika.core.analytics.analysis_tracker import detect_score_inflation
+                    from monika.application.analytics.analysis_tracker import detect_score_inflation
 
                     inflation_data = await detect_score_inflation(session, days_back=30)
                     if not inflation_data.get("insufficient_data") and inflation_data.get("alert"):
@@ -1192,7 +1194,7 @@ class CycleScheduler:
 
                 # Phase 5.1: Agent Performance Metrics (Stage 1 Bias Accuracy)
                 try:
-                    from monika.core.analytics.agent_performance_monitor import compute_agent_accuracy_report
+                    from monika.application.analytics.agent_performance_monitor import compute_agent_accuracy_report
 
                     agent_report = await compute_agent_accuracy_report(session, days_back=7)
                     stage1_acc = agent_report.get("stage1_bias_accuracy", {})
@@ -1210,7 +1212,7 @@ class CycleScheduler:
 
                 # Phase 5.2: Model Source Performance
                 try:
-                    from monika.core.analytics.analysis_tracker import compute_model_source_performance
+                    from monika.application.analytics.analysis_tracker import compute_model_source_performance
 
                     model_perf = await compute_model_source_performance(session, days_back=7)
                     if model_perf.get("by_source"):
@@ -1228,7 +1230,7 @@ class CycleScheduler:
                 try:
                     import json as _json
 
-                    from monika.core.analytics.agent_performance_monitor import get_currency_confidence_ceiling
+                    from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
                     from monika.infrastructure.database.models import SystemConfig
 
                     cal_cfg = (

@@ -171,7 +171,7 @@ class SystemToolsMixin(_ToolExecutorMixinBase):
         return await handle_get_timesfm_forecast(executor=self, session=self.session, settings=self.settings, **inp)
 
     async def _tool_get_paper_trading_performance(self, inp: dict) -> dict:
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.paper_tracker import PaperTracker
 
         days_back = int(inp["days_back"]) if inp.get("days_back") is not None else None
         tracker = PaperTracker(self.settings)

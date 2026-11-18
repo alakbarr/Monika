@@ -409,7 +409,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
 
         ineffective_factors_note = ""
         try:
-            from monika.core.analytics.analysis_tracker import compute_factor_effectiveness
+            from monika.application.analytics.analysis_tracker import compute_factor_effectiveness
 
             eff = await compute_factor_effectiveness(session, days_back=30)
             dropped_factors = eff.get("dropped_factors", [])

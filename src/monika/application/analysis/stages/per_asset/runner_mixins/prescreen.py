@@ -191,7 +191,7 @@ class PrescreenMixin(_RunnerMixinBase):
 
         # === QUICK LOCAL PRE-CHECK (no API call) ===
         try:
-            from monika.core.calibration.prescreen_calibrator import compute_prescreen_skip_quality
+            from monika.application.calibration.prescreen_calibrator import compute_prescreen_skip_quality
 
             skip_qual = await compute_prescreen_skip_quality(session)
 

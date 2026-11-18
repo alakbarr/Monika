@@ -154,8 +154,10 @@ async def test_prefetch_auto_populates_cot_and_asset_sentiments(mock_async_sessi
             "monika.application.analysis.validators.core_data_validator.CoreDataValidator.validate_and_fetch_core_data",
             new_callable=AsyncMock,
         ) as mock_val,
-        patch("monika.core.validation.data_validator.validate_data_freshness", new_callable=AsyncMock) as mock_fresh,
-        patch("monika.core.validation.data_validator.check_data_coherence", new_callable=AsyncMock) as mock_coh,
+        patch(
+            "monika.application.validation.data_validator.validate_data_freshness", new_callable=AsyncMock
+        ) as mock_fresh,
+        patch("monika.application.validation.data_validator.check_data_coherence", new_callable=AsyncMock) as mock_coh,
         patch(
             "monika.infrastructure.ml.timesfm_engine.TimesFMEngine.get_latest_forecast", new_callable=AsyncMock
         ) as mock_tfm,

@@ -1130,6 +1130,68 @@
         "title": "ModifyPositionRequest",
         "type": "object"
       },
+      "OperatorFeedbackRequest": {
+        "properties": {
+          "category": {
+            "description": "Feedback category",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "description": "Operator rationale note",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          },
+          "operator_id": {
+            "default": "operator",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Operator Id",
+            "type": "string"
+          },
+          "rating": {
+            "description": "Feedback score from 1 (poor) to 5 (excellent)",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Rating",
+            "type": "integer"
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          },
+          "target_event_seq": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Event Seq"
+          }
+        },
+        "required": [
+          "rating",
+          "category"
+        ],
+        "title": "OperatorFeedbackRequest",
+        "type": "object"
+      },
       "OverrideRiskRequest": {
         "properties": {
           "auto_execute": {
@@ -4819,6 +4881,98 @@
         "tags": [
           "Intelligence & Market Data",
           "News"
+        ]
+      }
+    },
+    "/api/v1/observability/cycles/{cycle_id}/feedback": {
+      "get": {
+        "description": "Retrieve recorded operator feedback items for a trading cycle.",
+        "operationId": "list_cycle_operator_feedback_api_v1_observability_cycles__cycle_id__feedback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cycle_id",
+            "required": true,
+            "schema": {
+              "title": "Cycle Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Cycle Operator Feedback",
+        "tags": [
+          "Observability",
+          "Observability"
+        ]
+      },
+      "post": {
+        "description": "Record operator feedback for a trading cycle and append it to the cryptographic cycle log.",
+        "operationId": "submit_cycle_operator_feedback_api_v1_observability_cycles__cycle_id__feedback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "cycle_id",
+            "required": true,
+            "schema": {
+              "title": "Cycle Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorFeedbackRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Cycle Operator Feedback",
+        "tags": [
+          "Observability",
+          "Observability"
         ]
       }
     },

@@ -228,7 +228,7 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
 
             conf = float(getattr(ana, "confidence", 0.0) or r.get("confidence", 0.0) or 0.0)
             try:
-                from monika.core.calibration.confidence_calibrator import get_calibrated_confidence
+                from monika.application.calibration.confidence_calibrator import get_calibrated_confidence
 
                 calibrated_conf = await get_calibrated_confidence(
                     session, conf, regime=r.get("market_regime") or state.get("market_regime")

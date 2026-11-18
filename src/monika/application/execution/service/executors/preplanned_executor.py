@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import monika.core.primitives.clock as clock
 from monika.application.execution.effect_gate import AbortRequested
 from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
-from monika.core.validation.data_validator import is_spread_acceptable
+from monika.application.validation.data_validator import is_spread_acceptable
 from monika.application.execution.service.base import _ExecutionServiceMixinBase, find_open_symbol_conflict
 from monika.domain.execution.order_creator import OrderCreator
 from monika.domain.execution.sizing_calculator import SizingCalculator
@@ -306,7 +306,7 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
 
         if not self.dry_run:
             try:
-                from monika.core.validation.data_validator import is_spread_acceptable
+                from monika.application.validation.data_validator import is_spread_acceptable
 
                 if hasattr(self, "broker_adapter") and self.broker_adapter is not None:
                     tick = await self.broker_adapter.get_tick(symbol)

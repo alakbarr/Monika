@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
 
 from monika.core.serialization import fast_json
 from monika.core.streaming.stream_scrubber import StatefulStreamScrubber
+from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
 from monika.interfaces.dashboard.rbac import ROLE_HIERARCHY, Role, require_role, resolve_role
 from monika.interfaces.dashboard.routes.common import (
     _active_websockets,
@@ -743,74 +744,85 @@ async def websocket_agent_chat(websocket: WebSocket):
 
                 async def _run_chat_turn(input_text: str):
                     try:
-                        coalescer = TokenCoalescingBuffer(websocket, flush_interval=0.033)
-                        try:
-                            reply_text, pending = await agent.handle(input_text, token_callback=coalescer.push)
-                        except TypeError:
-                            reply_text, pending = await agent.handle(input_text)
+                        async with get_stream_lease_coordinator().acquire_lease(
+                            f"ws:{session_id}",
+                            owner="websocket_agent_chat",
+                            timeout_sec=10.0,
+                            duration_sec=60.0,
+                        ) as stream_lease:
+                            coalescer = TokenCoalescingBuffer(websocket, flush_interval=0.033)
 
-                        if "Turn interrupted" in reply_text:
-                            return
+                            async def _leased_token_cb(chunk: str) -> None:
+                                await stream_lease.write(chunk, writer_fn=coalescer.push)
 
-                        if not coalescer.has_streamed:
-                            await coalescer.stream_text(reply_text)
-                        else:
-                            await coalescer.flush(final=True)
+                            try:
+                                reply_text, pending = await agent.handle(input_text, token_callback=_leased_token_cb)
+                            except TypeError:
+                                reply_text, pending = await agent.handle(input_text)
 
-                        import base64
+                            if "Turn interrupted" in reply_text:
+                                return
 
-                        if hasattr(agent, "pop_pending_charts"):
-                            charts = agent.pop_pending_charts()
-                            for chart_buf in charts:
-                                try:
-                                    chart_buf.seek(0)
-                                    b64_chart = base64.b64encode(chart_buf.getvalue()).decode("utf-8")
-                                    await websocket.send_json(
-                                        {
-                                            "type": "chart_image",
-                                            "data": b64_chart,
-                                            "timestamp": datetime.now(timezone.utc).isoformat(),
-                                        }
-                                    )
-                                except Exception as _ch_err:
-                                    logger.warning(f"Failed to stream chart over WS: {_ch_err}")
+                            stream_lease.heartbeat()
+                            if not coalescer.has_streamed:
+                                await coalescer.stream_text(reply_text)
+                            else:
+                                await coalescer.flush(final=True)
 
-                        if hasattr(agent, "pop_pending_files"):
-                            files = agent.pop_pending_files()
-                            for filename, file_buf in files:
-                                try:
-                                    file_buf.seek(0)
-                                    b64_file = base64.b64encode(file_buf.getvalue()).decode("utf-8")
-                                    await websocket.send_json(
-                                        {
-                                            "type": "file_download",
-                                            "filename": filename,
-                                            "data": b64_file,
-                                            "timestamp": datetime.now(timezone.utc).isoformat(),
-                                        }
-                                    )
-                                except Exception as _f_err:
-                                    logger.warning(f"Failed to stream file over WS: {_f_err}")
+                            import base64
 
-                        if pending:
+                            if hasattr(agent, "pop_pending_charts"):
+                                charts = agent.pop_pending_charts()
+                                for chart_buf in charts:
+                                    try:
+                                        chart_buf.seek(0)
+                                        b64_chart = base64.b64encode(chart_buf.getvalue()).decode("utf-8")
+                                        await websocket.send_json(
+                                            {
+                                                "type": "chart_image",
+                                                "data": b64_chart,
+                                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                            }
+                                        )
+                                    except Exception as _ch_err:
+                                        logger.warning(f"Failed to stream chart over WS: {_ch_err}")
+
+                            if hasattr(agent, "pop_pending_files"):
+                                files = agent.pop_pending_files()
+                                for filename, file_buf in files:
+                                    try:
+                                        file_buf.seek(0)
+                                        b64_file = base64.b64encode(file_buf.getvalue()).decode("utf-8")
+                                        await websocket.send_json(
+                                            {
+                                                "type": "file_download",
+                                                "filename": filename,
+                                                "data": b64_file,
+                                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                            }
+                                        )
+                                    except Exception as _f_err:
+                                        logger.warning(f"Failed to stream file over WS: {_f_err}")
+
+                            if pending:
+                                await websocket.send_json(
+                                    {
+                                        "type": "approval_request",
+                                        "action": pending.to_dict(),
+                                        "expires_in": 90,
+                                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                                    }
+                                )
+
+                            sanitized_reply = StatefulStreamScrubber.scrub_text(reply_text)
                             await websocket.send_json(
                                 {
-                                    "type": "approval_request",
-                                    "action": pending.to_dict(),
-                                    "expires_in": 90,
+                                    "type": "complete",
+                                    "text": sanitized_reply,
+                                    "tools_used": list(tools_used),
                                     "timestamp": datetime.now(timezone.utc).isoformat(),
                                 }
                             )
-
-                        sanitized_reply = StatefulStreamScrubber.scrub_text(reply_text)
-                        await websocket.send_json(
-                            {
-                                "type": "complete",
-                                "text": sanitized_reply,
-                                "tools_used": list(tools_used),
-                                "timestamp": datetime.now(timezone.utc).isoformat(),
-                            }
-                        )
                     except asyncio.CancelledError:
                         pass
                     except Exception as err:

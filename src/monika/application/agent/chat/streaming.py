@@ -9,7 +9,9 @@ Token streaming, executor event instrumentation, and MCP synchronization.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
+from monika.core.streaming.streaming_lease import get_stream_lease_coordinator
 from monika.infrastructure.database.db import get_session
 from monika.application.agent.chat.pending_actions import PendingAction
 from typing import Any, Optional
@@ -463,23 +465,40 @@ class StreamingMixin(_ChatAgentMixinBase):
                 )
 
             buffer = []
+            lease_ctx = (
+                get_stream_lease_coordinator().acquire_lease(
+                    f"chat_stream:{session_id}",
+                    owner="chat_agent",
+                    timeout_sec=10.0,
+                    duration_sec=60.0,
+                )
+                if session_id
+                else contextlib.nullcontext(None)
+            )
             try:
-                async with asyncio.timeout(120.0):
-                    if isinstance(generator, dict):
-                        reply = str(generator.get("reply", ""))
-                        buffer.append(reply)
-                        if token_callback and reply:
-                            res = token_callback(reply)
-                            if asyncio.iscoroutine(res):
-                                await res
-                    else:
-                        async for delta in generator:
-                            text_chunk = delta if isinstance(delta, str) else getattr(delta, "text", str(delta))
-                            buffer.append(text_chunk)
-                            if token_callback:
-                                res = token_callback(text_chunk)
-                                if asyncio.iscoroutine(res):
-                                    await res
+                async with lease_ctx as stream_lease:
+                    async with asyncio.timeout(120.0):
+                        if isinstance(generator, dict):
+                            reply = str(generator.get("reply", ""))
+                            buffer.append(reply)
+                            if token_callback and reply:
+                                if stream_lease is not None:
+                                    await stream_lease.write(reply, writer_fn=token_callback)
+                                else:
+                                    res = token_callback(reply)
+                                    if asyncio.iscoroutine(res):
+                                        await res
+                        else:
+                            async for delta in generator:
+                                text_chunk = delta if isinstance(delta, str) else getattr(delta, "text", str(delta))
+                                buffer.append(text_chunk)
+                                if token_callback:
+                                    if stream_lease is not None:
+                                        await stream_lease.write(text_chunk, writer_fn=token_callback)
+                                    else:
+                                        res = token_callback(text_chunk)
+                                        if asyncio.iscoroutine(res):
+                                            await res
             except TimeoutError:
                 logger.error("[ChatAgent] Token stream timed out after 120s.")
                 buffer.append("\n\n[GAGAL] Token streaming terputus karena batas waktu (timeout 120s).")

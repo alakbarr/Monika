@@ -4,8 +4,10 @@ Lightweight knowledge graph alternative untuk memvalidasi konsistensi
 timestamp antar data sources dalam analysis chain.
 """
 
+import contextlib
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +15,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from monika.core.primitives.clock import clock, ensure_utc
 
 logger = logging.getLogger("TradingAgent.DataTemporalValidator")
+
+
+def _savepoint(session: AsyncSession) -> Any:
+    """Use nested SAVEPOINT when supported so read failures never abort caller transactions."""
+    begin_nested = getattr(session, "begin_nested", None)
+    if callable(begin_nested):
+        ctx = begin_nested()
+        if hasattr(ctx, "__aenter__"):
+            return ctx
+    return contextlib.nullcontext()
 
 
 class DataTemporalValidator:
@@ -38,83 +50,71 @@ class DataTemporalValidator:
 
         # OHLCV H4
         try:
-            ts_col = func.coalesce(PriceOHLCV.canonical_timestamp, PriceOHLCV.timestamp)
-            h4_ts = (
-                await session.execute(
-                    select(ts_col)
-                    .where(PriceOHLCV.symbol == symbol)
-                    .where(PriceOHLCV.timeframe == "H4")
-                    .where(ts_col <= now)
-                    .order_by(ts_col.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            async with _savepoint(session):
+                ts_col = func.coalesce(PriceOHLCV.canonical_timestamp, PriceOHLCV.timestamp)
+                h4_ts = (
+                    await session.execute(
+                        select(ts_col)
+                        .where(PriceOHLCV.symbol == symbol)
+                        .where(PriceOHLCV.timeframe == "H4")
+                        .where(ts_col <= now)
+                        .order_by(ts_col.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
             timestamps["h4_ohlcv"] = h4_ts
         except Exception as e:
             logger.debug(f"H4 OHLCV timestamp fetch failed: {e}")
-            try:
-                await session.rollback()
-            except Exception:
-                pass
             h4_ts = None
             timestamps["h4_ohlcv"] = None
 
         # COT Report
         try:
-            cot_date = now.date()
-            cot_ts = (
-                await session.execute(
-                    select(COTReport.report_date)
-                    .where(COTReport.report_date <= cot_date)
-                    .order_by(COTReport.report_date.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            async with _savepoint(session):
+                cot_date = now.date()
+                cot_ts = (
+                    await session.execute(
+                        select(COTReport.report_date)
+                        .where(COTReport.report_date <= cot_date)
+                        .order_by(COTReport.report_date.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
             timestamps["cot"] = cot_ts
         except Exception as e:
             logger.debug(f"COT timestamp fetch failed: {e}")
-            try:
-                await session.rollback()
-            except Exception:
-                pass
             cot_ts = None
             timestamps["cot"] = None
 
         # Fundamental Brief
         try:
-            brief_ts = (
-                await session.execute(
-                    select(FundamentalBrief.generated_at)
-                    .where(FundamentalBrief.generated_at <= now)
-                    .order_by(FundamentalBrief.generated_at.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
+            async with _savepoint(session):
+                brief_ts = (
+                    await session.execute(
+                        select(FundamentalBrief.generated_at)
+                        .where(FundamentalBrief.generated_at <= now)
+                        .order_by(FundamentalBrief.generated_at.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
             timestamps["fundamental_brief"] = brief_ts
         except Exception as e:
             logger.debug(f"FundamentalBrief timestamp fetch failed: {e}")
-            try:
-                await session.rollback()
-            except Exception:
-                pass
             brief_ts = None
             timestamps["fundamental_brief"] = None
 
         # VIX
         try:
-            vix_date = now.date()
-            vix_ts = (
-                await session.execute(
-                    select(VIXData.date).where(VIXData.date <= vix_date).order_by(VIXData.date.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
+            async with _savepoint(session):
+                vix_date = now.date()
+                vix_ts = (
+                    await session.execute(
+                        select(VIXData.date).where(VIXData.date <= vix_date).order_by(VIXData.date.desc()).limit(1)
+                    )
+                ).scalar_one_or_none()
             timestamps["vix"] = vix_ts
         except Exception as e:
             logger.debug(f"VIX timestamp fetch failed: {e}")
-            try:
-                await session.rollback()
-            except Exception:
-                pass
             vix_ts = None
             timestamps["vix"] = None
 
@@ -164,7 +164,7 @@ class DataTemporalValidator:
                 )
 
         # H4 data staleness check (aware of forex weekend vs crypto 24/7)
-        from monika.core.validation.data_validator import is_crypto_symbol, is_forex_market_closed
+        from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
 
         is_crypto = is_crypto_symbol(symbol)
         is_forex_weekend = is_forex_market_closed(now)

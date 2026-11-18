@@ -22,7 +22,7 @@ from monika.application.scheduler.edge_strategy_runner import EdgeStrategyRunner
 from monika.application.scheduler.market_data_scheduler import MarketDataScheduler
 from monika.application.scheduler.trailing_stop_manager import TrailingStopManager
 from monika.application.services.market_snapshot_service import MarketSnapshotService
-from monika.core.analytics.paper_tracker import _SL_UPDATED_AT, PaperTracker
+from monika.application.analytics.paper_tracker import _SL_UPDATED_AT, PaperTracker
 from monika.core.primitives.event_bus import TickPriceEvent
 from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT
 from monika.core.risk.trailing_math import AI_R_RATCHET_MODE, AI_R_RATCHET_OVERRIDE, compute_r_ratchet_stop

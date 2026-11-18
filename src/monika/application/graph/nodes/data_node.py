@@ -299,7 +299,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
             else:
                 should_regen, reason = False, "no_paper_tracker"
 
-            from monika.core.analytics.performance_reviewer import (
+            from monika.application.analytics.performance_reviewer import (
                 generate_fundamental_performance_review,
                 should_regenerate_fundamental_notes,
             )
@@ -327,7 +327,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
 
             if should_regen:
                 logger.info(f"Regenerating performance notes (Reason: {reason})")
-                from monika.core.analytics.performance_reviewer import generate_weekly_review
+                from monika.application.analytics.performance_reviewer import generate_weekly_review
 
                 review_content = await generate_weekly_review(session, scheduler.settings)
 
@@ -374,7 +374,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
 
         from sqlalchemy import select as _sel_infl
 
-        from monika.core.analytics.analysis_tracker import detect_score_inflation
+        from monika.application.analytics.analysis_tracker import detect_score_inflation
         from monika.infrastructure.database.models import SystemConfig
 
         async with get_session() as session:
@@ -410,7 +410,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
 
     logger.info("[DataNode 7/8] Computing factor point overrides...")
     try:
-        from monika.core.analytics.analysis_tracker import compute_and_persist_factor_point_overrides
+        from monika.application.analytics.analysis_tracker import compute_and_persist_factor_point_overrides
 
         async with get_session() as session:
             await compute_and_persist_factor_point_overrides(session)
@@ -419,7 +419,7 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
 
     # Step 8: Validasi kesegaran data & Active In-Cycle Recovery
     logger.info("[DataNode 8/8] Validating data freshness and executing active recovery...")
-    from monika.core.validation.data_validator import validate_data_freshness
+    from monika.application.validation.data_validator import validate_data_freshness
 
     weekend_symbols_override = state.get("weekend_symbols_override")
     target_symbols = (

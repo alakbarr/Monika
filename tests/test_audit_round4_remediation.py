@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from unittest.mock import MagicMock, AsyncMock, patch
 
 from tests.conftest import create_mock_async_session
-from monika.core.validation.data_validator import is_spread_acceptable
+from monika.application.validation.data_validator import is_spread_acceptable
 from monika.application.analysis.strategies.gap_fade import DailyReopenGapFade
 from monika.application.analysis.strategies.base_strategy import EdgeSignal
 from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
@@ -21,7 +21,7 @@ from monika.domain.market.bias_utils import normalize_bias
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import HeartbeatWriter
 from monika.application.analysis.calculators.invariant_calculator import extract_price_precision
 from monika.application.protocol.enhanced_cds import get_signal_threshold
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 
 
 def test_is_spread_acceptable_canonical_assets():

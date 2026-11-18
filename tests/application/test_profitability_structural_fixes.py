@@ -49,7 +49,7 @@ def test_strategy_governance_parity():
 @pytest.mark.asyncio
 async def test_confidence_calibration_haircut_preservation():
     """Verify get_calibrated_confidence does not apply redundant subtractive penalties to moderate confidence."""
-    from monika.core.calibration.confidence_calibrator import get_calibrated_confidence
+    from monika.application.calibration.confidence_calibrator import get_calibrated_confidence
 
     session = AsyncMock()
     # Mock SystemConfig query returning None (fallback path)

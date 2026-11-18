@@ -397,7 +397,10 @@ class TestFundamentalStage:
             ) as mock_get_client,
             patch("monika.application.analysis.stages.fundamental_stage.create_client", return_value=mock_cross_client),
             patch("monika.application.analysis.stages.fundamental_stage.get_session", mock_get_session),
-            patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused", AsyncMock(return_value=False)),
+            patch(
+                "monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused",
+                AsyncMock(return_value=False),
+            ),
             patch(
                 "monika.application.analysis.prefetch.stage1_prefetcher.Stage1DataBundler.prefetch_all_data",
                 AsyncMock(return_value="{}"),
@@ -525,7 +528,9 @@ class TestFundamentalStage:
                 "monika.application.analysis.stages.fundamental_stage.get_client_for_task", return_value=mock_esc_client
             ) as mock_get_client,
             patch("monika.application.analysis.stages.fundamental_stage.get_session", mock_get_session),
-            patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused", AsyncMock(return_value=True)),
+            patch(
+                "monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused", AsyncMock(return_value=True)
+            ),
             patch(
                 "monika.application.analysis.prefetch.stage1_prefetcher.Stage1DataBundler.prefetch_all_data",
                 AsyncMock(return_value="{}"),

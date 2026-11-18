@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, patch, MagicMock
 from tests.conftest import create_mock_async_session
 from monika.infrastructure.database.models import CandidateLesson, PaperTradeRecord
-from monika.core.analytics.performance_reviewer import evaluate_candidate_lessons
+from monika.application.analytics.performance_reviewer import evaluate_candidate_lessons
 from monika.application.analysis.memory.lesson_consolidator import (
     consolidate_lessons_to_playbook,
     auto_promote_high_confidence_rules,

@@ -758,19 +758,19 @@ def test_pr7c_identity_and_parity():
 def test_pr7d_identity_and_parity():
     """Verify PR-7d utilities distribution identity parity."""
     # 1. Core Analytics
-    import monika.core.analytics.cost_tracker as shim_ct
-    import monika.core.analytics.cost_tracker as canon_ct
+    import monika.infrastructure.database.cost_tracker as shim_ct
+    import monika.infrastructure.database.cost_tracker as canon_ct
 
     assert shim_ct.CostTracker is canon_ct.CostTracker
 
-    import monika.core.analytics.chart_generator as shim_cg
-    import monika.core.analytics.chart_generator as canon_cg
+    import monika.application.analytics.chart_generator as shim_cg
+    import monika.application.analytics.chart_generator as canon_cg
 
     assert shim_cg.generate_candlestick_chart is canon_cg.generate_candlestick_chart
 
     # 2. Core Calibration
-    import monika.core.calibration.confidence_calibrator as shim_cc
-    import monika.core.calibration.confidence_calibrator as canon_cc
+    import monika.application.calibration.confidence_calibrator as shim_cc
+    import monika.application.calibration.confidence_calibrator as canon_cc
 
     assert shim_cc.fit_platt_scaling is canon_cc.fit_platt_scaling
 
@@ -786,16 +786,15 @@ def test_pr7d_identity_and_parity():
     assert canon_tgsan.strip_emojis_and_emoticons is canon_san.strip_emojis_and_emoticons
 
     # 4. Core Validation
-    import monika.core.validation.data_validator as shim_dv
-    import monika.core.validation.data_validator as canon_dv
+    import monika.application.validation.data_validator as shim_dv
+    import monika.application.validation.data_validator as canon_dv
 
     assert shim_dv.validate_data_freshness is canon_dv.validate_data_freshness
 
-    # 5. Core Security
-    import monika.core.security.threat_detector as shim_td
-    import monika.core.security.threat_detector as canon_td
+    # 5. Core Security (canonical PromptInjectionScanner)
+    import monika.core.security.prompt_injection_scanner as canon_pi
 
-    assert shim_td.ThreatDetector is canon_td.ThreatDetector
+    assert hasattr(canon_pi, "PromptInjectionScanner")
 
     # 6. Infrastructure API
     import monika.infrastructure.api.gemini_rate_limiter as shim_grl

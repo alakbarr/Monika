@@ -43,6 +43,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from monika.application.skills.skills_guard import AuditReport, SkillsGuard
 from monika.core.paths import get_runtime_skills_dir, get_skills_dir
+from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
 logger = logging.getLogger("TradingAgent.Skills.SkillsHub")
 
@@ -414,6 +415,44 @@ class SkillsHub:
             return False, f"Source directory '{source_dir}' does not exist.", None
 
         skill_name = src.name
+        # Run supply-chain quarantine gate (typosquatting, release age, digest)
+        skill_version = "0.0.0"
+        skill_release_date: Any = None
+        skill_sha256: Optional[str] = None
+        skill_bytes: Optional[bytes] = None
+        skill_md = src / "SKILL.md"
+        if skill_md.is_file():
+            try:
+                raw_skill_bytes = skill_md.read_bytes()
+                raw_text = raw_skill_bytes.decode("utf-8", errors="replace")
+                fm_match = re.match(r"^---\s*\n(.*?)\n---", raw_text, re.DOTALL)
+                if fm_match:
+                    import yaml
+
+                    fm_data = yaml.safe_load(fm_match.group(1)) or {}
+                    if isinstance(fm_data, dict):
+                        skill_version = str(fm_data.get("version", skill_version))
+                        skill_release_date = fm_data.get("release_date")
+                        skill_sha256 = fm_data.get("sha256")
+                        if skill_sha256:
+                            skill_bytes = raw_skill_bytes
+            except Exception as fm_err:
+                logger.debug(f"[SkillsHub] Frontmatter quarantine inspection notice for '{skill_name}': {fm_err}")
+
+        quarantine_verdict = SupplyChainQuarantine().evaluate_package(
+            skill_name,
+            skill_version,
+            release_date=skill_release_date,
+            package_bytes=skill_bytes,
+            expected_sha256=skill_sha256,
+        )
+        if enforce_security and not quarantine_verdict.allowed:
+            return (
+                False,
+                f"Supply-chain quarantine rejected skill '{skill_name}' ({quarantine_verdict.status}): {quarantine_verdict.reason}",
+                None,
+            )
+
         # Run pre-installation AST security audit
         report = SkillsGuard.audit_skill_directory(str(src), skill_name=skill_name)
         if enforce_security and not report.is_safe:

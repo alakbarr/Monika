@@ -166,7 +166,7 @@ class SpecialistPipelineMixin:
         if cache["weights"] and cache["ts"] and (now - cache["ts"]).total_seconds() < 6 * 3600:
             return cache["weights"]
         try:
-            from monika.core.analytics.specialist_tracker import compute_specialist_reliability
+            from monika.application.analytics.specialist_tracker import compute_specialist_reliability
 
             data = await compute_specialist_reliability(session)
             specialists = data.get("specialists", {})

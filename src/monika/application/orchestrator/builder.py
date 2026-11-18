@@ -198,13 +198,13 @@ class AgentBuilderMixin:
         )
 
         from monika.application.scheduler.position_state_cache import get_position_state_cache
-        from monika.core.paths import DATA_DIR
+        from monika.core.paths import get_data_dir
 
         self.position_state_cache = get_position_state_cache()
         self.position_state_cache.update_snapshot(
             open_symbols=set(),
             orphan_symbols=set(),
-            disk_kill_active=(DATA_DIR / "kill_switch.flag").exists(),
+            disk_kill_active=(get_data_dir() / "kill_switch.flag").exists(),
         )
 
         self.position_guardian = PositionGuardian(

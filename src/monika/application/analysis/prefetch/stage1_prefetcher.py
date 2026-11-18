@@ -553,7 +553,7 @@ class Stage1DataBundler:
 
         # Validate macro & market data freshness
         try:
-            from monika.core.validation.data_validator import validate_data_freshness
+            from monika.application.validation.data_validator import validate_data_freshness
 
             symbols = (
                 self.settings.get("trading", {}).get("asset_universe")

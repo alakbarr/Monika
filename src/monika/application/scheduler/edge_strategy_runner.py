@@ -22,7 +22,7 @@ from monika.core.risk.quant_scorecard import (
     build_quant_scorecard,
     resolve_effective_strategy_slot,
 )
-from monika.core.validation.data_validator import validate_data_freshness
+from monika.application.validation.data_validator import validate_data_freshness
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import (
@@ -156,7 +156,7 @@ class EdgeStrategyRunner:
     @staticmethod
     def _is_nyse_equity_open_window(now_utc: datetime) -> bool:
         """Return True strictly during the 09:30-09:45 ET NYSE opening evaluation window."""
-        from monika.core.validation.data_validator import _is_nyse_holiday
+        from monika.application.validation.data_validator import _is_nyse_holiday
 
         utc_dt = now_utc.replace(tzinfo=timezone.utc) if now_utc.tzinfo is None else now_utc.astimezone(timezone.utc)
         et_dt = utc_dt.astimezone(ZoneInfo("America/New_York"))

@@ -37,7 +37,7 @@ async def compute_specialist_reliability(session: AsyncSession, days_back: int =
             biases = data.get("biases", {})
         except Exception:
             continue
-        from monika.core.analytics.edge_tracker import is_trade_win
+        from monika.application.analytics.edge_tracker import is_trade_win
 
         was_win = is_trade_win(trade)
         final_direction = analysis.decision

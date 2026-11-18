@@ -1086,7 +1086,7 @@ class FundamentalBriefMixin(_ToolExecutorMixinBase):
 
         # Ceiling check
         try:
-            from monika.core.analytics.agent_performance_monitor import get_currency_confidence_ceiling
+            from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
 
             ceilings = await get_currency_confidence_ceiling(self.session)
             currency_conf = inp.get("currency_confidence", {})

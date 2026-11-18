@@ -696,7 +696,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
 
         if not self.dry_run:
             try:
-                from monika.core.validation.data_validator import is_spread_acceptable
+                from monika.application.validation.data_validator import is_spread_acceptable
 
                 if hasattr(self, "broker_adapter") and self.broker_adapter is not None:
                     tick = await self.broker_adapter.get_tick(symbol)

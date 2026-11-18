@@ -38,7 +38,7 @@ from monika.infrastructure.database.models import (
     TradePlan,
     TradePlanLeg,
 )
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.core.risk.quant_scorecard import (
     extract_quant_scorecard,
     is_ai_discretionary_source,

@@ -164,3 +164,29 @@ def test_risk_drawdown_breaker_parity(require_rust):
     assert nan_guard is not None
     assert nan_guard["is_breached"] is True
     assert nan_guard["breach_reason"] == "invalid_state"
+
+
+def test_risk_parity_non_decimal_steps_and_negative_limits(monkeypatch, require_rust):
+    for disable in (False, True):
+        if disable:
+            monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        else:
+            monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+
+        assert risk_round_lot_down_f64(0.49, 0.25) == 0.25
+        assert risk_round_lot_down_f64(0.50, 0.25) == 0.50
+
+        # Conflicting min_lot > max_lot -> fail closed to 0.0
+        assert risk_calculate_lots_f64(10000.0, 1.0, 20.0, 10.0, 0.01, 0.50, 0.25) == 0.0
+        assert risk_validate_sl_tp_f64(1, 1.1000, 1.0950, float("inf"), 0.0001) is None
+
+        # Negative / zero drawdown limit must fail closed (never treated as infinite threshold)
+        neg_limit = risk_drawdown_breaker_f64(9900.0, 10000.0, 9900.0, -5.0, 3.0)
+        assert neg_limit is not None
+        assert neg_limit["is_breached"] is True
+        assert neg_limit["breach_reason"] == "invalid_state"
+
+        zero_daily = risk_drawdown_breaker_f64(9900.0, 10000.0, 9900.0, 5.0, 0.0)
+        assert zero_daily is not None
+        assert zero_daily["is_breached"] is True
+        assert zero_daily["breach_reason"] == "invalid_state"

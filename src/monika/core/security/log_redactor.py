@@ -43,10 +43,10 @@ REDACTION_PATTERNS: List[Tuple[re.Pattern, str]] = [
         re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
         "[REDACTED_PRIVATE_KEY]",
     ),
-    # Generic credential assignment in text/JSON/YAML (quoted or unquoted, skipping already-redacted tags)
+    # Generic credential assignment in text/JSON/YAML (quoted or unquoted, skipping already-redacted tags & printf placeholders)
     (
         re.compile(
-            r"""(?i)(["']?(?:password|passwd|secret|api_key|token|access_token|client_secret)["']?\s*[:=]\s*["']?)(?!\[REDACTED)([^"'\r\n\s,}]+)(["']?)"""
+            r"""(?i)(["']?(?:password|passwd|secret|api_key|token|access_token|client_secret)["']?\s*[:=]\s*["']?)(?!\[REDACTED|%(?:\([^)]+\))?[#0\- +]*(?:\d+|\*)?(?:\.\d+)?[hlL]?[diouxXeEfFgGcrs](?=["'\r\n\s,}]|$))([^"'\r\n\s,}]+)(["']?)"""
         ),
         r"\1[REDACTED]\3",
     ),
@@ -77,9 +77,9 @@ class SensitiveDataFilter(logging.Filter):
             record.msg = redact_sensitive_text(record.msg)
         if record.args:
             if isinstance(record.args, dict):
-                record.args = {k: redact_sensitive_text(str(v)) for k, v in record.args.items()}
+                record.args = {k: redact_sensitive_text(v) if isinstance(v, str) else v for k, v in record.args.items()}
             elif isinstance(record.args, tuple):
-                record.args = tuple(redact_sensitive_text(str(arg)) for arg in record.args)
+                record.args = tuple(redact_sensitive_text(arg) if isinstance(arg, str) else arg for arg in record.args)
         return True
 
 

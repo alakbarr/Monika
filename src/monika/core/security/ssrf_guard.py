@@ -24,6 +24,8 @@ import socket
 from typing import Any, Optional, Set
 from urllib.parse import urlparse
 
+from aiohttp.abc import AbstractResolver, ResolveResult
+
 logger = logging.getLogger("monika.core.security.ssrf_guard")
 
 
@@ -59,6 +61,9 @@ BLOCKED_NETWORKS = [
 
 BLOCKED_HOSTNAMES = {
     "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
     "metadata.google.internal",
     "instance-data",
 }
@@ -67,12 +72,19 @@ SAFE_SCHEMES = {"http", "https"}
 ALLOWED_DEFAULT_PORTS = {80, 443, 8080, 8443}
 
 
+def _is_blocked_hostname(hostname: str) -> bool:
+    clean = hostname.strip().rstrip(".").lower()
+    if clean in BLOCKED_HOSTNAMES or clean.endswith(".localhost"):
+        return True
+    return False
+
+
 def canonicalize_ip_or_host(host_str: str) -> str:
     """
     Canonicalizes non-standard IP representations (integer decimal, hex, octal, shorthand)
     into standard dotted-decimal or IPv6 format to defeat SSRF obfuscation bypasses.
     """
-    s = host_str.strip().lower()
+    s = host_str.strip().rstrip(".").lower()
     if s.startswith("[") and s.endswith("]"):
         s = s[1:-1]
 
@@ -106,11 +118,27 @@ def canonicalize_ip_or_host(host_str: str) -> str:
 
 
 def is_ip_private_or_reserved(ip_str: str) -> bool:
-    """Checks whether an IP address belongs to private or link-local ranges."""
+    """Checks whether an IP address belongs to private, loopback, link-local, or mapped ranges."""
     canonical = canonicalize_ip_or_host(ip_str)
     try:
         ip = ipaddress.ip_address(canonical)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        if isinstance(ip, ipaddress.IPv6Address):
+            if ip.ipv4_mapped is not None and is_ip_private_or_reserved(str(ip.ipv4_mapped)):
+                return True
+            if ip.sixtofour is not None and is_ip_private_or_reserved(str(ip.sixtofour)):
+                return True
+            if ip.teredo is not None:
+                client_ip, server_ip = ip.teredo
+                if is_ip_private_or_reserved(str(client_ip)) or is_ip_private_or_reserved(str(server_ip)):
+                    return True
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
             return True
         for net in BLOCKED_NETWORKS:
             if ip in net:
@@ -131,13 +159,13 @@ def _validate_url_base(url: str, allowed_ports: set[int] | None = None) -> tuple
     if parsed.scheme.lower() not in SAFE_SCHEMES:
         raise SSRFViolationError(f"Unsupported or dangerous URI scheme '{parsed.scheme}'. Only HTTP/HTTPS allowed.")
 
-    raw_hostname = (parsed.hostname or "").lower().strip()
+    raw_hostname = (parsed.hostname or "").strip().rstrip(".").lower()
     if not raw_hostname:
         raise SSRFViolationError(f"Missing hostname in URL: {url}")
 
     hostname = canonicalize_ip_or_host(raw_hostname)
 
-    if hostname in BLOCKED_HOSTNAMES or raw_hostname in BLOCKED_HOSTNAMES:
+    if _is_blocked_hostname(hostname) or _is_blocked_hostname(raw_hostname):
         raise SSRFViolationError(f"Access to blocked internal host '{raw_hostname}' is denied.")
 
     if parsed.port is not None:
@@ -160,15 +188,78 @@ def _validate_url_base(url: str, allowed_ports: set[int] | None = None) -> tuple
         return cleaned_url, hostname, port, False
 
 
-def _verify_resolved_addrs(hostname: str, resolved_addrs: list[Any]) -> None:
+def _verify_resolved_addrs(hostname: str, resolved_addrs: list[Any], port: int = 0) -> list[ResolveResult]:
     if not resolved_addrs:
         raise SSRFViolationError(f"DNS resolution returned no addresses for host '{hostname}'. SSRF blocked.")
-    for _family, _socktype, _proto, _canonname, sockaddr in resolved_addrs:
+    validated: list[ResolveResult] = []
+    for family, _socktype, proto, _canonname, sockaddr in resolved_addrs:
         resolved_ip = str(sockaddr[0])
         if is_ip_private_or_reserved(resolved_ip):
             raise SSRFViolationError(
                 f"Domain '{hostname}' resolved to private/reserved IP {resolved_ip}. SSRF blocked."
             )
+        validated.append(
+            ResolveResult(
+                hostname=hostname,
+                host=resolved_ip,
+                port=port,
+                family=family,
+                proto=proto,
+                flags=socket.AI_NUMERICHOST,
+            )
+        )
+    return validated
+
+
+def resolve_and_validate_ips(hostname: str, port: int = 0, family: int = socket.AF_UNSPEC) -> list[ResolveResult]:
+    """Resolve hostname synchronously and return pinned public IP ResolveResults or fail closed."""
+    clean = canonicalize_ip_or_host(hostname)
+    if not clean or _is_blocked_hostname(clean) or _is_blocked_hostname(hostname):
+        raise SSRFViolationError(f"Access to blocked internal host '{hostname}' is denied.")
+    try:
+        ip_obj = ipaddress.ip_address(clean)
+        if is_ip_private_or_reserved(clean):
+            raise SSRFViolationError(f"Access to private/reserved IP {clean} is blocked.")
+        addr_family = socket.AF_INET6 if isinstance(ip_obj, ipaddress.IPv6Address) else socket.AF_INET
+        return [
+            ResolveResult(
+                hostname=hostname,
+                host=str(ip_obj),
+                port=port,
+                family=addr_family,
+                proto=socket.IPPROTO_TCP,
+                flags=socket.AI_NUMERICHOST,
+            )
+        ]
+    except ValueError:
+        pass
+
+    try:
+        resolved_addrs = socket.getaddrinfo(clean, port, family=family, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as e:
+        raise SSRFViolationError(
+            f"DNS resolution failed for host '{hostname}': access denied by fail-closed SSRF policy."
+        ) from e
+    return _verify_resolved_addrs(hostname, resolved_addrs, port=port)
+
+
+async def async_resolve_and_validate_ips(
+    hostname: str, port: int = 0, family: int = socket.AF_UNSPEC
+) -> list[ResolveResult]:
+    """Resolve hostname asynchronously in a worker thread and return pinned public IP ResolveResults."""
+    return await asyncio.to_thread(resolve_and_validate_ips, hostname, port, family)
+
+
+class SSRFPinningResolver(AbstractResolver):
+    """aiohttp DNS resolver pinning connections directly to SSRF-validated public IPs."""
+
+    async def resolve(
+        self, host: str, port: int = 0, family: socket.AddressFamily = socket.AF_UNSPEC
+    ) -> list[ResolveResult]:
+        return await async_resolve_and_validate_ips(host, port=port, family=int(family))
+
+    async def close(self) -> None:
+        return None
 
 
 def validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str:
@@ -184,7 +275,7 @@ def validate_request_url(url: str, allowed_ports: set[int] | None = None) -> str
 
     try:
         resolved_addrs = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
-        _verify_resolved_addrs(hostname, resolved_addrs)
+        _verify_resolved_addrs(hostname, resolved_addrs, port=port)
     except socket.gaierror as e:
         logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
         raise SSRFViolationError(
@@ -202,7 +293,7 @@ async def async_validate_request_url(url: str, allowed_ports: set[int] | None = 
 
     try:
         resolved_addrs = await asyncio.to_thread(socket.getaddrinfo, hostname, port, proto=socket.IPPROTO_TCP)
-        _verify_resolved_addrs(hostname, resolved_addrs)
+        _verify_resolved_addrs(hostname, resolved_addrs, port=port)
     except socket.gaierror as e:
         logger.warning(f"[SSRFGuard] DNS resolution failed for host '{hostname}': {e}")
         raise SSRFViolationError(

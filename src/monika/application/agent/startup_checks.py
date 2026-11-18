@@ -346,7 +346,7 @@ class StartupChecker:
             warnings.append("min_paper_trades_before_live too low")
 
         try:
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
             from monika.infrastructure.database.db import AsyncSessionLocal
 
             async with AsyncSessionLocal() as session:
@@ -618,7 +618,7 @@ class StartupChecker:
                 logger.warning(f"  [WARN] Startup specialist biases cleanup failed (non-fatal): {e}")
 
             try:
-                from monika.core.analytics.cost_tracker import CostTracker
+                from monika.infrastructure.database.cost_tracker import CostTracker
                 from monika.infrastructure.database.db import AsyncSessionLocal
 
                 async with AsyncSessionLocal() as budget_session:
@@ -978,7 +978,7 @@ class StartupChecker:
         warnings = []
         try:
             from monika.application.skills.loader import _SKILLS_DIR
-            from monika.core.analytics.performance_reviewer import PERFORMANCE_NOTES_PATH
+            from monika.application.analytics.performance_reviewer import PERFORMANCE_NOTES_PATH
             from monika.core.paths import get_runtime_skills_dir, get_skills_dir, get_static_skills_dir
 
             resolved_notes = PERFORMANCE_NOTES_PATH.resolve()

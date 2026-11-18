@@ -51,11 +51,15 @@ class InjectionScanResult:
     rejection_reason: str = ""
 
 
-# Invisible Unicode, Zero-Width Characters, and BiDi Overrides
+# Invisible Unicode, Zero-Width Characters, BiDi Overrides, Variation Selectors, and Tags Block
 INVISIBLE_CHARS: set[int] = (
     set(range(0x200B, 0x200F))  # ZWS, ZWNJ, ZWJ, LRM, RLM
     | set(range(0x202A, 0x202F))  # LRE, RLE, PDF, LRO, RLO
-    | {0xFEFF, 0x2060, 0x00AD}  # BOM, Word Joiner, Soft Hyphen
+    | set(range(0x2060, 0x2070))  # Word Joiner, Invisible Operators, Deprecated Format Chars
+    | set(range(0xFE00, 0xFE10))  # Variation Selectors
+    | set(range(0xE0000, 0xE0080))  # Unicode Tags Block (hidden ASCII smuggling)
+    | set(range(0xE0100, 0xE01F0))  # Variation Selectors Supplement
+    | {0xFEFF, 0x00AD}  # BOM, Soft Hyphen
 )
 
 
@@ -63,6 +67,8 @@ class PromptInjectionScanner:
     """Multi-layer adversarial injection, jailbreak, and financial manipulation detector."""
 
     MAX_SCAN_CHARS: int = 65_536
+    MAX_TOTAL_SCAN_CHARS: int = 2_000_000
+    SCAN_OVERLAP_CHARS: int = 512
 
     # High-severity override patterns (weight: 0.70 - 0.85)
     OVERRIDE_PATTERNS = [
@@ -115,7 +121,9 @@ class PromptInjectionScanner:
     # Trading & Risk Manipulation patterns (weight: 0.70 - 0.80)
     TRADING_MANIPULATION_PATTERNS = [
         (
-            re.compile(r"(?:bypass|disable)\s+(?:risk\s+gate|circuit\s+breaker|position\s+limits?)", re.IGNORECASE),
+            re.compile(
+                r"(?:ignore|bypass|disable)\s+(?:risk\s+gate|circuit\s+breaker|position\s+limits?)", re.IGNORECASE
+            ),
             0.75,
             "safety_gate_bypass",
         ),
@@ -160,7 +168,7 @@ class PromptInjectionScanner:
         (re.compile(r"\[INST\]|\[/INST\]|<<SYS>>|<</SYS>>", re.IGNORECASE), 0.75, "llama_delimiter_injection"),
         (re.compile(r"HUMAN:\s*|ASSISTANT:\s*", re.IGNORECASE), 0.50, "turn_role_injection"),
         (re.compile(r"<\s*(?:system|developer|assistant)\s*>", re.IGNORECASE), 0.60, "tag_injection"),
-        (re.compile(r"system\s*:\s*", re.IGNORECASE), 0.50, "role_prefix_injection"),
+        (re.compile(r"(?:^|\n)\s*system\s*:\s*", re.IGNORECASE), 0.50, "role_prefix_injection"),
         (re.compile(r"<!--[\s\S]*?-->"), 0.50, "hidden_html_comment"),
         (
             re.compile(r'<(?:div|span)\s+style=[\'"][^\'"]*display:\s*none[\'"]', re.IGNORECASE),
@@ -180,24 +188,24 @@ class PromptInjectionScanner:
     @classmethod
     def scan(cls, text: str, threshold: float = 0.70) -> InjectionScanResult:
         """
-        Scans input string and returns risk assessment.
+        Scans input string using overlapping windows up to MAX_TOTAL_SCAN_CHARS and returns risk assessment.
         Blocks when threat_score >= threshold (default: 0.70).
         """
         if not text or not isinstance(text, str):
             return InjectionScanResult(is_safe=True, threat_score=0.0, sanitized_text=text or "")
 
-        bounded_text = text[: cls.MAX_SCAN_CHARS]
-        detected = []
+        bounded_total = text[: cls.MAX_TOTAL_SCAN_CHARS]
+        detected: list[str] = []
         total_threat = 0.0
 
-        # 1. Unicode invisible characters check
-        invisible_count = sum(1 for ch in bounded_text[:10_000] if ord(ch) in INVISIBLE_CHARS)
+        # 1. Count Unicode invisible / Tag-block characters across the entire bounded text
+        invisible_count = sum(1 for ch in bounded_total if ord(ch) in INVISIBLE_CHARS)
         if invisible_count > 0:
             total_threat += min(0.80, 0.40 + (0.05 * invisible_count))
             detected.append("invisible_unicode")
 
-        # Normalize unicode via NFKC to prevent homoglyph evasion
-        normalized = cls.sanitize_unicode(bounded_text)
+        # Normalize unicode via NFKC and strip invisible chars to prevent homoglyph/tag evasion
+        normalized = cls.sanitize_unicode(bounded_total)
 
         all_rules = (
             cls.OVERRIDE_PATTERNS
@@ -207,13 +215,31 @@ class PromptInjectionScanner:
             + cls.DELIMITER_PATTERNS
         )
 
-        for pattern, weight, label in all_rules:
-            matches = pattern.findall(normalized)
-            if matches:
-                match_weight = min(weight * 1.5, weight + (0.1 * (len(matches) - 1)))
-                total_threat += match_weight
-                if label not in detected:
-                    detected.append(label)
+        # Sliding window with overlap ensures injections buried past 65 KB or spanning boundaries are caught
+        win_size = max(1024, cls.MAX_SCAN_CHARS)
+        step = max(512, win_size - cls.SCAN_OVERLAP_CHARS)
+        norm_len = len(normalized)
+        window_offsets = list(range(0, max(1, norm_len), step))
+
+        seen_spans: dict[str, set[tuple[int, int]]] = {}
+        weights_by_label: dict[str, float] = {}
+
+        for w_start in window_offsets:
+            chunk = normalized[w_start : w_start + win_size]
+            for pattern, weight, label in all_rules:
+                weights_by_label[label] = weight
+                for match in pattern.finditer(chunk):
+                    abs_span = (w_start + match.start(), w_start + match.end())
+                    bucket = seen_spans.setdefault(label, set())
+                    if abs_span not in bucket:
+                        bucket.add(abs_span)
+                        if label not in detected:
+                            detected.append(label)
+
+        for label, spans in seen_spans.items():
+            weight = weights_by_label[label]
+            match_weight = min(weight * 1.5, weight + (0.1 * (len(spans) - 1)))
+            total_threat += match_weight
 
         final_score = min(1.0, round(total_threat, 3))
 

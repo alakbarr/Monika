@@ -240,7 +240,7 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
 
         elif action.action_type == "close_paper_trade":
             import monika.core.primitives.clock as clock
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
             from monika.infrastructure.database.models import PaperTradeRecord, PriceOHLCV
 
             trade_id = params.get("trade_id") or params.get("ticket") or params.get("id")

@@ -23,10 +23,18 @@ class ServiceContainer:
     """Lightweight inversion of control (IoC) service container with hierarchical scoping."""
 
     def __init__(self, parent: Optional["ServiceContainer"] = None):
+        seen_parents: set[int] = {id(self)}
+        cursor = parent
+        while cursor is not None:
+            if id(cursor) in seen_parents:
+                raise ValueError("Circular ServiceContainer parent chain detected")
+            seen_parents.add(id(cursor))
+            cursor = cursor._parent
         self._parent: Optional["ServiceContainer"] = parent
         self._services: Dict[str, Any] = {}
         self._factories: Dict[str, Callable[["ServiceContainer"], Any]] = {}
         self._lock = threading.RLock()
+        self._resolving = threading.local()
 
     def register(self, name: str, instance: Any) -> None:
         """Register an existing singleton instance."""
@@ -52,7 +60,18 @@ class ServiceContainer:
             if name in self._factories:
                 factory = self._factories[name]
         if factory is not None:
-            instance = factory(self)
+            active_stack = getattr(self._resolving, "stack", None)
+            if active_stack is None:
+                active_stack = set()
+                self._resolving.stack = active_stack
+            key = (id(self), name)
+            if key in active_stack:
+                raise RuntimeError(f"Circular service factory dependency detected for '{name}'")
+            active_stack.add(key)
+            try:
+                instance = factory(self)
+            finally:
+                active_stack.discard(key)
             with self._lock:
                 self._services[name] = instance
             return instance

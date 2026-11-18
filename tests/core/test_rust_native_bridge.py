@@ -98,6 +98,14 @@ class TestRustNativeBridgeAvailability:
         assert donchian_f64(np.ones(10), np.ones(10), 3) is None
         assert supertrend_f64(np.ones(10), np.ones(10), np.ones(10), 3, 3.0) is None
 
+    def test_runtime_disable_env_overrides_cached_init(self, monkeypatch):
+        """Even after DLL is initialized, MONIKA_DISABLE_RUST_ACCEL=1 must disable _load_library()."""
+        monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
+        assert is_rust_accelerator_available() is True
+        monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
+        assert rb._load_library() is None
+        assert is_rust_accelerator_available() is False
+
 
 class TestRustNumericalParity:
     def test_vpin_fractional_parity(self, monkeypatch):
@@ -782,3 +790,10 @@ class TestNativeCandleRingBufferBridge:
         assert latest["timestamp"][0] == 1000
         assert latest["timestamp"][1] == 1060
         assert latest["close"][1] == 12.5
+
+        arrays = handle.get_latest_arrays(2)
+        assert arrays is not None
+        assert list(arrays["timestamp"]) == [1000, 1060]
+        assert list(arrays["close"]) == [11.0, 12.5]
+        empty_arrays = handle.get_latest_arrays(0)
+        assert empty_arrays is not None and len(empty_arrays["timestamp"]) == 0

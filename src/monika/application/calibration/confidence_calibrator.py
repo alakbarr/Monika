@@ -364,7 +364,7 @@ async def apply_calibration_correction(session: AsyncSession, settings: dict) ->
         session.add(SystemConfig(key="calibration_model_params", value=params_payload))
     await session.commit()
 
-    if res.get("status") == "calibrated" and res.get("recommendation") == "RAISE_THRESHOLD":
+    if res.get("status") == "uncalibrated" and res.get("recommendation") == "RAISE_THRESHOLD":
         key = "auto_execute_min_confidence_override"
         cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == key))).scalar_one_or_none()
         current = (

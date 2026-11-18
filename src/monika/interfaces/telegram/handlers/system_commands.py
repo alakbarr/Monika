@@ -136,7 +136,7 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:
-            from monika.core.analytics.cost_tracker import CostTracker
+            from monika.infrastructure.database.cost_tracker import CostTracker
             from monika.infrastructure.database.db import get_session
 
             async with get_session() as session:
@@ -182,7 +182,7 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
 
             from sqlalchemy import select
 
-            from monika.core.analytics.agent_performance_monitor import get_currency_confidence_ceiling
+            from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import SystemConfig
 
@@ -214,7 +214,7 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
                 for k, v in cds_thr.items():
                     lines.append(f"• `{k}`: {v}")
 
-                from monika.core.analytics.specialist_tracker import compute_specialist_reliability
+                from monika.application.analytics.specialist_tracker import compute_specialist_reliability
 
                 spec_rel = await compute_specialist_reliability(session)
                 if spec_rel.get("specialists"):
@@ -237,7 +237,7 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
                     )
 
                 try:
-                    from monika.core.calibration.confidence_calibrator import compute_confidence_calibration
+                    from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
 
                     cal_rep = await compute_confidence_calibration(session)
                     brier = cal_rep.get("brier_score")
@@ -258,8 +258,11 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
             return
         if not self._is_authorized(update):
             return await self._reject_unauthorized(update)
-        from monika.core.analytics.analysis_tracker import compute_factor_effectiveness, get_direction_accuracy_report
-        from monika.core.analytics.paper_tracker import PaperTracker
+        from monika.application.analytics.analysis_tracker import (
+            compute_factor_effectiveness,
+            get_direction_accuracy_report,
+        )
+        from monika.application.analytics.paper_tracker import PaperTracker
         from monika.infrastructure.database.db import get_session
 
         await update.message.reply_text("[MEMPROSES] Menghitung edge assessment... (bisa memakan waktu beberapa detik)")
@@ -629,7 +632,7 @@ class TelegramSystemCommandsMixin(_TelegramBotMixinBase):
 
             # Generate and send graphical equity curve snapshot
             try:
-                from monika.core.analytics.chart_generator import generate_equity_curve_chart
+                from monika.application.analytics.chart_generator import generate_equity_curve_chart
 
                 trade_records = []
                 for t in trades:

@@ -36,17 +36,20 @@ DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 # 1. Python stdlib logging setup
 # ---------------------------------------------------------------------------
 
-from monika.core.security.credential_vault import SensitiveMaskingFilter
 from monika.core.security.log_redactor import RedactingFormatter
 
 
 def _close_and_clear_handlers(logger: logging.Logger) -> None:
+    retained: list[logging.Handler] = []
     for h in list(logger.handlers):
+        if type(h).__module__.startswith("_pytest"):
+            retained.append(h)
+            continue
         try:
             h.close()
         except Exception:
             pass
-    logger.handlers.clear()
+    logger.handlers[:] = retained
 
 
 class LoggingRuntime:
@@ -145,10 +148,6 @@ def setup_logging(
     console = logging.StreamHandler()
     console.setLevel(level)
     console.setFormatter(RedactingFormatter(LOG_FORMAT_CONSOLE, datefmt=DATE_FORMAT))
-    masking_filter = SensitiveMaskingFilter()
-    file_handler.addFilter(masking_filter)
-    error_handler.addFilter(masking_filter)
-    console.addFilter(masking_filter)
 
     # Non-blocking QueueHandler / QueueListener (I3 & H7)
     if is_pytest:
@@ -162,7 +161,6 @@ def setup_logging(
     else:
         log_queue: queue.Queue = queue.Queue(maxsize=10000)
         queue_handler = logging.handlers.QueueHandler(log_queue)
-        queue_handler.addFilter(masking_filter)
         root.addHandler(queue_handler)
         root_logger.addHandler(queue_handler)
 
@@ -223,53 +221,17 @@ class ActivityLogger:
             from monika.core.telemetry.sinks import get_telemetry_sink
 
             sink = get_telemetry_sink()
-            if sink is not None:
-                return await sink.persist_activity(
-                    category=category,
-                    description=description,
-                    related_id=related_id,
-                    actor=actor,
-                    session=session,
-                )
-        except Exception:
-            pass
-
-        try:
-            from monika.infrastructure.database.db import get_write_session
-            from monika.infrastructure.database.models import ActivityLog
-
-            if session:
-                entry = ActivityLog(
-                    timestamp=datetime.now(UTC),
-                    category=category,
-                    description=description[:2000],  # Safety truncation
-                    related_id=related_id,
-                    actor=actor,
-                )
-                session.add(entry)
-                await session.flush()
-                return entry.id
-            else:
-                for attempt in range(3):
-                    try:
-                        async with get_write_session() as new_session:
-                            entry = ActivityLog(
-                                timestamp=datetime.now(UTC),
-                                category=category,
-                                description=description[:2000],  # Safety truncation
-                                related_id=related_id,
-                                actor=actor,
-                            )
-                            new_session.add(entry)
-                            await new_session.flush()
-                            return entry.id
-                    except Exception as err:
-                        if attempt < 2 and ("locked" in str(err).lower() or "busy" in str(err).lower()):
-                            await asyncio.sleep(0.05 * (2**attempt))
-                            continue
-                        raise
+            if sink is None:
+                return None
+            return await sink.persist_activity(
+                category=category,
+                description=description,
+                related_id=related_id,
+                actor=actor,
+                session=session,
+            )
         except Exception as e:
-            self._logger.error(f"ActivityLogger DB write failed: {e}")
+            self._logger.error(f"ActivityLogger sink write failed: {e}")
             return None
 
     # Category shortcuts
@@ -344,41 +306,12 @@ class ActivityLogger:
         if not entries:
             return 0
         try:
-            from monika.infrastructure.database.db import get_write_session
-            from monika.infrastructure.database.models import ActivityLog
+            from monika.core.telemetry.sinks import get_telemetry_sink
 
-            async def _do_bulk(sess):
-                count = 0
-                for e in entries:
-                    cat = e.get("category", "system")
-                    if cat not in CATEGORIES:
-                        cat = "system"
-                    sess.add(
-                        ActivityLog(
-                            timestamp=datetime.now(UTC),
-                            category=cat,
-                            description=e.get("description", "")[:2000],
-                            related_id=e.get("related_id"),
-                            actor=e.get("actor", "system"),
-                        )
-                    )
-                    count += 1
-                return count
-
-            if session:
-                return await _do_bulk(session)
-            else:
-                for attempt in range(3):
-                    try:
-                        async with get_write_session() as new_session:
-                            res = await _do_bulk(new_session)
-                            return res
-                    except Exception as err:
-                        if attempt < 2 and ("locked" in str(err).lower() or "busy" in str(err).lower()):
-                            await asyncio.sleep(0.05 * (2**attempt))
-                            continue
-                        raise
+            sink = get_telemetry_sink()
+            if sink is None:
                 return 0
+            return await sink.persist_activity_bulk(entries, session=session)
         except Exception as e:
             self._logger.error(f"ActivityLogger bulk write failed: {e}")
             return 0

@@ -1,15 +1,15 @@
 """
-Analytics utilities package.
+Pure domain-agnostic analytics primitives and pricing helpers.
 """
 
-from monika.core.analytics.edge_tracker import (
+from monika.core.analytics.trade_metrics import (
     binomial_confidence_interval,
-    compute_edge_status,
+    compute_closed_trade_metrics,
     is_trade_win,
 )
 
 __all__ = [
     "is_trade_win",
-    "compute_edge_status",
+    "compute_closed_trade_metrics",
     "binomial_confidence_interval",
 ]

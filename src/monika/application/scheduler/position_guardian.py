@@ -65,10 +65,10 @@ class PositionGuardian:
         Returns:
             (kill_active, disk_kill_active)
         """
-        from monika.core.paths import DATA_DIR
+        from monika.core.paths import get_data_dir
         from monika.infrastructure.database.models import SystemConfig
 
-        disk_flag = DATA_DIR / "kill_switch.flag"
+        disk_flag = get_data_dir() / "kill_switch.flag"
         disk_kill_active = disk_flag.exists()
 
         cfg_kill = (
@@ -672,9 +672,9 @@ class PositionGuardian:
         self._last_tick_check[sym_clean] = now_ts
 
         # Fast path 1: Check physical disk kill switch (0 DB sessions, instant fail-closed)
-        from monika.core.paths import DATA_DIR
+        from monika.core.paths import get_data_dir
 
-        disk_kill_active = (DATA_DIR / "kill_switch.flag").exists()
+        disk_kill_active = (get_data_dir() / "kill_switch.flag").exists()
         kill_active = disk_kill_active or (self.state_cache.is_fresh() and self.state_cache.kill_switch_active)
         if kill_active:
             if not getattr(self, "_kill_switch_triggered", False):

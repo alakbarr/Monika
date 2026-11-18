@@ -11,7 +11,7 @@ from monika.application.analysis.calculators.regime_classifier import (
     compute_bollinger_donchian_chop,
 )
 from monika.application.analysis.calculators.volume_profile import compute_volume_profile
-from monika.core.validation.data_validator import is_crypto_symbol
+from monika.application.validation.data_validator import is_crypto_symbol
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 
 logger = logging.getLogger("TradingAgent.PreTradeGate")

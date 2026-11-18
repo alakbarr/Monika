@@ -10,6 +10,7 @@ Computes comprehensive quantitative performance and risk metrics from historical
 6. Multi-Format Rendering (Interactive Markdown & Telegram HTML)
 """
 
+import html
 import logging
 import math
 from dataclasses import asdict, dataclass, field
@@ -135,13 +136,16 @@ class TearsheetResult:
             for sym, data in list(sorted(self.by_symbol.items(), key=lambda x: x[1].get("net_pnl", 0), reverse=True))[
                 :4
             ]:
+                safe_sym = html.escape(str(sym), quote=True)
                 lines.append(
-                    f"• <b>{sym}</b>: {data.get('trades')} trades, WR: {data.get('win_rate_pct', 0):.0f}%, PnL: <code>${data.get('net_pnl', 0):+,.2f}</code>"
+                    f"• <b>{safe_sym}</b>: {data.get('trades')} trades, WR: {data.get('win_rate_pct', 0):.0f}%, PnL: <code>${data.get('net_pnl', 0):+,.2f}</code>"
                 )
         return "\n".join(lines)
 
     def to_standalone_html(self, title: str = "Monika Institutional Quant Tearsheet") -> str:
         """Generates a standalone, print/PDF-optimized institutional HTML tearsheet."""
+        safe_title = html.escape(str(title), quote=True)
+        safe_generated_at = html.escape(str(self.generated_at), quote=True)
         badge_color = "#10b981" if self.total_net_pnl >= 0 else "#ef4444"
         badge_text = "PROFITABLE" if self.total_net_pnl >= 0 else "DRAWDOWN"
 
@@ -175,7 +179,8 @@ class TearsheetResult:
                 wr = data.get("win_rate_pct", 0.0)
                 pnl = data.get("net_pnl", 0.0)
                 p_col = "#10b981" if pnl >= 0 else "#ef4444"
-                rows_asset += f"<tr><td><b>{sym}</b></td><td>{cnt}</td><td>{wr:.1f}%</td><td style='color:{p_col}; font-weight:600;'>${pnl:+,.2f}</td></tr>"
+                safe_sym = html.escape(str(sym), quote=True)
+                rows_asset += f"<tr><td><b>{safe_sym}</b></td><td>{cnt}</td><td>{wr:.1f}%</td><td style='color:{p_col}; font-weight:600;'>${pnl:+,.2f}</td></tr>"
 
         asset_table = (
             f"""
@@ -196,7 +201,7 @@ class TearsheetResult:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
+<title>{safe_title}</title>
 <style>
   @page {{ size: A4; margin: 15mm; }}
   body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background: #0f172a; color: #f8fafc; margin: 0; padding: 24px; }}
@@ -225,8 +230,8 @@ class TearsheetResult:
 <div class="container">
   <div class="header">
     <div>
-      <h1 style="margin: 0; font-size: 22px;">{title}</h1>
-      <span style="font-size: 12px; color: #94a3b8;">Generated: {self.generated_at} UTC</span>
+      <h1 style="margin: 0; font-size: 22px;">{safe_title}</h1>
+      <span style="font-size: 12px; color: #94a3b8;">Generated: {safe_generated_at} UTC</span>
     </div>
     <span class="badge">{badge_text}</span>
   </div>
@@ -485,14 +490,32 @@ class QuantTearsheetGenerator:
         best_trade_pct = round(max(all_pcts), 2) if all_pcts else 0.0
         worst_trade_pct = round(min(all_pcts), 2) if all_pcts else 0.0
 
-        # 3. Daily Resampled Returns & Distribution
+        # 3. Daily Resampled Returns & Distribution across full weekday trading calendar
         daily_pnl: dict[str, float] = {}
+        dated_days = []
         for t in parsed_trades:
             dt = t["closed_at"]
-            d_key = dt.strftime("%Y-%m-%d") if dt else "unknown"
+            if dt is not None:
+                d_key = dt.strftime("%Y-%m-%d")
+                dated_days.append(dt.date())
+            else:
+                d_key = "unknown"
             daily_pnl[d_key] = daily_pnl.get(d_key, 0.0) + (t["pnl_pct"] or (t["pnl"] / initial_equity * 100.0))
 
-        d_returns = list(daily_pnl.values())
+        cal_start = start_date.date() if isinstance(start_date, datetime) else (min(dated_days) if dated_days else None)
+        cal_end = end_date.date() if isinstance(end_date, datetime) else (max(dated_days) if dated_days else None)
+        if cal_start is not None and cal_end is not None and cal_end >= cal_start:
+            d_returns: list[float] = []
+            cur_day = cal_start
+            while cur_day <= cal_end:
+                d_str = cur_day.strftime("%Y-%m-%d")
+                if cur_day.weekday() < 5 or d_str in daily_pnl:
+                    d_returns.append(daily_pnl.get(d_str, 0.0))
+                cur_day += timedelta(days=1)
+            if "unknown" in daily_pnl:
+                d_returns.append(daily_pnl["unknown"])
+        else:
+            d_returns = list(daily_pnl.values())
         if len(d_returns) > 1:
             daily_mean = float(np.mean(d_returns))
             daily_std = float(np.std(d_returns, ddof=1))

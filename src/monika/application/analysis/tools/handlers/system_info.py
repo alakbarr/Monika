@@ -137,8 +137,8 @@ async def handle_get_edge_tracker_status(
 
     days_back = int(args.get("days_back", 30))
     try:
-        from monika.core.analytics.analysis_tracker import compute_factor_effectiveness
-        from monika.core.analytics.edge_tracker import compute_edge_status
+        from monika.application.analytics.analysis_tracker import compute_factor_effectiveness
+        from monika.application.analytics.edge_tracker import compute_edge_status
 
         edge = await compute_edge_status(effective_session)
         factors = await compute_factor_effectiveness(effective_session, days_back)
@@ -177,8 +177,8 @@ async def handle_get_calibration_status(
         import json as _j
 
         from monika.application.protocol.enhanced_cds import get_cds_thresholds_async
-        from monika.core.analytics.agent_performance_monitor import get_currency_confidence_ceiling
-        from monika.core.analytics.specialist_tracker import compute_specialist_reliability
+        from monika.application.analytics.agent_performance_monitor import get_currency_confidence_ceiling
+        from monika.application.analytics.specialist_tracker import compute_specialist_reliability
 
         cal_cfg = (
             await effective_session.execute(
@@ -198,7 +198,7 @@ async def handle_get_calibration_status(
             specialists = {}
 
         try:
-            from monika.core.calibration.confidence_calibrator import compute_confidence_calibration
+            from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
 
             cal_rep = await compute_confidence_calibration(effective_session)
             brier_score = cal_rep.get("brier_score")
@@ -308,7 +308,7 @@ async def handle_run_system_doctor_check(
 ) -> dict:
     """Run comprehensive diagnostic doctor check (directories, APIs, MT5, dependencies, database)."""
     try:
-        from monika.core.telemetry.doctor import SystemDoctor
+        from monika.application.diagnostics.doctor import SystemDoctor
 
         live_probes = bool(args.get("live_probes", False))
         doctor = SystemDoctor(fix=False, live_probes=live_probes, verbose=False)

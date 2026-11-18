@@ -24,83 +24,14 @@ logger = logging.getLogger("TradingAgent.Adapters")
 
 
 # =============================================================================
-# Ekstraksi tag mata uang (berbasis keyword)
+# Ekstraksi tag mata uang (berbasis keyword) — canonical implementation in core
 # =============================================================================
 
-CURRENCY_KEYWORDS = {
-    "USD": [
-        "us dollar",
-        "usd",
-        "fed",
-        "the fed",
-        "fed rate",
-        "fed chair",
-        "fomc",
-        "treasury",
-        "us economy",
-        "us gdp",
-        "nonfarm",
-        "nfp",
-        "federal reserve",
-        "powell",
-        "warsh",
-        "us cpi",
-        "us ppi",
-        "dxy",
-        "greenback",
-    ],
-    "EUR": ["euro", "eur", "ecb", "eurozone", "lagarde", "european central bank"],
-    "GBP": ["pound", "gbp", "boe", "bank of england", "sterling", "bailey"],
-    "JPY": ["yen", "jpy", "boj", "bank of japan", "ueda", "kuroda"],
-    "AUD": ["aussie", "aud", "rba", "australia", "reserve bank of australia"],
-    "XAU": ["gold", "xau", "precious metal", "bullion", "xauusd"],
-    "XTI": [
-        "crude oil",
-        "oil price",
-        "oil inventories",
-        "wti",
-        "brent",
-        "opec",
-        "xtiusd",
-        "xbrusd",
-        "petroleum",
-        "energy reserves",
-    ],
-    "BTC": [
-        "bitcoin",
-        "btc",
-        "crypto market",
-        "cryptocurrency",
-        "btcusd",
-        "halving",
-        "etf btc",
-        "satoshi",
-        "digital asset",
-    ],
-}
-
-
-import re
-
-CURRENCY_PATTERNS = {
-    cur: [re.compile(r"\b" + re.escape(kw) + r"\b", re.IGNORECASE) for kw in kws]
-    for cur, kws in CURRENCY_KEYWORDS.items()
-}
-
-
-def extract_currency_tags(text: str) -> Optional[str]:
-    """
-    Ekstrak tag mata uang dari teks dengan mencocokkan keyword (word boundary regex).
-
-    Mengembalikan string kode mata uang yang dipisahkan koma, misal 'USD,EUR,XAU'.
-    """
-    if not text:
-        return None
-    tags = []
-    for currency, patterns in CURRENCY_PATTERNS.items():
-        if any(p.search(text) for p in patterns):
-            tags.append(currency)
-    return ",".join(tags) if tags else None
+from monika.core.primitives.currency_tags import (
+    CURRENCY_KEYWORDS,
+    CURRENCY_PATTERNS,
+    extract_currency_tags,
+)
 
 
 # =============================================================================

@@ -5,6 +5,7 @@ storing feedback events linked directly into the cycle event log for model evalu
 """
 
 import logging
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone, UTC
@@ -39,6 +40,7 @@ class OperatorFeedbackManager:
 
     def __init__(self):
         self._feedback_store: list[AnalysisFeedback] = []
+        self._lock = threading.Lock()
 
     def submit_feedback(
         self,
@@ -53,19 +55,23 @@ class OperatorFeedbackManager:
         """Record human operator feedback and append it into the cycle event stream."""
         if not (1 <= rating <= 5):
             raise ValueError(f"Rating must be between 1 and 5, got {rating}")
+        clean_category = str(category or "").strip()
+        if not clean_category:
+            raise ValueError("Category must be a non-empty string")
 
         feedback = AnalysisFeedback(
             feedback_id=f"fb_{uuid.uuid4().hex[:12]}",
             cycle_id=cycle_id,
             rating=rating,
-            category=category,
+            category=clean_category,
             note=note,
             created_at=datetime.now(UTC).isoformat(),
             operator_id=operator_id,
             symbol=symbol,
             target_event_seq=target_event_seq,
         )
-        self._feedback_store.append(feedback)
+        with self._lock:
+            self._feedback_store.append(feedback)
 
         # Append to TradingCycleEventLog with lineage link to target event
         event_log = get_cycle_event_log()
@@ -78,13 +84,14 @@ class OperatorFeedbackManager:
         )
         logger.info(
             f"[OperatorFeedback] Recorded feedback {feedback.feedback_id} "
-            f"for cycle {cycle_id}: rating={rating}, category={category}"
+            f"for cycle {cycle_id}: rating={rating}, category={clean_category}"
         )
         return feedback
 
     def get_feedback_for_cycle(self, cycle_id: str) -> list[AnalysisFeedback]:
         """Return all feedback records for a given cycle."""
-        return [fb for fb in self._feedback_store if fb.cycle_id == cycle_id]
+        with self._lock:
+            return [fb for fb in self._feedback_store if fb.cycle_id == cycle_id]
 
     _instance: Optional["OperatorFeedbackManager"] = None
 

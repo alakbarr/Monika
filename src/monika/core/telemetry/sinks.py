@@ -4,7 +4,7 @@ Abstract Telemetry Sinks for decoupled observability.
 
 from __future__ import annotations
 
-from typing import Any, List, Optional, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -19,7 +19,15 @@ class TelemetrySink(Protocol):
         actor: str = "system",
         session: Any = None,
     ) -> int | None:
-        """Persist an activity log entry."""
+        """Persist a single activity log entry."""
+        ...
+
+    async def persist_activity_bulk(
+        self,
+        entries: list[dict[str, Any]],
+        session: Any = None,
+    ) -> int:
+        """Persist multiple activity log entries in a batch."""
         ...
 
     async def persist_spans(self, spans: list[Any]) -> None:

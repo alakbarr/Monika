@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from tests.conftest import create_mock_async_session
 from monika.infrastructure.database.models import PaperTradeRecord, SystemConfig
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.domain.risk.risk_gate import RiskGate
 
 
@@ -308,7 +308,7 @@ async def test_telegram_unsuspend_command():
     mock_ctx.args = ["EURUSD"]
 
     with (
-        patch("monika.core.analytics.paper_tracker.PaperTracker.unsuspend_symbol", AsyncMock(return_value=True)),
+        patch("monika.application.analytics.paper_tracker.PaperTracker.unsuspend_symbol", AsyncMock(return_value=True)),
         patch("monika.infrastructure.database.db.get_session") as mock_get_sess,
     ):
         mock_sess = AsyncMock()

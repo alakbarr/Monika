@@ -24,10 +24,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from monika.core.analytics.edge_tracker import is_trade_win
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.edge_tracker import is_trade_win
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.core.analytics.pricing import cost_usd, get_price, is_free_tier
-from monika.core.analytics.strategy_edge_tracker import compute_strategy_pair_stats
+from monika.application.analytics.strategy_edge_tracker import compute_strategy_pair_stats
 from monika.core.telemetry.metrics_exporter import MetricsCollector
 from monika.core.telemetry.reporting.docx_report_generator import DocxReportGenerator, _safe_fmt as docx_safe_fmt
 from monika.core.telemetry.reporting.pptx_deck_generator import PptxDeckGenerator, _safe_fmt as pptx_safe_fmt

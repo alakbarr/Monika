@@ -117,7 +117,9 @@ class TestCostTrackingAndBudgetDecoupling:
 
         with patch.object(factory, "_create_client_instance", side_effect=mock_create_client):
             # 1. When budget is healthy (paused=False) -> Primary paid model is called
-            with patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False):
+            with patch(
+                "monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=False
+            ):
                 res = await wrapper.generate("test prompt")
                 assert res == "paid_output"
                 mock_paid_client.generate.assert_called_once()
@@ -127,7 +129,9 @@ class TestCostTrackingAndBudgetDecoupling:
             mock_free_client.generate.reset_mock()
 
             # 2. When budget IS PAUSED (paused=True) -> Paid model is bypassed; free candidate executes!
-            with patch("monika.core.analytics.cost_tracker.CostTracker.is_budget_paused_cached", return_value=True):
+            with patch(
+                "monika.infrastructure.database.cost_tracker.CostTracker.is_budget_paused_cached", return_value=True
+            ):
                 res = await wrapper.generate("test prompt")
                 assert res == '{"decision": "BUY", "confidence": 0.8}'
                 mock_paid_client.generate.assert_not_called()

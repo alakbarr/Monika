@@ -90,7 +90,7 @@ async def test_portfolio_service_get_closed_and_orders():
 
 
 def test_domain_facades_importable():
-    from monika.infrastructure.brokers.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
     from monika.application.agent.chat_agent import ChatAgent
 
     assert PaperTracker is not None

@@ -59,10 +59,10 @@ pub fn compute_equity_and_drawdown(
 
     for i in 0..n {
         let r = returns[i];
-        if r.is_nan() {
-            return Err(MonikaError::InvalidDimensions("Returns must not contain NaN".to_string()));
+        if !r.is_finite() {
+            return Err(MonikaError::InvalidDimensions("Returns must be finite (no NaN or Inf)".to_string()));
         }
-        equity *= 1.0 + r;
+        equity = (equity * (1.0 + r)).max(0.0);
         if equity > peak {
             peak = equity;
         }
@@ -101,8 +101,8 @@ pub fn compute_performance_summary(
     let mut max_dd = 0.0f64;
 
     for &r in returns {
-        if r.is_nan() {
-            return Err(MonikaError::InvalidDimensions("Returns must not contain NaN".to_string()));
+        if !r.is_finite() {
+            return Err(MonikaError::InvalidDimensions("Returns must be finite (no NaN or Inf)".to_string()));
         }
         sum_ret += r;
         if r > 0.0 {
@@ -113,7 +113,7 @@ pub fn compute_performance_summary(
             sum_losses += r.abs();
         }
 
-        equity *= 1.0 + r;
+        equity = (equity * (1.0 + r)).max(0.0);
         if equity > peak {
             peak = equity;
         }

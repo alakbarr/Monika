@@ -80,7 +80,7 @@ class AdHocSchedulerProxy:
             self._per_asset = None
 
         try:
-            from monika.core.analytics.paper_tracker import PaperTracker
+            from monika.application.analytics.paper_tracker import PaperTracker
 
             self._paper_tracker = PaperTracker(self.settings)
         except Exception as e:

@@ -270,12 +270,12 @@ async def test_stage2_bundler_populates_dealing_range_pos_and_macro_rate_tools(m
             return_value=(True, {}, []),
         ),
         patch(
-            "monika.core.validation.data_validator.validate_data_freshness",
+            "monika.application.validation.data_validator.validate_data_freshness",
             new_callable=AsyncMock,
             return_value={"ready": True, "errors": [], "warnings": []},
         ),
         patch(
-            "monika.core.validation.data_validator.check_data_coherence",
+            "monika.application.validation.data_validator.check_data_coherence",
             new_callable=AsyncMock,
             return_value={"coherent": True, "issues": []},
         ),

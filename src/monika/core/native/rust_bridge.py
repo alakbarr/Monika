@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
@@ -22,6 +23,7 @@ logger = logging.getLogger("TradingAgent.RustBridge")
 
 _LIB_INSTANCE: Optional[ctypes.CDLL] = None
 _LIB_INITIALIZED: bool = False
+_LIB_LOAD_LOCK = threading.RLock()
 
 
 def _get_shared_lib_path() -> Optional[Path]:
@@ -106,30 +108,45 @@ def _load_library() -> Optional[ctypes.CDLL]:
     Load the native library with shadow copying on Windows to prevent file-locking.
     Returns ctypes.CDLL handle or None if unavailable or disabled.
     """
-    global _LIB_INSTANCE, _LIB_INITIALIZED
-    if _LIB_INITIALIZED:
-        return _LIB_INSTANCE
-
-    _LIB_INITIALIZED = True
-
     if os.environ.get("MONIKA_DISABLE_RUST_ACCEL", "").strip().lower() in ("1", "true", "yes"):
         logger.debug("[RustBridge] Native Rust accelerator explicitly disabled via MONIKA_DISABLE_RUST_ACCEL.")
         return None
 
+    with _LIB_LOAD_LOCK:
+        if _LIB_INITIALIZED:
+            return _LIB_INSTANCE
+        return _load_library_unlocked()
+
+
+def _load_library_unlocked() -> Optional[ctypes.CDLL]:
+    """Perform shadow copy verification and bind ctypes C-ABI signatures under _LIB_LOAD_LOCK."""
+    global _LIB_INSTANCE, _LIB_INITIALIZED
     lib_path = _get_shared_lib_path()
     if lib_path is None:
         logger.debug("[RustBridge] Native Rust shared library not found in target/release.")
+        _LIB_INITIALIZED = True
         return None
 
     try:
         load_path = lib_path
         if sys.platform.startswith("win"):
-            # Compute SHA-256 digest of original binary to create an immutable shadow copy
+            # Compute full SHA-256 digest of original binary and verify existing shadow copy
             data = lib_path.read_bytes()
-            digest = hashlib.sha256(data).hexdigest()[:12]
-            shadow_path = Path(tempfile.gettempdir()) / f"monika_core_rs_{digest}.dll"
-            if not shadow_path.is_file() or shadow_path.stat().st_size != len(data):
-                shutil.copy2(lib_path, shadow_path)
+            full_sha = hashlib.sha256(data).hexdigest()
+            shadow_path = Path(tempfile.gettempdir()) / f"monika_core_rs_{full_sha[:24]}.dll"
+            needs_copy = not shadow_path.is_file() or shadow_path.stat().st_size != len(data)
+            if not needs_copy:
+                existing_sha = hashlib.sha256(shadow_path.read_bytes()).hexdigest()
+                needs_copy = existing_sha != full_sha
+            if needs_copy:
+                fd, tmp_name = tempfile.mkstemp(prefix="monika_core_rs_", suffix=".tmp")
+                try:
+                    os.close(fd)
+                    Path(tmp_name).write_bytes(data)
+                    os.replace(tmp_name, shadow_path)
+                finally:
+                    if os.path.exists(tmp_name):
+                        os.unlink(tmp_name)
             load_path = shadow_path
 
         lib = ctypes.CDLL(str(load_path))
@@ -726,11 +743,13 @@ def _load_library() -> Optional[ctypes.CDLL]:
             lib.monika_risk_drawdown_breaker_f64.restype = ctypes.c_int32
 
         _LIB_INSTANCE = lib
+        _LIB_INITIALIZED = True
         logger.info(f"[RustBridge] Successfully loaded native Rust accelerator from {load_path}")
         return _LIB_INSTANCE
     except Exception as e:
         logger.warning(f"[RustBridge] Failed to load native Rust accelerator: {e}. Falling back to NumPy.")
         _LIB_INSTANCE = None
+        _LIB_INITIALIZED = True
         return None
 
 
@@ -2384,6 +2403,50 @@ class NativeRingBufferHandle:
         )
         return int(read_count)
 
+    def get_latest_arrays(self, count: int) -> Optional[dict[str, np.ndarray]]:
+        """Copies latest candles directly into contiguous 1D column arrays."""
+        if not self._ptr:
+            return None
+        max_out = min(max(int(count), 0), self.size())
+        if max_out == 0:
+            return {
+                "timestamp": np.empty(0, dtype=np.int64),
+                "open": np.empty(0, dtype=np.float64),
+                "high": np.empty(0, dtype=np.float64),
+                "low": np.empty(0, dtype=np.float64),
+                "close": np.empty(0, dtype=np.float64),
+                "volume": np.empty(0, dtype=np.float64),
+            }
+        out_ts = np.empty(max_out, dtype=np.int64)
+        out_o = np.empty(max_out, dtype=np.float64)
+        out_h = np.empty(max_out, dtype=np.float64)
+        out_l = np.empty(max_out, dtype=np.float64)
+        out_c = np.empty(max_out, dtype=np.float64)
+        out_v = np.empty(max_out, dtype=np.float64)
+        i64_p = ctypes.POINTER(ctypes.c_int64)
+        f64_p = ctypes.POINTER(ctypes.c_double)
+        actual = int(
+            self._lib.monika_ring_buffer_get_latest_arrays(
+                self._ptr,
+                ctypes.c_size_t(max_out),
+                out_ts.ctypes.data_as(i64_p),
+                out_o.ctypes.data_as(f64_p),
+                out_h.ctypes.data_as(f64_p),
+                out_l.ctypes.data_as(f64_p),
+                out_c.ctypes.data_as(f64_p),
+                out_v.ctypes.data_as(f64_p),
+                ctypes.c_size_t(max_out),
+            )
+        )
+        return {
+            "timestamp": out_ts[:actual],
+            "open": out_o[:actual],
+            "high": out_h[:actual],
+            "low": out_l[:actual],
+            "close": out_c[:actual],
+            "volume": out_v[:actual],
+        }
+
 
 def create_native_ring_buffer(capacity: int) -> Optional[NativeRingBufferHandle]:
     """Factory creating an accelerated native ring buffer handle, or None if unavailable."""
@@ -2678,6 +2741,133 @@ def sim_trade_outcome_f64(
     }
 
 
+def sim_batch_trade_outcomes_f64(
+    directions: Sequence[int] | np.ndarray,
+    signal_bar_indices: Sequence[int] | np.ndarray,
+    entry_prices: Sequence[float] | np.ndarray,
+    sls: Sequence[float] | np.ndarray,
+    tps: Sequence[float] | np.ndarray,
+    opens: np.ndarray,
+    highs: np.ndarray,
+    lows: np.ndarray,
+    closes: np.ndarray,
+    timestamps: np.ndarray,
+    slippage_cost: float = 0.0,
+    max_hold_bars: int = 0,
+) -> Optional[list[dict[str, Any]]]:
+    """
+    Batch zero-lookahead forward intra-bar trade outcome simulation across one OHLCV series.
+    Returns list of outcome dicts aligned to input trade arrays, or None if inputs are invalid.
+    """
+    m = len(directions)
+    n = len(opens)
+    if (
+        m == 0
+        or n == 0
+        or len(signal_bar_indices) != m
+        or len(entry_prices) != m
+        or len(sls) != m
+        or len(tps) != m
+        or len(highs) != n
+        or len(lows) != n
+        or len(closes) != n
+        or len(timestamps) != n
+        or not math.isfinite(slippage_cost)
+        or slippage_cost < 0.0
+    ):
+        return None
+
+    sig_np = np.asarray(signal_bar_indices)
+    if np.any(sig_np < 0):
+        return None
+
+    dir_arr = np.ascontiguousarray(directions, dtype=np.int32)
+    sig_arr = np.ascontiguousarray(sig_np, dtype=np.uintp)
+    ep_arr = np.ascontiguousarray(entry_prices, dtype=np.float64)
+    sl_arr = np.ascontiguousarray(sls, dtype=np.float64)
+    tp_arr = np.ascontiguousarray(tps, dtype=np.float64)
+    o_arr = np.ascontiguousarray(opens, dtype=np.float64)
+    h_arr = np.ascontiguousarray(highs, dtype=np.float64)
+    l_arr = np.ascontiguousarray(lows, dtype=np.float64)
+    c_arr = np.ascontiguousarray(closes, dtype=np.float64)
+    t_arr = np.ascontiguousarray(timestamps, dtype=np.int64)
+
+    reasons = {0: "stop_loss", 1: "take_profit", 2: "time_exit"}
+    lib = _load_library()
+    if lib is not None and hasattr(lib, "monika_sim_batch_trade_outcomes_f64"):
+        i32_p = ctypes.POINTER(ctypes.c_int32)
+        usize_p = ctypes.POINTER(ctypes.c_size_t)
+        f64_p = ctypes.POINTER(ctypes.c_double)
+        i64_p = ctypes.POINTER(ctypes.c_int64)
+        out_buf = (CSimulatedTradeOutcome * m)()
+        res = lib.monika_sim_batch_trade_outcomes_f64(
+            dir_arr.ctypes.data_as(i32_p),
+            sig_arr.ctypes.data_as(usize_p),
+            ep_arr.ctypes.data_as(f64_p),
+            sl_arr.ctypes.data_as(f64_p),
+            tp_arr.ctypes.data_as(f64_p),
+            ctypes.c_size_t(m),
+            ctypes.c_double(float(slippage_cost)),
+            ctypes.c_size_t(int(max_hold_bars)),
+            o_arr.ctypes.data_as(f64_p),
+            h_arr.ctypes.data_as(f64_p),
+            l_arr.ctypes.data_as(f64_p),
+            c_arr.ctypes.data_as(f64_p),
+            t_arr.ctypes.data_as(i64_p),
+            ctypes.c_size_t(n),
+            out_buf,
+        )
+        if res == 0:
+            return [
+                {
+                    "exit_price": float(out_buf[k].exit_price),
+                    "exit_reason": reasons.get(out_buf[k].exit_reason, "unknown"),
+                    "bars_held": int(out_buf[k].bars_held),
+                    "exit_timestamp": int(out_buf[k].exit_timestamp),
+                    "r_multiple": float(out_buf[k].r_multiple),
+                    "equity_return": float(out_buf[k].equity_return),
+                    "pnl_pct": float(out_buf[k].pnl_pct),
+                }
+                for k in range(m)
+            ]
+        return None
+
+    # Pure Python fallback
+    outcomes: list[dict[str, Any]] = []
+    for k in range(m):
+        exec_start = int(sig_arr[k]) + 1
+        if exec_start >= n:
+            outcomes.append(
+                {
+                    "exit_price": 0.0,
+                    "exit_reason": "time_exit",
+                    "bars_held": 0,
+                    "exit_timestamp": 0,
+                    "r_multiple": 0.0,
+                    "equity_return": 0.0,
+                    "pnl_pct": 0.0,
+                }
+            )
+            continue
+        single = sim_trade_outcome_f64(
+            direction=int(dir_arr[k]),
+            entry_price=float(ep_arr[k]),
+            sl=float(sl_arr[k]),
+            tp=float(tp_arr[k]),
+            future_opens=o_arr[exec_start:],
+            future_highs=h_arr[exec_start:],
+            future_lows=l_arr[exec_start:],
+            future_closes=c_arr[exec_start:],
+            future_timestamps=t_arr[exec_start:],
+            slippage_cost=slippage_cost,
+            max_hold_bars=max_hold_bars,
+        )
+        if single is None:
+            return None
+        outcomes.append(single)
+    return outcomes
+
+
 def sim_performance_summary_f64(returns: np.ndarray) -> Optional[dict[str, Any]]:
     """
     Computes performance summary metrics: win rate, profit factor, max drawdown,
@@ -2828,12 +3018,16 @@ def risk_round_lot_down_f64(raw: float, step: float) -> float:
     if lib is not None and hasattr(lib, "monika_risk_round_lot_down_f64"):
         return float(lib.monika_risk_round_lot_down_f64(ctypes.c_double(float(raw)), ctypes.c_double(float(step))))
 
-    # Python fallback
-    steps = math.floor(raw / step)
+    # Python fallback matching Rust sizing.rs
+    ratio = raw / step
+    steps = math.floor(ratio + 1e-12)
     if steps <= 0:
         return 0.0
-    decimals = 4 if step < 0.001 else (3 if step < 0.01 else (2 if step < 0.1 else (1 if step < 1.0 else 0)))
-    return round(steps * step, decimals)
+    scale = 1e8
+    quantized = round((steps * step) * scale) / scale
+    if quantized > raw + 1e-12 and steps >= 1:
+        quantized = round(((steps - 1) * step) * scale) / scale
+    return max(quantized, 0.0)
 
 
 def risk_calculate_lots_f64(
@@ -2856,16 +3050,21 @@ def risk_calculate_lots_f64(
         or pip_val_per_lot is None
         or lot_step is None
         or min_lot is None
+        or max_lot is None
+        or not math.isfinite(equity)
+        or not math.isfinite(risk_pct)
+        or not math.isfinite(sl_distance_pips)
+        or not math.isfinite(pip_val_per_lot)
+        or not math.isfinite(lot_step)
+        or not math.isfinite(min_lot)
+        or not math.isfinite(max_lot)
         or equity <= 0.0
         or risk_pct <= 0.0
         or sl_distance_pips <= 0.0
         or pip_val_per_lot <= 0.0
         or lot_step <= 0.0
         or min_lot < 0.0
-        or math.isnan(equity)
-        or math.isnan(risk_pct)
-        or math.isnan(sl_distance_pips)
-        or math.isnan(pip_val_per_lot)
+        or max_lot < 0.0
     ):
         return None
 
@@ -2887,17 +3086,19 @@ def risk_calculate_lots_f64(
         logger.warning(f"monika_risk_calculate_lots_f64 returned error code {res}; failing closed.")
         return None
 
-    # Python fallback
+    # Python fallback matching Rust sizing.rs
     risk_amount = equity * (risk_pct / 100.0)
     denom = sl_distance_pips * pip_val_per_lot
-    if denom <= 0.0:
-        return 0.0
+    if not math.isfinite(denom) or denom <= 0.0:
+        return None
     raw = risk_amount / denom
+    if not math.isfinite(raw):
+        return None
     rounded = risk_round_lot_down_f64(raw, lot_step)
+    if max_lot > 0.0 and rounded > max_lot:
+        rounded = risk_round_lot_down_f64(max_lot, lot_step)
     if rounded < min_lot:
         return 0.0
-    if max_lot > 0.0 and rounded > max_lot:
-        rounded = max_lot
     return rounded
 
 
@@ -2913,12 +3114,14 @@ def risk_validate_sl_tp_f64(
     Returns (sl_dist_price, sl_dist_pips, rr_ratio) or None if invalid.
     """
     if (
-        entry_price <= 0.0
+        not math.isfinite(entry_price)
+        or not math.isfinite(stop_loss)
+        or not math.isfinite(take_profit)
+        or not math.isfinite(pip_size)
+        or entry_price <= 0.0
         or stop_loss <= 0.0
+        or take_profit < 0.0
         or pip_size <= 0.0
-        or math.isnan(entry_price)
-        or math.isnan(stop_loss)
-        or math.isnan(pip_size)
     ):
         return None
 
@@ -2977,12 +3180,18 @@ def risk_drawdown_breaker_f64(
         current_equity is None
         or peak_equity is None
         or daily_start_equity is None
-        or math.isnan(current_equity)
-        or math.isnan(peak_equity)
-        or math.isnan(daily_start_equity)
+        or max_drawdown_pct is None
+        or daily_loss_limit_pct is None
+        or not math.isfinite(current_equity)
+        or not math.isfinite(peak_equity)
+        or not math.isfinite(daily_start_equity)
+        or not math.isfinite(max_drawdown_pct)
+        or not math.isfinite(daily_loss_limit_pct)
         or current_equity <= 0.0
         or peak_equity <= 0.0
         or daily_start_equity <= 0.0
+        or max_drawdown_pct <= 0.0
+        or daily_loss_limit_pct <= 0.0
     ):
         return {
             "is_breached": True,

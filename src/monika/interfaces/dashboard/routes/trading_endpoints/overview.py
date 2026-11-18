@@ -165,7 +165,7 @@ async def get_overview():
 @overview_router.get("/api/v1/paper-trading", tags=["Performance"])
 async def get_paper_trading_stats():
     """Rangkuman PnL paper trading, win rate & detail performa."""
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
     from monika.infrastructure.database.db import AsyncSessionLocal
 
     async with AsyncSessionLocal() as session:
@@ -204,7 +204,7 @@ async def get_activity(
 @overview_router.get("/api/v1/factor-analysis", tags=["Performance"])
 async def get_factor_analysis():
     """Mengukur seberapa akurat confluence factor vs PnL sesungguhnya."""
-    from monika.core.analytics.analysis_tracker import compute_factor_effectiveness
+    from monika.application.analytics.analysis_tracker import compute_factor_effectiveness
     from monika.infrastructure.database.db import AsyncSessionLocal
 
     async with AsyncSessionLocal() as session:

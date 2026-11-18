@@ -16,7 +16,7 @@ from monika.application.analysis.strategies.decay_monitor import (
     StrategyDecayMonitor,
     get_strategy_decay_monitor,
 )
-from monika.core.analytics.paper_tracker import PaperTracker
+from monika.application.analytics.paper_tracker import PaperTracker
 from monika.infrastructure.database.models import AssetAnalysis, PaperTradeRecord
 
 STRATEGY_ID = "incubation_probe_alpha"

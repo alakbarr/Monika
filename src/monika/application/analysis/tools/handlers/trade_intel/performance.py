@@ -328,7 +328,7 @@ async def handle_get_paper_trading_performance(
                 ],
             }
 
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
 
     tracker = PaperTracker(settings)
     stats = await tracker.get_statistics(effective_session, days_back=days_back, symbol=symbol)

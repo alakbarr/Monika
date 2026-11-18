@@ -99,7 +99,7 @@ def test_currency_conversion_helpers():
 @pytest.mark.asyncio
 async def test_paper_tracker_suspension():
     """Verify P4.7: PaperTracker symbol suspension."""
-    from monika.core.analytics.paper_tracker import PaperTracker
+    from monika.application.analytics.paper_tracker import PaperTracker
     from unittest.mock import AsyncMock, MagicMock
     from monika.infrastructure.database.models import SystemConfig
 

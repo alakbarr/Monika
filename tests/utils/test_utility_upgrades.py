@@ -1,7 +1,6 @@
 import pytest
 from monika.infrastructure.database.models import CycleEvent
 from monika.application.analysis.tools.base_handler import DisaggregatedToolResult
-from monika.core.analytics.models_dev_sync import ModelsDevSync
 from monika.infrastructure.llm.deferred_dispatcher import DeferredLLMDispatcher, DeferredRequest
 
 
@@ -26,23 +25,6 @@ def test_disaggregated_tool_result():
     assert "ATR14 is 0.0045" in res.content
     assert res.details["atr_14"] == 0.0045
     assert len(res.details["raw_candles"]) == 2
-
-
-def test_models_dev_sync_local_cache():
-    sample_data = {
-        "claude-3-5-sonnet": {
-            "input": 3.0,
-            "output": 15.0,
-            "cache_read": 0.30,
-            "cache_write": 3.75,
-        }
-    }
-    ModelsDevSync.save_cache(sample_data, etag="sample_etag_123")
-    rates = ModelsDevSync.get_model_pricing("claude-3-5-sonnet")
-    assert rates is not None
-    assert rates["input"] == 3.0
-    assert rates["output"] == 15.0
-    assert rates["cache_read"] == 0.30
 
 
 @pytest.mark.asyncio

@@ -21,7 +21,7 @@ from monika.application.analysis.prompt.prompt_section_registry import (
 from monika.application.analysis.tools.unified_registry import UnifiedToolRegistry
 from monika.application.skills.skills_guard import SkillsGuard
 from monika.application.skills.skills_hub import SkillsHub
-from monika.core.analytics.cost_tracker import CostTracker
+from monika.infrastructure.database.cost_tracker import CostTracker
 from monika.core.config.profile_applicator import ALL_49_ROLES, ALL_TASK_ROLES
 from monika.core.config.schemas import HarnessConfig, TradingAgentConfig
 from monika.core.security.tool_classification import ToolCapability

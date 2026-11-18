@@ -365,7 +365,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                     if tp is not None:
                         db_pos.tp = tp
                     if db_pos.analysis_id and sl is not None:
-                        from monika.core.analytics.paper_tracker import PaperTracker
+                        from monika.application.analytics.paper_tracker import PaperTracker
 
                         await PaperTracker(self.settings).update_paper_trade_sl(session, db_pos.analysis_id, sl)
                     await session.commit()

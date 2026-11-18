@@ -33,8 +33,8 @@ async def resolve_and_validate_host(
     if port not in ports:
         raise PermissionError(f"SSRF Proxy blocked disallowed port {port} (allowed: {sorted(ports)})")
 
-    clean_host = host.strip().strip("[]").lower()
-    if not clean_host or clean_host in ("localhost", "localhost.localdomain"):
+    clean_host = host.strip().strip("[]").rstrip(".").lower()
+    if not clean_host or clean_host in ("localhost", "localhost.localdomain") or clean_host.endswith(".localhost"):
         raise PermissionError(f"SSRF Proxy blocked loopback hostname '{clean_host}'")
 
     loop = asyncio.get_running_loop()
@@ -144,9 +144,20 @@ class SSRFEnforcingProxy:
                 return
 
             if method == "CONNECT":
-                host_port = target.rsplit(":", 1)
-                host = host_port[0]
-                port = int(host_port[1]) if len(host_port) == 2 else 443
+                from urllib.parse import urlsplit
+
+                parsed_connect = urlsplit(f"//{target}")
+                host = (parsed_connect.hostname or "").strip().rstrip(".")
+                try:
+                    port = parsed_connect.port if parsed_connect.port is not None else 443
+                except ValueError:
+                    client_writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                    await client_writer.drain()
+                    return
+                if not host:
+                    client_writer.write(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                    await client_writer.drain()
+                    return
                 pinned_ip, pinned_port = await resolve_and_validate_host(host, port, self.allowed_ports)
                 remote_reader, remote_writer = await asyncio.wait_for(
                     asyncio.open_connection(pinned_ip, pinned_port),

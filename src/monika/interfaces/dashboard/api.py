@@ -410,7 +410,9 @@ async def submit_setup_configuration(request: Request):
         profile = data.get("profile", "low_latency_cheap")
         settings_path = _get_settings_path()
 
-        provs = ProfileApplicator.detect_available_providers()
+        from monika.infrastructure.auth import detect_subscription_provider_flags
+
+        provs = ProfileApplicator.detect_available_providers(credential_probe=detect_subscription_provider_flags)
         ProfileApplicator.apply_profile_to_settings(settings_path, profile, provs)
 
         # 5. Paper trading setting (sync both top-level and trading.paper_trading cleanly)

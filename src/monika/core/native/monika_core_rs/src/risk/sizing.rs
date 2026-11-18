@@ -8,38 +8,28 @@ use crate::error::MonikaError;
 /// Strict floor rounding down to lot step (fail closed, never round up).
 /// Rounding up increases financial risk.
 pub fn round_lot_down(raw_lots: f64, lot_step: f64) -> Result<f64, MonikaError> {
-    if raw_lots.is_nan()
-        || raw_lots.is_infinite()
-        || lot_step.is_nan()
-        || lot_step.is_infinite()
+    if !raw_lots.is_finite()
+        || !lot_step.is_finite()
         || lot_step <= 0.0
         || raw_lots <= 0.0
     {
         return Ok(0.0);
     }
 
-    // Determine precision factor based on lot_step
-    let steps = (raw_lots / lot_step).floor();
+    // Add tiny ULP compensation before flooring exact binary-float multiples (e.g. 0.29 / 0.01)
+    let ratio = raw_lots / lot_step;
+    let steps = (ratio + 1e-12).floor();
     if steps <= 0.0 {
         return Ok(0.0);
     }
 
-    // Determine decimal precision to avoid floating point epsilon noise (e.g. 0.01)
-    let decimals = if lot_step < 0.001 {
-        4
-    } else if lot_step < 0.01 {
-        3
-    } else if lot_step < 0.1 {
-        2
-    } else if lot_step < 1.0 {
-        1
-    } else {
-        0
-    };
-
-    let factor = 10f64.powi(decimals);
-    let rounded = (steps * lot_step * factor).round() / factor;
-    Ok(rounded)
+    // Preserve full arbitrary step resolution (e.g. 0.25, 0.05, 0.0001) without rounding up
+    let scale = 1e8;
+    let mut quantized = ((steps * lot_step) * scale).round() / scale;
+    if quantized > raw_lots + 1e-12 && steps >= 1.0 {
+        quantized = (((steps - 1.0) * lot_step) * scale).round() / scale;
+    }
+    Ok(quantized.max(0.0))
 }
 
 /// Calculates raw position sizing lots: (equity * (risk_pct / 100.0)) / (sl_pips * pip_value_per_lot).
@@ -49,29 +39,34 @@ pub fn calculate_raw_lots(
     sl_distance_pips: f64,
     pip_value_per_lot: f64,
 ) -> Result<f64, MonikaError> {
-    if equity.is_nan()
+    if !equity.is_finite()
         || equity <= 0.0
-        || risk_pct.is_nan()
+        || !risk_pct.is_finite()
         || risk_pct <= 0.0
-        || sl_distance_pips.is_nan()
+        || !sl_distance_pips.is_finite()
         || sl_distance_pips <= 0.0
-        || pip_value_per_lot.is_nan()
+        || !pip_value_per_lot.is_finite()
         || pip_value_per_lot <= 0.0
     {
         return Err(MonikaError::InvalidDimensions(
-            "Position sizing parameters must be strictly positive and non-NaN".to_string(),
+            "Position sizing parameters must be strictly positive and finite".to_string(),
         ));
     }
 
     let risk_amount = equity * (risk_pct / 100.0);
     let denom = sl_distance_pips * pip_value_per_lot;
-    if denom <= 0.0 {
+    if !denom.is_finite() || denom <= 0.0 {
         return Err(MonikaError::MathError(
-            "Denom for lot size calculation is zero or negative".to_string(),
+            "Denom for lot size calculation is zero, non-finite, or negative".to_string(),
         ));
     }
 
     let raw_lots = risk_amount / denom;
+    if !raw_lots.is_finite() {
+        return Err(MonikaError::MathError(
+            "Computed lot size is non-finite".to_string(),
+        ));
+    }
     Ok(raw_lots)
 }
 
@@ -82,23 +77,29 @@ pub fn quantize_and_clamp_lots(
     min_lot: f64,
     max_lot: f64,
 ) -> Result<f64, MonikaError> {
-    if raw_lots <= 0.0 || lot_step <= 0.0 || min_lot < 0.0 {
+    if !raw_lots.is_finite()
+        || !lot_step.is_finite()
+        || !min_lot.is_finite()
+        || !max_lot.is_finite()
+        || raw_lots <= 0.0
+        || lot_step <= 0.0
+        || min_lot < 0.0
+        || max_lot < 0.0
+    {
         return Ok(0.0);
     }
 
-    let rounded = round_lot_down(raw_lots, lot_step)?;
-    if rounded < min_lot {
+    let mut quantized = round_lot_down(raw_lots, lot_step)?;
+    if max_lot > 0.0 && quantized > max_lot {
+        quantized = round_lot_down(max_lot, lot_step)?;
+    }
+
+    if quantized < min_lot {
         // Under broker minimum lot size: reject to fail closed
         return Ok(0.0);
     }
 
-    let clamped = if max_lot > 0.0 && rounded > max_lot {
-        max_lot
-    } else {
-        rounded
-    };
-
-    Ok(clamped)
+    Ok(quantized)
 }
 
 /// Validates Stop Loss and Take Profit alignment against entry price.
@@ -110,15 +111,17 @@ pub fn validate_sl_tp(
     take_profit: f64, // 0.0 if not specified
     pip_size: f64,
 ) -> Result<(f64, f64, f64), MonikaError> {
-    if entry_price.is_nan()
+    if !entry_price.is_finite()
         || entry_price <= 0.0
-        || stop_loss.is_nan()
+        || !stop_loss.is_finite()
         || stop_loss <= 0.0
-        || pip_size.is_nan()
+        || !take_profit.is_finite()
+        || take_profit < 0.0
+        || !pip_size.is_finite()
         || pip_size <= 0.0
     {
         return Err(MonikaError::InvalidDimensions(
-            "Price and pip specifications must be strictly positive and non-NaN".to_string(),
+            "Price and pip specifications must be strictly positive and finite".to_string(),
         ));
     }
 
@@ -244,6 +247,10 @@ mod tests {
         assert_eq!(round_lot_down(1.78, 0.1).unwrap(), 1.7);
         assert_eq!(round_lot_down(-0.5, 0.01).unwrap(), 0.0);
         assert_eq!(round_lot_down(f64::NAN, 0.01).unwrap(), 0.0);
+        assert_eq!(round_lot_down(f64::INFINITY, 0.01).unwrap(), 0.0);
+        // Subtle non-decimal step (0.25) must never round UP
+        assert_eq!(round_lot_down(0.49, 0.25).unwrap(), 0.25);
+        assert_eq!(round_lot_down(0.50, 0.25).unwrap(), 0.50);
     }
 
     #[test]
@@ -258,6 +265,13 @@ mod tests {
         // Under min_lot (0.01) -> reject (0.0)
         let tiny = quantize_and_clamp_lots(0.005, 0.01, 0.01, 5.0).unwrap();
         assert_eq!(tiny, 0.0);
+
+        // Conflicting min_lot > max_lot -> fail closed (0.0)
+        let inverted = quantize_and_clamp_lots(1.0, 0.01, 0.50, 0.25).unwrap();
+        assert_eq!(inverted, 0.0);
+
+        // Infinite equity -> fail closed
+        assert!(calculate_raw_lots(f64::INFINITY, 1.0, 20.0, 10.0).is_err());
     }
 
     #[test]
@@ -270,5 +284,6 @@ mod tests {
 
         // Buy with inverted SL (SL >= Entry) -> must fail
         assert!(validate_sl_tp(1, 1.1000, 1.1050, 1.1100, 0.0001).is_err());
+        assert!(validate_sl_tp(1, 1.1000, 1.0950, f64::INFINITY, 0.0001).is_err());
     }
 }

@@ -18,8 +18,8 @@ from monika.core.analytics.pricing import (
     CanonicalUsage,
     cost_usd,
     cost_from_canonical,
-    fetch_openrouter_pricing_async,
 )
+from monika.infrastructure.providers.pricing_catalog import fetch_openrouter_pricing_async
 
 
 def test_credential_pool_sole_credential_clamping():

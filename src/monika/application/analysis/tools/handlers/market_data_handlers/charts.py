@@ -97,7 +97,7 @@ async def handle_get_chart(args: dict, **ctx) -> dict:
         chart_buf = None
         if include_smc and session is not None:
             try:
-                from monika.core.analytics.chart_generator import generate_smc_candlestick_chart
+                from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
 
                 fvg_rows = (
                     (
@@ -142,7 +142,7 @@ async def handle_get_chart(args: dict, **ctx) -> dict:
                 logger.debug(f"[handle_get_chart] SMC overlay render fallback: {smc_err}")
 
         if chart_buf is None:
-            from monika.core.analytics.chart_generator import generate_candlestick_chart
+            from monika.application.analytics.chart_generator import generate_candlestick_chart
 
             chart_buf = generate_candlestick_chart(
                 ohlcv_data, symbol=symbol, timeframe=timeframe, show_volume=True, show_ma=(20, 50)
@@ -271,7 +271,7 @@ async def handle_plot_price_chart(args: dict, **ctx) -> dict:
         except Exception as e:
             logger.debug(f"Failed fetching SMC overlays for chart: {e}")
 
-    from monika.core.analytics.chart_generator import generate_smc_candlestick_chart
+    from monika.application.analytics.chart_generator import generate_smc_candlestick_chart
 
     try:
         buf, saved_path = generate_smc_candlestick_chart(
@@ -312,7 +312,7 @@ async def handle_plot_equity_curve(args: dict, **ctx) -> dict:
     days_back = int(args.get("days_back", 90))
     since = clock.now() - timedelta(days=days_back)
 
-    from monika.core.analytics.chart_generator import generate_equity_curve_chart
+    from monika.application.analytics.chart_generator import generate_equity_curve_chart
     from monika.infrastructure.database.models import PaperTradeRecord, Position
 
     # Query closed trades

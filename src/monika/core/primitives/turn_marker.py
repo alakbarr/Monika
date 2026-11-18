@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -34,15 +35,15 @@ class TurnMarkerManager:
         if marker_dir:
             self.marker_dir = Path(marker_dir)
         else:
-            from monika.core.paths import DATA_DIR
+            from monika.core.paths import get_data_dir
 
-            self.marker_dir = DATA_DIR / "markers"
+            self.marker_dir = get_data_dir() / "markers"
         self.marker_dir.mkdir(parents=True, exist_ok=True)
         self.marker_file = self.marker_dir / "interrupted_turns.json"
 
     def record_start(self, marker: TurnMarker) -> None:
         """Atomically records start of a critical execution turn."""
-        temp_file = self.marker_dir / f"interrupted_{int(time.time() * 1000)}.tmp"
+        temp_file = self.marker_dir / f"interrupted_{uuid.uuid4().hex}.tmp"
         try:
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(asdict(marker), f, indent=2)

@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Sequence
 
+from monika.core.analytics.trade_metrics import is_trade_win
+from monika.core.primitives.clock import ensure_utc
 from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 
 logger = logging.getLogger("TradingAgent.PaperTracker")
@@ -19,7 +21,6 @@ logger = logging.getLogger("TradingAgent.PaperTracker")
 
 def _group_by_symbol(history):
     by_sym = {}
-    from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 
     for t in history:
         sym = t.get("symbol")
@@ -42,7 +43,7 @@ def _group_by_symbol(history):
         if t.get("exit_reason") in MARKET_OUTCOME_EXIT_REASONS:
             by_sym[sym]["trades"] += 1
             by_sym[sym]["total"] += 1
-            if t.get("exit_reason") == "tp_hit" or (t.get("pnl_pct") or 0) > 0:
+            if is_trade_win(t):
                 by_sym[sym]["wins"] += 1
             else:
                 by_sym[sym]["losses"] += 1
@@ -74,7 +75,6 @@ def _group_by_symbol(history):
 
 def _group_by_symbol_direction(history):
     by_sym_dir = {}
-    from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 
     for t in history:
         sym = t.get("symbol")
@@ -96,7 +96,7 @@ def _group_by_symbol_direction(history):
         if t.get("exit_reason") in MARKET_OUTCOME_EXIT_REASONS:
             by_sym_dir[key]["trades"] += 1
             by_sym_dir[key]["total"] += 1
-            if t.get("exit_reason") == "tp_hit" or (t.get("pnl_pct") or 0) > 0:
+            if is_trade_win(t):
                 by_sym_dir[key]["wins"] += 1
             else:
                 by_sym_dir[key]["losses"] += 1
@@ -150,12 +150,12 @@ def aggregate_trade_statistics(results: Sequence[Any]) -> dict[str, Any]:
 
     records = [r for r, a in results]
 
-    win_records = [r for r in records if (r.pnl_pct or 0) > 0 or r.exit_reason == "tp_hit"]
-    loss_records = [r for r in records if (r.pnl_pct or 0) < 0 or r.exit_reason == "sl_hit"]
+    win_records = [r for r in records if is_trade_win(r)]
+    loss_records = [r for r in records if not is_trade_win(r) and ((r.pnl_pct or 0) < 0 or r.exit_reason == "sl_hit")]
     pnl_values = [r.pnl_pct or 0 for r in records]
 
     market_records = [r for r in records if r.exit_reason in MARKET_OUTCOME_EXIT_REASONS]
-    market_wins = [r for r in market_records if (r.pnl_pct or 0) > 0 or r.exit_reason == "tp_hit"]
+    market_wins = [r for r in market_records if is_trade_win(r)]
 
     avg_win_pct = sum(r.pnl_pct or 0 for r in win_records) / len(win_records) if win_records else 0.0
     avg_loss_pct = abs(sum(r.pnl_pct or 0 for r in loss_records) / len(loss_records)) if loss_records else 0.0
@@ -186,7 +186,7 @@ def aggregate_trade_statistics(results: Sequence[Any]) -> dict[str, Any]:
     loss_durations = []
 
     for r, a in results:
-        is_win = (r.pnl_pct or 0) > 0
+        is_win = is_trade_win(r)
 
         # Confluence
         if a and a.confluence_score is not None:
@@ -227,8 +227,10 @@ def aggregate_trade_statistics(results: Sequence[Any]) -> dict[str, Any]:
                 session_buckets[sb_key]["wins"] += 1
 
         # Trade Durations
-        if r.opened_at and r.closed_at:
-            duration_hours = (r.closed_at - r.opened_at).total_seconds() / 3600.0
+        opened_utc = ensure_utc(getattr(r, "opened_at", None))
+        closed_utc = ensure_utc(getattr(r, "closed_at", None))
+        if opened_utc and closed_utc:
+            duration_hours = max(0.0, (closed_utc - opened_utc).total_seconds() / 3600.0)
             if is_win:
                 win_durations.append(duration_hours)
             else:
