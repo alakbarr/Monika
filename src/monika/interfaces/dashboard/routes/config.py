@@ -458,6 +458,7 @@ async def list_strategy_profiles(request: Request):
                 "asset_universe": p.asset_universe,
                 "strategies": p.strategies,
                 "aliases": list(p.aliases),
+                "auto_execute_min_confluence": p.auto_execute_min_confluence,
             }
             for p in StrategyProfileService.list_profiles()
         ],

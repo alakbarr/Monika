@@ -54,6 +54,7 @@ class StrategyProfileSpec:
     asset_universe: list[str]
     quant_universe_file: str | None = None
     aliases: tuple[str, ...] = field(default_factory=tuple)
+    auto_execute_min_confluence: int | None = None
 
 
 DEFAULT_QUANT_SLOT_DECAY_12: list[float] = [
@@ -96,6 +97,38 @@ CLASSIC_ASSET_UNIVERSE: list[str] = [
     "XBRUSD",
 ]
 US_EQUITIES_303_UNIVERSE_FILE = "config/universes/us_equities_303.json"
+
+KNOWN_BUILTIN_STRATEGY_IDS: tuple[str, ...] = (
+    "asia_brk_metals",
+    "asian_range_fade",
+    "bb_volume_profile",
+    "bollinger_reversion",
+    "btc_donchian_breakout",
+    "btc_us_momentum",
+    "btcusd_dynamic_donchian",
+    "connors_rsi2_equity",
+    "crude_london_breakout",
+    "donchian_breakout",
+    "gap_fade",
+    "gbpusd_trend_breakout",
+    "liquidity_sweep",
+    "london_gold_breakout",
+    "london_trend_breakout",
+    "metals_donchian_trend",
+    "smc_fvg",
+    "smt_divergence",
+    "tokyo_open_sweep",
+    "tokyo_range_fade",
+    "trend_trailing",
+    "tri_convergent_alpha",
+    "tsm_momentum",
+    "usdjpy_atr_exhaustion",
+    "vwap_mean_reversion",
+    "xau_trend_engine",
+    "xauusd_atr_exhaustion",
+    "xti_pairs_readiness",
+    "xtiusd_atr_exhaustion",
+)
 
 
 def _quant_strategies_config(rsi_entry_max: float) -> dict[str, dict[str, Any]]:
@@ -255,6 +288,51 @@ STRATEGY_PROFILES: dict[str, StrategyProfileSpec] = {
         quant_universe_file=None,
         aliases=("classic", "default", "ai"),
     ),
+    "hybrid_optimal": StrategyProfileSpec(
+        profile_id="hybrid_optimal",
+        label="Hybrid Optimal — Balanced AI + Gold Core + Equities (C13)",
+        short_name="Hybrid Optimal (C13)",
+        description=(
+            "Balanced Hybrid posture: Stage 2 AI Confluence>=10 (0.75x + R-ratchet) paired with "
+            "London Gold Breakout, Asia Break & Donchian Metals, and 303 US Equities (4 slots @ decay)."
+        ),
+        decision_mode="hybrid",
+        expected_trades_per_year="~876",
+        expected_win_rate_pct="~59.9%",
+        expected_cagr_pct="~227.5%",
+        expected_max_dd_pct="~15.0%",
+        risk={
+            "risk_percent_per_trade": 2.0,
+            "dynamic_risk_scaling": False,
+            "dynamic_risk_max_pct": 2.0,
+            "max_risk_amount_usd": None,
+            "max_daily_drawdown_percent": 10.5,
+            "daily_drawdown_limit": 10.5,
+            "max_weekly_drawdown_percent": 18.0,
+            "max_portfolio_heat_pct": 21.5,
+            "max_concurrent_positions": 14,
+            "us_equity_max_concurrent": 4,
+            "metals_max_concurrent": 3,
+            "metals_risk_multiplier": 1.0,
+            "ai_risk_multiplier": 0.75,
+            "max_daily_trades": 30,
+            "min_rr_ratio": DEFAULT_MIN_RR_RATIO,
+            "slot_decay_weights": [0.50, 0.40, 0.30, 0.25],
+        },
+        strategies={
+            **_quant_strategies_config(rsi_entry_max=20.0),
+            "london_gold_breakout": {
+                "enabled": True,
+                "macro_gate_exempt": True,
+                "pretrade_profile": "london_gold_brk",
+                "trailing_override": {"skip_trade_plan": True},
+            },
+        },
+        asset_universe=list(CLASSIC_ASSET_UNIVERSE),
+        quant_universe_file=US_EQUITIES_303_UNIVERSE_FILE,
+        aliases=("hybrid", "c13", "balanced_hybrid", "hybrid_c13"),
+        auto_execute_min_confluence=10,
+    ),
 }
 
 
@@ -292,6 +370,7 @@ class StrategyProfileService:
     def list_profiles() -> list[StrategyProfileSpec]:
         """Return ordered list of all available strategy profiles."""
         return [
+            STRATEGY_PROFILES["hybrid_optimal"],
             STRATEGY_PROFILES["profile_a_conservative"],
             STRATEGY_PROFILES["profile_b_optimal"],
             STRATEGY_PROFILES["profile_c_low_dd"],
@@ -312,18 +391,25 @@ class StrategyProfileService:
         if not isinstance(max_risk_amount_usd_override, _UnsetSentinel):
             risk_patch["max_risk_amount_usd"] = max_risk_amount_usd_override
 
+        strategies_patch: dict[str, dict[str, Any]] = {sid: {"enabled": False} for sid in KNOWN_BUILTIN_STRATEGY_IDS}
+        for sid, scfg in copy.deepcopy(spec.strategies).items():
+            strategies_patch[sid] = scfg
+
         eff_decision_mode: DecisionMode = decision_mode_override or spec.decision_mode
         trading_patch: dict[str, Any] = {
             "strategy_profile": spec.profile_id,
             "decision_mode": eff_decision_mode,
+            "allow_hedging": False,
             "asset_universe": list(spec.asset_universe),
             "symbols": list(spec.asset_universe),
             "quant_universe_file": spec.quant_universe_file,
             "risk": risk_patch,
             "edge_strategy": {
-                "strategies": copy.deepcopy(spec.strategies),
+                "strategies": strategies_patch,
             },
         }
+        if spec.auto_execute_min_confluence is not None:
+            trading_patch["auto_execute_min_confluence"] = int(spec.auto_execute_min_confluence)
         return {"trading": trading_patch}
 
     @classmethod
@@ -358,6 +444,15 @@ class StrategyProfileService:
             decision_mode_override=decision_mode_override,
             max_risk_amount_usd_override=max_risk_amount_usd_override,
         )
+        existing_edge = (
+            existing.get("trading", {}).get("edge_strategy") if isinstance(existing.get("trading"), dict) else None
+        )
+        existing_strats = existing_edge.get("strategies") if isinstance(existing_edge, dict) else None
+        if isinstance(existing_strats, dict):
+            patch_strats = patch["trading"]["edge_strategy"]["strategies"]
+            for extra_sid in existing_strats:
+                if extra_sid not in patch_strats:
+                    patch_strats[extra_sid] = {"enabled": False}
 
         # Merge into copy to validate full schema before writing
         merged = copy.deepcopy(existing)
@@ -410,6 +505,7 @@ class StrategyProfileService:
 __all__ = [
     "DecisionMode",
     "StrategyProfileSpec",
+    "KNOWN_BUILTIN_STRATEGY_IDS",
     "STRATEGY_PROFILES",
     "StrategyProfileService",
     "QUANT_ASSET_UNIVERSE",

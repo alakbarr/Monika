@@ -205,3 +205,63 @@ def test_alembic_0022_upgrade_and_downgrade_on_disposable_sqlite(tmp_path):
     sync_engine2.dispose()
 
     command.upgrade(cfg, "head")
+
+
+def test_hybrid_optimal_profile_and_atomic_writer_zero_strategy_leak(tmp_path):
+    """Verify hybrid_optimal C13 spec and confirm apply_profile explicitly disables leaked strategies on disk."""
+    from monika.application.analysis.strategies.base_strategy import EdgeStrategy
+    from monika.core.config.strategy_profiles import KNOWN_BUILTIN_STRATEGY_IDS
+
+    assert StrategyProfileService.resolve_profile_id("hybrid") == "hybrid_optimal"
+    assert StrategyProfileService.resolve_profile_id("c13") == "hybrid_optimal"
+
+    profiles = StrategyProfileService.list_profiles()
+    assert len(profiles) == 5
+    spec = StrategyProfileService.get_profile("hybrid_optimal")
+    assert spec.decision_mode == "hybrid"
+    assert spec.auto_execute_min_confluence == 10
+    assert spec.risk["metals_risk_multiplier"] == 1.0
+    assert spec.risk["ai_risk_multiplier"] == 0.75
+    assert spec.risk["us_equity_max_concurrent"] == 4
+    assert spec.risk["slot_decay_weights"] == [0.50, 0.40, 0.30, 0.25]
+    assert spec.strategies["london_gold_breakout"]["enabled"] is True
+
+    patch = StrategyProfileService.build_settings_patch("hybrid_optimal")
+    assert patch["trading"]["auto_execute_min_confluence"] == 10
+    assert patch["trading"]["allow_hedging"] is False
+    for known_sid in KNOWN_BUILTIN_STRATEGY_IDS:
+        assert known_sid in patch["trading"]["edge_strategy"]["strategies"]
+
+    target_yaml = tmp_path / "settings.yaml"
+    shutil.copy2(Path("config/settings.example.yaml"), target_yaml)
+    raw = yaml.safe_load(target_yaml.read_text(encoding="utf-8"))
+    raw["paper_trading"] = {"enabled": True}
+    raw.setdefault("trading", {})["allow_hedging"] = True
+    edge_cfg = raw["trading"].setdefault("edge_strategy", {})
+    edge_cfg["gap_fade"] = {"enabled": True}
+    edge_cfg["strategies"] = {
+        "gap_fade": {"enabled": True},
+        "tsm_momentum": {"enabled": True},
+        "liquidity_sweep": {"enabled": True},
+        "synth_custom_bleeder": {"enabled": True},
+    }
+    target_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+
+    StrategyProfileService.apply_profile(
+        "hybrid_optimal",
+        preserve_paper_trading=True,
+        target_path=target_yaml,
+        publish_reload=False,
+    )
+    persisted = yaml.safe_load(target_yaml.read_text(encoding="utf-8"))
+    assert persisted["paper_trading"]["enabled"] is True
+    assert persisted["trading"]["allow_hedging"] is False
+    assert persisted["trading"]["auto_execute_min_confluence"] == 10
+    strats_on_disk = persisted["trading"]["edge_strategy"]["strategies"]
+    assert strats_on_disk["london_gold_breakout"]["enabled"] is True
+    assert strats_on_disk["connors_rsi2_equity"]["enabled"] is True
+    assert strats_on_disk["gap_fade"]["enabled"] is False
+    assert strats_on_disk["tsm_momentum"]["enabled"] is False
+    assert strats_on_disk["liquidity_sweep"]["enabled"] is False
+    assert strats_on_disk["synth_custom_bleeder"]["enabled"] is False
+    assert EdgeStrategy.resolve_strategy_cfg(persisted, "gap_fade")["enabled"] is False

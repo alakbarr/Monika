@@ -371,6 +371,7 @@ export const ConfigEditorPanel: React.FC = () => {
           { id: 'connors_rsi2_equity', title: 'Connors RSI(2) D1 Equities (303 US CFDs)' },
           { id: 'asia_brk_metals', title: 'Asia Breakout M15 Metals (XAU/XAG)' },
           { id: 'metals_donchian_trend', title: 'Donchian(20) H4 Trend Metals (XAU/XAG)' },
+          { id: 'london_gold_breakout', title: 'London Gold Breakout H1 (XAUUSD)' },
         ];
         const stageProfile = (prof: StrategyProfileSpec) => {
           if (!isAdmin) return;
@@ -379,13 +380,23 @@ export const ConfigEditorPanel: React.FC = () => {
             const trading = next.trading && typeof next.trading === 'object' ? next.trading : {};
             trading.strategy_profile = prof.profile_id;
             trading.decision_mode = prof.decision_mode;
+            trading.allow_hedging = false;
+            if (typeof prof.auto_execute_min_confluence === 'number') {
+              trading.auto_execute_min_confluence = prof.auto_execute_min_confluence;
+            }
             trading.asset_universe = [...prof.asset_universe];
             trading.symbols = [...prof.asset_universe];
             trading.risk = { ...(trading.risk || {}), ...(prof.risk || {}) };
             const prevEdge = trading.edge_strategy && typeof trading.edge_strategy === 'object' ? trading.edge_strategy : {};
+            const disabledExisting = Object.fromEntries(
+              Object.keys(prevEdge.strategies && typeof prevEdge.strategies === 'object' ? prevEdge.strategies : {}).map((sid) => [
+                sid,
+                { enabled: false },
+              ])
+            );
             trading.edge_strategy = {
               ...prevEdge,
-              strategies: { ...(prevEdge.strategies || {}), ...(prof.strategies || {}) },
+              strategies: { ...disabledExisting, ...(prof.strategies || {}) },
             };
             // Strictly preserve paper_trading.enabled (separate governance control)
             const prevTrading =
@@ -442,7 +453,7 @@ export const ConfigEditorPanel: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginBottom: '12px' }}>
                 {profilesInfo.profiles.map((prof) => {
                   const selected = currentProfile === prof.profile_id;
-                  const isRec = prof.profile_id === 'profile_b_optimal';
+                  const isRec = prof.profile_id === 'hybrid_optimal' || prof.profile_id === 'profile_b_optimal';
                   return (
                     <button
                       key={prof.profile_id}

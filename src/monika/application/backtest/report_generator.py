@@ -68,7 +68,12 @@ class ReportGenerator:
             pnl_pct = getattr(t, "pnl_pct", None)
             return (float(pnl_pct or 0.0) / 100.0) * initial_eq
 
-        trade_pnls = [_get_trade_usd(t) for t in self.trades]
+        curve_pnls = [
+            float(item["trade_pnl_usd"])
+            for item in (self.equity_curve or [])
+            if isinstance(item, dict) and item.get("trade_pnl_usd") is not None
+        ]
+        trade_pnls = curve_pnls if len(curve_pnls) == len(self.trades) else [_get_trade_usd(t) for t in self.trades]
         gross_profit = sum(p for p in trade_pnls if p > 0)
         gross_loss = abs(sum(p for p in trade_pnls if p < 0))
 

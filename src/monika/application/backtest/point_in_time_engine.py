@@ -16,7 +16,8 @@ from monika.core.config.risk_defaults import (
     DEFAULT_ALLOW_HEDGING,
     DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE,
 )
-from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT
+from monika.core.risk.quant_scorecard import AI_DISCRETIONARY_SLOT, is_ai_discretionary_source
+from monika.core.risk.trailing_math import AI_R_RATCHET_MODE
 from monika.domain.risk.position_sizing import PositionSizer
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import (
@@ -66,6 +67,7 @@ class PointInTimeBacktestEngine:
         self.strategies = strategies
         self.trades: List[BacktestTrade] = []
         self._evaluator: Optional[OutcomeEvaluator] = None
+        self._active_decision_mode: str = ""
         self._unsettled_trades: List[tuple[BacktestTrade, Dict[str, Any]]] = []
         self._simulated_daily_pnl: Dict[Any, float] = {}
         self.equity_curve: List[Dict[str, Any]] = [{"timestamp": start_date, "equity": initial_equity}]
@@ -175,21 +177,31 @@ class PointInTimeBacktestEngine:
         return trade
 
     @staticmethod
-    def _evaluation_kwargs_for_trade(trade: BacktestTrade) -> Dict[str, Any]:
+    def _evaluation_kwargs_for_trade(trade: BacktestTrade, *, decision_mode: str = "") -> Dict[str, Any]:
         sid = str(getattr(trade, "source_strategy_id", "") or "").lower()
+        dec_src = str(getattr(trade, "decision_source", "") or "").lower()
         if sid == "connors_rsi2_equity":
             return {"timeframe": "D1", "exit_mode": "equity_sma5_d1", "max_holding_hours": 24 * 14}
         if sid == "asia_brk_metals":
             return {"timeframe": "M15", "exit_mode": "metals_m15_be65", "max_holding_hours": 12}
         if sid == "metals_donchian_trend":
             return {"timeframe": "H4", "exit_mode": "metals_h4_ema20_trail", "max_holding_hours": 192}
+        if sid == "london_gold_breakout":
+            return {"timeframe": "H1", "exit_mode": None, "max_holding_hours": 28}
+        if decision_mode == "hybrid" and is_ai_discretionary_source(sid or None, dec_src or None):
+            return {"timeframe": "M15", "exit_mode": AI_R_RATCHET_MODE, "max_holding_hours": 72}
         return {}
 
     async def _record_and_evaluate_trade(self, trade: BacktestTrade) -> Dict[str, Any]:
         """Evaluates trade outcome against OHLCV bars and registers it for dynamic settlement."""
         if self._evaluator is None:
             self._evaluator = OutcomeEvaluator(settings=self.settings)
-        eval_kwargs = self._evaluation_kwargs_for_trade(trade)
+        eval_settings = self._evaluator.settings if self._evaluator is not None else self.settings
+        eff_dm = str(
+            getattr(self, "_active_decision_mode", "")
+            or ((eval_settings or {}).get("trading") or {}).get("decision_mode", "")
+        ).lower()
+        eval_kwargs = self._evaluation_kwargs_for_trade(trade, decision_mode=eff_dm)
         outcome = await self._evaluator.evaluate_trade(trade, apply_costs=True, **eval_kwargs)
         trade.exit_time = outcome["exit_time"]
         trade.exit_price = outcome["exit_price"]
@@ -326,11 +338,19 @@ class PointInTimeBacktestEngine:
     def _effective_quant_settings(self) -> Dict[str, Any]:
         import copy
 
-        from monika.core.config.strategy_profiles import STRATEGY_PROFILES, StrategyProfileService
+        from monika.core.config.strategy_profiles import (
+            KNOWN_BUILTIN_STRATEGY_IDS,
+            STRATEGY_PROFILES,
+            StrategyProfileService,
+        )
 
         eff = copy.deepcopy(self.settings)
         trading = dict(eff.get("trading") or {})
-        profile_name = str(trading.get("strategy_profile") or "ai_only").strip().lower()
+        raw_profile = str(trading.get("strategy_profile") or "ai_only").strip()
+        try:
+            profile_name = StrategyProfileService.resolve_profile_id(raw_profile)
+        except ValueError:
+            profile_name = raw_profile.lower()
         if profile_name in STRATEGY_PROFILES:
             patch = StrategyProfileService.build_settings_patch(profile_name)
             base_trading = copy.deepcopy(patch.get("trading") or {})
@@ -338,6 +358,10 @@ class PointInTimeBacktestEngine:
             base_risk.update(dict(trading.get("risk") or {}))
             base_es = dict(base_trading.get("edge_strategy") or {})
             user_es = dict(trading.get("edge_strategy") or {})
+            known_set = set(KNOWN_BUILTIN_STRATEGY_IDS)
+            for uk, uv in user_es.items():
+                if uk != "strategies" and uk not in known_set:
+                    base_es[uk] = copy.deepcopy(uv)
             merged_strats = dict(base_es.get("strategies") or {})
             for sid, scfg in dict(user_es.get("strategies") or {}).items():
                 cur_s = dict(merged_strats.get(sid) or {})
@@ -345,6 +369,7 @@ class PointInTimeBacktestEngine:
                     cur_s.update(scfg)
                 merged_strats[sid] = cur_s
             merged_trading = {**base_trading, **trading}
+            merged_trading["strategy_profile"] = profile_name
             merged_trading["risk"] = base_risk
             base_es["strategies"] = merged_strats
             merged_trading["edge_strategy"] = base_es
@@ -385,6 +410,7 @@ class PointInTimeBacktestEngine:
         if metals_symbols:
             met_unique = list(dict.fromkeys(metals_symbols))
             tf_targets.append((met_unique, "M15"))
+            tf_targets.append((met_unique, "H1"))
             tf_targets.append((met_unique, "H4"))
 
         for sym_group, tf in tf_targets:
@@ -455,6 +481,17 @@ class PointInTimeBacktestEngine:
                 if "metals_donchian_trend" in enabled_ids:
                     for h in (0, 4, 8, 12, 16):
                         _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
+                if "london_gold_breakout" in enabled_ids:
+                    for h in (6, 7, 8, 9):
+                        _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
+                if enabled_ids - {
+                    "connors_rsi2_equity",
+                    "asia_brk_metals",
+                    "metals_donchian_trend",
+                    "london_gold_breakout",
+                }:
+                    for h in range(24):
+                        _mark(datetime(cur_day.year, cur_day.month, cur_day.day, h, 0, tzinfo=timezone.utc), met=True)
             cur_day += timedelta(days=1)
 
         if include_ai_steps:
@@ -470,11 +507,17 @@ class PointInTimeBacktestEngine:
         from types import SimpleNamespace
 
         import monika.application.analysis.strategies  # noqa: F401 - populate StrategyRegistry
+        from monika.application.analysis.strategies.base_strategy import QUARANTINED_STRATEGY_IDS
         from monika.application.analysis.strategies.registry import StrategyRegistry
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
         eff_settings = self._effective_quant_settings()
         eff_trading = eff_settings.get("trading", {})
+        raw_dm = (self.settings.get("trading") or {}).get("decision_mode")
+        decision_mode = str(raw_dm or eff_trading.get("decision_mode") or decision_mode).strip().lower()
+        self._active_decision_mode = decision_mode
+        if self._evaluator is not None:
+            self._evaluator.settings = eff_settings
         risk_cfg = eff_trading.get("risk", {})
         strats_cfg = eff_trading.get("edge_strategy", {}).get("strategies", {})
         all_symbols = self._resolve_quant_universe(eff_settings)
@@ -483,7 +526,9 @@ class PointInTimeBacktestEngine:
         ai_symbols = [s for s in all_symbols if not is_equity_cfd_symbol(s) and s != "US500"]
 
         enabled_ids: set[str] = {
-            sid for sid, scfg in strats_cfg.items() if isinstance(scfg, dict) and scfg.get("enabled", False)
+            sid
+            for sid, scfg in strats_cfg.items()
+            if isinstance(scfg, dict) and scfg.get("enabled", False) and sid not in QUARANTINED_STRATEGY_IDS
         }
         if self.strategies:
             allowed_sids = {s.lower() for s in self.strategies}
@@ -534,10 +579,15 @@ class PointInTimeBacktestEngine:
                         for sym in eq_symbols:
                             candidates.append(("connors_rsi2_equity", sym))
                     if run_met:
-                        for sid in ("asia_brk_metals", "metals_donchian_trend"):
-                            if sid in strat_instances:
-                                for sym in metals_symbols:
-                                    candidates.append((sid, sym))
+                        for sid, strat_obj in strat_instances.items():
+                            if sid == "connors_rsi2_equity":
+                                continue
+                            app_syms = getattr(strat_obj, "applicable_symbols", None) or ()
+                            target_syms = (
+                                [s for s in metals_symbols if s in app_syms] if app_syms else list(metals_symbols)
+                            )
+                            for sym in target_syms:
+                                candidates.append((sid, sym))
 
                     for sid, symbol in candidates:
                         pos_key = f"{symbol}:{sid}"
@@ -583,7 +633,7 @@ class PointInTimeBacktestEngine:
 
                         if sid == "connors_rsi2_equity" and slot_weights:
                             slot_mult = slot_weights[min(open_eq, len(slot_weights) - 1)]
-                        elif sid in ("asia_brk_metals", "metals_donchian_trend"):
+                        elif symbol in ("XAUUSD", "XAGUSD"):
                             slot_mult = metals_mult
                         else:
                             slot_mult = 1.0
@@ -706,7 +756,15 @@ class PointInTimeBacktestEngine:
                         }
 
                     if run_ai and ai_symbols:
-                        await self._run_ai_confluence_step(session, ai_symbols, current_time, active_positions)
+                        await self._run_ai_confluence_step(
+                            session,
+                            ai_symbols,
+                            current_time,
+                            active_positions,
+                            eff_settings=eff_settings,
+                            eff_sizer=eff_sizer,
+                            eff_gate=eff_gate,
+                        )
 
         logger.debug(
             f"Quant/Hybrid Full Mode ({decision_mode}) generated {len(self.trades)} trades across {len(all_symbols)} symbols."
@@ -718,6 +776,10 @@ class PointInTimeBacktestEngine:
         symbols: List[str],
         current_time: datetime,
         active_positions: Dict[str, Dict[str, Any]],
+        *,
+        eff_settings: Optional[Dict[str, Any]] = None,
+        eff_sizer: Optional[PositionSizer] = None,
+        eff_gate: Optional[Any] = None,
     ) -> None:
         from monika.application.analysis.calculators.confluence_calculator import calculate_confluence
         from monika.application.analysis.calculators.daily_range_calculator import compute_daily_range_context
@@ -727,7 +789,10 @@ class PointInTimeBacktestEngine:
         )
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
 
-        ai_trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        cfg_settings = eff_settings if eff_settings is not None else self.settings
+        cfg_sizer = eff_sizer if eff_sizer is not None else self.sizer
+        cfg_gate = eff_gate if eff_settings is not None else self.gate
+        ai_trading_cfg = cfg_settings.get("trading", {}) if isinstance(cfg_settings, dict) else {}
         ai_risk_cfg = ai_trading_cfg.get("risk", {}) if isinstance(ai_trading_cfg, dict) else {}
         allow_hedging = bool(ai_trading_cfg.get("allow_hedging", DEFAULT_ALLOW_HEDGING))
         metals_cap = int(ai_risk_cfg.get("metals_max_concurrent", 3) or 3)
@@ -782,7 +847,7 @@ class PointInTimeBacktestEngine:
                     session=session,
                     symbol=symbol,
                     entry_price=latest_bar.close,
-                    settings=self.settings,
+                    settings=cfg_settings,
                     as_of=current_time,
                 )
                 buy_score = conf_res.get("buy_potential_score", 0)
@@ -814,7 +879,7 @@ class PointInTimeBacktestEngine:
                 req_threshold, _ = await compute_unified_confluence_threshold(
                     session,
                     symbol,
-                    self.settings,
+                    cfg_settings,
                     as_of=current_time,
                     is_backtest=True,
                     source_strategy_id=AI_DISCRETIONARY_SLOT,
@@ -833,7 +898,7 @@ class PointInTimeBacktestEngine:
                 continue
 
             try:
-                regime_data = await classify_market_regime(session, symbol, self.settings, as_of=current_time)
+                regime_data = await classify_market_regime(session, symbol, cfg_settings, as_of=current_time)
                 if regime_data.get("regime") == "VOLATILE_CHOP" or regime_data.get("volatility_chop", {}).get(
                     "chop_block"
                 ):
@@ -858,14 +923,14 @@ class PointInTimeBacktestEngine:
                 continue
 
             entry_price = float(next_bar.open)
-            adr_ctx = await compute_daily_range_context(session, symbol, self.settings, as_of=current_time)
+            adr_ctx = await compute_daily_range_context(session, symbol, cfg_settings, as_of=current_time)
             sl_dist = 0.0
             if adr_ctx and "error" not in adr_ctx:
                 if adr_ctx.get("target_sl_max_distance"):
                     sl_dist = float(adr_ctx["target_sl_max_distance"])
                 elif adr_ctx.get("adr", 0.0) > 0:
                     sl_adr_pct = float(
-                        self.settings.get("trading", {}).get("risk", {}).get("intraday_max_sl_adr_pct", 0.75)
+                        cfg_settings.get("trading", {}).get("risk", {}).get("intraday_max_sl_adr_pct", 0.75)
                     )
                     sl_dist = float(adr_ctx["adr"]) * sl_adr_pct
             if sl_dist <= 0:
@@ -879,7 +944,7 @@ class PointInTimeBacktestEngine:
                 stop_loss = entry_price + sl_dist
                 take_profit = entry_price - tp_dist
 
-            sizing = await self.sizer.calculate_with_session(
+            sizing = await cfg_sizer.calculate_with_session(
                 session=session,
                 symbol=symbol,
                 direction=direction,
@@ -897,7 +962,7 @@ class PointInTimeBacktestEngine:
             if not sizing.is_valid or sizing.recommended_lots <= 0:
                 continue
 
-            if self.gate is not None and self.settings.get("backtest", {}).get("enforce_risk_gate", True):
+            if cfg_gate is not None and cfg_settings.get("backtest", {}).get("enforce_risk_gate", True):
                 try:
                     from types import SimpleNamespace
 
@@ -913,7 +978,7 @@ class PointInTimeBacktestEngine:
                         stop_loss=stop_loss,
                         take_profit=take_profit,
                     )
-                    verdict = await self.gate.check(
+                    verdict = await cfg_gate.check(
                         session=session,
                         symbol=symbol,
                         direction=direction,
@@ -944,6 +1009,8 @@ class PointInTimeBacktestEngine:
                 confluence_score=confluence_score,
                 rationale=f"Point-in-time confluence={confluence_score} (req={req_threshold})",
                 model_used="point_in_time_pipeline",
+                source_strategy_id=AI_DISCRETIONARY_SLOT,
+                decision_source="point_in_time_pipeline",
             )
             trade.executed_lots = sizing.recommended_lots
             expiry_dt = current_time + timedelta(hours=72)

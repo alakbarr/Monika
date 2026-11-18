@@ -429,6 +429,7 @@ export interface StrategyProfileSpec {
   asset_universe: string[];
   strategies: Record<string, Record<string, unknown>>;
   aliases: string[];
+  auto_execute_min_confluence?: number | null;
 }
 
 export interface StrategyProfilesResponse {

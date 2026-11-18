@@ -455,3 +455,110 @@ async def test_candle_series_cache_bisect_parity(db_session):
         assert c["high"] == pytest.approx(u["high"])
         assert c["low"] == pytest.approx(u["low"])
         assert c["close"] == pytest.approx(u["close"])
+
+
+def test_report_generator_uses_equity_curve_usd_pnl_even_with_initial_anchor():
+    """Verify len(equity_curve) == N + 1 uses real leveraged trade_pnl_usd instead of unleveraged pnl_pct."""
+    from monika.application.backtest.report_generator import ReportGenerator
+    from monika.infrastructure.database.models import BacktestRun
+
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    run = BacktestRun(
+        mode="full",
+        start_date=t0,
+        end_date=t0 + timedelta(days=10),
+        step_hours=6,
+        initial_equity=10000.0,
+    )
+    trades = [
+        BacktestTrade(
+            symbol="XAUUSD",
+            direction="buy",
+            entry_time=t0 + timedelta(days=1),
+            entry_price=2600.0,
+            stop_loss=2580.0,
+            take_profit=2640.0,
+            pnl_pct=1.0,
+        ),
+        BacktestTrade(
+            symbol="#AAPL",
+            direction="buy",
+            entry_time=t0 + timedelta(days=2),
+            entry_price=200.0,
+            stop_loss=190.0,
+            take_profit=215.0,
+            pnl_pct=-5.0,
+        ),
+    ]
+    equity_curve = [
+        {"timestamp": t0, "equity": 10000.0},
+        {"timestamp": t0 + timedelta(days=1, hours=4), "equity": 11000.0, "trade_pnl_usd": 1000.0},
+        {"timestamp": t0 + timedelta(days=3), "equity": 10800.0, "trade_pnl_usd": -200.0},
+    ]
+    gen = ReportGenerator(
+        run=run, trades=trades, equity_curve=equity_curve, start_date=t0, end_date=t0 + timedelta(days=10)
+    )
+    gen.calculate_metrics()
+    assert run.profit_factor == pytest.approx(5.0, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_point_in_time_engine_hybrid_optimal_alias_london_gold_and_eff_settings(db_session):
+    """Verify PointInTimeBacktestEngine resolves hybrid_optimal alias, london_gold checkpoints, and AI R-ratchet."""
+    d1_days = await _seed_aapl_spx_series(db_session)
+    start_win = d1_days[173]
+    end_win = d1_days[180] + timedelta(hours=23)
+
+    engine = PointInTimeBacktestEngine(
+        start_date=start_win,
+        end_date=end_win,
+        settings={
+            "trading": {
+                "strategy_profile": "c13",
+                "edge_strategy": {
+                    "gap_fade": {"enabled": True},
+                    "strategies": {"gap_fade": {"enabled": False}},
+                },
+            }
+        },
+        mode="full",
+        step_hours=24,
+    )
+    eff = engine._effective_quant_settings()
+    assert eff["trading"]["strategy_profile"] == "hybrid_optimal"
+    assert eff["trading"]["decision_mode"] == "hybrid"
+    assert eff["trading"]["auto_execute_min_confluence"] == 10
+    assert eff["trading"]["risk"]["ai_risk_multiplier"] == 0.75
+    assert "gap_fade" not in eff["trading"]["edge_strategy"]
+    assert eff["trading"]["edge_strategy"]["strategies"]["gap_fade"]["enabled"] is False
+    assert eff["trading"]["edge_strategy"]["strategies"]["london_gold_breakout"]["enabled"] is True
+
+    marks = engine._build_quant_checkpoints({"london_gold_breakout"}, include_ai_steps=False)
+    met_hours = {dt.hour for dt, _eq, met, _ai in marks if met}
+    assert {6, 7, 8, 9}.issubset(met_hours)
+
+    lg_trade = BacktestTrade(
+        symbol="XAUUSD",
+        direction="buy",
+        entry_time=start_win,
+        entry_price=2650.0,
+        source_strategy_id="london_gold_breakout",
+    )
+    assert engine._evaluation_kwargs_for_trade(lg_trade, decision_mode="hybrid") == {
+        "timeframe": "H1",
+        "exit_mode": None,
+        "max_holding_hours": 28,
+    }
+    ai_trade = BacktestTrade(
+        symbol="EURUSD",
+        direction="buy",
+        entry_time=start_win,
+        entry_price=1.08,
+        source_strategy_id="ai_confluence",
+        decision_source="point_in_time_pipeline",
+    )
+    assert engine._evaluation_kwargs_for_trade(ai_trade, decision_mode="hybrid") == {
+        "timeframe": "M15",
+        "exit_mode": "ai_r_ratchet",
+        "max_holding_hours": 72,
+    }
