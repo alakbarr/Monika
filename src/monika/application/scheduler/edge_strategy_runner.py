@@ -14,7 +14,6 @@ from monika.application.analysis.strategies.base_strategy import EdgeSignal, Str
 from monika.application.analysis.strategies.decay_monitor import DecayState, get_strategy_decay_monitor
 from monika.application.analysis.strategies.pretrade_gate import (
     TOXIC_PAIRS,
-    TOXIC_STRATEGIES,
     evaluate_pretrade_gate,
 )
 from monika.application.analysis.strategies.registry import StrategyRegistry

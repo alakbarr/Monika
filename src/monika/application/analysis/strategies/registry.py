@@ -504,7 +504,7 @@ class StrategyRegistry:
                 else:
                     strat.cfg = dict(getattr(base_strat, "cfg", {}))
 
-                from monika.core.risk.quant_scorecard import TOXIC_PAIRS, TOXIC_STRATEGIES
+                from monika.application.analysis.strategies.pretrade_gate import TOXIC_PAIRS, TOXIC_STRATEGIES
 
                 if (
                     strat_id in cls.QUARANTINED_STRATEGY_IDS
