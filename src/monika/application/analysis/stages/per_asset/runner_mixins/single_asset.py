@@ -14,10 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.application.analysis.stages.per_asset.context_builder import SYMBOL_TO_COT
-from monika.application.analysis.stages.per_asset.runner_mixins.base import (
-    _RunnerMixinBase,
-    _get_clock,
-)
+from monika.application.analysis.stages.per_asset.runner_mixins.base import _get_clock, _RunnerMixinBase
 from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_helpers import (
     compute_prompt_invariants,
     finalize_single_asset_result,
@@ -25,10 +22,7 @@ from monika.application.analysis.stages.per_asset.runner_mixins.single_asset_hel
     record_prescreen_outcome,
 )
 from monika.application.analysis.stages.preflight_gate import PreFlightTurnGate
-from monika.application.analysis.tools.tools_definitions import (
-    ASSET_RESTRICTED_TOOLS,
-    minify_tool_definitions,
-)
+from monika.application.analysis.tools.tools_definitions import ASSET_RESTRICTED_TOOLS, minify_tool_definitions
 from monika.core.config.risk_defaults import DEFAULT_MAX_CONFLUENCE_SCORE
 from monika.infrastructure.database.models import ActivityLog, AssetAnalysis
 
@@ -55,12 +49,9 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
         active_client = (
             self.session_trigger_client
             if use_session_trigger_client
-            else self.secondary_client
-            if is_secondary
-            else self.primary_client
+            else (self.secondary_client if is_secondary else self.primary_client)
         )
 
-        # Cooldown check (only for non-forced reruns)
         if not skip_cooldown:
             last_run = self._last_analysis_time.get(symbol)
             if last_run:

@@ -389,7 +389,7 @@ class EdgeStrategyRunner:
                     try:
                         if not sig.direction:
                             continue
-                        if sig.strategy_id in TOXIC_STRATEGIES or (sig.strategy_id, symbol.upper()) in TOXIC_PAIRS:
+                        if (sig.strategy_id, symbol.upper()) in TOXIC_PAIRS:
                             logger.debug(f"[{sig.strategy_id}] Suppressed toxic strategy/pair on {symbol}.")
                             continue
                         sig_slot = resolve_effective_strategy_slot(sig.strategy_id, "edge_registry") or sig.strategy_id

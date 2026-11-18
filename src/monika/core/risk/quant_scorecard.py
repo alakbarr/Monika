@@ -73,7 +73,7 @@ def find_conflicting_exposure_row(
         for row in rows:
             is_seq_row = isinstance(row, (tuple, list)) or hasattr(row, "_mapping")
             if not is_seq_row:
-                return row
+                return None if isinstance(row, bool) else row
             rid = row[0] if len(row) > 0 else row
             r_strat = row[1] if len(row) > 1 else None
             r_dir = row[2] if len(row) > 2 else None
@@ -86,7 +86,8 @@ def find_conflicting_exposure_row(
         return None
     if isinstance(rows, (list, tuple)) and type(res_obj).__module__.startswith("sqlalchemy"):
         return None
-    return res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
+    scalar_val = res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
+    return None if isinstance(scalar_val, bool) else scalar_val
 
 
 def is_quantitative_source(decision_source: str | None) -> bool:

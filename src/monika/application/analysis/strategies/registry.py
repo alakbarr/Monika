@@ -504,7 +504,14 @@ class StrategyRegistry:
                 else:
                     strat.cfg = dict(getattr(base_strat, "cfg", {}))
 
-                if strat_id in cls.QUARANTINED_STRATEGY_IDS or strat_id in cls._blacklisted_ids:
+                from monika.core.risk.quant_scorecard import TOXIC_PAIRS, TOXIC_STRATEGIES
+
+                if (
+                    strat_id in cls.QUARANTINED_STRATEGY_IDS
+                    or strat_id in cls._blacklisted_ids
+                    or strat_id in TOXIC_STRATEGIES
+                    or (strat_id, symbol.upper()) in TOXIC_PAIRS
+                ):
                     logger.debug(f"[{strat_name}] Suppressed: Quarantined due to empirical negative expectancy.")
                     continue
 

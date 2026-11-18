@@ -196,7 +196,8 @@ class PointInTimeBacktestEngine:
         """Evaluates trade outcome against OHLCV bars and registers it for dynamic settlement."""
         if self._evaluator is None:
             self._evaluator = OutcomeEvaluator(settings=self.settings)
-        eval_settings = self._evaluator.settings if self._evaluator is not None else self.settings
+        raw_eval_settings = getattr(self._evaluator, "__dict__", {}).get("settings") if self._evaluator else None
+        eval_settings = raw_eval_settings if isinstance(raw_eval_settings, dict) else self.settings
         eff_dm = str(
             getattr(self, "_active_decision_mode", "")
             or ((eval_settings or {}).get("trading") or {}).get("decision_mode", "")

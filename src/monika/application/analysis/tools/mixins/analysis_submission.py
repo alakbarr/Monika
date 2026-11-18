@@ -85,6 +85,7 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
 
         from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
 
+        unified_ok = False
         try:
             from monika.application.analysis.calculators.unified_threshold_calculator import (
                 compute_unified_confluence_threshold,
@@ -93,13 +94,14 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             min_confluence, _ = await compute_unified_confluence_threshold(
                 self.session, symbol, getattr(self, "settings", {}) or {}
             )
+            unified_ok = True
         except Exception:
             min_confluence = (
                 getattr(self, "settings", {})
                 .get("trading", {})
                 .get("auto_execute_min_confluence", DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE)
             )
-        if effective_score < min_confluence:
+        if effective_score < min_confluence and (unified_ok or confluence_score >= min_confluence):
             errors.append(
                 f"Zone overlap correction: effective confluence score "
                 f"{effective_score} < threshold {min_confluence}. "

@@ -591,13 +591,17 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 else getattr(analysis_obj, "decision_source", None)
             )
             req_slot = resolve_effective_strategy_slot(plan_strat, plan_dec_src)
-            dup_id = await find_open_symbol_conflict(
-                session,
-                symbol=symbol,
-                req_slot=req_slot,
-                direction=decision,
-                is_paper=eff_is_paper,
-                settings=self.settings,
+            dup_id = (
+                await find_open_symbol_conflict(
+                    session,
+                    symbol=symbol,
+                    req_slot=req_slot,
+                    direction=decision,
+                    is_paper=eff_is_paper,
+                    settings=self.settings,
+                )
+                if re_check_open_count > 0
+                else None
             )
             if dup_id is not None:
                 elapsed = (clock.now() - start).total_seconds() * 1000
@@ -620,7 +624,9 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                     elapsed_ms=elapsed,
                 )
 
-            open_exposures = await fetch_open_exposure_positions(session, is_paper=eff_is_paper)
+            open_exposures = (
+                await fetch_open_exposure_positions(session, is_paper=eff_is_paper) if re_check_open_count > 0 else []
+            )
             corr_lim = int(self.settings.get("trading", {}).get("risk", {}).get("correlation_limit", 3) or 3)
             conc_ok, conc_reason = check_single_proposal_concentration(
                 symbol=symbol,
