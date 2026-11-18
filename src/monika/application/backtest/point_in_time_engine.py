@@ -240,7 +240,10 @@ class PointInTimeBacktestEngine:
 
     async def _resolve_trade(self, trade: BacktestTrade, evaluator: OutcomeEvaluator) -> float:
         """Evaluate a single trade outcome and update equity. Returns dollar PnL."""
-        eval_kwargs = self._evaluation_kwargs_for_trade(trade)
+        eval_kwargs = self._evaluation_kwargs_for_trade(
+            trade,
+            decision_mode=str(getattr(self, "_active_decision_mode", "") or "").lower(),
+        )
         outcome = await evaluator.evaluate_trade(trade, apply_costs=True, **eval_kwargs)
         trade.exit_time = outcome["exit_time"]
         trade.exit_price = outcome["exit_price"]
@@ -624,6 +627,27 @@ class PointInTimeBacktestEngine:
                             continue
                         if sig.stop_loss is None or sig.take_profit is None:
                             continue
+
+                        compat_regimes = getattr(strat_obj, "compatible_regimes", None)
+                        if compat_regimes and "ALL" not in compat_regimes:
+                            try:
+                                from monika.application.analysis.calculators.regime_classifier import (
+                                    classify_market_regime,
+                                )
+
+                                reg_info = await classify_market_regime(
+                                    session, symbol, eff_settings, as_of=current_time
+                                )
+                                reg_name = str((reg_info or {}).get("regime") or "")
+                                if reg_name:
+                                    if isinstance(sig.meta, dict) and not sig.meta.get("regime"):
+                                        sig.meta["regime"] = reg_name
+                                    if hasattr(
+                                        strat_obj, "is_regime_compatible"
+                                    ) and not strat_obj.is_regime_compatible(reg_name):
+                                        continue
+                            except Exception:
+                                pass
 
                         entry_price = float(sig.entry_price or 0.0)
                         if entry_price <= 0.0:
