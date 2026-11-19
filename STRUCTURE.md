@@ -2552,7 +2552,9 @@ Monika/
 │   │   ├── test_audit_execution_path_remediation.py
 │   │   ├── test_broker_plugins.py
 │   │   ├── test_broker_registry.py
+│   │   ├── test_broker_safety_invariants.py
 │   │   ├── test_ea_bridge.py
+│   │   ├── test_ea_bridge_contract.py
 │   │   ├── test_ea_watchdog.py
 │   │   ├── test_effect_gate.py
 │   │   ├── test_execution_broker_routing.py
@@ -3349,4 +3351,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 313 | **Total Tracked Files**: 3006
+**Total Tracked Directories**: 313 | **Total Tracked Files**: 3008

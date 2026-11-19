@@ -7,10 +7,12 @@ from monika.infrastructure.brokers.broker_adapter import (
     MT5LiveAdapter,
     SimulatedBrokerAdapter,
 )
+from monika.infrastructure.brokers.ibkr_adapter import IBKRBrokerAdapter
 from monika.infrastructure.brokers.mt5_client import MT5Client
 
 __all__ = [
     "BrokerAdapter",
+    "IBKRBrokerAdapter",
     "MT5LiveAdapter",
     "SimulatedBrokerAdapter",
     "MT5Client",

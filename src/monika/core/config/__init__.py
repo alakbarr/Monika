@@ -19,6 +19,7 @@ from monika.core.config.migrations import (
 from monika.core.config.schemas import (
     DatabaseConfig,
     ExecutionConfig,
+    IBKRConfig,
     IndicatorsConfig,
     LLMConfig,
     MemorySupervisorConfig,
@@ -60,6 +61,7 @@ __all__ = [
     "TelegramConfig",
     "MemorySupervisorConfig",
     "ExecutionConfig",
+    "IBKRConfig",
     "IndicatorsConfig",
     "LLMConfig",
     "SchedulerConfig",

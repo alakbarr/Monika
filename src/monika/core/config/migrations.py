@@ -115,7 +115,7 @@ def _cleanup_legacy_keys(settings: dict[str, Any]) -> list[str]:
 
     exec_sec = settings.get("execution")
     if isinstance(exec_sec, dict):
-        for dead_key in ("broker", "ibkr"):
+        for dead_key in ("broker",):
             if dead_key in exec_sec:
                 exec_sec.pop(dead_key, None)
                 cleaned.append(f"Removed deprecated 'execution.{dead_key}'")

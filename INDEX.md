@@ -428,6 +428,7 @@
   - `class CostTrackingConfig(SubscriptableConfig)`
   - `class LLMConfig(SubscriptableConfig)`
   - `class SchedulerConfig(SubscriptableConfig)`
+  - `class IBKRConfig(SubscriptableConfig)`: Interactive Brokers TWS / IB Gateway configuration (paper port 7497 default, live blocked by default).
   - `class ExecutionConfig(SubscriptableConfig)`
   - `class IndicatorsConfig(SubscriptableConfig)`
   - `class PositionReviewConfig(SubscriptableConfig)`
@@ -10988,20 +10989,36 @@
 - **Top-Level Functions**:
   - `create_broker_adapter_from_settings(settings: Optional[dict[str, Any]]) -> Optional[BrokerAdapter]`: Canonical factory for instantiating BrokerAdapter based on execution configuration.
 
-#### `ibkr_adapter.py` - *Interactive Brokers (IBKR) Execution Adapter (Async).*
+#### `ibkr_adapter.py` - *Interactive Brokers Execution Adapter (Async, Fail-Closed).*
 - **Path**: [`src/monika/infrastructure/brokers/ibkr_adapter.py`](src/monika/infrastructure/brokers/ibkr_adapter.py)
 - **Classes**:
-  - `class IBKRBrokerAdapter(BrokerAdapter)`: Interactive Brokers execution adapter wrapping TWS / IB Gateway via ib_insync.
-    - `__init__(host: str, port: int, client_id: int, ...)`
-    - `async connect() -> bool` - *Connect to TWS or IB Gateway.*
-    - `async disconnect() -> None` - *Disconnect from TWS/IB Gateway.*
-    - `async get_tick(symbol: str) -> dict` - *Fetch latest tick quote.*
-    - `async submit_order(order: Any) -> dict` - *Submit order to IBKR.*
-    - `async cancel_order(client_order_id: str) -> bool` - *Cancel an active order.*
-    - `async get_orders(symbol: Optional[str]) -> List[dict]` - *Return list of pending orders.*
-    - `async get_positions() -> List[dict]` - *Return open positions.*
-    - `async get_account_info() -> dict` - *Return account financial status.*
-    - `async close_position(ticket: int, lots: Optional[float]) -> dict` - *Close an open position by submitting opposite order.*
+  - `class IBKRClientProtocol(Protocol)`: Minimal structural protocol satisfied by ``ib_async.IB``, ``ib_insync.IB``, and test doubles.
+    - `isConnected() -> bool`
+    - `async connectAsync(host: str, port: int, clientId: int, ...) -> Any`
+    - `disconnect() -> Any`
+    - `managedAccounts() -> list[str]`
+    - `async qualifyContractsAsync() -> list[Any]`
+    - `reqMktData(contract: Any, genericTickList: str, snapshot: bool, ...) -> Any`
+    - `cancelMktData(contract: Any) -> Any`
+    - `placeOrder(contract: Any, order: Any) -> Any`
+    - `cancelOrder(order: Any) -> Any`
+    - `openTrades() -> list[Any]`
+    - `positions(account: str) -> list[Any]`
+    - `accountSummary(account: str) -> list[Any]`
+  - `class IBKRBrokerAdapter(BrokerAdapter)`: Production Interactive Brokers execution adapter with fail-closed port & bracket guards.
+    - `__init__(host: str, port: int, client_id: int, ...) -> None`
+    - `validate_port_safety() -> None` - *Fail closed if configured with a live port unless ``allow_live_ports=True``.*
+    - `async is_connected() -> bool` - *Return True iff connected state and underlying IB client report active connection.*
+    - `async ensure_connected() -> bool` - *Ensure an active TWS / IB Gateway session, connecting if necessary.*
+    - `async connect() -> bool` - *Connect to TWS or IB Gateway with fail-closed live-port protection.*
+    - `async disconnect() -> None` - *Cancel all active market data subscriptions and cleanly disconnect from TWS/IB Gateway.*
+    - `async get_tick(symbol: str) -> dict[str, Any]` - *Fetch latest tick quote with bounded subscription lifecycle and strict quote validation.*
+    - `async submit_order(order: Any) -> dict[str, Any]` - *Submit order with fail-closed bracket SL enforcement, lot quantization, and real fill wait.*
+    - `async cancel_order(client_order_id: str) -> bool` - *Cancel an active order by numeric orderId/permId or client_order_id orderRef.*
+    - `async get_orders(symbol: Optional[str]) -> list[dict[str, Any]]` - *Return list of active pending orders.*
+    - `async get_positions() -> list[dict[str, Any]]` - *Return open positions with cross-process deterministic positive tickets.*
+    - `async get_account_info() -> dict[str, Any]` - *Return finite float account metrics with fail-closed zero values when disconnected.*
+    - `async close_position(ticket: int, lots: Optional[float]) -> dict[str, Any]` - *Close an open position by submitting a reduce-only opposite market order.*
 
 #### `idempotency_guard.py` - *File: execution/idempotency_guard.py*
 - **Path**: [`src/monika/infrastructure/brokers/idempotency_guard.py`](src/monika/infrastructure/brokers/idempotency_guard.py)
@@ -11126,7 +11143,7 @@
     - `last_stale_seconds() -> int`
     - `check_now() -> tuple[bool, int]` - *Immediately inspects EA heartbeat freshness.*
     - `async run_forever() -> None` - *Runs the periodic watchdog loop.*
-    - `stop() -> None` - *Signals watchdog loop to terminate.*
+    - `stop() -> None` - *Signals watchdog loop to terminate cleanly across threads.*
 
 ### Folder: `src/monika/infrastructure/brokers/mt5` <a id="folder-srcmonikainfrastructurebrokersmt5"></a>
 

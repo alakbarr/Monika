@@ -347,6 +347,17 @@ execution:
   mt5_common_dir: ''
   mt5_linux_host: 127.0.0.1
   mt5_linux_port: 18812
+  ibkr:
+    enabled: false
+    host: 127.0.0.1
+    port: 7497
+    client_id: 1
+    account: ''
+    timeout_seconds: 15.0
+    fill_wait_timeout_seconds: 10.0
+    allow_live_ports: false
+    require_bracket_sl: true
+    max_active_tickers: 32
 paper_trading:
   enabled: true
   initial_balance: 10000.0

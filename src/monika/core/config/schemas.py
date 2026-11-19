@@ -267,6 +267,21 @@ class SchedulerConfig(SubscriptableConfig):
     )
 
 
+class IBKRConfig(SubscriptableConfig):
+    """Interactive Brokers TWS / IB Gateway configuration (paper port 7497 default, live blocked by default)."""
+
+    enabled: bool = False
+    host: str = "127.0.0.1"
+    port: int = Field(default=7497, ge=1, le=65535)
+    client_id: int = Field(default=1, ge=0, le=999999)
+    account: str = ""
+    timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+    fill_wait_timeout_seconds: float = Field(default=10.0, ge=0.5, le=120.0)
+    allow_live_ports: bool = False
+    require_bracket_sl: bool = True
+    max_active_tickers: int = Field(default=32, ge=1, le=100)
+
+
 class ExecutionConfig(SubscriptableConfig):
     max_price_staleness_seconds: int | None = Field(default=120, ge=5, le=3600)
     max_analysis_age_for_execute_minutes: int | None = Field(default=30, ge=1, le=1440)
@@ -280,6 +295,7 @@ class ExecutionConfig(SubscriptableConfig):
     mt5_linux_port: int | None = Field(default=18812, ge=1024, le=65535)
     max_spread_multiplier: dict[str, Any] | None = None
     force_live_override: bool | None = False
+    ibkr: IBKRConfig | None = None
 
 
 class IndicatorsConfig(SubscriptableConfig):
