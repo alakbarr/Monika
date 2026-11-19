@@ -168,6 +168,42 @@ def get_canonical_db_path() -> Path:
     return (base_data_dir / "monika.db").resolve()
 
 
+def resolve_effective_database_url(settings: Optional[dict[str, Any]] = None) -> str:
+    """Resolve the normalized async SQLAlchemy URL for runtime, trial SQLite, backup, and Alembic."""
+    tier = get_tier()
+    env_url = os.getenv("DATABASE_URL")
+    cfg_url = ((settings or {}).get("database") or {}).get("url") if isinstance(settings, dict) else None
+
+    if is_running_under_test_suite() and env_url:
+        db_url = env_url
+    elif cfg_url and isinstance(cfg_url, str) and cfg_url.strip():
+        db_url = cfg_url.strip()
+    elif tier == "trial":
+        db_path = get_canonical_db_path()
+        db_url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
+    else:
+        db_url = env_url or get_database_url()
+
+    if db_url.startswith("sqlite://") and not db_url.startswith("sqlite+"):
+        db_url = db_url.replace("sqlite://", "sqlite+aiosqlite://", 1)
+    elif db_url.startswith("postgresql://") and not db_url.startswith("postgresql+"):
+        db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
+
+    if "sqlite" in db_url and ":memory:" not in db_url and not is_running_under_test_suite():
+        for prefix in [
+            "sqlite+aiosqlite:///data/monika.db",
+            "sqlite+aiosqlite:///monika.db",
+            "sqlite+aiosqlite:///./data/monika.db",
+            "sqlite+aiosqlite:///./monika.db",
+        ]:
+            if db_url == prefix:
+                db_url = f"sqlite+aiosqlite:///{get_canonical_db_path().as_posix()}"
+                break
+
+    verify_safe_database_url(db_url)
+    return db_url
+
+
 def get_engine():
     """Lazy engine factory with connection pooling (thread-safe)."""
     global engine, _engine_loop, _async_session_factory
@@ -180,43 +216,19 @@ def get_engine():
         if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
             with _engine_lock:
                 if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
-                    try:
-                        engine.sync_engine.pool = engine.sync_engine.pool.recreate()
-                    except Exception:
-                        engine = None
-                    _engine_loop = current_loop if engine is not None else None
+                    old_engine = engine
+                    engine = None
+                    _engine_loop = None
                     _async_session_factory = None
+                    try:
+                        old_engine.sync_engine.dispose(close=True)
+                    except Exception:
+                        pass
 
     if engine is None:
         with _engine_lock:
             if engine is None:
-                tier = get_tier()
-                env_url = os.getenv("DATABASE_URL")
-                if is_running_under_test_suite() and env_url:
-                    db_url = env_url
-                elif tier == "trial":
-                    db_path = get_canonical_db_path()
-                    db_url = f"sqlite+aiosqlite:///{db_path.as_posix()}"
-                else:
-                    db_url = env_url or get_database_url()
-                if db_url.startswith("sqlite://") and not db_url.startswith("sqlite+"):
-                    db_url = db_url.replace("sqlite://", "sqlite+aiosqlite://", 1)
-                elif db_url.startswith("postgresql://") and not db_url.startswith("postgresql+"):
-                    db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
-
-                # Normalize relative SQLite paths to canonical absolute path unless test/in-memory
-                if "sqlite" in db_url and ":memory:" not in db_url and not is_running_under_test_suite():
-                    for prefix in [
-                        "sqlite+aiosqlite:///data/monika.db",
-                        "sqlite+aiosqlite:///monika.db",
-                        "sqlite+aiosqlite:///./data/monika.db",
-                        "sqlite+aiosqlite:///./monika.db",
-                    ]:
-                        if db_url == prefix:
-                            db_url = f"sqlite+aiosqlite:///{get_canonical_db_path().as_posix()}"
-                            break
-
-                verify_safe_database_url(db_url)
+                db_url = resolve_effective_database_url()
                 cfg_db: dict[str, Any] = {}
                 try:
                     from monika.core.config.settings import load_settings
@@ -287,6 +299,7 @@ def get_engine():
                         except Exception:
                             pass
                         cursor = dbapi_connection.cursor()
+                        cursor.execute("PRAGMA foreign_keys=ON")
                         cursor.execute("PRAGMA journal_mode=WAL")
                         cursor.execute("PRAGMA busy_timeout=60000")
                         cursor.execute("PRAGMA synchronous=NORMAL")
@@ -322,9 +335,15 @@ def get_sessionmaker():
     if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
         with _engine_lock:
             if _engine_loop is not None and current_loop is not None and _engine_loop is not current_loop:
+                old_engine = engine
                 _async_session_factory = None
                 engine = None
                 _engine_loop = None
+                if old_engine is not None:
+                    try:
+                        old_engine.sync_engine.dispose(close=True)
+                    except Exception:
+                        pass
 
     if _async_session_factory is None:
         eng = get_engine()
@@ -483,7 +502,6 @@ async def get_write_session() -> AsyncGenerator[AsyncSession, None]:
     if is_sqlite:
         async with _get_write_lock():
             async with get_session() as session:
-                await session.connection(execution_options={"immediate_write": True})
                 try:
                     yield session
                     await session.commit()
@@ -600,7 +618,7 @@ async def transactional_advisory_lock(
         lock = _IN_MEMORY_EXECUTION_LOCKS.setdefault((loop, numeric_key), asyncio.Lock())
         async with lock:
             from monika.core.paths import get_data_dir
-            from monika.infrastructure.database.session_db_wal import FileLockGuard
+            from monika.core.primitives.file_lock import FileLockGuard
 
             lock_dir = get_data_dir() / "locks"
             lock_dir.mkdir(parents=True, exist_ok=True)

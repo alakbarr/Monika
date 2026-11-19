@@ -172,16 +172,41 @@ def get_runtime_playbooks_dir() -> Path:
     return p
 
 
+def get_state_dir() -> Path:
+    """Return canonical ADR-004 runtime auxiliary SQLite state directory (``<data_dir>/state``)."""
+    state_dir = get_data_dir() / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    return state_dir
+
+
+def get_session_db_path() -> Path:
+    """Return canonical ADR-004 path for ``session_db.sqlite``."""
+    return get_state_dir() / "session_db.sqlite"
+
+
+def get_checkpoints_db_path() -> Path:
+    """Return canonical ADR-004 path for LangGraph ``checkpoints.sqlite``."""
+    return get_state_dir() / "checkpoints.sqlite"
+
+
+def get_harness_state_db_path() -> Path:
+    """Return canonical ADR-004 path for ``harness_state.db``."""
+    return get_state_dir() / "harness_state.db"
+
+
 def atomic_write_text(target: Union[str, Path], content: str, encoding: str = "utf-8", max_retries: int = 3) -> None:
     """
-    Atomically writes text using a temporary file and os.replace with backoff retry.
+    Atomically writes text using a temporary file, fsync, and os.replace with backoff retry.
     Prevents 0-byte truncation poisoning and Windows WinError 32 file lock conflicts.
     """
     target_path = Path(target).resolve()
     target_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target_path.parent / f".tmp_{uuid.uuid4().hex}"
     try:
-        tmp_path.write_text(content, encoding=encoding)
+        with open(tmp_path, "w", encoding=encoding) as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
         for attempt in range(max_retries):
             try:
                 os.replace(tmp_path, target_path)

@@ -27,9 +27,11 @@ from typing import Any, ContextManager, Dict, Generator, List, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.Database.SessionDbWal")
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir, get_session_db_path
+from monika.core.primitives.file_lock import FileLockGuard
+from monika.infrastructure.database.sqlite_wal import apply_sqlite_pragmas_sync, migrate_legacy_sqlite_file
 
-DEFAULT_SESSION_DB_PATH = DATA_DIR / "session_db.sqlite"
+DEFAULT_SESSION_DB_PATH = get_session_db_path()
 
 # Pool limits
 _READ_POOL_MAX_PER_INSTANCE = 8
@@ -62,79 +64,7 @@ def check_fd_headroom(reserve: int = _FD_RESERVE_HEADROOM) -> bool:
     return True
 
 
-class FileLockGuard:
-    """
-    Cross-platform file locking guard for exclusive database operations.
-    Supports Windows (msvcrt), Linux Open File Description locks (fcntl.F_OFD_SETLK),
-    and standard POSIX advisory locks (fcntl.flock).
-    """
-
-    def __init__(self, lock_path: Path, timeout: float = 5.0):
-        self.lock_path = lock_path
-        self.timeout = timeout
-        self._fd: Optional[int] = None
-
-    def __enter__(self) -> FileLockGuard:
-        start_time = time.time()
-        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-        self._fd = os.open(str(self.lock_path), os.O_CREAT | os.O_RDWR)
-
-        while True:
-            try:
-                if sys.platform == "win32":
-                    import msvcrt
-
-                    # Lock 1 byte at position 0 non-blocking
-                    os.lseek(self._fd, 0, os.SEEK_SET)
-                    msvcrt.locking(self._fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    # Prefer Open File Description (OFD) locks if available on modern Linux
-                    if hasattr(fcntl, "F_OFD_SETLK"):
-                        import struct
-
-                        # struct flock: l_type (F_WRLCK=1), l_whence (SEEK_SET=0), l_start=0, l_len=0
-                        lockdata = struct.pack("hhqqi", fcntl.F_WRLCK, os.SEEK_SET, 0, 0, 0)
-                        fcntl.fcntl(self._fd, fcntl.F_OFD_SETLK, lockdata)
-                    else:
-                        fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except BlockingIOError, OSError:
-                if time.time() - start_time >= self.timeout:
-                    if self._fd is not None:
-                        os.close(self._fd)
-                        self._fd = None
-                    raise TimeoutError(f"Could not acquire lock on {self.lock_path} within {self.timeout}s")
-                time.sleep(0.05)
-
-    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
-        if self._fd is not None:
-            try:
-                if sys.platform == "win32":
-                    import msvcrt
-
-                    try:
-                        os.lseek(self._fd, 0, os.SEEK_SET)
-                        msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
-                    except OSError:
-                        pass
-                else:
-                    import fcntl
-
-                    try:
-                        if hasattr(fcntl, "F_OFD_SETLK"):
-                            import struct
-
-                            unlockdata = struct.pack("hhqqi", fcntl.F_UNLCK, os.SEEK_SET, 0, 0, 0)
-                            fcntl.fcntl(self._fd, fcntl.F_OFD_SETLK, unlockdata)
-                        else:
-                            fcntl.flock(self._fd, fcntl.LOCK_UN)
-                    except OSError:
-                        pass
-            finally:
-                os.close(self._fd)
-                self._fd = None
+# FileLockGuard moved to monika.core.primitives.file_lock (re-exported here for callers).
 
 
 class SessionDbReadPool:
@@ -156,23 +86,30 @@ class SessionDbReadPool:
         global _PROCESS_ACTIVE_READERS
         with _PROCESS_ACTIVE_READERS_LOCK:
             if _PROCESS_ACTIVE_READERS >= _READ_POOL_PROCESS_MAX:
-                logger.warning(f"[SessionDbReadPool] Process-wide reader limit ({_READ_POOL_PROCESS_MAX}) reached.")
+                raise RuntimeError(
+                    f"[SessionDbReadPool] Process-wide reader ceiling ({_READ_POOL_PROCESS_MAX}) reached."
+                )
             if not check_fd_headroom():
                 logger.warning("[SessionDbReadPool] FD headroom critical; reader connection might fail.")
             _PROCESS_ACTIVE_READERS += 1
 
-        conn = sqlite3.connect(
-            str(self.db_path),
-            timeout=30.0,
-            check_same_thread=False,
-        )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only = ON;")
-        conn.execute("PRAGMA busy_timeout = 30000;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-        with self._lock:
-            self._all_conns.add(conn)
-        return conn
+        try:
+            conn = sqlite3.connect(
+                str(self.db_path),
+                timeout=30.0,
+                check_same_thread=False,
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only = ON;")
+            conn.execute("PRAGMA busy_timeout = 30000;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
+            with self._lock:
+                self._all_conns.add(conn)
+            return conn
+        except Exception:
+            with _PROCESS_ACTIVE_READERS_LOCK:
+                _PROCESS_ACTIVE_READERS = max(0, _PROCESS_ACTIVE_READERS - 1)
+            raise
 
     @contextlib.contextmanager
     def acquire_reader(self, timeout: float = 5.0) -> Generator[sqlite3.Connection, None, None]:
@@ -184,10 +121,17 @@ class SessionDbReadPool:
         try:
             conn = self._pool.get_nowait()
         except queue.Empty:
+            can_allocate = False
             with self._lock:
                 if self._allocated < self.max_connections:
+                    can_allocate = True
+            if can_allocate:
+                try:
                     conn = self._create_connection()
-                    self._allocated += 1
+                    with self._lock:
+                        self._allocated += 1
+                except RuntimeError as limit_err:
+                    logger.debug(f"[SessionDbReadPool] {limit_err}; waiting for pooled reader release.")
 
         if conn is None:
             try:
@@ -208,12 +152,16 @@ class SessionDbReadPool:
 
     def _close_conn(self, conn: sqlite3.Connection) -> None:
         global _PROCESS_ACTIVE_READERS
+        with self._lock:
+            already_tracked = conn in self._all_conns
+            if not already_tracked:
+                return
+            self._all_conns.discard(conn)
+            self._allocated = max(0, self._allocated - 1)
         try:
             conn.close()
         except Exception:
             pass
-        with self._lock:
-            self._all_conns.discard(conn)
         with _PROCESS_ACTIVE_READERS_LOCK:
             _PROCESS_ACTIVE_READERS = max(0, _PROCESS_ACTIVE_READERS - 1)
 
@@ -237,7 +185,11 @@ class SessionDbWal:
     """Thread-safe SQLite database manager running in WAL mode with read pooling."""
 
     def __init__(self, db_path: Optional[Path] = None, enable_read_pool: bool = True):
-        self.db_path = db_path or DEFAULT_SESSION_DB_PATH
+        if db_path is not None:
+            self.db_path = Path(db_path)
+        else:
+            canonical = get_session_db_path()
+            self.db_path = migrate_legacy_sqlite_file(canonical, [get_data_dir() / "session_db.sqlite"])
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.lock_path = self.db_path.with_suffix(".lock")
         self._local = threading.local()
@@ -266,12 +218,8 @@ class SessionDbWal:
                 check_same_thread=False,
             )
             conn.row_factory = sqlite3.Row
-            # Configure high-performance WAL pragmas
-            conn.execute("PRAGMA journal_mode = WAL;")
-            conn.execute("PRAGMA busy_timeout = 30000;")
-            conn.execute("PRAGMA synchronous = NORMAL;")
-            conn.execute("PRAGMA journal_size_limit = 67108864;")  # 64MB WAL ceiling
-            conn.execute("PRAGMA foreign_keys = ON;")
+            # Configure high-performance WAL pragmas via canonical helper
+            apply_sqlite_pragmas_sync(conn, busy_timeout_ms=30000)
             conn.execute("PRAGMA cache_size = -64000;")  # 64MB page cache
             if sys.platform == "darwin":
                 try:
@@ -353,6 +301,21 @@ class SessionDbWal:
             except sqlite3.OperationalError:
                 pass
 
+    def touch_session(self, session_id: str) -> None:
+        """Update session updated_at timestamp without altering existing title or metadata_json."""
+        conn = self.get_connection()
+        now = time.time()
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO sessions (session_id, title, created_at, updated_at, root_session_id, metadata_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    updated_at = excluded.updated_at;
+                """,
+                (session_id, "Session", now, now, session_id, "{}"),
+            )
+
     def create_or_touch_session(
         self,
         session_id: str,
@@ -364,6 +327,7 @@ class SessionDbWal:
     ) -> None:
         conn = self.get_connection()
         now = time.time()
+        serialized_meta = json.dumps(metadata) if metadata is not None else None
         with conn:
             conn.execute(
                 """
@@ -374,11 +338,11 @@ class SessionDbWal:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(session_id) DO UPDATE SET
                     updated_at = excluded.updated_at,
-                    title = COALESCE(excluded.title, sessions.title),
+                    title = CASE WHEN ? IS NOT NULL THEN excluded.title ELSE sessions.title END,
                     parent_session_id = COALESCE(excluded.parent_session_id, sessions.parent_session_id),
                     root_session_id = COALESCE(excluded.root_session_id, sessions.root_session_id),
                     end_reason = COALESCE(excluded.end_reason, sessions.end_reason),
-                    metadata_json = COALESCE(excluded.metadata_json, sessions.metadata_json);
+                    metadata_json = CASE WHEN ? IS NOT NULL THEN excluded.metadata_json ELSE sessions.metadata_json END;
             """,
                 (
                     session_id,
@@ -388,7 +352,9 @@ class SessionDbWal:
                     parent_session_id,
                     root_session_id or session_id,
                     end_reason,
-                    json.dumps(metadata or {}),
+                    serialized_meta if serialized_meta is not None else "{}",
+                    title,
+                    serialized_meta,
                 ),
             )
 
@@ -401,7 +367,7 @@ class SessionDbWal:
         carrier_marker: Optional[str] = None,
         active: int = 1,
     ) -> int:
-        self.create_or_touch_session(session_id)
+        self.touch_session(session_id)
         conn = self.get_connection()
         now = time.time()
         with conn:
@@ -454,7 +420,7 @@ class SessionDbWal:
             SELECT row_id, session_id, role, content, carrier_marker, created_at, turn_ordinal, active
             FROM session_messages
             {where_clause}
-            ORDER BY row_id ASC;
+            ORDER BY turn_ordinal ASC, row_id ASC;
         """
         if self._read_pool:
             with self._read_pool.acquire_reader() as conn:
@@ -538,14 +504,24 @@ class SessionDbWal:
             return (int(res[0]), int(res[1]), int(res[2])) if res else (0, 0, 0)
 
     def vacuum_into(self, destination: Path) -> None:
-        """Atomic hot backup to a standalone SQLite database file."""
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.exists():
-            destination.unlink()
+        """Atomic hot backup to a standalone SQLite database file via staging file and os.replace."""
+        import uuid
+
+        dest = Path(destination).resolve()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_dest = dest.parent / f".vacuum_{uuid.uuid4().hex}_{dest.name}"
         with FileLockGuard(self.lock_path):
-            conn = self.get_connection()
-            dest_str = str(destination.resolve()).replace("'", "''")
-            conn.execute(f"VACUUM INTO '{dest_str}';")
+            try:
+                conn = self.get_connection()
+                tmp_str = str(tmp_dest).replace("'", "''")
+                conn.execute(f"VACUUM INTO '{tmp_str}';")
+                os.replace(tmp_dest, dest)
+            finally:
+                if tmp_dest.exists():
+                    try:
+                        tmp_dest.unlink()
+                    except OSError:
+                        pass
 
     def close(self) -> None:
         """Close connection and connection pool."""

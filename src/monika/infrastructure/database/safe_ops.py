@@ -148,51 +148,34 @@ async def with_db_retry(
     raise RuntimeError(f"with_db_retry [{label}] exhausted retries without result")
 
 
-async def safe_commit(session: AsyncSession, label: str = "commit", max_retries: int = 3) -> bool:
+async def safe_commit(session: AsyncSession, label: str = "commit") -> bool:
     """Commit an active transaction with guaranteed automatic rollback on failure.
 
     Guarantees clean rollback and expunge on failure, preventing PendingRollbackError cascades.
-    Automatically retries on transient SQLite lock collisions before rolling back.
+    Callers requiring full-transaction retries on SQLite lock collisions should wrap
+    their unit of work with :func:`with_db_retry`.
 
     Returns:
         True if commit succeeded, False if failed and rolled back.
     """
-    for attempt in range(max(1, max_retries)):
+    try:
+        await session.commit()
+        return True
+    except asyncio.CancelledError:
         try:
-            await session.commit()
-            return True
-        except asyncio.CancelledError:
-            try:
-                await asyncio.shield(session.rollback())
-                await _safe_expunge_all(session)
-            except Exception:
-                pass
-            raise
-        except OperationalError as oe:
-            err_msg = str(oe).lower()
-            if any(term in err_msg for term in ("locked", "busy", "timeout")) and attempt < max_retries - 1:
-                delay = min(0.05 * (2**attempt) + random.uniform(0.01, 0.05), 0.5)
-                logger.warning(
-                    f"safe_commit [{label}] lock collision (attempt {attempt + 1}/{max_retries}): {oe}. Retrying in {delay:.3f}s..."
-                )
-                await asyncio.sleep(delay)
-                continue
-            logger.warning(f"safe_commit [{label}] failed: {oe}. Rolling back transaction cleanly.")
-            try:
-                await asyncio.shield(session.rollback())
-                await _safe_expunge_all(session)
-            except Exception as rb_err:
-                logger.error(f"safe_commit [{label}] rollback failed: {rb_err}")
-            return False
-        except Exception as e:
-            logger.warning(f"safe_commit [{label}] failed: {e}. Rolling back transaction cleanly.")
-            try:
-                await asyncio.shield(session.rollback())
-                await _safe_expunge_all(session)
-            except Exception as rb_err:
-                logger.error(f"safe_commit [{label}] rollback failed: {rb_err}")
-            return False
-    return False
+            await asyncio.shield(session.rollback())
+            await _safe_expunge_all(session)
+        except Exception:
+            pass
+        raise
+    except Exception as e:
+        logger.warning(f"safe_commit [{label}] failed: {e}. Rolling back transaction cleanly.")
+        try:
+            await asyncio.shield(session.rollback())
+            await _safe_expunge_all(session)
+        except Exception as rb_err:
+            logger.error(f"safe_commit [{label}] rollback failed: {rb_err}")
+        return False
 
 
 async def safe_upsert(
@@ -209,7 +192,7 @@ async def safe_upsert(
     falling back to check-and-update when dialect is unknown or custom.
     """
     bind = getattr(session, "bind", None) or (session.get_bind() if hasattr(session, "get_bind") else None)
-    dialect_name = getattr(getattr(bind, "dialect", None), "name", None) or "postgresql"
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
 
     cols_to_update = update_cols if update_cols is not None else [k for k in values.keys() if k not in index_elements]
 

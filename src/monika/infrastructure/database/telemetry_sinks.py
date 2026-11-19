@@ -227,40 +227,57 @@ class BatchedTelemetrySink(DbTelemetrySink):
         return None
 
     async def flush(self) -> int:
-        """Flush all pending activities to database in a single transaction."""
-        items: list[_QueuedActivity] = []
-        while not self._queue.empty():
+        """Flush queued activities to database in micro-batches capped by max_batch_size."""
+        async with self._lock:
+            items: list[_QueuedActivity] = []
+            while len(items) < self.max_batch_size and not self._queue.empty():
+                try:
+                    items.append(self._queue.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+
+            if not items:
+                return 0
+
+            from monika.infrastructure.database.db import get_write_session
+            from monika.infrastructure.database.models import ActivityLog
+
+            count = len(items)
             try:
-                items.append(self._queue.get_nowait())
-            except asyncio.QueueEmpty:
-                break
-
-        if not items:
-            return 0
-
-        from monika.infrastructure.database.db import get_write_session
-        from monika.infrastructure.database.models import ActivityLog
-
-        count = len(items)
-        try:
-            async with get_write_session() as sess:
-                entries = [
-                    ActivityLog(
-                        timestamp=item.timestamp,
-                        category=item.category,
-                        description=item.description,
-                        related_id=item.related_id,
-                        actor=item.actor,
-                    )
-                    for item in items
-                ]
-                sess.add_all(entries)
-                await sess.flush()
-            logger.debug(f"[BatchedTelemetrySink] Flushed {count} activity log entries")
-            return count
-        except Exception as e:
-            logger.warning(f"[BatchedTelemetrySink] Batch flush failed: {e}")
-            return 0
+                async with get_write_session() as sess:
+                    entries = [
+                        ActivityLog(
+                            timestamp=item.timestamp,
+                            category=item.category,
+                            description=item.description,
+                            related_id=item.related_id,
+                            actor=item.actor,
+                        )
+                        for item in items
+                    ]
+                    sess.add_all(entries)
+                    await sess.flush()
+                logger.debug(f"[BatchedTelemetrySink] Flushed {count} activity log entries")
+                return count
+            except Exception as e:
+                logger.warning(f"[BatchedTelemetrySink] Batch flush failed (re-queueing {count} items): {e}")
+                # Drain any newer items so failed batch stays at the head, capped at maxsize (drop-oldest on overflow)
+                newer: list[_QueuedActivity] = []
+                while not self._queue.empty():
+                    try:
+                        newer.append(self._queue.get_nowait())
+                    except asyncio.QueueEmpty:
+                        break
+                combined = items + newer
+                maxsize = self._queue.maxsize
+                if maxsize > 0 and len(combined) > maxsize:
+                    combined = combined[-maxsize:]
+                for entry in combined:
+                    try:
+                        self._queue.put_nowait(entry)
+                    except asyncio.QueueFull:
+                        break
+                return 0
 
     async def _flusher_loop(self) -> None:
         while self._running:

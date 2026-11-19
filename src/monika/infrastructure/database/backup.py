@@ -39,16 +39,27 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
     if not backup_cfg.get("enabled", False):
         return {"skipped": True, "reason": "backup_disabled"}
 
-    backup_dir = Path(backup_cfg.get("backup_dir", "backups"))
-    keep_last_n = int(backup_cfg.get("keep_last_n", 7))
-    db_url = os.getenv("DATABASE_URL", "")
+    from monika.core.paths import get_data_dir
+    from monika.infrastructure.database.db import (
+        get_canonical_db_path,
+        get_tier,
+        is_running_under_test_suite,
+        resolve_effective_database_url,
+    )
 
-    if not db_url:
+    raw_dir = backup_cfg.get("backup_dir")
+    backup_dir = Path(raw_dir) if raw_dir else (get_data_dir() / "backups")
+    keep_last_n = int(backup_cfg.get("keep_last_n", 7))
+    explicit_url = os.getenv("DATABASE_URL", "").strip() or (
+        str((settings.get("database") or {}).get("url") or "").strip() if isinstance(settings, dict) else ""
+    )
+
+    if not explicit_url and (is_running_under_test_suite() or get_tier() != "trial"):
         return {"error": "DATABASE_URL not set"}
 
-    if "sqlite" in db_url:
-        from monika.infrastructure.database.db import get_canonical_db_path
+    db_url = resolve_effective_database_url(settings)
 
+    if "sqlite" in db_url:
         clean_url = db_url.replace("sqlite+aiosqlite:///", "").replace("sqlite:///", "")
         sqlite_file = (
             Path(clean_url).resolve() if clean_url and ":memory:" not in clean_url else get_canonical_db_path()
@@ -82,7 +93,7 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
             logger.info(f"SQLite DB backup created: {backup_file} ({file_size_mb:.2f} MB)")
 
             all_backups = sorted(backup_dir.glob("trading_agent_*.db.gz"))
-            if len(all_backups) > keep_last_n:
+            if keep_last_n > 0 and len(all_backups) > keep_last_n:
                 for old_backup in all_backups[:-keep_last_n]:
                     old_backup.unlink()
                     logger.info(f"Old SQLite backup removed: {old_backup}")
@@ -136,15 +147,18 @@ async def create_backup(settings: dict, force: bool = False) -> Dict[str, Any]:
         if returncode != 0:
             raise RuntimeError(f"pg_dump failed: {stderr_str}")
 
-        with gzip.open(backup_file, "wb") as f:
-            f.write(stdout_str.encode("utf-8"))
+        def _write_gz() -> None:
+            with gzip.open(backup_file, "wb") as f:
+                f.write(stdout_str.encode("utf-8"))
+
+        await asyncio.to_thread(_write_gz)
 
         file_size_mb = backup_file.stat().st_size / (1024 * 1024)
         logger.info(f"DB backup created: {backup_file} ({file_size_mb:.1f} MB)")
 
         # Cleanup old backups
         all_backups = sorted(backup_dir.glob("trading_agent_*.sql.gz"))
-        if len(all_backups) > keep_last_n:
+        if keep_last_n > 0 and len(all_backups) > keep_last_n:
             for old_backup in all_backups[:-keep_last_n]:
                 old_backup.unlink()
                 logger.info(f"Old backup removed: {old_backup}")

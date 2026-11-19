@@ -31,8 +31,9 @@ def get_general_budget_roles() -> tuple[str, ...]:
 
 
 class CostTracker:
-    _cached_pause_state = None
-    _cached_pause_time = None
+    _cached_pause_state: Optional[bool] = None
+    _cached_pause_time: Optional[datetime] = None
+    _cached_pause_by_bucket: dict[str, tuple[bool, datetime]] = {}
 
     @staticmethod
     def _resolve_task_provider(role_cfg: Any, model_name: str) -> str:
@@ -167,6 +168,7 @@ class CostTracker:
         """Clear cached budget pause state so updated user limits take effect immediately."""
         cls._cached_pause_state = False
         cls._cached_pause_time = None
+        cls._cached_pause_by_bucket.clear()
 
     @staticmethod
     def _resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]:
@@ -427,6 +429,7 @@ class CostTracker:
                 else:
                     session.add(SystemConfig(key="budget_pause", value="true"))
             await session.commit()
+            CostTracker._cached_pause_by_bucket[bucket] = (True, now)
             if bucket == "trading":
                 CostTracker._cached_pause_state = True
                 CostTracker._cached_pause_time = now
@@ -462,6 +465,7 @@ class CostTracker:
                 logger.info(
                     f"Budget pause auto-cleared [{bucket}]: MTD ${mtd_cost:.4f}/${budget_usd:.2f}, Weekly ${weekly_cost_usd:.4f}/${weekly_budget_usd:.2f}, Daily ${daily_cost_usd:.4f}/${daily_budget_usd:.2f}"
                 )
+            CostTracker._cached_pause_by_bucket[bucket] = (False, now)
             if bucket == "trading":
                 CostTracker._cached_pause_state = False
                 CostTracker._cached_pause_time = now
@@ -525,13 +529,14 @@ class CostTracker:
             latest_cost=latest_cost,
         )
 
-    # Standardized alias
-    evaluate_budget = check_and_update_budget_status
-
     @classmethod
-    def is_budget_paused_cached(cls) -> bool:
-        """Synchronous in-memory check if AI budget is paused."""
-        return bool(cls._cached_pause_state)
+    def is_budget_paused_cached(cls, bucket: str = "trading") -> bool:
+        """Synchronous in-memory check if AI budget is paused for the given bucket."""
+        if bucket == "trading":
+            if cls._cached_pause_state is not None:
+                return bool(cls._cached_pause_state)
+        entry = cls._cached_pause_by_bucket.get(bucket)
+        return bool(entry[0]) if entry is not None else False
 
     @staticmethod
     async def is_budget_paused(

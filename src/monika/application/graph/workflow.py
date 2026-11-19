@@ -370,10 +370,10 @@ def build_trading_graph(db_url: Optional[str] = None, checkpointer: Optional[Any
 
         if checkpointer is None:
             try:
-                from monika.core.paths import get_data_dir
+                from monika.core.paths import get_checkpoints_db_path
                 from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 
-                sqlite_cp_path = str(get_data_dir() / "checkpoints.sqlite")
+                sqlite_cp_path = str(get_checkpoints_db_path())
                 checkpointer = SqliteCheckpointSaver(db_path=sqlite_cp_path)
                 logger.info(f"LangGraph: Resilient SqliteCheckpointSaver created at {sqlite_cp_path}")
             except Exception as e:

@@ -83,13 +83,19 @@ def is_equity_market_closed(dt: datetime) -> bool:
     return mins < (9 * 60 + 30) or mins >= (16 * 60)
 
 
+def _to_utc(dt: datetime) -> datetime:
+    """Normalize naive or tz-aware datetime to UTC."""
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
 def is_forex_market_closed(dt: datetime) -> bool:
     """
     Cek apakah pasar Forex/Komoditas sedang tutup (Weekend).
     Tutup: Jumat 22:00 UTC sampai Minggu 22:00 UTC.
     """
-    weekday = dt.weekday()
-    hour = dt.hour
+    utc_dt = _to_utc(dt)
+    weekday = utc_dt.weekday()
+    hour = utc_dt.hour
     return (weekday == 5) or (weekday == 6 and hour < 22) or (weekday == 4 and hour >= 22)
 
 
@@ -98,8 +104,9 @@ def is_market_reopen_window(dt: datetime) -> bool:
     Jendela pembukaan kembali pasar Forex (Minggu 22:00 UTC - Senin 04:00 UTC).
     Pada jendela ini, bar penutupan Jumat masih menjadi referensi utama sampai bar baru lengkap.
     """
-    weekday = dt.weekday()
-    hour = dt.hour
+    utc_dt = _to_utc(dt)
+    weekday = utc_dt.weekday()
+    hour = utc_dt.hour
     return (weekday == 6 and hour >= 22) or (weekday == 0 and hour < 4)
 
 

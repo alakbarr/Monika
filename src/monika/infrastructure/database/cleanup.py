@@ -319,11 +319,11 @@ async def cleanup_old_data(
 
         # ---- LangGraph Checkpointer Disk Database Pruning ----
         try:
-            from monika.core.paths import BASE_DIR
+            from monika.core.paths import get_checkpoints_db_path
             from monika.infrastructure.database.db import is_running_under_test_suite
             from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 
-            cp_db_path = BASE_DIR / ".agent_state" / "checkpoints.sqlite"
+            cp_db_path = get_checkpoints_db_path()
             if not is_running_under_test_suite() and cp_db_path.exists():
                 checkpointer = SqliteCheckpointSaver(db_path=str(cp_db_path))
                 await checkpointer.aprune_disk_checkpoints(max_threads=50, retention_days=3)
@@ -441,7 +441,7 @@ async def run_post_cleanup_maintenance(engine: Optional[AsyncEngine] = None, for
                         results["operations"].append(f"VACUUM (ANALYZE) {tbl}")
                         logger.info(f"[DBMaintenance] VACUUM (ANALYZE) {tbl} completed.")
                     except Exception as e:
-                        logger.debug(f"[DBMaintenance] VACUUM on {tbl} skipped: {e}")
+                        logger.warning(f"[DBMaintenance] VACUUM on {tbl} skipped: {e}")
                         results["operations"].append(f"SKIP {tbl}: {e}")
             elif dialect_name == "sqlite":
                 try:
@@ -595,9 +595,10 @@ async def reset_paper_trading_history(
 
         # 2. Buat backup file JSON jika diminta
         if create_backup:
+            from monika.core.paths import atomic_write_text, get_data_dir
+
             if not backup_dir:
-                base_dir = os.path.dirname(os.path.abspath(__file__))
-                backup_dir = os.path.join(base_dir, "backups")
+                backup_dir = str(get_data_dir() / "backups")
             os.makedirs(backup_dir, exist_ok=True)
 
             timestamp_str = now.strftime("%Y%m%d_%H%M%S")
@@ -686,8 +687,10 @@ async def reset_paper_trading_history(
                 "flash_crash_blocks": [{c.key: c.value} for c in flash_crash_blocks],
             }
 
-            with open(backup_filepath, "w", encoding="utf-8") as f:
-                json.dump(backup_payload, f, indent=2)
+            import asyncio
+
+            payload_json = json.dumps(backup_payload, indent=2)
+            await asyncio.to_thread(atomic_write_text, backup_filepath, payload_json, "utf-8")
 
             summary["backup_file"] = backup_filepath
             logger.info(f"[ResetPaper] Backup saved to: {backup_filepath}")
@@ -774,8 +777,8 @@ async def reset_paper_trading_history(
                 r.trading_paused = False
             summary["trading_unpaused"] = True
 
-            # Pastikan pause flags sistem di-set false
-            for pkey in ("kill_switch", "system_paused", "budget_pause", "trading_paused", "manual_trading_paused"):
+            # Reset pause flags operasional tanpa menyentuh kill_switch (AGENTS.md §1)
+            for pkey in ("system_paused", "budget_pause", "trading_paused", "manual_trading_paused"):
                 pcfg = (
                     await session.execute(select(SystemConfig).where(SystemConfig.key == pkey))
                 ).scalar_one_or_none()

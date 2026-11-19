@@ -1002,6 +1002,7 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── credential_vault.py
 │       │   │   ├── env_sanitizer.py
+│       │   │   ├── estop.py
 │       │   │   ├── log_redactor.py
 │       │   │   ├── nt_guard.py
 │       │   │   ├── prompt_injection_scanner.py
@@ -1586,6 +1587,7 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── analysis.py
 │       │   │   │   ├── base.py
+│       │   │   │   ├── benchmark.py
 │       │   │   │   ├── market.py
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── news.py
@@ -1653,7 +1655,6 @@ Monika/
 │       │   ├── graph/
 │       │   │   ├── checkpointers/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── dual_checkpointer.py
 │       │   │   │   └── sqlite_checkpointer.py
 │       │   │   └── __init__.py
 │       │   ├── llm/
@@ -2592,7 +2593,6 @@ Monika/
 │   │   ├── test_debate_convergence.py
 │   │   ├── test_debate_subgraph.py
 │   │   ├── test_debate_timeout_repro.py
-│   │   ├── test_dual_checkpointer.py
 │   │   ├── test_duplicate_entry_guard.py
 │   │   ├── test_reactive_graph.py
 │   │   ├── test_risk_gate_live_equity.py

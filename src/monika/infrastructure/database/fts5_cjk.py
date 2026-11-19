@@ -107,37 +107,44 @@ class Fts5SessionSearch:
                         tokenize='unicode61'
                     );
                 """)
-                # Automatic synchronization triggers
+                # Automatic synchronization triggers (dropped & rebuilt to enforce active filtering)
+                self.conn.execute("DROP TRIGGER IF EXISTS trg_session_messages_fts_ad;")
+                self.conn.execute("DROP TRIGGER IF EXISTS trg_session_messages_fts_ai;")
+                self.conn.execute("DROP TRIGGER IF EXISTS trg_session_messages_fts_au;")
                 self.conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS trg_session_messages_fts_ad AFTER DELETE ON session_messages BEGIN
+                    CREATE TRIGGER trg_session_messages_fts_ad AFTER DELETE ON session_messages BEGIN
                         DELETE FROM session_messages_fts WHERE row_id = old.row_id;
                     END;
                 """)
                 self.conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS trg_session_messages_fts_ai AFTER INSERT ON session_messages BEGIN
+                    CREATE TRIGGER trg_session_messages_fts_ai AFTER INSERT ON session_messages
+                    WHEN new.active IS NULL OR new.active = 1
+                    BEGIN
                         INSERT INTO session_messages_fts(row_id, session_id, role, search_tokens)
                         VALUES (new.row_id, new.session_id, new.role, substr(new.content, 1, 8192));
                     END;
                 """)
                 self.conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS trg_session_messages_fts_au AFTER UPDATE ON session_messages BEGIN
-                        UPDATE session_messages_fts
-                        SET role = new.role, search_tokens = substr(new.content, 1, 8192)
-                        WHERE row_id = new.row_id;
+                    CREATE TRIGGER trg_session_messages_fts_au AFTER UPDATE ON session_messages BEGIN
+                        DELETE FROM session_messages_fts WHERE row_id = old.row_id;
+                        INSERT INTO session_messages_fts(row_id, session_id, role, search_tokens)
+                        SELECT new.row_id, new.session_id, new.role, substr(new.content, 1, 8192)
+                        WHERE new.active IS NULL OR new.active = 1;
                     END;
                 """)
         except sqlite3.OperationalError as e:
             logger.warning(f"[Fts5SessionSearch] FTS5 virtual table init failed: {e}. Will rely on LIKE fallback.")
 
     def index_message(self, row_id: int, session_id: str, role: str, content: str) -> None:
-        """Index a message into FTS5 table with bigram tokenization and 8192 char boundary guard."""
+        """Index a message into FTS5 table without duplicates and with 8192 char boundary guard."""
         truncated_content = content[:8192] if content else ""
         tokens = tokenize_cjk_bigram(truncated_content)
         try:
             with self.conn:
+                self.conn.execute("DELETE FROM session_messages_fts WHERE row_id = ?;", (row_id,))
                 self.conn.execute(
                     """
-                    INSERT OR REPLACE INTO session_messages_fts (row_id, session_id, role, search_tokens)
+                    INSERT INTO session_messages_fts (row_id, session_id, role, search_tokens)
                     VALUES (?, ?, ?, ?);
                 """,
                     (row_id, session_id, role, tokens),
@@ -146,10 +153,12 @@ class Fts5SessionSearch:
             logger.debug(f"[Fts5SessionSearch] Failed to index row {row_id} in FTS5: {e}")
 
     def reindex_all_messages(self) -> int:
-        """Reindex all messages from session_messages into session_messages_fts with 8192 limit."""
+        """Reindex all active messages from session_messages into session_messages_fts with 8192 limit."""
         count = 0
         try:
-            cursor = self.conn.execute("SELECT row_id, session_id, role, content FROM session_messages;")
+            cursor = self.conn.execute(
+                "SELECT row_id, session_id, role, content FROM session_messages WHERE active IS NULL OR active = 1;"
+            )
             rows = cursor.fetchall()
             with self.conn:
                 self.conn.execute("DELETE FROM session_messages_fts;")
@@ -196,17 +205,19 @@ class Fts5SessionSearch:
             fts_query = " AND ".join(f'"{t}"*' for t in terms)
 
             sql = """
-                SELECT row_id, session_id, role, rank
-                FROM session_messages_fts
-                WHERE session_messages_fts MATCH ?
+                SELECT f.row_id, f.session_id, f.role, f.rank
+                FROM session_messages_fts AS f
+                LEFT JOIN session_messages AS m ON m.row_id = f.row_id
+                WHERE f.session_messages_fts MATCH ?
+                  AND (m.row_id IS NULL OR m.active IS NULL OR m.active = 1)
             """
             params: List[Any] = [fts_query]
 
             if session_id:
-                sql += " AND session_id = ?"
+                sql += " AND f.session_id = ?"
                 params.append(session_id)
 
-            sql += " ORDER BY rank LIMIT ?"
+            sql += " ORDER BY f.rank LIMIT ?"
             params.append(limit)
 
             cursor = self.conn.execute(sql, params)
@@ -244,7 +255,7 @@ class Fts5SessionSearch:
         sql = f"""
             SELECT row_id, session_id, role
             FROM session_messages
-            WHERE {where_expr}
+            WHERE {where_expr} AND (active IS NULL OR active = 1)
         """
         if session_id:
             sql += " AND session_id = ?"

@@ -78,33 +78,22 @@ class RepairLedger:
 
     def cleanup_stale_lockfiles(self, max_age_seconds: float = 30.0) -> int:
         """
-        Detects and safely removes orphaned lockfiles left by terminated processes.
+        Inspect static database lockfile without unlinking it.
+
+        FileLockGuard relies on locking byte 0 of the persistent lockfile path; unlinking
+        a static lockfile on POSIX introduces inode-split lock races between concurrent processes.
         """
         lock_path = self.db.lock_path
-        cleaned = 0
         if lock_path.exists():
             try:
-                stat = lock_path.stat()
-                age = time.time() - stat.st_mtime
+                age = time.time() - lock_path.stat().st_mtime
                 if age > max_age_seconds:
-                    # Attempt non-blocking test to verify if any process currently holds the lock
-                    try:
-                        os.remove(lock_path)
-                        cleaned += 1
-                        logger.warning(f"[RepairLedger] Cleaned up stale lockfile '{lock_path}' (age: {age:.1f}s).")
-                        self.record_repair(
-                            session_id=None,
-                            issue_type="STALE_LOCKFILE",
-                            action_taken=f"Removed orphaned lockfile '{lock_path.name}'",
-                            status="RESOLVED",
-                            details={"lock_path": str(lock_path), "age_seconds": round(age, 2)},
-                        )
-                    except (PermissionError, OSError) as exc:
-                        logger.debug(f"[RepairLedger] Lockfile '{lock_path}' is actively held by process: {exc}")
+                    logger.debug(
+                        f"[RepairLedger] Static lockfile '{lock_path}' retained cleanly (age: {age:.1f}s; POSIX-safe)."
+                    )
             except Exception as exc:
-                logger.error(f"[RepairLedger] Failed to inspect lockfile '{lock_path}': {exc}")
-
-        return cleaned
+                logger.debug(f"[RepairLedger] Failed inspecting lockfile '{lock_path}': {exc}")
+        return 0
 
     def detect_and_repair_orphaned_tool_calls(self, session_id: Optional[str] = None) -> int:
         """

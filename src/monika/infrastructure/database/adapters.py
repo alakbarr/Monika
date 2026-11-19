@@ -196,25 +196,23 @@ async def batch_save_news(session, news_list: List[ScrapedNews]) -> int:
 
     saved = 0
     for news in news_list:
-        # Tambahkan suffix/prefix VIX warning
-        if is_high_vix:
-            if news.title and "[HIGH_VIX_WARNING]" not in news.title:
-                news.title = f"[HIGH_VIX_WARNING] {news.title}"
-            elif not news.title:
-                news.title = "[HIGH_VIX_WARNING] No Title"
-
-        # Cek duplikat URL dari in-memory set
+        # Cek duplikat URL dari in-memory set sebelum konversi
         if news.url and news.url[:1000] in existing_urls:
             continue
         if news.url:
             existing_urls.add(news.url[:1000])
 
         model = scraped_news_to_model(news)
+        if is_high_vix and "[HIGH_VIX_WARNING]" not in model.title:
+            model.title = f"[HIGH_VIX_WARNING] {model.title}"[:500]
         session.add(model)
         saved += 1
 
     if saved > 0:
-        await safe_commit(session, label="batch_save_news")
+        committed = await safe_commit(session, label="batch_save_news")
+        if not committed:
+            logger.warning(f"Failed to commit batch of {saved} news items; rolled back.")
+            return 0
         logger.info(f"Saved {saved} news items (skipped {len(news_list) - saved} duplicates)")
 
     return saved
@@ -274,9 +272,10 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
 
             if use_bulk_preload and m_time is not None:
                 candidates = existing_lookup.get((model.currency, model.event_name), [])
-                # Cek rentang 30 menit
+                # Cek rentang 30 menit (normalisasi UTC agar aman terhadap SQLite naive datetime)
                 for cand in candidates:
-                    if cand.event_time is not None and abs(cand.event_time - m_time) <= timedelta(minutes=30):
+                    cand_time = parse_timestamp(cand.event_time)
+                    if cand_time is not None and abs(cand_time - m_time) <= timedelta(minutes=30):
                         existing = cand
                         break
                 # Self-healing: jika tidak ada di 30m, cari di hari yang sama
@@ -284,7 +283,8 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
                     day_min = m_time.replace(hour=0, minute=0, second=0, microsecond=0)
                     day_max = day_min + timedelta(days=1)
                     for cand in candidates:
-                        if cand.event_time is not None and day_min <= cand.event_time < day_max:
+                        cand_time = parse_timestamp(cand.event_time)
+                        if cand_time is not None and day_min <= cand_time < day_max:
                             if cand.event_time is None or (cand.actual is None and model.actual is not None):
                                 cand.event_time = m_time
                             existing = cand
@@ -355,7 +355,10 @@ async def batch_save_calendar(session, events: List[CalendarEvent]) -> int:
             session.add(SystemConfig(key="last_calendar_fetch_at", value=now_utc.isoformat()))
 
     if saved > 0 or updated > 0 or len(events) > 0:
-        await safe_commit(session, label="batch_save_calendar")
+        committed = await safe_commit(session, label="batch_save_calendar")
+        if not committed:
+            logger.warning(f"Failed to commit calendar batch (saved={saved}, updated={updated}); rolled back.")
+            return 0
         if saved > 0 or updated > 0:
             logger.info(
                 f"Saved {saved} new calendar events (skipped/refreshed {len(events) - saved - updated} duplicates, updated {updated})"
@@ -398,7 +401,10 @@ async def batch_save_tweets(session, tweets: List[ScrapedTweet]) -> int:
         saved += 1
 
     if saved > 0:
-        await safe_commit(session, label="batch_save_tweets")
+        committed = await safe_commit(session, label="batch_save_tweets")
+        if not committed:
+            logger.warning(f"Failed to commit {saved} tweets; rolled back.")
+            return 0
         logger.info(f"Saved {saved} tweets (skipped {len(tweets) - saved} duplicates)")
 
     return saved
@@ -414,7 +420,10 @@ async def batch_save_fedwatch(session, meetings: List[FedMeeting]) -> int:
             saved += 1
 
     if saved > 0:
-        await safe_commit(session, label="batch_save_fedwatch")
+        committed = await safe_commit(session, label="batch_save_fedwatch")
+        if not committed:
+            logger.warning(f"Failed to commit {saved} FedWatch records; rolled back.")
+            return 0
         logger.info(f"Saved {saved} FedWatch records")
 
     return saved

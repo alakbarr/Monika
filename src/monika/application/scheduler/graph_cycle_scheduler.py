@@ -46,10 +46,10 @@ class GraphCycleScheduler(CycleScheduler):
         self.execution_service = execution_service
         db_url = os.getenv("DATABASE_URL", "").replace("+asyncpg", "")
         if sys.platform == "win32":
-            from monika.core.paths import get_data_dir
+            from monika.core.paths import get_checkpoints_db_path
             from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 
-            sqlite_cp_path = str(get_data_dir() / "checkpoints.sqlite")
+            sqlite_cp_path = str(get_checkpoints_db_path())
             sqlite_cp = SqliteCheckpointSaver(db_path=sqlite_cp_path)
             self.graph = build_trading_graph(db_url=db_url, checkpointer=sqlite_cp)
             self._checkpointer_ready = True
@@ -181,10 +181,10 @@ class GraphCycleScheduler(CycleScheduler):
             f"Attempting fallback to local SqliteCheckpointSaver."
         )
         try:
-            from monika.core.paths import get_data_dir
+            from monika.core.paths import get_checkpoints_db_path
             from monika.infrastructure.graph.checkpointers.sqlite_checkpointer import SqliteCheckpointSaver
 
-            sqlite_cp_path = str(get_data_dir() / "checkpoints.sqlite")
+            sqlite_cp_path = str(get_checkpoints_db_path())
             self.graph.checkpointer = SqliteCheckpointSaver(db_path=sqlite_cp_path)
             logger.info(f"LangGraph: Resilient SqliteCheckpointSaver fallback active at {sqlite_cp_path}")
         except Exception as fallback_err:

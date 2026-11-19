@@ -238,7 +238,11 @@
   - `get_runtime_skills_dir() -> Path`: Return dynamic runtime skills directory inside DATA_DIR (respecting MONIKA_RUNTIME_DATA_DIR).
   - `get_runtime_strategies_dir() -> Path`: Return dynamic runtime strategies directory inside DATA_DIR.
   - `get_runtime_playbooks_dir() -> Path`: Return dynamic runtime playbooks directory inside runtime skills.
-  - `atomic_write_text(target: Union[str, Path], content: str, encoding: str, ...) -> None`: Atomically writes text using a temporary file and os.replace with backoff retry.
+  - `get_state_dir() -> Path`: Return canonical ADR-004 runtime auxiliary SQLite state directory (``<data_dir>/state``).
+  - `get_session_db_path() -> Path`: Return canonical ADR-004 path for ``session_db.sqlite``.
+  - `get_checkpoints_db_path() -> Path`: Return canonical ADR-004 path for LangGraph ``checkpoints.sqlite``.
+  - `get_harness_state_db_path() -> Path`: Return canonical ADR-004 path for ``harness_state.db``.
+  - `atomic_write_text(target: Union[str, Path], content: str, encoding: str, ...) -> None`: Atomically writes text using a temporary file, fsync, and os.replace with backoff retry.
   - `resolve_data_path(rel_or_name: str) -> Path`: Resolve a filename or sub-path safely inside the canonical data directory.
   - `resolve_config_path(rel_or_name: str) -> Path`: Resolve a config filename safely inside active config/ first, then repo config/.
   - `load_curated_equity_universe_file() -> tuple[frozenset[str], frozenset[str]]`: Load exact & canonical US equity CFD symbols from curated config/universes/us_equities_303.json.
@@ -903,6 +907,20 @@
 - **Path**: [`src/monika/core/security/env_sanitizer.py`](src/monika/core/security/env_sanitizer.py)
 - **Top-Level Functions**:
   - `get_sanitized_environment(base_env: Optional[Dict[str, str]]) -> Dict[str, str]`: Produce a strictly allowlisted environment dictionary for child process execution.
+
+#### `estop.py` - *Emergency Stop (ESTOP) File-Level Sentinel System.*
+- **Path**: [`src/monika/core/security/estop.py`](src/monika/core/security/estop.py)
+- **Classes**:
+  - `class ESTOPActiveError(Exception)`: Raised when an operation is rejected because ESTOP is armed.
+    - `__init__(message: str, reason: str)`
+- **Top-Level Functions**:
+  - `get_estop_file_path() -> Path`: Resolve authoritative path to the ESTOP sentinel file.
+  - `get_estop_candidate_paths() -> list[Path]`: Returns all potential sentinel paths checked for ESTOP state.
+  - `is_estop_active() -> bool`: Check if ESTOP sentinel file is present in any authoritative path.
+  - `get_estop_details() -> Optional[Dict[str, Any]]`: Retrieve metadata stored in the ESTOP sentinel file, if present.
+  - `arm_estop(reason: str, actor: str) -> Path`: Create the ESTOP sentinel file atomically with metadata.
+  - `disarm_estop() -> bool`: Remove all ESTOP sentinel files found across candidate paths.
+  - `check_estop_or_raise(action_label: str) -> None`: Convenience assertion: raises ESTOPActiveError if ESTOP is armed.
 
 #### `log_redactor.py` - *Log Redaction Utility (H7).*
 - **Path**: [`src/monika/core/security/log_redactor.py`](src/monika/core/security/log_redactor.py)
@@ -11880,7 +11898,7 @@
     - `invalidate_cache() -> None` - *Clear cached budget pause state so updated user limits take effect immediately.*
     - `async check_and_update_budget_status(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `async evaluate_budget(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan dan harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
-    - `is_budget_paused_cached() -> bool` - *Synchronous in-memory check if AI budget is paused.*
+    - `is_budget_paused_cached(bucket: str) -> bool` - *Synchronous in-memory check if AI budget is paused for the given bucket.*
     - `async is_budget_paused(session: AsyncSession, settings: dict | None, force_recheck: bool) -> bool` - *Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).*
     - `async clear_budget_pause(session: AsyncSession) -> None` - *Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran).*
     - `async get_rolling_7day_cost(session: AsyncSession) -> dict` - *Mengembalikan metrik pengeluaran 7 hari terakhir berbasis TokenUsageLog (SSOT).*
@@ -11895,6 +11913,7 @@
   - `verify_safe_database_url(url: str) -> None`: Ensure test runner doesn't accidentally connect to production database.
   - `get_tier() -> str`: Detect configured tier via canonical settings resolver with fallback to trial.
   - `get_canonical_db_path() -> Path`: Return absolute canonical database file path for Monika SQLite database.
+  - `resolve_effective_database_url(settings: Optional[dict[str, Any]]) -> str`: Resolve the normalized async SQLAlchemy URL for runtime, trial SQLite, backup, and Alembic.
   - `get_engine()`: Lazy engine factory with connection pooling (thread-safe).
   - `get_sessionmaker()`: Lazy sessionmaker factory bound to engine (thread-safe, loop-aware).
   - `async init_db() -> None`: Initialize database schema via Alembic migrations, falling back to create_all if offline/testing.
@@ -11918,8 +11937,8 @@
 - **Classes**:
   - `class Fts5SessionSearch`: Manages FTS5 virtual table for session messages and search queries.
     - `__init__(conn: sqlite3.Connection)`
-    - `index_message(row_id: int, session_id: str, role: str, ...) -> None` - *Index a message into FTS5 table with bigram tokenization and 8192 char boundary guard.*
-    - `reindex_all_messages() -> int` - *Reindex all messages from session_messages into session_messages_fts with 8192 limit.*
+    - `index_message(row_id: int, session_id: str, role: str, ...) -> None` - *Index a message into FTS5 table without duplicates and with 8192 char boundary guard.*
+    - `reindex_all_messages() -> int` - *Reindex all active messages from session_messages into session_messages_fts with 8192 limit.*
     - `search(query: str, session_id: Optional[str], limit: int) -> List[Dict[str, Any]]` - *Execute full-text search query.*
 - **Top-Level Functions**:
   - `sanitize_fts5_term(term: str) -> str`: Strip special FTS5 query characters to prevent syntax errors.
@@ -11934,7 +11953,7 @@
   - `class RepairLedger`: Manages crash repair diagnostics, automatic state recovery, and persistence audits.
     - `__init__(db: SessionDbWal)`
     - `record_repair(session_id: Optional[str], issue_type: str, action_taken: str, ...) -> int` - *Records an audit trail entry in the repair ledger.*
-    - `cleanup_stale_lockfiles(max_age_seconds: float) -> int` - *Detects and safely removes orphaned lockfiles left by terminated processes.*
+    - `cleanup_stale_lockfiles(max_age_seconds: float) -> int` - *Inspect static database lockfile without unlinking it.*
     - `detect_and_repair_orphaned_tool_calls(session_id: Optional[str]) -> int` - *Repairs unclosed assistant tool calls missing corresponding tool output messages.*
     - `repair_scratchpad_artifacts(session_id: Optional[str]) -> int` - *Detects and repairs corrupted scratchpad payload artifacts or unclosed code fences*
     - `run_all_repairs() -> Dict[str, Any]` - *Executes full repair diagnostics suite and returns summary.*
@@ -11946,7 +11965,7 @@
   - `async safe_db_op(session: AsyncSession, operation: Callable) -> Any`: Execute a DB operation with automatic rollback/savepoint isolation on failure.
   - `async safe_nested_db_op(session: AsyncSession, operation: Callable) -> Any`: Convenience helper: Execute a DB operation isolated inside a SAVEPOINT.
   - `async with_db_retry(operation: Callable[..., Coroutine[Any, Any, T]]) -> T`: Execute an asynchronous database operation with exponential backoff on transient lock collisions.
-  - `async safe_commit(session: AsyncSession, label: str, max_retries: int) -> bool`: Commit an active transaction with guaranteed automatic rollback on failure.
+  - `async safe_commit(session: AsyncSession, label: str) -> bool`: Commit an active transaction with guaranteed automatic rollback on failure.
   - `async safe_upsert(session: AsyncSession, model: type, values: Dict[str, Any], ...) -> None`: Execute an upsert statement compatible with PostgreSQL and SQLite.
   - `async atomic_upsert_system_config(session: AsyncSession, key: str, value: str, ...) -> None`: Atomically upsert a key-value pair in SystemConfig table.
   - `async safe_bulk_upsert(session: AsyncSession, model: type, rows: List[Dict[str, Any]], ...) -> int`: Execute high-throughput Core bulk upsert without ORM identity_map overhead.
@@ -11954,8 +11973,6 @@
 #### `session_db_wal.py` - *High-Performance SQLite WAL Session Database with Bounded Read Pool & Lock Guards.*
 - **Path**: [`src/monika/infrastructure/database/session_db_wal.py`](src/monika/infrastructure/database/session_db_wal.py)
 - **Classes**:
-  - `class FileLockGuard`: Cross-platform file locking guard for exclusive database operations.
-    - `__init__(lock_path: Path, timeout: float)`
   - `class SessionDbReadPool`: Bounded thread-safe read pool for SQLite WAL database.
     - `__init__(db_path: Path, max_connections: int)`
     - `acquire_reader(timeout: float) -> Generator[sqlite3.Connection, None, None]` - *Acquire a read-only connection from the bounded pool.*
@@ -11964,6 +11981,7 @@
     - `__init__(db_path: Optional[Path], enable_read_pool: bool)`
     - `get_connection() -> sqlite3.Connection` - *Get thread-local SQLite read-write connection with optimized WAL pragmas.*
     - `acquire_reader() -> ContextManager[sqlite3.Connection]` - *Context manager for obtaining a read-only pooled connection.*
+    - `touch_session(session_id: str) -> None` - *Update session updated_at timestamp without altering existing title or metadata_json.*
     - `create_or_touch_session(session_id: str, title: Optional[str], metadata: Optional[Dict[str, Any]], ...) -> None`
     - `append_message(session_id: str, role: str, content: str, ...) -> int`
     - `record_tool_execution(session_id: str, turn_ordinal: int, tool_name: str, ...) -> int`
@@ -11972,7 +11990,7 @@
     - `get_tool_records(session_id: str, turn_ordinal: Optional[int]) -> List[Dict[str, Any]]` - *Fetch tool execution records for session.*
     - `get_session(session_id: str) -> Optional[Dict[str, Any]]` - *Fetch session metadata.*
     - `wal_checkpoint(mode: str) -> Tuple[int, int, int]` - *Execute WAL checkpoint (PASSIVE, FULL, RESTART, TRUNCATE) with file lock protection.*
-    - `vacuum_into(destination: Path) -> None` - *Atomic hot backup to a standalone SQLite database file.*
+    - `vacuum_into(destination: Path) -> None` - *Atomic hot backup to a standalone SQLite database file via staging file and os.replace.*
     - `close() -> None` - *Close connection and connection pool.*
 - **Top-Level Functions**:
   - `check_fd_headroom(reserve: int) -> bool`: Check if the host operating system has enough file descriptor headroom.
@@ -11997,6 +12015,9 @@
 #### `sqlite_wal.py`
 - **Path**: [`src/monika/infrastructure/database/sqlite_wal.py`](src/monika/infrastructure/database/sqlite_wal.py)
 - **Top-Level Functions**:
+  - `apply_sqlite_pragmas_sync(conn: sqlite3.Connection, busy_timeout_ms: int) -> None`: Apply standardized WAL, foreign key, and busy timeout PRAGMAs on a sync SQLite connection.
+  - `async apply_sqlite_pragmas_async(conn: Any, busy_timeout_ms: int) -> None`: Apply standardized WAL, foreign key, and busy timeout PRAGMAs on an async aiosqlite connection.
+  - `migrate_legacy_sqlite_file(target: Path, legacy_candidates: Sequence[Path]) -> Path`: Perform a one-time WAL-safe online backup from the first existing legacy SQLite file
   - `get_default_harness_db_path() -> Path`: Return canonical SQLite WAL database path for harness runtime state.
   - `open_wal_connection(db_path: Optional[Path]) -> sqlite3.Connection`: Open a SQLite connection configured with WAL journaling, NORMAL sync,
   - `ensure_harness_wal_schema(conn: sqlite3.Connection) -> None`: Create subagent_runs, task_board, and cron_deliveries tables idempotently.
@@ -12013,7 +12034,7 @@
     - `start() -> None` - *Start the background batch flusher task.*
     - `async stop() -> None` - *Gracefully stop and flush all queued telemetry.*
     - `async persist_activity(category: str, description: str, related_id: Optional[int], ...) -> Optional[int]` - *Dual-lane activity persistence.*
-    - `async flush() -> int` - *Flush all pending activities to database in a single transaction.*
+    - `async flush() -> int` - *Flush queued activities to database in micro-batches capped by max_batch_size.*
 - **Top-Level Functions**:
   - `enable_batched_telemetry(flush_interval_seconds: float) -> BatchedTelemetrySink`: Enable global batched telemetry sink for high-throughput non-stop operation.
   - `async disable_batched_telemetry() -> None`: Disable and flush global batched telemetry sink.
@@ -12046,6 +12067,12 @@
 - **Path**: [`src/monika/infrastructure/database/domain_models/base.py`](src/monika/infrastructure/database/domain_models/base.py)
 - **Classes**:
   - `class Base(DeclarativeBase)`
+
+#### `benchmark.py` - *SQLAlchemy ORM models for LLM benchmark runs and results.*
+- **Path**: [`src/monika/infrastructure/database/domain_models/benchmark.py`](src/monika/infrastructure/database/domain_models/benchmark.py)
+- **Classes**:
+  - `class BenchmarkRun(Base)`: Stores metadata for an automated LLM benchmark execution.
+  - `class BenchmarkResult(Base)`: Stores per-task, per-model benchmark scoring and cost telemetry.
 
 #### `market.py` - *Market, price, technical, macroeconomic, and SMC models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/market.py`](src/monika/infrastructure/database/domain_models/market.py)
@@ -12522,22 +12549,6 @@
 
 #### `__init__.py` - *Graph checkpointer persistence package.*
 - **Path**: [`src/monika/infrastructure/graph/checkpointers/__init__.py`](src/monika/infrastructure/graph/checkpointers/__init__.py)
-
-#### `dual_checkpointer.py` - *Dual Checkpoint Saver for LangGraph.*
-- **Path**: [`src/monika/infrastructure/graph/checkpointers/dual_checkpointer.py`](src/monika/infrastructure/graph/checkpointers/dual_checkpointer.py)
-- **Classes**:
-  - `class DualCheckpointSaver(BaseCheckpointSaver)`: Dual-write LangGraph checkpointer orchestrating Primary (PostgreSQL) and Secondary (SQLite).
-    - `__init__(primary: Any, secondary: Any)`
-    - `conn() -> Any` - *Proxy connection pool from primary checkpointer if available.*
-    - `async a_setup() -> None` - *Initialize both checkpointer backends.*
-    - `get_tuple(config: RunnableConfig) -> Optional[CheckpointTuple]` - *Read from primary, fallback to secondary on failure.*
-    - `async aget_tuple(config: RunnableConfig) -> Optional[CheckpointTuple]` - *Async read from primary, fallback to secondary on failure.*
-    - `list(config: Optional[RunnableConfig]) -> Iterator[CheckpointTuple]` - *List checkpoints from primary, fallback to secondary.*
-    - `async alist(config: Optional[RunnableConfig]) -> AsyncIterator[CheckpointTuple]` - *Async list checkpoints from primary, fallback to secondary.*
-    - `put(config: RunnableConfig, checkpoint: Checkpoint, metadata: CheckpointMetadata, ...) -> RunnableConfig` - *Dual-write sync to both primary and secondary.*
-    - `async aput(config: RunnableConfig, checkpoint: Checkpoint, metadata: CheckpointMetadata, ...) -> RunnableConfig` - *Dual-write async to both primary and secondary.*
-    - `put_writes(config: RunnableConfig, writes: Sequence[tuple[str, Any]], task_id: str, ...) -> None` - *Dual-write task writes sync.*
-    - `async aput_writes(config: RunnableConfig, writes: Sequence[tuple[str, Any]], task_id: str, ...) -> None` - *Dual-write task writes async.*
 
 #### `sqlite_checkpointer.py`
 - **Path**: [`src/monika/infrastructure/graph/checkpointers/sqlite_checkpointer.py`](src/monika/infrastructure/graph/checkpointers/sqlite_checkpointer.py)
