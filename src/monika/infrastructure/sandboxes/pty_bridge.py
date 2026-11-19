@@ -5,32 +5,32 @@
 
 """
 PTY Console Bridge & Real-Time Terminal WebSocket Coordinator.
-Institutional-grade remote terminal observability architecture.
-
-Provides live bidirectional terminal session streaming between the backend execution
-environment and the web dashboard UI:
-  - Manages isolated PTY sessions with output circular buffers.
-  - Integrates PtyQueryResponder to synthesize responses to ANSI escape sequences.
-  - Reaps idle and disconnected sessions to protect system memory.
+Hardened interactive terminal session bridge enforcing strict TerminalGuard
+input normalization, ANSI escape allowlisting, session caps, and `shell=False` spawns.
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 import logging
 import os
+import re
 import sys
 import time
+from typing import Any, Dict, List, Optional, Set, Union
 import uuid
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Union
 
+from monika.core.process_compat import _PopenStdioProcess
+from monika.core.security.env_sanitizer import get_sanitized_environment
+from monika.core.security.terminal_guard import is_hardline_blocked_command
 from monika.infrastructure.sandboxes.pty_query_responder import PtyQueryResponder
 
-if TYPE_CHECKING:
-    from monika.infrastructure.mcp.client import _PopenStdioProcess
-
 logger = logging.getLogger(__name__)
+
+_SAFE_ANSI_CONTROL_RE = re.compile(r"^\x1b\[[0-9;]*[A-D~]$")
+_FORBIDDEN_LINE_DESYNC_CHARS = ("\t", "\x00", "\x15", "\x17")
+_MAX_PTY_SESSIONS = 8
 
 
 @dataclass
@@ -51,6 +51,7 @@ class PtySession:
     _h_pc: Any = None
     _pyte_screen: Any = field(default=None, init=False, repr=False)
     _pyte_stream: Any = field(default=None, init=False, repr=False)
+    _bg_tasks: Set[asyncio.Task[Any]] = field(default_factory=set, init=False, repr=False)
 
     def __post_init__(self) -> None:
         try:
@@ -69,10 +70,7 @@ class PtySession:
         return "".join(self._output_buffer).splitlines()[-self.rows :]
 
     def append_output(self, data: str) -> List[bytes]:
-        """
-        Appends stdout/stderr stream text to session buffer,
-        and returns any synthetic responses to write back to process stdin.
-        """
+        """Append stdout/stderr stream text and synthesize ANSI query replies."""
         if self.is_closed:
             return []
 
@@ -85,24 +83,18 @@ class PtySession:
                 self._pyte_stream.feed(data)
             except Exception:
                 pass
-
-        # Process ANSI query sequences
-        responses = self.query_responder.process_output(data)
-        return responses
+        return self.query_responder.process_output(data)
 
     def get_history(self) -> str:
-        """Returns the full accumulated terminal history buffer without clearing it."""
         return "".join(self._output_buffer)
 
     def drain_output(self) -> str:
-        """Drains and returns accumulated output buffer."""
         self.last_active = time.time()
         out = "".join(self._output_buffer)
         self._output_buffer.clear()
         return out
 
     async def resize(self, cols: int, rows: int) -> None:
-        """Resizes terminal dimensions and synchronizes ConPTY if attached."""
         self.cols = max(10, min(cols, 500))
         self.rows = max(5, min(rows, 200))
         self.last_active = time.time()
@@ -142,51 +134,32 @@ class PtySession:
         except Exception as log_err:
             logger.debug(f"[PtySession] Failed to log terminal security violation: {log_err}")
 
+    def _apply_line_edit_chars(self, text: str) -> str:
+        """Apply backspace/DEL locally and reject desynchronizing TAB/kill-line controls."""
+        buf = list(self._input_line_buffer)
+        for ch in text:
+            if ch in _FORBIDDEN_LINE_DESYNC_CHARS:
+                raise ValueError(f"Blocked desynchronizing control character {ch!r}")
+            if ch in ("\x08", "\x7f"):
+                if buf:
+                    buf.pop()
+            else:
+                buf.append(ch)
+        merged = "".join(buf)
+        if len(merged) > 4096:
+            merged = merged[-4096:]
+        return merged
+
     async def write_input(self, data: str) -> None:
-        """Writes user input/keystrokes to the underlying subprocess stdin with TerminalGuard security enforcement."""
+        """Writes sanitized user keystrokes to subprocess stdin with strict TerminalGuard verification."""
         self.last_active = time.time()
-        if not self.process or not self.process.stdin or self.is_closed:
+        if not self.process or not self.process.stdin or self.is_closed or not data:
             return
 
-        # Check for Enter/Return execution trigger
-        if "\r" in data or "\n" in data:
-            full_line = self._input_line_buffer + data
-            candidate_line = full_line.strip()
-            self._input_line_buffer = ""
-
-            from monika.core.security.terminal_guard import is_hardline_blocked_command
-
-            is_blocked, reason = is_hardline_blocked_command(candidate_line)
-            if is_blocked:
-                logger.warning(
-                    f"[PtySession] Prohibited command blocked by TerminalGuard in session '{self.session_id}': {candidate_line} ({reason})"
-                )
-                # Send SIGINT (Ctrl+C) to cancel line execution in shell
-                try:
-                    self.process.stdin.write(b"\x03")
-                    await self.process.stdin.drain()
-                except Exception:
-                    pass
-
-                # Emit visual red warning back to user terminal output buffer
-                alert_banner = (
-                    f"\r\n\x1b[31;1m[SECURITY ALERT] Command execution blocked by TerminalGuard:\x1b[0m\r\n"
-                    f"\x1b[33mReason: {reason}\x1b[0m\r\n"
-                    f"\x1b[90mCommand: {candidate_line}\x1b[0m\r\n\r\n"
-                )
-                self._output_buffer.append(alert_banner)
-                asyncio.create_task(self._log_security_violation(candidate_line, reason))
-                return
-
-            try:
-                self.process.stdin.write(full_line.encode("utf-8"))
-                await self.process.stdin.drain()
-            except Exception as e:
-                logger.debug(f"[PtySession] Stdin write error: {e}")
-            return
-
-        # Special control characters: forward immediately
-        if data in ("\x03", "\x04") or data.startswith("\x1b"):
+        # 1. Explicit safe control keys (Ctrl+C, Ctrl+D, cursor/navigation CSI only)
+        if data in ("\x03", "\x04") or _SAFE_ANSI_CONTROL_RE.fullmatch(data):
+            if data == "\x03":
+                self._input_line_buffer = ""
             try:
                 self.process.stdin.write(data.encode("utf-8"))
                 await self.process.stdin.drain()
@@ -194,14 +167,77 @@ class PtySession:
                 logger.debug(f"[PtySession] Stdin control write error: {e}")
             return
 
-        # Regular character typing: accumulate in buffer until Enter to prevent bypasses
-        self._input_line_buffer += data
-        if len(self._input_line_buffer) > 4096:
-            self._input_line_buffer = self._input_line_buffer[-4096:]
+        # Reject unrecognized ESC sequences or multiline control smuggling
+        if "\x1b" in data:
+            logger.warning(f"[PtySession] Blocked unrecognized ESC sequence in session '{self.session_id}'")
+            self._input_line_buffer = ""
+            return
+
+        # Reject line-desync characters (\t tab completion, NUL, ^U, ^W)
+        if any(ch in data for ch in _FORBIDDEN_LINE_DESYNC_CHARS):
+            logger.warning(f"[PtySession] Blocked tab/line-edit control byte in session '{self.session_id}'")
+            self._input_line_buffer = ""
+            return
+
+        # 2. Line execution trigger (\r or \n)
+        if "\r" in data or "\n" in data:
+            line_ending = "\r\n" if "\r\n" in data else ("\r" if data.endswith("\r") else "\n")
+            pre_enter_text = data.replace("\r", "").replace("\n", "")
+            try:
+                normalized_cmd = self._apply_line_edit_chars(pre_enter_text)
+            except ValueError:
+                self._input_line_buffer = ""
+                return
+            self._input_line_buffer = ""
+
+            candidate_line = normalized_cmd.strip()
+            is_blocked, reason = is_hardline_blocked_command(candidate_line)
+            if is_blocked:
+                logger.warning(
+                    f"[PtySession] Prohibited command blocked by TerminalGuard in session '{self.session_id}': "
+                    f"{candidate_line} ({reason})"
+                )
+                alert_banner = (
+                    f"\r\n\x1b[31;1m[SECURITY ALERT] Command execution blocked by TerminalGuard:\x1b[0m\r\n"
+                    f"\x1b[33mReason: {reason}\x1b[0m\r\n"
+                    f"\x1b[90mCommand: {candidate_line}\x1b[0m\r\n\r\n"
+                )
+                self._output_buffer.append(alert_banner)
+                try:
+                    self.process.stdin.write(b"\x03")
+                    await self.process.stdin.drain()
+                except Exception as e:
+                    logger.debug(f"[PtySession] Stdin abort write error: {e}")
+                try:
+                    task = asyncio.create_task(self._log_security_violation(candidate_line, reason))
+                    self._bg_tasks.add(task)
+                    task.add_done_callback(self._bg_tasks.discard)
+                except RuntimeError:
+                    pass
+                return
+
+            try:
+                wire_payload = normalized_cmd + line_ending
+                self.process.stdin.write(wire_payload.encode("utf-8"))
+                await self.process.stdin.drain()
+            except Exception as e:
+                logger.debug(f"[PtySession] Stdin write error: {e}")
+            return
+
+        # 3. Buffered incremental keystroke accumulation (normalized locally)
+        try:
+            self._input_line_buffer = self._apply_line_edit_chars(data)
+        except ValueError:
+            self._input_line_buffer = ""
 
     async def close_process(self) -> None:
-        """Terminate underlying subprocess cleanly."""
+        """Terminate underlying subprocess and await background violation log tasks cleanly."""
         self.is_closed = True
+        for t in list(self._bg_tasks):
+            if not t.done():
+                t.cancel()
+        self._bg_tasks.clear()
+
         if self._h_pc is not None and sys.platform == "win32":
             try:
                 import ctypes
@@ -246,17 +282,18 @@ class PtySession:
 
 
 class PtyBridgeManager:
-    """Coordinates active PTY console sessions for the dashboard."""
+    """Coordinates active PTY console sessions with concurrency cap and non-blocking cleanup."""
 
-    def __init__(self, default_idle_timeout_sec: float = 3600.0):
+    def __init__(self, default_idle_timeout_sec: float = 3600.0, *, max_sessions: int = _MAX_PTY_SESSIONS):
         self.default_idle_timeout_sec = default_idle_timeout_sec
+        self.max_sessions = max(1, int(max_sessions))
         self._sessions: Dict[str, PtySession] = {}
         self._lock = asyncio.Lock()
 
     async def get_or_create_session(
         self, session_id: Optional[str] = None, cols: int = 80, rows: int = 24
     ) -> PtySession:
-        """Retrieves existing active session or creates a new one with session preservation."""
+        """Retrieves existing active session or creates a new one."""
         sid = session_id or str(uuid.uuid4())
         async with self._lock:
             existing = self._sessions.get(sid)
@@ -265,15 +302,30 @@ class PtyBridgeManager:
         return await self.create_session(session_id=sid, cols=cols, rows=rows)
 
     async def create_session(self, session_id: Optional[str] = None, cols: int = 80, rows: int = 24) -> PtySession:
-        """Creates or registers a new PTY bridge session with an OS shell subprocess."""
+        """Create a new PTY session spawning a sanitized non-profile shell via exec."""
         sid = session_id or str(uuid.uuid4())
-        now = time.time()
 
-        shell_cmd = "powershell.exe -NoLogo" if sys.platform == "win32" else "/bin/bash"
+        async with self._lock:
+            if sid not in self._sessions and len(self._sessions) >= self.max_sessions:
+                stale_sids = [
+                    k
+                    for k, v in self._sessions.items()
+                    if v.is_closed or (time.time() - v.last_active) > self.default_idle_timeout_sec
+                ]
+                for stale_k in stale_sids:
+                    popped = self._sessions.pop(stale_k)
+                    popped.close()
+                if len(self._sessions) >= self.max_sessions:
+                    raise RuntimeError(f"PTY session limit ({self.max_sessions}) exceeded.")
+
+        now = time.time()
+        shell_argv = (
+            ["powershell.exe", "-NoLogo", "-NoProfile"]
+            if sys.platform == "win32"
+            else ["/bin/bash", "--noprofile", "--norc"]
+        )
         proc = None
         try:
-            from monika.core.security.env_sanitizer import get_sanitized_environment
-
             env = get_sanitized_environment()
             env["TERM"] = "xterm-256color"
             env["COLORTERM"] = "truecolor"
@@ -282,8 +334,8 @@ class PtyBridgeManager:
             env["COLUMNS"] = str(cols)
             env["LINES"] = str(rows)
             try:
-                proc = await asyncio.create_subprocess_shell(
-                    shell_cmd,
+                proc = await asyncio.create_subprocess_exec(
+                    *shell_argv,
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
@@ -291,20 +343,16 @@ class PtyBridgeManager:
                     env=env,
                 )
             except NotImplementedError:
-                import shlex
-                from monika.infrastructure.mcp.client import _PopenStdioProcess
-
                 loop = asyncio.get_running_loop()
-                cmd_args = shlex.split(shell_cmd, posix=False) if sys.platform == "win32" else shlex.split(shell_cmd)
                 proc = await asyncio.to_thread(
                     _PopenStdioProcess,
-                    cmd_args,
+                    shell_argv,
                     env,
                     loop,
                     os.getcwd(),
                 )
         except Exception as e:
-            logger.warning(f"[PtyBridge] Failed to spawn shell '{shell_cmd}': {e}")
+            logger.warning(f"[PtyBridge] Failed to spawn shell '{shell_argv[0]}': {e}")
 
         session = PtySession(
             session_id=sid,
@@ -320,40 +368,42 @@ class PtyBridgeManager:
         return session
 
     async def get_session(self, session_id: str) -> Optional[PtySession]:
-        """Retrieves active session by ID."""
         async with self._lock:
             return self._sessions.get(session_id)
 
     async def close_session(self, session_id: str) -> bool:
-        """Closes and removes a session."""
+        """Detach under lock, then terminate subprocess outside lock so other sessions never block."""
         async with self._lock:
             session = self._sessions.pop(session_id, None)
-            if session:
-                await session.close_process()
-                session.close()
-                logger.info(f"[PtyBridge] Closed session '{session_id}'.")
-                return True
-        return False
+        if not session:
+            return False
+        await session.close_process()
+        session.close()
+        logger.info(f"[PtyBridge] Closed session '{session_id}'.")
+        return True
 
     async def reap_stale_sessions(self, max_idle_sec: Optional[float] = None) -> int:
-        """Evicts sessions exceeding idle timeout."""
+        """Collect expired sessions under lock and terminate outside lock."""
         timeout = max_idle_sec or self.default_idle_timeout_sec
         now = time.time()
-        reaped = 0
+        to_close: List[PtySession] = []
 
         async with self._lock:
-            for sid, sess in list(self._sessions.items()):
+            for sid in list(self._sessions.keys()):
+                sess = self._sessions[sid]
                 if now - sess.last_active > timeout or sess.is_closed:
-                    try:
-                        await sess.close_process()
-                    except Exception as e:
-                        logger.debug(f"[PtyBridge] Error terminating process for '{sid}': {e}")
-                    sess.close()
                     self._sessions.pop(sid, None)
-                    reaped += 1
-                    logger.debug(f"[PtyBridge] Reaped idle session '{sid}'.")
+                    to_close.append(sess)
 
-        return reaped
+        for sess in to_close:
+            try:
+                await sess.close_process()
+            except Exception as e:
+                logger.debug(f"[PtyBridge] Error terminating process for '{sess.session_id}': {e}")
+            sess.close()
+            logger.debug(f"[PtyBridge] Reaped idle session '{sess.session_id}'.")
+
+        return len(to_close)
 
 
 _GLOBAL_PTY_BRIDGE = PtyBridgeManager()

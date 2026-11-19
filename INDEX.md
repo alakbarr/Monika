@@ -263,6 +263,9 @@
   - `set_thread_execution_state(prevent_sleep: bool) -> bool`: Prevent Windows from entering sleep / Modern Standby during active trading cycles.
   - `prevent_system_sleep() -> SystemSleepGuard`: Return a sync/async context manager that prevents Windows sleep / Modern Standby.
 
+#### `process_compat.py` - *Cross-platform subprocess stdio compatibility helpers for Windows SelectorEventLoopPolicy.*
+- **Path**: [`src/monika/core/process_compat.py`](src/monika/core/process_compat.py)
+
 ### Folder: `src/monika/core/analytics` <a id="folder-srcmonikacoreanalytics"></a>
 
 #### `__init__.py` - *Pure domain-agnostic analytics primitives and pricing helpers.*
@@ -1022,6 +1025,8 @@
   - `is_mutating_mcp_tool(tool_name: str) -> bool`: Classify MCP tools for approval; unknown tools fail closed (require approval).
   - `is_autonomous_cron_safe_tool(name: str) -> bool`: Return True only for read-only / non-mutating tools safe in unattended cron runs.
   - `is_tool_error_payload(res: Any) -> bool`: Determine if a tool return payload (dict or str) represents an error or block.
+  - `resolve_tool_capability(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> ToolCapability`: Resolve a deterministic fail-closed ToolCapability for any tool lacking explicit metadata.
+  - `is_external_mcp_safe(name: str, category: Optional[str], explicit: Optional[ToolCapability]) -> bool`: Fail-closed capability allowlist for tools exposed over external MCP servers/dispatchers.
 
 ### Folder: `src/monika/core/serialization` <a id="folder-srcmonikacoreserialization"></a>
 
@@ -7161,7 +7166,7 @@
   - `class BrowserSessionSnapshotInput(BaseModel)`
   - `class BrowserSessionCloseInput(BaseModel)`
 - **Top-Level Functions**:
-  - `async handle_browser_session_navigate(params: BrowserSessionNavigateInput, context: Optional[Any]) -> str`: Navigate to a web page or file URI and return a token-compressed semantic DOM snapshot.
+  - `async handle_browser_session_navigate(params: BrowserSessionNavigateInput, context: Optional[Any]) -> str`: Navigate to a public HTTP(S) web page and return a token-compressed semantic DOM snapshot.
   - `async handle_browser_session_click(params: BrowserSessionClickInput, context: Optional[Any]) -> str`: Click an interactive link or button within the active browser session.
   - `async handle_browser_session_type(params: BrowserSessionTypeInput, context: Optional[Any]) -> str`: Enter text into a form input field within the active browser session.
   - `async handle_browser_session_snapshot(params: BrowserSessionSnapshotInput, context: Optional[Any]) -> str`: Inspect the current compressed DOM and page state of an active browser session.
@@ -7522,14 +7527,15 @@
 #### `tier3_docker.py` - *Tier 3: Isolated Docker/OCI Container Execution Environment.*
 - **Path**: [`src/monika/application/analysis/tools/environments/tier3_docker.py`](src/monika/application/analysis/tools/environments/tier3_docker.py)
 - **Classes**:
-  - `class Tier3DockerEnvironment(BaseExecutionEnvironment)`: Executes untrusted workloads inside an isolated Docker container with persistent session support
+  - `class Tier3DockerEnvironment(BaseExecutionEnvironment)`: Executes untrusted workloads inside a hardened Docker container by delegating
     - `__init__(image_name: str, memory_limit: str, cpu_limit: str, ...)`
-    - `is_available() -> bool` - *Checks if docker CLI is found on the host system.*
-    - `async get_or_create_container(session_id: str) -> Optional[str]` - *Ensure a persistent sandbox container exists for the given session.*
-    - `async stop_container(session_id: str) -> None` - *Stops and removes the persistent sandbox container for a session.*
+    - `is_available() -> bool` - *Return True if docker CLI binary is installed on host.*
+    - `async get_or_create_container(session_id: str) -> Optional[str]` - *Ensure a hardened persistent sandbox container exists for `session_id`.*
+    - `async stop_container(session_id: str) -> None` - *Stop and remove the persistent sandbox container for `session_id`.*
     - `async run_command(command: str, cwd: Optional[str], timeout_seconds: float, ...) -> ExecutionOutcome`
     - `async run_python_code(code: str, timeout_seconds: float, session_id: Optional[str]) -> ExecutionOutcome`
-    - `cleanup() -> None` - *Tear down all tracked persistent containers.*
+    - `async aclose() -> None`
+    - `cleanup() -> None` - *Synchronously tear down all tracked persistent containers without orphaned async tasks.*
 
 ### Folder: `src/monika/application/analysis/tools/handlers` <a id="folder-srcmonikaapplicationanalysistoolshandlers"></a>
 
@@ -11270,7 +11276,8 @@
   - `class BrowserPageSnapshot`: Compressed semantic DOM snapshot of a Playwright page.
     - `to_dict() -> Dict[str, Any]`
   - `class PlaywrightUnavailableError(RuntimeError)`: Raised fail-closed when Playwright or a live browser session is unavailable.
-  - `class PlaywrightBrowserController`: Real Playwright browser session controller for interactive click and type actions.
+  - `class BrowserSessionError(SSRFViolationError)`: Raised fail-closed when a browser session URL violates zero-trust navigation policy.
+  - `class PlaywrightBrowserController`: Real Playwright browser session controller with strict zero-trust SSRF & schema isolation.
     - `__init__() -> None`
     - `async get_or_open_page(session_id: str, url: Optional[str]) -> Any`
     - `resolve_selector(session_id: str, selector: str) -> str` - *Resolve an ARIA ref token (`e1` or `@e1`) to a CSS selector when registered.*
@@ -11279,7 +11286,7 @@
     - `async close_session(session_id: str) -> bool`
     - `async close() -> None` - *Close all pages, Chromium browser, Playwright driver, and SSRF proxy.*
     - `build_aria_refs(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Assign compact sequential ARIA refs (`e1`, `e2`, ...) to interactive elements.*
-    - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Navigate session page to `url` and return a semantic snapshot.*
+    - `async navigate(session_id: str, url: str) -> BrowserPageSnapshot` - *Validate `url`, navigate session page to it, and return a semantic snapshot.*
     - `async get_snapshot(session_id: str) -> Optional[BrowserPageSnapshot]` - *Return semantic snapshot of an active browser session page, or None.*
 - **Top-Level Functions**:
   - `get_playwright_browser_controller() -> PlaywrightBrowserController`: Return shared PlaywrightBrowserController instance.
@@ -11287,7 +11294,7 @@
 #### `ssrf_proxy.py` - *Localhost SSRF-Enforcing HTTP/CONNECT Proxy for Playwright Browser Isolation.*
 - **Path**: [`src/monika/infrastructure/browser/ssrf_proxy.py`](src/monika/infrastructure/browser/ssrf_proxy.py)
 - **Classes**:
-  - `class SSRFEnforcingProxy`: Loopback HTTP/CONNECT proxy enforcing `ssrf_guard` IP pinning.
+  - `class SSRFEnforcingProxy`: Loopback HTTP/CONNECT proxy enforcing `ssrf_guard` IP pinning and strict HTTP framing.
     - `__init__(require_auth: bool, allowed_ports: Optional[Set[int]]) -> None`
     - `proxy_url() -> str`
     - `async start() -> int`
@@ -12999,18 +13006,18 @@
   - `class LspClientProcess`: Manages an individual language server subprocess and its JSON-RPC loop.
     - `__init__(name: str, command: List[str], root_dir: Path)`
     - `async start() -> bool` - *Launches the server subprocess and performs the initialize handshake.*
-    - `async sync_file(file_path: Path) -> str` - *Ensures the document is opened in the language server.*
+    - `async sync_file(file_path: Path, text: Optional[str]) -> str` - *Ensures the document is opened in the language server with bounded LRU eviction.*
     - `async close_file(file_path: Path) -> None` - *Send textDocument/didClose and release server document tracking.*
     - `async query(operation: str, file_path: Path, line: int, ...) -> Optional[Dict[str, Any]]` - *Executes an LSP query operation against the active document position.*
-    - `async stop() -> None` - *Terminates the language server cleanly.*
+    - `async stop() -> None` - *Terminates the language server cleanly under lifecycle lock.*
   - `class LspService`: Central Language Server Protocol Coordinator.
-    - `__init__(workspace_root: Optional[Path])`
+    - `__init__(workspace_root: Optional[Union[str, Path]])`
     - `async query(operation: str, file_path: Union[str, Path], line: int, ...) -> LspQueryResult` - *Queries code intelligence for definition, references, implementation, or hover.*
     - `async close() -> None` - *Shuts down all active language server processes.*
 - **Top-Level Functions**:
   - `path_to_uri(file_path: Union[str, Path]) -> str`: Converts a local filesystem path to a standard file:// URI.
   - `uri_to_path(uri: str) -> str`: Converts a file:// URI to a normalized local filesystem path.
-  - `get_lsp_service() -> LspService`: Return process singleton LspService.
+  - `get_lsp_service() -> LspService`: Return lazily initialized process singleton LspService.
 
 ### Folder: `src/monika/infrastructure/mcp` <a id="folder-srcmonikainfrastructuremcp"></a>
 
@@ -13026,40 +13033,29 @@
     - `async ensure_started() -> bool` - *Ensure server is running, booting it on demand if currently idle.*
     - `async start() -> bool` - *Starts the MCP server subprocess or HTTP/SSE session and performs handshake.*
     - `async send_request(method: str, params: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]` - *Sends a JSON-RPC request and awaits the response over stdio or HTTP/SSE.*
-    - `async send_notification(method: str, params: Optional[Dict[str, Any]])` - *Sends a JSON-RPC notification (no response expected).*
+    - `async send_notification(method: str, params: Optional[Dict[str, Any]]) -> None` - *Sends a JSON-RPC notification (no response expected).*
     - `async list_tools() -> List[Dict[str, Any]]` - *Fetches available tools from the MCP server.*
     - `async call_tool(tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]` - *Calls an MCP tool on this server.*
-    - `async stop()` - *Cleanly terminates the server process or HTTP/SSE session.*
+    - `async stop() -> None` - *Cleanly terminates the server process or HTTP/SSE session.*
   - `class McpBridgeHandler(ToolHandler)`: Dynamic ToolHandler that routes execution to an active MCP server.
     - `__init__(server: McpServerProcess, remote_tool_name: str, local_tool_name: str)`
     - `async execute(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
   - `class McpClientManager`: Manages connections to all configured external MCP servers with disk schema caching.
     - `__init__(settings: Optional[Dict[str, Any]])`
-    - `get_instance(settings: Optional[Dict[str, Any]]) -> 'McpClientManager'` - *Get or initialize singleton instance of McpClientManager.*
-    - `reset_instance() -> None` - *Reset singleton (primarily for test isolation).*
+    - `get_instance(settings: Optional[Dict[str, Any]]) -> McpClientManager` - *Get or initialize singleton instance of McpClientManager.*
+    - `reset_instance() -> None` - *Reset singleton and terminate any live subprocess handles synchronously.*
     - `async call_tool(server_name: str, tool_name: str, arguments: Dict[str, Any], ...) -> Dict[str, Any]` - *Calls an MCP tool on a specific server with lazy auto-start and structured response.*
-    - `async initialize_servers() -> int` - *Starts all enabled MCP servers and bridges their tools into default_tool_registry and unified_tool_registry.*
-    - `async stop()` - *Stops all running MCP client subprocesses and connections.*
+    - `async initialize_servers() -> int` - *Starts enabled MCP servers and registers injection-scanned cached/live tools.*
+    - `async stop() -> None` - *Stops all running MCP client subprocesses and connections.*
 
 #### `dispatcher.py`
 - **Path**: [`src/monika/infrastructure/mcp/dispatcher.py`](src/monika/infrastructure/mcp/dispatcher.py)
 - **Classes**:
-  - `class MonikaMcpDispatcher`: Unified MCP Server Dispatcher.
+  - `class MonikaMcpDispatcher`: Unified fail-closed MCP Server Dispatcher enforcing capability allowlisting.
     - `__init__(settings: Optional[Dict[str, Any]], name: str, version: str)`
-    - `get_tool_list() -> List[Dict[str, Any]]` - *Combine quant tool definitions and dynamic UnifiedToolRegistry tools.*
+    - `get_tool_list() -> List[Dict[str, Any]]` - *Combine allowlisted quant tool definitions and allowlisted UnifiedToolRegistry tools.*
     - `async handle_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]` - *Process incoming MCP JSON-RPC 2.0 request.*
-    - `async run_stdio()` - *Runs standard I/O loop reading lines from stdin and writing JSON responses to stdout.*
-
-#### `event_bridge.py` - *MCP EventBridge Streaming with Debounced File MTime Detection.*
-- **Path**: [`src/monika/infrastructure/mcp/event_bridge.py`](src/monika/infrastructure/mcp/event_bridge.py)
-- **Classes**:
-  - `class McpEventBridge`: Monitors filesystem changes with debounced streaming notification hooks.
-    - `__init__(monitored_paths: Optional[List[Path]], debounce_seconds: float)`
-    - `add_path(path: Path) -> None`
-    - `subscribe(callback: Callable[[Path, float], Coroutine[Any, Any, None]]) -> None`
-    - `check_for_changes() -> List[Path]` - *Synchronously check for modified files.*
-    - `start() -> None`
-    - `stop() -> None`
+    - `async run_stdio() -> None` - *Runs standard I/O loop reading bounded JSON-RPC frames.*
 
 #### `mcp_death_supervisor.py` - *Zero-Polling Orphan Process Supervisor for MCP Server Subprocesses.*
 - **Path**: [`src/monika/infrastructure/mcp/mcp_death_supervisor.py`](src/monika/infrastructure/mcp/mcp_death_supervisor.py)
@@ -13073,37 +13069,12 @@
 - **Path**: [`src/monika/infrastructure/mcp/mcp_schema_cache.py`](src/monika/infrastructure/mcp/mcp_schema_cache.py)
 - **Classes**:
   - `class McpSchemaCache`: Manages persistent JSON caching of MCP tool definitions.
-    - `__init__(cache_dir: str)`
-    - `compute_config_hash(server_config: Dict[str, Any]) -> str` - *Computes a deterministic SHA-256 fingerprint of the server configuration.*
-    - `get_cached_tools(server_name: str, server_config: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]` - *Retrieves cached tool definitions if the configuration fingerprint matches.*
-    - `save_cached_tools(server_name: str, server_config: Dict[str, Any], tools: List[Dict[str, Any]]) -> None` - *Saves tool definitions to disk tagged with current config fingerprint.*
-
-#### `mcp_serve.py` - *Unified Model Context Protocol (MCP) Server for Monika.*
-- **Path**: [`src/monika/infrastructure/mcp/mcp_serve.py`](src/monika/infrastructure/mcp/mcp_serve.py)
-- **Classes**:
-  - `class McpServerDispatcher`: Standard MCP JSON-RPC 2.0 Server Dispatcher over stdio.
-    - `__init__(name: str, version: str)`
-    - `get_tool_list() -> List[Dict[str, Any]]` - *Extract tool schemas from UnifiedToolRegistry for MCP tools/list response.*
-    - `async handle_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]` - *Process incoming MCP JSON-RPC 2.0 request.*
-    - `async run_stdio() -> None` - *Run loop reading newline-delimited JSON-RPC from sys.stdin.*
+    - `__init__(cache_dir: Optional[Union[str, Path]])`
+    - `compute_config_hash(server_config: Dict[str, Any]) -> str` - *Computes a deterministic SHA-256 fingerprint of the full server configuration.*
+    - `get_cached_tools(server_name: str, server_config: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]` - *Retrieves cached tool definitions if server name & config fingerprint match.*
+    - `save_cached_tools(server_name: str, server_config: Dict[str, Any], tools: List[Dict[str, Any]]) -> None` - *Atomically persists tool definitions tagged with current config fingerprint.*
 - **Top-Level Functions**:
-  - `main()`: CLI entry point for running Monika as an MCP server.
-
-#### `oauth_handler.py` - *MCP OAuth 2.1 Client Flow with PKCE & Token Refresh Fencing.*
-- **Path**: [`src/monika/infrastructure/mcp/oauth_handler.py`](src/monika/infrastructure/mcp/oauth_handler.py)
-- **Classes**:
-  - `class OAuthCallbackServer`: One-shot localhost HTTP server to capture OAuth redirect code.
-    - `__init__(host: str, port: int)`
-    - `start() -> int`
-    - `wait_for_code(timeout: float) -> Tuple[Optional[str], Optional[str]]`
-    - `stop() -> None`
-  - `class OAuthTokenStorage`: Secure atomic storage for MCP OAuth tokens with refresh lock.
-    - `__init__(token_path: Path)`
-    - `load_tokens() -> Optional[Dict[str, Any]]`
-    - `save_tokens(tokens: Dict[str, Any]) -> bool`
-    - `clear() -> None`
-- **Top-Level Functions**:
-  - `generate_pkce_pair() -> Tuple[str, str]`: Generate (code_verifier, code_challenge) using SHA-256.
+  - `get_default_schema_cache_dir() -> Path`: Return canonical CWD-invariant MCP schema cache directory under DATA_DIR.
 
 #### `protocol.py`
 - **Path**: [`src/monika/infrastructure/mcp/protocol.py`](src/monika/infrastructure/mcp/protocol.py)
@@ -13115,18 +13086,19 @@
 - **Top-Level Functions**:
   - `make_error_response(req_id: Optional[Union[str, int]], code: int, message: str, ...) -> Dict[str, Any]`
   - `make_result_response(req_id: Optional[Union[str, int]], result: Any) -> Dict[str, Any]`
+  - `async run_stdio_jsonrpc(handler: Callable[[Dict[str, Any]], Awaitable[Optional[Dict[str, Any]]]]) -> None`: Shared bounded JSON-RPC 2.0 stdio transport loop across all Monika MCP servers.
 
 #### `server.py`
 - **Path**: [`src/monika/infrastructure/mcp/server.py`](src/monika/infrastructure/mcp/server.py)
 - **Classes**:
-  - `class MonikaMcpServer`: Standard Model Context Protocol (MCP) server for Monika trading agent.
+  - `class MonikaMcpServer`: Read-only Model Context Protocol (MCP) server for Monika trading intelligence.
     - `__init__(settings: Optional[Dict[str, Any]])`
-    - `get_tool_definitions() -> List[Dict[str, Any]]` - *Returns MCP-compliant tool definitions.*
-    - `async handle_tool_call(tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]` - *Dispatches an MCP tool call to Monika's internal services.*
+    - `get_tool_definitions() -> List[Dict[str, Any]]` - *Returns MCP-compliant strictly read-only quantitative tool definitions.*
+    - `async handle_tool_call(tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]` - *Dispatches a read-only MCP quantitative tool call to Monika services.*
     - `async handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]` - *Handles a single JSON-RPC / MCP request dictionary.*
-    - `async run_stdio()` - *Runs standard I/O loop reading lines from stdin and writing JSON responses to stdout.*
+    - `async run_stdio() -> None` - *Runs standard I/O loop using the bounded shared JSON-RPC frame handler.*
 - **Top-Level Functions**:
-  - `run_mcp_server(settings: Optional[Dict[str, Any]])`: Entrypoint function to run Monika MCP Server over stdio.
+  - `run_mcp_server(settings: Optional[Dict[str, Any]]) -> None`: Entrypoint function to run the capability-allowlisted Monika MCP dispatcher over stdio.
 
 ### Folder: `src/monika/infrastructure/mcp/servers` <a id="folder-srcmonikainfrastructuremcpservers"></a>
 
@@ -13141,51 +13113,49 @@
     - `get_tool_definitions() -> List[Dict[str, Any]]`
     - `handle_tool_call(tool_name: str, arguments: Dict[str, Any]) -> Any`
     - `async handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]`
-    - `async run()`
+    - `async run() -> None`
 
 #### `fetch_server.py`
 - **Path**: [`src/monika/infrastructure/mcp/servers/fetch_server.py`](src/monika/infrastructure/mcp/servers/fetch_server.py)
 - **Classes**:
-  - `class SafeRedirectHandler(urllib.request.HTTPRedirectHandler)`: Enforces SSRF validation on every redirect location.
-    - `redirect_request(req: Any, fp: Any, code: int, ...) -> Any`
-  - `class FetchMcpServer`: Free web page text extraction MCP server.
-    - `__init__()`
+  - `class FetchMcpServer`: Zero-trust public web page text extraction MCP server.
+    - `__init__() -> None`
     - `get_tool_definitions() -> List[Dict[str, Any]]`
-    - `handle_tool_call(tool_name: str, arguments: Dict[str, Any]) -> Any`
+    - `async handle_tool_call(tool_name: str, arguments: Dict[str, Any]) -> Any`
     - `async handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]`
-    - `async run()`
+    - `async run() -> None`
 - **Top-Level Functions**:
-  - `validate_safe_url(url: str) -> None`: Validate that the URL does not resolve to private, loopback, or cloud metadata IPs.
+  - `async validate_safe_url(url: str) -> str`: Validate that the URL uses http/https and resolves strictly to public IP space.
 
 #### `filesystem_server.py`
 - **Path**: [`src/monika/infrastructure/mcp/servers/filesystem_server.py`](src/monika/infrastructure/mcp/servers/filesystem_server.py)
 - **Classes**:
-  - `class FilesystemMcpServer`: Safe high-performance MCP Server for Obsidian vaults, documents, and playbooks.
-    - `__init__()`
+  - `class FilesystemMcpServer`: Zero-trust MCP Server for playbooks, workspace docs, and optional read-only inspection.
+    - `__init__(root_dir: Optional[Path])`
     - `get_tool_definitions() -> List[Dict[str, Any]]`
     - `handle_tool_call(tool_name: str, arguments: Dict[str, Any]) -> Any`
     - `async handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]`
-    - `async run()`
+    - `async run() -> None`
 
 #### `google_sheets_server.py`
 - **Path**: [`src/monika/infrastructure/mcp/servers/google_sheets_server.py`](src/monika/infrastructure/mcp/servers/google_sheets_server.py)
 - **Classes**:
-  - `class GoogleSheetsMcpServer`: Stdio-based MCP Server for Google Sheets and Google Docs.
+  - `class GoogleSheetsMcpServer`: Stdio-based MCP Server for Google Sheets, Docs, and Slides.
     - `__init__(creds_path: Optional[str])`
     - `get_tool_definitions() -> List[Dict[str, Any]]`
     - `handle_tool_call(tool_name: str, args: Dict[str, Any]) -> Any`
     - `async handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]`
-    - `async run()`
+    - `async run() -> None`
 
 #### `sqlite_server.py`
 - **Path**: [`src/monika/infrastructure/mcp/servers/sqlite_server.py`](src/monika/infrastructure/mcp/servers/sqlite_server.py)
 - **Classes**:
-  - `class SqliteMcpServer`: Read-only SQLite MCP Server for checkpointer and metrics inspection.
-    - `__init__()`
+  - `class SqliteMcpServer`: Strictly read-only SQLite MCP Server protected by PRAGMA query_only + set_authorizer.
+    - `__init__() -> None`
     - `get_tool_definitions() -> List[Dict[str, Any]]`
     - `handle_tool_call(tool_name: str, arguments: Dict[str, Any]) -> Any`
     - `async handle_request(req: Dict[str, Any]) -> Optional[Dict[str, Any]]`
-    - `async run()`
+    - `async run() -> None`
 
 ### Folder: `src/monika/infrastructure/ml` <a id="folder-srcmonikainfrastructureml"></a>
 
@@ -13215,12 +13185,17 @@
 #### `http_client_factory.py` - *High-Performance, Connection-Pooled Asynchronous HTTP Client Factory.*
 - **Path**: [`src/monika/infrastructure/network/http_client_factory.py`](src/monika/infrastructure/network/http_client_factory.py)
 - **Classes**:
-  - `class HttpClientFactory`: Singleton connection-pooled aiohttp session factory.
+  - `class HttpClientFactory`: Singleton connection-pooled aiohttp session factory across API, public-SSRF, and loopback pools.
     - `__init__(total_limit: int, per_host_limit: int, dns_cache_ttl: int, ...)`
     - `get_instance() -> HttpClientFactory`
     - `reset() -> None`
-    - `async get_session() -> aiohttp.ClientSession` - *Retrieves or initializes the active pooled aiohttp ClientSession.*
-    - `async close_all() -> None` - *Gracefully closes all open connections and underlying pooled connector.*
+    - `async get_session() -> aiohttp.ClientSession` - *Retrieves or initializes the active pooled aiohttp ClientSession for trusted API calls.*
+    - `async get_public_session() -> aiohttp.ClientSession` - *Retrieves or initializes the SSRF-pinned aiohttp ClientSession for untrusted external ingestion.*
+    - `async get_local_session() -> aiohttp.ClientSession` - *Retrieves or initializes a proxy-free aiohttp ClientSession for verified loopback sidecars/bridges.*
+    - `async fetch_public_url(url: str) -> tuple[int, str, bytes]` - *Fetch a public HTTP(S) URL using the SSRF-pinned session with hop-by-hop redirect*
+    - `async close_all() -> None` - *Gracefully closes all open sessions and underlying pooled connectors.*
+- **Top-Level Functions**:
+  - `assert_loopback_url(url: str) -> str`: Validate that a local service URL targets loopback strictly over HTTP(S).
 
 ### Folder: `src/monika/infrastructure/notifications` <a id="folder-srcmonikainfrastructurenotifications"></a>
 
@@ -13664,22 +13639,31 @@
     - `is_alive() -> bool` - *Check if backend runtime is ready and reachable.*
     - `close() -> None` - *Clean up backend resources.*
 
-#### `docker_backend.py` - *Docker Container Execution Backend.*
+#### `docker_backend.py` - *Hardened OCI / Docker Container Execution Backend.*
 - **Path**: [`src/monika/infrastructure/sandboxes/docker_backend.py`](src/monika/infrastructure/sandboxes/docker_backend.py)
 - **Classes**:
-  - `class DockerTerminalBackend(BaseTerminalBackend)`: Containerized execution backend using Docker.
-    - `__init__(container_name_or_id: str, image: str, auto_start: bool)`
-    - `is_docker_available() -> bool` - *Check if Docker CLI is present and daemon responds.*
+  - `class DockerExecResult`: Typed execution outcome separating daemon unavailability from policy/timeout failures.
+  - `class DockerTerminalBackend(BaseTerminalBackend)`: Hardened containerized execution backend supporting ephemeral and persistent sessions.
+    - `__init__(container_name_or_id: str, image: str, memory_limit: str, ...)`
+    - `is_available() -> bool` - *Return True if the docker CLI binary is present on PATH.*
+    - `is_docker_available() -> bool` - *Check synchronously if Docker CLI is present and the daemon responds.*
+    - `async aprobe_daemon() -> bool` - *Check asynchronously if Docker CLI and daemon are responsive before execution.*
+    - `async get_or_create_session_container(session_id: str) -> Optional[str]` - *Ensure an isolated hardened persistent container exists and passes security inspection.*
+    - `async stop_session_container(session_id: str) -> None` - *Terminate and remove persistent container for `session_id`.*
     - `is_alive() -> bool`
+    - `async aexecute(cmd: str, cwd: Optional[str], timeout: float, ...) -> DockerExecResult` - *Execute `cmd` inside a hardened Docker container with bounded output and strict timeout reaping.*
     - `execute(cmd: str, cwd: Optional[str], timeout: float, ...) -> Tuple[str, str, int]`
+    - `async aread_file(path: str, offset: int, limit: int) -> str`
+    - `async awrite_file(path: str, content: str, append: bool) -> bool`
     - `read_file(path: str, offset: int, limit: int) -> str`
     - `write_file(path: str, content: str, append: bool) -> bool`
+    - `async aclose() -> None`
     - `close() -> None`
 
 #### `local_backend.py` - *Local Host Terminal Execution Backend.*
 - **Path**: [`src/monika/infrastructure/sandboxes/local_backend.py`](src/monika/infrastructure/sandboxes/local_backend.py)
 - **Classes**:
-  - `class LocalTerminalBackend(BaseTerminalBackend)`: Local OS execution backend.
+  - `class LocalTerminalBackend(BaseTerminalBackend)`: Hardened local OS execution backend using shell=False + suspended Win32 Job confinement.
     - `__init__(default_cwd: str | None)`
     - `execute(cmd: str, cwd: str | None, timeout: float, ...) -> tuple[str, str, int]`
     - `read_file(path: str, offset: int, limit: int) -> str`
@@ -13692,20 +13676,20 @@
 - **Classes**:
   - `class PtySession`: Represents an active interactive terminal session connected via WebSocket.
     - `render_screen() -> List[str]` - *Return rendered terminal lines from pyte screen buffer (or fallback line split).*
-    - `append_output(data: str) -> List[bytes]` - *Appends stdout/stderr stream text to session buffer,*
-    - `get_history() -> str` - *Returns the full accumulated terminal history buffer without clearing it.*
-    - `drain_output() -> str` - *Drains and returns accumulated output buffer.*
-    - `async resize(cols: int, rows: int) -> None` - *Resizes terminal dimensions and synchronizes ConPTY if attached.*
-    - `async write_input(data: str) -> None` - *Writes user input/keystrokes to the underlying subprocess stdin with TerminalGuard security enforcement.*
-    - `async close_process() -> None` - *Terminate underlying subprocess cleanly.*
+    - `append_output(data: str) -> List[bytes]` - *Append stdout/stderr stream text and synthesize ANSI query replies.*
+    - `get_history() -> str`
+    - `drain_output() -> str`
+    - `async resize(cols: int, rows: int) -> None`
+    - `async write_input(data: str) -> None` - *Writes sanitized user keystrokes to subprocess stdin with strict TerminalGuard verification.*
+    - `async close_process() -> None` - *Terminate underlying subprocess and await background violation log tasks cleanly.*
     - `close() -> None`
-  - `class PtyBridgeManager`: Coordinates active PTY console sessions for the dashboard.
+  - `class PtyBridgeManager`: Coordinates active PTY console sessions with concurrency cap and non-blocking cleanup.
     - `__init__(default_idle_timeout_sec: float)`
-    - `async get_or_create_session(session_id: Optional[str], cols: int, rows: int) -> PtySession` - *Retrieves existing active session or creates a new one with session preservation.*
-    - `async create_session(session_id: Optional[str], cols: int, rows: int) -> PtySession` - *Creates or registers a new PTY bridge session with an OS shell subprocess.*
-    - `async get_session(session_id: str) -> Optional[PtySession]` - *Retrieves active session by ID.*
-    - `async close_session(session_id: str) -> bool` - *Closes and removes a session.*
-    - `async reap_stale_sessions(max_idle_sec: Optional[float]) -> int` - *Evicts sessions exceeding idle timeout.*
+    - `async get_or_create_session(session_id: Optional[str], cols: int, rows: int) -> PtySession` - *Retrieves existing active session or creates a new one.*
+    - `async create_session(session_id: Optional[str], cols: int, rows: int) -> PtySession` - *Create a new PTY session spawning a sanitized non-profile shell via exec.*
+    - `async get_session(session_id: str) -> Optional[PtySession]`
+    - `async close_session(session_id: str) -> bool` - *Detach under lock, then terminate subprocess outside lock so other sessions never block.*
+    - `async reap_stale_sessions(max_idle_sec: Optional[float]) -> int` - *Collect expired sessions under lock and terminate outside lock.*
 - **Top-Level Functions**:
   - `get_pty_bridge_manager() -> PtyBridgeManager`: Return process singleton PtyBridgeManager.
 
@@ -13718,6 +13702,11 @@
     - `filter_and_respond(data: bytes) -> Tuple[bytes, List[bytes]]` - *Processes stream output, returning (clean_data, stdin_responses).*
     - `scan_and_reply(chunk: str) -> Optional[str]` - *Stateless helper scanning a single text chunk for ANSI query sequences.*
 
+#### `win32_job.py` - *Win32 Suspended Job Object Process Confinement Utilities.*
+- **Path**: [`src/monika/infrastructure/sandboxes/win32_job.py`](src/monika/infrastructure/sandboxes/win32_job.py)
+- **Top-Level Functions**:
+  - `spawn_in_confined_job(cmd: list[str]) -> Tuple[subprocess.Popen[Any], Optional[int]]`: Spawn a subprocess inside an isolated OS process group / suspended Win32 Job Object.
+
 #### `worktree_manager.py` - *Git Worktree Isolation & Sandboxed Branch Management.*
 - **Path**: [`src/monika/infrastructure/sandboxes/worktree_manager.py`](src/monika/infrastructure/sandboxes/worktree_manager.py)
 - **Classes**:
@@ -13725,8 +13714,8 @@
     - `__init__(repo_path: str | Path | None)`
     - `is_git_repo() -> bool`
     - `list_worktrees() -> list[dict[str, Any]]` - *Lists active git worktrees.*
-    - `create_worktree(branch_or_commit: str, worktree_path: str | Path | None, detach: bool) -> Path` - *Creates a new git worktree. If worktree_path is omitted, creates a temporary directory.*
-    - `remove_worktree(worktree_path: str | Path, force: bool) -> bool` - *Removes a worktree and cleans up disk directory with safety checks.*
+    - `create_worktree(branch_or_commit: str, worktree_path: str | Path | None, detach: bool) -> Path` - *Create a new git worktree inside temp or `.worktrees/` using a verified commit ref.*
+    - `remove_worktree(worktree_path: str | Path, force: bool) -> bool` - *Remove a registered sandboxed worktree using strict AND containment guards.*
     - `prune() -> None` - *Prunes stale git worktree metadata.*
 
 ### Folder: `src/monika/infrastructure/storage` <a id="folder-srcmonikainfrastructurestorage"></a>

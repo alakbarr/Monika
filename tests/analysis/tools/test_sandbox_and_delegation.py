@@ -23,45 +23,101 @@ async def test_tier3_docker_persistent_container_logic():
     mock_fallback = MagicMock()
     mock_fallback.run_command = AsyncMock(return_value=MagicMock(exit_code=0, stdout="fallback_ok", stderr=""))
 
-    env = Tier3DockerEnvironment(fallback_tier=mock_fallback)
-    # Test availability and alias
+    # Default Zero-Trust contract: allow_fallback=False fails closed when Docker CLI is absent
+    env_closed = Tier3DockerEnvironment(fallback_tier=mock_fallback)
     assert Tier3DockerContainerEnvironment is Tier3DockerEnvironment
+    with patch.object(env_closed, "is_available", return_value=False):
+        res_closed = await env_closed.run_command("echo 123", session_id="test_sess_closed")
+        assert res_closed.exit_code == -1
+        assert "disabled" in res_closed.stderr.lower()
+        mock_fallback.run_command.assert_not_awaited()
 
-    # Mock docker CLI missing -> should call fallback tier
+    # Explicit opt-in allow_fallback=True falls back when CLI or pre-flight daemon probe is unavailable
+    env = Tier3DockerEnvironment(fallback_tier=mock_fallback, allow_fallback=True)
     with patch.object(env, "is_available", return_value=False):
         res = await env.run_command("echo 123", session_id="test_sess_1")
         assert res.stdout == "fallback_ok"
         mock_fallback.run_command.assert_awaited_once()
 
-    # Mock docker CLI present with mock subprocess
+    # Container stderr containing daemon-like error text MUST NEVER trigger host fallback
+    mock_fallback.run_command.reset_mock()
+    env._backend._docker_bin = "docker"
     with patch.object(env, "is_available", return_value=True):
         with patch("asyncio.create_subprocess_exec") as mock_exec:
-            # Mock container running check returning empty (needs create)
-            proc_check = MagicMock()
-            proc_check.communicate = AsyncMock(return_value=(b"", b""))
-            proc_check.returncode = 0
 
-            # Mock create run container
-            proc_create = MagicMock()
-            proc_create.communicate = AsyncMock(return_value=(b"container_id_123\n", b""))
-            proc_create.returncode = 0
+            def _make_wait_proc(rc: int = 0):
+                p = MagicMock()
+                p.returncode = rc
+                p.wait = AsyncMock(return_value=rc)
+                p.communicate = AsyncMock(return_value=(b"", b""))
+                return p
 
-            # Mock command execution via exec
-            proc_cmd = MagicMock()
-            proc_cmd.communicate = AsyncMock(return_value=(b"result_inside_container\n", b""))
-            proc_cmd.returncode = 0
+            def _make_stream_proc(out: bytes, err: bytes, rc: int = 0):
+                p = MagicMock()
+                p.returncode = rc
+                p.stdout = MagicMock()
+                p.stdout.read = AsyncMock(side_effect=[out, b""])
+                p.stderr = MagicMock()
+                p.stderr.read = AsyncMock(side_effect=[err, b""])
+                p.wait = AsyncMock(return_value=rc)
+                return p
 
-            mock_exec.side_effect = [proc_check, proc_create, proc_create, proc_cmd]
+            mock_exec.side_effect = [
+                _make_wait_proc(0),  # aexecute -> aprobe_daemon
+                _make_wait_proc(0),  # get_or_create -> aprobe_daemon
+                _make_wait_proc(0),  # get_or_create -> rm -f
+                _make_wait_proc(0),  # get_or_create -> docker run -d
+                _make_stream_proc(b"", b"Cannot connect to the Docker daemon\n", rc=1),
+            ]
+            spoof_res = await env.run_command("echo spoof", session_id="session_spoof")
+            assert spoof_res.exit_code == 1
+            mock_fallback.run_command.assert_not_awaited()
+
+    # Hardened container execution & cleanup delegation
+    env._active_containers.clear()
+    with patch.object(env, "is_available", return_value=True):
+        with patch("asyncio.create_subprocess_exec") as mock_exec:
+
+            def _make_wait_proc2(rc: int = 0):
+                p = MagicMock()
+                p.returncode = rc
+                p.wait = AsyncMock(return_value=rc)
+                p.communicate = AsyncMock(return_value=(b"container_id_123\n", b""))
+                return p
+
+            def _make_exec_proc(out: bytes, rc: int = 0):
+                p = MagicMock()
+                p.returncode = rc
+                p.stdout = MagicMock()
+                p.stdout.read = AsyncMock(side_effect=[out, b""])
+                p.stderr = MagicMock()
+                p.stderr.read = AsyncMock(side_effect=[b""])
+                p.wait = AsyncMock(return_value=rc)
+                return p
+
+            mock_exec.side_effect = [
+                _make_wait_proc2(0),  # aexecute -> aprobe_daemon
+                _make_wait_proc2(0),  # get_or_create -> aprobe_daemon
+                _make_wait_proc2(0),  # get_or_create -> rm -f
+                _make_wait_proc2(0),  # get_or_create -> docker run -d
+                _make_exec_proc(b"result_inside_container\n", rc=0),
+                _make_wait_proc2(0),  # stop_container -> rm -f
+            ]
 
             outcome = await env.run_command("python test.py", session_id="session_alpha")
             assert outcome.exit_code == 0
             assert "result_inside_container" in outcome.stdout
             assert "session_alpha" in env._active_containers
+            # Verify hardened Docker flags were passed to run -d
+            run_args = mock_exec.call_args_list[3][0]
+            assert "--network=none" in run_args
+            assert "--read-only" in run_args
+            assert "--cap-drop=ALL" in run_args
+            assert "--security-opt=no-new-privileges:true" in run_args
 
-            # Test cleanup
-            with patch.object(env, "stop_container", new_callable=AsyncMock) as mock_stop:
-                env.cleanup()
-                await asyncio.sleep(0.01)
+            await env.stop_container("session_alpha")
+            assert "session_alpha" not in env._active_containers
+            env.cleanup()
 
 
 @pytest.mark.asyncio

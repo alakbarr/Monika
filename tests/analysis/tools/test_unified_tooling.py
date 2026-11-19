@@ -186,8 +186,16 @@ async def test_tier2_host_kernel_sandbox():
 
 @pytest.mark.asyncio
 async def test_tier3_docker_sandbox_fallback():
-    # If Docker is not available, should gracefully fall back to Tier 2 without raising
-    env = Tier3DockerEnvironment()
-    outcome = await env.run_command("python -c \"print('Docker or Fallback')\"")
-    assert outcome.exit_code == 0
-    assert "Docker or Fallback" in outcome.stdout
+    from unittest.mock import patch
+
+    with patch("shutil.which", return_value=None):
+        # Default Zero-Trust contract: fail closed when Docker is unavailable
+        env_closed = Tier3DockerEnvironment()
+        closed_outcome = await env_closed.run_command("python -c \"print('Docker or Fallback')\"")
+        assert closed_outcome.exit_code == -1
+
+        # Explicit opt-in allow_fallback=True falls back cleanly to Tier 2
+        env_fallback = Tier3DockerEnvironment(allow_fallback=True)
+        outcome = await env_fallback.run_command("python -c \"print('Docker or Fallback')\"")
+        assert outcome.exit_code == 0
+        assert "Docker or Fallback" in outcome.stdout

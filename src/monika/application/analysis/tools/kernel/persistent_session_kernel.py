@@ -319,17 +319,21 @@ class PersistentSessionKernel:
         )
         if _IS_WINDOWS:
             try:
-                from monika.infrastructure.sandboxes.local_backend import (
-                    _assign_process_to_job,
-                    _create_confined_job_object,
+                from monika.infrastructure.sandboxes.win32_job import (
+                    assign_process_to_job,
+                    create_confined_job_object,
                 )
 
-                h_job = _create_confined_job_object()
+                h_job = create_confined_job_object()
                 if h_job:
-                    _assign_process_to_job(h_job, self.proc)
-                    self._h_job = h_job
-            except Exception:
-                pass
+                    if assign_process_to_job(h_job, self.proc):
+                        self._h_job = h_job
+                    else:
+                        from monika.infrastructure.sandboxes.win32_job import terminate_and_close_job
+
+                        terminate_and_close_job(h_job)
+            except Exception as exc:
+                logger.debug(f"[PersistentKernel] Win32 Job attachment skipped: {exc}")
         self._is_alive = True
 
         def _drain_stderr():
@@ -487,6 +491,14 @@ class PersistentSessionKernel:
             except Exception:
                 pass
             self.proc = None
+        if hasattr(self, "_h_job") and self._h_job is not None:
+            try:
+                from monika.infrastructure.sandboxes.win32_job import terminate_and_close_job
+
+                terminate_and_close_job(self._h_job)
+            except Exception:
+                pass
+            self._h_job = None
         if hasattr(self, "_death_w_fd") and self._death_w_fd is not None:
             try:
                 os.close(self._death_w_fd)

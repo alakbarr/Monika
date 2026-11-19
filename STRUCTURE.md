@@ -1053,7 +1053,8 @@ Monika/
 │       │   ├── container.py
 │       │   ├── exceptions.py
 │       │   ├── paths.py
-│       │   └── platform.py
+│       │   ├── platform.py
+│       │   └── process_compat.py
 │       ├── domain/
 │       │   ├── entities/
 │       │   │   ├── __init__.py
@@ -1719,11 +1720,8 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── client.py
 │       │   │   ├── dispatcher.py
-│       │   │   ├── event_bridge.py
 │       │   │   ├── mcp_death_supervisor.py
 │       │   │   ├── mcp_schema_cache.py
-│       │   │   ├── mcp_serve.py
-│       │   │   ├── oauth_handler.py
 │       │   │   ├── protocol.py
 │       │   │   └── server.py
 │       │   ├── ml/
@@ -1779,6 +1777,7 @@ Monika/
 │       │   │   ├── local_backend.py
 │       │   │   ├── pty_bridge.py
 │       │   │   ├── pty_query_responder.py
+│       │   │   ├── win32_job.py
 │       │   │   └── worktree_manager.py
 │       │   ├── storage/
 │       │   │   ├── __init__.py
@@ -3355,4 +3354,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 315 | **Total Tracked Files**: 3010
+**Total Tracked Directories**: 315 | **Total Tracked Files**: 3009
