@@ -148,6 +148,16 @@ def _cleanup_legacy_keys(settings: dict[str, Any]) -> list[str]:
             if legacy_dd is not None and "daily_drawdown_limit" not in risk_dict:
                 risk_dict["daily_drawdown_limit"] = legacy_dd
             cleaned.append(f"Migrated '{label}.max_drawdown_pct' -> '{label}.max_daily_drawdown_percent'")
+        if "max_weekly_drawdown_pct" in risk_dict:
+            legacy_weekly = risk_dict.pop("max_weekly_drawdown_pct")
+            if legacy_weekly is not None and "max_weekly_drawdown_percent" not in risk_dict:
+                risk_dict["max_weekly_drawdown_percent"] = legacy_weekly
+            cleaned.append(f"Migrated '{label}.max_weekly_drawdown_pct' -> '{label}.max_weekly_drawdown_percent'")
+        if "max_lot_size" in risk_dict:
+            legacy_lot = risk_dict.pop("max_lot_size")
+            if legacy_lot is not None and "max_lot_per_symbol" not in risk_dict:
+                risk_dict["max_lot_per_symbol"] = legacy_lot
+            cleaned.append(f"Migrated '{label}.max_lot_size' -> '{label}.max_lot_per_symbol'")
 
     return cleaned
 

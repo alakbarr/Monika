@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import monika.core.primitives.clock as clock
+from monika.core.config.risk_defaults import DEFAULT_VIX_THRESHOLDS
 from monika.domain.macro.regime_classifier import RegimeClassifier
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import canonical_symbol
@@ -42,11 +43,9 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             if validate_data_freshness is None:
                 return False, "data_freshness_validator_not_configured"
 
-            tfs = (
-                self.settings.get("trading", {}).get("timeframes", ["M15", "H1", "H4", "D1"])
-                if isinstance(self.settings, dict)
-                else ["M15", "H1", "H4", "D1"]
-            )
+            trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+            mt5_cfg = trading_cfg.get("mt5", {}) if isinstance(trading_cfg, dict) else {}
+            tfs = mt5_cfg.get("timeframes") or trading_cfg.get("timeframes") or ["M15", "H1", "H4", "D1"]
             freshness = await validate_data_freshness(session, [symbol], tfs)
             if not freshness.get("ready", False):
                 errors = "; ".join(freshness.get("errors", []))
@@ -74,9 +73,9 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             return True, "vix_threshold_backtest_ok"
 
         risk_cfg = self.settings.get("trading", {}).get("risk", {})
-        vix_thresholds = risk_cfg.get("vix_thresholds", {})
-        pause_threshold = float(vix_thresholds.get("pause", 30))
-        defensive_threshold = float(vix_thresholds.get("defensive", 25.0))
+        vix_thresholds = risk_cfg.get("vix_thresholds", {}) or {}
+        pause_threshold = float(vix_thresholds.get("pause", DEFAULT_VIX_THRESHOLDS["pause"]))
+        defensive_threshold = float(vix_thresholds.get("defensive", DEFAULT_VIX_THRESHOLDS["defensive"]))
 
         now = as_of or clock.now()
         repo = self._resolve_risk_provider(session)

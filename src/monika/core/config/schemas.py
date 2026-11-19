@@ -86,6 +86,10 @@ class FlashCrashConfig(SubscriptableConfig):
     symbol_rules: dict[str, FlashCrashSymbolRuleConfig] | None = Field(default_factory=dict)
 
 
+class VolatilityParityConfig(SubscriptableConfig):
+    enabled: bool = False
+
+
 class RiskConfig(SubscriptableConfig):
     risk_percent_per_trade: float | None = Field(default=1.0, ge=0.1, le=5.0)
     max_risk_per_trade_percent: float | None = Field(default=None, ge=0.1, le=5.0)
@@ -139,11 +143,25 @@ class RiskConfig(SubscriptableConfig):
     max_score_discrepancy_by_symbol: dict[str, int | float] | None = None
     max_spread_points: dict[str, float] | None = None
     flash_crash: FlashCrashConfig | None = None
+    max_positions_per_factor_family: int | None = Field(default=None, ge=1, le=50)
+    metals_breakout_max_concurrent: int | None = Field(default=1, ge=0, le=10)
+    metals_trend_max_concurrent: int | None = Field(default=1, ge=0, le=10)
+    is_cent_account: bool | None = False
+    broker_timezone: str | None = Field(default="America/New_York", min_length=1, max_length=64)
+    broker_rollover_hour: int | None = Field(default=17, ge=0, le=23)
+    correlation_rolling_days: int | None = Field(default=30, ge=5, le=365)
+    correlation_threshold: float | None = Field(default=0.65, gt=0.0, le=1.0)
+    volatility_parity: VolatilityParityConfig | None = None
+    min_edge_to_slippage_ratio: float | None = Field(default=1.1, ge=0.1, le=20.0)
+    slippage_sandbox_enabled: bool | None = True
+    min_risk_multiplier_floor: float | None = Field(default=0.20, ge=0.05, le=1.0)
+    min_margin_level_pct: float | None = Field(default=200.0, ge=0.0, le=5000.0)
 
 
 class PaperTradingConfig(SubscriptableConfig):
     enabled: bool | None = True
     initial_balance: float | None = Field(default=10000.0, ge=1.0)
+    allow_offline_spread_skip: bool | None = False
     streak_loss_policy: str | None = Field(default="warn_and_scale", pattern="^(warn_and_scale|disabled|strict|block)$")
     pause_system_on_daily_sl_limit: bool | None = False
     streak_risk_scale_factor: float | None = Field(default=0.5, ge=0.1, le=1.0)
