@@ -412,6 +412,19 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
         def scalar_one_or_none(self) -> None:
             return None
 
+    class _ScalarRes:
+        def __init__(self, row: Any) -> None:
+            self._row = row
+
+        def scalars(self) -> "_ScalarRes":
+            return self
+
+        def all(self) -> List[Any]:
+            return [self._row] if self._row is not None else []
+
+        def scalar_one_or_none(self) -> Any:
+            return self._row
+
     class _NoopTx:
         async def __aenter__(self) -> "_NoopTx":
             return self
@@ -420,7 +433,12 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
             return False
 
     class _AuditSession:
-        async def execute(self, *args: Any, **kwargs: Any) -> _EmptyRes:
+        async def execute(self, stmt: Any = None, *args: Any, **kwargs: Any) -> Any:
+            sql_text = str(stmt).lower() if stmt is not None else ""
+            if "dxy_data" in sql_text:
+                return _ScalarRes(SimpleNamespace(close=102.5, date=market_open_ts))
+            if "treasury_yield" in sql_text:
+                return _ScalarRes(SimpleNamespace(real_yield_10y=1.2, nominal_yield_10y=3.8, date=market_open_ts))
             return _EmptyRes()
 
         def add(self, obj: Any) -> None:

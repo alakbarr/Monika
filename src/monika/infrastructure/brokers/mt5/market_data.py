@@ -192,7 +192,7 @@ class MT5MarketDataMixin(MT5MixinBase):
             self._broker_utc_offset_seconds = fresh_cached
             return fresh_cached
 
-        if hasattr(self, "_run"):
+        if hasattr(self, "_run") and getattr(self, "_worker_task", None) is not None:
             raw_offset = await self._run(
                 BrokerTimeResolver.resolve_offset_seconds, self.settings, priority=PRIORITY_STANDARD
             )
