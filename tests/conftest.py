@@ -25,7 +25,7 @@ if "six" not in sys.modules:
 import monika
 import monika.infrastructure.database.models
 import monika.application.services.technical_indicator_service
-from monika.domain.risk.ports import (
+from monika.domain.ports import (
     register_evidence_store_factory,
     register_notifier,
     register_session_factory,
@@ -49,7 +49,7 @@ register_notifier(_test_notifier_factory)
 register_event_publisher(TradingEventStore)
 register_session_factory(get_session)
 
-from monika.domain.risk.ports import register_data_freshness_validator, register_suspended_symbols_provider
+from monika.domain.ports import register_data_freshness_validator, register_suspended_symbols_provider
 from monika.application.validation.data_validator import validate_data_freshness
 from monika.application.analytics.paper_tracker import PaperTracker
 from monika.domain.market.playbook_screener import PlaybookRegistry
@@ -205,7 +205,7 @@ def test_timeout_watchdog(request):
 @pytest.fixture(autouse=True)
 def isolate_risk_port_registry():
     """Preserve and restore RiskPortRegistry baseline state to prevent cross-test pollution."""
-    from monika.domain.risk.ports import RiskPortRegistry
+    from monika.domain.ports import RiskPortRegistry
 
     snapshot = {k: getattr(RiskPortRegistry, k) for k in dir(RiskPortRegistry) if not k.startswith("_")}
     yield
@@ -303,7 +303,7 @@ def protect_live_telegram_in_tests(monkeypatch, request):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
     monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "")
 
-    from monika.domain.risk.ports import register_notifier
+    from monika.domain.ports import register_notifier
 
     def _isolated_notifier_factory():
         from monika.infrastructure.notifications.telegram_notifier import AgentNotifier

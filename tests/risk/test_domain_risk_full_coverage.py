@@ -291,7 +291,7 @@ async def test_correlation_matrix_and_portfolio_correlation_gate_full_coverage()
             return [{"symbol": "EURUSD", "direction": "buy"}]
 
     with (
-        patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value=_MockRepo(fail=False)),
+        patch("monika.domain.ports.get_default_risk_data_provider", return_value=_MockRepo(fail=False)),
         patch(
             "monika.domain.risk.portfolio_correlation_gate.get_rolling_correlation",
             AsyncMock(return_value=(0.85, "rolling")),
@@ -308,7 +308,7 @@ async def test_correlation_matrix_and_portfolio_correlation_gate_full_coverage()
         )
         assert isinstance(kept, list) and len(rej) >= 1
 
-    with patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value=_MockRepo(fail=True)):
+    with patch("monika.domain.ports.get_default_risk_data_provider", return_value=_MockRepo(fail=True)):
         await filter_correlated_proposals(
             session=object(),
             actionable_trades=[("EURUSD", {"decision": "buy", "confidence": 0.8})],
@@ -337,7 +337,7 @@ async def test_correlation_matrix_and_portfolio_correlation_gate_full_coverage()
             return MagicMock(scalars=lambda: MagicMock(all=lambda: [{"symbol": "EURUSD", "direction": "buy"}]))
 
     with (
-        patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value=None),
+        patch("monika.domain.ports.get_default_risk_data_provider", return_value=None),
         patch(
             "monika.domain.risk.portfolio_correlation_gate.get_rolling_correlation",
             AsyncMock(return_value=(float("nan"), "nan")),
@@ -455,7 +455,7 @@ async def test_crypto_audit_ledger_and_execution_simulator_full_coverage(tmp_pat
 
     sim = ExecutionSimulator(mt5_client=_BrokenMt5())
     with patch(
-        "monika.domain.risk.ports.get_default_risk_data_provider",
+        "monika.domain.ports.get_default_risk_data_provider",
         return_value=_BarsRepo(),
     ):
         ticks = await sim.fetch_recent_ticks("EURUSD", count=10, session=object())
@@ -678,7 +678,7 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
         assert_state_immutability,
         compute_state_digest,
     )
-    from monika.domain.risk.ports import (
+    from monika.domain.ports import (
         DefaultTimesFMAlphaCalculator,
         RiskPortRegistry,
         emit_risk_hook,
@@ -1066,13 +1066,13 @@ async def test_position_sizing_full_coverage() -> None:
     assert await sizer._get_regime_size_multiplier(None, "EURUSD", override_mult=0.65) == 0.65
 
     with patch(
-        "monika.domain.risk.ports.get_default_regime_classifier",
+        "monika.domain.ports.get_default_regime_classifier",
         return_value=lambda *_a, **_k: {"size_multiplier": 0.75, "regime": "CHOPPY", "composite_quality": 0.4},
     ):
         assert await sizer._get_regime_size_multiplier(object(), "EURUSD") == 0.75
 
     with patch(
-        "monika.domain.risk.ports.get_default_regime_classifier",
+        "monika.domain.ports.get_default_regime_classifier",
         side_effect=RuntimeError("classifier err"),
     ):
         assert await sizer._get_regime_size_multiplier(object(), "EURUSD") == 1.0
@@ -1155,13 +1155,13 @@ async def test_position_sizing_full_coverage() -> None:
         }
     )
     with (
-        patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value=_RichRepo()),
+        patch("monika.domain.ports.get_default_risk_data_provider", return_value=_RichRepo()),
         patch(
-            "monika.domain.risk.ports.get_default_regime_classifier",
+            "monika.domain.ports.get_default_regime_classifier",
             return_value=lambda *_a, **_k: {"size_multiplier": 0.50},
         ),
         patch(
-            "monika.domain.risk.ports.get_default_evt_tail_calculator",
+            "monika.domain.ports.get_default_evt_tail_calculator",
             return_value=lambda _r: {"risk_sizing_multiplier": 0.60, "tail_risk_regime": "FAT", "shape_xi": 0.3},
         ),
     ):
@@ -1185,8 +1185,8 @@ async def test_position_sizing_full_coverage() -> None:
             return 0
 
     with (
-        patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value=_ErrRepo()),
-        patch("monika.domain.risk.ports.get_default_evt_tail_calculator", return_value=lambda _r: {}),
+        patch("monika.domain.ports.get_default_risk_data_provider", return_value=_ErrRepo()),
+        patch("monika.domain.ports.get_default_evt_tail_calculator", return_value=lambda _r: {}),
     ):
         await sizer.calculate_with_session(object(), "USDJPY", "BUY", 150.0, 149.0, account_equity=10000.0)
 
@@ -1310,7 +1310,7 @@ async def test_position_sizing_full_coverage() -> None:
 
     # calculate_lot_size helper & get_instrument_spec heuristics
     with patch(
-        "monika.domain.risk.ports.get_default_broker_client",
+        "monika.domain.ports.get_default_broker_client",
         return_value=_MockMt5Info(fail=True),
     ):
         lot_dict = await calculate_lot_size(
@@ -1372,7 +1372,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
             "paper_trading": {"enabled": True, "initial_balance": 10000.0},
         }
     )
-    with patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value="dp_obj"):
+    with patch("monika.domain.ports.get_default_risk_data_provider", return_value="dp_obj"):
         assert gate.data_provider() == "dp_obj"
 
     gate.update_parameters({})
@@ -1474,9 +1474,9 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
 
     # Plugin PRE_RISK_GATE error, event store emit error, metrics error
     with (
-        patch("monika.domain.risk.ports.emit_risk_hook", side_effect=RuntimeError("hook err")),
+        patch("monika.domain.ports.emit_risk_hook", side_effect=RuntimeError("hook err")),
         patch(
-            "monika.domain.risk.ports.get_default_event_publisher",
+            "monika.domain.ports.get_default_event_publisher",
             return_value=MagicMock(emit=AsyncMock(side_effect=RuntimeError("ev err"))),
         ),
         patch("monika.core.telemetry.metrics_exporter.metrics.inc_counter", side_effect=RuntimeError("m err")),
@@ -1587,7 +1587,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         async def send_critical(self, _msg: str) -> None:
             raise RuntimeError("tg err")
 
-    with patch("monika.domain.risk.ports.get_default_notifier", return_value=_BadNotifier()):
+    with patch("monika.domain.ports.get_default_notifier", return_value=_BadNotifier()):
         await gate.update_risk_state(_MockSession(result_val=state_pause), pnl_delta=-500.0, equity=9000.0)
 
     # pause_trading when state is None and duration_hours is provided
@@ -1595,7 +1595,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
 
     # resume_trading when tracker.unsuspend_all raises
     with patch(
-        "monika.domain.risk.ports.get_default_suspended_symbols_provider",
+        "monika.domain.ports.get_default_suspended_symbols_provider",
         return_value=lambda _s: MagicMock(unsuspend_all=AsyncMock(side_effect=RuntimeError("unsuspend err"))),
     ):
         await gate.resume_trading(_MockSession(result_val=None))
@@ -1606,7 +1606,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         assert sc["total_checks"] >= 20
 
     # get_current_risk_state branches
-    with patch("monika.domain.risk.ports.get_default_session_factory", side_effect=RuntimeError("no sess")):
+    with patch("monika.domain.ports.get_default_session_factory", side_effect=RuntimeError("no sess")):
         st_no_sess = await get_current_risk_state(session=None)
         assert st_no_sess["status"] == "unavailable"
 
@@ -1642,11 +1642,11 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         async def get_account_info(self) -> dict[str, float]:
             return {"equity": 12345.0}
 
-    with patch("monika.domain.risk.ports.get_default_broker_client", return_value=_LiveEqClient()):
+    with patch("monika.domain.ports.get_default_broker_client", return_value=_LiveEqClient()):
         st_full = await get_current_risk_state(session=_AsyncRowSession(), settings={})
         assert st_full["current_equity"] == 12345.0
 
-    with patch("monika.domain.risk.ports.get_default_broker_client", side_effect=RuntimeError("broker err")):
+    with patch("monika.domain.ports.get_default_broker_client", side_effect=RuntimeError("broker err")):
         await get_current_risk_state(session=_MockSession(result_val=None), settings={})
 
     # 5. Evaluators: execution_checks.py
@@ -1660,18 +1660,18 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         await g_tmp._check_consecutive_losses(_MockSession(), "EURUSD")
 
     g_live_exec = RiskGate(settings={"trading": {"paper_trading": False, "auto_execute": True}})
-    with patch("monika.domain.risk.ports.get_default_suspended_symbols_provider", return_value=None):
+    with patch("monika.domain.ports.get_default_suspended_symbols_provider", return_value=None):
         ok_np, _ = await g_live_exec._check_consecutive_losses(_MockSession(), "EURUSD")
         assert ok_np is False
 
     with patch(
-        "monika.domain.risk.ports.get_default_suspended_symbols_provider",
+        "monika.domain.ports.get_default_suspended_symbols_provider",
         return_value=lambda _s: MagicMock(get_suspended_symbols=AsyncMock(side_effect=RuntimeError("trk err"))),
     ):
         assert (await g_live_exec._check_consecutive_losses(_MockSession(), "EURUSD"))[0] is False
 
     with patch(
-        "monika.domain.risk.ports.get_default_suspended_symbols_provider",
+        "monika.domain.ports.get_default_suspended_symbols_provider",
         return_value=lambda _s: MagicMock(get_suspended_symbols=AsyncMock(return_value={"EURUSD"})),
     ):
         assert (await g_live_exec._check_consecutive_losses(_MockSession(), "EURUSD"))[0] is False
@@ -1687,7 +1687,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
             )
 
     with patch(
-        "monika.domain.risk.ports.get_default_suspended_symbols_provider",
+        "monika.domain.ports.get_default_suspended_symbols_provider",
         return_value=lambda _s: MagicMock(get_suspended_symbols=AsyncMock(return_value=set())),
     ):
         assert (await g_live_exec._check_consecutive_losses(_LossSession(), "EURUSD"))[0] is False
@@ -2014,9 +2014,9 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage() -> N
         setup_quality="A",
         rr_ratio=2.0,
     )
-    with patch("monika.domain.risk.ports.get_default_adaptive_risk_policy", return_value=_MockPolicy(fail=False)):
+    with patch("monika.domain.ports.get_default_adaptive_risk_policy", return_value=_MockPolicy(fail=False)):
         await gate._check_analysis_quality_scores(ana_llm, session=_MockSession())
-    with patch("monika.domain.risk.ports.get_default_adaptive_risk_policy", return_value=_MockPolicy(fail=True)):
+    with patch("monika.domain.ports.get_default_adaptive_risk_policy", return_value=_MockPolicy(fail=True)):
         await gate._check_analysis_quality_scores(ana_llm, session=_MockSession())
 
     for bad_conf in (True, "not_a_float", 0.10):
@@ -2028,7 +2028,7 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage() -> N
         await gate._check_edge_status_not_paused(_MockSession(result_val=MagicMock(value="true:negative_expectancy")))
     )[0] is False
 
-    with patch("monika.domain.risk.ports.get_default_evidence_store", side_effect=RuntimeError("ev store err")):
+    with patch("monika.domain.ports.get_default_evidence_store", side_effect=RuntimeError("ev store err")):
         assert (await gate._check_evidence_gate(_MockSession(), "EURUSD", analysis=MagicMock(source_strategy_id="s1")))[
             0
         ] is False
@@ -2037,13 +2037,13 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage() -> N
 
     # 2. market_checks.py
     with patch(
-        "monika.domain.risk.ports.get_default_data_freshness_validator",
+        "monika.domain.ports.get_default_data_freshness_validator",
         return_value=AsyncMock(return_value={"ready": True, "errors": []}),
     ):
         assert (await gate._check_data_freshness(_MockSession(), "EURUSD"))[0] is True
 
     with patch(
-        "monika.domain.risk.ports.get_default_data_freshness_validator",
+        "monika.domain.ports.get_default_data_freshness_validator",
         return_value=AsyncMock(side_effect=RuntimeError("fresh err")),
     ):
         assert (await gate._check_data_freshness(_MockSession(), "EURUSD"))[0] is False
@@ -2346,7 +2346,7 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage() -> N
     o_disjoint = [(base_ts + timedelta(days=100, hours=i), 1.25 + 0.0001 * i) for i in range(35)]
 
     with patch(
-        "monika.domain.risk.ports.get_default_copula_tail_risk_fitter",
+        "monika.domain.ports.get_default_copula_tail_risk_fitter",
         return_value=lambda *_a: {"lower_tail_dependence": 0.20},
     ):
         # c_rows < 30
@@ -2369,7 +2369,7 @@ async def test_evaluators_intelligence_market_and_portfolio_full_coverage() -> N
         )[0] is True
 
     with patch(
-        "monika.domain.risk.ports.get_default_copula_tail_risk_fitter",
+        "monika.domain.ports.get_default_copula_tail_risk_fitter",
         return_value=lambda *_a: {"lower_tail_dependence": 0.65},
     ):
         assert (
@@ -2502,7 +2502,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
             return "buy"
 
     with patch(
-        "monika.domain.risk.ports.get_default_risk_data_provider",
+        "monika.domain.ports.get_default_risk_data_provider",
         return_value=MagicMock(get_open_positions=AsyncMock(return_value=[_SessionMutatingPos()])),
     ):
         kept1, _ = await filter_correlated_proposals(
@@ -2514,7 +2514,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
 
     with (
         patch(
-            "monika.domain.risk.ports.get_default_risk_data_provider",
+            "monika.domain.ports.get_default_risk_data_provider",
             return_value=MagicMock(get_open_positions=AsyncMock(return_value=[])),
         ),
         patch(
@@ -2610,7 +2610,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
     # line 128 (auto_execute=True, consecutive_losses < max_consecutive)
     gate.settings["trading"]["auto_execute"] = True
     with patch(
-        "monika.domain.risk.ports.get_default_suspended_symbols_provider",
+        "monika.domain.ports.get_default_suspended_symbols_provider",
         return_value=lambda _s: MagicMock(get_suspended_symbols=AsyncMock(return_value=set())),
     ):
         assert (await gate._check_consecutive_losses(_MockSession(rows=[]), "EURUSD"))[0] is True
@@ -2692,7 +2692,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
             return self.calls == 1
 
     with patch(
-        "monika.domain.risk.ports.get_default_risk_data_provider",
+        "monika.domain.ports.get_default_risk_data_provider",
         return_value=MagicMock(
             get_latest_timesfm_forecast=AsyncMock(return_value={"q30": _TruthyThenFalsyList(), "q10": [1.08]})
         ),
@@ -2745,7 +2745,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
         hub_global._active_mandate_id = None
 
     # 8. evaluators/market_checks.py: 51, 347-348, 435, 446-447, 467
-    with patch("monika.domain.risk.ports.get_default_data_freshness_validator", return_value=None):
+    with patch("monika.domain.ports.get_default_data_freshness_validator", return_value=None):
         assert (await gate._check_data_freshness(_MockSession(), "EURUSD", is_backtest=False))[0] is False
 
     # lines 347-348: UserPreference blacklist check raises exception inside _check_news_window
@@ -2787,7 +2787,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
 
     # 9. evaluators/portfolio_checks.py: 46-47, 55, 60, 77, 86, 93, 96, 192, 426, 478, 525, 553-563, 632
     gate.settings["trading"]["risk"]["max_positions_per_factor_family"] = {"trend": 1, "default": 1}
-    with patch("monika.domain.risk.ports.get_strategy_factor_family", return_value="trend"):
+    with patch("monika.domain.ports.get_strategy_factor_family", return_value="trend"):
         # dict analysis (46-47), factor_family lookup (55), dict limit_val (60), simulated_positions hit (77, 96)
         assert (
             await gate._check_strategy_factor_exposure(
@@ -2863,7 +2863,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
         )[0] is True
 
     # line 632: _check_copula_tail_risk when get_default_copula_tail_risk_fitter returns None
-    with patch("monika.domain.risk.ports.get_default_copula_tail_risk_fitter", return_value=None):
+    with patch("monika.domain.ports.get_default_copula_tail_risk_fitter", return_value=None):
         assert (
             await gate._check_copula_tail_risk(_MockSession(), "EURUSD", simulated_positions=[{"symbol": "GBPUSD"}])
         )[0] is True
@@ -3041,7 +3041,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
 
     # lines 1098-1099: get_current_risk_state when client.get_account_info raises exception
     with patch(
-        "monika.domain.risk.ports.get_default_broker_client",
+        "monika.domain.ports.get_default_broker_client",
         return_value=MagicMock(get_account_info=AsyncMock(side_effect=RuntimeError("mt5 err"))),
     ):
         st_err = await get_current_risk_state(session=_MockSession(scalar_val=None), settings={})

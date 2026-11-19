@@ -334,3 +334,162 @@ async def test_position_paper_vs_live_no_collision(async_session: AsyncSession):
     open_paper = await repo.get_open_positions(symbol="EURUSD", is_paper=True)
     assert len(open_live) == 1
     assert len(open_paper) == 1
+
+
+@pytest.mark.asyncio
+async def test_risk_repository_w3a_bugfixes_and_isolation(async_session: AsyncSession):
+    from datetime import UTC, datetime, timedelta
+    from monika.domain.entities.order_status import OrderStatus
+    from monika.infrastructure.database.domain_models.market import PriceOHLCV
+    from monika.infrastructure.database.domain_models.trading import (
+        Order,
+        PaperTradeRecord,
+        Position,
+        TradeOutcome,
+    )
+    from monika.infrastructure.database.repositories import SqlAlchemyRiskRepository
+
+    repo = SqlAlchemyRiskRepository(session=async_session)
+
+    # 1. Live vs Paper isolation in get_open_positions(is_paper=False)
+    async_session.add(
+        Position(symbol="EURUSD", direction="BUY", volume=0.5, entry_price=1.10, is_paper=False, status="open")
+    )
+    async_session.add(
+        Position(symbol="EURUSD", direction="BUY", volume=0.2, entry_price=1.10, is_paper=True, status="open")
+    )
+    await async_session.flush()
+    live_open = await repo.get_open_positions(is_paper=False, session=async_session)
+    assert len(live_open) == 1
+    assert live_open[0]["lots"] == 0.5
+
+    # 2. Uppercase OrderStatus in get_conflicting_order
+    async_session.add(
+        Order(
+            symbol="GBPUSD",
+            order_type="MARKET",
+            direction="BUY",
+            requested_price=1.2500,
+            requested_volume=0.1,
+            status=OrderStatus.SUBMITTED,
+            is_paper=False,
+            client_order_id="cid-conflict-1",
+        )
+    )
+    await async_session.flush()
+    conflict = await repo.get_conflicting_order("GBPUSD", is_paper=False, session=async_session)
+    assert conflict is not None
+    assert conflict["status"] == OrderStatus.SUBMITTED
+
+    # 3. as_of, symbol, and sl_hit handling in get_loss_streak & get_recent_stop_losses
+    t0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    async_session.add_all(
+        [
+            TradeOutcome(
+                symbol="XAUUSD",
+                direction="BUY",
+                entry_price=2300.0,
+                exit_price=2310.0,
+                pnl_usd=100.0,
+                exit_reason="tp_hit",
+                closed_at=t0 - timedelta(hours=3),
+            ),
+            TradeOutcome(
+                symbol="XAUUSD",
+                direction="BUY",
+                entry_price=2300.0,
+                exit_price=2290.0,
+                pnl_usd=-50.0,
+                exit_reason="sl_hit",
+                closed_at=t0 - timedelta(minutes=20),
+            ),
+            TradeOutcome(
+                symbol="XAUUSD",
+                direction="BUY",
+                entry_price=2300.0,
+                exit_price=2290.0,
+                pnl_usd=-40.0,
+                exit_reason="sl_hit",
+                closed_at=t0 + timedelta(minutes=30),
+            ),
+        ]
+    )
+    await async_session.flush()
+    assert await repo.get_loss_streak(is_paper=False, as_of=t0, symbol="XAUUSD", session=async_session) == 1
+    assert (
+        await repo.get_recent_stop_losses("XAUUSD", window_minutes=60, as_of=t0, is_paper=False, session=async_session)
+        == 1
+    )
+
+    # 4. NY 17:00 rollover cutoff & pending_fill isolation in get_daily_trades_count
+    # June 1 2026 22:30 UTC is already the next NY trading day (18:30 NY >= 17:00 NY)
+    before_rollover = datetime(2026, 6, 1, 20, 0, tzinfo=UTC)
+    after_rollover = datetime(2026, 6, 1, 21, 30, tzinfo=UTC)
+    async_session.add(
+        PaperTradeRecord(
+            symbol="EURUSD",
+            direction="buy",
+            entry_price=1.10,
+            stop_loss=1.09,
+            take_profit=1.12,
+            opened_at=before_rollover,
+            is_pending_fill=False,
+        )
+    )
+    async_session.add(
+        PaperTradeRecord(
+            symbol="EURUSD",
+            direction="buy",
+            entry_price=1.10,
+            stop_loss=1.09,
+            take_profit=1.12,
+            opened_at=after_rollover,
+            is_pending_fill=True,
+        )
+    )
+    await async_session.flush()
+    assert await repo.get_daily_trades_count("EURUSD", is_paper=True, as_of=before_rollover, session=async_session) == 1
+    # Check 2026-06-01 22:30 UTC (after EDT 21:00 UTC rollover -> new trading day -> 0 filled)
+    assert (
+        await repo.get_daily_trades_count(
+            "EURUSD", is_paper=True, as_of=datetime(2026, 6, 1, 22, 30, tzinfo=UTC), session=async_session
+        )
+        == 0
+    )
+
+    # 5. Batched get_symbol_closes ordering + as_of
+    for idx in range(3):
+        async_session.add(
+            PriceOHLCV(
+                symbol="EURUSD",
+                timeframe="H1",
+                timestamp=t0 + timedelta(hours=idx),
+                open=1.1,
+                high=1.2,
+                low=1.0,
+                close=1.10 + idx * 0.01,
+                volume=10.0,
+            )
+        )
+        async_session.add(
+            PriceOHLCV(
+                symbol="USDJPY",
+                timeframe="H1",
+                timestamp=t0 + timedelta(hours=idx),
+                open=150.0,
+                high=151.0,
+                low=149.0,
+                close=150.0 + idx * 0.5,
+                volume=10.0,
+            )
+        )
+    await async_session.flush()
+    closes = await repo.get_symbol_closes(
+        ["EURUSD", "USDJPY"],
+        timeframe="H1",
+        limit=2,
+        as_of=t0 + timedelta(hours=2),
+        session=async_session,
+    )
+    assert closes["EURUSD"] == [1.11, 1.12]
+    assert closes["USDJPY"] == [150.5, 151.0]

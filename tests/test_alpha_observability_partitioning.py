@@ -281,7 +281,7 @@ class TestTimesFMAlphaIntegration:
         with (
             patch.object(sizer, "_get_instrument_spec_dynamic", new=AsyncMock(return_value=mock_spec)),
             patch.object(sizer, "_get_regime_size_multiplier", new=AsyncMock(return_value=1.0)),
-            patch("monika.domain.risk.ports.get_default_risk_data_provider", return_value=mock_provider),
+            patch("monika.domain.ports.get_default_risk_data_provider", return_value=mock_provider),
             patch(
                 "monika.infrastructure.ml.timesfm_engine.TimesFMEngine.get_latest_forecast",
                 new=AsyncMock(return_value=mock_fc),

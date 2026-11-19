@@ -18,7 +18,7 @@ from monika.core.risk import (
     parse_trailing_override,
     resolve_effective_strategy_slot,
 )
-from monika.domain.risk.ports import (
+from monika.domain.ports import (
     RiskPortRegistry,
     get_default_unified_threshold_calculator,
     get_strategy_factor_family,

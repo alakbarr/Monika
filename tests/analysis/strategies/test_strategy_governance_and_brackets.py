@@ -157,7 +157,7 @@ def test_strategy_tiers_and_registry_classification(monkeypatch):
 
     # Promotion is evidence-driven: without evidence on file a strategy stays experimental.
     monkeypatch.setattr(
-        "monika.domain.risk.ports.get_default_evidence_store",
+        "monika.domain.ports.get_default_evidence_store",
         lambda: _EmptyEvidenceStore(),
     )
     assert PROMOTED_EMPIRICAL_STRATEGIES == set()
@@ -179,7 +179,7 @@ def test_strategy_tiers_and_registry_classification(monkeypatch):
             return False, f"No verified backtest evidence on file for {strategy_id}"
 
     monkeypatch.setattr(
-        "monika.domain.risk.ports.get_default_evidence_store",
+        "monika.domain.ports.get_default_evidence_store",
         lambda: _EligibleEvidenceStore(),
     )
     for v_id in evidence_backed:

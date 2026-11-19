@@ -37,7 +37,7 @@ from monika.domain.risk.risk_gate import RiskGate
 async def test_market_checks_fail_closed_when_validator_missing():
     """If default data freshness validator is None, market checks MUST reject (fail-closed)."""
     gate = RiskGate(settings={"trading": {}})
-    with patch("monika.domain.risk.ports.get_default_data_freshness_validator", return_value=None):
+    with patch("monika.domain.ports.get_default_data_freshness_validator", return_value=None):
         passed, reason = await gate._check_data_freshness(session=None, symbol="XAUUSD")
         assert passed is False
         assert "not_configured" in reason
@@ -48,7 +48,7 @@ async def test_market_checks_fail_closed_when_not_ready():
     """If data freshness returns ready=False or missing ready key, MUST reject."""
     gate = RiskGate(settings={"trading": {}})
     mock_validator = AsyncMock(return_value={"ready": False, "errors": ["H1 OHLCV stale"]})
-    with patch("monika.domain.risk.ports.get_default_data_freshness_validator", return_value=mock_validator):
+    with patch("monika.domain.ports.get_default_data_freshness_validator", return_value=mock_validator):
         passed, reason = await gate._check_data_freshness(session=None, symbol="XAUUSD")
         assert passed is False
         assert "Stale market data" in reason

@@ -56,7 +56,7 @@ def test_arbitrator_has_no_promotion_whitelist_reference():
 
 def test_tier_is_experimental_without_evidence(monkeypatch):
     monkeypatch.setattr(
-        "monika.domain.risk.ports.get_default_evidence_store",
+        "monika.domain.ports.get_default_evidence_store",
         lambda: _EvidenceStore(set()),
     )
     assert StrategyRegistry.get_tier("tokyo_open_sweep") == StrategyTier.EXPERIMENTAL
@@ -64,7 +64,7 @@ def test_tier_is_experimental_without_evidence(monkeypatch):
 
 def test_tier_is_validated_with_evidence(monkeypatch):
     monkeypatch.setattr(
-        "monika.domain.risk.ports.get_default_evidence_store",
+        "monika.domain.ports.get_default_evidence_store",
         lambda: _EvidenceStore({"tokyo_open_sweep"}),
     )
     assert StrategyRegistry.get_tier("tokyo_open_sweep") == StrategyTier.VALIDATED
@@ -73,12 +73,12 @@ def test_tier_is_validated_with_evidence(monkeypatch):
 
 def test_quarantine_has_priority_over_evidence(monkeypatch):
     monkeypatch.setattr(
-        "monika.domain.risk.ports.get_default_evidence_store",
+        "monika.domain.ports.get_default_evidence_store",
         lambda: _EvidenceStore({"smc_fvg"}),
     )
     assert StrategyRegistry.get_tier("smc_fvg") == StrategyTier.QUARANTINED
 
 
 def test_missing_evidence_store_fails_closed(monkeypatch):
-    monkeypatch.setattr("monika.domain.risk.ports.get_default_evidence_store", lambda: None)
+    monkeypatch.setattr("monika.domain.ports.get_default_evidence_store", lambda: None)
     assert StrategyRegistry.get_tier("tokyo_open_sweep") == StrategyTier.EXPERIMENTAL

@@ -116,7 +116,7 @@ def test_fr35_conjunctive_governance(tmp_path: Path):
     decay.register_incubating_strategy("test_strat")
     assert decay.is_live_ready("test_strat") is False
 
-    with patch("monika.domain.risk.ports.get_default_evidence_store", return_value=store):
+    with patch("monika.domain.ports.get_default_evidence_store", return_value=store):
         with patch(
             "monika.application.analysis.strategies.decay_monitor.get_strategy_decay_monitor", return_value=decay
         ):

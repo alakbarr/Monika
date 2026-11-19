@@ -21,7 +21,10 @@ from monika.domain.ports import (
     MarketDataPort,
     ModelProviderPort,
     NotifierPort,
+    PatternSimilarityDataPort,
     PositionRepositoryPort,
+    RiskDataProviderProtocol,
+    RiskRepositoryPort,
     SystemConfigRepositoryPort,
     TradeProposalRepositoryPort,
     UnitOfWorkPort,
@@ -34,6 +37,8 @@ from monika.infrastructure.brokers.broker_adapter import (
 from monika.infrastructure.database.repositories import (
     ActivityLogRepository,
     PositionRepository,
+    SqlAlchemyPatternSimilarityRepository,
+    SqlAlchemyRiskRepository,
     SqlAlchemyUnitOfWork,
     SystemConfigRepository,
     TradeProposalRepository,
@@ -95,6 +100,9 @@ def test_persistence_ports_compliance():
     assert issubclass(TradeProposalRepository, TradeProposalRepositoryPort)
     assert issubclass(ActivityLogRepository, ActivityLogRepositoryPort)
     assert issubclass(SystemConfigRepository, SystemConfigRepositoryPort)
+    assert issubclass(SqlAlchemyRiskRepository, RiskRepositoryPort)
+    assert issubclass(SqlAlchemyRiskRepository, RiskDataProviderProtocol)
+    assert issubclass(SqlAlchemyPatternSimilarityRepository, PatternSimilarityDataPort)
 
 
 def test_domain_ports_purity():

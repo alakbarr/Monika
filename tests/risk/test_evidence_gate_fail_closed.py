@@ -40,35 +40,35 @@ def _analysis():
 @pytest.mark.asyncio
 class TestEvidenceGateFailsClosed:
     async def test_missing_analysis_is_rejected(self, monkeypatch):
-        monkeypatch.setattr("monika.domain.risk.ports.get_default_evidence_store", lambda: _EligibleStore())
+        monkeypatch.setattr("monika.domain.ports.get_default_evidence_store", lambda: _EligibleStore())
         gate = RiskGate({"trading": {"risk": {}}})
         passed, reason = await gate._check_evidence_gate(None, "EURUSD", analysis=None)
         assert passed is False
         assert "fail-closed" in reason
 
     async def test_unavailable_evidence_store_is_rejected(self, monkeypatch):
-        monkeypatch.setattr("monika.domain.risk.ports.get_default_evidence_store", lambda: None)
+        monkeypatch.setattr("monika.domain.ports.get_default_evidence_store", lambda: None)
         gate = RiskGate({"trading": {"risk": {}}})
         passed, reason = await gate._check_evidence_gate(None, "EURUSD", analysis=_analysis())
         assert passed is False
         assert "evidence store unavailable" in reason
 
     async def test_unproven_strategy_is_rejected(self, monkeypatch):
-        monkeypatch.setattr("monika.domain.risk.ports.get_default_evidence_store", lambda: _IneligibleStore())
+        monkeypatch.setattr("monika.domain.ports.get_default_evidence_store", lambda: _IneligibleStore())
         gate = RiskGate({"trading": {"risk": {}}})
         passed, reason = await gate._check_evidence_gate(None, "EURUSD", analysis=_analysis())
         assert passed is False
         assert "EvidenceStore rejected trade" in reason
 
     async def test_proven_strategy_is_accepted(self, monkeypatch):
-        monkeypatch.setattr("monika.domain.risk.ports.get_default_evidence_store", lambda: _EligibleStore())
+        monkeypatch.setattr("monika.domain.ports.get_default_evidence_store", lambda: _EligibleStore())
         gate = RiskGate({"trading": {"risk": {}}})
         passed, reason = await gate._check_evidence_gate(None, "EURUSD", analysis=_analysis())
         assert passed is True
         assert "passed regime evidence" in reason
 
     async def test_backtest_mode_still_skips_the_gate(self, monkeypatch):
-        monkeypatch.setattr("monika.domain.risk.ports.get_default_evidence_store", lambda: None)
+        monkeypatch.setattr("monika.domain.ports.get_default_evidence_store", lambda: None)
         gate = RiskGate({"trading": {"risk": {}}})
         passed, reason = await gate._check_evidence_gate(None, "EURUSD", analysis=None, is_backtest=True)
         assert passed is True

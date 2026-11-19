@@ -22,7 +22,7 @@ from monika.application.analysis.tools.handlers.market_data_handlers.structures_
     handle_get_optimal_intraday_levels,
 )
 from monika.core.config.risk_defaults import DEFAULT_AUTO_EXECUTE_MIN_CONFLUENCE
-from monika.domain.risk.ports import RiskPortRegistry, register_adaptive_risk_policy_factory
+from monika.domain.ports import RiskPortRegistry, register_adaptive_risk_policy_factory
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.data_ingestion.sources.fred_treasury_yield import MACRO_METRIC_SERIES
 
