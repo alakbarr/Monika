@@ -162,7 +162,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 )
 
         # Mode strict / Live Trading:
-        from monika.domain.risk.ports import get_default_suspended_symbols_provider
+        from monika.domain.ports import get_default_suspended_symbols_provider
 
         provider_factory = get_default_suspended_symbols_provider()
         if provider_factory is not None:
@@ -400,7 +400,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         try:
             client: Any = getattr(self, "_mt5", None)
             if client is None:
-                from monika.domain.risk.ports import get_default_broker_client
+                from monika.domain.ports import get_default_broker_client
 
                 client = get_default_broker_client(self.settings)
             if client is None:

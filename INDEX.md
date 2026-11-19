@@ -4566,6 +4566,28 @@
     - `async get_risk_override() -> Optional[str]` - *Fetch active risk override payload if configured.*
     - `async set_risk_override(override_json: Optional[str]) -> None` - *Set or clear dynamic risk parameter override.*
   - `class RiskRepositoryPort(RiskDataProviderProtocol, Protocol)`: Pure domain protocol for Risk state and metric persistence.
+    - `async get_open_exposure_positions(is_paper: Optional[bool], session: Any | None) -> list[dict[str, Any]]` - *Return open exposure records combining Position, PaperTradeRecord, and in-flight Orders.*
+    - `async get_pause_and_kill_status(today_start: datetime, session: Any | None) -> dict[str, Any]` - *Return SystemConfig pause/kill flags and latest RiskState row since today_start.*
+    - `async record_auto_unpause(risk_state_id: Optional[int], clear_manual_pause_cfg: bool, clear_trading_paused_cfg: bool, ...) -> None` - *Persist expiration cleanup for timed trading pauses outside RiskGate.evaluate().*
+    - `async set_trading_paused(paused: bool, reason: Optional[str], duration_hours: Optional[float], ...) -> None` - *Persist manual pause or resume state across RiskState and SystemConfig.*
+    - `async count_daily_positions_and_paper_trades(today_start: datetime, today_end: datetime, session: Any | None) -> tuple[int, int]` - *Return (live_positions_today, filled_paper_trades_today) within trading day window.*
+    - `async get_active_exposure_snapshot(symbol: str, is_paper: Optional[bool], pair_group_id: Optional[str], ...) -> dict[str, Any]` - *Return counts and row metadata for active pending orders, open paper trades, and open positions.*
+    - `async get_latest_stop_loss_hit(symbol: str, cutoff: datetime, as_of: Optional[datetime], ...) -> Optional[datetime]` - *Return most recent closed_at timestamp of an sl_hit outcome after cutoff.*
+    - `async count_recent_closed_losses(symbol: str, cutoff: datetime, max_consecutive: int, ...) -> int` - *Count leading consecutive realized losses or sl_hit outcomes for symbol/slot.*
+    - `async get_macro_regime_inputs(eod_cutoff: datetime, session: Any | None) -> dict[str, Any]` - *Return latest DXY close, real 10Y yield, and nominal 10Y yield up to eod_cutoff.*
+    - `async get_latest_vpin(symbol: str, as_of: Optional[datetime], session: Any | None) -> Optional[float]` - *Return latest finite VPIN value from ORDER_FLOW_SNAPSHOT TechnicalIndicator.*
+    - `async get_daily_ohlcv_volumes(symbol: str, since: datetime, limit: int, ...) -> list[float]` - *Return recent daily OHLCV volumes for ADV liquidity validation.*
+    - `async get_economic_calendar_status(currencies: list[str], now: datetime, window_minutes: int, ...) -> dict[str, Any]` - *Return calendar freshness metadata, user blacklists, and events inside check window.*
+    - `async get_paper_drawdown_snapshot(week_start: datetime, today_start: datetime, now: datetime, ...) -> dict[str, Any]` - *Return closed weekly/daily paper trade records and open paper positions with prices/anchors.*
+    - `async get_live_drawdown_snapshot(week_start: datetime, today_start: datetime, now: datetime, ...) -> dict[str, Any]` - *Return closed weekly live TradeOutcomes and current trading-day RiskState.*
+    - `async get_analysis_factor_slot(analysis_id: int, session: Any | None) -> tuple[Optional[str], Optional[str]]` - *Return (source_strategy_id, decision_source) for an AssetAnalysis row.*
+    - `async get_open_positions_detailed(is_paper: Optional[bool], session: Any | None) -> list[dict[str, Any]]` - *Return detailed open Position/PaperTradeRecord dictionaries for portfolio heat & factor checks.*
+    - `async get_active_other_symbols(exclude_symbol: str, is_paper: Optional[bool], session: Any | None) -> list[str]` - *Return distinct open Position symbols excluding exclude_symbol.*
+    - `async get_series_points(symbol: str, timeframe: str, start_time: Optional[datetime], ...) -> list[tuple[datetime, float]]` - *Return (timestamp, value) series points from OHLCV, DXYData, or TreasuryYield.*
+    - `async get_risk_gate_read_snapshot(today_start: datetime, session: Any | None) -> dict[str, Any]` - *Return latest RiskState and open position count for dashboard/status reads.*
+    - `async record_risk_verdict_log(order_log_payload: dict[str, Any], session: Any | None) -> None` - *Persist a RiskGate decision audit entry to OrderLog.*
+    - `async apply_risk_state_pnl_delta(pnl_delta: float, equity: Optional[float], max_daily_drawdown_pct: float, ...) -> dict[str, Any]` - *Atomically update daily RiskState PnL/drawdown and return pause decision metadata.*
+    - `async get_and_clear_risk_override(session: Any | None) -> Optional[dict[str, Any]]` - *Consume and delete one-shot risk_override from SystemConfig if present.*
   - `class AnalysisRepositoryPort(Protocol)`: Pure domain protocol for Analysis and deduplication queries.
     - `async get_recent_executed_analysis_ids(limit: int) -> Sequence[int]` - *Fetch recent executed asset analysis IDs.*
     - `async get_by_id(analysis_id: int) -> Optional[Any]` - *Fetch an analysis record by ID.*
@@ -4749,71 +4771,6 @@
     - `turnover_aware(expected_returns: np.ndarray, cov_matrix: np.ndarray, current_weights: np.ndarray, ...) -> OptimizationResult`
 - **Top-Level Functions**:
   - `project_vector_bounded_simplex(v: np.ndarray, upper_bounds: np.ndarray) -> np.ndarray`: Project vector v onto the bounded probability simplex: sum(w) = 1, 0 <= w_i <= upper_bounds[i].
-
-#### `ports.py` - *Domain Risk Ports & Protocols.*
-- **Path**: [`src/monika/domain/risk/ports.py`](src/monika/domain/risk/ports.py)
-- **Classes**:
-  - `class RiskDataProviderProtocol(Protocol)`: Pure domain protocol for retrieving historical data, open positions,
-    - `async get_open_positions(is_paper: bool, session: Any | None) -> list[dict[str, Any]]` - *Return list of active open positions as standardized dictionary records.*
-    - `async get_account_equity_and_balance(is_paper: bool, session: Any | None) -> tuple[float, float]` - *Return (equity, balance) in account base currency (USD).*
-    - `async get_daily_trades_count(symbol: str | None, is_paper: bool, session: Any | None) -> int` - *Return number of executed trades for today.*
-    - `async get_recent_drawdown(is_paper: bool, session: Any | None) -> float` - *Return current intraday drawdown percentage relative to peak equity.*
-    - `async get_recent_vix(session: Any | None) -> float | None` - *Return latest available VIX index level.*
-    - `async get_system_config_value(key: str, default: Any, session: Any | None) -> Any` - *Retrieve dynamic configuration override by key.*
-    - `async get_user_preference(key: str, default: Any, session: Any | None) -> Any` - *Retrieve user configuration preference value.*
-    - `async get_recent_price_bars(symbol: str, timeframe: str, limit: int, ...) -> list[dict[str, Any]]` - *Retrieve OHLCV price bars for volatility, correlation, or indicator checks.*
-    - `async get_loss_streak(is_paper: bool, session: Any | None) -> int` - *Return count of consecutive realized losses.*
-    - `async get_economic_calendar_events(start_time: datetime, end_time: datetime, currencies: list[str] | None, ...) -> list[dict[str, Any]]` - *Retrieve high and medium impact economic calendar events in time window.*
-    - `async get_latest_timesfm_forecast(symbol: str, timeframe: str, max_age_hours: float, ...) -> dict[str, Any] | None` - *Retrieve most recent cached TimesFM forecast quantiles for symbol.*
-    - `async get_latest_risk_state(session: Any | None) -> dict[str, Any] | None` - *Retrieve latest recorded RiskState row as a dictionary.*
-    - `async record_risk_state(payload: dict[str, Any], session: Any | None) -> None` - *Persist or update current daily RiskState metrics.*
-    - `async set_system_config_value(key: str, value: Any, session: Any | None) -> None` - *Update or insert a dynamic configuration value.*
-    - `async get_conflicting_order(symbol: str, session: Any | None) -> dict[str, Any] | None` - *Retrieve any pending or submitted order for symbol to prevent double submission.*
-    - `async get_recent_stop_losses(symbol: str, window_minutes: int, session: Any | None) -> int` - *Count realized stop-loss hits in the last window_minutes for cooldown.*
-    - `async get_symbol_closes(symbols: list[str], timeframe: str, limit: int, ...) -> dict[str, list[float]]` - *Retrieve closing prices series for multiple symbols for correlation calculation.*
-  - `class InstrumentRegistryProtocol(Protocol)`: Protocol for looking up instrument trading specifications (tick value, min lots, step).
-    - `get_instrument_spec(symbol: str) -> dict[str, Any] | None` - *Return trading specification dict for symbol or None if unlisted.*
-  - `class ApprovalTransportProtocol(Protocol)`: Protocol for cryptographic sealing and transport verification of approval requests.
-    - `seal_request(payload: dict[str, Any]) -> str` - *Create deterministic tamper-proof signature or token for approval payload.*
-    - `verify_decision(request_payload: dict[str, Any], token: str) -> bool` - *Verify authenticity and integrity of approved decision token.*
-  - `class RiskPortRegistry`: Centralized, resettable registry for domain risk pluggable providers and callbacks.
-    - `reset() -> None` - *Reset all registered factories and hooks to default None state (for tests).*
-  - `class DefaultTimesFMAlphaCalculator`: Default domain fallback for TimesFM Quantile Asymmetry Skew Alpha Calculator.
-    - `calculate_skew_from_quantiles(quantiles: dict[str, Any], current_price: float | None) -> dict[str, Any]`
-    - `get_sizing_multiplier(alpha_result: dict[str, Any], direction: str) -> float`
-- **Top-Level Functions**:
-  - `register_data_freshness_validator(validator: Any) -> None`: Register market data freshness validator callable.
-  - `get_default_data_freshness_validator() -> Any`: Returns registered market data freshness validator or None.
-  - `register_suspended_symbols_provider(provider: Any) -> None`: Register provider for querying/clearing suspended trading symbols.
-  - `get_default_suspended_symbols_provider() -> Any`: Returns registered suspended symbols provider or None.
-  - `register_risk_data_provider_factory(factory: Any) -> None`: Register concrete RiskDataProvider factory from infrastructure layer.
-  - `get_default_risk_data_provider(settings: dict[str, Any] | None, session: Any | None) -> Any`: Resolves default RiskDataProvider registered by infrastructure layer.
-  - `register_regime_classifier(fn: Any) -> None`: Register market regime classification provider from application layer.
-  - `get_default_regime_classifier() -> Any`: Returns registered default regime classifier function or None.
-  - `register_timesfm_alpha_calculator(calc: Any) -> None`: Register TimesFM alpha calculator from application layer.
-  - `get_default_timesfm_alpha_calculator() -> Any`: Returns registered default TimesFM alpha calculator or domain fallback.
-  - `register_evt_tail_calculator(calc: Any) -> None`: Register EVT tail risk calculator from application layer.
-  - `get_default_evt_tail_calculator() -> Any`: Returns registered default EVT tail calculator or None.
-  - `register_risk_hook_emitter(emitter: Any) -> None`: Register risk lifecycle hook emitter from application layer.
-  - `async emit_risk_hook(hook_name: str) -> None`: Safely emit a risk lifecycle hook via registered emitter.
-  - `register_adaptive_risk_policy_factory(factory: Any) -> None`: Register adaptive risk policy factory from application layer.
-  - `get_default_adaptive_risk_policy(settings: dict[str, Any] | None) -> Any`: Returns registered default AdaptiveRiskPolicy instance or None.
-  - `register_unified_threshold_calculator(fn: Any) -> None`: Register unified confluence threshold calculator coroutine from application layer.
-  - `get_default_unified_threshold_calculator() -> Any`: Returns registered unified confluence threshold calculator coroutine or None.
-  - `register_evidence_store_factory(factory: Any) -> None`: Register evidence store factory from application layer.
-  - `get_default_evidence_store() -> Any`: Returns registered EvidenceStore instance or None.
-  - `register_copula_tail_risk_fitter(fitter: Any) -> None`: Register Archimedean copula tail risk fitting function from application layer.
-  - `get_default_copula_tail_risk_fitter() -> Any`: Returns registered fit_clayton_copula or None.
-  - `register_strategy_factor_family_resolver(resolver: Any) -> None`: Register strategy factor family resolver from application layer.
-  - `get_strategy_factor_family(strategy_id: str | None) -> str`: Resolves factor family for given strategy id via registered resolver or builtin fallback.
-  - `register_broker_client_factory(factory: Any) -> None`: Register factory providing broker client implementation to domain risk.
-  - `get_default_broker_client(settings: Any | None) -> Any`: Returns registered default broker client or None.
-  - `register_event_publisher(publisher: Any) -> None`: Register domain event publisher implementation.
-  - `get_default_event_publisher() -> Any`: Returns registered event publisher or None.
-  - `register_notifier(notifier: Any) -> None`: Register domain emergency notifier implementation.
-  - `get_default_notifier() -> Any`: Returns registered notifier or None.
-  - `register_session_factory(factory: Any) -> None`: Register database session factory for domain risk state queries.
-  - `get_default_session_factory() -> Any`: Returns registered database session factory or None.
 
 #### `position_math.py` - *Pure position-math helpers shared by risk checks, sizing, and paper accounting.*
 - **Path**: [`src/monika/domain/risk/position_math.py`](src/monika/domain/risk/position_math.py)
@@ -13362,25 +13319,47 @@
 #### `risk_repository.py` - *SQLAlchemy Risk Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/risk_repository.py`](src/monika/infrastructure/database/repositories/risk_repository.py)
 - **Classes**:
-  - `class SqlAlchemyRiskRepository(RiskDataProviderProtocol)`: Concrete database repository fulfilling RiskDataProviderProtocol.
+  - `class SqlAlchemyRiskRepository(RiskRepositoryPort)`: Concrete SQLAlchemy repository fulfilling RiskRepositoryPort.
     - `__init__(session: Optional[AsyncSession], settings: Optional[Dict[str, Any]]) -> None`
     - `async get_open_positions(is_paper: bool, session: Optional[Any]) -> List[Dict[str, Any]]` - *Return list of active open positions as standardized dictionaries.*
+    - `async get_open_exposure_positions(is_paper: Optional[bool], session: Optional[Any]) -> List[Dict[str, Any]]` - *Return all open Position, PaperTradeRecord, and in-flight Order exposures.*
     - `async get_account_equity_and_balance(is_paper: bool, session: Optional[Any]) -> Tuple[float, float]` - *Return (equity, balance) in USD.*
-    - `async get_daily_trades_count(symbol: Optional[str], is_paper: bool, session: Optional[Any], ...) -> int` - *Return count of trades created today.*
+    - `async get_daily_trades_count(symbol: Optional[str], is_paper: bool, session: Optional[Any], ...) -> int` - *Return count of filled/executed trades within the current NY trading day.*
+    - `async count_daily_positions_and_paper_trades(today_start: datetime, today_end: datetime, session: Optional[Any]) -> Tuple[int, int]` - *Return (live_positions_today, filled_paper_trades_today) for trading day window.*
     - `async get_recent_drawdown(is_paper: bool, session: Optional[Any]) -> float` - *Calculate intraday drawdown percentage relative to peak equity.*
     - `async get_recent_vix(session: Optional[Any], as_of: Optional[datetime]) -> Optional[float]` - *Retrieve most recent VIX index value.*
     - `async get_system_config_value(key: str, default: Any, session: Optional[Any]) -> Any` - *Retrieve configuration parameter from SystemConfig.*
     - `async get_user_preference(key: str, default: Any, session: Optional[Any]) -> Any` - *Retrieve user preference from UserPreference table.*
     - `async get_recent_price_bars(symbol: str, timeframe: str, limit: int, ...) -> List[Dict[str, Any]]` - *Retrieve price history OHLCV bars.*
-    - `async get_loss_streak(is_paper: bool, session: Optional[Any]) -> int` - *Calculate consecutive realized loss streak.*
-    - `async get_economic_calendar_events(start_time: datetime, end_time: datetime, currencies: Optional[List[str]], ...) -> List[Dict[str, Any]]`
-    - `async get_latest_timesfm_forecast(symbol: str, timeframe: str, max_age_hours: float, ...) -> Optional[Dict[str, Any]]`
-    - `async get_latest_risk_state(session: Optional[Any]) -> Optional[Dict[str, Any]]`
-    - `async record_risk_state(payload: Dict[str, Any], session: Optional[Any]) -> None`
-    - `async set_system_config_value(key: str, value: Any, session: Optional[Any]) -> None`
-    - `async get_conflicting_order(symbol: str, session: Optional[Any]) -> Optional[Dict[str, Any]]`
-    - `async get_recent_stop_losses(symbol: str, window_minutes: int, session: Optional[Any]) -> int`
-    - `async get_symbol_closes(symbols: List[str], timeframe: str, limit: int, ...) -> Dict[str, List[float]]`
+    - `async get_loss_streak(is_paper: bool, session: Optional[Any], as_of: Optional[datetime], ...) -> int` - *Calculate consecutive realized loss streak respecting as_of, symbol, and strategy slot.*
+    - `async count_recent_closed_losses(symbol: str, cutoff: datetime, max_consecutive: int, ...) -> int` - *Count leading consecutive realized losses or sl_hit outcomes since cutoff.*
+    - `async get_economic_calendar_events(start_time: datetime, end_time: datetime, currencies: Optional[List[str]], ...) -> List[Dict[str, Any]]` - *Retrieve high and medium impact economic calendar events in time window.*
+    - `async get_latest_timesfm_forecast(symbol: str, timeframe: str, max_age_hours: float, ...) -> Optional[Dict[str, Any]]` - *Retrieve most recent cached TimesFM forecast quantiles for symbol.*
+    - `async get_latest_risk_state(session: Optional[Any]) -> Optional[Dict[str, Any]]` - *Retrieve latest recorded RiskState row as a dictionary.*
+    - `async record_risk_state(payload: Dict[str, Any], session: Optional[Any]) -> None` - *Persist or update current daily RiskState metrics.*
+    - `async set_system_config_value(key: str, value: Any, session: Optional[Any]) -> None` - *Update or insert a dynamic configuration value.*
+    - `async get_conflicting_order(symbol: str, is_paper: Optional[bool], session: Optional[Any]) -> Optional[Dict[str, Any]]` - *Retrieve any pending or submitted order for symbol to prevent double submission.*
+    - `async get_recent_stop_losses(symbol: str, window_minutes: int, session: Optional[Any], ...) -> int` - *Count realized stop-loss hits in window_minutes up to as_of.*
+    - `async get_latest_stop_loss_hit(symbol: str, cutoff: datetime, as_of: Optional[datetime], ...) -> Optional[datetime]` - *Return most recent closed_at timestamp of an sl_hit outcome after cutoff.*
+    - `async get_symbol_closes(symbols: List[str], timeframe: str, limit: int, ...) -> Dict[str, List[float]]` - *Batch-fetch closing prices per symbol using a single SQL window query.*
+    - `async get_pause_and_kill_status(today_start: datetime, session: Optional[Any]) -> Dict[str, Any]` - *Return SystemConfig pause/kill flags and latest RiskState row since today_start.*
+    - `async record_auto_unpause(risk_state_id: Optional[int], clear_manual_pause_cfg: bool, clear_trading_paused_cfg: bool, ...) -> None` - *Persist expiration cleanup for timed trading pauses outside RiskGate.evaluate().*
+    - `async set_trading_paused(paused: bool, reason: Optional[str], duration_hours: Optional[float], ...) -> None` - *Persist manual pause or resume state across RiskState and SystemConfig.*
+    - `async get_active_exposure_snapshot(symbol: str, is_paper: Optional[bool], pair_group_id: Optional[str], ...) -> Dict[str, Any]` - *Return counts and row metadata for active pending orders, open paper trades, and open positions.*
+    - `async get_macro_regime_inputs(eod_cutoff: datetime, session: Optional[Any]) -> Dict[str, Any]` - *Return latest DXY close, real 10Y yield, and nominal 10Y yield up to eod_cutoff.*
+    - `async get_latest_vpin(symbol: str, as_of: Optional[datetime], session: Optional[Any]) -> Optional[float]` - *Return latest VPIN value (or NaN if present and non-finite) or None if missing.*
+    - `async get_daily_ohlcv_volumes(symbol: str, since: datetime, limit: int, ...) -> List[float]` - *Return recent daily OHLCV volumes for ADV liquidity validation.*
+    - `async get_economic_calendar_status(currencies: List[str], now: datetime, window_minutes: int, ...) -> Dict[str, Any]` - *Return calendar freshness metadata, user blacklists, and events inside check window.*
+    - `async get_paper_drawdown_snapshot(week_start: datetime, today_start: datetime, now: datetime, ...) -> Dict[str, Any]` - *Return closed weekly/daily paper trade records and open paper positions with latest prices/anchors.*
+    - `async get_live_drawdown_snapshot(week_start: datetime, today_start: datetime, now: datetime, ...) -> Dict[str, Any]` - *Return closed weekly live TradeOutcomes and current trading-day RiskState.*
+    - `async get_analysis_factor_slot(analysis_id: int, session: Optional[Any]) -> Tuple[Optional[str], Optional[str]]` - *Return (source_strategy_id, decision_source) for an AssetAnalysis row.*
+    - `async get_open_positions_detailed(is_paper: Optional[bool], session: Optional[Any]) -> List[Dict[str, Any]]` - *Return detailed open Position/PaperTradeRecord dicts for portfolio heat & factor checks.*
+    - `async get_active_other_symbols(exclude_symbol: str, is_paper: Optional[bool], session: Optional[Any]) -> List[str]` - *Return distinct open Position symbols excluding exclude_symbol.*
+    - `async get_series_points(symbol: str, timeframe: str, start_time: Optional[datetime], ...) -> List[Tuple[datetime, float]]` - *Return (timestamp, value) series points from OHLCV, DXYData, or TreasuryYield.*
+    - `async get_risk_gate_read_snapshot(today_start: datetime, session: Optional[Any]) -> Dict[str, Any]` - *Return latest RiskState and open position count for status queries.*
+    - `async record_risk_verdict_log(order_log_payload: Dict[str, Any], session: Optional[Any]) -> None` - *Persist a RiskGate decision audit entry to OrderLog.*
+    - `async apply_risk_state_pnl_delta(pnl_delta: float, equity: Optional[float], max_daily_drawdown_pct: float, ...) -> Dict[str, Any]` - *Update daily RiskState PnL/drawdown and return updated metrics plus auto-pause status.*
+    - `async get_and_clear_risk_override(session: Optional[Any]) -> Optional[Dict[str, Any]]` - *Consume and delete one-shot risk_override from SystemConfig if present.*
 
 #### `system_config_repository.py` - *System Config Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/system_config_repository.py`](src/monika/infrastructure/database/repositories/system_config_repository.py)

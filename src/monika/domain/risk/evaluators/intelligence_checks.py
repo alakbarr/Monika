@@ -264,7 +264,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             try:
                 import inspect
 
-                from monika.domain.risk.ports import (
+                from monika.domain.ports import (
                     get_default_adaptive_risk_policy,
                     get_default_unified_threshold_calculator,
                 )
@@ -377,7 +377,7 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             return False, "Evidence gate rejected: analysis is missing (fail-closed)."
 
         try:
-            from monika.domain.risk.ports import get_default_evidence_store
+            from monika.domain.ports import get_default_evidence_store
 
             dec_source = getattr(analysis, "decision_source", None)
             strat_id = getattr(analysis, "source_strategy_id", None) or getattr(analysis, "strategy_id", None)

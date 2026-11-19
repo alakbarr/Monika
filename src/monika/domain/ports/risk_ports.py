@@ -1,20 +1,22 @@
 # ==============================================================================
-# File: domain/risk/ports.py
+# File: domain/ports/risk_ports.py
 # ==============================================================================
 
 """
-Domain Risk Ports & Protocols.
+Domain Risk, Market & Pattern-Similarity Ports & Plug-in Registry.
 
-Defines pure abstract interfaces for risk data aggregation, account querying,
-and instrument specification lookup, strictly isolated from concrete database
-implementations (Clean Architecture Dependency Inversion Principle).
+Canonical pure domain protocols and pluggable dependency registries, strictly
+isolated from concrete database, filesystem, network, and application modules
+(Clean Architecture Dependency Inversion Principle).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+import inspect
 import logging
-from typing import Any, Dict, List, Optional, Protocol, Tuple, runtime_checkable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,7 @@ class RiskDataProviderProtocol(Protocol):
         symbol: str | None = None,
         is_paper: bool = False,
         session: Any | None = None,
+        as_of: datetime | None = None,
     ) -> int:
         """Return number of executed trades for today."""
         ...
@@ -62,6 +65,7 @@ class RiskDataProviderProtocol(Protocol):
     async def get_recent_vix(
         self,
         session: Any | None = None,
+        as_of: datetime | None = None,
     ) -> float | None:
         """Return latest available VIX index level."""
         ...
@@ -99,6 +103,9 @@ class RiskDataProviderProtocol(Protocol):
         self,
         is_paper: bool = False,
         session: Any | None = None,
+        as_of: datetime | None = None,
+        symbol: str | None = None,
+        source_strategy_id: str | None = None,
     ) -> int:
         """Return count of consecutive realized losses."""
         ...
@@ -151,6 +158,7 @@ class RiskDataProviderProtocol(Protocol):
     async def get_conflicting_order(
         self,
         symbol: str,
+        is_paper: bool | None = None,
         session: Any | None = None,
     ) -> dict[str, Any] | None:
         """Retrieve any pending or submitted order for symbol to prevent double submission."""
@@ -161,6 +169,9 @@ class RiskDataProviderProtocol(Protocol):
         symbol: str,
         window_minutes: int = 60,
         session: Any | None = None,
+        as_of: datetime | None = None,
+        is_paper: bool | None = None,
+        source_strategy_id: str | None = None,
     ) -> int:
         """Count realized stop-loss hits in the last window_minutes for cooldown."""
         ...
@@ -171,6 +182,7 @@ class RiskDataProviderProtocol(Protocol):
         timeframe: str = "H1",
         limit: int = 100,
         session: Any | None = None,
+        as_of: datetime | None = None,
     ) -> dict[str, list[float]]:
         """Retrieve closing prices series for multiple symbols for correlation calculation."""
         ...
@@ -178,9 +190,7 @@ class RiskDataProviderProtocol(Protocol):
 
 @runtime_checkable
 class InstrumentRegistryProtocol(Protocol):
-    """
-    Protocol for looking up instrument trading specifications (tick value, min lots, step).
-    """
+    """Protocol for looking up instrument trading specifications (tick value, min lots, step)."""
 
     def get_instrument_spec(self, symbol: str) -> dict[str, Any] | None:
         """Return trading specification dict for symbol or None if unlisted."""
@@ -189,9 +199,7 @@ class InstrumentRegistryProtocol(Protocol):
 
 @runtime_checkable
 class ApprovalTransportProtocol(Protocol):
-    """
-    Protocol for cryptographic sealing and transport verification of approval requests.
-    """
+    """Protocol for cryptographic sealing and transport verification of approval requests."""
 
     def seal_request(self, payload: dict[str, Any]) -> str:
         """Create deterministic tamper-proof signature or token for approval payload."""
@@ -202,8 +210,141 @@ class ApprovalTransportProtocol(Protocol):
         ...
 
 
+@runtime_checkable
+class PatternSimilarityDataPort(Protocol):
+    """Pure domain port for historical pattern similarity market/macro/chronicle lookups."""
+
+    async def get_vix_value(
+        self,
+        match_date: datetime | None = None,
+        session: Any | None = None,
+    ) -> tuple[float, datetime] | None:
+        """Fetch latest VIX (close, date) on or before match_date."""
+        ...
+
+    async def get_dxy_series(
+        self,
+        match_date: datetime | None = None,
+        limit: int = 15,
+        session: Any | None = None,
+    ) -> list[tuple[datetime, float]]:
+        """Fetch recent DXY (date, close) points in chronological order."""
+        ...
+
+    async def get_interest_rate_history(
+        self,
+        bank: str = "FED",
+        match_date: datetime | None = None,
+        limit: int = 2,
+        session: Any | None = None,
+    ) -> list[tuple[datetime, float]]:
+        """Fetch recent central bank interest rate decisions (newest first)."""
+        ...
+
+    async def get_market_chronicles(
+        self,
+        start_date: datetime,
+        end_date: datetime,
+        limit: int = 3,
+        session: Any | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch MarketChronicle rows within [start_date, end_date]."""
+        ...
+
+    async def cache_market_chronicle(
+        self,
+        event_date: datetime,
+        category: str,
+        headline: str,
+        narrative: str,
+        currencies_affected: str,
+        severity: str = "medium",
+        session: Any | None = None,
+    ) -> bool:
+        """Persist an auto-curated MarketChronicle archive row."""
+        ...
+
+    async def get_ohlcv_bars(
+        self,
+        symbol: str,
+        timeframe: str,
+        limit: int | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        lookback_years: float | None = None,
+        session: Any | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch chronological OHLCV bar dicts [timestamp, open, high, low, close, volume]."""
+        ...
+
+    async def search_web_finance(
+        self,
+        query: str,
+        max_results: int = 2,
+        settings: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Perform bounded financial news web search via infrastructure web search adapter."""
+        ...
+
+
+@runtime_checkable
+class PlaybookCatalogPort(Protocol):
+    """Pure domain port for reading and parsing trading playbook specifications."""
+
+    def get_playbooks_dir(self) -> Any:
+        """Return resolved playbook catalog directory path."""
+        ...
+
+    def set_playbooks_dir(self, custom_dir: Any) -> None:
+        """Override playbook catalog directory path."""
+        ...
+
+    def load_playbooks_for_symbol(self, symbol: str) -> list[Any]:
+        """Load playbook specifications matching symbol."""
+        ...
+
+    def load_reserve_playbooks(self, symbol: str | None = None) -> list[dict[str, Any]]:
+        """Load quantitative reserve catalog entries."""
+        ...
+
+    def parse_playbook_file(self, path: Any, expected_symbol: str) -> Any | None:
+        """Parse a single playbook markdown file."""
+        ...
+
+
+@runtime_checkable
+class AuditLedgerPort(Protocol):
+    """Pure domain port for tamper-evident cryptographic audit ledger operations."""
+
+    def append_record(self, action: str, payload: dict[str, Any]) -> Any:
+        """Append a cryptographically chained audit record."""
+        ...
+
+    def verify_integrity(self) -> tuple[bool, int, str]:
+        """Verify ledger cryptographic integrity and sequence continuity."""
+        ...
+
+
+@dataclass(frozen=True)
+class RiskCollaborators:
+    """Explicit dependency bundle injected into RiskGate without global locator side effects."""
+
+    data_provider: RiskDataProviderProtocol | None = None
+    broker_client: Any | None = None
+    event_publisher: Any | None = None
+    notifier: Any | None = None
+    suspended_symbols_provider: Any | None = None
+    data_freshness_validator: Any | None = None
+    evidence_store: Any | None = None
+    adaptive_policy: Any | None = None
+    copula_fitter: Any | None = None
+    evt_calculator: Any | None = None
+    regime_classifier: Any | None = None
+    audit_ledger: AuditLedgerPort | None = None
+
+
 class RiskPortRegistry:
-    """Centralized, resettable registry for domain risk pluggable providers and callbacks."""
+    """Centralized, resettable registry for domain risk, market, and similarity pluggable providers."""
 
     risk_data_provider_factory: Any | None = None
     regime_classifier_fn: Any | None = None
@@ -221,6 +362,9 @@ class RiskPortRegistry:
     session_factory: Any | None = None
     data_freshness_validator: Any | None = None
     unified_threshold_calculator: Any | None = None
+    pattern_similarity_repository_factory: Any | None = None
+    playbook_catalog_repository: Any | None = None
+    audit_ledger_factory: Any | None = None
 
     @classmethod
     def reset(cls) -> None:
@@ -241,6 +385,9 @@ class RiskPortRegistry:
         cls.session_factory = None
         cls.data_freshness_validator = None
         cls.unified_threshold_calculator = None
+        cls.pattern_similarity_repository_factory = None
+        cls.playbook_catalog_repository = None
+        cls.audit_ledger_factory = None
 
 
 def register_data_freshness_validator(validator: Any) -> None:
@@ -249,7 +396,7 @@ def register_data_freshness_validator(validator: Any) -> None:
 
 
 def get_default_data_freshness_validator() -> Any:
-    """Returns registered market data freshness validator or None."""
+    """Return registered market data freshness validator or None."""
     return RiskPortRegistry.data_freshness_validator
 
 
@@ -259,7 +406,7 @@ def register_suspended_symbols_provider(provider: Any) -> None:
 
 
 def get_default_suspended_symbols_provider() -> Any:
-    """Returns registered suspended symbols provider or None."""
+    """Return registered suspended symbols provider or None."""
     return RiskPortRegistry.suspended_symbols_provider
 
 
@@ -272,7 +419,7 @@ def get_default_risk_data_provider(
     settings: dict[str, Any] | None = None,
     session: Any | None = None,
 ) -> Any:
-    """Resolves default RiskDataProvider registered by infrastructure layer."""
+    """Resolve default RiskDataProvider registered by infrastructure layer."""
     if RiskPortRegistry.risk_data_provider_factory is not None:
         return RiskPortRegistry.risk_data_provider_factory(session=session, settings=settings)
     return None
@@ -284,7 +431,7 @@ def register_regime_classifier(fn: Any) -> None:
 
 
 def get_default_regime_classifier() -> Any:
-    """Returns registered default regime classifier function or None."""
+    """Return registered default regime classifier function or None."""
     return RiskPortRegistry.regime_classifier_fn
 
 
@@ -298,6 +445,7 @@ class DefaultTimesFMAlphaCalculator:
     def calculate_skew_from_quantiles(
         cls, quantiles: dict[str, Any], current_price: float | None = None
     ) -> dict[str, Any]:
+        """Compute directional skewness summary from q10/q50/q90 forecast quantiles."""
         if not quantiles:
             return {"valid": False, "reason": "No quantiles provided"}
         try:
@@ -337,6 +485,7 @@ class DefaultTimesFMAlphaCalculator:
 
     @classmethod
     def get_sizing_multiplier(cls, alpha_result: dict[str, Any], direction: str) -> float:
+        """Return bounded position sizing multiplier based on quantile bias alignment."""
         if not alpha_result or not alpha_result.get("valid"):
             return 1.0
         bias = alpha_result.get("bias", "SYMMETRIC_NEUTRAL")
@@ -344,12 +493,12 @@ class DefaultTimesFMAlphaCalculator:
         if dir_clean == "BUY":
             if bias == "BULLISH_EXPANSION":
                 return 1.15
-            elif bias == "BEARISH_EXPANSION":
+            if bias == "BEARISH_EXPANSION":
                 return 0.80
         elif dir_clean == "SELL":
             if bias == "BEARISH_EXPANSION":
                 return 1.15
-            elif bias == "BULLISH_EXPANSION":
+            if bias == "BULLISH_EXPANSION":
                 return 0.80
         return 1.0
 
@@ -360,7 +509,7 @@ def register_timesfm_alpha_calculator(calc: Any) -> None:
 
 
 def get_default_timesfm_alpha_calculator() -> Any:
-    """Returns registered default TimesFM alpha calculator or domain fallback."""
+    """Return registered default TimesFM alpha calculator or domain fallback."""
     return RiskPortRegistry.timesfm_alpha_calculator or DefaultTimesFMAlphaCalculator
 
 
@@ -370,7 +519,7 @@ def register_evt_tail_calculator(calc: Any) -> None:
 
 
 def get_default_evt_tail_calculator() -> Any:
-    """Returns registered default EVT tail calculator or None."""
+    """Return registered default EVT tail calculator or None."""
     return RiskPortRegistry.evt_tail_calculator
 
 
@@ -384,8 +533,6 @@ async def emit_risk_hook(hook_name: str, **kwargs: Any) -> None:
     if RiskPortRegistry.risk_hook_emitter is not None:
         try:
             res = RiskPortRegistry.risk_hook_emitter(hook_name, **kwargs)
-            import inspect
-
             if inspect.isawaitable(res):
                 await res
         except Exception:
@@ -398,7 +545,7 @@ def register_adaptive_risk_policy_factory(factory: Any) -> None:
 
 
 def get_default_adaptive_risk_policy(settings: dict[str, Any] | None = None) -> Any:
-    """Returns registered default AdaptiveRiskPolicy instance or None."""
+    """Return registered default AdaptiveRiskPolicy instance or None."""
     if RiskPortRegistry.adaptive_risk_policy_factory is not None:
         return RiskPortRegistry.adaptive_risk_policy_factory(settings=settings)
     return None
@@ -410,7 +557,7 @@ def register_unified_threshold_calculator(fn: Any) -> None:
 
 
 def get_default_unified_threshold_calculator() -> Any:
-    """Returns registered unified confluence threshold calculator coroutine or None."""
+    """Return registered unified confluence threshold calculator coroutine or None."""
     return RiskPortRegistry.unified_threshold_calculator
 
 
@@ -420,7 +567,7 @@ def register_evidence_store_factory(factory: Any) -> None:
 
 
 def get_default_evidence_store() -> Any:
-    """Returns registered EvidenceStore instance or None."""
+    """Return registered EvidenceStore instance or None."""
     if RiskPortRegistry.evidence_store_factory is not None:
         return RiskPortRegistry.evidence_store_factory()
     return None
@@ -432,7 +579,7 @@ def register_copula_tail_risk_fitter(fitter: Any) -> None:
 
 
 def get_default_copula_tail_risk_fitter() -> Any:
-    """Returns registered fit_clayton_copula or None."""
+    """Return registered fit_clayton_copula or None."""
     return RiskPortRegistry.copula_tail_risk_fitter
 
 
@@ -451,7 +598,7 @@ _BUILTIN_FACTOR_FAMILIES: dict[str, str] = {
 
 
 def get_strategy_factor_family(strategy_id: str | None) -> str:
-    """Resolves factor family for given strategy id via registered resolver or builtin fallback."""
+    """Resolve factor family for given strategy id via registered resolver or builtin fallback."""
     if strategy_id and str(strategy_id) in _BUILTIN_FACTOR_FAMILIES:
         return _BUILTIN_FACTOR_FAMILIES[str(strategy_id)]
     if RiskPortRegistry.strategy_factor_family_resolver is not None:
@@ -465,7 +612,7 @@ def register_broker_client_factory(factory: Any) -> None:
 
 
 def get_default_broker_client(settings: Any | None = None) -> Any:
-    """Returns registered default broker client or None."""
+    """Return registered default broker client or None."""
     if RiskPortRegistry.broker_client_factory is not None:
         return RiskPortRegistry.broker_client_factory(settings)
     return None
@@ -477,7 +624,7 @@ def register_event_publisher(publisher: Any) -> None:
 
 
 def get_default_event_publisher() -> Any:
-    """Returns registered event publisher or None."""
+    """Return registered event publisher or None."""
     return RiskPortRegistry.event_publisher
 
 
@@ -487,7 +634,7 @@ def register_notifier(notifier: Any) -> None:
 
 
 def get_default_notifier() -> Any:
-    """Returns registered notifier or None."""
+    """Return registered notifier or None."""
     notifier = RiskPortRegistry.notifier
     if notifier is not None:
         if isinstance(notifier, type) or (callable(notifier) and not hasattr(notifier, "send_critical")):
@@ -505,5 +652,103 @@ def register_session_factory(factory: Any) -> None:
 
 
 def get_default_session_factory() -> Any:
-    """Returns registered database session factory or None."""
+    """Return registered database session factory or None."""
     return RiskPortRegistry.session_factory
+
+
+def register_pattern_similarity_repository(factory: Any) -> None:
+    """Register PatternSimilarityDataPort factory from infrastructure layer."""
+    RiskPortRegistry.pattern_similarity_repository_factory = factory
+
+
+def get_default_pattern_similarity_repository(
+    settings: dict[str, Any] | None = None,
+    session: Any | None = None,
+) -> Any:
+    """Resolve default PatternSimilarityDataPort registered by infrastructure layer."""
+    factory = RiskPortRegistry.pattern_similarity_repository_factory
+    if factory is not None:
+        return factory(session=session, settings=settings)
+    return None
+
+
+def register_playbook_catalog_repository(repo: Any) -> None:
+    """Register concrete PlaybookCatalogPort instance or factory from infrastructure layer."""
+    RiskPortRegistry.playbook_catalog_repository = repo
+
+
+def get_default_playbook_catalog_repository() -> Any:
+    """Return registered PlaybookCatalogPort implementation or None."""
+    repo = RiskPortRegistry.playbook_catalog_repository
+    if (
+        repo is not None
+        and (isinstance(repo, type) or callable(repo))
+        and not hasattr(repo, "load_playbooks_for_symbol")
+    ):
+        return repo()
+    return repo
+
+
+def register_audit_ledger(factory: Any) -> None:
+    """Register cryptographic audit ledger factory or instance from infrastructure layer."""
+    RiskPortRegistry.audit_ledger_factory = factory
+
+
+def get_default_audit_ledger() -> Any:
+    """Resolve default AuditLedgerPort instance or None."""
+    factory = RiskPortRegistry.audit_ledger_factory
+    if factory is not None:
+        if isinstance(factory, type) or (callable(factory) and not hasattr(factory, "append_record")):
+            return factory()
+        return factory
+    return None
+
+
+__all__ = [
+    "ApprovalTransportProtocol",
+    "AuditLedgerPort",
+    "DefaultTimesFMAlphaCalculator",
+    "InstrumentRegistryProtocol",
+    "PatternSimilarityDataPort",
+    "PlaybookCatalogPort",
+    "RiskCollaborators",
+    "RiskDataProviderProtocol",
+    "RiskPortRegistry",
+    "emit_risk_hook",
+    "get_default_adaptive_risk_policy",
+    "get_default_audit_ledger",
+    "get_default_broker_client",
+    "get_default_copula_tail_risk_fitter",
+    "get_default_data_freshness_validator",
+    "get_default_event_publisher",
+    "get_default_evidence_store",
+    "get_default_evt_tail_calculator",
+    "get_default_notifier",
+    "get_default_pattern_similarity_repository",
+    "get_default_playbook_catalog_repository",
+    "get_default_regime_classifier",
+    "get_default_risk_data_provider",
+    "get_default_session_factory",
+    "get_default_suspended_symbols_provider",
+    "get_default_timesfm_alpha_calculator",
+    "get_default_unified_threshold_calculator",
+    "get_strategy_factor_family",
+    "register_adaptive_risk_policy_factory",
+    "register_audit_ledger",
+    "register_broker_client_factory",
+    "register_copula_tail_risk_fitter",
+    "register_data_freshness_validator",
+    "register_event_publisher",
+    "register_evidence_store_factory",
+    "register_evt_tail_calculator",
+    "register_notifier",
+    "register_pattern_similarity_repository",
+    "register_playbook_catalog_repository",
+    "register_regime_classifier",
+    "register_risk_data_provider_factory",
+    "register_risk_hook_emitter",
+    "register_session_factory",
+    "register_suspended_symbols_provider",
+    "register_timesfm_alpha_calculator",
+    "register_unified_threshold_calculator",
+]

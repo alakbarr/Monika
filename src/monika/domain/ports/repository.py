@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Protocol, Sequence, runtime_checka
 from monika.domain.entities.order import OrderEntity
 from monika.domain.entities.position import PositionEntity
 from monika.domain.entities.trade_trigger import TradeTriggerEntity
-from monika.domain.risk.ports import RiskDataProviderProtocol
+from monika.domain.ports.risk_ports import RiskDataProviderProtocol
 
 
 @runtime_checkable
@@ -283,7 +283,217 @@ class SystemConfigRepositoryPort(Protocol):
 class RiskRepositoryPort(RiskDataProviderProtocol, Protocol):
     """Pure domain protocol for Risk state and metric persistence."""
 
-    ...
+    async def get_open_exposure_positions(
+        self,
+        is_paper: Optional[bool] = None,
+        session: Any | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return open exposure records combining Position, PaperTradeRecord, and in-flight Orders."""
+        ...
+
+    async def get_pause_and_kill_status(
+        self,
+        today_start: datetime,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return SystemConfig pause/kill flags and latest RiskState row since today_start."""
+        ...
+
+    async def record_auto_unpause(
+        self,
+        risk_state_id: Optional[int] = None,
+        clear_manual_pause_cfg: bool = False,
+        clear_trading_paused_cfg: bool = False,
+        session: Any | None = None,
+    ) -> None:
+        """Persist expiration cleanup for timed trading pauses outside RiskGate.evaluate()."""
+        ...
+
+    async def set_trading_paused(
+        self,
+        paused: bool,
+        reason: Optional[str] = None,
+        duration_hours: Optional[float] = None,
+        today_start: Optional[datetime] = None,
+        clear_keys: tuple[str, ...] = (),
+        session: Any | None = None,
+    ) -> None:
+        """Persist manual pause or resume state across RiskState and SystemConfig."""
+        ...
+
+    async def count_daily_positions_and_paper_trades(
+        self,
+        today_start: datetime,
+        today_end: datetime,
+        session: Any | None = None,
+    ) -> tuple[int, int]:
+        """Return (live_positions_today, filled_paper_trades_today) within trading day window."""
+        ...
+
+    async def get_active_exposure_snapshot(
+        self,
+        symbol: str,
+        is_paper: Optional[bool] = None,
+        pair_group_id: Optional[str] = None,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return counts and row metadata for active pending orders, open paper trades, and open positions."""
+        ...
+
+    async def get_latest_stop_loss_hit(
+        self,
+        symbol: str,
+        cutoff: datetime,
+        as_of: Optional[datetime] = None,
+        is_paper: Optional[bool] = None,
+        source_strategy_id: Optional[str] = None,
+        session: Any | None = None,
+    ) -> Optional[datetime]:
+        """Return most recent closed_at timestamp of an sl_hit outcome after cutoff."""
+        ...
+
+    async def count_recent_closed_losses(
+        self,
+        symbol: str,
+        cutoff: datetime,
+        max_consecutive: int,
+        source_strategy_id: Optional[str] = None,
+        as_of: Optional[datetime] = None,
+        session: Any | None = None,
+    ) -> int:
+        """Count leading consecutive realized losses or sl_hit outcomes for symbol/slot."""
+        ...
+
+    async def get_macro_regime_inputs(
+        self,
+        eod_cutoff: datetime,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return latest DXY close, real 10Y yield, and nominal 10Y yield up to eod_cutoff."""
+        ...
+
+    async def get_latest_vpin(
+        self,
+        symbol: str,
+        as_of: Optional[datetime] = None,
+        session: Any | None = None,
+    ) -> Optional[float]:
+        """Return latest finite VPIN value from ORDER_FLOW_SNAPSHOT TechnicalIndicator."""
+        ...
+
+    async def get_daily_ohlcv_volumes(
+        self,
+        symbol: str,
+        since: datetime,
+        limit: int = 20,
+        as_of: Optional[datetime] = None,
+        session: Any | None = None,
+    ) -> list[float]:
+        """Return recent daily OHLCV volumes for ADV liquidity validation."""
+        ...
+
+    async def get_economic_calendar_status(
+        self,
+        currencies: list[str],
+        now: datetime,
+        window_minutes: int,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return calendar freshness metadata, user blacklists, and events inside check window."""
+        ...
+
+    async def get_paper_drawdown_snapshot(
+        self,
+        week_start: datetime,
+        today_start: datetime,
+        now: datetime,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return closed weekly/daily paper trade records and open paper positions with prices/anchors."""
+        ...
+
+    async def get_live_drawdown_snapshot(
+        self,
+        week_start: datetime,
+        today_start: datetime,
+        now: datetime,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return closed weekly live TradeOutcomes and current trading-day RiskState."""
+        ...
+
+    async def get_analysis_factor_slot(
+        self,
+        analysis_id: int,
+        session: Any | None = None,
+    ) -> tuple[Optional[str], Optional[str]]:
+        """Return (source_strategy_id, decision_source) for an AssetAnalysis row."""
+        ...
+
+    async def get_open_positions_detailed(
+        self,
+        is_paper: Optional[bool] = None,
+        session: Any | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return detailed open Position/PaperTradeRecord dictionaries for portfolio heat & factor checks."""
+        ...
+
+    async def get_active_other_symbols(
+        self,
+        exclude_symbol: str,
+        is_paper: Optional[bool] = None,
+        session: Any | None = None,
+    ) -> list[str]:
+        """Return distinct open Position symbols excluding exclude_symbol."""
+        ...
+
+    async def get_series_points(
+        self,
+        symbol: str,
+        timeframe: str = "H1",
+        start_time: Optional[datetime] = None,
+        end_time: Optional[datetime] = None,
+        limit: Optional[int] = None,
+        descending: bool = False,
+        series_kind: str = "ohlcv",
+        session: Any | None = None,
+    ) -> list[tuple[datetime, float]]:
+        """Return (timestamp, value) series points from OHLCV, DXYData, or TreasuryYield."""
+        ...
+
+    async def get_risk_gate_read_snapshot(
+        self,
+        today_start: datetime,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Return latest RiskState and open position count for dashboard/status reads."""
+        ...
+
+    async def record_risk_verdict_log(
+        self,
+        order_log_payload: dict[str, Any],
+        session: Any | None = None,
+    ) -> None:
+        """Persist a RiskGate decision audit entry to OrderLog."""
+        ...
+
+    async def apply_risk_state_pnl_delta(
+        self,
+        pnl_delta: float,
+        equity: Optional[float],
+        max_daily_drawdown_pct: float,
+        today_start: datetime,
+        session: Any | None = None,
+    ) -> dict[str, Any]:
+        """Atomically update daily RiskState PnL/drawdown and return pause decision metadata."""
+        ...
+
+    async def get_and_clear_risk_override(
+        self,
+        session: Any | None = None,
+    ) -> Optional[dict[str, Any]]:
+        """Consume and delete one-shot risk_override from SystemConfig if present."""
+        ...
 
 
 @runtime_checkable

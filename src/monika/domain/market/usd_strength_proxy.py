@@ -23,7 +23,7 @@ async def _get_pct_change(
     as_of: Optional[datetime] = None,
 ) -> float | None:
     try:
-        from monika.domain.risk.ports import get_default_risk_data_provider
+        from monika.domain.ports import get_default_risk_data_provider
 
         provider = get_default_risk_data_provider(session=session)
         if provider:

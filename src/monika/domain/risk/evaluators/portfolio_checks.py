@@ -71,7 +71,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         if not strat_id and not factor_family:
             return True, "factor_exposure_na"
 
-        from monika.domain.risk.ports import get_strategy_factor_family
+        from monika.domain.ports import get_strategy_factor_family
 
         if not factor_family:
             factor_family = get_strategy_factor_family(strat_id)
@@ -870,7 +870,7 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
             import numpy as np
 
-            from monika.domain.risk.ports import get_default_copula_tail_risk_fitter
+            from monika.domain.ports import get_default_copula_tail_risk_fitter
 
             fit_clayton_copula = get_default_copula_tail_risk_fitter()
             if not callable(fit_clayton_copula):

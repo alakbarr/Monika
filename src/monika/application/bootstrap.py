@@ -387,7 +387,7 @@ def build_application_container(
 def ensure_risk_ports_registered(settings: dict | None = None) -> None:
     """Wire domain risk ports with application and infrastructure providers idempotently."""
     try:
-        from monika.domain.risk.ports import (
+        from monika.domain.ports import (
             register_adaptive_risk_policy_factory,
             register_broker_client_factory,
             register_copula_tail_risk_fitter,
@@ -451,7 +451,7 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
         )
 
         from monika.application.analytics.paper_tracker import PaperTracker
-        from monika.domain.risk.ports import register_suspended_symbols_provider
+        from monika.domain.ports import register_suspended_symbols_provider
 
         register_suspended_symbols_provider(lambda settings=None: PaperTracker(settings))
 
@@ -464,7 +464,7 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
 
         register_risk_hook_emitter(_emit_hook)
 
-        from monika.domain.risk.ports import (
+        from monika.domain.ports import (
             register_event_publisher,
             register_notifier,
             register_session_factory,
@@ -484,9 +484,23 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
         register_session_factory(get_session)
 
         from monika.application.validation.data_validator import validate_data_freshness
-        from monika.domain.risk.ports import register_data_freshness_validator
+        from monika.domain.ports import (
+            register_data_freshness_validator,
+            register_pattern_similarity_repository,
+            register_playbook_catalog_repository,
+        )
+        from monika.infrastructure.database.repositories.pattern_similarity_repository import (
+            SqlAlchemyPatternSimilarityRepository,
+        )
+        from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
         register_data_freshness_validator(validate_data_freshness)
+        register_pattern_similarity_repository(
+            lambda session=None, settings=None: SqlAlchemyPatternSimilarityRepository(
+                session=session, settings=settings
+            )
+        )
+        register_playbook_catalog_repository(PlaybookCatalogRepository())
 
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
         from monika.infrastructure.providers.base_provider import BaseLLMClient

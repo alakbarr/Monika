@@ -868,7 +868,7 @@ class SignalArbitrator:
                 try:
                     from monika.application.analysis.strategies.base_strategy import StrategyTier
                     from monika.application.analysis.strategies.registry import StrategyRegistry
-                    from monika.domain.risk.ports import get_default_evidence_store
+                    from monika.domain.ports import get_default_evidence_store
 
                     q_tier = StrategyRegistry.get_tier(quant_strat_id, symbol=symbol)
                     if q_tier == StrategyTier.VALIDATED:

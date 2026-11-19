@@ -232,7 +232,7 @@ class RiskGate(
     def data_provider(self):
         """Lazy-load default RiskDataProvider via domain port when not explicitly injected."""
         if self._data_provider is None:
-            from monika.domain.risk.ports import get_default_risk_data_provider
+            from monika.domain.ports import get_default_risk_data_provider
 
             self._data_provider = get_default_risk_data_provider(settings=self.settings)
         return self._data_provider
@@ -553,7 +553,7 @@ class RiskGate(
             )
 
         try:
-            from monika.domain.risk.ports import emit_risk_hook
+            from monika.domain.ports import emit_risk_hook
 
             await emit_risk_hook(
                 "PRE_RISK_GATE",
@@ -809,7 +809,7 @@ class RiskGate(
         if not is_backtest:
             await self._log_verdict(session, symbol, direction, sizing, verdict)
             try:
-                from monika.domain.risk.ports import get_default_event_publisher
+                from monika.domain.ports import get_default_event_publisher
 
                 event_store_cls = get_default_event_publisher()
                 if event_store_cls and hasattr(event_store_cls, "emit"):
@@ -1337,7 +1337,7 @@ class RiskGate(
             logger.warning(f"TRADING AUTO-PAUSED: {state.reason}")
 
             try:
-                from monika.domain.risk.ports import get_default_notifier
+                from monika.domain.ports import get_default_notifier
 
                 notifier = get_default_notifier()
                 if notifier and hasattr(notifier, "send_critical"):
@@ -1426,7 +1426,7 @@ class RiskGate(
 
         # Bersihkan juga suspended symbols saat resume trading dipanggil
         try:
-            from monika.domain.risk.ports import get_default_suspended_symbols_provider
+            from monika.domain.ports import get_default_suspended_symbols_provider
 
             provider_factory = get_default_suspended_symbols_provider()
             if provider_factory is not None:
@@ -1531,7 +1531,7 @@ async def get_current_risk_state(session: Any | None = None, settings: dict | No
     """Mengambil snapshot status risiko portofolio & drawdown saat ini."""
     if not session:
         try:
-            from monika.domain.risk.ports import get_default_session_factory
+            from monika.domain.ports import get_default_session_factory
 
             session_fn = get_default_session_factory()
             if session_fn:
@@ -1570,7 +1570,7 @@ async def get_current_risk_state(session: Any | None = None, settings: dict | No
     # Fetch live equity from MT5 or fallback to paper trading initial balance
     live_equity = 0.0
     try:
-        from monika.domain.risk.ports import get_default_broker_client
+        from monika.domain.ports import get_default_broker_client
 
         client: Any = get_default_broker_client(settings)
         if client and hasattr(client, "get_account_info"):

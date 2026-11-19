@@ -55,7 +55,7 @@ class StrategyRegistry:
         if strategy_id in cls.QUARANTINED_STRATEGY_IDS:
             return StrategyTier.QUARANTINED
         try:
-            from monika.domain.risk.ports import get_default_evidence_store
+            from monika.domain.ports import get_default_evidence_store
             from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
 
             decay_mon = get_strategy_decay_monitor()

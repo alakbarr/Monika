@@ -246,7 +246,7 @@ def _evidence_ok(strategy_id: str | None) -> bool:
     if not strategy_id:
         return True
     try:
-        from monika.domain.risk.ports import get_default_evidence_store
+        from monika.domain.ports import get_default_evidence_store
 
         store = get_default_evidence_store()
         if store is None:

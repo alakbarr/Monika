@@ -29,7 +29,13 @@ from monika.domain.ports.repository import (
     UserPreferenceRepositoryPort,
 )
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
-from monika.infrastructure.database.db import get_session
+from monika.infrastructure.database.db import (
+    _get_write_lock,
+    engine,
+    get_engine,
+    get_read_session,
+    get_session,
+)
 from monika.infrastructure.database.repositories.activity_log_repository import ActivityLogRepository
 from monika.infrastructure.database.repositories.asset_analysis_repository import SqlAlchemyAssetAnalysisRepository
 from monika.infrastructure.database.repositories.market_data_repository import SqlAlchemyMarketDataRepository
@@ -51,10 +57,12 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
     and transactional boundaries.
     """
 
-    def __init__(self, session: Optional[AsyncSession] = None) -> None:
+    def __init__(self, session: Optional[AsyncSession] = None, *, read_only: bool = False) -> None:
         self._session: Optional[AsyncSession] = session
         self._is_external_session: bool = session is not None
+        self._read_only: bool = read_only
         self._session_ctx: Optional[Any] = None
+        self._write_lock: Optional[Any] = None
 
         self._positions: Optional[PositionRepositoryPort] = None
         self._trade_proposals: Optional[TradeProposalRepositoryPort] = None
@@ -153,10 +161,32 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
             await self._session.rollback()
 
     async def __aenter__(self) -> UnitOfWorkPort:
-        """Enter transactional context manager."""
+        """Enter transactional context manager, acquiring write mutex for internal SQLite writes."""
         if not self._is_external_session:
-            self._session_ctx = get_session()
-            self._session = await self._session_ctx.__aenter__()
+            if self._read_only:
+                self._session_ctx = get_read_session()
+            else:
+                eng = engine if engine is not None else get_engine()
+                dialect_name = getattr(getattr(eng, "dialect", None), "name", "").lower()
+                if "sqlite" in dialect_name:
+                    lock = _get_write_lock()
+                    await lock.acquire()
+                    self._write_lock = lock
+                try:
+                    self._session_ctx = get_session(immediate_write=True)
+                except Exception:
+                    if self._write_lock is not None:
+                        self._write_lock.release()
+                        self._write_lock = None
+                    raise
+            try:
+                self._session = await self._session_ctx.__aenter__()
+            except Exception:
+                self._session_ctx = None
+                if self._write_lock is not None:
+                    self._write_lock.release()
+                    self._write_lock = None
+                raise
         return self
 
     async def __aexit__(
@@ -165,7 +195,7 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
         exc_val: Optional[BaseException],
         exc_tb: Optional[Any],
     ) -> None:
-        """Exit transactional context manager with auto-rollback on exception."""
+        """Exit transactional context manager with auto-rollback on exception and mutex release."""
         try:
             if exc_type is not None:
                 await self.rollback()
@@ -179,7 +209,13 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
             self._paper_trades = None
             self._market_data = None
             self._user_preferences = None
-            if not self._is_external_session and self._session_ctx is not None:
-                await self._session_ctx.__aexit__(exc_type, exc_val, exc_tb)
-                self._session = None
-                self._session_ctx = None
+            try:
+                if not self._is_external_session and self._session_ctx is not None:
+                    await self._session_ctx.__aexit__(exc_type, exc_val, exc_tb)
+            finally:
+                if not self._is_external_session:
+                    self._session = None
+                    self._session_ctx = None
+                if self._write_lock is not None:
+                    self._write_lock.release()
+                    self._write_lock = None

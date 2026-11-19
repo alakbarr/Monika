@@ -38,7 +38,7 @@ async def run_quant_arbitration(
     from monika.application.analysis.strategies.decay_monitor import get_strategy_decay_monitor
     from monika.application.analysis.strategies.pretrade_gate import TOXIC_PAIRS, TOXIC_STRATEGIES
     from monika.application.analysis.strategies.registry import StrategyRegistry
-    from monika.domain.risk.ports import get_default_evidence_store
+    from monika.domain.ports import get_default_evidence_store
     from monika.infrastructure.database.db import get_session
     from monika.infrastructure.database.models import AssetAnalysis, VIXData
 

@@ -393,7 +393,7 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
 
     import monika.core.primitives.clock as clock
     from monika.application.agent.harness.verification_evidence_ledger import VerificationEvidenceLedger
-    from monika.domain.risk.ports import (
+    from monika.domain.ports import (
         RiskPortRegistry,
         register_data_freshness_validator,
         register_evidence_store_factory,

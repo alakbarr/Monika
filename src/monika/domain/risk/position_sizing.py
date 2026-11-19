@@ -274,7 +274,7 @@ class PositionSizer:
         if override_mult is not None:
             return float(override_mult)
         try:
-            from monika.domain.risk.ports import get_default_regime_classifier
+            from monika.domain.ports import get_default_regime_classifier
 
             classifier_fn: Callable[..., Any] | None = get_default_regime_classifier()
             if classifier_fn is not None and callable(classifier_fn):
@@ -483,7 +483,7 @@ class PositionSizer:
 
             # TimesFM 3.0 Dispersion / Tail-Risk Sizing Adjustment
             try:
-                from monika.domain.risk.ports import (
+                from monika.domain.ports import (
                     get_default_risk_data_provider,
                     get_default_timesfm_alpha_calculator,
                 )
@@ -523,7 +523,7 @@ class PositionSizer:
 
             # EVT Fat-Tail Risk Sizing Multiplier (Peaks-Over-Threshold GPD)
             try:
-                from monika.domain.risk.ports import (
+                from monika.domain.ports import (
                     get_default_evt_tail_calculator,
                     get_default_risk_data_provider,
                 )
@@ -561,7 +561,7 @@ class PositionSizer:
                     )
                 streak_policy = paper_cfg.get("streak_loss_policy", "warn_and_scale")
                 if streak_policy == "warn_and_scale":
-                    from monika.domain.risk.ports import get_default_risk_data_provider
+                    from monika.domain.ports import get_default_risk_data_provider
 
                     repo = get_default_risk_data_provider(session=session)
                     if repo is not None:
@@ -579,7 +579,7 @@ class PositionSizer:
 
             # Turnover-Aware Churn Penalty (isolated strictly by active is_paper mode)
             try:
-                from monika.domain.risk.ports import get_default_risk_data_provider
+                from monika.domain.ports import get_default_risk_data_provider
 
                 repo = get_default_risk_data_provider(session=session)
                 if repo is not None:
@@ -1194,7 +1194,7 @@ class PositionSizer:
             # Update USD-base pip value berdasarkan harga terkini dari DB
             if symbol in ("USDJPY", "USDCAD", "USDCHF"):
                 try:
-                    from monika.domain.risk.ports import get_default_risk_data_provider
+                    from monika.domain.ports import get_default_risk_data_provider
 
                     repo = get_default_risk_data_provider(session=session)
                     if repo is not None:
@@ -1415,7 +1415,7 @@ async def calculate_lot_size(
             }
 
     if mt5_client is None and settings:
-        from monika.domain.risk.ports import get_default_broker_client
+        from monika.domain.ports import get_default_broker_client
 
         mt5_client = get_default_broker_client(settings)
         sizer._mt5 = mt5_client

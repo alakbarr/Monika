@@ -61,7 +61,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         if is_backtest:
             return True, "backtest_freshness_ok"
         try:
-            from monika.domain.risk.ports import get_default_data_freshness_validator
+            from monika.domain.ports import get_default_data_freshness_validator
 
             validate_data_freshness = get_default_data_freshness_validator()
             if validate_data_freshness is None:

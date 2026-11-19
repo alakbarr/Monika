@@ -9,6 +9,9 @@ from monika.infrastructure.database.repositories.asset_analysis_repository impor
 from monika.infrastructure.database.repositories.harness_experience_repository import HarnessExperienceRepository
 from monika.infrastructure.database.repositories.market_data_repository import SqlAlchemyMarketDataRepository
 from monika.infrastructure.database.repositories.paper_trade_repository import SqlAlchemyPaperTradeRepository
+from monika.infrastructure.database.repositories.pattern_similarity_repository import (
+    SqlAlchemyPatternSimilarityRepository,
+)
 from monika.infrastructure.database.repositories.position_repository import PositionRepository
 from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 from monika.infrastructure.database.repositories.system_config_repository import SystemConfigRepository
@@ -25,6 +28,7 @@ __all__ = [
     "HarnessExperienceRepository",
     "SystemConfigRepository",
     "TradeProposalRepository",
+    "SqlAlchemyPatternSimilarityRepository",
     "SqlAlchemyRiskRepository",
     "SqlAlchemyAssetAnalysisRepository",
     "SqlAlchemyPaperTradeRepository",

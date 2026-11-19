@@ -1632,7 +1632,6 @@ Monika/
 │       │   │   ├── pending_action.py
 │       │   │   ├── portfolio_correlation_gate.py
 │       │   │   ├── portfolio_optimizer.py
-│       │   │   ├── ports.py
 │       │   │   ├── position_math.py
 │       │   │   ├── position_sizing.py
 │       │   │   ├── risk_gate.py
@@ -3506,4 +3505,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 307 | **Total Tracked Files**: 3169
+**Total Tracked Directories**: 307 | **Total Tracked Files**: 3168

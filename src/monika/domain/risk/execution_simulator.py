@@ -92,7 +92,7 @@ class ExecutionSimulator:
         # 2. Fallback: Reconstruct micro-ticks from recent OHLCV bars via repository
         if session is not None:
             try:
-                from monika.domain.risk.ports import get_default_risk_data_provider
+                from monika.domain.ports import get_default_risk_data_provider
 
                 repo = get_default_risk_data_provider(session=session)
                 bars = await repo.get_recent_price_bars(
