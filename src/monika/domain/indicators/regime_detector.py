@@ -2,7 +2,11 @@
 Schmitt-Trigger Regime Detector: Stateful hysteresis-based market regime classification.
 """
 
+from __future__ import annotations
+
 import logging
+import math
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
@@ -14,7 +18,6 @@ logger = logging.getLogger("TradingAgent.SchmittRegimeDetector")
 
 class RegimeState(str, Enum):
     DIVERSIFIED = "diversified"  # Normal market: full position sizing & multi-pair diversification
-    TRANSITIONING = "transitioning"  # Hysteresis band: maintain previous state, caution
     FUSED = "fused"  # Systemic crisis/high contagion: reduce heat, widen SL, limit concurrent
 
 
@@ -22,10 +25,15 @@ class SchmittRegimeDetector:
     """
     Hysteresis-based regime detector preventing classification whipsaw.
 
-    Uses dual-threshold Schmitt trigger on cross-asset correlation edge density:
+    Uses dual-threshold Schmitt trigger on directional cross-asset positive
+    correlation edge density:
     - DIVERSIFIED -> FUSED: density crosses UP through enter_fused (default 0.65).
     - FUSED -> DIVERSIFIED: density crosses DOWN through exit_fused (default 0.45).
     - Between 0.45 and 0.65: maintains current state (hysteresis band).
+
+    Fail-closed contract:
+    - Missing, insufficient, constant/frozen, or non-finite returns matrices yield
+      NaN edge density and NEVER disarm an active FUSED crisis state.
     """
 
     def __init__(
@@ -41,6 +49,7 @@ class SchmittRegimeDetector:
         self.pair_threshold = pair_threshold
         self._state: RegimeState = RegimeState.DIVERSIFIED
         self._last_density: float = 0.0
+        self._last_updated_at: Optional[datetime] = None
 
     @property
     def state(self) -> RegimeState:
@@ -50,49 +59,93 @@ class SchmittRegimeDetector:
     def last_density(self) -> float:
         return self._last_density
 
-    def compute_edge_density(self, returns_matrix: pd.DataFrame) -> float:
-        """Compute proportion of unique asset pairs exceeding correlation threshold."""
-        if returns_matrix is None or len(returns_matrix) < min(10, self.corr_window):
-            return 0.0
+    @property
+    def last_updated_at(self) -> Optional[datetime]:
+        return self._last_updated_at
 
-        n_assets = returns_matrix.shape[1]
-        if n_assets < 2:
-            return 0.0
+    def is_stale(self, now: Optional[datetime] = None, max_age_seconds: float = 14400.0) -> bool:
+        """Return True when regime detector has no recent valid observation."""
+        if self._last_updated_at is None:
+            return True
+        ref_now = now or datetime.now(timezone.utc)
+        age = (ref_now - self._last_updated_at).total_seconds()
+        return age > max_age_seconds
+
+    def compute_edge_density(self, returns_matrix: pd.DataFrame) -> float:
+        """
+        Compute proportion of unique asset pairs with directional positive
+        correlation >= pair_threshold.
+
+        Returns NaN (fail-closed signal) if input is empty, has insufficient
+        observations, < 2 assets, contains non-finite values, or has frozen zero-variance
+        assets.
+        """
+        min_obs = min(10, self.corr_window)
+        if returns_matrix is None or not isinstance(returns_matrix, pd.DataFrame):
+            return float("nan")
+        if returns_matrix.shape[1] < 2:
+            return float("nan")
 
         recent = returns_matrix.iloc[-self.corr_window :]
+        mat_arr = recent.to_numpy(dtype=float)
+        if len(mat_arr) < min_obs or not np.all(np.isfinite(mat_arr)):
+            # Drop leading NaN rows cleanly (e.g. row 0 from pct_change), then re-verify
+            recent_clean = recent.dropna(how="any")
+            if len(recent_clean) < min_obs or recent_clean.shape[1] < 2:
+                return float("nan")
+            mat_arr = recent_clean.to_numpy(dtype=float)
+            if not np.all(np.isfinite(mat_arr)):
+                return float("nan")
+        else:
+            recent_clean = recent
 
-        # Try fast Rust correlation edge density kernel first
+        # Fast path: Native Rust correlation edge density kernel
         try:
             from monika.core.native.rust_bridge import correlation_edge_density_f64
 
-            mat_arr = recent.to_numpy(dtype=float)
-            if np.all(np.isfinite(mat_arr)):
-                rust_dens = correlation_edge_density_f64(mat_arr, threshold=self.pair_threshold)
-                if rust_dens is not None:
-                    self._last_density = rust_dens
-                    return rust_dens
-        except Exception:
-            pass
+            rust_dens = correlation_edge_density_f64(mat_arr, threshold=self.pair_threshold)
+            if rust_dens is not None and math.isfinite(rust_dens):
+                return float(rust_dens)
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            logger.debug(f"[SchmittRegime] Rust correlation kernel unavailable, using NumPy: {exc}")
 
-        corr_matrix = recent.corr().fillna(0.0).values
+        # Exact NumPy fallback matching directional Rust kernel
+        stds = np.std(mat_arr, axis=0, ddof=1)
+        if np.any(stds <= 1e-12):
+            return float("nan")
 
-        # Extract upper triangle excluding diagonal
+        corr_matrix = np.corrcoef(mat_arr, rowvar=False)
+        n_assets = mat_arr.shape[1]
         mask = np.triu(np.ones((n_assets, n_assets), dtype=bool), k=1)
-        pair_corrs = np.abs(corr_matrix[mask])
+        pair_corrs = corr_matrix[mask]
 
-        total_pairs = len(pair_corrs)
-        if total_pairs == 0:
-            return 0.0
+        if len(pair_corrs) == 0 or not np.all(np.isfinite(pair_corrs)):
+            return float("nan")
 
         high_corr_count = int(np.sum(pair_corrs >= self.pair_threshold))
-        density = float(high_corr_count / total_pairs)
-        self._last_density = density
-        return density
+        return float(high_corr_count / len(pair_corrs))
 
-    def update(self, returns_matrix: pd.DataFrame) -> RegimeState:
-        """Update regime state from returns matrix via Schmitt trigger."""
+    def update(
+        self,
+        returns_matrix: pd.DataFrame,
+        as_of: Optional[datetime] = None,
+    ) -> RegimeState:
+        """
+        Update regime state from returns matrix via Schmitt trigger.
+
+        Fail-closed: when edge density cannot be computed (NaN), preserves the
+        current state so data dropouts NEVER disarm an active FUSED crisis state.
+        """
         density = self.compute_edge_density(returns_matrix)
-        prev_state = self._state
+        if not math.isfinite(density):
+            logger.warning(
+                f"[SchmittRegime] Invalid/insufficient returns matrix during update; "
+                f"preserving state={self._state.value} (fail-closed)"
+            )
+            return self._state
+
+        self._last_density = density
+        self._last_updated_at = as_of or datetime.now(timezone.utc)
 
         if self._state == RegimeState.DIVERSIFIED and density >= self.enter_fused:
             self._state = RegimeState.FUSED

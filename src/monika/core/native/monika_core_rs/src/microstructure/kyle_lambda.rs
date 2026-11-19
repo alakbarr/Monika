@@ -45,9 +45,18 @@ pub extern "C" fn monika_kyle_lambda_ols_f64(
 
         let mut x_sum = 0.0_f64;
         let mut y_sum = 0.0_f64;
+        let mut all_finite = true;
         for k in 0..window {
+            if !x_sl[k].is_finite() || !y_sl[k].is_finite() {
+                all_finite = false;
+                break;
+            }
             x_sum += x_sl[k];
             y_sum += y_sl[k];
+        }
+        if !all_finite {
+            out[i] = f64::NAN;
+            continue;
         }
         let x_mean = x_sum / w_f;
         let y_mean = y_sum / w_f;
@@ -60,7 +69,9 @@ pub extern "C" fn monika_kyle_lambda_ols_f64(
             denom += x_dm * x_dm;
             num += x_dm * y_dm;
         }
-        if denom < 1e-12 || !denom.is_finite() || !num.is_finite() {
+        if !denom.is_finite() || !num.is_finite() {
+            out[i] = f64::NAN;
+        } else if denom < 1e-12 {
             out[i] = 0.0;
         } else {
             out[i] = num / denom;

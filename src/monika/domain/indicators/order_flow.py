@@ -209,14 +209,19 @@ class OrderFlowEngine:
         vpin_val: Optional[float] = None
         if any(sym_tag in symbol.upper() for sym_tag in ("BTC", "XAU")) and len(prices) >= 20:
             try:
+                import math
                 import pandas as pd
 
                 from monika.domain.indicators.microstructure import compute_vpin
 
                 t_df = pd.DataFrame({"price": prices, "volume": volumes})
-                bucket_vol = float(np.sum(volumes) / 50.0) if np.sum(volumes) > 0 else 1.0
-                vpin_val = round(compute_vpin(t_df, bucket_volume=bucket_vol), 4)
-            except Exception as vpin_err:
+                tot_v = float(np.sum(volumes))
+                if tot_v > 0.0 and math.isfinite(tot_v):
+                    bucket_vol = tot_v / 50.0
+                    raw_vpin = compute_vpin(t_df, bucket_volume=bucket_vol)
+                    if math.isfinite(raw_vpin):
+                        vpin_val = round(raw_vpin, 4)
+            except (ImportError, ValueError, TypeError) as vpin_err:
                 logger.debug(f"VPIN computation failed for {symbol}: {vpin_err}")
 
         return OrderFlowSnapshot(

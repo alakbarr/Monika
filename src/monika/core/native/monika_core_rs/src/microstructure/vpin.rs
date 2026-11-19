@@ -35,11 +35,15 @@ pub extern "C" fn monika_vpin_fractional_f64(
     bucket_volume: f64,
     n_buckets: usize,
 ) -> f64 {
-    if prices_ptr.is_null() || volumes_ptr.is_null() || len < 2 || bucket_volume <= 0.0 || !bucket_volume.is_finite() {
+    if prices_ptr.is_null() || volumes_ptr.is_null() || len < 2 || bucket_volume <= 0.0 || !bucket_volume.is_finite() || n_buckets == 0 {
         return f64::NAN;
     }
     let prices = unsafe { slice::from_raw_parts(prices_ptr, len) };
     let volumes = unsafe { slice::from_raw_parts(volumes_ptr, len) };
+
+    if !prices.iter().all(|v| v.is_finite()) || !volumes.iter().all(|v| v.is_finite() && *v >= 0.0) {
+        return f64::NAN;
+    }
 
     let mut bucket_buys: Vec<f64> = Vec::with_capacity(n_buckets.max(64));
     let mut bucket_sells: Vec<f64> = Vec::with_capacity(n_buckets.max(64));
@@ -89,8 +93,8 @@ pub extern "C" fn monika_vpin_fractional_f64(
     }
 
     let min_req = if n_buckets < 10 { n_buckets } else { 10 };
-    if bucket_buys.len() < min_req {
-        return 0.5;
+    if bucket_buys.len() < min_req || min_req == 0 {
+        return f64::NAN;
     }
 
     let start = bucket_buys.len().saturating_sub(n_buckets);
@@ -104,7 +108,7 @@ pub extern "C" fn monika_vpin_fractional_f64(
     }
 
     if denom <= 1e-12 {
-        return 0.5;
+        return f64::NAN;
     }
     (sum_imb / denom).clamp(0.0, 1.0)
 }
@@ -122,7 +126,11 @@ mod tests {
     }
 
     #[test]
-    fn test_vpin_invalid_inputs() {
+    fn test_vpin_invalid_inputs_and_zero_volume_fail_closed() {
         assert!(monika_vpin_fractional_f64(std::ptr::null(), std::ptr::null(), 0, 0.0, 0).is_nan());
+        let prices = [100.0; 20];
+        let zero_vols = [0.0; 20];
+        assert!(vpin_fractional(&prices, &zero_vols, 10.0, 10).is_err());
+        assert!(monika_vpin_fractional_f64(prices.as_ptr(), zero_vols.as_ptr(), 20, 10.0, 10).is_nan());
     }
 }

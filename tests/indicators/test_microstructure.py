@@ -79,3 +79,16 @@ def test_get_microstructure_metrics_asset_routing():
     oil_metrics = get_microstructure_metrics("XTIUSD", trades_df=trades, ohlcv_df=ohlcv)
     assert "amihud_illiquidity" in oil_metrics
     assert "kyle_lambda" not in oil_metrics
+
+
+def test_compute_vpin_fail_closed_on_zero_volume_and_insufficient_buckets():
+    """Zero volume, NaN prices, or insufficient buckets must return NaN (never fail-open 0.5)."""
+    prices = np.linspace(100.0, 105.0, 50)
+    zero_vol_df = pd.DataFrame({"price": prices, "volume": np.zeros(50)})
+    assert np.isnan(compute_vpin(zero_vol_df, bucket_volume=10.0, n_buckets=10))
+
+    tiny_vol_df = pd.DataFrame({"price": prices, "volume": np.full(50, 0.01)})
+    assert np.isnan(compute_vpin(tiny_vol_df, bucket_volume=100.0, n_buckets=10))
+
+    nan_price_df = pd.DataFrame({"price": [100.0, np.nan, 101.0, 102.0], "volume": [10.0, 10.0, 10.0, 10.0]})
+    assert np.isnan(compute_vpin(nan_price_df, bucket_volume=5.0, n_buckets=2))

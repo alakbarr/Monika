@@ -10,16 +10,16 @@ use crate::error::{MonikaError, Result};
 /// * `threshold` - Absolute correlation threshold in [0.0, 1.0].
 ///
 /// # Returns
-/// Edge density: ratio of pairs with |correlation| >= threshold.
+/// Directional contagion edge density: ratio of pairs with signed correlation >= threshold.
 pub fn correlation_edge_density(
     matrix: &[f64],
     t_rows: usize,
     m_cols: usize,
     threshold: f64,
 ) -> Result<f64> {
-    if t_rows < 2 || m_cols < 2 {
+    if t_rows < 2 || m_cols < 2 || !threshold.is_finite() {
         return Err(MonikaError::InvalidDimensions(
-            "t_rows and m_cols must both be >= 2".into(),
+            "t_rows and m_cols must both be >= 2 with finite threshold".into(),
         ));
     }
     if matrix.len() < t_rows * m_cols {
@@ -28,6 +28,12 @@ pub fn correlation_edge_density(
             matrix.len(),
             t_rows * m_cols
         )));
+    }
+    let slice_len = t_rows * m_cols;
+    if !matrix[..slice_len].iter().all(|v| v.is_finite()) {
+        return Err(MonikaError::MathError(
+            "Non-finite value in correlation matrix input".into(),
+        ));
     }
 
     let t_f64 = t_rows as f64;
@@ -67,10 +73,15 @@ pub fn correlation_edge_density(
                     cov += (matrix[t * m_cols + i] - mean_i) * (matrix[t * m_cols + j] - mean_j);
                 }
                 let denom = (t_f64 - 1.0).max(1.0) * std_i * std_j;
-                let r = (cov / denom).abs();
+                let r = cov / denom;
                 if r >= threshold {
                     high_corr_count += 1;
                 }
+            } else {
+                // Zero-variance / frozen asset series -> fail closed rather than assuming 0 contagion
+                return Err(MonikaError::MathError(
+                    "Zero variance asset in correlation matrix".into(),
+                ));
             }
         }
     }
@@ -136,5 +147,21 @@ mod tests {
         ];
         let density = correlation_edge_density(&matrix, 4, 2, 0.5).unwrap();
         assert!((density - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_correlation_edge_density_negative_hedge_and_nan_fail_closed() {
+        // Perfectly negatively correlated hedge assets must NOT trigger positive contagion
+        let hedge_matrix = [
+            1.0, -2.0,
+            2.0, -4.0,
+            3.0, -6.0,
+        ];
+        let density = correlation_edge_density(&hedge_matrix, 3, 2, 0.65).unwrap();
+        assert!((density - 0.0).abs() < 1e-6);
+
+        // Non-finite input must fail closed with Err
+        let nan_matrix = [1.0, f64::NAN, 2.0, 4.0, 3.0, 6.0];
+        assert!(correlation_edge_density(&nan_matrix, 3, 2, 0.65).is_err());
     }
 }

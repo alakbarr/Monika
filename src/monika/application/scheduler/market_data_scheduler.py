@@ -127,6 +127,7 @@ class MarketDataScheduler:
                 "price_fetch": {},
                 "indicators": {},
                 "structure": {},
+                "schmitt_regime": {},
             }
 
             async def _execute_sync(sess: AsyncSession):
@@ -208,6 +209,11 @@ class MarketDataScheduler:
                     except Exception:
                         pass
 
+                    # 3b. Refresh cross-asset contagion regime detector for RiskGate
+                    regime_info = await self._refresh_schmitt_regime(sess, self.asset_universe, now_utc)
+                    if regime_info is not None:
+                        summary["schmitt_regime"] = regime_info
+
                 # 4. Tier-2 Quant Universe (D1-only batched ingestion post NYSE open/close; skip M15 & structure)
                 if should_sync_tier2:
                     from monika.infrastructure.database.safe_ops import _safe_expunge_all, safe_commit
@@ -267,6 +273,62 @@ class MarketDataScheduler:
                 summary["status"] = "error"
                 summary["error"] = str(e)
                 return summary
+
+    async def _refresh_schmitt_regime(
+        self,
+        sess: AsyncSession,
+        symbols: list[str],
+        now_utc: datetime,
+    ) -> Optional[dict[str, Any]]:
+        """Update SchmittRegimeDetector from recent cross-asset H1/D1 returns."""
+        clean_symbols = [s for s in dict.fromkeys(symbols) if s]
+        if len(clean_symbols) < 2:
+            return None
+
+        try:
+            import pandas as pd
+            from sqlalchemy import select
+
+            from monika.domain.indicators.regime_detector import get_schmitt_regime_detector
+            from monika.infrastructure.database.models import PriceOHLCV
+
+            for tf in ("H1", "D1"):
+                stmt = (
+                    select(PriceOHLCV.symbol, PriceOHLCV.timestamp, PriceOHLCV.close)
+                    .where(PriceOHLCV.symbol.in_(clean_symbols), PriceOHLCV.timeframe == tf)
+                    .order_by(PriceOHLCV.timestamp.desc())
+                    .limit(len(clean_symbols) * 80)
+                )
+                rows = (await sess.execute(stmt)).all()
+                if not rows or len(rows) < 20:
+                    continue
+
+                records = [(r[1], r[0], float(r[2])) for r in rows if r[2] is not None]
+                if len(records) < 20:
+                    continue
+
+                df_raw = pd.DataFrame(records, columns=["timestamp", "symbol", "close"])
+                close_df = (
+                    df_raw.pivot_table(index="timestamp", columns="symbol", values="close", aggfunc="last")
+                    .sort_index()
+                    .tail(80)
+                )
+                if close_df.shape[1] < 2 or len(close_df) < 12:
+                    continue
+
+                returns_df = close_df.pct_change(fill_method=None).iloc[1:]
+                detector = get_schmitt_regime_detector()
+                new_state = detector.update(returns_df, as_of=now_utc)
+                return {
+                    "timeframe": tf,
+                    "state": new_state.value,
+                    "density": detector.last_density,
+                    "assets": int(close_df.shape[1]),
+                    "bars": int(len(returns_df)),
+                }
+        except (ValueError, TypeError, AttributeError, RuntimeError) as exc:
+            logger.debug(f"[MarketDataSync] Schmitt regime refresh skipped: {exc}")
+        return None
 
     async def ensure_deep_history(self, session: Optional[AsyncSession] = None) -> dict:
         """
