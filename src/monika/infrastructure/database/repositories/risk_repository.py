@@ -737,7 +737,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
         return {
             "id": ord_row.id,
             "symbol": ord_row.symbol,
-            "status": str(ord_row.status),
+            "status": ord_row.status.value if hasattr(ord_row.status, "value") else str(ord_row.status),
             "direction": ord_row.direction,
             "volume": float(ord_row.requested_volume),
             "source_strategy_id": getattr(ord_row, "source_strategy_id", None),
