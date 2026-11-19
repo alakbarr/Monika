@@ -216,8 +216,10 @@ def test_ea_watchdog_starts_fail_closed():
 @pytest.mark.asyncio
 async def test_heartbeat_writer_circuit_breaker_on_repeated_failure(tmp_path):
     mgr = HeartbeatManager(mt5_common_path=str(tmp_path))
-    # Mock write_text to fail repeatedly
-    with patch("pathlib.Path.write_text", side_effect=PermissionError("Permission denied")):
+    with patch(
+        "monika.infrastructure.brokers.ea_bridge.heartbeat_writer.atomic_write_text",
+        side_effect=PermissionError("Permission denied"),
+    ):
         with patch("monika.core.primitives.event_bus.get_event_bus") as mock_bus_fn:
             mock_bus = MagicMock()
             mock_bus_fn.return_value = mock_bus

@@ -212,18 +212,19 @@ async def test_risk_gate_decoupled_backtest_simulation():
     sim_positions = [{"symbol": "GBPUSD", "direction": "buy", "volume": 0.1, "entry_price": 1.3000, "sl": 1.2950}]
     sim_time = datetime(2026, 8, 28, 14, 0, tzinfo=timezone.utc)
 
-    verdict = await gate.check(
-        session=mock_session,
-        symbol="EURUSD",
-        direction="buy",
-        sizing=sizing,
-        account_equity=10000.0,
-        as_of=sim_time,
-        simulated_positions=sim_positions,
-        simulated_equity=10000.0,
-        simulated_daily_pnl=0.0,
-        is_backtest=True,
-    )
+    with patch.object(gate, "_check_macro_regime", new=AsyncMock(return_value=(True, "Macro aligned (mocked)"))):
+        verdict = await gate.check(
+            session=mock_session,
+            symbol="EURUSD",
+            direction="buy",
+            sizing=sizing,
+            account_equity=10000.0,
+            as_of=sim_time,
+            simulated_positions=sim_positions,
+            simulated_equity=10000.0,
+            simulated_daily_pnl=0.0,
+            is_backtest=True,
+        )
 
     assert verdict.approved is True
     assert "consecutive_losses_backtest_ok" in verdict.checks_passed or "consecutive_losses" in verdict.checks_passed

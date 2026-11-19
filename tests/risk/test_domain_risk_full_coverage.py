@@ -376,7 +376,8 @@ async def test_crypto_audit_ledger_and_execution_simulator_full_coverage(tmp_pat
 
     fake_msvcrt = types.ModuleType("msvcrt")
     setattr(fake_msvcrt, "LK_LOCK", 1)
-    setattr(fake_msvcrt, "LK_UNLCK", 2)
+    setattr(fake_msvcrt, "LK_NBLCK", 2)
+    setattr(fake_msvcrt, "LK_UNLCK", 3)
     setattr(fake_msvcrt, "locking", MagicMock(side_effect=OSError("lock err")))
 
     with patch.dict(sys.modules, {"msvcrt": fake_msvcrt}), patch.object(sys, "platform", "win32"):
@@ -399,6 +400,7 @@ async def test_crypto_audit_ledger_and_execution_simulator_full_coverage(tmp_pat
     # Test non-win32 branch with dummy fcntl raising on unlock
     fake_fcntl = types.ModuleType("fcntl")
     setattr(fake_fcntl, "LOCK_EX", 2)
+    setattr(fake_fcntl, "LOCK_NB", 4)
     setattr(fake_fcntl, "LOCK_UN", 8)
 
     def _fake_flock(_fd: int, op: int) -> None:

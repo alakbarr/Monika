@@ -164,27 +164,29 @@ def test_fortress_end_to_end_moa_to_risk_pipeline(base_risk_settings):
     )
     assert sizing.is_valid is True
 
-    # Must pass RiskGate during open market hours
+    # Must pass RiskGate during open market hours (mock macro_regime when DB has no DXY rows)
     gate = RiskGate(settings=base_risk_settings)
     mock_session = create_mock_async_session()
     market_open_time = datetime(2026, 9, 23, 14, 0, tzinfo=timezone.utc)
 
     import asyncio
+    from unittest.mock import AsyncMock, patch
 
-    verdict = asyncio.run(
-        gate.evaluate(
-            session=mock_session,
-            symbol="GBPUSD",
-            direction="buy",
-            sizing=sizing,
-            account_equity=10000.0,
-            as_of=market_open_time,
-            simulated_positions=[],
-            simulated_equity=10000.0,
-            simulated_daily_pnl=0.0,
-            is_backtest=True,
+    with patch.object(gate, "_check_macro_regime", new=AsyncMock(return_value=(True, "Macro aligned (mocked)"))):
+        verdict = asyncio.run(
+            gate.evaluate(
+                session=mock_session,
+                symbol="GBPUSD",
+                direction="buy",
+                sizing=sizing,
+                account_equity=10000.0,
+                as_of=market_open_time,
+                simulated_positions=[],
+                simulated_equity=10000.0,
+                simulated_daily_pnl=0.0,
+                is_backtest=True,
+            )
         )
-    )
 
     assert verdict.approved is True
 

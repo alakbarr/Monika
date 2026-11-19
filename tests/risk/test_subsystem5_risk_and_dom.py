@@ -7,10 +7,10 @@ from monika.infrastructure.brokers.mt5_client import _calculate_dom_vwap
 
 def test_dom_ladder_walk_vwap():
     # Mock book items: BookItem(type, price, volume, volume_dbl)
-    # Type 2 = SELL (Asks), Type 1 = BUY (Bids)
-    mock_item1 = MagicMock(type=2, price=1.1000, volume_dbl=2.0)
-    mock_item2 = MagicMock(type=2, price=1.1005, volume_dbl=3.0)
-    mock_item3 = MagicMock(type=2, price=1.1010, volume_dbl=5.0)
+    # Official MT5 API: BOOK_TYPE_SELL = 1 (Asks walked for BUY), BOOK_TYPE_BUY = 2 (Bids walked for SELL)
+    mock_item1 = MagicMock(type=1, price=1.1000, volume_dbl=2.0)
+    mock_item2 = MagicMock(type=1, price=1.1005, volume_dbl=3.0)
+    mock_item3 = MagicMock(type=1, price=1.1010, volume_dbl=5.0)
 
     mock_info = MagicMock(point=0.0001, digits=4)
 

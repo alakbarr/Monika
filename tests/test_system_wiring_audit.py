@@ -24,14 +24,14 @@ from monika.application.analysis.memory.playbook_ledger import get_playbook_asyn
 
 @pytest.mark.asyncio
 async def test_heartbeat_atomic_write(tmp_path):
-    """Verify heartbeat writing creates files atomically and updates timestamps."""
+    """Verify heartbeat writing creates canonical file atomically and updates timestamps."""
     mgr = HeartbeatManager(mt5_common_path=str(tmp_path))
 
     # Write heartbeat
     mgr._write_heartbeat()
 
     assert mgr.heartbeat_file.exists()
-    assert mgr.legacy_heartbeat_file.exists()
+    assert not (tmp_path / "claude_agent_heartbeat.txt").exists()
 
     # Verify no dangling .tmp files remain
     tmp_files = list(tmp_path.glob("*.tmp"))
@@ -44,17 +44,40 @@ async def test_heartbeat_atomic_write(tmp_path):
 
 @pytest.mark.asyncio
 async def test_notifier_discord_asyncio_to_thread():
-    """Verify Discord webhook dispatch uses asyncio.to_thread and does not block the loop."""
+    """Verify Discord webhook dispatch uses pooled async HttpClientFactory without blocking the loop."""
     notifier = AgentNotifier()
     notifier.bot = AsyncMock()
-    notifier.admin_id = 123456
+    notifier.admin_id = "123456"
+
+    posted: list[str] = []
+
+    class _FakeResp:
+        status = 204
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+    class _FakeSession:
+        closed = False
+
+        def post(self, url, **_):
+            posted.append(url)
+            return _FakeResp()
+
+    fake_factory = MagicMock()
+    fake_factory.get_session = AsyncMock(return_value=_FakeSession())
 
     with patch.dict(os.environ, {"DISCORD_WEBHOOK_URL": "https://discord.com/api/webhooks/test"}):
-        with patch("asyncio.to_thread", new_callable=AsyncMock) as mock_to_thread:
+        with patch(
+            "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
+            return_value=fake_factory,
+        ):
             await notifier._send("Test message", prefix="[INFO]")
 
-            # Verify asyncio.to_thread was called for the webhook
-            mock_to_thread.assert_awaited()
+            assert posted == ["https://discord.com/api/webhooks/test"]
 
 
 @pytest.mark.asyncio
