@@ -29,6 +29,10 @@ from monika.infrastructure.database.domain_models import (
     BenchmarkResult,
     BenchmarkRun,
     BondYieldData,
+    NUMERIC_MIRROR_REGISTRY,
+    enrich_numeric_mirror_dict,
+    mirrored_update_columns,
+    to_safe_decimal,
     CandidateLesson,
     CentralBankDocument,
     CentralBankRateExpectation,
@@ -111,6 +115,7 @@ import monika.infrastructure.database.domain_models.benchmark as _benchmark_mod
 import monika.infrastructure.database.domain_models.market as _market_mod
 import monika.infrastructure.database.domain_models.memory as _memory_mod
 import monika.infrastructure.database.domain_models.news as _news_mod
+import monika.infrastructure.database.domain_models.numeric_sync as _numeric_sync_mod
 import monika.infrastructure.database.domain_models.system as _system_mod
 import monika.infrastructure.database.domain_models.trading as _trading_mod
 
@@ -210,6 +215,11 @@ __all__ = [
     # Benchmark
     "BenchmarkRun",
     "BenchmarkResult",
+    # Numeric Sync
+    "NUMERIC_MIRROR_REGISTRY",
+    "to_safe_decimal",
+    "enrich_numeric_mirror_dict",
+    "mirrored_update_columns",
 ]
 
 
@@ -228,6 +238,7 @@ class _ModelsFacadeModule(types.ModuleType):
             _memory_mod,
             _system_mod,
             _benchmark_mod,
+            _numeric_sync_mod,
         ):
             if hasattr(submodule, name):
                 setattr(submodule, name, value)

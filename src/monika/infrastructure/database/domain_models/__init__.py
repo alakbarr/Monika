@@ -70,6 +70,12 @@ from monika.infrastructure.database.domain_models.news import (
     NewsDigestSlice,
     NewsItem,
 )
+from monika.infrastructure.database.domain_models.numeric_sync import (
+    NUMERIC_MIRROR_REGISTRY,
+    enrich_numeric_mirror_dict,
+    mirrored_update_columns,
+    to_safe_decimal,
+)
 from monika.infrastructure.database.domain_models.system import (
     ActivityLog,
     AgentSession,
@@ -210,4 +216,9 @@ __all__ = [
     # Benchmark
     "BenchmarkRun",
     "BenchmarkResult",
+    # Numeric Sync
+    "NUMERIC_MIRROR_REGISTRY",
+    "to_safe_decimal",
+    "enrich_numeric_mirror_dict",
+    "mirrored_update_columns",
 ]

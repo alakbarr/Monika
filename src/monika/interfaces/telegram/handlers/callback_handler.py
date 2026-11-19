@@ -15,6 +15,7 @@ import logging
 import math
 import time
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Message, Update
@@ -857,6 +858,7 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                                     closed_at=datetime.now(timezone.utc),
                                     exit_reason="rejected_by_admin",
                                     pnl_pct=0.0,
+                                    pnl_pct_num=Decimal("0.0000"),
                                 )
                             )
                         except Exception:

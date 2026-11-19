@@ -225,7 +225,7 @@ async def handle_run_strategy_backtest(
                     "exit_time": t.exit_time.isoformat() if hasattr(t.exit_time, "isoformat") else str(t.exit_time),
                     "entry_price": t.entry_price,
                     "exit_price": t.exit_price,
-                    "pnl_pct": round(t.pnl_pct, 3),
+                    "pnl_pct": round(t.pnl_pct, 3) if t.pnl_pct is not None else None,
                     "exit_reason": t.exit_reason,
                 }
                 for t in metrics.trades[-10:]

@@ -773,6 +773,12 @@
   - `get_event_bus() -> EventBus`: Retrieve global default EventBus instance.
   - `reset_event_bus() -> EventBus`: Reset and clear global default EventBus instance.
 
+#### `file_lock.py` - *Cross-platform advisory file lock guard (Windows msvcrt / POSIX OFD or flock).*
+- **Path**: [`src/monika/core/primitives/file_lock.py`](src/monika/core/primitives/file_lock.py)
+- **Classes**:
+  - `class FileLockGuard`: Cross-platform file locking guard for exclusive file/database operations.
+    - `__init__(lock_path: Path | str, timeout: float)`
+
 #### `jev_primitives.py` - *TypeSafe Jev Primitives & Question Builders for Quantitative Trading Agent.*
 - **Path**: [`src/monika/core/primitives/jev_primitives.py`](src/monika/core/primitives/jev_primitives.py)
 - **Top-Level Functions**:
@@ -12129,7 +12135,7 @@
 - **Path**: [`src/monika/infrastructure/database/domain_models/system.py`](src/monika/infrastructure/database/domain_models/system.py)
 - **Classes**:
   - `class RiskState(Base)`: Status risk harian — drawdown, PnL, pause status.
-    - `daily_drawdown_pct() -> float` - *Fallback property for daily drawdown percentage (computed when equity unknown).*
+    - `daily_drawdown_pct() -> Optional[float]` - *Compute daily drawdown % relative to starting_equity, or None when equity is unknown.*
   - `class TelegramConversation(Base)`: Riwayat chat Telegram untuk konteks AI.
   - `class TelegramTopicBinding(Base)`: Pemetaan forum topic Telegram ke session ChatAgent.
   - `class ActivityLog(Base)`: Log semua aktivitas sistem untuk audit.
@@ -12173,17 +12179,18 @@
     - `take_profit() -> Optional[float]`
     - `take_profit(val: Optional[float])`
     - `side() -> str`
-    - `exit_price() -> Optional[float]`
+    - `exit_price() -> Optional[float]` - *Return actual close price when recorded; never silently substitute entry_price.*
     - `exit_reason() -> str`
     - `exit_reason(val: Any) -> None`
-    - `pnl_pct() -> float`
+    - `pnl_pct() -> Optional[float]` - *Return realized percentage PnL when explicitly attached (no hardcoded FX 100k multiplier).*
+    - `pnl_pct(val: Optional[float]) -> None`
   - `class TradeOutcome(Base)`: Link antara AssetAnalysis -> Position -> actual P&L outcome.
   - `class PaperTradeRecord(Base)`: Pelacakan paper trade persisten untuk mode dry-run.
     - `lot_size() -> Optional[float]` - *Fail-closed alias for requested_lot (returns None when unset instead of 0.01).*
     - `lot_size(val: Optional[float]) -> None`
     - `volume() -> Optional[float]` - *Fail-closed alias for requested_lot (returns None when unset instead of 0.01).*
     - `volume(val: Optional[float]) -> None`
-    - `pnl_usd() -> float`
+    - `pnl_usd() -> Optional[float]` - *Dollar PnL cannot be derived reliably without account equity (avoid hardcoded $10k fallback).*
   - `class EquityDrawdownSnapshot(Base)`: Historical equity, balance, and drawdown telemetry snapshot.
   - `class TradePlan(Base)`: Rencana eksekusi multi-phase / milestone state machine:
   - `class TradePlanLeg(Base)`: Leg spesifik dalam TradePlan (Probe 30%, Runner 70%):
@@ -12200,8 +12207,8 @@
   - `include_object(object, name, type_, ...)`
   - `run_migrations_offline() -> None`: Run migrations in 'offline' mode.
   - `do_run_migrations(connection: Connection) -> None`
-  - `async run_async_migrations() -> None`: In this scenario we need to create an Engine
-  - `run_migrations_online() -> None`: Run migrations in 'online' mode.
+  - `async run_async_migrations() -> None`: Create async Engine, guard SQLite FK batch rebuilds, and run migrations.
+  - `run_migrations_online() -> None`: Run migrations in 'online' mode (safe whether inside an active event loop or not).
 
 ### Folder: `src/monika/infrastructure/database/migrations/versions` <a id="folder-srcmonikainfrastructuredatabasemigrationsversions"></a>
 

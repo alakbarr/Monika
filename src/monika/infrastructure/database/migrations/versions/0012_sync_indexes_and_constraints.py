@@ -64,9 +64,18 @@ def upgrade() -> None:
     # 3. Add foreign key on agent_session_messages.session_id -> agent_sessions.id
     if "agent_session_messages" in existing_tables and "agent_sessions" in existing_tables:
         get_fks = getattr(insp, "get_foreign_keys", lambda t: [])
-        fk_names = {fk.get("name") for fk in get_fks("agent_session_messages")}
+        asm_fks = get_fks("agent_session_messages")
+        fk_names = {fk.get("name") for fk in asm_fks}
         if "fk_asm_session_id" not in fk_names:
-            with op.batch_alter_table("agent_session_messages") as batch_op:
+            nc = {"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"}
+            with op.batch_alter_table("agent_session_messages", naming_convention=nc) as batch_op:
+                for fk in asm_fks:
+                    if fk.get("constrained_columns") == ["session_id"]:
+                        old_fk = fk.get("name") or "fk_agent_session_messages_session_id_agent_sessions"
+                        try:
+                            batch_op.drop_constraint(old_fk, type_="foreignkey")
+                        except Exception:
+                            pass
                 batch_op.create_foreign_key(
                     "fk_asm_session_id",
                     "agent_sessions",
@@ -78,9 +87,18 @@ def upgrade() -> None:
     # 4. Add foreign key on decision_reflections.position_id -> positions.id
     if "decision_reflections" in existing_tables and "positions" in existing_tables:
         get_fks = getattr(insp, "get_foreign_keys", lambda t: [])
-        fk_names = {fk.get("name") for fk in get_fks("decision_reflections")}
+        dr_fks = get_fks("decision_reflections")
+        fk_names = {fk.get("name") for fk in dr_fks}
         if "fk_dr_position_id" not in fk_names:
-            with op.batch_alter_table("decision_reflections") as batch_op:
+            nc = {"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"}
+            with op.batch_alter_table("decision_reflections", naming_convention=nc) as batch_op:
+                for fk in dr_fks:
+                    if fk.get("constrained_columns") == ["position_id"]:
+                        old_fk = fk.get("name") or "fk_decision_reflections_position_id_positions"
+                        try:
+                            batch_op.drop_constraint(old_fk, type_="foreignkey")
+                        except Exception:
+                            pass
                 batch_op.create_foreign_key(
                     "fk_dr_position_id",
                     "positions",
@@ -117,11 +135,16 @@ def downgrade() -> None:
             op.drop_index("uq_orders_symbol_active", table_name="orders")
 
     # 3. Drop foreign key on decision_reflections
+    nc = {"fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"}
     if "decision_reflections" in existing_tables:
-        with op.batch_alter_table("decision_reflections") as batch_op:
-            batch_op.drop_constraint("fk_dr_position_id", type_="foreignkey")
+        dr_fk_names = {fk.get("name") for fk in insp.get_foreign_keys("decision_reflections")}
+        if "fk_dr_position_id" in dr_fk_names:
+            with op.batch_alter_table("decision_reflections", naming_convention=nc) as batch_op:
+                batch_op.drop_constraint("fk_dr_position_id", type_="foreignkey")
 
     # 4. Drop foreign key on agent_session_messages
     if "agent_session_messages" in existing_tables:
-        with op.batch_alter_table("agent_session_messages") as batch_op:
-            batch_op.drop_constraint("fk_asm_session_id", type_="foreignkey")
+        asm_fk_names = {fk.get("name") for fk in insp.get_foreign_keys("agent_session_messages")}
+        if "fk_asm_session_id" in asm_fk_names:
+            with op.batch_alter_table("agent_session_messages", naming_convention=nc) as batch_op:
+                batch_op.drop_constraint("fk_asm_session_id", type_="foreignkey")

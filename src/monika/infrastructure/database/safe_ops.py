@@ -191,41 +191,52 @@ async def safe_upsert(
     Uses native ON CONFLICT DO UPDATE when supported by dialect,
     falling back to check-and-update when dialect is unknown or custom.
     """
+    from monika.infrastructure.database.domain_models.numeric_sync import (
+        enrich_numeric_mirror_dict,
+        mirrored_update_columns,
+    )
+
     bind = getattr(session, "bind", None) or (session.get_bind() if hasattr(session, "get_bind") else None)
     dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
 
-    cols_to_update = update_cols if update_cols is not None else [k for k in values.keys() if k not in index_elements]
+    mirrored_values = enrich_numeric_mirror_dict(model, values)
+    mirrored_extra = enrich_numeric_mirror_dict(model, extra_update_values) if extra_update_values else None
+    cols_to_update = (
+        mirrored_update_columns(model, update_cols)
+        if update_cols is not None
+        else [k for k in mirrored_values.keys() if k not in index_elements]
+    )
 
     if dialect_name == "postgresql":
         from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-        stmt = pg_insert(model).values(values)
+        stmt = pg_insert(model).values(mirrored_values)
         set_dict: Dict[str, Any] = {col: getattr(stmt.excluded, col) for col in cols_to_update}
-        if extra_update_values:
-            set_dict.update(extra_update_values)
+        if mirrored_extra:
+            set_dict.update(mirrored_extra)
         stmt = stmt.on_conflict_do_update(index_elements=index_elements, set_=set_dict)
         await session.execute(stmt)
     elif dialect_name == "sqlite":
         from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-        stmt_sqlite = sqlite_insert(model).values(values)
+        stmt_sqlite = sqlite_insert(model).values(mirrored_values)
         set_dict = {col: getattr(stmt_sqlite.excluded, col) for col in cols_to_update}
-        if extra_update_values:
-            set_dict.update(extra_update_values)
+        if mirrored_extra:
+            set_dict.update(mirrored_extra)
         stmt_sqlite = stmt_sqlite.on_conflict_do_update(index_elements=index_elements, set_=set_dict)
         await session.execute(stmt_sqlite)
     else:
-        filters = [getattr(model, col) == values[col] for col in index_elements]
+        filters = [getattr(model, col) == mirrored_values[col] for col in index_elements]
         existing = (await session.execute(select(model).where(*filters))).scalars().first()
         if existing:
             for col in cols_to_update:
-                if col in values:
-                    setattr(existing, col, values[col])
-            if extra_update_values:
-                for col, val in extra_update_values.items():
+                if col in mirrored_values:
+                    setattr(existing, col, mirrored_values[col])
+            if mirrored_extra:
+                for col, val in mirrored_extra.items():
                     setattr(existing, col, val)
         else:
-            session.add(model(**values))
+            session.add(model(**mirrored_values))
 
 
 async def atomic_upsert_system_config(
@@ -260,23 +271,34 @@ async def safe_bulk_upsert(
     if not rows:
         return 0
 
+    from monika.infrastructure.database.domain_models.numeric_sync import (
+        enrich_numeric_mirror_dict,
+        mirrored_update_columns,
+    )
+
     bind = getattr(session, "bind", None) or (session.get_bind() if hasattr(session, "get_bind") else None)
     dialect_name = getattr(getattr(bind, "dialect", None), "name", None)
 
-    cols_to_update = update_cols if update_cols is not None else [k for k in rows[0].keys() if k not in index_elements]
+    mirrored_rows = [enrich_numeric_mirror_dict(model, r) for r in rows]
+    mirrored_extra = enrich_numeric_mirror_dict(model, extra_update_values) if extra_update_values else None
+    cols_to_update = (
+        mirrored_update_columns(model, update_cols)
+        if update_cols is not None
+        else [k for k in mirrored_rows[0].keys() if k not in index_elements]
+    )
 
     total_saved = 0
     safe_chunk = max(1, min(chunk_size, 1000))
 
-    for i in range(0, len(rows), safe_chunk):
-        chunk = rows[i : i + safe_chunk]
+    for i in range(0, len(mirrored_rows), safe_chunk):
+        chunk = mirrored_rows[i : i + safe_chunk]
         if dialect_name == "postgresql":
             from sqlalchemy.dialects.postgresql import insert as pg_insert
 
             stmt = pg_insert(model).values(chunk)
             set_dict: Dict[str, Any] = {col: getattr(stmt.excluded, col) for col in cols_to_update}
-            if extra_update_values:
-                set_dict.update(extra_update_values)
+            if mirrored_extra:
+                set_dict.update(mirrored_extra)
             stmt = stmt.on_conflict_do_update(index_elements=index_elements, set_=set_dict)
             await session.execute(stmt)
         elif dialect_name == "sqlite":
@@ -284,8 +306,8 @@ async def safe_bulk_upsert(
 
             stmt_sqlite = sqlite_insert(model).values(chunk)
             set_dict = {col: getattr(stmt_sqlite.excluded, col) for col in cols_to_update}
-            if extra_update_values:
-                set_dict.update(extra_update_values)
+            if mirrored_extra:
+                set_dict.update(mirrored_extra)
             stmt_sqlite = stmt_sqlite.on_conflict_do_update(index_elements=index_elements, set_=set_dict)
             await session.execute(stmt_sqlite)
         else:

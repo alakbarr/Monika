@@ -403,7 +403,12 @@ class CounterfactualSimulator:
         cf_pnls = []
 
         for t in trades:
-            pnl_usd = float(t.pnl_usd or 0.0)
+            if t.pnl_usd is not None:
+                pnl_usd = float(t.pnl_usd)
+            elif t.pnl_pct is not None:
+                pnl_usd = (float(t.pnl_pct) / 100.0) * 10000.0
+            else:
+                pnl_usd = 0.0
             actual_pnls.append(pnl_usd)
             cf_pnls.append(pnl_usd * multiplier)
 

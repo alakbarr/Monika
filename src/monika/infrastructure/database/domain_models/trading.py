@@ -7,6 +7,7 @@ from typing import Any, Optional, Union
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Enum as SQLAlchemyEnum,
@@ -88,7 +89,7 @@ class MT5Signal(Base):
     symbol: Mapped[str] = mapped_column(String(20), index=True)
     action: Mapped[str] = mapped_column(String(10))  # buy, sell
     status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, sent, executed, failed
-    mt5_ticket: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    mt5_ticket: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -124,7 +125,7 @@ class Order(Base):
     # Numeric expanded columns (Phase 5 dual-read)
     requested_price_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
     executed_price_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
-    slippage_pips_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    slippage_pips_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 4), nullable=True)
     requested_volume_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 4), nullable=True)
     filled_volume_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 4), nullable=True)
     status: Mapped[OrderStatus] = mapped_column(
@@ -133,7 +134,7 @@ class Order(Base):
     replay_policy: Mapped[str] = mapped_column(String(20), default="never", nullable=False)
     intent_committed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     settlement_committed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    mt5_ticket: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    mt5_ticket: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True, index=True)
     is_paper: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     source_strategy_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     decision_source: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
@@ -152,12 +153,12 @@ class Order(Base):
             text("COALESCE(source_strategy_id, '')"),
             unique=True,
             postgresql_where=text(
-                "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', "
-                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED')"
+                "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', 'partially_filled', "
+                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED', 'PARTIALLY_FILLED')"
             ),
             sqlite_where=text(
-                "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', "
-                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED')"
+                "status IN ('pending_submit', 'intent_committed', 'submitted', 'accepted', 'partially_filled', "
+                "'PENDING_SUBMIT', 'INTENT_COMMITTED', 'SUBMITTED', 'ACCEPTED', 'PARTIALLY_FILLED')"
             ),
         ),
     )
@@ -275,7 +276,7 @@ class Position(Base):
     analysis_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("asset_analysis.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    mt5_ticket: Mapped[Optional[int]] = mapped_column(Integer, unique=True, nullable=True)
+    mt5_ticket: Mapped[Optional[int]] = mapped_column(BigInteger, unique=True, nullable=True)
     symbol: Mapped[str] = mapped_column(String(20), index=True)
     direction: Mapped[str] = mapped_column(String(10))  # buy, sell
     volume: Mapped[float] = mapped_column(Float)
@@ -308,7 +309,7 @@ class Position(Base):
     sl_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
     tp_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
     pnl_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
-    slippage_pips_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 4), nullable=True)
+    slippage_pips_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 4), nullable=True)
 
     # Relationship
     order = relationship("Order", backref="positions", lazy="raise")
@@ -343,7 +344,8 @@ class Position(Base):
 
     @property
     def exit_price(self) -> Optional[float]:
-        return self._mt5_exit_price if self._mt5_exit_price is not None else self.entry_price
+        """Return actual close price when recorded; never silently substitute entry_price."""
+        return self._mt5_exit_price
 
     @property
     def exit_reason(self) -> str:
@@ -354,13 +356,18 @@ class Position(Base):
         self._mt5_close_reason = val
 
     @property
-    def pnl_pct(self) -> float:
-        notional = max(1.0, (self.entry_price or 1.0) * (self.volume or 0.01) * 100_000.0)
-        return round(((self.pnl or 0.0) / notional) * 100.0, 2)
+    def pnl_pct(self) -> Optional[float]:
+        """Return realized percentage PnL when explicitly attached (no hardcoded FX 100k multiplier)."""
+        return self._mt5_pnl_pct
+
+    @pnl_pct.setter
+    def pnl_pct(self, val: Optional[float]) -> None:
+        self._mt5_pnl_pct = val
 
     # Transient runtime attributes (set dynamically by MT5 client / execution service)
     _mt5_close_reason: Optional[int] = None
     _mt5_exit_price: Optional[float] = None
+    _mt5_pnl_pct: Optional[float] = None
 
     __table_args__ = (
         Index("idx_position_status", "status"),
@@ -486,7 +493,7 @@ class PaperTradeRecord(Base):
     take_profit_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
     exit_price_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
     risk_pct_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 4), nullable=True)
-    pnl_pct_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 4), nullable=True)
+    pnl_pct_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 4), nullable=True)
     requested_lot_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 4), nullable=True)
 
     __table_args__ = (
@@ -513,8 +520,9 @@ class PaperTradeRecord(Base):
         self.requested_lot = float(val) if val is not None else None
 
     @property
-    def pnl_usd(self) -> float:
-        return round(10_000.0 * ((self.pnl_pct or 0.0) / 100.0), 2)
+    def pnl_usd(self) -> Optional[float]:
+        """Dollar PnL cannot be derived reliably without account equity (avoid hardcoded $10k fallback)."""
+        return None
 
 
 class EquityDrawdownSnapshot(Base):
@@ -602,7 +610,7 @@ class TradePlanLeg(Base):
     actual_entry: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     stop_loss: Mapped[float] = mapped_column(Float)
     take_profit: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    ticket_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ticket_id: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     position_id: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("positions.id", ondelete="SET NULL"), nullable=True, index=True
     )

@@ -240,7 +240,7 @@ class PriceOHLCV(Base):
     high_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
     low_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
     close_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 8), nullable=True)
-    volume_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    volume_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(22, 4), nullable=True)
 
     __table_args__ = (
         Index("idx_price_sym_tf_canonical_ts", "symbol", "timeframe", "canonical_timestamp"),

@@ -35,15 +35,25 @@ class RiskState(Base):
 
     # Numeric expanded columns (Phase 5 dual-read)
     daily_pnl_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
-    current_drawdown_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(8, 4), nullable=True)
+    current_drawdown_num: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 4), nullable=True)
+    starting_equity: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     trading_paused: Mapped[bool] = mapped_column(Boolean, default=False)
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     unpause_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property
-    def daily_drawdown_pct(self) -> float:
-        """Fallback property for daily drawdown percentage (computed when equity unknown)."""
-        return 0.0
+    def daily_drawdown_pct(self) -> Optional[float]:
+        """Compute daily drawdown % relative to starting_equity, or None when equity is unknown."""
+        if self.starting_equity is None or self.starting_equity <= 0:
+            return None
+        dd_loss = (
+            abs(float(self.current_drawdown))
+            if (self.current_drawdown is not None and self.current_drawdown < 0)
+            else 0.0
+        )
+        pnl_loss = abs(float(self.daily_pnl)) if (self.daily_pnl is not None and self.daily_pnl < 0) else 0.0
+        effective_loss = max(dd_loss, pnl_loss)
+        return (effective_loss / float(self.starting_equity)) * 100.0
 
 
 class TelegramConversation(Base):
@@ -347,7 +357,7 @@ class UserJournalEntry(Base):
         String(32), nullable=True, index=True
     )  # fomo, revenge, discipline, patience
     content: Mapped[str] = mapped_column(Text)
-    ticket_ref: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    ticket_ref: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
@@ -499,6 +509,7 @@ class IdempotencyInFlight(Base):
     action: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False)
     ticket: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    nonce: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
     payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

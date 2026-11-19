@@ -936,11 +936,31 @@ class RiskGate(
                     dd_pct = getattr(state, "daily_drawdown_pct", None)
                     if dd_pct is not None and float(dd_pct) > 0.0:
                         current_dd_pct = float(dd_pct)
+                    elif isinstance(state, dict):
+                        dict_dd_pct = state.get("daily_drawdown_pct")
+                        if dict_dd_pct is not None and float(dict_dd_pct) > 0.0:
+                            current_dd_pct = float(dict_dd_pct)
+                        else:
+                            dict_curr_dd = state.get("current_drawdown")
+                            dict_daily_pnl = state.get("daily_pnl")
+                            dict_eq = state.get("starting_equity") or eq
+                            dd_loss = (
+                                abs(float(dict_curr_dd))
+                                if (dict_curr_dd is not None and float(dict_curr_dd) < 0)
+                                else 0.0
+                            )
+                            pnl_loss = (
+                                abs(float(dict_daily_pnl))
+                                if (dict_daily_pnl is not None and float(dict_daily_pnl) < 0)
+                                else 0.0
+                            )
+                            eff_loss = max(dd_loss, pnl_loss)
+                            current_dd_pct = (
+                                (eff_loss / float(dict_eq) * 100.0) if (dict_eq and float(dict_eq) > 0) else 0.0
+                            )
                     elif hasattr(state, "current_drawdown") and state.current_drawdown is not None:
                         current_dd = float(state.current_drawdown)
                         current_dd_pct = (abs(current_dd) / eq * 100.0) if (current_dd < 0 and eq > 0) else 0.0
-                    elif isinstance(state, dict):
-                        current_dd_pct = float(state.get("daily_drawdown_pct") or 0.0)
             except Exception:
                 logger.error("Failed to fetch risk state for invariant validation", exc_info=True)
                 if session is not None:

@@ -145,18 +145,30 @@ def downgrade() -> None:
             op.f("ix_telegram_topic_bindings_session_id"), "telegram_topic_bindings", ["session_id"], unique=False
         )
         if is_pg:
-            op.create_unique_constraint(
-                op.f("uq_telegram_topic_session_id"),
-                "telegram_topic_bindings",
-                ["session_id"],
-                postgresql_nulls_not_distinct=False,
-            )
+            existing_uqs = {
+                uc.get("name")
+                for uc in insp.get_unique_constraints("telegram_topic_bindings")
+                if isinstance(uc.get("name"), str)
+            }
+            if "uq_telegram_topic_session_id" not in existing_uqs:
+                op.create_unique_constraint(
+                    op.f("uq_telegram_topic_session_id"),
+                    "telegram_topic_bindings",
+                    ["session_id"],
+                    postgresql_nulls_not_distinct=False,
+                )
         else:
-            op.create_unique_constraint(
-                op.f("uq_telegram_topic_session_id"),
-                "telegram_topic_bindings",
-                ["session_id"],
-            )
+            existing_uqs = {
+                uc.get("name")
+                for uc in insp.get_unique_constraints("telegram_topic_bindings")
+                if isinstance(uc.get("name"), str)
+            }
+            if "uq_telegram_topic_session_id" not in existing_uqs:
+                with op.batch_alter_table("telegram_topic_bindings") as batch_op:
+                    batch_op.create_unique_constraint(
+                        op.f("uq_telegram_topic_session_id"),
+                        ["session_id"],
+                    )
 
     if "telegram_conversations" in existing_tables:
         with op.batch_alter_table("telegram_conversations") as batch_op:
@@ -167,12 +179,8 @@ def downgrade() -> None:
                 existing_nullable=False,
             )
 
-    if "pattern_screening_cache" in existing_tables:
-        try:
-            op.drop_index(op.f("ix_pattern_screening_cache_symbol"), table_name="pattern_screening_cache")
-            op.drop_index(op.f("ix_pattern_screening_cache_screened_at"), table_name="pattern_screening_cache")
-        except Exception:
-            pass
+    # NOTE: ix_pattern_screening_cache_symbol & ix_pattern_screening_cache_screened_at are owned
+    # by 0001_initial_schema; upgrade() only creates them if missing, so downgrade() must not drop them.
 
     for tbl in ("macro_liquidity_credit_metrics", "central_bank_documents", "economic_report_decompositions"):
         if tbl in existing_tables:

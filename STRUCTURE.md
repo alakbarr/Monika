@@ -988,6 +988,7 @@ Monika/
 │       │   │   ├── content_distiller.py
 │       │   │   ├── currency_tags.py
 │       │   │   ├── event_bus.py
+│       │   │   ├── file_lock.py
 │       │   │   ├── jev_primitives.py
 │       │   │   ├── prompt_primitives.py
 │       │   │   ├── retry.py
@@ -3339,4 +3340,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 313 | **Total Tracked Files**: 2996
+**Total Tracked Directories**: 313 | **Total Tracked Files**: 2997

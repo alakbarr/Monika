@@ -19,6 +19,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -1105,6 +1106,7 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
                         closed_at=datetime.now(timezone.utc),
                         exit_reason="rejected_by_admin",
                         pnl_pct=0.0,
+                        pnl_pct_num=Decimal("0.0000"),
                     )
                 )
             except (ValueError, Exception) as e:

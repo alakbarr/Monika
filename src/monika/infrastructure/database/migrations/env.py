@@ -3,13 +3,15 @@
 # ==============================================================================
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from logging.config import fileConfig
 import logging
 import os
-from logging.config import fileConfig
+import sys
 
 from alembic import context
 from dotenv import load_dotenv
-from sqlalchemy import pool
+from sqlalchemy import event, pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
@@ -29,16 +31,24 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
 
 custom_url = config.attributes.get("sqlalchemy_url") or config.get_main_option("custom_sqlalchemy_url")
 test_db_url = os.getenv("TEST_DATABASE_URL")
+_PLACEHOLDER_INI_URL = "sqlite+aiosqlite:///data/monika.db"
+
 if custom_url:
     url = custom_url
 elif test_db_url:
     url = test_db_url
 else:
-    load_dotenv()
-    load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
-    load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))
-    DATABASE_URL = os.getenv("DATABASE_URL")
-    url = DATABASE_URL or config.get_main_option("sqlalchemy.url") or ""
+    if "PYTEST_CURRENT_TEST" not in os.environ and "pytest" not in sys.modules:
+        load_dotenv()
+        load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", ".env"))
+        load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"))
+    configured_url = config.get_main_option("sqlalchemy.url") or ""
+    if configured_url and configured_url != _PLACEHOLDER_INI_URL:
+        url = configured_url
+    else:
+        from monika.infrastructure.database.db import resolve_effective_database_url
+
+        url = resolve_effective_database_url()
 
 if url.startswith("postgresql://") and "+asyncpg" not in url:
     url = url.replace("postgresql://", "postgresql+asyncpg://")
@@ -92,30 +102,64 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 async def run_async_migrations() -> None:
-    """In this scenario we need to create an Engine
-    and associate a connection with the context.
-
-    """
+    """Create async Engine, guard SQLite FK batch rebuilds, and run migrations."""
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
 
-    async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
+    is_sqlite = connectable.dialect.name == "sqlite"
+    if is_sqlite:
 
-    await connectable.dispose()
+        @event.listens_for(connectable.sync_engine, "connect")
+        def _sqlite_migration_connect_pragma(dbapi_connection, connection_record) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=OFF")
+            cursor.execute("PRAGMA legacy_alter_table=OFF")
+            cursor.close()
+
+    try:
+        async with connectable.connect() as connection:
+            await connection.run_sync(do_run_migrations)
+            if connection.in_transaction():
+                await connection.commit()
+
+        if is_sqlite:
+            async with connectable.connect() as check_conn:
+                fk_res = await check_conn.exec_driver_sql("PRAGMA foreign_key_check")
+                violations = fk_res.fetchall()
+                await check_conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+                if check_conn.in_transaction():
+                    await check_conn.rollback()
+                if violations:
+                    raise RuntimeError(
+                        f"Alembic migration left {len(violations)} SQLite foreign key violation(s): {violations[:5]}"
+                    )
+    finally:
+        await connectable.dispose()
 
 
-def run_migrations_online() -> None:
-    """Run migrations in 'online' mode."""
-    import sys
-
+def _run_async_migrations_in_new_loop() -> None:
     if sys.platform == "win32":
         asyncio.run(run_async_migrations(), loop_factory=asyncio.SelectorEventLoop)
     else:
         asyncio.run(run_async_migrations())
+
+
+def run_migrations_online() -> None:
+    """Run migrations in 'online' mode (safe whether inside an active event loop or not)."""
+    try:
+        asyncio.get_running_loop()
+        running_in_loop = True
+    except RuntimeError:
+        running_in_loop = False
+
+    if running_in_loop:
+        with ThreadPoolExecutor(max_workers=1) as pool_exec:
+            pool_exec.submit(_run_async_migrations_in_new_loop).result()
+    else:
+        _run_async_migrations_in_new_loop()
 
 
 if context.is_offline_mode():

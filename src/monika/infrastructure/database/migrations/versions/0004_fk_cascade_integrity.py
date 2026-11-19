@@ -9,7 +9,7 @@ Configures ON DELETE CASCADE on ephemeral and dependent child tables, and
 ON DELETE SET NULL on financial records, performance metrics, and cognitive reflections.
 """
 
-from typing import Sequence, Union
+from typing import Any, Sequence, Union
 
 import sqlalchemy as sa
 from alembic import op
@@ -43,21 +43,49 @@ FK_SPECS = [
 ]
 
 
+_SQLITE_NAMING_CONVENTION = {
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+}
+
+
+def _drop_existing_fks_for_col(
+    insp: sa.Inspector,
+    table: str,
+    col: str,
+    ref_table: str,
+    batch_op: Any,
+) -> None:
+    """Drop any existing FK constraints targeting ``col`` so batch rebuild never creates duplicates."""
+    existing_fks = insp.get_foreign_keys(table)
+    seen: set[str] = set()
+    for fk in existing_fks:
+        if fk.get("constrained_columns") != [col]:
+            continue
+        fk_name = fk.get("name") or f"fk_{table}_{col}_{fk.get('referred_table') or ref_table}"
+        if fk_name not in seen:
+            seen.add(fk_name)
+            try:
+                batch_op.drop_constraint(fk_name, type_="foreignkey")
+            except Exception:
+                pass
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+    insp = sa.inspect(bind)
 
     if dialect_name == "postgresql":
         for table, col, ref_table, ref_col, ondel, c_name in FK_SPECS:
             try:
                 # Find existing constraint name in PostgreSQL
                 q = sa.text("""
-                    SELECT tc.constraint_name 
-                    FROM information_schema.table_constraints AS tc 
+                    SELECT tc.constraint_name
+                    FROM information_schema.table_constraints AS tc
                     JOIN information_schema.key_column_usage AS kcu
                       ON tc.constraint_name = kcu.constraint_name
                       AND tc.table_schema = kcu.table_schema
-                    WHERE tc.constraint_type = 'FOREIGN KEY' 
+                    WHERE tc.constraint_type = 'FOREIGN KEY'
                       AND tc.table_name = :table_name
                       AND kcu.column_name = :column_name;
                 """)
@@ -75,18 +103,20 @@ def upgrade() -> None:
                     )
                 )
             except Exception:
-                # Fallback to standard batch_alter_table
-                with op.batch_alter_table(table) as batch_op:
+                with op.batch_alter_table(table, naming_convention=_SQLITE_NAMING_CONVENTION) as batch_op:
+                    _drop_existing_fks_for_col(insp, table, col, ref_table, batch_op)
                     batch_op.create_foreign_key(c_name, ref_table, [col], [ref_col], ondelete=ondel)
     else:
         for table, col, ref_table, ref_col, ondel, c_name in FK_SPECS:
-            with op.batch_alter_table(table) as batch_op:
+            with op.batch_alter_table(table, naming_convention=_SQLITE_NAMING_CONVENTION) as batch_op:
+                _drop_existing_fks_for_col(insp, table, col, ref_table, batch_op)
                 batch_op.create_foreign_key(c_name, ref_table, [col], [ref_col], ondelete=ondel)
 
 
 def downgrade() -> None:
     bind = op.get_bind()
     dialect_name = getattr(getattr(bind, "dialect", None), "name", "")
+    insp = sa.inspect(bind)
 
     if dialect_name == "postgresql":
         for table, col, ref_table, ref_col, _, c_name in FK_SPECS:
@@ -99,9 +129,11 @@ def downgrade() -> None:
                     )
                 )
             except Exception:
-                with op.batch_alter_table(table) as batch_op:
+                with op.batch_alter_table(table, naming_convention=_SQLITE_NAMING_CONVENTION) as batch_op:
+                    _drop_existing_fks_for_col(insp, table, col, ref_table, batch_op)
                     batch_op.create_foreign_key(c_name, ref_table, [col], [ref_col])
     else:
         for table, col, ref_table, ref_col, _, c_name in FK_SPECS:
-            with op.batch_alter_table(table) as batch_op:
+            with op.batch_alter_table(table, naming_convention=_SQLITE_NAMING_CONVENTION) as batch_op:
+                _drop_existing_fks_for_col(insp, table, col, ref_table, batch_op)
                 batch_op.create_foreign_key(c_name, ref_table, [col], [ref_col])

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import logging
 import os
 from pathlib import Path
@@ -61,13 +62,14 @@ def migrate_legacy_sqlite_file(target: Path, legacy_candidates: Sequence[Path]) 
         target_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = target_path.parent / f".migrate_{uuid.uuid4().hex}_{target_path.name}"
         try:
-            with sqlite3.connect(str(legacy_path), timeout=15.0) as src:
+            with closing(sqlite3.connect(str(legacy_path), timeout=15.0)) as src:
                 try:
                     src.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 except sqlite3.OperationalError:
                     pass
-                with sqlite3.connect(str(tmp_path), timeout=15.0) as dst:
+                with closing(sqlite3.connect(str(tmp_path), timeout=15.0)) as dst:
                     src.backup(dst)
+                    dst.commit()
             os.replace(tmp_path, target_path)
             logger.info(f"[ADR-004] Migrated legacy SQLite state DB '{legacy_path}' -> '{target_path}'.")
             return target_path

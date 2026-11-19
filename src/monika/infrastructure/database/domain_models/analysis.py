@@ -153,7 +153,13 @@ class AssetAnalysis(Base):
 
     # Relationships
     brief = relationship("FundamentalBrief", back_populates="analyses", lazy="raise")
-    triggers = relationship("TradeTrigger", back_populates="analysis", lazy="raise")
+    triggers = relationship(
+        "TradeTrigger",
+        back_populates="analysis",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        lazy="raise",
+    )
 
     @property
     def entry_price(self) -> Optional[float]:
