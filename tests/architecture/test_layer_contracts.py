@@ -30,10 +30,7 @@ _PHASE3_STATIC_CATALOG_IO_FILES: frozenset[str] = frozenset(
     }
 )
 _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST: set[str] = set()
-_TRANSITIONAL_DOMAIN_MOCK_DETECTION_ALLOWLIST: set[str] = {
-    "entities/position.py",
-    "risk/risk_gate.py",
-}
+_TRANSITIONAL_DOMAIN_MOCK_DETECTION_ALLOWLIST: set[str] = set()
 _TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST: set[str] = set()
 
 _FORBIDDEN_DOMAIN_LIBS = frozenset(
