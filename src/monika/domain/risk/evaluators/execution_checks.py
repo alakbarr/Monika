@@ -233,8 +233,9 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
 
     async def _check_sizing_valid(self, sizing: SizingResult) -> tuple[bool, str]:
         """Validasi bahwa position sizing sebelumnya (engine) telah sukses."""
-        if not sizing.is_valid:
-            return False, f"Invalid sizing: {'; '.join(sizing.rejection_reasons)}"
+        if not sizing or not getattr(sizing, "is_valid", False):
+            reasons = "; ".join(getattr(sizing, "rejection_reasons", [])) if sizing else "Missing sizing"
+            return False, f"Invalid sizing: {reasons}"
         if (
             sizing.recommended_lots is None
             or not math.isfinite(sizing.recommended_lots)
