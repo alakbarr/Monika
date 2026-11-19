@@ -59,3 +59,17 @@ forbidden_modules =
     requests
     httpx
     MetaTrader5
+
+[importlinter:contract:7]
+name = Domain Indicators Pure Math Isolation
+type = forbidden
+source_modules =
+    monika.domain.indicators
+forbidden_modules =
+    sqlalchemy
+    aiohttp
+    MetaTrader5
+    monika.application
+    monika.infrastructure
+    monika.interfaces
+    monika.core.primitives.jev_primitives
