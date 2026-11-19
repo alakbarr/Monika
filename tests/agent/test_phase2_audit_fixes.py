@@ -88,6 +88,7 @@ async def test_base_provider_run_agent_forwards_role_without_suppression(monkeyp
         async def run_loop(self, **kwargs: Any) -> Any:
             return MagicMock(final_text="ok")
 
+    monkeypatch.setattr(BaseLLMClient, "_agent_harness_factory", None)
     monkeypatch.setattr(loop_mod, "UnifiedAgentLoop", _SpyLoop)
 
     class _MinimalProvider(BaseLLMClient):
