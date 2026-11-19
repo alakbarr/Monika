@@ -19,25 +19,9 @@ _DOMAIN_ROOT = _SRC_ROOT / "domain"
 
 _TRANSITIONAL_CORE_IMPORTLIB_ALLOWLIST: set[tuple[str, str]] = set()
 
-# Transitional Phase 2 burn-down allowlists (must reach set() by Wave 4!)
-_TRANSITIONAL_DOMAIN_IMPORTLIB_ALLOWLIST: set[tuple[str, str]] = {
-    ("indicators/pattern_similarity/context_verifier.py", "monika.infrastructure.data_ingestion.sources.web_search"),
-    ("market/playbook_screener.py", "monika.infrastructure.storage.playbook_catalog_repository"),
-    ("risk/risk_gate.py", "monika.infrastructure.database.db"),
-}
-_TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST: set[tuple[str, str]] = {
-    ("indicators/pattern_similarity/context_scorer.py", "sqlalchemy"),
-    ("indicators/pattern_similarity/context_verifier.py", "sqlalchemy"),
-    ("indicators/pattern_similarity/engine.py", "sqlalchemy"),
-    ("market/dynamic_correlation.py", "sqlalchemy"),
-    ("market/usd_strength_proxy.py", "sqlalchemy"),
-    ("risk/evaluators/execution_checks.py", "sqlalchemy"),
-    ("risk/evaluators/intelligence_checks.py", "sqlalchemy"),
-    ("risk/evaluators/market_checks.py", "sqlalchemy"),
-    ("risk/evaluators/portfolio_checks.py", "sqlalchemy"),
-    ("risk/portfolio_correlation_gate.py", "sqlalchemy"),
-    ("risk/risk_gate.py", "sqlalchemy"),
-}
+# Transitional Phase 2 burn-down allowlists (0 importlib / 0 SQLAlchemy in domain!)
+_TRANSITIONAL_DOMAIN_IMPORTLIB_ALLOWLIST: set[tuple[str, str]] = set()
+_TRANSITIONAL_DOMAIN_FORBIDDEN_IMPORTS_ALLOWLIST: set[tuple[str, str]] = set()
 # Phase 3 static JSON catalog readers (out of Phase 2 scope; track separately in Phase 3 audit)
 _PHASE3_STATIC_CATALOG_IO_FILES: frozenset[str] = frozenset(
     {

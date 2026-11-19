@@ -179,31 +179,32 @@ async def test_news_calendar_strict_age_limits(mock_session):
     """Vulnerability 4: Live mode rejects stale calendar (>8h) regardless of future rows; paper rejects >12h."""
     gate = MockGate()
     now = datetime.now(timezone.utc)
+    mock_repo = AsyncMock()
+    gate._data_provider = mock_repo
 
     # Subtest A: Live mode with 9.0h stale calendar and future events present
-    mock_cfg = MagicMock(value=(now - timedelta(hours=9.0)).isoformat())
-    mock_count = MagicMock()
-    mock_count.scalar_one_or_none.return_value = 50
-    mock_future = MagicMock()
-    mock_future.scalar_one_or_none.return_value = 10  # Future events present in DB!
-    mock_session.execute.side_effect = [
-        MagicMock(scalar_one_or_none=lambda: mock_cfg),
-        mock_count,
-        mock_future,
-    ]
-
+    mock_repo.get_economic_calendar_status.return_value = {
+        "latest_calendar_fetch": now - timedelta(hours=9.0),
+        "total_events": 50,
+        "has_future_coverage": True,
+        "blacklisted_terms": [],
+        "blacklist_events": [],
+        "upcoming_high_impact": None,
+    }
     ok, reason = await gate._check_news_window(mock_session, "EURUSD", as_of=now, is_paper=False)
     assert ok is False
     assert "stale" in reason.lower()
     assert "live trade blocked" in reason.lower()
 
     # Subtest B: Paper mode with 13.0h stale calendar -> rejects
-    mock_cfg_paper = MagicMock(value=(now - timedelta(hours=13.0)).isoformat())
-    mock_session.execute.side_effect = [
-        MagicMock(scalar_one_or_none=lambda: mock_cfg_paper),
-        mock_count,
-        mock_future,
-    ]
+    mock_repo.get_economic_calendar_status.return_value = {
+        "latest_calendar_fetch": now - timedelta(hours=13.0),
+        "total_events": 50,
+        "has_future_coverage": True,
+        "blacklisted_terms": [],
+        "blacklist_events": [],
+        "upcoming_high_impact": None,
+    }
     ok, reason = await gate._check_news_window(mock_session, "EURUSD", as_of=now, is_paper=True)
     assert ok is False
     assert "paper mode (>12.0h limit)" in reason

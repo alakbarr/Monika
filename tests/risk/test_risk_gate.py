@@ -121,13 +121,31 @@ class TestRiskGate:
     @pytest.mark.asyncio
     async def test_check_no_duplicate(self, settings):
         gate = RiskGate(settings)
-        mock_session = self._setup_mock_session(1)
+        mock_repo = AsyncMock()
+        mock_repo.get_active_exposure_snapshot.return_value = {
+            "open_count": 1,
+            "pending_count": 0,
+            "pending_rows": [],
+            "paper_rows": [],
+            "outside_pair_conflict_id": None,
+            "pair_group_count": 0,
+            "existing_rows": [(1, None, "buy", None)],
+        }
+        gate._data_provider = mock_repo
 
-        ok, reason = await gate._check_no_duplicate(mock_session, "XAUUSD")
+        ok, reason = await gate._check_no_duplicate(None, "XAUUSD")
         assert not ok
 
-        mock_session.execute.return_value.scalar_one_or_none.return_value = None
-        ok, reason = await gate._check_no_duplicate(mock_session, "XAUUSD")
+        mock_repo.get_active_exposure_snapshot.return_value = {
+            "open_count": 0,
+            "pending_count": 0,
+            "pending_rows": [],
+            "paper_rows": [],
+            "outside_pair_conflict_id": None,
+            "pair_group_count": 0,
+            "existing_rows": [],
+        }
+        ok, reason = await gate._check_no_duplicate(None, "XAUUSD")
         assert ok
 
     @pytest.mark.asyncio
@@ -367,7 +385,7 @@ class TestRiskGate:
         mock_risk_state.reason = None
 
         mock_session = create_mock_async_session()
-        mock_exec = AsyncMock()
+        mock_exec = MagicMock()
         mock_exec.scalar_one_or_none.return_value = mock_risk_state
         mock_exec.scalar.return_value = 2
         mock_session.execute.return_value = mock_exec
@@ -403,33 +421,26 @@ class TestRiskGate:
         gate = RiskGate(settings)
         gate.dry_run = True
 
-        mock_paper = MagicMock()
-        mock_paper.symbol = "EURUSD"
-        mock_paper.status = "open"
-        mock_paper.direction = "buy"
-        mock_paper.entry_price = 1.1000
-        mock_paper.stop_loss = 1.0900  # sl_dist = 0.0100
-        mock_paper.initial_stop_loss = 1.0900
-        mock_paper.risk_pct = 5.0
-        mock_paper.initial_risk_pct = 5.0
+        mock_repo = AsyncMock()
+        mock_repo.get_paper_drawdown_snapshot.return_value = {
+            "weekly_closed": [],
+            "today_closed": [],
+            "open_papers": [
+                {
+                    "id": 1,
+                    "symbol": "EURUSD",
+                    "direction": "buy",
+                    "entry_price": 1.1000,
+                    "initial_stop_loss": 1.0900,
+                    "initial_risk_pct": 5.0,
+                    "risk_pct": 5.0,
+                    "last_db_price": 1.0920,
+                }
+            ],
+        }
+        gate._data_provider = mock_repo
 
-        mock_session = create_mock_async_session()
-
-        # 1st execute: select(PaperTradeRecord closed today) -> none
-        exec_state = MagicMock()
-        exec_state.scalars.return_value.all.return_value = []
-
-        # 2nd execute: select(PaperTradeRecord open) -> [mock_paper]
-        exec_paper = MagicMock()
-        exec_paper.scalars.return_value.all.return_value = [mock_paper]
-
-        # 3rd execute: select(PriceOHLCV.close) -> 1.0920 (diff = -0.0080 -> -4% of equity)
-        exec_price = MagicMock()
-        exec_price.scalar_one_or_none.return_value = 1.0920
-
-        mock_session.execute.side_effect = [exec_state, exec_paper, exec_price]
-
-        ok, reason = await gate._check_daily_drawdown(mock_session, 10000.0)
+        ok, reason = await gate._check_daily_drawdown(None, 10000.0)
         assert not ok
         assert "Unrealized drawdown" in reason or "Daily PnL loss" in reason
 

@@ -26,15 +26,24 @@ import monika
 import monika.infrastructure.database.models
 import monika.application.services.technical_indicator_service
 from monika.domain.ports import (
+    register_data_freshness_validator,
+    register_event_publisher,
     register_evidence_store_factory,
     register_notifier,
+    register_pattern_similarity_repository,
+    register_playbook_catalog_repository,
+    register_risk_data_provider_factory,
     register_session_factory,
-    register_event_publisher,
+    register_suspended_symbols_provider,
 )
 from monika.application.analysis.strategies.evidence_store import EvidenceStore
 from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 from monika.infrastructure.database.event_store import TradingEventStore
 from monika.infrastructure.database.db import get_session
+from monika.infrastructure.database.repositories.pattern_similarity_repository import (
+    SqlAlchemyPatternSimilarityRepository,
+)
+from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 
 register_evidence_store_factory(lambda: EvidenceStore())
 
@@ -48,8 +57,13 @@ def _test_notifier_factory():
 register_notifier(_test_notifier_factory)
 register_event_publisher(TradingEventStore)
 register_session_factory(get_session)
+register_risk_data_provider_factory(
+    lambda session=None, settings=None: SqlAlchemyRiskRepository(session=session, settings=settings)
+)
+register_pattern_similarity_repository(
+    lambda session=None, settings=None: SqlAlchemyPatternSimilarityRepository(session=session, settings=settings)
+)
 
-from monika.domain.ports import register_data_freshness_validator, register_suspended_symbols_provider
 from monika.application.validation.data_validator import validate_data_freshness
 from monika.application.analytics.paper_tracker import PaperTracker
 from monika.domain.market.playbook_screener import PlaybookRegistry
@@ -57,7 +71,9 @@ from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCa
 
 register_data_freshness_validator(validate_data_freshness)
 register_suspended_symbols_provider(lambda settings=None: PaperTracker(settings))
-PlaybookRegistry.set_repository(PlaybookCatalogRepository())
+_DEFAULT_PB_REPO = PlaybookCatalogRepository()
+PlaybookRegistry.set_repository(_DEFAULT_PB_REPO)
+register_playbook_catalog_repository(_DEFAULT_PB_REPO)
 
 import os
 

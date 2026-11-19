@@ -1374,6 +1374,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
     )
     with patch("monika.domain.ports.get_default_risk_data_provider", return_value="dp_obj"):
         assert gate.data_provider() == "dp_obj"
+    gate._data_provider = None
 
     gate.update_parameters({})
     gate.update_parameters(
@@ -1570,14 +1571,13 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
             assert (await gate.evaluate_proposal(None, p_wait, 10000.0)).approved is True
 
     # 4. _get_risk_state, _log_verdict, update_daily_pnl notifier error, pause_trading, resume_trading, get_current_scorecard, get_current_risk_state
-    assert await gate._get_risk_state(None) is None
-    with patch.object(rg_mod, "RiskState", None), patch.object(rg_mod, "resolve_model", return_value=None):
+    with patch("monika.domain.ports.get_default_risk_data_provider", return_value=None):
+        gate._data_provider = None
+        assert await gate._get_risk_state(None) is None
         assert await gate._get_risk_state(_MockSession()) is None
+        await gate._log_verdict(_MockSession(), "EURUSD", "BUY", sizing_ok, verdict_ok)
     with pytest.raises(RuntimeError, match="db exec err"):
         await gate._get_risk_state(_MockSession(fail_exec=True))
-
-    with patch.object(rg_mod, "OrderLog", None), patch.object(rg_mod, "resolve_model", return_value=None):
-        await gate._log_verdict(_MockSession(), "EURUSD", "BUY", sizing_ok, verdict_ok)
 
     # update_risk_state notifier error
     state_pause = _MockRiskStateObj()
@@ -1606,7 +1606,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         assert sc["total_checks"] >= 20
 
     # get_current_risk_state branches
-    with patch("monika.domain.ports.get_default_session_factory", side_effect=RuntimeError("no sess")):
+    with patch("monika.domain.ports.get_default_risk_data_provider", return_value=None):
         st_no_sess = await get_current_risk_state(session=None)
         assert st_no_sess["status"] == "unavailable"
 
@@ -1627,14 +1627,11 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
                 async def _coro_row(self) -> object:
                     return _MockRiskStateObj()
 
-                async def _coro_cnt(self) -> int:
-                    return 2
-
                 def scalar_one_or_none(self) -> object:
-                    return self._coro_none() if self.call_idx == 1 else self._coro_row()
+                    return None if self.call_idx == 1 else _MockRiskStateObj()
 
                 def scalar(self) -> object:
-                    return self._coro_cnt()
+                    return 2
 
             return _Res(self.calls)
 
@@ -1842,7 +1839,11 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
             return _MockExecResult(val=None if self.c == 1 else 2)
 
     assert (await gate._check_no_duplicate(_PairGroupSession(), "EURUSD", pair_group_id="pg1"))[0] is False
-    assert (await gate._check_no_duplicate(_MockSession(result_val=55), "EURUSD"))[0] is False
+    gate._data_provider = AsyncMock(
+        get_active_exposure_snapshot=AsyncMock(return_value={"pending_rows": [(55, None, "buy", None)]})
+    )
+    assert (await gate._check_no_duplicate(_MockSession(), "EURUSD"))[0] is False
+    gate._data_provider = None
 
     # _check_post_loss_cooldown (disabled, paper recent_sl, live recent_sl)
     assert (
@@ -1851,10 +1852,8 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
         )
     )[0] is True
 
-    class _RecentSlObj:
-        closed_at = datetime.now(UTC) - timedelta(hours=1)
-
-    assert (await gate._check_post_loss_cooldown(_MockSession(result_val=_RecentSlObj()), "EURUSD"))[0] is False
+    recent_sl_dt = datetime.now(UTC) - timedelta(hours=1)
+    assert (await gate._check_post_loss_cooldown(_MockSession(result_val=recent_sl_dt), "EURUSD"))[0] is False
 
     class _PaperSlCooldownSession(_MockSession):
         def __init__(self) -> None:
@@ -1863,7 +1862,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
 
         async def execute(self, *_a: object, **_k: object) -> _MockExecResult:
             self.c += 1
-            return _MockExecResult(val=None if self.c == 1 else _RecentSlObj())
+            return _MockExecResult(val=None if self.c == 1 else recent_sl_dt)
 
     assert (await gate._check_post_loss_cooldown(_PaperSlCooldownSession(), "EURUSD"))[0] is False
 
@@ -2657,28 +2656,27 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
         )
     )[0] is False
 
-    # line 498 (_check_no_duplicate existing_paper is not None)
-    class _SeqScalarSession(_MockSession):
-        def __init__(self, vals: list[object]) -> None:
-            super().__init__()
-            self.vals = list(vals)
+    # _check_no_duplicate branches via RiskRepositoryPort exposure snapshot
+    class _SnapRepo:
+        def __init__(self, snap: dict[str, object]) -> None:
+            self.snap = snap
 
-        async def execute(self, *_a: object, **_k: object) -> _MockExecResult:
-            v = self.vals.pop(0) if self.vals else None
-            return _MockExecResult(scalar_val=v)
+        async def get_active_exposure_snapshot(self, **_kw: object) -> dict[str, object]:
+            return self.snap
 
-    assert (await gate._check_no_duplicate(_SeqScalarSession([None, 77]), "EURUSD", is_paper=True))[0] is False
+    gate._data_provider = _SnapRepo({"paper_rows": [(77, None, "buy", None)]})
+    assert (await gate._check_no_duplicate(None, "EURUSD", is_paper=True))[0] is False
 
-    # lines 509, 517-528 (_check_no_duplicate pair_group_id with is_paper=True: conflict=None, group_count >= 2 and < 2)
-    assert (
-        await gate._check_no_duplicate(_SeqScalarSession([None, None, 2]), "EURUSD", pair_group_id="g1", is_paper=True)
-    )[0] is False
-    assert (
-        await gate._check_no_duplicate(_SeqScalarSession([None, None, 1]), "EURUSD", pair_group_id="g1", is_paper=True)
-    )[0] is True
+    # pair_group_id with is_paper=True: conflict=None, group_count >= 2 and < 2
+    gate._data_provider = _SnapRepo({"outside_pair_conflict_id": None, "pair_group_count": 2})
+    assert (await gate._check_no_duplicate(None, "EURUSD", pair_group_id="g1", is_paper=True))[0] is False
+    gate._data_provider = _SnapRepo({"outside_pair_conflict_id": None, "pair_group_count": 1})
+    assert (await gate._check_no_duplicate(None, "EURUSD", pair_group_id="g1", is_paper=True))[0] is True
 
-    # line 536 (_check_no_duplicate existing is not None without pair_group_id)
-    assert (await gate._check_no_duplicate(_SeqScalarSession([None, 88]), "EURUSD", is_paper=False))[0] is False
+    # existing_rows conflict without pair_group_id
+    gate._data_provider = _SnapRepo({"existing_rows": [(88, None, "buy", None)]})
+    assert (await gate._check_no_duplicate(None, "EURUSD", is_paper=False))[0] is False
+    gate._data_provider = None
 
     # 7. evaluators/intelligence_checks.py: 157, 244, 247-248, 250, 359, 361-362, 367
     # line 157 (_get_step_val with empty q_list in _check_timesfm_expectancy)
@@ -3048,27 +3046,11 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
         assert st_err["starting_equity"] == 10000.0
 
 
-def test_bind_module_models_syncs_after_late_registration() -> None:
-    """Verify bind_module_models dynamically updates RiskGate & evaluator globals when registered late."""
-    import monika.domain.risk.evaluators.intelligence_checks as ic_mod
-    import monika.domain.risk.evaluators.market_checks as mc_mod
-    import monika.domain.risk.evaluators.portfolio_checks as pc_mod
-    import monika.domain.risk.risk_gate as rg_mod
-    from monika.domain.models_resolver import register_model
-    from monika.infrastructure.database.models import PriceOHLCV as RealPriceOHLCV
-    from monika.infrastructure.database.models import TimesFMForecast as RealTimesFMForecast
+def test_domain_risk_uses_ports_instead_of_models_resolver() -> None:
+    """Verify models_resolver has been retired and RiskRepositoryPort fulfills domain isolation."""
+    import importlib.util
+    from monika.domain.ports import RiskRepositoryPort
+    from monika.infrastructure.database.repositories import SqlAlchemyRiskRepository
 
-    ic_mod.TimesFMForecast = None
-    mc_mod.PriceOHLCV = None
-    pc_mod.PriceOHLCV = None
-    rg_mod.TimesFMForecast = None
-    rg_mod.PriceOHLCV = None
-
-    register_model("TimesFMForecast", RealTimesFMForecast)
-    register_model("PriceOHLCV", RealPriceOHLCV)
-
-    assert ic_mod.TimesFMForecast is RealTimesFMForecast
-    assert mc_mod.PriceOHLCV is RealPriceOHLCV
-    assert pc_mod.PriceOHLCV is RealPriceOHLCV
-    assert rg_mod.TimesFMForecast is RealTimesFMForecast
-    assert rg_mod.PriceOHLCV is RealPriceOHLCV
+    assert importlib.util.find_spec("monika.domain.models_resolver") is None
+    assert issubclass(SqlAlchemyRiskRepository, RiskRepositoryPort)
