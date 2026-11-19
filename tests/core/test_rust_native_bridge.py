@@ -153,8 +153,7 @@ class TestRustNumericalParity:
 
         np.testing.assert_allclose(kyle_rust.to_numpy(), kyle_fallback.to_numpy(), rtol=1e-12, atol=1e-12)
 
-    @pytest.mark.asyncio
-    async def test_order_flow_cvd_parity(self, monkeypatch):
+    def test_order_flow_cvd_parity(self, monkeypatch):
         """Verify OrderFlowEngine CVD calculation parity between Rust and fallback."""
         rng = np.random.default_rng(202)
         n = 200
@@ -162,19 +161,17 @@ class TestRustNumericalParity:
         volumes = rng.uniform(1.0, 5.0, size=n)
         df = pd.DataFrame({"close": closes, "volume": volumes})
 
-        engine = OrderFlowEngine()
-
         # 1. Rust mode
         monkeypatch.delenv("MONIKA_DISABLE_RUST_ACCEL", raising=False)
         rb._LIB_INITIALIZED = False
         rb._LIB_INSTANCE = None
-        snap_rust = await engine._compute_tick_rule_cvd_snapshot(df=df, symbol="BTCUSD")
+        snap_rust = OrderFlowEngine.compute_tick_rule_cvd(symbol="BTCUSD", df=df)
 
         # 2. NumPy fallback mode
         monkeypatch.setenv("MONIKA_DISABLE_RUST_ACCEL", "1")
         rb._LIB_INITIALIZED = False
         rb._LIB_INSTANCE = None
-        snap_fallback = await engine._compute_tick_rule_cvd_snapshot(df=df, symbol="BTCUSD")
+        snap_fallback = OrderFlowEngine.compute_tick_rule_cvd(symbol="BTCUSD", df=df)
 
         assert math.isclose(snap_rust.cvd_session_delta, snap_fallback.cvd_session_delta, rel_tol=1e-12)
         assert snap_rust.cvd_divergence == snap_fallback.cvd_divergence
