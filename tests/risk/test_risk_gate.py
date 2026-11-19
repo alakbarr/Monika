@@ -355,7 +355,7 @@ class TestRiskGate:
         with patch("monika.core.primitives.clock.now", return_value=wednesday_dt):
             ok, reason = await gate._check_vix_threshold(mock_session, as_of=wednesday_dt)
             assert ok is True
-            assert "defaulting to 25.0" in reason
+            assert "defaulting to 30.0" in reason
 
     @pytest.mark.asyncio
     async def test_get_daily_risk_cutoff_and_state(self, settings):

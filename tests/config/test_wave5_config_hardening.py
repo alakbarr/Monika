@@ -13,7 +13,7 @@ from monika.core.config.hot_reload import ConfigReloader
 from monika.core.config.migrations import CURRENT_CONFIG_VERSION, DEFAULT_SUBSETS, migrate_config
 from monika.core.config.profile_applicator import ProfileApplicator
 from monika.core.config.risk_defaults import DEFAULT_VIX_THRESHOLDS
-from monika.core.config.schemas import TradingAgentConfig, VixThresholdsConfig
+from monika.core.config.schemas import PaperTradingConfig, RiskConfig, TradingAgentConfig, VixThresholdsConfig
 from monika.core.config.settings import load_all_config, load_settings
 
 
@@ -193,3 +193,48 @@ def test_profile_applicator_uses_active_groq_models():
             assert "groq-compound" not in str(fb1), f"{profile}/{role_name} used deprecated fallback {fb1}"
         assert roles["stage1_fundamental"]["primary"] == "groq-qwen3.8-27b"
         assert roles["jev_news_realtime"]["primary"] == "groq-gpt-oss-20b"
+
+
+def test_wave4a_risk_and_paper_config_ssot_fields_and_migrations():
+    """Verify every domain/risk config key validates under strict RiskConfig(extra='forbid')."""
+    cfg = RiskConfig.model_validate(
+        {
+            "max_positions_per_factor_family": 3,
+            "metals_breakout_max_concurrent": 1,
+            "metals_trend_max_concurrent": 1,
+            "is_cent_account": True,
+            "broker_timezone": "America/New_York",
+            "broker_rollover_hour": 17,
+            "correlation_rolling_days": 30,
+            "correlation_threshold": 0.65,
+            "volatility_parity": {"enabled": True},
+            "min_edge_to_slippage_ratio": 1.25,
+            "slippage_sandbox_enabled": True,
+            "min_risk_multiplier_floor": 0.25,
+            "min_margin_level_pct": 250.0,
+        }
+    )
+    assert cfg.correlation_rolling_days == 30
+    assert cfg.volatility_parity is not None and cfg.volatility_parity.enabled is True
+    assert PaperTradingConfig.model_validate({"allow_offline_spread_skip": False}).allow_offline_spread_skip is False
+
+    # Legacy alias normalization before Pydantic validation
+    migrated, _notes = migrate_config(
+        {
+            "config_version": CURRENT_CONFIG_VERSION,
+            "trading": {
+                "risk": {
+                    "max_weekly_drawdown_pct": 12.0,
+                    "max_lot_size": 2.5,
+                }
+            },
+        }
+    )
+    risk_section = migrated["trading"]["risk"]
+    assert "max_weekly_drawdown_pct" not in risk_section
+    assert "max_lot_size" not in risk_section
+    assert risk_section["max_weekly_drawdown_percent"] == 12.0
+    assert risk_section["max_lot_per_symbol"] == 2.5
+    assert RiskConfig.model_validate(risk_section).max_lot_per_symbol == 2.5
+    assert DEFAULT_VIX_THRESHOLDS["defensive"] == 30
+    assert DEFAULT_VIX_THRESHOLDS["pause"] == 40
