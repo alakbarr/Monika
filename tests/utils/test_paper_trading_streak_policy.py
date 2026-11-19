@@ -85,7 +85,14 @@ async def test_streak_policy_warn_and_scale_does_not_suspend_and_risk_gate_passe
     mock_session.execute = AsyncMock(return_value=mock_res)
 
     gate = RiskGate(settings)
-    ok, reason = await gate._check_consecutive_losses(mock_session, "EURUSD")
+    # 2a. Without streak-scaled sizing payload, fails closed (F2-CRIT-04 invariant)
+    ok_unscaled, reason_unscaled = await gate._check_consecutive_losses(mock_session, "EURUSD")
+    assert ok_unscaled is False
+    assert "fail-closed" in reason_unscaled or "streak risk scaling" in reason_unscaled
+
+    # 2b. With valid streak-scaled sizing payload, passes with warn_and_scale reason
+    scaled_sizing = MagicMock(metadata={"streak_scaled": True})
+    ok, reason = await gate._check_consecutive_losses(mock_session, "EURUSD", proposed_sizing=scaled_sizing)
     assert ok is True
     assert "consecutive_losses_paper_warn_and_scale" in reason
 

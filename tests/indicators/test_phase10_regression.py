@@ -227,7 +227,7 @@ async def test_swap_estimator_evening_order_rollover():
     # 1. Tuesday 21:00 UTC (1x)
     # 2. Wednesday 21:00 UTC (3x Wednesday rollover)
     # Total effective nights = 4.0
-    start = datetime(2026, 1, 5, 21, 15, tzinfo=timezone.utc)  # Monday
+    start = datetime(2026, 6, 1, 21, 15, tzinfo=timezone.utc)  # Monday (EDT, 17:00 NY = 21:00 UTC)
     mock_client = AsyncMock()
     mock_client.get_symbol_info.return_value = {
         "swap_long": -10.0,
