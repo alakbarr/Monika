@@ -4313,6 +4313,7 @@
     - `__init__(capacity: int)`
     - `is_native_accelerated() -> bool` - *Indicates if this buffer is backed by compiled Rust native ring buffer.*
     - `size() -> int`
+    - `has_sufficient_bars(min_bars: int) -> bool` - *Returns True if the buffer contains at least min_bars.*
     - `latest_timestamp() -> Optional[int]` - *Returns the UTC epoch second timestamp of the latest recorded bar, or None if empty.*
     - `clear() -> None`
     - `append_or_update(timestamp: Union[int, float, datetime, str], open_: float, high: float, ...) -> None` - *Appends a new candle or updates the latest candle in-place if timestamps match.*

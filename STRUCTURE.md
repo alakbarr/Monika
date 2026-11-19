@@ -2692,11 +2692,16 @@ Monika/
 │   ├── deploy/
 │   │   └── test_deployment_configs.py
 │   ├── domain/
+│   │   ├── entities/
+│   │   │   └── test_trade_trigger.py
 │   │   ├── execution/
 │   │   │   └── test_bracket_optimizer.py
+│   │   ├── market/
+│   │   │   └── test_usd_strength_proxy.py
 │   │   ├── test_bracket_optimizer_buffers.py
 │   │   ├── test_candle_ring_buffer.py
 │   │   ├── test_equity_cfd_and_mt5_fixes.py
+│   │   ├── test_fortress_invariants_property.py
 │   │   ├── test_macro_regime_classifier.py
 │   │   ├── test_market_data_bus.py
 │   │   └── test_risk_gate_macro_regime.py
@@ -2908,6 +2913,7 @@ Monika/
 │   │   ├── test_property_sizing_hypothesis.py
 │   │   ├── test_quant_scorecard_gate.py
 │   │   ├── test_risk_gate.py
+│   │   ├── test_risk_gate_35_fail_closed.py
 │   │   ├── test_risk_gate_expectancy.py
 │   │   ├── test_risk_rule_pipeline.py
 │   │   ├── test_safety_audit.py
@@ -3506,4 +3512,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 307 | **Total Tracked Files**: 3169
+**Total Tracked Directories**: 309 | **Total Tracked Files**: 3173
