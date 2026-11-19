@@ -1363,7 +1363,12 @@ async def get_current_risk_state(session: Any | None = None, settings: dict | No
         return {"status": "unavailable", "message": "RiskDataProvider unavailable"}
 
     today_start = get_daily_risk_cutoff(clock.now(), (settings or {}).get("trading", {}).get("risk", {}))
-    snap = await repo.get_risk_gate_read_snapshot(today_start=today_start, session=session)
+    try:
+        snap = await repo.get_risk_gate_read_snapshot(today_start=today_start, session=session)
+    except Exception:
+        if session is None:
+            return {"status": "unavailable", "message": "No active DB session"}
+        raise
     risk_row = snap.get("state")
     pos_count = int(snap.get("open_positions_count") or 0)
     max_dd = float((settings or {}).get("trading", {}).get("risk", {}).get("max_daily_drawdown_percent", 4.0))

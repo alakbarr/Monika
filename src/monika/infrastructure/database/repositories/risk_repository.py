@@ -168,23 +168,50 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
     ) -> List[Dict[str, Any]]:
         positions_list: List[Dict[str, Any]] = []
         seen_order_ids: set[Any] = set()
+
+        def _pos_dict(p: Position, *, paper_flag: bool) -> Dict[str, Any]:
+            vol = getattr(p, "volume", None)
+            return {
+                "id": p.id,
+                "order_id": getattr(p, "order_id", None),
+                "symbol": p.symbol,
+                "direction": p.direction,
+                "volume": vol,
+                "lots": vol,
+                "entry_price": getattr(p, "entry_price", None),
+                "sl": getattr(p, "sl", None),
+                "stop_loss": getattr(p, "sl", None),
+                "source_strategy_id": getattr(p, "source_strategy_id", None),
+                "decision_source": getattr(p, "decision_source", None),
+                "is_paper": paper_flag,
+            }
+
         if is_paper is None:
             res = await session.execute(select(Position).where(Position.status == "open"))
             for p in res.scalars().all():
-                positions_list.append(
-                    {
-                        "id": p.id,
-                        "order_id": getattr(p, "order_id", None),
-                        "symbol": p.symbol,
-                        "direction": p.direction,
-                        "is_paper": getattr(p, "is_paper", False),
-                    }
-                )
+                positions_list.append(_pos_dict(p, paper_flag=bool(getattr(p, "is_paper", False))))
             return positions_list
         if is_paper:
             p_res = await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open"))
             for p in p_res.scalars().all():
-                positions_list.append({"id": p.id, "symbol": p.symbol, "direction": p.direction, "is_paper": True})
+                positions_list.append(
+                    {
+                        "id": p.id,
+                        "symbol": p.symbol,
+                        "direction": p.direction,
+                        "volume": getattr(p, "requested_lot", None),
+                        "lots": getattr(p, "requested_lot", None),
+                        "requested_lot": getattr(p, "requested_lot", None),
+                        "risk_pct": getattr(p, "risk_pct", None),
+                        "initial_risk_pct": getattr(p, "initial_risk_pct", None),
+                        "entry_price": getattr(p, "entry_price", None),
+                        "sl": getattr(p, "stop_loss", None),
+                        "stop_loss": getattr(p, "stop_loss", None),
+                        "source_strategy_id": getattr(p, "source_strategy_id", None),
+                        "decision_source": getattr(p, "decision_source", None),
+                        "is_paper": True,
+                    }
+                )
             pos_res = await session.execute(
                 select(Position).where(Position.status == "open", Position.is_paper == True)  # noqa: E712
             )
@@ -192,9 +219,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 oid = getattr(p, "order_id", None)
                 if oid is not None:
                     seen_order_ids.add(oid)
-                positions_list.append(
-                    {"id": p.id, "order_id": oid, "symbol": p.symbol, "direction": p.direction, "is_paper": True}
-                )
+                positions_list.append(_pos_dict(p, paper_flag=True))
         else:
             pos_res = await session.execute(
                 select(Position).where(Position.status == "open", Position.is_paper == False)  # noqa: E712
@@ -203,9 +228,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 oid = getattr(p, "order_id", None)
                 if oid is not None:
                     seen_order_ids.add(oid)
-                positions_list.append(
-                    {"id": p.id, "order_id": oid, "symbol": p.symbol, "direction": p.direction, "is_paper": False}
-                )
+                positions_list.append(_pos_dict(p, paper_flag=False))
 
         ord_stmt = select(Order).where(Order.status.in_(_ACTIVE_ORDER_STATUSES))
         if hasattr(Order, "is_paper"):
@@ -218,7 +241,18 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 continue
             if o.id in seen_order_ids:
                 continue
-            positions_list.append({"id": o.id, "symbol": o.symbol, "direction": o.direction, "is_pending": True})
+            vol = getattr(o, "requested_volume", None)
+            positions_list.append(
+                {
+                    "id": o.id,
+                    "symbol": o.symbol,
+                    "direction": o.direction,
+                    "volume": vol,
+                    "lots": vol,
+                    "entry_price": getattr(o, "requested_price", None),
+                    "is_pending": True,
+                }
+            )
         return positions_list
 
     async def get_account_equity_and_balance(
@@ -1364,6 +1398,16 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
             ).scalar_one_or_none()
             or 0
         )
+
+        if total_events == 0 and latest_calendar_fetch is None:
+            return {
+                "latest_calendar_fetch": None,
+                "total_events": 0,
+                "has_future_coverage": False,
+                "blacklisted_terms": [],
+                "blacklist_events": [],
+                "upcoming_high_impact": None,
+            }
 
         future_coverage = (
             await session.execute(

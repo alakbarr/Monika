@@ -68,7 +68,7 @@ def find_conflicting_exposure_row(
 ) -> Any | None:
     """Inspect ``(id, source_strategy_id, direction, [decision_source])`` rows for slot/hedging conflicts."""
     req_dir = str(req_direction or "").lower().strip() or None
-    rows = res_obj.all() if hasattr(res_obj, "all") else None
+    rows = res_obj.all() if hasattr(res_obj, "all") else (res_obj if isinstance(res_obj, (list, tuple)) else None)
     if isinstance(rows, (list, tuple)) and rows:
         for row in rows:
             is_seq_row = isinstance(row, (tuple, list)) or hasattr(row, "_mapping")
@@ -84,9 +84,10 @@ def find_conflicting_exposure_row(
             if req_dir and r_dir and req_dir != str(r_dir).lower().strip() and not allow_hedging:
                 return rid
         return None
-    if isinstance(rows, (list, tuple)) and type(res_obj).__module__.startswith("sqlalchemy"):
+    if isinstance(rows, (list, tuple)):
         return None
-    scalar_val = res_obj.scalar_one_or_none() if hasattr(res_obj, "scalar_one_or_none") else None
+    scalar_fn = getattr(res_obj, "scalar_one_or_none", None)
+    scalar_val = scalar_fn() if callable(scalar_fn) else None
     return None if isinstance(scalar_val, bool) else scalar_val
 
 
