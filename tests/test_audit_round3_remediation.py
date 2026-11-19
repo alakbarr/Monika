@@ -26,7 +26,9 @@ class TestIndicatorsRemediation:
     @pytest.mark.asyncio
     async def test_technical_order_flow_snapshot_timestamp(self):
         """Verify ORDER_FLOW_SNAPSHOT uses candle timestamp instead of clock.now()."""
-        from monika.domain.indicators.technical import TechnicalIndicatorCalculator
+        from monika.application.services.technical_indicator_service import (
+            TechnicalIndicatorService as TechnicalIndicatorCalculator,
+        )
         from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
 
         mock_session = create_mock_async_session()

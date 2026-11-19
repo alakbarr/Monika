@@ -38,7 +38,6 @@ from monika.infrastructure.database.models import (
 )
 from monika.domain.risk.risk_gate import RiskGate
 from monika.domain.risk.position_sizing import PositionSizer
-from monika.domain.indicators.technical import TechnicalIndicatorCalculator
 from monika.application.services.technical_indicator_service import TechnicalIndicatorService
 from monika.application.analysis.schemas.pydantic_schemas import coerce_float
 from monika.application.analysis.prefetch.news_digest import _format_news_item_for_prompt

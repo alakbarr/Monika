@@ -487,7 +487,7 @@ async def calculate_confluence(
     # Factor 7 Pre-computation: User Chart Workspace alignment
     ws_eval_result = None
     try:
-        from monika.domain.indicators.technical import evaluate_workspace_indicators
+        from monika.application.services.workspace_chart import evaluate_workspace_indicators
         from monika.infrastructure.database.repositories.user_preference_repository import (
             SqlAlchemyUserPreferenceRepository,
         )

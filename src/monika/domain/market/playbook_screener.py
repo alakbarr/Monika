@@ -23,12 +23,10 @@ from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 from monika.domain.indicators.classic import (
     compute_atr as canonical_compute_atr,
     compute_bollinger_bands as canonical_compute_bollinger_bands,
+    compute_donchian_channels as canonical_compute_donchian_channels,
     compute_moving_averages as canonical_compute_moving_averages,
     compute_rsi as canonical_compute_rsi,
     compute_stochastic as canonical_compute_stochastic,
-)
-from monika.domain.indicators.workspace_indicators import (
-    compute_donchian_channels as canonical_compute_donchian_channels,
 )
 
 logger = logging.getLogger(__name__)

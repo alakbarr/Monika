@@ -19,7 +19,9 @@ from monika.application.analysis.tools.handlers.macro.sentiment_commodities impo
     COT_CODE_TO_NAME,
     handle_get_cot_report,
 )
-from monika.domain.indicators.technical import TechnicalIndicatorCalculator
+from monika.application.services.technical_indicator_service import (
+    TechnicalIndicatorService as TechnicalIndicatorCalculator,
+)
 from monika.infrastructure.llm.prompt_compressor import PromptBundleCompressor
 
 
@@ -32,7 +34,7 @@ async def test_get_atr_resolves_atr_14(mock_async_session):
     mock_calc = AsyncMock()
     mock_calc.get_snapshot.return_value = {"ATR_14": {"value": 1.25, "direction": "rising"}}
     with patch(
-        "monika.domain.indicators.technical.TechnicalIndicatorCalculator",
+        "monika.application.services.technical_indicator_service.TechnicalIndicatorService",
         return_value=mock_calc,
     ):
         res = await handlers.get_atr(symbol="EURUSD", timeframe="H4", period=14, session=mock_async_session)

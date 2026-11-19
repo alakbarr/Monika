@@ -28,15 +28,15 @@ CHART_WORKSPACE_CATEGORY: str = "chart_workspace"
 
 
 def _normalize_chart_workspace(raw: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """Fallback normalizer for chart workspace configs when indicators module is loaded dynamically."""
+    """Normalize chart workspace configs against canonical workspace_chart presets."""
     try:
-        import monika.domain.indicators.technical as _indicators_tech
+        from monika.application.services.workspace_chart.presets import (
+            normalize_chart_workspace_config as _norm_fn,
+        )
 
-        norm_fn = getattr(_indicators_tech, "normalize_chart_workspace_config", None)
-        if callable(norm_fn):
-            res = norm_fn(raw)
-            if isinstance(res, dict):
-                return res
+        res = _norm_fn(raw)
+        if isinstance(res, dict):
+            return res
     except ImportError, AttributeError:
         pass
 

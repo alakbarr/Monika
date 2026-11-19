@@ -140,7 +140,8 @@ async def test_technical_handlers():
         assert len(rates) == 1
 
     with patch(
-        "monika.domain.indicators.technical.TechnicalIndicatorCalculator.get_snapshot", new_callable=AsyncMock
+        "monika.application.services.technical_indicator_service.TechnicalIndicatorService.get_snapshot",
+        new_callable=AsyncMock,
     ) as mock_snap:
         mock_snap.return_value = {"ATR": {"value": 0.0045}, "RSI": {"value": 55.0}}
         tech_res = await handlers.get_technical_indicators("EURUSD", "H4", session=mock_session)

@@ -852,6 +852,11 @@ Monika/
 │       │   │   ├── universal_cron_scheduler.py
 │       │   │   └── wall_clock.py
 │       │   ├── services/
+│       │   │   ├── pattern_similarity/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── context_scorer.py
+│       │   │   │   ├── context_verifier.py
+│       │   │   │   └── engine.py
 │       │   │   ├── __init__.py
 │       │   │   ├── market_data_service.py
 │       │   │   ├── market_intel_service.py
@@ -1380,8 +1385,7 @@ Monika/
 │       │   │   ├── regime_detector.py
 │       │   │   ├── smc_advanced.py
 │       │   │   ├── structure.py
-│       │   │   ├── technical.py
-│       │   │   └── workspace_indicators.py
+│       │   │   └── technical.py
 │       │   ├── macro/
 │       │   │   ├── __init__.py
 │       │   │   └── regime_classifier.py
@@ -3320,4 +3324,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 310 | **Total Tracked Files**: 2980
+**Total Tracked Directories**: 311 | **Total Tracked Files**: 2983

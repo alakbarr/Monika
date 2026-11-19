@@ -114,6 +114,7 @@
 - [`src/monika/application/protocol`](#folder-srcmonikaapplicationprotocol)
 - [`src/monika/application/scheduler`](#folder-srcmonikaapplicationscheduler)
 - [`src/monika/application/services`](#folder-srcmonikaapplicationservices)
+- [`src/monika/application/services/pattern_similarity`](#folder-srcmonikaapplicationservicespatternsimilarity)
 - [`src/monika/application/skills`](#folder-srcmonikaapplicationskills)
 - [`src/monika/application/validation`](#folder-srcmonikaapplicationvalidation)
 - [`src/monika/infrastructure`](#folder-srcmonikainfrastructure)
@@ -1513,6 +1514,14 @@
   - `compute_ichimoku(df: pd.DataFrame, tenkan_period: int, kijun_period: int, ...) -> dict[str, Any]`: Computes causal Ichimoku Kinko Hyo components (zero negative-shift look-ahead):
   - `detect_rsi_divergence(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, Any]`: Detect regular bullish and bearish RSI divergences:
   - `detect_macd_divergence(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, Any]`: Detect regular and hidden MACD divergences (Line and Histogram).
+  - `compute_wma(close: pd.Series, period: int) -> pd.Series`: Computes Weighted Moving Average (WMA) for specified period.
+  - `compute_vwap(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes Volume-Weighted Average Price (VWAP).
+  - `compute_supertrend(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series]`: Computes Supertrend indicator and trend direction (1 bullish, -1 bearish).
+  - `compute_keltner_channels(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes Keltner Channels (upper, middle, lower) using canonical SMA-seeded EMA.
+  - `compute_donchian_channels(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes Donchian Channels (upper, middle, lower) with Rust C-ABI acceleration.
+  - `compute_ichimoku_series(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, pd.Series]`: Computes strictly causal Ichimoku Kinko Hyo series:
+  - `compute_obv(close: pd.Series, volume: pd.Series) -> pd.Series`: Computes On-Balance Volume (OBV).
+  - `compute_cvd_series(open_: pd.Series, high: pd.Series, low: pd.Series, ...) -> pd.Series`: Computes Cumulative Volume Delta (CVD) via intrabar Close Location Value (CLV).
 
 #### `factor_primitives.py` - *Factor Primitives Facade.*
 - **Path**: [`src/monika/domain/indicators/factor_primitives.py`](src/monika/domain/indicators/factor_primitives.py)
@@ -1530,16 +1539,14 @@
   - `calculate_kyles_lambda_ols(df: pd.DataFrame, window: int) -> Dict[str, float]`: Computes Kyle's Lambda via OLS regression of price changes on signed volume.
   - `calculate_amihud_illiquidity_mt5(df: pd.DataFrame, contract_size: float, window: int) -> Dict[str, float]`: Computes Amihud illiquidity normalized by MT5 contract size.
 
-#### `order_flow.py` - *Dual-Mode Order Flow & Liquidity Engine.*
+#### `order_flow.py` - *Pure Domain Order Flow & Liquidity Quantitative Engine.*
 - **Path**: [`src/monika/domain/indicators/order_flow.py`](src/monika/domain/indicators/order_flow.py)
 - **Classes**:
   - `class OrderFlowSnapshot`: Snapshot data representing order flow and liquidity metrics for a symbol.
     - `to_dict() -> Dict[str, Any]`
-  - `class OrderFlowEngine`: Mesin Order Flow & Likuiditas Dual-Mode.
-    - `__init__(mt5_client, settings: Optional[dict])`
-    - `async analyze_order_flow(session: Optional[Any], symbol: str, lookback: int, ...) -> OrderFlowSnapshot` - *Entry point utama: coba DOM L2 jika broker mendukung, atau beralih ke Lee-Ready CVD.*
-- **Top-Level Functions**:
-  - `async fetch_latest_order_flow(session: Any, symbol: str) -> OrderFlowSnapshot`: Ambil snapshot order flow terbaru.
+  - `class OrderFlowEngine`: Pure quantitative computation for L2 DOM imbalance and Lee-Ready Tick Rule CVD.
+    - `compute_dom_l2_snapshot(symbol: str, books: Sequence[Any]) -> OrderFlowSnapshot` - *Compute pure mathematical Order Book Imbalance from broker L2 book rows.*
+    - `compute_tick_rule_cvd(symbol: str, df: Any, lookback: int) -> OrderFlowSnapshot` - *Compute Lee-Ready Tick Rule CVD and VPIN directly from in-memory OHLCV data (fail closed on zero/missing volume).*
 
 #### `polars_indicators.py` - *High-Performance Polars-Native Indicator Calculations (SSOT Numerical Fallbacks).*
 - **Path**: [`src/monika/domain/indicators/polars_indicators.py`](src/monika/domain/indicators/polars_indicators.py)
@@ -1577,30 +1584,11 @@
 #### `structure.py` - *Market Structure Pure Domain Calculator (Facade).*
 - **Path**: [`src/monika/domain/indicators/structure.py`](src/monika/domain/indicators/structure.py)
 
-#### `technical.py` - *Kalkulator Indikator Teknikal Murni (Pure Domain Indicators) & Facade.*
+#### `technical.py` - *Pure Domain Technical Indicator Calculator.*
 - **Path**: [`src/monika/domain/indicators/technical.py`](src/monika/domain/indicators/technical.py)
 - **Classes**:
-  - `class TechnicalIndicatorCalculator`: Pure Domain Technical Indicator Calculator.
-    - `register_service_class(service_cls: type) -> None` - *Register the application service class for DB persistence.*
-    - `__init__(session: Any, settings: Optional[dict])` - *Args:*
-    - `async compute_and_save(symbol: str, timeframe: str) -> int` - *Contract stub for indicator calculation and persistence. Overridden by TechnicalIndicatorService.*
-    - `async compute_all_symbols(symbols: list[str], timeframes: list[str]) -> dict[str, int]` - *Contract stub for batch computation. Overridden by TechnicalIndicatorService.*
-    - `async get_snapshot(symbol: str, timeframe: str, series_depth: int, ...) -> dict[str, Any]` - *Contract stub for indicator snapshot. Overridden by TechnicalIndicatorService.*
-    - `async get_latest(symbol: str, timeframe: str, indicator_name: str) -> Optional[dict[str, Any]]` - *Contract stub for latest indicator. Overridden by TechnicalIndicatorService.*
-
-#### `workspace_indicators.py` - *Chart Workspace Indicator Presets, Series Normalizers, and Evaluator.*
-- **Path**: [`src/monika/domain/indicators/workspace_indicators.py`](src/monika/domain/indicators/workspace_indicators.py)
-- **Top-Level Functions**:
-  - `normalize_chart_workspace_config(raw: Optional[dict[str, Any]]) -> dict[str, Any]`: Safely normalizes and deep-merges raw workspace configuration against canonical presets.
-  - `compute_wma(close: pd.Series, period: int) -> pd.Series`: Computes Weighted Moving Average (WMA) for specified period.
-  - `compute_vwap(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes Volume-Weighted Average Price (VWAP).
-  - `compute_supertrend(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series]`: Computes Supertrend indicator and trend direction.
-  - `compute_keltner_channels(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes Keltner Channels: upper, middle, lower.
-  - `compute_donchian_channels(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes Donchian Channels: upper, middle, lower with native Rust acceleration.
-  - `compute_ichimoku_series(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, pd.Series]`: Computes Ichimoku Kinko Hyo full series:
-  - `compute_obv(close: pd.Series, volume: pd.Series) -> pd.Series`: Computes On-Balance Volume (OBV).
-  - `compute_cvd_series(open_: pd.Series, high: pd.Series, low: pd.Series, ...) -> pd.Series`: Computes Cumulative Volume Delta (CVD) series from intrabar buying/selling pressure.
-  - `evaluate_workspace_indicators(df: pd.DataFrame, workspace_config: Optional[dict[str, Any]], max_bars: int) -> dict[str, Any]`: Evaluates all active indicators in the workspace configuration on OHLCV data.
+  - `class TechnicalIndicatorCalculator`: Pure in-memory domain calculator for OHLCV technical indicators (zero DB/service coupling).
+    - `__init__(settings: Optional[dict])`
 
 ### Folder: `src/monika/domain/indicators/alpha_zoo` <a id="folder-srcmonikadomainindicatorsalphazoo"></a>
 
@@ -10544,7 +10532,8 @@
 - **Path**: [`src/monika/application/services/order_flow_service.py`](src/monika/application/services/order_flow_service.py)
 - **Classes**:
   - `class OrderFlowService`: Application Service for Order Flow querying and execution.
-    - `async fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any]) -> OrderFlowSnapshot` - *Ambil snapshot order flow terbaru dari database atau hitung on-the-fly.*
+    - `async analyze_order_flow(session: Any, symbol: str, lookback: int, ...) -> OrderFlowSnapshot` - *Compute OrderFlowSnapshot from live DOM L2 if supported, else DB/in-memory Lee-Ready CVD.*
+    - `async fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any]) -> OrderFlowSnapshot` - *Fetch latest point-in-time OrderFlowSnapshot from DB or compute on-the-fly.*
 
 #### `portfolio_service.py` - *Portfolio & Position Application Service.*
 - **Path**: [`src/monika/application/services/portfolio_service.py`](src/monika/application/services/portfolio_service.py)
@@ -10572,7 +10561,7 @@
     - `get_cached_history(symbol: str, timeframe: str, indicator_name: str, ...) -> list[dict[str, Any]]` - *Retrieve recent historical computed indicators from in-memory hot cache.*
     - `update_hot_cache(symbol: str, timeframe: str, clean_indicators: dict[datetime, list[dict[str, Any]]]) -> None` - *Update in-memory hot cache with newly computed indicators.*
     - `trim_hot_cache(max_items: int) -> int` - *Trims in-memory indicator hot cache for CompactionRegistry.*
-    - `__init__(session: Any, settings: Optional[dict])`
+    - `__init__(session: Any, settings: Optional[dict])` - *Args:*
     - `async compute_and_save(symbol: str, timeframe: str) -> int` - *Menjalankan alur lengkap: load OHLCV -> hitung -> simpan.*
     - `async compute_all_symbols(symbols: list[str], timeframes: list[str], force: bool) -> dict[str, int]` - *Menjalankan komputasi untuk semua aset dan timeframe.*
     - `async compute_chart_workspace_payload(symbol: str, timeframe: str, count: int, ...) -> dict[str, Any]` - *Compute indicator workspace series, pivot points, and alignment summary.*
@@ -10606,6 +10595,35 @@
     - `ensure_hydrated() -> VectorFactorEngine` - *Hydrate FactorRegistry from JSON catalog once and return the VectorFactorEngine singleton.*
     - `evaluate_sync(df: pd.DataFrame, symbol: str, regime: str, ...) -> VectorFactorResult` - *Synchronous evaluation entry point after catalog hydration.*
     - `async evaluate_async(df: pd.DataFrame, symbol: str, regime: str, ...) -> Optional[VectorFactorResult]` - *Run factor evaluation on a worker thread with timeout to keep the async event loop unblocked.*
+
+### Folder: `src/monika/application/services/pattern_similarity` <a id="folder-srcmonikaapplicationservicespatternsimilarity"></a>
+
+#### `__init__.py` - *Application-layer orchestration, macro context scoring, and LLM verification.*
+- **Path**: [`src/monika/application/services/pattern_similarity/__init__.py`](src/monika/application/services/pattern_similarity/__init__.py)
+
+#### `context_scorer.py` - *4-Tier Resilient Market Context Scorer (Application Layer).*
+- **Path**: [`src/monika/application/services/pattern_similarity/context_scorer.py`](src/monika/application/services/pattern_similarity/context_scorer.py)
+- **Classes**:
+  - `class ContextScorer`: Evaluates how closely historical pattern macro context aligns with current conditions.
+    - `__init__(session: Any, settings: Optional[dict], data_port: Optional[Any])`
+    - `get_cached_context(symbol: str, timeframe: str, latest_ts: float) -> Optional[MarketContext]` - *Retrieve cached current MarketContext keyed by (symbol, timeframe, latest_ts).*
+    - `async score_matches(matches: List[PatternMatch], symbol: str, timeframe: str, ...) -> None` - *Compute context similarity scores & metadata attributes for matches in-place.*
+    - `async annotate_top_matches(matches: List[PatternMatch], limit: int) -> List[ContextAnnotation]` - *Tier 2: Annotate top matches with historical narrative via PatternSimilarityDataPort.*
+
+#### `context_verifier.py` - *Dual-Engine LLM Context Verifier (Application Layer).*
+- **Path**: [`src/monika/application/services/pattern_similarity/context_verifier.py`](src/monika/application/services/pattern_similarity/context_verifier.py)
+- **Classes**:
+  - `class PatternContextVerifier`: Verifies macro context comparability for top historical chart pattern matches.
+    - `__init__(settings: Optional[dict], data_port: Optional[Any])`
+    - `async verify_top_matches(symbol: str, result: MultiTimeframeScreeningResult, current_context: MarketContext, ...) -> List[ContextVerdict]` - *Run bounded concurrent LLM verification on top historical matches via asyncio.TaskGroup.*
+
+#### `engine.py` - *Main Pattern Similarity Screening Engine (Application Layer).*
+- **Path**: [`src/monika/application/services/pattern_similarity/engine.py`](src/monika/application/services/pattern_similarity/engine.py)
+- **Classes**:
+  - `class PatternSimilarityEngine`: Context-aware, multi-timeframe historical chart pattern similarity engine.
+    - `__init__(session: Any, settings: Optional[dict], data_port: Optional[Any])`
+    - `async screen(symbol: str, timeframes: Optional[List[str]], llm_client: Optional[Any]) -> MultiTimeframeScreeningResult` - *Executes end-to-end multi-timeframe pattern similarity screening for a symbol.*
+    - `async compare_specific_date(symbol: str, target_date_str: str, timeframe: str, ...) -> str` - *Compare current market pattern against an exact historical date window.*
 
 ### Folder: `src/monika/application/skills` <a id="folder-srcmonikaapplicationskills"></a>
 

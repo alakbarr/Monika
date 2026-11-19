@@ -13,6 +13,7 @@ import type {
   IndicatorSummaryItem,
   IndicatorTimePoint,
 } from '../types/api';
+import workspacePresetsJson from '../data/workspace_presets.json';
 
 export const TIMEFRAME_SECONDS: Record<string, number> = {
   M1: 60,
@@ -25,178 +26,8 @@ export const TIMEFRAME_SECONDS: Record<string, number> = {
   W1: 604800,
 };
 
-export const CHART_PRESETS: Record<ChartPresetId, ChartWorkspaceConfig> = {
-  smc_institutional: {
-    preset_id: 'smc_institutional',
-    timeframe: 'H4',
-    vision_sync_enabled: true,
-    overlays: {
-      ema: { enabled: true, periods: [20, 50, 200] },
-      sma: { enabled: false, periods: [50, 200] },
-      wma: { enabled: false, periods: [20] },
-      bollinger: { enabled: false, period: 20, std_dev: 2.0 },
-      keltner: { enabled: false, window: 20, window_atr: 10, multiplier: 1.5 },
-      donchian: { enabled: false, window: 20 },
-      vwap: { enabled: true, window: null },
-      supertrend: { enabled: false, period: 10, multiplier: 3.0 },
-      ichimoku: { enabled: false, tenkan: 9, kijun: 26, senkou_b: 52 },
-      pivot_points: { enabled: false, method: 'classic' },
-      smc_order_blocks: true,
-      smc_fvg: true,
-      smc_bos: true,
-      smc_liquidity: true,
-      volume_profile: true,
-      timesfm_cone: true,
-      show_positions: true,
-      show_ai_proposals: true,
-    },
-    oscillators: {
-      volume: { enabled: true, ma_period: 20 },
-      rsi: { enabled: true, period: 14, overbought: 70, oversold: 30 },
-      macd: { enabled: false, fast: 12, slow: 26, signal: 9 },
-      stochastic: { enabled: false, k_period: 14, d_period: 3 },
-      adx: { enabled: false, period: 14 },
-      atr: { enabled: true, period: 14 },
-      cvd_volatility: { enabled: false, mode: 'cvd', window: 20 },
-    },
-  },
-  trend_momentum: {
-    preset_id: 'trend_momentum',
-    timeframe: 'H1',
-    vision_sync_enabled: true,
-    overlays: {
-      ema: { enabled: true, periods: [9, 21, 50, 200] },
-      sma: { enabled: false, periods: [50, 200] },
-      wma: { enabled: false, periods: [20] },
-      bollinger: { enabled: false, period: 20, std_dev: 2.0 },
-      keltner: { enabled: false, window: 20, window_atr: 10, multiplier: 1.5 },
-      donchian: { enabled: false, window: 20 },
-      vwap: { enabled: true, window: null },
-      supertrend: { enabled: true, period: 10, multiplier: 3.0 },
-      ichimoku: { enabled: false, tenkan: 9, kijun: 26, senkou_b: 52 },
-      pivot_points: { enabled: false, method: 'classic' },
-      smc_order_blocks: true,
-      smc_fvg: false,
-      smc_bos: true,
-      smc_liquidity: false,
-      volume_profile: false,
-      timesfm_cone: true,
-      show_positions: true,
-      show_ai_proposals: true,
-    },
-    oscillators: {
-      volume: { enabled: true, ma_period: 20 },
-      rsi: { enabled: true, period: 14, overbought: 70, oversold: 30 },
-      macd: { enabled: true, fast: 12, slow: 26, signal: 9 },
-      stochastic: { enabled: false, k_period: 14, d_period: 3 },
-      adx: { enabled: true, period: 14 },
-      atr: { enabled: true, period: 14 },
-      cvd_volatility: { enabled: false, mode: 'cvd', window: 20 },
-    },
-  },
-  volatility_reversion: {
-    preset_id: 'volatility_reversion',
-    timeframe: 'M15',
-    vision_sync_enabled: true,
-    overlays: {
-      ema: { enabled: true, periods: [20, 50] },
-      sma: { enabled: false, periods: [50, 200] },
-      wma: { enabled: false, periods: [20] },
-      bollinger: { enabled: true, period: 20, std_dev: 2.0 },
-      keltner: { enabled: true, window: 20, window_atr: 10, multiplier: 1.5 },
-      donchian: { enabled: true, window: 20 },
-      vwap: { enabled: true, window: null },
-      supertrend: { enabled: false, period: 10, multiplier: 3.0 },
-      ichimoku: { enabled: false, tenkan: 9, kijun: 26, senkou_b: 52 },
-      pivot_points: { enabled: true, method: 'camarilla' },
-      smc_order_blocks: false,
-      smc_fvg: true,
-      smc_bos: false,
-      smc_liquidity: true,
-      volume_profile: true,
-      timesfm_cone: false,
-      show_positions: true,
-      show_ai_proposals: true,
-    },
-    oscillators: {
-      volume: { enabled: true, ma_period: 20 },
-      rsi: { enabled: true, period: 14, overbought: 70, oversold: 30 },
-      macd: { enabled: false, fast: 12, slow: 26, signal: 9 },
-      stochastic: { enabled: true, k_period: 14, d_period: 3 },
-      adx: { enabled: false, period: 14 },
-      atr: { enabled: true, period: 14 },
-      cvd_volatility: { enabled: true, mode: 'yz_vol', window: 20 },
-    },
-  },
-  quant_orderflow: {
-    preset_id: 'quant_orderflow',
-    timeframe: 'M5',
-    vision_sync_enabled: true,
-    overlays: {
-      ema: { enabled: true, periods: [20, 50] },
-      sma: { enabled: false, periods: [50, 200] },
-      wma: { enabled: false, periods: [20] },
-      bollinger: { enabled: false, period: 20, std_dev: 2.0 },
-      keltner: { enabled: false, window: 20, window_atr: 10, multiplier: 1.5 },
-      donchian: { enabled: false, window: 20 },
-      vwap: { enabled: true, window: null },
-      supertrend: { enabled: false, period: 10, multiplier: 3.0 },
-      ichimoku: { enabled: false, tenkan: 9, kijun: 26, senkou_b: 52 },
-      pivot_points: { enabled: false, method: 'classic' },
-      smc_order_blocks: true,
-      smc_fvg: true,
-      smc_bos: true,
-      smc_liquidity: true,
-      volume_profile: true,
-      timesfm_cone: true,
-      show_positions: true,
-      show_ai_proposals: true,
-    },
-    oscillators: {
-      volume: { enabled: true, ma_period: 20 },
-      rsi: { enabled: true, period: 14, overbought: 70, oversold: 30 },
-      macd: { enabled: false, fast: 12, slow: 26, signal: 9 },
-      stochastic: { enabled: false, k_period: 14, d_period: 3 },
-      adx: { enabled: false, period: 14 },
-      atr: { enabled: true, period: 14 },
-      cvd_volatility: { enabled: true, mode: 'cvd', window: 20 },
-    },
-  },
-  custom: {
-    preset_id: 'custom',
-    timeframe: 'H4',
-    vision_sync_enabled: true,
-    overlays: {
-      ema: { enabled: true, periods: [20, 50, 200] },
-      sma: { enabled: false, periods: [50, 200] },
-      wma: { enabled: false, periods: [20] },
-      bollinger: { enabled: false, period: 20, std_dev: 2.0 },
-      keltner: { enabled: false, window: 20, window_atr: 10, multiplier: 1.5 },
-      donchian: { enabled: false, window: 20 },
-      vwap: { enabled: true, window: null },
-      supertrend: { enabled: false, period: 10, multiplier: 3.0 },
-      ichimoku: { enabled: false, tenkan: 9, kijun: 26, senkou_b: 52 },
-      pivot_points: { enabled: false, method: 'classic' },
-      smc_order_blocks: true,
-      smc_fvg: true,
-      smc_bos: true,
-      smc_liquidity: true,
-      volume_profile: true,
-      timesfm_cone: true,
-      show_positions: true,
-      show_ai_proposals: true,
-    },
-    oscillators: {
-      volume: { enabled: true, ma_period: 20 },
-      rsi: { enabled: true, period: 14, overbought: 70, oversold: 30 },
-      macd: { enabled: false, fast: 12, slow: 26, signal: 9 },
-      stochastic: { enabled: false, k_period: 14, d_period: 3 },
-      adx: { enabled: false, period: 14 },
-      atr: { enabled: true, period: 14 },
-      cvd_volatility: { enabled: false, mode: 'cvd', window: 20 },
-    },
-  },
-};
+export const CHART_PRESETS: Record<ChartPresetId, ChartWorkspaceConfig> =
+  workspacePresetsJson as Record<ChartPresetId, ChartWorkspaceConfig>;
 
 export const DEFAULT_CHART_WORKSPACE_CONFIG: ChartWorkspaceConfig =
   CHART_PRESETS.smc_institutional;
@@ -472,7 +303,7 @@ export function mergeRealtimeTickIntoCandles(
 // Mathematical Helpers
 // -----------------------------------------------------------------------------
 
-function calculateSMA(closes: number[], period: number): (number | null)[] {
+export function calculateSMA(closes: number[], period: number): (number | null)[] {
   const result: (number | null)[] = new Array(closes.length).fill(null);
   if (period <= 0 || closes.length < period) return result;
 
@@ -489,7 +320,7 @@ function calculateSMA(closes: number[], period: number): (number | null)[] {
   return result;
 }
 
-function calculateEMA(closes: number[], period: number): (number | null)[] {
+export function calculateEMA(closes: number[], period: number): (number | null)[] {
   const result: (number | null)[] = new Array(closes.length).fill(null);
   if (period <= 0 || closes.length < period) return result;
 
@@ -508,7 +339,7 @@ function calculateEMA(closes: number[], period: number): (number | null)[] {
   return result;
 }
 
-function calculateWMA(closes: number[], period: number): (number | null)[] {
+export function calculateWMA(closes: number[], period: number): (number | null)[] {
   const result: (number | null)[] = new Array(closes.length).fill(null);
   if (period <= 0 || closes.length < period) return result;
 
@@ -524,7 +355,7 @@ function calculateWMA(closes: number[], period: number): (number | null)[] {
   return result;
 }
 
-function calculateTrueRange(candles: ClientCandle[]): number[] {
+export function calculateTrueRange(candles: ClientCandle[]): number[] {
   const tr = new Array<number>(candles.length).fill(0);
   if (candles.length === 0) return tr;
 
@@ -538,7 +369,7 @@ function calculateTrueRange(candles: ClientCandle[]): number[] {
   return tr;
 }
 
-function calculateWilderATR(candles: ClientCandle[], period: number): (number | null)[] {
+export function calculateWilderATR(candles: ClientCandle[], period: number): (number | null)[] {
   const result: (number | null)[] = new Array(candles.length).fill(null);
   if (period <= 0 || candles.length < period) return result;
 
@@ -553,6 +384,156 @@ function calculateWilderATR(candles: ClientCandle[], period: number): (number | 
   for (let i = period; i < candles.length; i++) {
     atr = (atr * (period - 1) + tr[i]) / period;
     result[i] = atr;
+  }
+  return result;
+}
+
+export function calculateRSI(closes: number[], period: number): (number | null)[] {
+  const n = closes.length;
+  const result: (number | null)[] = new Array(n).fill(null);
+  if (period <= 0 || n <= period) return result;
+
+  const gains: number[] = new Array(n).fill(0);
+  const losses: number[] = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const diff = closes[i] - closes[i - 1];
+    if (diff > 0) gains[i] = diff;
+    else losses[i] = -diff;
+  }
+
+  let avgGain = 0;
+  let avgLoss = 0;
+  for (let i = 1; i <= period; i++) {
+    avgGain += gains[i];
+    avgLoss += losses[i];
+  }
+  avgGain /= period;
+  avgLoss /= period;
+
+  const evalRsi = (ag: number, al: number): number => {
+    if (al === 0) return ag === 0 ? 50.0 : 100.0;
+    const rs = ag / al;
+    return 100.0 - 100.0 / (1.0 + rs);
+  };
+
+  result[period] = evalRsi(avgGain, avgLoss);
+  for (let i = period + 1; i < n; i++) {
+    avgGain = (avgGain * (period - 1) + gains[i]) / period;
+    avgLoss = (avgLoss * (period - 1) + losses[i]) / period;
+    result[i] = evalRsi(avgGain, avgLoss);
+  }
+  return result;
+}
+
+export function calculateADX(
+  candles: ClientCandle[],
+  period: number
+): { adx: (number | null)[]; plusDi: (number | null)[]; minusDi: (number | null)[] } {
+  const n = candles.length;
+  const adx: (number | null)[] = new Array(n).fill(null);
+  const plusDi: (number | null)[] = new Array(n).fill(null);
+  const minusDi: (number | null)[] = new Array(n).fill(null);
+  if (period < 1 || n < period * 2) return { adx, plusDi, minusDi };
+
+  const validDm: number[] = new Array(n - 1).fill(0);
+  const pos: number[] = new Array(n - 1).fill(0);
+  const neg: number[] = new Array(n - 1).fill(0);
+  for (let k = 0; k < n - 1; k++) {
+    const h = candles[k + 1].high;
+    const l = candles[k + 1].low;
+    const cPrev = candles[k].close;
+    validDm[k] = Math.max(h, cPrev) - Math.min(l, cPrev);
+    const diffUp = h - candles[k].high;
+    const diffDown = candles[k].low - l;
+    pos[k] = diffUp > diffDown && diffUp > 0 ? diffUp : 0;
+    neg[k] = diffDown > diffUp && diffDown > 0 ? diffDown : 0;
+  }
+
+  const m = n - period;
+  const trs: number[] = new Array(m).fill(0);
+  const dip: number[] = new Array(m).fill(0);
+  const din: number[] = new Array(m).fill(0);
+
+  for (let k = 0; k < period; k++) {
+    trs[0] += validDm[k];
+    dip[0] += pos[k];
+    din[0] += neg[k];
+  }
+  for (let i = 1; i < m; i++) {
+    const kIdx = period - 1 + i;
+    trs[i] = trs[i - 1] - trs[i - 1] / period + validDm[kIdx];
+    dip[i] = dip[i - 1] - dip[i - 1] / period + pos[kIdx];
+    din[i] = din[i - 1] - din[i - 1] / period + neg[kIdx];
+  }
+
+  const dx: number[] = new Array(m).fill(0);
+  for (let i = 0; i < m; i++) {
+    const pdi = trs[i] > 0 ? 100.0 * (dip[i] / trs[i]) : 0.0;
+    const ndi = trs[i] > 0 ? 100.0 * (din[i] / trs[i]) : 0.0;
+    plusDi[period + i] = pdi;
+    minusDi[period + i] = ndi;
+    const sumDi = pdi + ndi;
+    dx[i] = sumDi > 0 ? (100.0 * Math.abs(pdi - ndi)) / sumDi : 0.0;
+  }
+
+  let sumDx = 0;
+  for (let k = 0; k < period; k++) sumDx += dx[k];
+  let adxCurr = sumDx / period;
+  adx[2 * period - 1] = adxCurr;
+  for (let i = period; i < m; i++) {
+    adxCurr = (adxCurr * (period - 1) + dx[i]) / period;
+    adx[period + i] = adxCurr;
+  }
+  return { adx, plusDi, minusDi };
+}
+
+export function calculateYangZhang(candles: ClientCandle[], win: number): (number | null)[] {
+  const n = candles.length;
+  const result: (number | null)[] = new Array(n).fill(null);
+  if (win < 2 || n < win + 1) return result;
+
+  const logCo: number[] = new Array(n).fill(0);
+  const logOc: number[] = new Array(n).fill(0);
+  const rs: number[] = new Array(n).fill(0);
+  for (let i = 1; i < n; i++) {
+    const o = Math.max(candles[i].open, 1e-6);
+    const h = Math.max(candles[i].high, o);
+    const l = Math.max(candles[i].low, 1e-6);
+    const c = Math.max(candles[i].close, 1e-6);
+    const cPrev = Math.max(candles[i - 1].close, 1e-6);
+    logCo[i] = Math.log(o / cPrev);
+    logOc[i] = Math.log(c / o);
+    const ho = Math.log(h / o);
+    const hc = Math.log(h / c);
+    const lo = Math.log(l / o);
+    const lc = Math.log(l / c);
+    rs[i] = ho * hc + lo * lc;
+  }
+
+  const k = 0.34 / (1.34 + (win + 1) / (win - 1));
+  for (let i = win; i < n; i++) {
+    let meanCo = 0;
+    let meanOc = 0;
+    let sumRs = 0;
+    for (let j = 0; j < win; j++) {
+      const idx = i - j;
+      meanCo += logCo[idx];
+      meanOc += logOc[idx];
+      sumRs += rs[idx];
+    }
+    meanCo /= win;
+    meanOc /= win;
+    let varCo = 0;
+    let varOc = 0;
+    for (let j = 0; j < win; j++) {
+      const idx = i - j;
+      const dCo = logCo[idx] - meanCo;
+      const dOc = logOc[idx] - meanOc;
+      varCo += dCo * dCo;
+      varOc += dOc * dOc;
+    }
+    const sigmaSq = varCo / (win - 1) + k * (varOc / (win - 1)) + (1 - k) * (sumRs / win);
+    result[i] = Math.sqrt(Math.max(0, sigmaSq));
   }
   return result;
 }
@@ -754,35 +735,45 @@ export function computeClientIndicatorSeries(
     series['dc_lower'] = lowerPts;
   }
 
-  // 7. VWAP
+  // 7. VWAP (matches Backend compute_vwap: typical price weighted by real volume, fallback to TP mean if volume <= 0)
   if (o.vwap?.enabled) {
     const pts: IndicatorTimePoint[] = [];
     const rollingWin = o.vwap.window;
+    const hasVol = volumes.some((v) => v > 0);
 
-    if (rollingWin && rollingWin > 0) {
-      for (let i = rollingWin - 1; i < n; i++) {
+    if (rollingWin && rollingWin > 1) {
+      for (let i = 0; i < n; i++) {
+        const tpNow = (highs[i] + lows[i] + closes[i]) / 3;
+        if (i < rollingWin - 1) {
+          pts.push({ time: times[i], value: Number(tpNow.toFixed(6)) });
+          continue;
+        }
         let sumTPV = 0;
         let sumVol = 0;
+        let sumTP = 0;
         for (let j = 0; j < rollingWin; j++) {
           const idx = i - j;
           const tp = (highs[idx] + lows[idx] + closes[idx]) / 3;
-          const vol = volumes[idx] > 0 ? volumes[idx] : 1;
+          const vol = Math.max(0, volumes[idx]);
+          sumTP += tp;
           sumTPV += tp * vol;
           sumVol += vol;
         }
-        if (sumVol > 0) {
-          pts.push({ time: times[i], value: Number((sumTPV / sumVol).toFixed(5)) });
-        }
+        const vwapVal = hasVol && sumVol > 1e-12 ? sumTPV / sumVol : sumTP / rollingWin;
+        pts.push({ time: times[i], value: Number(vwapVal.toFixed(6)) });
       }
     } else {
       let cumTPV = 0;
       let cumVol = 0;
+      let cumTP = 0;
       for (let i = 0; i < n; i++) {
         const tp = (highs[i] + lows[i] + closes[i]) / 3;
-        const vol = volumes[i] > 0 ? volumes[i] : 1;
+        const vol = Math.max(0, volumes[i]);
+        cumTP += tp;
         cumTPV += tp * vol;
         cumVol += vol;
-        pts.push({ time: times[i], value: Number((cumTPV / cumVol).toFixed(5)) });
+        const vwapVal = hasVol && cumVol > 1e-12 ? cumTPV / cumVol : cumTP / (i + 1);
+        pts.push({ time: times[i], value: Number(vwapVal.toFixed(6)) });
       }
     }
     series['vwap'] = pts;
@@ -821,15 +812,15 @@ export function computeClientIndicatorSeries(
         if (i === period - 1) {
           finalUpper = basicUpper;
           finalLower = basicLower;
-          trend = closes[i] >= hl2 ? 1 : -1;
+          trend = closes[i] <= finalUpper ? -1 : 1;
         } else {
           finalUpper = basicUpper < finalUpper || closes[i - 1] > finalUpper ? basicUpper : finalUpper;
           finalLower = basicLower > finalLower || closes[i - 1] < finalLower ? basicLower : finalLower;
 
-          if (trend === 1 && closes[i] < finalLower) {
-            trend = -1;
-          } else if (trend === -1 && closes[i] > finalUpper) {
-            trend = 1;
+          if (trend === -1) {
+            trend = closes[i] <= finalUpper ? -1 : 1;
+          } else {
+            trend = closes[i] >= finalLower ? 1 : -1;
           }
         }
 
@@ -878,28 +869,31 @@ export function computeClientIndicatorSeries(
       return (hi + lo) / 2;
     };
 
+    const tenkanArr: (number | null)[] = new Array(n).fill(null);
+    const kijunArr: (number | null)[] = new Array(n).fill(null);
+
     for (let i = 0; i < n; i++) {
-      let tenkanVal: number | null = null;
-      let kijunVal: number | null = null;
-
       if (i >= tenkanP - 1) {
-        tenkanVal = getMidpoint(i, tenkanP);
-        tenkanPts.push({ time: times[i], value: Number(tenkanVal.toFixed(5)) });
+        const tenkanVal = getMidpoint(i, tenkanP);
+        tenkanArr[i] = tenkanVal;
+        tenkanPts.push({ time: times[i], value: Number(tenkanVal.toFixed(6)) });
       }
-
       if (i >= kijunP - 1) {
-        kijunVal = getMidpoint(i, kijunP);
-        kijunPts.push({ time: times[i], value: Number(kijunVal.toFixed(5)) });
+        const kijunVal = getMidpoint(i, kijunP);
+        kijunArr[i] = kijunVal;
+        kijunPts.push({ time: times[i], value: Number(kijunVal.toFixed(6)) });
       }
-
-      if (tenkanVal !== null && kijunVal !== null) {
-        const spanA = (tenkanVal + kijunVal) / 2;
-        senkouAPts.push({ time: times[i], value: Number(spanA.toFixed(5)) });
-      }
-
-      if (i >= senkouBP - 1) {
-        const spanB = getMidpoint(i, senkouBP);
-        senkouBPts.push({ time: times[i], value: Number(spanB.toFixed(5)) });
+      const srcIdx = i - kijunP;
+      if (srcIdx >= 0) {
+        const prevT = tenkanArr[srcIdx];
+        const prevK = kijunArr[srcIdx];
+        if (prevT !== null && prevK !== null) {
+          senkouAPts.push({ time: times[i], value: Number(((prevT + prevK) / 2).toFixed(6)) });
+        }
+        if (srcIdx >= senkouBP - 1) {
+          const spanB = getMidpoint(srcIdx, senkouBP);
+          senkouBPts.push({ time: times[i], value: Number(spanB.toFixed(6)) });
+        }
       }
     }
 
@@ -984,40 +978,15 @@ export function computeClientIndicatorSeries(
     series['volume_ma'] = volMaPts;
   }
 
-  // 12. RSI
+  // 12. RSI (Wilder SMA-seeded matching Backend monika_rsi_f64: flat=50.0, 0..period-1=null)
   if (osc.rsi?.enabled) {
     const period = osc.rsi.period || 14;
+    const rsiVals = calculateRSI(closes, period);
     const rsiPts: IndicatorTimePoint[] = [];
-
-    if (n > period) {
-      const gains: number[] = new Array(n).fill(0);
-      const losses: number[] = new Array(n).fill(0);
-
-      for (let i = 1; i < n; i++) {
-        const diff = closes[i] - closes[i - 1];
-        if (diff > 0) gains[i] = diff;
-        else losses[i] = -diff;
-      }
-
-      let avgGain = 0;
-      let avgLoss = 0;
-      for (let i = 1; i <= period; i++) {
-        avgGain += gains[i];
-        avgLoss += losses[i];
-      }
-      avgGain /= period;
-      avgLoss /= period;
-
-      let rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-      let rsi = 100 - 100 / (1 + rs);
-      rsiPts.push({ time: times[period], value: Number(rsi.toFixed(2)) });
-
-      for (let i = period + 1; i < n; i++) {
-        avgGain = (avgGain * (period - 1) + gains[i]) / period;
-        avgLoss = (avgLoss * (period - 1) + losses[i]) / period;
-        rs = avgLoss === 0 ? 100 : avgGain / avgLoss;
-        rsi = 100 - 100 / (1 + rs);
-        rsiPts.push({ time: times[i], value: Number(rsi.toFixed(2)) });
+    for (let i = 0; i < n; i++) {
+      const rv = rsiVals[i];
+      if (rv !== null && Number.isFinite(rv)) {
+        rsiPts.push({ time: times[i], value: Number(rv.toFixed(4)) });
       }
     }
     series['rsi'] = rsiPts;
@@ -1026,7 +995,7 @@ export function computeClientIndicatorSeries(
       const lastRsi = rsiPts[rsiPts.length - 1].value as number;
       const ob = osc.rsi.overbought || 70;
       const os = osc.rsi.oversold || 30;
-      const signal = lastRsi >= ob ? 'bearish' : lastRsi <= os ? 'bullish' : 'neutral';
+      const signal = lastRsi > 50 ? 'bullish' : lastRsi < 50 ? 'bearish' : 'neutral';
       summary.push({
         id: 'rsi',
         name: `RSI (${period})`,
@@ -1143,76 +1112,36 @@ export function computeClientIndicatorSeries(
     series['stoch_d'] = dPts;
   }
 
-  // 15. ADX / +DI / -DI
+  // 15. ADX / +DI / -DI (Canonical Wilder smoothing matching Rust monika_adx_f64)
   if (osc.adx?.enabled) {
     const period = osc.adx.period || 14;
-    if (n > period * 2) {
-      const tr = calculateTrueRange(candles);
-      const plusDM = new Array(n).fill(0);
-      const minusDM = new Array(n).fill(0);
+    const { adx: adxArr, plusDi: pDiArr, minusDi: mDiArr } = calculateADX(candles, period);
+    const adxPts: IndicatorTimePoint[] = [];
+    const plusDiPts: IndicatorTimePoint[] = [];
+    const minusDiPts: IndicatorTimePoint[] = [];
 
-      for (let i = 1; i < n; i++) {
-        const upMove = highs[i] - highs[i - 1];
-        const downMove = lows[i - 1] - lows[i];
-        if (upMove > downMove && upMove > 0) plusDM[i] = upMove;
-        if (downMove > upMove && downMove > 0) minusDM[i] = downMove;
-      }
+    for (let i = 0; i < n; i++) {
+      if (adxArr[i] !== null) adxPts.push({ time: times[i], value: Number((adxArr[i] as number).toFixed(4)) });
+      if (pDiArr[i] !== null) plusDiPts.push({ time: times[i], value: Number((pDiArr[i] as number).toFixed(4)) });
+      if (mDiArr[i] !== null) minusDiPts.push({ time: times[i], value: Number((mDiArr[i] as number).toFixed(4)) });
+    }
 
-      let smoothTR = 0;
-      let smoothPlusDM = 0;
-      let smoothMinusDM = 0;
+    series['adx'] = adxPts;
+    series['plus_di'] = plusDiPts;
+    series['minus_di'] = minusDiPts;
 
-      for (let i = 1; i <= period; i++) {
-        smoothTR += tr[i];
-        smoothPlusDM += plusDM[i];
-        smoothMinusDM += minusDM[i];
-      }
-
-      const dxArray: number[] = [];
-      const dxTimes: number[] = [];
-      const plusDiPts: IndicatorTimePoint[] = [];
-      const minusDiPts: IndicatorTimePoint[] = [];
-
-      for (let i = period + 1; i < n; i++) {
-        smoothTR = smoothTR - smoothTR / period + tr[i];
-        smoothPlusDM = smoothPlusDM - smoothPlusDM / period + plusDM[i];
-        smoothMinusDM = smoothMinusDM - smoothMinusDM / period + minusDM[i];
-
-        const plusDI = smoothTR > 0 ? (smoothPlusDM / smoothTR) * 100 : 0;
-        const minusDI = smoothTR > 0 ? (smoothMinusDM / smoothTR) * 100 : 0;
-        const diSum = plusDI + minusDI;
-        const dx = diSum > 0 ? (Math.abs(plusDI - minusDI) / diSum) * 100 : 0;
-
-        plusDiPts.push({ time: times[i], value: Number(plusDI.toFixed(2)) });
-        minusDiPts.push({ time: times[i], value: Number(minusDI.toFixed(2)) });
-        dxArray.push(dx);
-        dxTimes.push(times[i]);
-      }
-
-      const adxVals = calculateSMA(dxArray, period);
-      const adxPts: IndicatorTimePoint[] = [];
-
-      for (let i = 0; i < dxTimes.length; i++) {
-        const a = adxVals[i];
-        if (a !== null) {
-          adxPts.push({ time: dxTimes[i], value: Number(a.toFixed(2)) });
-        }
-      }
-
-      series['adx'] = adxPts;
-      series['plus_di'] = plusDiPts;
-      series['minus_di'] = minusDiPts;
-
-      if (adxPts.length > 0) {
-        const lastAdx = adxPts[adxPts.length - 1].value as number;
-        summary.push({
-          id: 'adx',
-          name: `ADX (${period})`,
-          value: lastAdx.toFixed(1),
-          subValue: lastAdx >= 25 ? 'Strong Trend' : 'Range / Chop',
-          signal: lastAdx >= 25 ? 'bullish' : 'neutral',
-        });
-      }
+    if (adxPts.length > 0) {
+      const lastAdx = adxPts[adxPts.length - 1].value as number;
+      const lastPdi = plusDiPts.length > 0 ? (plusDiPts[plusDiPts.length - 1].value as number) : 0;
+      const lastMdi = minusDiPts.length > 0 ? (minusDiPts[minusDiPts.length - 1].value as number) : 0;
+      const sig = lastAdx >= 25 ? (lastPdi > lastMdi ? 'bullish' : 'bearish') : 'neutral';
+      summary.push({
+        id: 'adx',
+        name: `ADX (${period})`,
+        value: lastAdx.toFixed(1),
+        subValue: lastAdx >= 25 ? 'Strong Trend' : 'Range / Chop',
+        signal: sig,
+      });
     }
   }
 
@@ -1242,7 +1171,7 @@ export function computeClientIndicatorSeries(
     }
   }
 
-  // 17. CVD / Volatility
+  // 17. CVD / Volatility (SSOT parity: CLV CVD + Centered ddof=1 Yang-Zhang)
   if (osc.cvd_volatility?.enabled) {
     const mode = osc.cvd_volatility.mode || 'cvd';
     const win = osc.cvd_volatility.window || 20;
@@ -1251,45 +1180,29 @@ export function computeClientIndicatorSeries(
       const cvdPts: IndicatorTimePoint[] = [];
       let cumDelta = 0;
       for (let i = 0; i < n; i++) {
-        const range = highs[i] - lows[i];
-        const body = closes[i] - opens[i];
-        const vol = volumes[i] > 0 ? volumes[i] : 1;
-        const delta = range > 0 ? vol * (body / range) : 0;
+        const hlRange = highs[i] - lows[i];
+        const vol = Math.max(0, volumes[i]);
+        const delta =
+          hlRange > 1e-12
+            ? vol * ((closes[i] - lows[i] - (highs[i] - closes[i])) / hlRange)
+            : closes[i] >= opens[i]
+              ? vol
+              : -vol;
         cumDelta += delta;
         cvdPts.push({
           time: times[i],
-          value: Number(cumDelta.toFixed(0)),
+          value: Number(cumDelta.toFixed(6)),
           color: delta >= 0 ? '#10B981' : '#F43F5E',
         });
       }
       series['cvd'] = cvdPts;
     } else if (mode === 'yz_vol') {
-      // Yang-Zhang Volatility
+      const yzArr = calculateYangZhang(candles, win);
       const yzPts: IndicatorTimePoint[] = [];
-      if (n > win) {
-        for (let i = win; i < n; i++) {
-          let sumOvernight = 0;
-          let sumOpenClose = 0;
-          let sumRogersSatchell = 0;
-          for (let j = 0; j < win; j++) {
-            const idx = i - j;
-            const logCloseOpen = Math.log(closes[idx] / opens[idx]);
-            const logOpenClosePrev = Math.log(opens[idx] / closes[idx - 1]);
-            const u = Math.log(highs[idx] / opens[idx]);
-            const d = Math.log(lows[idx] / opens[idx]);
-            const c = Math.log(closes[idx] / opens[idx]);
-
-            sumOvernight += logOpenClosePrev * logOpenClosePrev;
-            sumOpenClose += logCloseOpen * logCloseOpen;
-            sumRogersSatchell += u * (u - c) + d * (d - c);
-          }
-          const k = 0.34 / (1.34 + (win + 1) / (win - 1));
-          const sigmaSq =
-            (sumOvernight / (win - 1)) +
-            k * (sumOpenClose / (win - 1)) +
-            (1 - k) * (sumRogersSatchell / win);
-          const yzAnnualized = Math.sqrt(Math.max(0, sigmaSq)) * Math.sqrt(252) * 100;
-          yzPts.push({ time: times[i], value: Number(yzAnnualized.toFixed(2)) });
+      for (let i = 0; i < n; i++) {
+        const yv = yzArr[i];
+        if (yv !== null && Number.isFinite(yv)) {
+          yzPts.push({ time: times[i], value: Number(yv.toFixed(6)) });
         }
       }
       series['yz_vol'] = yzPts;

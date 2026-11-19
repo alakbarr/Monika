@@ -44,6 +44,7 @@ import mplfinance as mpf
 import numpy as np
 import pandas as pd
 
+from monika.application.services.workspace_chart import normalize_chart_workspace_config
 from monika.domain.indicators.technical import (
     compute_adx,
     compute_atr,
@@ -61,7 +62,6 @@ from monika.domain.indicators.technical import (
     compute_vwap,
     compute_wma,
     compute_yang_zhang_volatility,
-    normalize_chart_workspace_config,
 )
 
 logger = logging.getLogger("TradingAgent.ChartGenerator")

@@ -213,7 +213,7 @@ def test_market_indicators_endpoint():
         mock_session.execute = AsyncMock(return_value=mock_res)
 
         with patch(
-            "monika.domain.indicators.technical.TechnicalIndicatorCalculator.get_snapshot",
+            "monika.application.services.technical_indicator_service.TechnicalIndicatorService.get_snapshot",
             return_value={"RSI_14": 55.4},
         ):
             response = client.get("/api/v1/market/indicators/EURUSD?timeframe=H1")

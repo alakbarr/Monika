@@ -33,9 +33,13 @@ from monika.application.analysis.calculators.confluence_calculator import calcul
 from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
 from monika.application.analysis.validators.in_harness_grounding import extract_verified_anchors
 from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+from monika.application.services.workspace_chart import (
+    CHART_WORKSPACE_PRESETS,
+    evaluate_workspace_indicators,
+    normalize_chart_workspace_config,
+)
 from monika.application.analytics.chart_generator import generate_configured_workspace_chart_async
 from monika.domain.indicators.technical import (
-    CHART_WORKSPACE_PRESETS,
     compute_cvd_series,
     compute_donchian_channels,
     compute_ichimoku_series,
@@ -44,8 +48,6 @@ from monika.domain.indicators.technical import (
     compute_supertrend,
     compute_vwap,
     compute_wma,
-    evaluate_workspace_indicators,
-    normalize_chart_workspace_config,
 )
 from monika.infrastructure.database.domain_models.market import PriceOHLCV
 from monika.infrastructure.database.models import Base

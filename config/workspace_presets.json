@@ -1,0 +1,172 @@
+{
+  "smc_institutional": {
+    "preset_id": "smc_institutional",
+    "timeframe": "H4",
+    "vision_sync_enabled": true,
+    "overlays": {
+      "ema": {"enabled": true, "periods": [20, 50, 200]},
+      "sma": {"enabled": false, "periods": [20, 50]},
+      "wma": {"enabled": false, "periods": [20]},
+      "bollinger": {"enabled": false, "period": 20, "std_dev": 2.0},
+      "keltner": {"enabled": false, "window": 20, "window_atr": 10, "multiplier": 2.0},
+      "donchian": {"enabled": false, "window": 20},
+      "vwap": {"enabled": true, "window": null},
+      "supertrend": {"enabled": false, "period": 10, "multiplier": 3.0},
+      "ichimoku": {"enabled": false, "tenkan": 9, "kijun": 26, "senkou_b": 52},
+      "pivot_points": {"enabled": false, "method": "classic"},
+      "smc_order_blocks": true,
+      "smc_fvg": true,
+      "smc_bos": true,
+      "smc_liquidity": true,
+      "volume_profile": true,
+      "timesfm_cone": true,
+      "show_positions": true,
+      "show_ai_proposals": true
+    },
+    "oscillators": {
+      "volume": {"enabled": true, "ma_period": 20},
+      "rsi": {"enabled": true, "period": 14, "overbought": 70.0, "oversold": 30.0},
+      "macd": {"enabled": false, "fast": 12, "slow": 26, "signal": 9},
+      "stochastic": {"enabled": false, "k_period": 14, "d_period": 3},
+      "adx": {"enabled": false, "period": 14},
+      "atr": {"enabled": false, "period": 14},
+      "cvd_volatility": {"enabled": false, "mode": "cvd", "window": 20}
+    }
+  },
+  "trend_momentum": {
+    "preset_id": "trend_momentum",
+    "timeframe": "H4",
+    "vision_sync_enabled": true,
+    "overlays": {
+      "ema": {"enabled": true, "periods": [9, 21, 50, 200]},
+      "sma": {"enabled": false, "periods": [20, 50]},
+      "wma": {"enabled": false, "periods": [20]},
+      "bollinger": {"enabled": false, "period": 20, "std_dev": 2.0},
+      "keltner": {"enabled": false, "window": 20, "window_atr": 10, "multiplier": 2.0},
+      "donchian": {"enabled": false, "window": 20},
+      "vwap": {"enabled": false, "window": null},
+      "supertrend": {"enabled": true, "period": 10, "multiplier": 3.0},
+      "ichimoku": {"enabled": true, "tenkan": 9, "kijun": 26, "senkou_b": 52},
+      "pivot_points": {"enabled": false, "method": "classic"},
+      "smc_order_blocks": false,
+      "smc_fvg": false,
+      "smc_bos": true,
+      "smc_liquidity": false,
+      "volume_profile": false,
+      "timesfm_cone": false,
+      "show_positions": true,
+      "show_ai_proposals": true
+    },
+    "oscillators": {
+      "volume": {"enabled": true, "ma_period": 20},
+      "rsi": {"enabled": false, "period": 14, "overbought": 70.0, "oversold": 30.0},
+      "macd": {"enabled": true, "fast": 12, "slow": 26, "signal": 9},
+      "stochastic": {"enabled": false, "k_period": 14, "d_period": 3},
+      "adx": {"enabled": true, "period": 14},
+      "atr": {"enabled": false, "period": 14},
+      "cvd_volatility": {"enabled": false, "mode": "cvd", "window": 20}
+    }
+  },
+  "volatility_reversion": {
+    "preset_id": "volatility_reversion",
+    "timeframe": "H4",
+    "vision_sync_enabled": true,
+    "overlays": {
+      "ema": {"enabled": false, "periods": [20, 50, 200]},
+      "sma": {"enabled": false, "periods": [20, 50]},
+      "wma": {"enabled": false, "periods": [20]},
+      "bollinger": {"enabled": true, "period": 20, "std_dev": 2.0},
+      "keltner": {"enabled": true, "window": 20, "window_atr": 10, "multiplier": 2.0},
+      "donchian": {"enabled": false, "window": 20},
+      "vwap": {"enabled": true, "window": null},
+      "supertrend": {"enabled": false, "period": 10, "multiplier": 3.0},
+      "ichimoku": {"enabled": false, "tenkan": 9, "kijun": 26, "senkou_b": 52},
+      "pivot_points": {"enabled": true, "method": "fibonacci"},
+      "smc_order_blocks": false,
+      "smc_fvg": false,
+      "smc_bos": false,
+      "smc_liquidity": false,
+      "volume_profile": false,
+      "timesfm_cone": false,
+      "show_positions": true,
+      "show_ai_proposals": true
+    },
+    "oscillators": {
+      "volume": {"enabled": true, "ma_period": 20},
+      "rsi": {"enabled": true, "period": 14, "overbought": 70.0, "oversold": 30.0},
+      "macd": {"enabled": false, "fast": 12, "slow": 26, "signal": 9},
+      "stochastic": {"enabled": true, "k_period": 14, "d_period": 3},
+      "adx": {"enabled": false, "period": 14},
+      "atr": {"enabled": true, "period": 14},
+      "cvd_volatility": {"enabled": false, "mode": "cvd", "window": 20}
+    }
+  },
+  "quant_orderflow": {
+    "preset_id": "quant_orderflow",
+    "timeframe": "H4",
+    "vision_sync_enabled": true,
+    "overlays": {
+      "ema": {"enabled": true, "periods": [20, 50]},
+      "sma": {"enabled": false, "periods": [20, 50]},
+      "wma": {"enabled": false, "periods": [20]},
+      "bollinger": {"enabled": false, "period": 20, "std_dev": 2.0},
+      "keltner": {"enabled": false, "window": 20, "window_atr": 10, "multiplier": 2.0},
+      "donchian": {"enabled": false, "window": 20},
+      "vwap": {"enabled": true, "window": null},
+      "supertrend": {"enabled": false, "period": 10, "multiplier": 3.0},
+      "ichimoku": {"enabled": false, "tenkan": 9, "kijun": 26, "senkou_b": 52},
+      "pivot_points": {"enabled": false, "method": "classic"},
+      "smc_order_blocks": true,
+      "smc_fvg": true,
+      "smc_bos": false,
+      "smc_liquidity": true,
+      "volume_profile": true,
+      "timesfm_cone": true,
+      "show_positions": true,
+      "show_ai_proposals": true
+    },
+    "oscillators": {
+      "volume": {"enabled": true, "ma_period": 20},
+      "rsi": {"enabled": true, "period": 14, "overbought": 70.0, "oversold": 30.0},
+      "macd": {"enabled": false, "fast": 12, "slow": 26, "signal": 9},
+      "stochastic": {"enabled": false, "k_period": 14, "d_period": 3},
+      "adx": {"enabled": false, "period": 14},
+      "atr": {"enabled": false, "period": 14},
+      "cvd_volatility": {"enabled": true, "mode": "cvd", "window": 20}
+    }
+  },
+  "custom": {
+    "preset_id": "custom",
+    "timeframe": "H4",
+    "vision_sync_enabled": true,
+    "overlays": {
+      "ema": {"enabled": true, "periods": [20, 50, 200]},
+      "sma": {"enabled": false, "periods": [20, 50]},
+      "wma": {"enabled": false, "periods": [20]},
+      "bollinger": {"enabled": false, "period": 20, "std_dev": 2.0},
+      "keltner": {"enabled": false, "window": 20, "window_atr": 10, "multiplier": 2.0},
+      "donchian": {"enabled": false, "window": 20},
+      "vwap": {"enabled": true, "window": null},
+      "supertrend": {"enabled": false, "period": 10, "multiplier": 3.0},
+      "ichimoku": {"enabled": false, "tenkan": 9, "kijun": 26, "senkou_b": 52},
+      "pivot_points": {"enabled": false, "method": "classic"},
+      "smc_order_blocks": true,
+      "smc_fvg": true,
+      "smc_bos": true,
+      "smc_liquidity": true,
+      "volume_profile": true,
+      "timesfm_cone": true,
+      "show_positions": true,
+      "show_ai_proposals": true
+    },
+    "oscillators": {
+      "volume": {"enabled": true, "ma_period": 20},
+      "rsi": {"enabled": true, "period": 14, "overbought": 70.0, "oversold": 30.0},
+      "macd": {"enabled": false, "fast": 12, "slow": 26, "signal": 9},
+      "stochastic": {"enabled": false, "k_period": 14, "d_period": 3},
+      "adx": {"enabled": false, "period": 14},
+      "atr": {"enabled": false, "period": 14},
+      "cvd_volatility": {"enabled": false, "mode": "cvd", "window": 20}
+    }
+  }
+}

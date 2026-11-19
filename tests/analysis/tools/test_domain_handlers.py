@@ -12,7 +12,8 @@ async def test_tool_executor_delegates_to_technical_handlers():
 
     fake_snapshot = {"ATR": {"value": 15.5}, "RSI": {"value": 55.0}}
     with patch(
-        "monika.domain.indicators.technical.TechnicalIndicatorCalculator.get_snapshot", new_callable=AsyncMock
+        "monika.application.services.technical_indicator_service.TechnicalIndicatorService.get_snapshot",
+        new_callable=AsyncMock,
     ) as mock_snap:
         mock_snap.return_value = fake_snapshot
 

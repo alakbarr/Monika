@@ -52,7 +52,7 @@ class TestUserIntelCycleInjection:
                 ),
                 patch("monika.application.analysis.prefetch.news_digest.NewsDigestProcessor") as mock_nd,
                 patch("monika.application.analysis.prefetch.macro_preprocessor.MacroPreprocessor") as mock_mp,
-                patch("monika.domain.indicators.technical.TechnicalIndicatorCalculator") as mock_calc,
+                patch("monika.application.services.technical_indicator_service.TechnicalIndicatorService") as mock_calc,
                 patch("monika.domain.indicators.structure.MarketStructureAnalyzer") as mock_analyzer,
                 patch(
                     "monika.application.validation.data_validator.validate_data_freshness",

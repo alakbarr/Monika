@@ -52,7 +52,7 @@ def test_lag1_autocorrelation():
 
 def test_is_final_bar_protection():
     df = _make_dummy_ohlcv(30)
-    calc = TechnicalIndicatorCalculator(session=None, settings={})
+    calc = TechnicalIndicatorCalculator(settings={})
 
     # With is_final=True, computes all rows
     res_final = calc._compute_all(df, is_final=True)

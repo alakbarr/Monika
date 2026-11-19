@@ -28,13 +28,15 @@ from monika.core.serialization import fast_json
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.application.services.workspace_chart import (
+    evaluate_workspace_indicators,
+    normalize_chart_workspace_config,
+)
 from monika.core.primitives import clock
 from monika.domain.indicators.technical import (
     TechnicalIndicatorCalculator as DomainTechnicalIndicatorCalculator,
     compute_lag1_autocorrelation,
     compute_yang_zhang_volatility,
-    evaluate_workspace_indicators,
-    normalize_chart_workspace_config,
 )
 from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
 
@@ -119,12 +121,12 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
         return trimmed
 
     def __init__(self, session: Any, settings: Optional[dict] = None):
-        super().__init__(session=session, settings=settings)
         """
         Args:
             session: Async SQLAlchemy session.
             settings: trading.indicators section from settings.yaml.
         """
+        super().__init__(settings=settings)
         self.session = session
         cfg = (settings or {}).get("trading", {}).get("indicators", {}) or (settings or {}).get("indicators", {})
         self.ma_periods: list[int] = cfg.get("ma_periods", [20, 50, 200])
@@ -198,10 +200,15 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
 
         if not is_equity_cfd_symbol(symbol):
             try:
-                from monika.domain.indicators.order_flow import OrderFlowEngine
+                from monika.application.services.order_flow_service import OrderFlowService
 
-                of_engine = OrderFlowEngine(mt5_client=getattr(self, "mt5_client", None))
-                of_snapshot = await of_engine.analyze_order_flow(self.session, symbol, df=df)
+                of_snapshot = await OrderFlowService.analyze_order_flow(
+                    session=self.session,
+                    symbol=symbol,
+                    df=df,
+                    timeframe=timeframe,
+                    mt5_client=getattr(self, "mt5_client", None),
+                )
                 bar_ts = df.index[-1] if not df.empty else clock.now()
                 if isinstance(bar_ts, pd.Timestamp):
                     bar_ts = bar_ts.to_pydatetime()
@@ -702,7 +709,7 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
         # Incremental save optimization: if historical bars already exist in the database,
         # only delete and re-insert the last 2 bars (the just-closed bar and currently-forming bar).
         # This provides a ~50x DB write reduction (from 100 bars down to 2 bars per pair).
-        if len(timestamps) >= 3 and not hasattr(self.session, "_mock_name"):
+        if len(timestamps) >= 3:
             check_ts = timestamps[-3]
             try:
                 res = await self.session.execute(
@@ -794,10 +801,6 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
         dan histori pergerakan N-bar (series_depth) untuk indikator kunci (RSI, MACD, Stoch, ADX, dsb).
         Berguna untuk analisis trend, cross, dan divergence oleh specialist LLM.
         """
-        mock_hook = await super().get_snapshot(symbol, timeframe, series_depth, as_of)
-        if mock_hook:
-            return mock_hook
-
         if not self.session:
             return {}
 
@@ -937,11 +940,4 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
         return snapshot
 
 
-# Aliases for backward compatibility
 TechnicalIndicatorCalculator = TechnicalIndicatorService
-
-from monika.domain.indicators.technical import (
-    TechnicalIndicatorCalculator as _DomainTechnicalIndicatorCalculator,
-)
-
-_DomainTechnicalIndicatorCalculator.register_service_class(TechnicalIndicatorService)

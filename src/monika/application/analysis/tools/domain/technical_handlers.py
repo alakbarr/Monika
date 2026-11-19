@@ -55,9 +55,9 @@ class TechnicalToolHandlers:
         self, symbol: str, timeframe: str = "H4", period: int = 14, session: Optional[AsyncSession] = None, **kwargs
     ) -> Dict[str, Any]:
         if session:
-            from monika.domain.indicators.technical import TechnicalIndicatorCalculator
+            from monika.application.services.technical_indicator_service import TechnicalIndicatorService
 
-            calc = TechnicalIndicatorCalculator(session, self.settings)
+            calc = TechnicalIndicatorService(session, self.settings)
             snapshot = await calc.get_snapshot(symbol, timeframe)
             atr_val = None
             if snapshot:

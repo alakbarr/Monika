@@ -156,7 +156,9 @@ async def test_technical_indicators_resilient_to_pair_failure():
     Verify that if computing one pair fails in TechnicalIndicatorCalculator,
     the session is cleaned and remaining pairs continue.
     """
-    from monika.domain.indicators.technical import TechnicalIndicatorCalculator
+    from monika.application.services.technical_indicator_service import (
+        TechnicalIndicatorService as TechnicalIndicatorCalculator,
+    )
 
     mock_session = create_mock_async_session()
 

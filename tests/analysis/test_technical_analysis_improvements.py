@@ -5,7 +5,9 @@ import json
 from datetime import datetime, timezone, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
-from monika.domain.indicators.technical import TechnicalIndicatorCalculator
+from monika.application.services.technical_indicator_service import (
+    TechnicalIndicatorService as TechnicalIndicatorCalculator,
+)
 from monika.domain.indicators.structure import MarketStructureAnalyzer
 from monika.application.analysis.calculators.confluence_calculator import (
     calculate_priced_in_subscores,

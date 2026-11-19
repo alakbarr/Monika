@@ -1,22 +1,27 @@
 # ==============================================================================
-# File: indicators/order_flow.py
+# File: domain/indicators/order_flow.py
 # ==============================================================================
 
 """
-Dual-Mode Order Flow & Liquidity Engine.
-- Primary: Real Level 2 Market Depth (DOM) via mt5.market_book_add / mt5.market_book_get
-  (Order Book Imbalance OBI, Top-of-Book Depth).
-- Seamless Fallback: Lee-Ready Tick Rule CVD (Cumulative Volume Delta) &
-  Institutional Absorption Divergence detection when DOM is unsupported by the broker.
+Pure Domain Order Flow & Liquidity Quantitative Engine.
+
+Computes Order Book Imbalance (OBI) from raw L2 depth structures or falls back
+to Lee-Ready Tick Rule CVD & VPIN without broker socket I/O or silent volume
+fabrication (zero volume fails closed).
 """
 
-import json
+from __future__ import annotations
+
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import numpy as np
+import pandas as pd
+
+from monika.domain.indicators.microstructure import compute_vpin
 
 logger = logging.getLogger("TradingAgent.OrderFlow")
 
@@ -42,41 +47,18 @@ class OrderFlowSnapshot:
             "cvd_session_delta": round(self.cvd_session_delta, 2),
             "cvd_divergence": self.cvd_divergence,
             "top_of_book_depth": self.top_of_book_depth,
-            "vpin": round(self.vpin, 4) if self.vpin is not None else None,
+            "vpin": round(self.vpin, 4) if (self.vpin is not None and math.isfinite(self.vpin)) else None,
             "timestamp": self.timestamp.isoformat() if hasattr(self.timestamp, "isoformat") else str(self.timestamp),
         }
 
 
 class OrderFlowEngine:
-    """
-    Mesin Order Flow & Likuiditas Dual-Mode.
-    Mendeteksi ketersediaan DOM L2 MT5, atau beralih mulus ke Lee-Ready CVD.
-    """
+    """Pure quantitative computation for L2 DOM imbalance and Lee-Ready Tick Rule CVD."""
 
-    def __init__(self, mt5_client=None, settings: Optional[dict] = None):
-        self.mt5_client = mt5_client
-        self.settings = settings or {}
-        self._dom_supported_symbols: Dict[str, bool] = {}
-
-    async def _check_and_subscribe_dom(self, symbol: str) -> bool:
-        """Cek apakah broker mendukung DOM Level 2 untuk simbol ini."""
-        if symbol in self._dom_supported_symbols:
-            return self._dom_supported_symbols[symbol]
-        if self.mt5_client is None:
-            self._dom_supported_symbols[symbol] = False
-            return False
-        try:
-            supported = await self.mt5_client.market_book_add(symbol)
-            self._dom_supported_symbols[symbol] = bool(supported)
-            return self._dom_supported_symbols[symbol]
-        except Exception as e:
-            logger.debug(f"DOM check error for {symbol}: {e}")
-            self._dom_supported_symbols[symbol] = False
-            return False
-
-    async def _compute_dom_l2_snapshot(self, symbol: str) -> OrderFlowSnapshot:
-        """Hitung Order Book Imbalance (OBI) dan kedalaman likuiditas dari DOM L2 riil."""
-        if not self.mt5_client:
+    @staticmethod
+    def compute_dom_l2_snapshot(symbol: str, books: Sequence[Any]) -> OrderFlowSnapshot:
+        """Compute pure mathematical Order Book Imbalance from broker L2 book rows."""
+        if not books:
             return OrderFlowSnapshot(
                 symbol=symbol,
                 mode="REAL_DOM_L2",
@@ -86,60 +68,34 @@ class OrderFlowEngine:
                 top_of_book_depth={"bid_depth": 0.0, "ask_depth": 0.0, "spread": 0.0},
             )
 
-        try:
-            books = await self.mt5_client.market_book_get(symbol)
-            if books:
+        def _val(item: Any, key: str, default: Any = 0.0) -> Any:
+            return item.get(key, default) if isinstance(item, dict) else getattr(item, key, default)
 
-                def _val(item: Any, key: str, default: Any = 0.0) -> Any:
-                    if isinstance(item, dict):
-                        return item.get(key, default)
-                    return getattr(item, key, default)
+        # MT5 BookInfo convention: type 1 = SELL/Ask, 2 = BUY/Bid
+        bids = [b for b in books if _val(b, "type", 0) in (2,)]
+        asks = [b for b in books if _val(b, "type", 0) in (1,)]
 
-                # MT5 BookInfo: type (1=SELL, 2=BUY), price, volume
-                bids = [b for b in books if _val(b, "type", 0) in (2,)]
-                asks = [b for b in books if _val(b, "type", 0) in (1,)]
+        bid_vol = sum(float(_val(b, "volume", _val(b, "volume_dbl", 0.0)) or 0.0) for b in bids)
+        ask_vol = sum(float(_val(b, "volume", _val(b, "volume_dbl", 0.0)) or 0.0) for b in asks)
+        tot = bid_vol + ask_vol
+        obi = (bid_vol - ask_vol) / tot if tot > 0 else 0.0
 
-                bid_vol = sum(float(_val(b, "volume", _val(b, "volume_dbl", 0.0)) or 0.0) for b in bids)
-                ask_vol = sum(float(_val(b, "volume", _val(b, "volume_dbl", 0.0)) or 0.0) for b in asks)
-                tot = bid_vol + ask_vol
-                obi = (bid_vol - ask_vol) / tot if tot > 0 else 0.0
-
-                top_bid = max([float(_val(b, "price", 0.0)) for b in bids], default=0.0)
-                top_ask = min([float(_val(b, "price", 0.0)) for b in asks], default=0.0)
-                spread = round(top_ask - top_bid, 5) if top_ask > top_bid else 0.0
-
-                return OrderFlowSnapshot(
-                    symbol=symbol,
-                    mode="REAL_DOM_L2",
-                    order_book_imbalance=obi,
-                    cvd_session_delta=round(bid_vol - ask_vol, 2),
-                    cvd_divergence="NONE",
-                    top_of_book_depth={"bid_depth": bid_vol, "ask_depth": ask_vol, "spread": spread},
-                )
-        except Exception as e:
-            logger.debug(f"DOM computation error for {symbol}: {e}")
+        top_bid = max([float(_val(b, "price", 0.0)) for b in bids], default=0.0)
+        top_ask = min([float(_val(b, "price", 0.0)) for b in asks], default=0.0)
+        spread = round(top_ask - top_bid, 5) if top_ask > top_bid else 0.0
 
         return OrderFlowSnapshot(
             symbol=symbol,
             mode="REAL_DOM_L2",
-            order_book_imbalance=0.0,
-            cvd_session_delta=0.0,
+            order_book_imbalance=obi,
+            cvd_session_delta=round(bid_vol - ask_vol, 2),
             cvd_divergence="NONE",
-            top_of_book_depth={"bid_depth": 0.0, "ask_depth": 0.0, "spread": 0.0},
+            top_of_book_depth={"bid_depth": bid_vol, "ask_depth": ask_vol, "spread": spread},
         )
 
-    async def _compute_tick_rule_cvd_snapshot(
-        self,
-        session: Optional[Any] = None,
-        symbol: str = "",
-        lookback: int = 200,
-        df: Any = None,
-        timeframe: str = "H1",
-    ) -> OrderFlowSnapshot:
-        """
-        Kalkulasi Cumulative Volume Delta (CVD) berbasis Lee-Ready Tick Rule & deteksi absorpsi.
-        Mendukung komputasi langsung dari DataFrame in-memory jika tersedia, atau query database PriceOHLCV.
-        """
+    @staticmethod
+    def compute_tick_rule_cvd(symbol: str, df: Any = None, lookback: int = 200) -> OrderFlowSnapshot:
+        """Compute Lee-Ready Tick Rule CVD and VPIN directly from in-memory OHLCV data (fail closed on zero/missing volume)."""
         prices: List[float] = []
         volumes: List[float] = []
 
@@ -148,13 +104,17 @@ class OrderFlowEngine:
                 sub_df = df.tail(lookback)
                 prices = [float(x) for x in sub_df["close"].values]
                 if "volume" in sub_df:
-                    volumes = [float(v or 1.0) for v in sub_df["volume"].values]
+                    volumes = [
+                        float(v) if (v is not None and math.isfinite(float(v)) and float(v) > 0.0) else 0.0
+                        for v in sub_df["volume"].values
+                    ]
                 else:
-                    volumes = [1.0] * len(prices)
+                    volumes = [0.0] * len(prices)
             except Exception as df_err:
-                logger.debug(f"Error parsing in-memory df for CVD: {df_err}")
+                logger.debug("Error parsing in-memory df for CVD: %s", df_err)
 
-        if len(prices) < 2:
+        tot_vol = float(sum(volumes)) if volumes else 0.0
+        if len(prices) < 2 or tot_vol <= 0.0:
             return OrderFlowSnapshot(
                 symbol=symbol,
                 mode="SYNTHETIC_TICK_RULE",
@@ -164,11 +124,6 @@ class OrderFlowEngine:
                 top_of_book_depth={"bid_depth": 0.0, "ask_depth": 0.0, "spread": 0.0},
                 vpin=None,
             )
-
-        if len(volumes) < len(prices):
-            volumes = list(volumes) + [1.0] * (len(prices) - len(volumes))
-        elif len(volumes) > len(prices):
-            volumes = list(volumes[: len(prices)])
 
         prices_arr = np.asarray(prices, dtype=np.float64)
         volumes_arr = np.asarray(volumes, dtype=np.float64)
@@ -190,7 +145,6 @@ class OrderFlowEngine:
 
         cvd = float(cvd_series[-1]) if cvd_series else 0.0
 
-        # Evaluasi divergensi (penyerapan institusi) berbasis delta lokal
         divergence = "NONE"
         if len(prices) >= 4:
             k = min(len(prices), 15)
@@ -201,28 +155,18 @@ class OrderFlowEngine:
             elif delta_p < 0 and delta_cvd > 0:
                 divergence = "BULLISH_ABSORPTION"
 
-        tot_vol = sum(volumes) if volumes else 1.0
-        synthetic_obi = (cvd / tot_vol) if tot_vol > 0 else 0.0
-        synthetic_obi = max(-1.0, min(1.0, synthetic_obi))
+        synthetic_obi = max(-1.0, min(1.0, cvd / tot_vol)) if tot_vol > 0.0 else 0.0
 
-        # Calculate VPIN if asset is BTCUSD or XAUUSD
         vpin_val: Optional[float] = None
-        if any(sym_tag in symbol.upper() for sym_tag in ("BTC", "XAU")) and len(prices) >= 20:
+        if any(tag in symbol.upper() for tag in ("BTC", "XAU")) and len(prices) >= 20:
             try:
-                import math
-                import pandas as pd
-
-                from monika.domain.indicators.microstructure import compute_vpin
-
                 t_df = pd.DataFrame({"price": prices, "volume": volumes})
-                tot_v = float(np.sum(volumes))
-                if tot_v > 0.0 and math.isfinite(tot_v):
-                    bucket_vol = tot_v / 50.0
-                    raw_vpin = compute_vpin(t_df, bucket_volume=bucket_vol)
-                    if math.isfinite(raw_vpin):
-                        vpin_val = round(raw_vpin, 4)
+                bucket_vol = tot_vol / 50.0
+                raw_vpin = compute_vpin(t_df, bucket_volume=bucket_vol)
+                if math.isfinite(raw_vpin):
+                    vpin_val = round(raw_vpin, 4)
             except (ImportError, ValueError, TypeError) as vpin_err:
-                logger.debug(f"VPIN computation failed for {symbol}: {vpin_err}")
+                logger.debug("VPIN computation failed for %s: %s", symbol, vpin_err)
 
         return OrderFlowSnapshot(
             symbol=symbol,
@@ -233,27 +177,3 @@ class OrderFlowEngine:
             top_of_book_depth={"bid_depth": max(0.0, cvd), "ask_depth": max(0.0, -cvd), "spread": 0.0},
             vpin=vpin_val,
         )
-
-    async def analyze_order_flow(
-        self,
-        session: Optional[Any] = None,
-        symbol: str = "",
-        lookback: int = 200,
-        df: Any = None,
-        timeframe: str = "H1",
-    ) -> OrderFlowSnapshot:
-        """Entry point utama: coba DOM L2 jika broker mendukung, atau beralih ke Lee-Ready CVD."""
-        is_dom_avail = await self._check_and_subscribe_dom(symbol)
-        if is_dom_avail:
-            return await self._compute_dom_l2_snapshot(symbol)
-        return await self._compute_tick_rule_cvd_snapshot(session, symbol, lookback, df=df, timeframe=timeframe)
-
-
-async def fetch_latest_order_flow(session: Any = None, symbol: str = "") -> OrderFlowSnapshot:
-    """
-    Ambil snapshot order flow terbaru.
-    Pure domain stub; for DB-cached retrieval from TechnicalIndicator table,
-    use monika.application.services.order_flow_service.fetch_latest_order_flow.
-    """
-    engine = OrderFlowEngine()
-    return await engine.analyze_order_flow(session, symbol)

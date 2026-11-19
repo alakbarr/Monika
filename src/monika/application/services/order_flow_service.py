@@ -6,9 +6,8 @@
 """
 Order Flow Application Service.
 
-Orchestrates order flow retrieval and calculations by reading cached snapshots
-and historical tick/OHLCV data from the database, dispatching calculations
-to pure domain models in monika.domain.indicators.order_flow.
+Orchestrates DOM L2 querying via Mt5OrderFlowAdapter, time-filtered DB lookups,
+and Lee-Ready Tick Rule CVD computation via pure domain OrderFlowEngine.
 """
 
 from __future__ import annotations
@@ -19,9 +18,9 @@ from typing import Any, Optional
 
 import pandas as pd
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.domain.indicators.order_flow import OrderFlowEngine, OrderFlowSnapshot
+from monika.infrastructure.brokers.mt5_order_flow_adapter import Mt5OrderFlowAdapter
 from monika.infrastructure.database.models import PriceOHLCV, TechnicalIndicator
 
 logger = logging.getLogger("TradingAgent.Services.OrderFlow")
@@ -31,21 +30,66 @@ class OrderFlowService:
     """Application Service for Order Flow querying and execution."""
 
     @staticmethod
+    async def analyze_order_flow(
+        session: Any = None,
+        symbol: str = "",
+        lookback: int = 200,
+        df: Any = None,
+        timeframe: str = "H1",
+        mt5_client: Any = None,
+        as_of: Optional[Any] = None,
+    ) -> OrderFlowSnapshot:
+        """Compute OrderFlowSnapshot from live DOM L2 if supported, else DB/in-memory Lee-Ready CVD."""
+        if mt5_client is not None:
+            adapter = Mt5OrderFlowAdapter(mt5_client=mt5_client)
+            books = await adapter.fetch_dom_books(symbol)
+            if books:
+                return OrderFlowEngine.compute_dom_l2_snapshot(symbol, books)
+
+        if df is None and session is not None:
+            try:
+                import monika.core.primitives.clock as clock
+
+                eff_as_of = as_of or clock.now()
+                res = await session.execute(
+                    select(PriceOHLCV)
+                    .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
+                    .where(PriceOHLCV.timestamp <= eff_as_of)
+                    .order_by(PriceOHLCV.timestamp.desc())
+                    .limit(lookback)
+                )
+                rows = res.scalars().all()
+                if rows and len(rows) >= 2:
+                    ordered = list(reversed(rows))
+                    df = pd.DataFrame(
+                        {
+                            "close": [float(r.close) for r in ordered],
+                            "volume": [float(r.volume or 0.0) for r in ordered],
+                        }
+                    )
+            except Exception as exc:
+                logger.debug("Failed querying PriceOHLCV fallback for %s order flow: %s", symbol, exc)
+
+        return OrderFlowEngine.compute_tick_rule_cvd(symbol=symbol, df=df, lookback=lookback)
+
+    @staticmethod
     async def fetch_latest_order_flow(session: Any, symbol: str, as_of: Optional[Any] = None) -> OrderFlowSnapshot:
-        """Ambil snapshot order flow terbaru dari database atau hitung on-the-fly."""
+        """Fetch latest point-in-time OrderFlowSnapshot from DB or compute on-the-fly."""
         row = None
         if session is not None:
             try:
-                res = await session.execute(
+                stmt = (
                     select(TechnicalIndicator)
                     .where(TechnicalIndicator.symbol == symbol)
                     .where(TechnicalIndicator.indicator_name == "ORDER_FLOW_SNAPSHOT")
-                    .order_by(TechnicalIndicator.timestamp.desc())
-                    .limit(1)
                 )
+                if as_of is not None:
+                    stmt = stmt.where(TechnicalIndicator.timestamp <= as_of)
+                stmt = stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1)
+                res = await session.execute(stmt)
                 row = res.scalar_one_or_none()
             except Exception as exc:
-                logger.debug(f"Error fetching cached order flow for {symbol}: {exc}")
+                logger.debug("Error fetching cached order flow for %s: %s", symbol, exc)
 
         if row and getattr(row, "value_json", None):
             try:
@@ -62,34 +106,7 @@ class OrderFlowService:
             except Exception:
                 pass
 
-        df = None
-        if session is not None:
-            try:
-                import monika.core.primitives.clock as clock
-
-                eff_as_of = as_of or clock.now()
-                bars = (
-                    await session.execute(
-                        select(PriceOHLCV.close, PriceOHLCV.volume)
-                        .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == "H1")
-                        .where(PriceOHLCV.timestamp <= eff_as_of)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(200)
-                    )
-                ).all()
-                if bars and len(bars) >= 2:
-                    df = pd.DataFrame(
-                        {
-                            "close": [float(b[0]) for b in reversed(bars)],
-                            "volume": [float(b[1] or 1.0) for b in reversed(bars)],
-                        }
-                    )
-            except Exception as b_err:
-                logger.debug(f"Failed querying fallback PriceOHLCV for order flow {symbol}: {b_err}")
-
-        engine = OrderFlowEngine()
-        return await engine.analyze_order_flow(session, symbol, df=df)
+        return await OrderFlowService.analyze_order_flow(session=session, symbol=symbol, as_of=as_of)
 
 
-# Module-level convenience function
 fetch_latest_order_flow = OrderFlowService.fetch_latest_order_flow

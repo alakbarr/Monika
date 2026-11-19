@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.domain.indicators.technical import (
+from monika.application.services.workspace_chart import (
     CHART_WORKSPACE_PRESETS,
     evaluate_workspace_indicators,
     normalize_chart_workspace_config,
