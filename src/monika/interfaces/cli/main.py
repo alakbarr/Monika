@@ -381,12 +381,12 @@ async def _dispatch_cli(args: Any) -> None:
             sys.stdout.write(_COMPLETION_SCRIPTS.get(shell, ""))
             exit_code = 0
         elif cmd in ("mcp-serve", "mcp_serve"):
-            from monika.infrastructure.mcp.server import MonikaMcpServer
+            from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 
             cfg_fn = getattr(this_mod, "load_settings")
             cfg = cfg_fn(getattr(args, "config", None))
-            server = MonikaMcpServer(settings=cfg)
-            await server.run_stdio()
+            dispatcher = MonikaMcpDispatcher(settings=cfg)
+            await dispatcher.run_stdio()
         elif cmd == "plugin":
             from monika.interfaces.cli.plugins import handle_plugin_command
 

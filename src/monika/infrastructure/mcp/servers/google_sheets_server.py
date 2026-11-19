@@ -1,45 +1,64 @@
 # ==============================================================================
-# File: analysis/mcp/servers/google_sheets_server.py
+# File: infrastructure/mcp/servers/google_sheets_server.py
 # Description: Built-in Google Sheets and Google Docs MCP Server
-# Provides read/write access to Google Spreadsheets and Docs via Service Account.
+# Provides hardened access to Google Spreadsheets, Docs, and Slides via Service Account.
 # ==============================================================================
+
+from __future__ import annotations
 
 import asyncio
 import json
 import os
-import sys
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+import re
+from typing import Any, Dict, List, Optional
+import uuid
 
 import gspread
-import requests
+from gspread.utils import ValueInputOption
 from google.auth.transport.requests import Request
 from google.oauth2.service_account import Credentials
+import requests
 
+from monika.core.paths import get_repo_root
 from monika.infrastructure.mcp.protocol import (
-    INVALID_REQUEST,
     LATEST_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
-    PARSE_ERROR,
     make_error_response,
     make_result_response,
+    run_stdio_jsonrpc,
 )
-from monika.core.paths import get_repo_root
+
+_GOOGLE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_REQUEST_TIMEOUT_SEC = 15.0
+_MAX_ROWS_CAP = 1000
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _validate_google_id(raw_id: Any, field_name: str) -> str:
+    cleaned = str(raw_id or "").strip()
+    if not cleaned or not _GOOGLE_ID_PATTERN.fullmatch(cleaned):
+        raise ValueError(f"Invalid Google API identifier for '{field_name}'.")
+    return cleaned
+
+
+def _escape_formula(val: Any) -> Any:
+    if isinstance(val, str) and val.startswith(_FORMULA_PREFIXES):
+        return f"'{val}"
+    return val
 
 
 class GoogleSheetsMcpServer:
-    """Stdio-based MCP Server for Google Sheets and Google Docs."""
+    """Stdio-based MCP Server for Google Sheets, Docs, and Slides."""
 
     def __init__(self, creds_path: Optional[str] = None):
         self.name = "google-sheets-server"
-        self.version = "1.0.0"
+        self.version = "1.1.0"
 
         self.creds_path = (
             creds_path or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") or "config/google_credentials.json"
         )
         if not os.path.isabs(self.creds_path):
-            base_dir = get_repo_root()
-            self.creds_path = str(base_dir / self.creds_path)
+            self.creds_path = str(get_repo_root() / self.creds_path)
 
         self.default_folder_id = os.environ.get("GOOGLE_DRIVE_FOLDER_ID", "")
         self.user_email = os.environ.get("GOOGLE_USER_EMAIL", "")
@@ -75,14 +94,14 @@ class GoogleSheetsMcpServer:
                     "properties": {
                         "folder_id": {
                             "type": "string",
-                            "description": "Optional Google Drive Folder ID. Defaults to configured workspace folder.",
+                            "description": "Google Drive Folder ID (alphanumeric/underscore/hyphen).",
                         }
                     },
                 },
             },
             {
                 "name": "gsheets_read_sheet",
-                "description": "Read all rows from a Google Sheet worksheet as structured JSON records.",
+                "description": "Read rows from a Google Sheet worksheet as structured JSON records.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -90,21 +109,15 @@ class GoogleSheetsMcpServer:
                             "type": "string",
                             "description": "Google Spreadsheet ID or exact title name.",
                         },
-                        "worksheet_name": {
-                            "type": "string",
-                            "description": "Name of the worksheet tab. Defaults to the first tab.",
-                        },
-                        "max_rows": {
-                            "type": "integer",
-                            "description": "Maximum number of rows to return (default: 100).",
-                        },
+                        "worksheet_name": {"type": "string", "description": "Worksheet tab name."},
+                        "max_rows": {"type": "integer", "description": "Max rows (1..1000, default: 100)."},
                     },
                     "required": ["spreadsheet_id_or_name"],
                 },
             },
             {
                 "name": "gsheets_append_row",
-                "description": "Append a data row (as dictionary or list) to a Google Sheet.",
+                "description": "Append a sanitized data row (RAW mode) to a Google Sheet.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -112,21 +125,15 @@ class GoogleSheetsMcpServer:
                             "type": "string",
                             "description": "Google Spreadsheet ID or exact title name.",
                         },
-                        "row_data": {
-                            "type": "object",
-                            "description": "Row data key-value dictionary (e.g. {'Date': '2026-09-30', 'Symbol': 'XAUUSD', 'Action': 'BUY', 'Lots': 0.10, 'Status': 'FILLED'}).",
-                        },
-                        "worksheet_name": {
-                            "type": "string",
-                            "description": "Name of the worksheet tab. Defaults to the first tab.",
-                        },
+                        "row_data": {"type": "object", "description": "Row key-value dictionary."},
+                        "worksheet_name": {"type": "string", "description": "Worksheet tab name."},
                     },
                     "required": ["spreadsheet_id_or_name", "row_data"],
                 },
             },
             {
                 "name": "gsheets_create_worksheet",
-                "description": "Create a new tab / worksheet in an existing Google Spreadsheet (e.g. for a new month).",
+                "description": "Create a new tab / worksheet in an existing Google Spreadsheet.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -134,14 +141,11 @@ class GoogleSheetsMcpServer:
                             "type": "string",
                             "description": "Google Spreadsheet ID or exact title name.",
                         },
-                        "title": {
-                            "type": "string",
-                            "description": "Name for the new worksheet tab (e.g. '2026-10' or 'October').",
-                        },
+                        "title": {"type": "string", "description": "Name for the new worksheet tab."},
                         "headers": {
                             "type": "array",
                             "items": {"type": "string"},
-                            "description": "Optional list of column header strings to initialize the first row.",
+                            "description": "Optional header strings.",
                         },
                     },
                     "required": ["spreadsheet_id_or_name", "title"],
@@ -152,12 +156,7 @@ class GoogleSheetsMcpServer:
                 "description": "Read text content from a Google Document.",
                 "inputSchema": {
                     "type": "object",
-                    "properties": {
-                        "document_id": {
-                            "type": "string",
-                            "description": "Google Document ID (from URL).",
-                        }
-                    },
+                    "properties": {"document_id": {"type": "string", "description": "Google Document ID."}},
                     "required": ["document_id"],
                 },
             },
@@ -167,14 +166,8 @@ class GoogleSheetsMcpServer:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "document_id": {
-                            "type": "string",
-                            "description": "Google Document ID (from URL).",
-                        },
-                        "text": {
-                            "type": "string",
-                            "description": "Text to append to the document.",
-                        },
+                        "document_id": {"type": "string", "description": "Google Document ID."},
+                        "text": {"type": "string", "description": "Text to append to the document."},
                     },
                     "required": ["document_id", "text"],
                 },
@@ -185,10 +178,7 @@ class GoogleSheetsMcpServer:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "presentation_id": {
-                            "type": "string",
-                            "description": "Google Slides Presentation ID (from URL).",
-                        }
+                        "presentation_id": {"type": "string", "description": "Google Slides Presentation ID."}
                     },
                     "required": ["presentation_id"],
                 },
@@ -199,18 +189,9 @@ class GoogleSheetsMcpServer:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "presentation_id": {
-                            "type": "string",
-                            "description": "Google Slides Presentation ID (from URL).",
-                        },
-                        "title": {
-                            "type": "string",
-                            "description": "Title of the slide.",
-                        },
-                        "body_text": {
-                            "type": "string",
-                            "description": "Body text of the slide.",
-                        },
+                        "presentation_id": {"type": "string", "description": "Google Slides Presentation ID."},
+                        "title": {"type": "string", "description": "Title of the slide."},
+                        "body_text": {"type": "string", "description": "Body text of the slide."},
                     },
                     "required": ["presentation_id", "title", "body_text"],
                 },
@@ -218,12 +199,17 @@ class GoogleSheetsMcpServer:
         ]
 
     def _open_spreadsheet(self, gc: gspread.Client, identifier: str) -> gspread.Spreadsheet:
-        if len(identifier) > 30 and ("/" not in identifier and " " not in identifier):
-            return gc.open_by_key(identifier)
-        try:
-            return gc.open_by_key(identifier)
-        except Exception:
-            return gc.open(identifier)
+        cleaned = str(identifier or "").strip()
+        if not cleaned:
+            raise ValueError("Missing 'spreadsheet_id_or_name'")
+        if len(cleaned) > 30 and _GOOGLE_ID_PATTERN.fullmatch(cleaned):
+            return gc.open_by_key(cleaned)
+        if _GOOGLE_ID_PATTERN.fullmatch(cleaned):
+            try:
+                return gc.open_by_key(cleaned)
+            except Exception:
+                return gc.open(cleaned)
+        return gc.open(cleaned)
 
     def handle_tool_call(self, tool_name: str, args: Dict[str, Any]) -> Any:
         gc = self._get_gspread_client()
@@ -231,7 +217,7 @@ class GoogleSheetsMcpServer:
         if tool_name == "gsheets_list_files":
             creds = self._get_credentials()
             creds.refresh(Request())
-            folder_id = args.get("folder_id") or self.default_folder_id
+            folder_id = _validate_google_id(args.get("folder_id") or self.default_folder_id, "folder_id")
 
             url = "https://www.googleapis.com/drive/v3/files"
             params = {
@@ -239,9 +225,14 @@ class GoogleSheetsMcpServer:
                 "fields": "files(id, name, mimeType, webViewLink, modifiedTime)",
                 "pageSize": 50,
             }
-            resp = requests.get(url, headers={"Authorization": f"Bearer {creds.token}"}, params=params)
+            resp = requests.get(
+                url,
+                headers={"Authorization": f"Bearer {creds.token}"},
+                params=params,
+                timeout=_REQUEST_TIMEOUT_SEC,
+            )
             if resp.status_code != 200:
-                raise RuntimeError(f"Drive API error: {resp.text}")
+                raise RuntimeError(f"Drive API error HTTP {resp.status_code}")
             files = resp.json().get("files", [])
             return {"folder_id": folder_id, "count": len(files), "files": files}
 
@@ -249,12 +240,12 @@ class GoogleSheetsMcpServer:
             s_id = args.get("spreadsheet_id_or_name")
             if not s_id:
                 raise ValueError("Missing 'spreadsheet_id_or_name'")
-            sh = self._open_spreadsheet(gc, s_id)
+            sh = self._open_spreadsheet(gc, str(s_id))
             w_name = args.get("worksheet_name")
             ws = sh.worksheet(w_name) if w_name else sh.sheet1
 
             records = ws.get_all_records()
-            max_rows = args.get("max_rows", 100)
+            max_rows = max(1, min(int(args.get("max_rows", 100)), _MAX_ROWS_CAP))
             return {
                 "spreadsheet_title": sh.title,
                 "spreadsheet_id": sh.id,
@@ -268,25 +259,26 @@ class GoogleSheetsMcpServer:
             row_data = args.get("row_data")
             if not s_id or row_data is None:
                 raise ValueError("Missing 'spreadsheet_id_or_name' or 'row_data'")
-            sh = self._open_spreadsheet(gc, s_id)
+            sh = self._open_spreadsheet(gc, str(s_id))
             w_name = args.get("worksheet_name")
             ws = sh.worksheet(w_name) if w_name else sh.sheet1
 
             if isinstance(row_data, dict):
+                sanitized_dict = {str(k): _escape_formula(v) for k, v in row_data.items()}
                 existing_headers = ws.row_values(1)
                 if not existing_headers:
-                    headers = list(row_data.keys())
-                    values = list(row_data.values())
-                    ws.append_row(headers)
-                    ws.append_row(values)
+                    headers = [_escape_formula(k) for k in sanitized_dict.keys()]
+                    values = list(sanitized_dict.values())
+                    ws.append_row(headers, value_input_option=ValueInputOption.raw)
+                    ws.append_row(values, value_input_option=ValueInputOption.raw)
                     return {"status": "initialized_and_appended", "headers": headers, "values": values}
-                else:
-                    aligned_row = [row_data.get(h, "") for h in existing_headers]
-                    ws.append_row(aligned_row)
-                    return {"status": "appended", "row": aligned_row}
+                aligned_row = [sanitized_dict.get(h, "") for h in existing_headers]
+                ws.append_row(aligned_row, value_input_option=ValueInputOption.raw)
+                return {"status": "appended", "row": aligned_row}
             elif isinstance(row_data, list):
-                ws.append_row(row_data)
-                return {"status": "appended", "row": row_data}
+                sanitized_list = [_escape_formula(v) for v in row_data]
+                ws.append_row(sanitized_list, value_input_option=ValueInputOption.raw)
+                return {"status": "appended", "row": sanitized_list}
             else:
                 raise ValueError("row_data must be a dict or list")
 
@@ -295,27 +287,25 @@ class GoogleSheetsMcpServer:
             title = args.get("title")
             if not s_id or not title:
                 raise ValueError("Missing 'spreadsheet_id_or_name' or 'title'")
-            sh = self._open_spreadsheet(gc, s_id)
-            ws = sh.add_worksheet(title=title, rows=100, cols=20)
+            sh = self._open_spreadsheet(gc, str(s_id))
+            ws = sh.add_worksheet(title=str(title), rows=100, cols=20)
             headers = args.get("headers")
             if headers and isinstance(headers, list):
-                ws.append_row(headers)
-            return {"status": "worksheet_created", "worksheet": title, "spreadsheet_id": sh.id}
+                ws.append_row([_escape_formula(str(h)) for h in headers], value_input_option=ValueInputOption.raw)
+            return {"status": "worksheet_created", "worksheet": str(title), "spreadsheet_id": sh.id}
 
         elif tool_name == "gdocs_read_doc":
-            doc_id = args.get("document_id")
-            if not doc_id:
-                raise ValueError("Missing 'document_id'")
+            doc_id = _validate_google_id(args.get("document_id"), "document_id")
             creds = self._get_credentials()
             creds.refresh(Request())
             url = f"https://docs.googleapis.com/v1/documents/{doc_id}"
-            resp = requests.get(url, headers={"Authorization": f"Bearer {creds.token}"})
+            resp = requests.get(url, headers={"Authorization": f"Bearer {creds.token}"}, timeout=_REQUEST_TIMEOUT_SEC)
             if resp.status_code != 200:
-                raise RuntimeError(f"Docs API error: {resp.text}")
+                raise RuntimeError(f"Docs API error HTTP {resp.status_code}")
             doc_data = resp.json()
             title = doc_data.get("title", "")
             body = doc_data.get("body", {}).get("content", [])
-            text_chunks = []
+            text_chunks: List[str] = []
             for element in body:
                 paragraph = element.get("paragraph")
                 if paragraph:
@@ -323,22 +313,24 @@ class GoogleSheetsMcpServer:
                         text_run = part.get("textRun")
                         if text_run and "content" in text_run:
                             text_chunks.append(text_run["content"])
-            full_text = "".join(text_chunks)
-            return {"document_id": doc_id, "title": title, "content": full_text}
+            return {"document_id": doc_id, "title": title, "content": "".join(text_chunks)}
 
         elif tool_name == "gdocs_append_text":
-            doc_id = args.get("document_id")
+            doc_id = _validate_google_id(args.get("document_id"), "document_id")
             text = args.get("text")
-            if not doc_id or text is None:
-                raise ValueError("Missing 'document_id' or 'text'")
+            if text is None:
+                raise ValueError("Missing 'text'")
             creds = self._get_credentials()
             creds.refresh(Request())
 
-            # Fetch doc length first
             get_url = f"https://docs.googleapis.com/v1/documents/{doc_id}"
-            r_get = requests.get(get_url, headers={"Authorization": f"Bearer {creds.token}"})
+            r_get = requests.get(
+                get_url,
+                headers={"Authorization": f"Bearer {creds.token}"},
+                timeout=_REQUEST_TIMEOUT_SEC,
+            )
             if r_get.status_code != 200:
-                raise RuntimeError(f"Docs API error: {r_get.text}")
+                raise RuntimeError(f"Docs API error HTTP {r_get.status_code}")
             doc = r_get.json()
             body_content = doc.get("body", {}).get("content", [])
             end_index = body_content[-1].get("endIndex", 1) - 1 if body_content else 1
@@ -356,21 +348,24 @@ class GoogleSheetsMcpServer:
                     }
                 ]
             }
-            resp = requests.post(batch_url, headers={"Authorization": f"Bearer {creds.token}"}, json=requests_body)
+            resp = requests.post(
+                batch_url,
+                headers={"Authorization": f"Bearer {creds.token}"},
+                json=requests_body,
+                timeout=_REQUEST_TIMEOUT_SEC,
+            )
             if resp.status_code != 200:
-                raise RuntimeError(f"Docs API insert error: {resp.text}")
+                raise RuntimeError(f"Docs API insert error HTTP {resp.status_code}")
             return {"status": "appended", "document_id": doc_id}
 
         elif tool_name == "gslides_read_presentation":
-            p_id = args.get("presentation_id")
-            if not p_id:
-                raise ValueError("Missing 'presentation_id'")
+            p_id = _validate_google_id(args.get("presentation_id"), "presentation_id")
             creds = self._get_credentials()
             creds.refresh(Request())
             url = f"https://slides.googleapis.com/v1/presentations/{p_id}"
-            resp = requests.get(url, headers={"Authorization": f"Bearer {creds.token}"})
+            resp = requests.get(url, headers={"Authorization": f"Bearer {creds.token}"}, timeout=_REQUEST_TIMEOUT_SEC)
             if resp.status_code != 200:
-                raise RuntimeError(f"Slides API error: {resp.text}")
+                raise RuntimeError(f"Slides API error HTTP {resp.status_code}")
             data = resp.json()
             title = data.get("title", "")
             slides = data.get("slides", [])
@@ -384,29 +379,18 @@ class GoogleSheetsMcpServer:
                         auto_text = te.get("textRun", {}).get("content", "")
                         if auto_text.strip():
                             texts.append(auto_text.strip())
-                slide_summaries.append(
-                    {
-                        "slide_number": idx,
-                        "slide_id": s.get("objectId"),
-                        "texts": texts,
-                    }
-                )
+                slide_summaries.append({"slide_number": idx, "slide_id": s.get("objectId"), "texts": texts})
             return {"presentation_id": p_id, "title": title, "slide_count": len(slides), "slides": slide_summaries}
 
         elif tool_name == "gslides_append_slide":
-            p_id = args.get("presentation_id")
-            s_title = args.get("title", "")
-            s_body = args.get("body_text", "")
-            if not p_id:
-                raise ValueError("Missing 'presentation_id'")
+            p_id = _validate_google_id(args.get("presentation_id"), "presentation_id")
+            s_title = str(args.get("title", "") or "")
+            s_body = str(args.get("body_text", "") or "")
             creds = self._get_credentials()
             creds.refresh(Request())
 
-            import uuid
-
             slide_obj_id = f"slide_{uuid.uuid4().hex[:12]}"
             batch_url = f"https://slides.googleapis.com/v1/presentations/{p_id}:batchUpdate"
-
             create_req = {
                 "requests": [
                     {
@@ -417,12 +401,24 @@ class GoogleSheetsMcpServer:
                     }
                 ]
             }
-            r_c = requests.post(batch_url, headers={"Authorization": f"Bearer {creds.token}"}, json=create_req)
+            r_c = requests.post(
+                batch_url,
+                headers={"Authorization": f"Bearer {creds.token}"},
+                json=create_req,
+                timeout=_REQUEST_TIMEOUT_SEC,
+            )
             if r_c.status_code != 200:
-                raise RuntimeError(f"Slides create error: {r_c.text}")
+                raise RuntimeError(f"Slides create error HTTP {r_c.status_code}")
 
             get_url = f"https://slides.googleapis.com/v1/presentations/{p_id}"
-            r_g = requests.get(get_url, headers={"Authorization": f"Bearer {creds.token}"})
+            r_g = requests.get(
+                get_url,
+                headers={"Authorization": f"Bearer {creds.token}"},
+                timeout=_REQUEST_TIMEOUT_SEC,
+            )
+            if r_g.status_code != 200:
+                raise RuntimeError(f"Slides read error HTTP {r_g.status_code}")
+
             p_data = r_g.json()
             title_elem_id = None
             body_elem_id = None
@@ -442,10 +438,13 @@ class GoogleSheetsMcpServer:
                 insert_requests.append({"insertText": {"objectId": body_elem_id, "text": s_body}})
             if insert_requests:
                 r_ins = requests.post(
-                    batch_url, headers={"Authorization": f"Bearer {creds.token}"}, json={"requests": insert_requests}
+                    batch_url,
+                    headers={"Authorization": f"Bearer {creds.token}"},
+                    json={"requests": insert_requests},
+                    timeout=_REQUEST_TIMEOUT_SEC,
                 )
                 if r_ins.status_code != 200:
-                    raise RuntimeError(f"Slides insert error: {r_ins.text}")
+                    raise RuntimeError(f"Slides insert error HTTP {r_ins.status_code}")
 
             return {"status": "slide_created", "presentation_id": p_id, "slide_id": slide_obj_id, "title": s_title}
 
@@ -474,11 +473,12 @@ class GoogleSheetsMcpServer:
         elif method == "tools/call":
             t_name = params.get("name")
             args = params.get("arguments", {}) or {}
-            if not isinstance(t_name, str):
-                return make_error_response(req_id, -32602, "Invalid params: 'name' must be a string")
+            if not isinstance(t_name, str) or not isinstance(args, dict):
+                return make_error_response(
+                    req_id, -32602, "Invalid params: expected string 'name' and object 'arguments'"
+                )
             try:
-                loop = asyncio.get_running_loop()
-                res = await loop.run_in_executor(None, self.handle_tool_call, t_name, args)
+                res = await asyncio.to_thread(self.handle_tool_call, t_name, args)
                 return make_result_response(
                     req_id,
                     {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}]},
@@ -490,25 +490,8 @@ class GoogleSheetsMcpServer:
                 )
         return make_error_response(req_id, METHOD_NOT_FOUND, f"Unknown method: '{method}'")
 
-    async def run(self):
-        loop = asyncio.get_running_loop()
-        while True:
-            line = await loop.run_in_executor(None, sys.stdin.readline)
-            if not line:
-                break
-            line_str = line.strip()
-            if not line_str:
-                continue
-            try:
-                req = json.loads(line_str)
-                resp = await self.handle_request(req)
-                if resp is not None:
-                    sys.stdout.write(json.dumps(resp) + "\n")
-                    sys.stdout.flush()
-            except Exception as e:
-                err = make_error_response(None, PARSE_ERROR, str(e))
-                sys.stdout.write(json.dumps(err) + "\n")
-                sys.stdout.flush()
+    async def run(self) -> None:
+        await run_stdio_jsonrpc(self.handle_request)
 
 
 if __name__ == "__main__":

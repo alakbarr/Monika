@@ -1009,6 +1009,10 @@ class McpServerConfig(SubscriptableConfig):
     args: list[str] = Field(default_factory=list)
     env: dict[str, str] | None = None
     url: str | None = None
+    allow_local_mcp: bool = False
+    auth_token: SecretStr | None = None
+    proxy: str | None = None
+    timeout_seconds: float | None = Field(default=None, gt=0.0)
     description: str = ""
 
 

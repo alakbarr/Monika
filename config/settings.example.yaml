@@ -3258,9 +3258,9 @@ workspace:
     journal_path: "${EXCEL_JOURNAL_PATH:}" # Excel/CSV spreadsheet path (e.g. D:/ObsidianVault/Trading/journal.xlsx)
     sheet_name: ""                        # Blank for monthly tabs (e.g. 2026-09)
   google:
-    enabled: true
-    folder_id: "${GOOGLE_DRIVE_FOLDER_ID:15PKGN6q0UUab-2dc8AcAXMTG8L5jMRnd}"
-    user_email: "${GOOGLE_USER_EMAIL:asaifulakbarw@gmail.com}"
+    enabled: false
+    folder_id: "${GOOGLE_DRIVE_FOLDER_ID:}"
+    user_email: "${GOOGLE_USER_EMAIL:}"
 
 mcp:
   enabled: true
@@ -3279,7 +3279,7 @@ mcp:
         enabled: true
         transport: "stdio"
         command: "python"
-        args: ["-m", "monika.infrastructure.mcp.servers.filesystem_server"]
+        args: ["-m", "monika.infrastructure.mcp.servers.filesystem_server", "--read-only"]
         description: "Sandboxed read-only access to playbooks and trading files"
 
       web_fetch:
@@ -3294,9 +3294,8 @@ mcp:
         enabled: true
         transport: "stdio"
         command: "python"
-        args: ["-m", "monika.infrastructure.mcp.servers.filesystem_server"]
-        description: "Direct read/write access to Obsidian notes, markdown documents,
-          and local filesystem"
+        args: ["-m", "monika.infrastructure.mcp.servers.filesystem_server", "--read-only"]
+        description: "Sandboxed read-only workspace inspection for notes and documents"
 
       excel_tabular:
         enabled: true

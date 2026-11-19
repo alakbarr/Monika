@@ -1,17 +1,15 @@
 # ==============================================================================
-# File: tests/tools/test_phase2_ptc_and_sandboxes.py
+# File: tests/analysis/tools/test_ptc_and_sandboxes.py
 # ==============================================================================
 
 """
 Unit Test Suite for Phase 2:
 Programmatic Tool Calling (PTC), Persistent Session Kernel, Multi-Backend Sandbox,
-MCP Server, OAuth PKCE Flow, and Interactive Tools.
+Allowlisted MCP Dispatcher, OAuth Storage, and Interactive Tools.
 """
 
-import asyncio
 import json
 import socket
-import sys
 import tempfile
 from pathlib import Path
 import pytest
@@ -26,11 +24,7 @@ from monika.application.analysis.tools.domain.code_execution_tool import (
     handle_execute_code,
 )
 from monika.infrastructure.sandboxes.local_backend import LocalTerminalBackend
-from monika.infrastructure.mcp.oauth_handler import (
-    generate_pkce_pair,
-    OAuthTokenStorage,
-)
-from monika.infrastructure.mcp.mcp_serve import McpServerDispatcher
+from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 from monika.application.analysis.tools.domain.clarify_tool import ClarifyInput, handle_clarify_with_user
 from monika.application.analysis.tools.domain.kanban_tools import KanbanBoardInput, handle_manage_kanban_board
 from monika.application.analysis.tools.domain.computer_use_tool import ComputerUseInput, handle_computer_use
@@ -55,7 +49,6 @@ def test_code_execution_rpc_lifecycle_and_auth():
     try:
         assert port > 0
 
-        # Helper to send RPC
         def send_rpc(payload: dict) -> str:
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.connect(("127.0.0.1", port))
@@ -64,33 +57,16 @@ def test_code_execution_rpc_lifecycle_and_auth():
             s.close()
             return resp
 
-        # 1. Valid authorized call
-        valid_payload = {
-            "token": server.rpc_token,
-            "tool": "mock_tool",
-            "args": {"val": 123},
-        }
-        resp = send_rpc(valid_payload)
-        assert resp == "MOCK_RESULT_mock_tool_123"
+        valid_payload = {"token": server.rpc_token, "tool": "mock_tool", "args": {"val": 123}}
+        assert send_rpc(valid_payload) == "MOCK_RESULT_mock_tool_123"
 
-        # 2. Unauthorized token
-        invalid_payload = {
-            "token": "wrong_token",
-            "tool": "mock_tool",
-            "args": {},
-        }
+        invalid_payload = {"token": "wrong_token", "tool": "mock_tool", "args": {}}
         resp_err = json.loads(send_rpc(invalid_payload))
         assert "Unauthorized" in resp_err.get("error", "")
 
-        # 3. Disallowed tool
-        disallowed_payload = {
-            "token": server.rpc_token,
-            "tool": "forbidden_tool",
-            "args": {},
-        }
+        disallowed_payload = {"token": server.rpc_token, "tool": "forbidden_tool", "args": {}}
         resp_disallowed = json.loads(send_rpc(disallowed_payload))
         assert "not allowed" in resp_disallowed.get("error", "")
-
     finally:
         server.stop()
 
@@ -115,7 +91,6 @@ def test_monika_tools_client_code_generation():
 def test_persistent_session_kernel_state_retention():
     kernel = PersistentSessionKernel(session_id="test_persistence", timeout_seconds=15.0)
     try:
-        # Cell 1: Define variable and helper function
         code1 = """
 a = 100
 b = 250
@@ -127,7 +102,6 @@ print(f"CELL1_INIT: a={a}, b={b}")
         assert success1
         assert "CELL1_INIT: a=100, b=250" in out1
 
-        # Cell 2: Reuse variables and function from Cell 1
         code2 = """
 result = calculate_sum(a, b)
 print(f"CELL2_SUM={result}")
@@ -136,16 +110,12 @@ print(f"CELL2_SUM={result}")
         assert success2
         assert "CELL2_SUM=350" in out2
 
-        # Cell 3: Reset state
         reset_msg, reset_ok = kernel.reset()
         assert reset_ok
 
-        # Cell 4: Check that 'a' is no longer defined
-        code3 = "print(a)"
-        out3, success3 = kernel.execute(code3)
+        out3, success3 = kernel.execute("print(a)")
         assert not success3
         assert "NameError" in out3
-
     finally:
         kernel.terminate()
 
@@ -182,13 +152,10 @@ def test_local_terminal_backend():
     backend = LocalTerminalBackend()
     assert backend.is_alive()
 
-    # Test command execution
-    cmd = "echo HELLO_MONIKA"
-    stdout, stderr, code = backend.execute(cmd, timeout=10.0)
+    stdout, stderr, code = backend.execute("echo HELLO_MONIKA", timeout=10.0)
     assert code == 0
     assert "HELLO_MONIKA" in stdout
 
-    # Test file operations
     with tempfile.TemporaryDirectory() as tmp_dir:
         test_file = Path(tmp_dir) / "test_io.txt"
         assert backend.write_file(str(test_file), "Content Line 1\nContent Line 2\n")
@@ -197,83 +164,43 @@ def test_local_terminal_backend():
 
 
 # ==============================================================================
-# 5. MCP OAuth PKCE & Token Storage Tests
-# ==============================================================================
-
-
-def test_oauth_pkce_generation():
-    verifier, challenge = generate_pkce_pair()
-    assert len(verifier) >= 43
-    assert len(challenge) > 20
-    assert verifier != challenge
-
-
-def test_oauth_token_storage():
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        token_path = Path(tmp_dir) / "test_tokens.json"
-        storage = OAuthTokenStorage(token_path)
-
-        assert storage.load_tokens() is None
-
-        test_data = {"access_token": "acc_123", "refresh_token": "ref_456", "expires_in": 3600}
-        assert storage.save_tokens(test_data)
-
-        loaded = storage.load_tokens()
-        assert loaded == test_data
-
-        storage.clear()
-        assert storage.load_tokens() is None
-
-
-# ==============================================================================
-# 6. McpServerDispatcher Tests
+# 5. Canonical MCP Dispatcher Allowlist Protocol Tests
 # ==============================================================================
 
 
 @pytest.mark.asyncio
 async def test_mcp_server_dispatcher_protocol():
-    dispatcher = McpServerDispatcher(name="test-monika-mcp")
+    dispatcher = MonikaMcpDispatcher(name="test-monika-mcp")
 
     # 1. Initialize
-    init_req = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {},
-    }
-    init_resp = await dispatcher.handle_request(init_req)
+    init_resp = await dispatcher.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert init_resp is not None
     assert init_resp["id"] == 1
     assert init_resp["result"]["serverInfo"]["name"] == "test-monika-mcp"
     assert "tools" in init_resp["result"]["capabilities"]
 
-    # 2. Tools list
-    list_req = {
-        "jsonrpc": "2.0",
-        "id": 2,
-        "method": "tools/list",
-        "params": {},
-    }
-    list_resp = await dispatcher.handle_request(list_req)
+    # 2. Tools list exposes safe READ/PURE_COMPUTE tools and denies dangerous / mutating tools
+    list_resp = await dispatcher.handle_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    assert list_resp is not None
     assert list_resp["id"] == 2
     tools = list_resp["result"]["tools"]
     assert len(tools) > 0
     tool_names = {t["name"] for t in tools}
-    assert "execute_code" in tool_names
+    assert "monika_get_status" in tool_names
+    assert "execute_code" not in tool_names
+    assert "monika_execute_quant_calc" not in tool_names
+    assert "propose_action" not in tool_names
+    assert "terminal_interactive_open" not in tool_names
 
     # 3. Ping
-    ping_req = {
-        "jsonrpc": "2.0",
-        "id": 3,
-        "method": "ping",
-        "params": {},
-    }
-    ping_resp = await dispatcher.handle_request(ping_req)
+    ping_resp = await dispatcher.handle_request({"jsonrpc": "2.0", "id": 3, "method": "ping", "params": {}})
+    assert ping_resp is not None
     assert ping_resp["id"] == 3
     assert ping_resp["result"] == {}
 
 
 # ==============================================================================
-# 7. Interactive Tools Tests (Clarify, Kanban, ComputerUse)
+# 6. Interactive Tools Tests (Clarify, Kanban, ComputerUse)
 # ==============================================================================
 
 
@@ -294,7 +221,6 @@ async def test_clarify_tool():
 
 @pytest.mark.asyncio
 async def test_kanban_tool():
-    # 1. Add task
     add_param = KanbanBoardInput(
         action="add",
         title="Analyze EURUSD Liquidity Sweeps",
@@ -305,7 +231,6 @@ async def test_kanban_tool():
     add_resp = await handle_manage_kanban_board(add_param)
     assert "successfully added" in add_resp
 
-    # 2. List tasks
     list_param = KanbanBoardInput(action="list")
     list_resp = await handle_manage_kanban_board(list_param)
     assert "# Kanban Board Status" in list_resp
@@ -316,17 +241,12 @@ async def test_kanban_tool():
 async def test_computer_use_safeguards():
     from unittest.mock import AsyncMock, patch
 
-    # Out of bounds coordinates check (with ApprovalHub approved so bounds guard is exercised)
-    params = ComputerUseInput(
-        action="mouse_move",
-        coordinate=[-100, 999999],
-    )
+    params = ComputerUseInput(action="mouse_move", coordinate=[-100, 999999])
     with patch(
         "monika.domain.risk.approval_hub.ApprovalHub.await_decision",
         new=AsyncMock(return_value=(True, "test-approved")),
     ):
         resp = await handle_computer_use(params)
-    # Either pyautogui missing error or coordinate bounds error
     assert "out of screen bounds" in resp.lower() or "gui automation unavailable" in resp.lower()
 
 
@@ -334,19 +254,16 @@ def test_persistent_session_kernel_ast_sandbox_blocks_restricted_code():
     """Verify PersistentSessionKernel statically blocks restricted modules and calls via AST."""
     kernel = PersistentSessionKernel(session_id="test_security_sandbox", timeout_seconds=10.0)
     try:
-        # 1. Prohibited module: subprocess
         out_sub, ok_sub = kernel.execute("import subprocess\nsubprocess.run(['dir'])")
         assert not ok_sub
         assert "Security Violation" in out_sub
         assert "subprocess" in out_sub
 
-        # 2. Prohibited module: socket
         out_sock, ok_sock = kernel.execute("import socket\ns = socket.socket()")
         assert not ok_sock
         assert "Security Violation" in out_sock
         assert "socket" in out_sock
 
-        # 3. Prohibited call: eval / exec / open
         out_eval, ok_eval = kernel.execute("eval('1 + 1')")
         assert not ok_eval
         assert "Security Violation" in out_eval

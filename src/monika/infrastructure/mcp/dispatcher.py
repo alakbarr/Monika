@@ -1,47 +1,36 @@
 # ==============================================================================
-# File: analysis/mcp/dispatcher.py
+# File: infrastructure/mcp/dispatcher.py
 # Description: Unified Model Context Protocol (MCP) Server Dispatcher for Monika
-# Exposes both specialized quantitative trading tools and all registered
-# UnifiedToolRegistry tools to external AI assistants (Cursor, Claude, IDEs)
-# via JSON-RPC 2.0 over standard I/O and HTTP/SSE.
+# Exposes allowlisted read/pure-compute trading & analytics tools via JSON-RPC 2.0.
 # ==============================================================================
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-import sys
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel
-
+from monika.application.analysis.tools.tool_guardrails import ToolGuardrailController
+from monika.application.analysis.tools.unified_registry import unified_tool_registry
+from monika.core.security.tool_classification import is_external_mcp_safe
 from monika.infrastructure.mcp.protocol import (
-    INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
     LATEST_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
-    PARSE_ERROR,
     make_error_response,
     make_result_response,
+    run_stdio_jsonrpc,
 )
 from monika.infrastructure.mcp.server import MonikaMcpServer
-from monika.application.analysis.tools.tool_guardrails import ToolGuardrailController
-from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 logger = logging.getLogger("TradingAgent.MCP.Dispatcher")
 
 
 class MonikaMcpDispatcher:
-    """Unified MCP Server Dispatcher.
+    """Unified fail-closed MCP Server Dispatcher enforcing capability allowlisting."""
 
-    Serves both:
-    1. Built-in Quantitative Trading tools from MonikaMcpServer (positions, macro regime, calendar, playbooks).
-    2. Dynamic tools registered in UnifiedToolRegistry (Pydantic v2 schemas).
-    """
-
-    def __init__(self, settings: Optional[Dict[str, Any]] = None, name: str = "monika-agent", version: str = "1.0.0"):
+    def __init__(self, settings: Optional[Dict[str, Any]] = None, name: str = "monika-agent", version: str = "1.1.0"):
         self.settings = settings or {}
         self.name = name
         self.version = version
@@ -53,107 +42,103 @@ class MonikaMcpDispatcher:
             )
         )
 
+    def _is_quant_tool_exposed(self, q_tool: Dict[str, Any]) -> bool:
+        name = str(q_tool.get("name") or "")
+        return is_external_mcp_safe(
+            name,
+            category="CORE",
+            allow_developer_tools=self._allow_developer_tools,
+        )
+
     def _is_tool_exposed(self, tool_def: Any) -> bool:
-        if self._allow_developer_tools:
-            return True
         name = str(getattr(tool_def, "name", "") or "")
-        if name in {
-            "terminal",
-            "write_file",
-            "execute_code",
-            "run_saved_script",
-            "propose_action",
-            "patch",
-            "apply_file_patch",
-        }:
-            return False
-        return True
+        category = str(getattr(tool_def, "category", "") or "")
+        capability = getattr(tool_def, "capability", None)
+        return is_external_mcp_safe(
+            name,
+            category=category,
+            explicit=capability,
+            allow_developer_tools=self._allow_developer_tools,
+        )
 
     def get_tool_list(self) -> List[Dict[str, Any]]:
-        """Combine quant tool definitions and dynamic UnifiedToolRegistry tools."""
+        """Combine allowlisted quant tool definitions and allowlisted UnifiedToolRegistry tools."""
         combined_tools: Dict[str, Dict[str, Any]] = {}
 
-        # 1. Quant built-in tools
         for q_tool in self._quant_server.get_tool_definitions():
-            combined_tools[q_tool["name"]] = q_tool
+            if self._is_quant_tool_exposed(q_tool):
+                combined_tools[q_tool["name"]] = q_tool
 
-        # 2. Unified Tool Registry tools (excluding developer/mutating tools unless explicitly enabled)
         for t in unified_tool_registry.list_tools(only_available=True):
             if not self._is_tool_exposed(t):
                 continue
-            input_model = getattr(t, "input_model", None)
-            if (
-                input_model is not None
-                and isinstance(input_model, type)
-                and issubclass(input_model, BaseModel)
-                and input_model is not BaseModel
-            ):
+            if hasattr(t, "get_parameters_schema"):
                 try:
-                    schema = input_model.model_json_schema()
-                    schema.pop("title", None)
+                    schema = t.get_parameters_schema()
                 except Exception:
                     schema = {"type": "object", "properties": {}}
             else:
                 schema = {"type": "object", "properties": {}}
 
-            tool_def = {
+            combined_tools[t.name] = {
                 "name": t.name,
                 "description": t.description or f"Monika tool {t.name}",
                 "inputSchema": schema,
             }
-            combined_tools[t.name] = tool_def
 
         return list(combined_tools.values())
 
     async def handle_request(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Process incoming MCP JSON-RPC 2.0 request."""
+        if not isinstance(request, dict):
+            return make_error_response(None, INVALID_REQUEST, "JSON-RPC request must be an object")
+
         req_id = request.get("id")
         method = request.get("method")
         params = request.get("params", {}) or {}
 
         # Handle notifications (requests without id)
-        if req_id is None:
-            if method == "notifications/initialized":
-                logger.info("[MonikaMcpDispatcher] Client initialized.")
+        if req_id is None and method == "notifications/initialized":
+            logger.info("[MonikaMcpDispatcher] Client initialized.")
             return None
 
+        if not method:
+            return make_error_response(req_id, INVALID_REQUEST, "Missing method")
+
         if method == "initialize":
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
+            return make_result_response(
+                req_id,
+                {
                     "protocolVersion": LATEST_PROTOCOL_VERSION,
-                    "serverInfo": {
-                        "name": self.name,
-                        "version": self.version,
-                    },
-                    "capabilities": {
-                        "tools": {
-                            "listChanged": True,
-                        }
-                    },
+                    "serverInfo": {"name": self.name, "version": self.version},
+                    "capabilities": {"tools": {"listChanged": True}},
                 },
-            }
+            )
+
+        elif method == "ping":
+            return make_result_response(req_id, {})
 
         elif method == "tools/list":
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "result": {
-                    "tools": self.get_tool_list(),
-                },
-            }
+            return make_result_response(req_id, {"tools": self.get_tool_list()})
 
         elif method == "tools/call":
+            if not isinstance(params, dict):
+                return make_error_response(req_id, INVALID_PARAMS, "Invalid params object")
             tool_name = params.get("name", "")
             tool_args = params.get("arguments", {}) or {}
+            if not isinstance(tool_name, str) or not tool_name:
+                return make_error_response(req_id, INVALID_PARAMS, "Missing or invalid tool name")
+            if not isinstance(tool_args, dict):
+                return make_error_response(req_id, INVALID_PARAMS, "Tool arguments must be an object")
 
-            # Check if it's one of the dedicated quant tools
-            quant_tool_names = {t["name"] for t in self._quant_server.get_tool_definitions()}
-            if tool_name in quant_tool_names:
+            # 1. Check built-in quant tools (still gated through the allowlist)
+            quant_tools = {t["name"]: t for t in self._quant_server.get_tool_definitions()}
+            if tool_name in quant_tools:
+                if not self._is_quant_tool_exposed(quant_tools[tool_name]):
+                    return make_error_response(req_id, INVALID_PARAMS, f"Tool '{tool_name}' is restricted")
                 verdict = self._guardrails.validate_tool_call(
                     tool_name,
-                    tool_args if isinstance(tool_args, dict) else {},
+                    tool_args,
                     context={"is_admin": False, "source": "mcp_dispatcher"},
                 )
                 if not verdict.allowed:
@@ -163,20 +148,24 @@ class MonikaMcpDispatcher:
                         f"Guardrail blocked '{tool_name}': {verdict.reason}",
                     )
                 res = await self._quant_server.handle_request(request)
-                if hasattr(self._guardrails, "record_tool_call"):
-                    self._guardrails.record_tool_call(tool_name, tool_args if isinstance(tool_args, dict) else {})
+                self._guardrails.record_tool_call(tool_name, tool_args)
                 return res
 
-            # Check if it's in the UnifiedToolRegistry
+            # 2. Check UnifiedToolRegistry tools under strict capability allowlist
             t_def = unified_tool_registry.get_tool(tool_name)
-            if not t_def or not self._is_tool_exposed(t_def):
+            if not t_def:
                 return make_error_response(req_id, INVALID_PARAMS, f"Tool '{tool_name}' not found or restricted")
+            if not self._is_tool_exposed(t_def):
+                return make_error_response(
+                    req_id,
+                    INVALID_PARAMS,
+                    f"Guardrail blocked '{tool_name}': not found or restricted by external MCP policy",
+                )
 
             try:
-                call_args = tool_args if isinstance(tool_args, dict) else {}
                 verdict = self._guardrails.validate_tool_call(
                     tool_name,
-                    call_args,
+                    tool_args,
                     context={"is_admin": False, "source": "mcp_dispatcher"},
                 )
                 if not verdict.allowed:
@@ -187,11 +176,10 @@ class MonikaMcpDispatcher:
                     )
                 result = await unified_tool_registry.execute_tool(
                     tool_name,
-                    call_args,
+                    tool_args,
                     context={"is_admin": False, "source": "mcp_dispatcher"},
                 )
-                if hasattr(self._guardrails, "record_tool_call"):
-                    self._guardrails.record_tool_call(tool_name, call_args)
+                self._guardrails.record_tool_call(tool_name, tool_args)
 
                 return make_result_response(
                     req_id,
@@ -219,27 +207,6 @@ class MonikaMcpDispatcher:
         else:
             return make_error_response(req_id, METHOD_NOT_FOUND, f"Method '{method}' not found")
 
-    async def run_stdio(self):
-        """Runs standard I/O loop reading lines from stdin and writing JSON responses to stdout."""
-        loop = asyncio.get_running_loop()
-        while True:
-            line = await loop.run_in_executor(None, sys.stdin.readline)
-            if not line:
-                break
-
-            line_str = line.strip()
-            if not line_str:
-                continue
-
-            try:
-                req = json.loads(line_str)
-            except Exception as e:
-                err_resp = make_error_response(None, PARSE_ERROR, f"Invalid JSON: {e}")
-                sys.stdout.write(json.dumps(err_resp) + "\n")
-                sys.stdout.flush()
-                continue
-
-            resp = await self.handle_request(req)
-            if resp is not None:
-                sys.stdout.write(json.dumps(resp) + "\n")
-                sys.stdout.flush()
+    async def run_stdio(self) -> None:
+        """Runs standard I/O loop reading bounded JSON-RPC frames."""
+        await run_stdio_jsonrpc(self.handle_request)

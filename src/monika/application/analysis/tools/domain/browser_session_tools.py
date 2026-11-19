@@ -22,14 +22,17 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
-from monika.infrastructure.browser.playwright_controller import get_playwright_browser_controller
+from monika.infrastructure.browser.playwright_controller import (
+    BrowserSessionError,
+    get_playwright_browser_controller,
+)
 
 logger = logging.getLogger("TradingAgent.Tools.BrowserSession")
 
 
 class BrowserSessionNavigateInput(BaseModel):
     session_id: str = Field(..., description="Unique identifier of the persistent browser session.")
-    url: str = Field(..., description="Web URL or local file:// URI to load.")
+    url: str = Field(..., description="Public HTTP or HTTPS web URL to load.")
 
 
 class BrowserSessionClickInput(BaseModel):
@@ -60,9 +63,19 @@ async def handle_browser_session_navigate(
     params: BrowserSessionNavigateInput,
     context: Optional[Any] = None,
 ) -> str:
-    """Navigate to a web page or file URI and return a token-compressed semantic DOM snapshot."""
+    """Navigate to a public HTTP(S) web page and return a token-compressed semantic DOM snapshot."""
     controller = get_playwright_browser_controller()
-    snapshot = await controller.navigate(params.session_id, params.url)
+    try:
+        snapshot = await controller.navigate(params.session_id, params.url)
+    except BrowserSessionError as sec_err:
+        return json.dumps(
+            {
+                "status": "blocked",
+                "session_id": params.session_id,
+                "error": str(sec_err),
+            },
+            indent=2,
+        )
     return json.dumps(
         {
             "status": "ok",

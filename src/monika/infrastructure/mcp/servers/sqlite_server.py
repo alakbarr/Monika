@@ -1,45 +1,110 @@
 # ==============================================================================
-# File: analysis/mcp/servers/sqlite_server.py
-# Description: Free Built-in SQLite Metrics MCP Server (Read-only)
-# Exposes read-only SQLite database inspection over standard stdio JSON-RPC.
+# File: infrastructure/mcp/servers/sqlite_server.py
+# Description: Free Built-in SQLite Metrics MCP Server (Strictly Read-only)
+# Exposes kernel-authorizer-guarded SELECT inspection over stdio JSON-RPC.
 # ==============================================================================
+
+from __future__ import annotations
 
 import asyncio
 import json
-import sqlite3
-import sys
 from pathlib import Path
+import sqlite3
+import time
 from typing import Any, Dict, List, Optional
 
+from monika.core.paths import get_data_dir, get_repo_root, get_state_dir
+from monika.core.security.nt_guard import is_dangerous_nt_namespace
 from monika.infrastructure.mcp.protocol import (
-    INVALID_PARAMS,
-    INVALID_REQUEST,
     LATEST_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
-    PARSE_ERROR,
     make_error_response,
     make_result_response,
+    run_stdio_jsonrpc,
+)
+
+_MAX_LIMIT_ROWS = 100
+_MAX_QUERY_TIMEOUT_SEC = 3.0
+_MAX_OUTPUT_BYTES = 512 * 1024  # 512 KiB
+
+# Sensitive internal security/auth/cron SQLite DBs must never be exposed over generic SQLite MCP
+_FORBIDDEN_DB_NAMES = frozenset({"approvals.db", "webhook_nonces.db", "universal_cron.db"})
+
+# Allowlisted read-only SQLite scalar & aggregate functions (excludes zeroblob/randomblob/printf/load_extension)
+_SAFE_SQLITE_FUNCTIONS = frozenset(
+    {
+        "abs",
+        "avg",
+        "coalesce",
+        "count",
+        "date",
+        "datetime",
+        "group_concat",
+        "ifnull",
+        "iif",
+        "instr",
+        "json",
+        "json_array_length",
+        "json_extract",
+        "json_type",
+        "julianday",
+        "length",
+        "lower",
+        "ltrim",
+        "max",
+        "min",
+        "nullif",
+        "replace",
+        "round",
+        "rtrim",
+        "strftime",
+        "substr",
+        "substring",
+        "sum",
+        "time",
+        "total",
+        "trim",
+        "typeof",
+        "unicode",
+        "unixepoch",
+        "upper",
+    }
 )
 
 
-class SqliteMcpServer:
-    """Read-only SQLite MCP Server for checkpointer and metrics inspection."""
+def _readonly_authorizer(
+    action: int,
+    arg1: Optional[str],
+    arg2: Optional[str],
+    db_name: Optional[str],
+    trigger_name: Optional[str],
+) -> int:
+    """Strict SQLite kernel authorizer: SELECT + READ + allowlisted pure functions only."""
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ):
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_FUNCTION and arg2 and arg2.strip().lower() in _SAFE_SQLITE_FUNCTIONS:
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
 
-    def __init__(self):
+
+class SqliteMcpServer:
+    """Strictly read-only SQLite MCP Server protected by PRAGMA query_only + set_authorizer."""
+
+    def __init__(self) -> None:
         self.name = "sqlite-metrics-server"
-        self.version = "1.0.0"
+        self.version = "1.1.0"
 
     def get_tool_definitions(self) -> List[Dict[str, Any]]:
         return [
             {
                 "name": "sqlite_list_tables",
-                "description": "List all tables and row counts in a local SQLite database.",
+                "description": "List all tables and row counts in an allowed local SQLite database.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "db_path": {
                             "type": "string",
-                            "description": "Optional path to SQLite db (defaults to checkpointer or data db).",
+                            "description": "Optional path to an allowed SQLite db under DATA_DIR or workspace.",
                         }
                     },
                     "required": [],
@@ -47,21 +112,21 @@ class SqliteMcpServer:
             },
             {
                 "name": "sqlite_read_query",
-                "description": "Execute a strictly read-only SELECT query against a local SQLite database.",
+                "description": "Execute a strictly read-only SELECT query against an allowed local SQLite database.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "query": {
                             "type": "string",
-                            "description": "SQL SELECT query to execute (must start with SELECT or PRAGMA).",
+                            "description": "Read-only SQL SELECT query (no PRAGMA, ATTACH, or mutating statements).",
                         },
                         "db_path": {
                             "type": "string",
-                            "description": "Optional path to SQLite db.",
+                            "description": "Optional path to an allowed SQLite db.",
                         },
                         "limit": {
                             "type": "integer",
-                            "description": "Maximum rows to return (default 50).",
+                            "description": "Maximum rows to return (1..100, default 50).",
                         },
                     },
                     "required": ["query"],
@@ -69,76 +134,100 @@ class SqliteMcpServer:
             },
         ]
 
-    def _get_default_db(self) -> str:
-        from monika.core.paths import get_repo_root
+    def _get_default_db(self) -> Path:
+        data_dir = get_data_dir().resolve()
+        state_dir = get_state_dir().resolve()
+        repo_root = get_repo_root().resolve()
 
-        root = get_repo_root()
-        chk = root / "checkpoints.db"
-        if chk.exists():
-            return str(chk)
-        data_db = root / "data" / "monika.db"
-        if data_db.exists():
-            return str(data_db)
-        # Search for any .db in repo root or data
-        for d in root.glob("*.db"):
-            return str(d)
-        for d in (root / "data").glob("*.db"):
-            return str(d)
-        return str(data_db)
+        candidates = [
+            state_dir / "harness_state.db",
+            state_dir / "session_db.sqlite",
+            data_dir / "monika.db",
+            repo_root / "checkpoints.db",
+        ]
+        for cand in candidates:
+            if cand.exists() and cand.name.lower() not in _FORBIDDEN_DB_NAMES:
+                return cand
+        for base in (state_dir, data_dir):
+            for db_file in sorted(base.glob("*.db")) + sorted(base.glob("*.sqlite")):
+                if db_file.name.lower() not in _FORBIDDEN_DB_NAMES:
+                    return db_file
+        return data_dir / "monika.db"
+
+    def _resolve_db_path(self, raw_db_path: Optional[str]) -> Path:
+        data_root = get_data_dir().resolve()
+        repo_root = get_repo_root().resolve()
+        if not raw_db_path:
+            p = self._get_default_db().resolve()
+        else:
+            cleaned = str(raw_db_path).strip()
+            if not cleaned or is_dangerous_nt_namespace(cleaned):
+                raise PermissionError("Access denied: invalid SQLite db_path.")
+            cand = Path(cleaned)
+            p = (data_root / cand).resolve() if not cand.is_absolute() else cand.resolve()
+
+        if not (p.is_relative_to(data_root) or p.is_relative_to(repo_root)):
+            raise PermissionError("Access denied: db_path is outside allowed DATA_DIR and workspace roots.")
+        if p.name.lower() in _FORBIDDEN_DB_NAMES:
+            raise PermissionError(f"Access denied: security-sensitive database '{p.name}' is forbidden.")
+        if p.suffix.lower() not in (".db", ".sqlite", ".sqlite3"):
+            raise PermissionError("Access denied: target must be a .db/.sqlite file.")
+        return p
+
+    def _open_readonly_connection(self, db_path: Path) -> sqlite3.Connection:
+        db_uri = db_path.resolve().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(db_uri, uri=True, timeout=2.0)
+        # Apply PRAGMA query_only BEFORE installing the strict authorizer (which blocks PRAGMAs)
+        conn.execute("PRAGMA query_only = ON;")
+        deadline = time.monotonic() + _MAX_QUERY_TIMEOUT_SEC
+
+        def _progress() -> int:
+            return 1 if time.monotonic() > deadline else 0
+
+        conn.set_progress_handler(_progress, 50_000)
+        conn.set_authorizer(_readonly_authorizer)
+        return conn
 
     def handle_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> Any:
-        from monika.core.paths import get_repo_root
-
-        root = get_repo_root().resolve()
-        raw_db_path = arguments.get("db_path")
-        if raw_db_path:
-            p = Path(raw_db_path).resolve()
-            if not p.is_relative_to(root):
-                raise PermissionError(f"Access denied: db_path '{raw_db_path}' is outside workspace root.")
-            db_path = str(p)
-        else:
-            db_path = self._get_default_db()
-
-        db_uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+        db_path = self._resolve_db_path(arguments.get("db_path"))
+        if not db_path.exists():
+            raise FileNotFoundError(f"SQLite database not found: {db_path.name}")
 
         if tool_name == "sqlite_list_tables":
-            conn = sqlite3.connect(db_uri, uri=True)
+            conn = self._open_readonly_connection(db_path)
             try:
                 cursor = conn.cursor()
                 cursor.execute("SELECT name FROM sqlite_master WHERE type='table';")
                 tables = [r[0] for r in cursor.fetchall()]
-                results = {}
+                results: Dict[str, int] = {}
                 for t in tables:
                     clean_t = str(t).replace('"', '""')
                     cursor.execute(f'SELECT count(*) FROM "{clean_t}"')
-                    results[t] = cursor.fetchone()[0]
-                return {"database": db_path, "tables": results}
+                    results[str(t)] = int(cursor.fetchone()[0])
+                return {"database": db_path.name, "tables": results}
             finally:
                 conn.close()
 
         elif tool_name == "sqlite_read_query":
-            query = arguments.get("query", "").strip()
-            # Enforce read-only safety
-            normalized_q = query.upper()
-            if not (
-                normalized_q.startswith("SELECT")
-                or normalized_q.startswith("PRAGMA")
-                or normalized_q.startswith("EXPLAIN")
-            ):
-                raise PermissionError("Only SELECT and PRAGMA read-only queries are permitted.")
-            for forbid in ["INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "CREATE", "ATTACH", "DETACH"]:
-                if forbid in normalized_q.split():
-                    raise PermissionError(f"Disallowed mutating keyword: {forbid}")
+            query = str(arguments.get("query", "") or "").strip()
+            if not query:
+                raise ValueError("'query' is required")
+            if ";" in query.rstrip(";"):
+                raise PermissionError("Multiple SQL statements are not permitted.")
+            limit = max(1, min(int(arguments.get("limit", 50)), _MAX_LIMIT_ROWS))
 
-            limit = min(int(arguments.get("limit", 50)), 100)
-            conn = sqlite3.connect(db_uri, uri=True)
+            conn = self._open_readonly_connection(db_path)
             try:
                 cursor = conn.cursor()
                 cursor.execute(query)
                 cols = [desc[0] for desc in cursor.description] if cursor.description else []
                 rows = cursor.fetchmany(limit)
                 records = [dict(zip(cols, r)) for r in rows]
-                return {"rows_returned": len(records), "records": records}
+                payload = {"rows_returned": len(records), "records": records}
+                serialized = json.dumps(payload, default=str)
+                if len(serialized.encode("utf-8")) > _MAX_OUTPUT_BYTES:
+                    raise ValueError(f"Query output exceeds maximum {_MAX_OUTPUT_BYTES} byte limit.")
+                return payload
             finally:
                 conn.close()
 
@@ -167,13 +256,15 @@ class SqliteMcpServer:
         elif method == "tools/call":
             t_name = params.get("name")
             args = params.get("arguments", {}) or {}
-            if not isinstance(t_name, str):
-                return make_error_response(req_id, -32602, "Invalid params: 'name' must be a string")
+            if not isinstance(t_name, str) or not isinstance(args, dict):
+                return make_error_response(
+                    req_id, -32602, "Invalid params: expected string 'name' and object 'arguments'"
+                )
             try:
-                res = self.handle_tool_call(t_name, args)
+                res = await asyncio.to_thread(self.handle_tool_call, t_name, args)
                 return make_result_response(
                     req_id,
-                    {"content": [{"type": "text", "text": json.dumps(res, indent=2)}]},
+                    {"content": [{"type": "text", "text": json.dumps(res, indent=2, default=str)}]},
                 )
             except Exception as e:
                 return make_result_response(
@@ -182,25 +273,8 @@ class SqliteMcpServer:
                 )
         return make_error_response(req_id, METHOD_NOT_FOUND, f"Unknown method: '{method}'")
 
-    async def run(self):
-        loop = asyncio.get_running_loop()
-        while True:
-            line = await loop.run_in_executor(None, sys.stdin.readline)
-            if not line:
-                break
-            line_str = line.strip()
-            if not line_str:
-                continue
-            try:
-                req = json.loads(line_str)
-                resp = await self.handle_request(req)
-                if resp is not None:
-                    sys.stdout.write(json.dumps(resp) + "\n")
-                    sys.stdout.flush()
-            except Exception as e:
-                err = make_error_response(None, PARSE_ERROR, str(e))
-                sys.stdout.write(json.dumps(err) + "\n")
-                sys.stdout.flush()
+    async def run(self) -> None:
+        await run_stdio_jsonrpc(self.handle_request)
 
 
 if __name__ == "__main__":

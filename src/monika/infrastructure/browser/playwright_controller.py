@@ -8,11 +8,19 @@ import importlib
 import inspect
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
 from monika.infrastructure.browser.ssrf_proxy import SSRFEnforcingProxy
 
 logger = logging.getLogger("TradingAgent.Infrastructure.Browser.Playwright")
+
+_ALLOWED_BROWSER_SCHEMES = frozenset({"http", "https"})
+_MAX_SESSIONS = 16
+_DOM_OP_TIMEOUT_SECONDS = 10.0
 
 _ARIA_REF_PATTERN = re.compile(r"^@?(e\d+)$")
 _ARIA_DISCOVERY_JS = """
@@ -75,11 +83,50 @@ class PlaywrightUnavailableError(RuntimeError):
     """Raised fail-closed when Playwright or a live browser session is unavailable."""
 
 
+class BrowserSessionError(SSRFViolationError):
+    """Raised fail-closed when a browser session URL violates zero-trust navigation policy."""
+
+
+async def _validate_browser_url(url: str) -> str:
+    """Enforce unconditional HTTP(S)-only scheme & SSRF validation on browser URLs."""
+    cleaned = (url or "").strip()
+    if not cleaned:
+        raise BrowserSessionError("Empty browser navigation URL rejected.")
+    parsed = urlparse(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in _ALLOWED_BROWSER_SCHEMES:
+        raise BrowserSessionError(
+            f"Unsupported browser URI scheme '{scheme}'. Only public http/https URLs are permitted."
+        )
+    try:
+        return await async_validate_request_url(cleaned)
+    except SSRFViolationError as exc:
+        raise BrowserSessionError(str(exc)) from exc
+
+
+async def _ssrf_route_guard(route: Any) -> None:
+    """Intercept subresource/navigation requests inside Playwright contexts and block non-HTTP(S) or private IPs."""
+    req = getattr(route, "request", None)
+    req_url = str(getattr(req, "url", "") or "")
+    parsed = urlparse(req_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in _ALLOWED_BROWSER_SCHEMES:
+        await route.abort("blockedbyclient")
+        return
+    try:
+        await async_validate_request_url(req_url)
+    except SSRFViolationError:
+        await route.abort("blockedbyclient")
+        return
+    await route.continue_()
+
+
 class PlaywrightBrowserController:
-    """Real Playwright browser session controller for interactive click and type actions."""
+    """Real Playwright browser session controller with strict zero-trust SSRF & schema isolation."""
 
     def __init__(self) -> None:
         self._pages: Dict[str, Any] = {}
+        self._session_last_used: Dict[str, float] = {}
         self._session_aria_selectors: Dict[str, Dict[str, str]] = {}
         self._playwright: Any = None
         self._browser: Any = None
@@ -89,7 +136,11 @@ class PlaywrightBrowserController:
     async def _ensure_browser(self) -> Any:
         async with self._browser_lock:
             if self._browser is not None:
-                return self._browser
+                is_connected_fn = getattr(self._browser, "is_connected", None)
+                if callable(is_connected_fn) and not is_connected_fn():
+                    await self._reset_browser_unlocked()
+                else:
+                    return self._browser
             try:
                 pw_async = importlib.import_module("playwright.async_api")
             except ImportError as exc:
@@ -102,24 +153,61 @@ class PlaywrightBrowserController:
             self._playwright = await pw_async.async_playwright().start()
             self._browser = await self._playwright.chromium.launch(
                 headless=True,
-                args=["--disable-webrtc", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
+                args=[
+                    "--disable-webrtc",
+                    "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                    "--proxy-bypass-list=<-loopback>",
+                ],
                 proxy={
                     "server": self._proxy.proxy_url,
                     "username": self._proxy.username,
                     "password": self._proxy.password,
+                    "bypass": "<-loopback>",
                 },
             )
             return self._browser
 
+    async def _reset_browser_unlocked(self) -> None:
+        self._pages.clear()
+        self._session_last_used.clear()
+        self._session_aria_selectors.clear()
+        if self._browser is not None:
+            try:
+                await self._browser.close()
+            except Exception:
+                pass
+            self._browser = None
+        if self._playwright is not None:
+            try:
+                await self._playwright.stop()
+            except Exception:
+                pass
+            self._playwright = None
+
     async def get_or_open_page(self, session_id: str, url: Optional[str] = None) -> Any:
+        validated_url: Optional[str] = None
+        if url is not None:
+            validated_url = await _validate_browser_url(url)
+
         page = self._pages.get(session_id)
         if page is None:
+            if len(self._pages) >= _MAX_SESSIONS and self._session_last_used:
+                oldest_sid = min(self._session_last_used, key=lambda k: self._session_last_used[k])
+                await self.close_session(oldest_sid)
+
             browser = await self._ensure_browser()
-            context = await browser.new_context()
+            context = await browser.new_context(
+                service_workers="block",
+                accept_downloads=False,
+            )
+            if hasattr(context, "route"):
+                await context.route("**/*", _ssrf_route_guard)
             page = await context.new_page()
             self._pages[session_id] = page
-        if url:
-            await page.goto(url, wait_until="domcontentloaded", timeout=15000)
+
+        self._session_last_used[session_id] = time.monotonic()
+        if validated_url:
+            await page.goto(validated_url, wait_until="domcontentloaded", timeout=15000)
         return page
 
     def resolve_selector(self, session_id: str, selector: str) -> str:
@@ -140,6 +228,7 @@ class PlaywrightBrowserController:
             raise PlaywrightUnavailableError(
                 f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
             )
+        self._session_last_used[session_id] = time.monotonic()
         target_selector = self.resolve_selector(session_id, selector)
         await page.click(target_selector, timeout=10000)
         return True
@@ -150,12 +239,14 @@ class PlaywrightBrowserController:
             raise PlaywrightUnavailableError(
                 f"No active Playwright page for session '{session_id}'. Call navigate() with Playwright first."
             )
+        self._session_last_used[session_id] = time.monotonic()
         target_selector = self.resolve_selector(session_id, selector)
         await page.fill(target_selector, text, timeout=10000)
         return True
 
     async def close_session(self, session_id: str) -> bool:
         page = self._pages.pop(session_id, None)
+        self._session_last_used.pop(session_id, None)
         self._session_aria_selectors.pop(session_id, None)
         if page is None:
             return False
@@ -169,21 +260,11 @@ class PlaywrightBrowserController:
         """Close all pages, Chromium browser, Playwright driver, and SSRF proxy."""
         for sid in list(self._pages.keys()):
             await self.close_session(sid)
-        if self._browser is not None:
-            try:
-                await self._browser.close()
-            except Exception:
-                pass
-            self._browser = None
-        if self._playwright is not None:
-            try:
-                await self._playwright.stop()
-            except Exception:
-                pass
-            self._playwright = None
-        if self._proxy is not None:
-            await self._proxy.stop()
-            self._proxy = None
+        async with self._browser_lock:
+            await self._reset_browser_unlocked()
+            if self._proxy is not None:
+                await self._proxy.stop()
+                self._proxy = None
 
     @staticmethod
     def build_aria_refs(elements: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -201,9 +282,10 @@ class PlaywrightBrowserController:
             self._session_aria_selectors[session_id] = {}
             return []
         try:
-            raw_elements = page.evaluate(_ARIA_DISCOVERY_JS)
-            if inspect.isawaitable(raw_elements):
-                raw_elements = await raw_elements
+            async with asyncio.timeout(_DOM_OP_TIMEOUT_SECONDS):
+                raw_elements = page.evaluate(_ARIA_DISCOVERY_JS)
+                if inspect.isawaitable(raw_elements):
+                    raw_elements = await raw_elements
         except Exception as exc:
             logger.debug(f"[Playwright] Interactive DOM extraction skipped for '{session_id}': {exc}")
             self._session_aria_selectors[session_id] = {}
@@ -211,7 +293,14 @@ class PlaywrightBrowserController:
         if not isinstance(raw_elements, list):
             self._session_aria_selectors[session_id] = {}
             return []
-        normalized_inputs = [el for el in raw_elements if isinstance(el, dict)]
+        normalized_inputs: List[Dict[str, Any]] = []
+        for el in raw_elements:
+            if not isinstance(el, dict):
+                continue
+            item = dict(el)
+            if "label" in item and isinstance(item["label"], str):
+                item["label"] = PromptInjectionScanner.sanitize_or_block(item["label"], source="browser_dom_label")
+            normalized_inputs.append(item)
         refs = self.build_aria_refs(normalized_inputs)
         selector_map: Dict[str, str] = {}
         for item in refs:
@@ -225,21 +314,32 @@ class PlaywrightBrowserController:
         return refs
 
     async def _build_snapshot(self, session_id: str, page: Any, default_url: str = "") -> BrowserPageSnapshot:
-        """Build a semantic snapshot with populated ARIA refs for an active page."""
-        title = await page.title() if hasattr(page, "title") else ""
-        text = await page.inner_text("body") if hasattr(page, "inner_text") else ""
+        """Build a semantic snapshot with sanitized DOM text and populated ARIA refs."""
+        title = ""
+        text = ""
+        if hasattr(page, "title"):
+            async with asyncio.timeout(_DOM_OP_TIMEOUT_SECONDS):
+                raw_title = await page.title()
+                title = PromptInjectionScanner.sanitize_or_block(str(raw_title or ""), source="browser_title")
+        if hasattr(page, "inner_text"):
+            async with asyncio.timeout(_DOM_OP_TIMEOUT_SECONDS):
+                raw_text = await page.inner_text("body")
+                text = PromptInjectionScanner.sanitize_or_block(
+                    str(raw_text or "")[:4000],
+                    source="browser_dom",
+                )
         aria_refs = await self._extract_aria_refs(session_id, page)
         return BrowserPageSnapshot(
             url=getattr(page, "url", default_url) or default_url,
-            title=str(title or ""),
+            title=title,
             status_code=200,
-            text_excerpt=str(text or "")[:4000],
+            text_excerpt=text[:4000],
             interactive_elements_count=len(aria_refs),
             aria_refs=aria_refs,
         )
 
     async def navigate(self, session_id: str, url: str) -> BrowserPageSnapshot:
-        """Navigate session page to `url` and return a semantic snapshot."""
+        """Validate `url`, navigate session page to it, and return a semantic snapshot."""
         page = await self.get_or_open_page(session_id, url=url)
         return await self._build_snapshot(session_id, page, default_url=url)
 
@@ -248,6 +348,7 @@ class PlaywrightBrowserController:
         page = self._pages.get(session_id)
         if page is None:
             return None
+        self._session_last_used[session_id] = time.monotonic()
         return await self._build_snapshot(session_id, page, default_url="")
 
 

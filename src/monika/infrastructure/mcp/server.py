@@ -1,53 +1,51 @@
 # ==============================================================================
-# File: analysis/mcp/server.py
+# File: infrastructure/mcp/server.py
 # Description: Monika Model Context Protocol (MCP) Server
-# Exposes Monika quantitative trading intelligence, metrics, and playbooks
-# to external AI assistants (Claude, Cursor, Antigravity) over standard stdio JSON-RPC.
+# Exposes read-only Monika quantitative trading intelligence and playbooks.
 # ==============================================================================
+
+from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import sys
 from typing import Any, Dict, List, Optional
 
 from monika.infrastructure.mcp.protocol import (
-    INTERNAL_ERROR,
     INVALID_PARAMS,
     INVALID_REQUEST,
     LATEST_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
-    PARSE_ERROR,
     make_error_response,
     make_result_response,
+    run_stdio_jsonrpc,
 )
 
 logger = logging.getLogger("TradingAgent.MCP.Server")
 
 
 class MonikaMcpServer:
-    """Standard Model Context Protocol (MCP) server for Monika trading agent."""
+    """Read-only Model Context Protocol (MCP) server for Monika trading intelligence."""
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None):
         self.settings = settings or {}
         self.server_name = "monika-trading-server"
-        self.server_version = "1.0.0"
+        self.server_version = "1.1.0"
 
     def get_tool_definitions(self) -> List[Dict[str, Any]]:
-        """Returns MCP-compliant tool definitions."""
+        """Returns MCP-compliant strictly read-only quantitative tool definitions."""
         return [
             {
                 "name": "monika_get_status",
-                "description": "Get current Monika system runtime status, kill-switch status, execution mode, and active position counts.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {},
-                    "required": [],
-                },
+                "description": (
+                    "Get current Monika system runtime status, kill-switch status, "
+                    "execution mode, and active position counts."
+                ),
+                "inputSchema": {"type": "object", "properties": {}, "required": []},
             },
             {
                 "name": "monika_get_open_positions",
-                "description": "List all active open paper and real MT5 trading positions with current floating PnL and risk metrics.",
+                "description": ("List active open paper and real MT5 trading positions with lots and risk metrics."),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -63,11 +61,7 @@ class MonikaMcpServer:
             {
                 "name": "monika_get_macro_regime",
                 "description": "Retrieve current detected macro regime, VIX zone, and active market chronicles.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {},
-                    "required": [],
-                },
+                "inputSchema": {"type": "object", "properties": {}, "required": []},
             },
             {
                 "name": "monika_get_economic_calendar",
@@ -77,7 +71,7 @@ class MonikaMcpServer:
                     "properties": {
                         "hours_ahead": {
                             "type": "integer",
-                            "description": "Hours ahead to inspect (default: 24).",
+                            "description": "Hours ahead to inspect (1..168, default: 24).",
                         },
                         "impact_filter": {
                             "type": "string",
@@ -90,12 +84,8 @@ class MonikaMcpServer:
             },
             {
                 "name": "monika_list_playbooks",
-                "description": "List all institutional trading playbooks and crystallized tactical skills available in Monika.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {},
-                    "required": [],
-                },
+                "description": "List all institutional trading playbooks and crystallized tactical skills in Monika.",
+                "inputSchema": {"type": "object", "properties": {}, "required": []},
             },
             {
                 "name": "monika_get_playbook",
@@ -105,7 +95,7 @@ class MonikaMcpServer:
                     "properties": {
                         "name": {
                             "type": "string",
-                            "description": "Exact name of the playbook (e.g. 'central_banks_framework', 'smc_ict_playbook', 'eurusd_playbook').",
+                            "description": "Exact name of the playbook (e.g. 'central_banks_framework').",
                         }
                     },
                     "required": ["name"],
@@ -113,31 +103,20 @@ class MonikaMcpServer:
             },
             {
                 "name": "monika_search_session_memory",
-                "description": "Search local session transcripts, agent reflections, and tool records using SQLite FTS5 with CJK support.",
+                "description": "Search local session transcripts and tool records using SQLite FTS5.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "query": {"type": "string", "description": "Search keyword or natural language query."},
-                        "limit": {"type": "integer", "description": "Maximum records to return (default: 5)."},
+                        "limit": {"type": "integer", "description": "Maximum records to return (1..50, default: 5)."},
                     },
                     "required": ["query"],
-                },
-            },
-            {
-                "name": "monika_execute_quant_calc",
-                "description": "Execute Python quantitative calculations, technical indicators, or math in Tier 1 sandbox.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "code": {"type": "string", "description": "Python math or indicator calculation snippet."},
-                    },
-                    "required": ["code"],
                 },
             },
         ]
 
     async def handle_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
-        """Dispatches an MCP tool call to Monika's internal services."""
+        """Dispatches a read-only MCP quantitative tool call to Monika services."""
         if tool_name == "monika_get_status":
             from sqlalchemy import select
 
@@ -156,7 +135,6 @@ class MonikaMcpServer:
                         .scalars()
                         .all()
                     )
-
                     return {
                         "kill_switch": cfg_map.get("kill_switch") == "true",
                         "system_paused": cfg_map.get("system_paused") == "true",
@@ -166,7 +144,7 @@ class MonikaMcpServer:
                         "mode": self.settings.get("trading", {}).get("mode", "paper"),
                     }
             except Exception as e:
-                logger.warning(f"[MCP] DB unavailable for monika_get_status: {e}")
+                logger.warning(f"[MCP] DB unavailable for monika_get_status (fail-closed): {e}")
                 return {
                     "kill_switch": True,
                     "system_paused": True,
@@ -183,9 +161,11 @@ class MonikaMcpServer:
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import PaperTradeRecord, Position
 
-            mode = arguments.get("mode", "all")
-            positions_data = []
+            mode = str(arguments.get("mode", "all") or "all").strip().lower()
+            if mode not in ("all", "real", "paper"):
+                raise ValueError(f"Invalid mode '{mode}': expected 'all', 'real', or 'paper'.")
 
+            positions_data: List[Dict[str, Any]] = []
             async with get_session() as session:
                 if mode in ("all", "real"):
                     real_rows = (
@@ -218,7 +198,8 @@ class MonikaMcpServer:
                                 "ticket": p.id,
                                 "symbol": p.symbol,
                                 "direction": p.direction,
-                                "volume": getattr(p, "risk_pct", 0.0),
+                                "volume": getattr(p, "requested_lot", None),
+                                "risk_pct": getattr(p, "risk_pct", 0.0),
                                 "open_price": p.entry_price,
                                 "sl": p.stop_loss,
                                 "tp": p.take_profit,
@@ -241,8 +222,11 @@ class MonikaMcpServer:
             from monika.application.analysis.tools.handlers.macro_tools import handle_get_economic_calendar
             from monika.infrastructure.database.db import get_session
 
+            safe_args = dict(arguments)
+            if "hours_ahead" in safe_args and safe_args["hours_ahead"] is not None:
+                safe_args["hours_ahead"] = max(1, min(int(safe_args["hours_ahead"]), 168))
             async with get_session() as session:
-                return await handle_get_economic_calendar(arguments, session=session)
+                return await handle_get_economic_calendar(safe_args, session=session)
 
         elif tool_name == "monika_list_playbooks":
             from monika.application.analysis.tools.handlers.skills_tools import handle_skills_list
@@ -252,40 +236,34 @@ class MonikaMcpServer:
         elif tool_name == "monika_get_playbook":
             from monika.application.analysis.tools.handlers.skills_tools import handle_skill_view
 
-            return await handle_skill_view({"skill_name": arguments.get("name", "")})
+            return await handle_skill_view({"skill_name": str(arguments.get("name", "") or "")})
 
         elif tool_name == "monika_search_session_memory":
             from monika.infrastructure.database.fts5_cjk import Fts5SessionSearch
             from monika.infrastructure.database.session_db_wal import SessionDbWal
 
-            wal = SessionDbWal()
-            try:
-                conn = wal.get_connection()
-                fts = Fts5SessionSearch(conn)
-                query = arguments.get("query", "")
-                limit = int(arguments.get("limit", 5))
-                results = fts.search(query=query, limit=limit)
-                return {"results": results}
-            finally:
-                wal.close()
+            query = str(arguments.get("query", "") or "")
+            limit = max(1, min(int(arguments.get("limit", 5)), 50))
 
-        elif tool_name == "monika_execute_quant_calc":
-            from monika.application.analysis.tools.environments.tier1_inprocess import Tier1InProcessEnvironment
+            def _run_fts() -> List[Any]:
+                wal = SessionDbWal()
+                try:
+                    conn = wal.get_connection()
+                    fts = Fts5SessionSearch(conn)
+                    return fts.search(query=query, limit=limit)
+                finally:
+                    wal.close()
 
-            env = Tier1InProcessEnvironment()
-            code = arguments.get("code", "")
-            outcome = await env.run_python_code(code)
-            return {
-                "exit_code": outcome.exit_code,
-                "stdout": outcome.stdout,
-                "stderr": outcome.stderr,
-                "execution_time_ms": outcome.execution_time_ms,
-            }
+            results = await asyncio.to_thread(_run_fts)
+            return {"results": results}
 
         raise ValueError(f"Unknown MCP tool: '{tool_name}'")
 
     async def handle_request(self, req: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Handles a single JSON-RPC / MCP request dictionary."""
+        if not isinstance(req, dict):
+            return make_error_response(None, INVALID_REQUEST, "JSON-RPC request must be an object")
+
         req_id = req.get("id")
         method = req.get("method")
         params = req.get("params", {}) or {}
@@ -298,32 +276,29 @@ class MonikaMcpServer:
                 req_id,
                 {
                     "protocolVersion": LATEST_PROTOCOL_VERSION,
-                    "capabilities": {
-                        "tools": {"listChanged": False},
-                    },
-                    "serverInfo": {
-                        "name": self.server_name,
-                        "version": self.server_version,
-                    },
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": self.server_name, "version": self.server_version},
                 },
             )
 
         elif method == "notifications/initialized":
-            # Initialized notification from client, no response needed for notifications
             return None
 
         elif method == "ping":
             return make_result_response(req_id, {})
 
         elif method == "tools/list":
-            tools = self.get_tool_definitions()
-            return make_result_response(req_id, {"tools": tools})
+            return make_result_response(req_id, {"tools": self.get_tool_definitions()})
 
         elif method == "tools/call":
+            if not isinstance(params, dict):
+                return make_error_response(req_id, INVALID_PARAMS, "Invalid params object")
             tool_name = params.get("name")
             arguments = params.get("arguments", {}) or {}
-            if not tool_name:
+            if not tool_name or not isinstance(tool_name, str):
                 return make_error_response(req_id, INVALID_PARAMS, "Missing tool name in tools/call")
+            if not isinstance(arguments, dict):
+                return make_error_response(req_id, INVALID_PARAMS, "Tool arguments must be an object")
 
             try:
                 result = await self.handle_tool_call(tool_name, arguments)
@@ -346,51 +321,22 @@ class MonikaMcpServer:
                     req_id,
                     {
                         "isError": True,
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": f"Error: {str(e)}",
-                            }
-                        ],
+                        "content": [{"type": "text", "text": f"Error: {str(e)}"}],
                     },
                 )
 
         else:
             return make_error_response(req_id, METHOD_NOT_FOUND, f"Method '{method}' not found")
 
-    async def run_stdio(self):
-        """Runs standard I/O loop reading lines from stdin and writing JSON responses to stdout."""
-        loop = asyncio.get_running_loop()
-        while True:
-            line = await loop.run_in_executor(None, sys.stdin.readline)
-            if not line:
-                break
-
-            line_str = line.strip()
-            if not line_str:
-                continue
-
-            try:
-                req = json.loads(line_str)
-            except Exception as e:
-                err_resp = make_error_response(None, PARSE_ERROR, f"Invalid JSON: {e}")
-                sys.stdout.write(json.dumps(err_resp) + "\n")
-                sys.stdout.flush()
-                continue
-
-            resp = await self.handle_request(req)
-            if resp is not None:
-                sys.stdout.write(json.dumps(resp) + "\n")
-                sys.stdout.flush()
+    async def run_stdio(self) -> None:
+        """Runs standard I/O loop using the bounded shared JSON-RPC frame handler."""
+        await run_stdio_jsonrpc(self.handle_request)
 
 
-def run_mcp_server(settings: Optional[Dict[str, Any]] = None):
-    """Entrypoint function to run Monika MCP Server over stdio."""
+def run_mcp_server(settings: Optional[Dict[str, Any]] = None) -> None:
+    """Entrypoint function to run the capability-allowlisted Monika MCP dispatcher over stdio."""
     from monika.core.platform import run_async
+    from monika.infrastructure.mcp.dispatcher import MonikaMcpDispatcher
 
-    server = MonikaMcpServer(settings=settings)
-    run_async(server.run_stdio())
-
-
-if __name__ == "__main__":
-    run_mcp_server()
+    dispatcher = MonikaMcpDispatcher(settings=settings)
+    run_async(dispatcher.run_stdio())

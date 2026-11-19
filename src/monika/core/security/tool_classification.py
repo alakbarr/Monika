@@ -624,3 +624,228 @@ def is_tool_error_payload(res: Any) -> bool:
             ("[error]", "[blocked]", "[failed", "[rejected", "error:", "exit code ", "tool execution failed:")
         )
     return False
+
+
+_EXTERNAL_MCP_HARD_DENY_EXACT: FrozenSet[str] = frozenset(
+    {
+        "monika_execute_quant_calc",
+        "execute_code",
+        "execute_analysis_code",
+        "execute_python_code",
+        "terminal",
+        "handle_terminal",
+        "run_terminal_command",
+        "process_manage",
+        "save_script",
+        "run_saved_script",
+        "computer_use",
+        "browser",
+        "browse_web_page",
+        "web_search",
+        "read_url",
+        "fetch_web_page",
+        "web_fetch",
+        "search_academic",
+        "search_academic_papers",
+        "create_skill",
+        "skill_manage",
+        "update_config_parameter",
+        "restart_mt5_service",
+        "restart_service",
+        "update_config",
+        "capture_terminal_screenshot",
+        "capture_mt5_chart_screenshot",
+        "manage_todo",
+        "todo_write",
+        "manage_kanban_board",
+        "update_kanban_board",
+        "create_board_task",
+        "claim_board_task",
+        "complete_board_task",
+        "list_board_tasks",
+        "enter_plan_mode",
+        "plan_enter",
+        "exit_plan_mode",
+        "propose_plan",
+        "clarify_with_user",
+        "ask_clarification",
+        "ask_question",
+        "present_deliverables",
+        "update_scratchpad",
+        "delegate_tool",
+        "delegate_task",
+        "spawn_subagent",
+    }
+)
+
+_EXTERNAL_MCP_HOST_INTERNAL_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "read_file",
+        "view_file",
+        "inspect_file",
+        "list_dir",
+        "search_files",
+        "list_directory",
+        "grep_search",
+        "search_code",
+        "read_database_records",
+        "inspect_database_schema",
+        "lsp_query",
+        "retrieve_spilled_context",
+        "read_scratchpad",
+        "list_saved_scripts",
+    }
+)
+
+_PURE_COMPUTE_TOOL_NAMES: FrozenSet[str] = frozenset(
+    {
+        "calculate_position_size",
+        "calculate_margin",
+        "simulate_price_shock",
+        "run_walk_forward_analysis",
+        "run_parameter_plateau_optimization",
+        "trigger_market_scan",
+    }
+)
+
+_READ_TOOL_PREFIXES: Tuple[str, ...] = (
+    "get_",
+    "list_",
+    "view_",
+    "search_",
+    "inspect_",
+    "check_",
+    "monika_get_",
+    "monika_list_",
+    "monika_search_",
+)
+
+
+def resolve_tool_capability(
+    name: str,
+    category: Optional[str] = None,
+    explicit: Optional[ToolCapability] = None,
+) -> ToolCapability:
+    """Resolve a deterministic fail-closed ToolCapability for any tool lacking explicit metadata."""
+    if explicit is not None:
+        return explicit
+
+    clean = (name or "").strip().lower()
+    if not clean:
+        return ToolCapability.ADMIN_CONTROL
+
+    if is_broker_write_tool(clean) or clean in MUTATING_ACTIONS_MAP:
+        return ToolCapability.BROKER_WRITE
+
+    if clean in {
+        "update_config_parameter",
+        "restart_mt5_service",
+        "restart_service",
+        "update_config",
+        "process_manage",
+    }:
+        return ToolCapability.ADMIN_CONTROL
+
+    if clean in {"create_skill", "skill_manage"}:
+        return ToolCapability.ADMIN_CONTROL
+
+    if clean == "computer_use" or "screenshot" in clean:
+        return ToolCapability.CUA_INPUT
+
+    canon_cat = normalize_tool_category(category or "", tool_name=clean)
+
+    if canon_cat == ToolCategory.EXECUTION.value:
+        return ToolCapability.BROKER_WRITE
+    if canon_cat == ToolCategory.CUA.value:
+        return ToolCapability.CUA_INPUT
+    if canon_cat in {ToolCategory.WEB.value, ToolCategory.SEARCH.value, ToolCategory.BROWSER.value} or (
+        clean.startswith("browser")
+        or clean in {"web_search", "read_url", "fetch_web_page", "web_fetch", "search_academic"}
+    ):
+        return ToolCapability.EXTERNAL_NET
+
+    if (
+        clean in FILE_WRITE_TOOLS
+        or clean
+        in {
+            "remove_file",
+            "delete_file",
+            "save_script",
+            "execute_code",
+            "execute_analysis_code",
+            "terminal",
+            "monika_execute_quant_calc",
+        }
+        or clean.startswith("terminal_interactive")
+        or canon_cat == ToolCategory.SHELL.value
+    ):
+        return ToolCapability.WORKSPACE_WRITE
+
+    if clean in _PURE_COMPUTE_TOOL_NAMES or any(tok in clean for tok in ("calculate", "simulate", "compute")):
+        return ToolCapability.PURE_COMPUTE
+
+    if (
+        clean in AUDITED_PARALLEL_SAFE_READ_TOOLS
+        or clean in _EXTERNAL_MCP_HOST_INTERNAL_TOOLS
+        or clean in {"skills_list", "skill_view", "search_historical_memories"}
+        or clean.startswith(_READ_TOOL_PREFIXES)
+        or canon_cat
+        in {
+            ToolCategory.TECHNICAL.value,
+            ToolCategory.MACRO.value,
+            ToolCategory.SENTIMENT.value,
+            ToolCategory.POSITION.value,
+            ToolCategory.MEMORY.value,
+        }
+    ):
+        if clean.startswith(("monika_get_", "monika_list_", "monika_search_")) or not is_mutating_mcp_tool(clean):
+            return ToolCapability.READ
+
+    if clean.startswith("mcp_"):
+        return ToolCapability.EXTERNAL_NET if is_mutating_mcp_tool(clean) else ToolCapability.READ
+
+    return ToolCapability.ADMIN_CONTROL
+
+
+def is_external_mcp_safe(
+    name: str,
+    category: Optional[str] = None,
+    explicit: Optional[ToolCapability] = None,
+    *,
+    allow_developer_tools: bool = False,
+) -> bool:
+    """
+    Fail-closed capability allowlist for tools exposed over external MCP servers/dispatchers.
+    Default exposes strictly market/analytics READ and PURE_COMPUTE tools and never exposes
+    broker mutations, host shells, RCE sandboxes, host FS/DB/LSP inspection, or external web tools.
+    """
+    clean = (name or "").strip().lower()
+    if not clean:
+        return False
+
+    if (
+        clean in _EXTERNAL_MCP_HARD_DENY_EXACT
+        or clean.startswith(("terminal_interactive", "browser_", "mcp_", "propose_", "submit_", "close_", "modify_"))
+        or is_broker_write_tool(clean, explicit)
+        or clean in MUTATING_ACTIONS_MAP
+    ):
+        return False
+
+    cap = resolve_tool_capability(clean, category=category, explicit=explicit)
+    if cap in {
+        ToolCapability.BROKER_WRITE,
+        ToolCapability.ADMIN_CONTROL,
+        ToolCapability.CUA_INPUT,
+        ToolCapability.EXTERNAL_NET,
+    }:
+        return False
+
+    if allow_developer_tools:
+        if clean in {"read_database_records", "inspect_database_schema", "lsp_query", "run_saved_script"}:
+            return False
+        return cap in {ToolCapability.READ, ToolCapability.PURE_COMPUTE, ToolCapability.WORKSPACE_WRITE}
+
+    if clean in _EXTERNAL_MCP_HOST_INTERNAL_TOOLS:
+        return False
+
+    return cap in PTC_ALLOWED_CAPABILITIES

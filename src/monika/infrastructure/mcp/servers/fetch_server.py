@@ -1,52 +1,48 @@
 # ==============================================================================
-# File: analysis/mcp/servers/fetch_server.py
+# File: infrastructure/mcp/servers/fetch_server.py
 # Description: Free Built-in Web Fetcher MCP Server
-# Extracts clean text/markdown from public HTTP/HTTPS URLs over stdio JSON-RPC.
+# Extracts clean text from public HTTP/HTTPS URLs using SSRFPinningResolver.
 # ==============================================================================
 
-import asyncio
+from __future__ import annotations
+
 import json
 import re
-import sys
-import urllib.parse
-import urllib.request
 from typing import Any, Dict, List, Optional
+import urllib.parse
 
-from monika.core.security.ssrf_guard import validate_request_url
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.core.security.ssrf_guard import async_validate_request_url
 from monika.infrastructure.mcp.protocol import (
-    INVALID_REQUEST,
     LATEST_PROTOCOL_VERSION,
     METHOD_NOT_FOUND,
-    PARSE_ERROR,
     make_error_response,
     make_result_response,
+    run_stdio_jsonrpc,
 )
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+_MAX_FETCH_BYTES = 2 * 1024 * 1024
+_MAX_CHARS_CAP = 12_000
+_ALLOWED_MIME_PREFIXES = ("text/", "application/json", "application/xml", "application/xhtml+xml")
 
 
-def validate_safe_url(url: str) -> None:
-    """Validate that the URL does not resolve to private, loopback, or cloud metadata IPs."""
-    parsed = urllib.parse.urlparse(url)
+async def validate_safe_url(url: str) -> str:
+    """Validate that the URL uses http/https and resolves strictly to public IP space."""
+    parsed = urllib.parse.urlparse((url or "").strip())
     if parsed.scheme.lower() not in ("http", "https"):
         raise ValueError("URL must start with http:// or https://")
     if not parsed.hostname:
         raise ValueError("URL must include a valid hostname")
-    validate_request_url(url)
-
-
-class SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Enforces SSRF validation on every redirect location."""
-
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
-        validate_safe_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+    return await async_validate_request_url(url)
 
 
 class FetchMcpServer:
-    """Free web page text extraction MCP server."""
+    """Zero-trust public web page text extraction MCP server."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.name = "web-fetch-server"
-        self.version = "1.0.0"
+        self.version = "1.1.0"
 
     def get_tool_definitions(self) -> List[Dict[str, Any]]:
         return [
@@ -56,14 +52,8 @@ class FetchMcpServer:
                 "inputSchema": {
                     "type": "object",
                     "properties": {
-                        "url": {
-                            "type": "string",
-                            "description": "HTTP or HTTPS URL to fetch.",
-                        },
-                        "max_chars": {
-                            "type": "integer",
-                            "description": "Maximum characters to return (default 4000).",
-                        },
+                        "url": {"type": "string", "description": "HTTP or HTTPS URL to fetch."},
+                        "max_chars": {"type": "integer", "description": "Max characters (100..12000, default 4000)."},
                     },
                     "required": ["url"],
                 },
@@ -77,21 +67,30 @@ class FetchMcpServer:
         text = re.sub(r"\s+", " ", text).strip()
         return text
 
-    def handle_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> Any:
+    async def handle_tool_call(self, tool_name: str, arguments: Dict[str, Any]) -> Any:
         if tool_name == "fetch_url_text":
-            url = arguments.get("url", "").strip()
-            max_chars = min(int(arguments.get("max_chars", 4000)), 12000)
-            validate_safe_url(url)
+            url = str(arguments.get("url", "") or "").strip()
+            max_chars = max(100, min(int(arguments.get("max_chars", 4000)), _MAX_CHARS_CAP))
+            safe_url = await validate_safe_url(url)
 
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Monika/1.0"},
+            status, content_type, body = await HttpClientFactory.get_instance().fetch_public_url(
+                safe_url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Monika/1.1"},
+                max_bytes=_MAX_FETCH_BYTES,
+                max_redirects=5,
+                timeout_seconds=15.0,
             )
-            opener = urllib.request.build_opener(SafeRedirectHandler)
-            with opener.open(req, timeout=10) as response:
-                html = response.read().decode("utf-8", errors="replace")
-                cleaned = self._clean_html(html)
-                return {"url": url, "length": len(cleaned), "content": cleaned[:max_chars]}
+            if status >= 400:
+                raise RuntimeError(f"HTTP error {status} fetching URL")
+
+            ct_clean = content_type.split(";", 1)[0].strip().lower()
+            if ct_clean and not ct_clean.startswith(_ALLOWED_MIME_PREFIXES):
+                raise ValueError(f"Unsupported MIME content type '{ct_clean}' for text extraction")
+
+            raw_text = body.decode("utf-8", errors="replace")
+            cleaned = self._clean_html(raw_text)
+            sanitized = PromptInjectionScanner.sanitize_or_block(cleaned[:max_chars], source="mcp_fetch")
+            return {"url": safe_url, "length": len(sanitized), "content": sanitized[:max_chars]}
 
         raise ValueError(f"Unknown tool: '{tool_name}'")
 
@@ -118,10 +117,12 @@ class FetchMcpServer:
         elif method == "tools/call":
             t_name = params.get("name")
             args = params.get("arguments", {}) or {}
-            if not isinstance(t_name, str):
-                return make_error_response(req_id, -32602, "Invalid params: 'name' must be a string")
+            if not isinstance(t_name, str) or not isinstance(args, dict):
+                return make_error_response(
+                    req_id, -32602, "Invalid params: expected string 'name' and object 'arguments'"
+                )
             try:
-                res = self.handle_tool_call(t_name, args)
+                res = await self.handle_tool_call(t_name, args)
                 return make_result_response(
                     req_id,
                     {"content": [{"type": "text", "text": json.dumps(res, indent=2)}]},
@@ -133,27 +134,12 @@ class FetchMcpServer:
                 )
         return make_error_response(req_id, METHOD_NOT_FOUND, f"Unknown method: '{method}'")
 
-    async def run(self):
-        loop = asyncio.get_running_loop()
-        while True:
-            line = await loop.run_in_executor(None, sys.stdin.readline)
-            if not line:
-                break
-            line_str = line.strip()
-            if not line_str:
-                continue
-            try:
-                req = json.loads(line_str)
-                resp = await self.handle_request(req)
-                if resp is not None:
-                    sys.stdout.write(json.dumps(resp) + "\n")
-                    sys.stdout.flush()
-            except Exception as e:
-                err = make_error_response(None, PARSE_ERROR, str(e))
-                sys.stdout.write(json.dumps(err) + "\n")
-                sys.stdout.flush()
+    async def run(self) -> None:
+        await run_stdio_jsonrpc(self.handle_request)
 
 
 if __name__ == "__main__":
+    import asyncio
+
     server = FetchMcpServer()
     asyncio.run(server.run())
