@@ -9,14 +9,20 @@ import glob
 import sys
 import types
 import importlib.util
+import warnings
+import sqlite3
 from typing import Any
 from datetime import datetime, timezone, timedelta
+from alembic import command, op as _real_alembic_op  # noqa: F401
+from alembic.config import Config
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy import select
 
 from monika.infrastructure.database.models import (
     Base,
+    Order,
     TradeOutcome,
     AssetAnalysis,
     Position,
@@ -25,7 +31,7 @@ from monika.infrastructure.database.models import (
     PrescreenLog,
     CandidateLesson,
 )
-import monika.application.benchmark.db_models
+import monika.application.benchmark.db_models  # noqa: F401
 
 
 def _ensure_mock_alembic():
@@ -78,187 +84,117 @@ def test_alembic_migration_chain_continuity():
 
     assert len(visited) == len(nodes), f"Broken chain! Total nodes: {len(nodes)}, Visited in sequence: {len(visited)}"
     assert visited[0] == "t1a2b3c4d5e6", f"Expected root revision to be t1a2b3c4d5e6, got {visited[0]}"
-    assert visited[-1] == "0022_add_strategy_attribution_and_slot_scope", (
-        f"Expected head revision to be 0022_add_strategy_attribution_and_slot_scope, got {visited[-1]}"
+    assert visited[-1] == "0023_harden_schema_parity_and_64bit_tickets", (
+        f"Expected head revision to be 0023_harden_schema_parity_and_64bit_tickets, got {visited[-1]}"
     )
 
 
-def test_schema_completeness_all_models():
-    """Verify that 100% of all 42 tables and columns in Base.metadata are covered across migrations."""
-    _ensure_mock_alembic()
-    tables = {}
+def _make_alembic_config(db_path) -> Config:
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+    cfg = Config(os.path.join(repo_root, "alembic.ini"))
+    cfg.set_main_option(
+        "script_location",
+        os.path.join(repo_root, "src", "monika", "infrastructure", "database", "migrations"),
+    )
+    cfg.attributes["sqlalchemy_url"] = f"sqlite+aiosqlite:///{db_path.as_posix()}"
+    cfg.attributes["configure_logger"] = False
+    return cfg
 
-    class MockBatchOp:
-        def __init__(self, table_name):
-            self.table_name = table_name
 
-        def __enter__(self):
-            return self
+def test_schema_completeness_all_models(tmp_path):
+    """Gate 10: Run real Alembic upgrade head -> schema/index/FK parity -> populated downgrade guard -> base -> head."""
+    db_path = tmp_path / "alembic_gate10.db"
+    cfg = _make_alembic_config(db_path)
 
-        def __exit__(self, exc_type, exc_val, exc_tb):
-            pass
+    with warnings.catch_warnings(record=True) as recorded_warnings:
+        warnings.simplefilter("always", sa.exc.SAWarning)
+        command.upgrade(cfg, "head")
 
-        def add_column(self, column):
-            tables.setdefault(self.table_name, {})[column.name] = str(column.type)
-
-        def drop_column(self, col_name):
-            if self.table_name in tables and col_name in tables[self.table_name]:
-                del tables[self.table_name][col_name]
-
-        def alter_column(self, col_name, new_column_name=None, type_=None, **kw):
-            if self.table_name in tables and col_name in tables[self.table_name]:
-                val = tables[self.table_name].pop(col_name)
-                target = new_column_name if new_column_name else col_name
-                tables[self.table_name][target] = str(type_) if type_ is not None else val
-
-        def create_foreign_key(self, *a, **kw):
-            pass
-
-        def create_unique_constraint(self, *a, **kw):
-            pass
-
-        def drop_constraint(self, *a, **kw):
-            pass
-
-    class MockOp:
-        @staticmethod
-        def f(name):
-            return name
-
-        @staticmethod
-        def get_bind():
-            class MockDialect:
-                name = "postgresql"
-
-            class MockConn:
-                dialect = MockDialect()
-
-                def execute(self, stmt):
-                    pass
-
-            return MockConn()
-
-        @staticmethod
-        def create_table(table_name, *columns, **kw):
-            cols = {}
-            for col in columns:
-                if isinstance(col, sa.Column):
-                    cols[col.name] = str(col.type)
-            tables[table_name] = cols
-
-        @staticmethod
-        def drop_table(table_name, **kw):
-            tables.pop(table_name, None)
-
-        @staticmethod
-        def add_column(table_name, column, **kw):
-            tables.setdefault(table_name, {})[column.name] = str(column.type)
-
-        @staticmethod
-        def drop_column(table_name, col_name, **kw):
-            if table_name in tables and col_name in tables[table_name]:
-                del tables[table_name][col_name]
-
-        @staticmethod
-        def alter_column(table_name, col_name, new_column_name=None, **kw):
-            if table_name in tables and col_name in tables[table_name]:
-                val = tables[table_name].pop(col_name)
-                target = new_column_name if new_column_name else col_name
-                tables[table_name][target] = val
-
-        @staticmethod
-        def create_index(*a, **kw):
-            pass
-
-        @staticmethod
-        def drop_index(*a, **kw):
-            pass
-
-        @staticmethod
-        def create_unique_constraint(*a, **kw):
-            pass
-
-        @staticmethod
-        def drop_constraint(*a, **kw):
-            pass
-
-        @staticmethod
-        def create_foreign_key(*a, **kw):
-            pass
-
-        @staticmethod
-        def batch_alter_table(table_name, **kw):
-            return MockBatchOp(table_name)
-
-        @staticmethod
-        def execute(sql, **kw):
-            if isinstance(sql, str) and "drop table if exists" in sql.lower():
-                for part in sql.split():
-                    if part.lower() not in ("drop", "table", "if", "exists", "cascade", ";") and not part.endswith(
-                        "CASCADE"
-                    ):
-                        tables.pop(part.replace(";", "").strip(), None)
-
-    candidates = [
-        os.path.join(os.path.dirname(__file__), "../../src/monika/infrastructure/database/migrations/versions"),
-        os.path.join(os.path.dirname(__file__), "../../database/migrations/versions"),
+    sa_warnings = [
+        w
+        for w in recorded_warnings
+        if issubclass(w.category, sa.exc.SAWarning)
+        and "Skipped unsupported reflection of expression-based index" not in str(w.message)
     ]
-    migrations_dir = next((c for c in candidates if os.path.exists(c)), candidates[0])
-    migration_files = [f for f in glob.glob(os.path.join(migrations_dir, "*.py")) if not f.endswith("__init__.py")]
-    nodes = {}
-    for f in migration_files:
-        spec = importlib.util.spec_from_file_location("mig_mod_" + os.path.basename(f)[:-3], f)
-        assert spec is not None and spec.loader is not None
-        mod: Any = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        nodes[mod.revision] = {"down": mod.down_revision, "mod": mod}
-
-    curr = "t1a2b3c4d5e6"
-    while curr:
-        mod = nodes[curr]["mod"]
-        setattr(mod, "op", MockOp)
-
-        def mock_insp(conn):
-            class MockInsp:
-                def get_table_names(self):
-                    return list(tables.keys())
-
-                def get_columns(self, t_name):
-                    return [{"name": c} for c in tables.get(t_name, {})]
-
-                def get_indexes(self, t_name):
-                    return []
-
-                def get_foreign_keys(self, t_name):
-                    return []
-
-                def get_unique_constraints(self, t_name):
-                    return []
-
-            return MockInsp()
-
-        sa.inspect = mock_insp
-        mod.upgrade()
-        next_rev = None
-        for rev, data in nodes.items():
-            if data["down"] == curr:
-                next_rev = rev
-                break
-        curr = next_rev
-
-    model_tables = Base.metadata.tables
-    diff1 = set(model_tables.keys()) - set(tables.keys())
-    diff2 = set(tables.keys()) - set(model_tables.keys())
-    assert len(tables) == len(model_tables), (
-        f"Mismatch table counts: {len(tables)} vs {len(model_tables)}. In models not in mig: {diff1}, In mig not in models: {diff2}"
+    assert not sa_warnings, (
+        f"Unexpected SQLAlchemy warnings during upgrade head: {[str(w.message) for w in sa_warnings]}"
     )
 
-    for t_name, table in model_tables.items():
-        assert t_name in tables, f"Table {t_name} is in models.py but missing in migrations!"
-        m_cols = set(table.columns.keys())
-        db_cols = set(tables[t_name].keys())
-        missing = m_cols - db_cols
-        assert not missing, f"Table {t_name} has missing columns in migrations: {missing}"
+    sync_engine = sa.create_engine(f"sqlite:///{db_path.as_posix()}")
+    try:
+        insp = sa.inspect(sync_engine)
+        db_tables = set(insp.get_table_names()) - {"alembic_version"}
+        model_tables = Base.metadata.tables
+
+        diff1 = set(model_tables.keys()) - db_tables
+        diff2 = db_tables - set(model_tables.keys())
+        assert not diff1 and not diff2, (
+            f"Table mismatch between Base.metadata and Alembic head. In models only: {diff1}, In DB only: {diff2}"
+        )
+
+        with sqlite3.connect(db_path) as raw_conn:
+            for t_name, table in model_tables.items():
+                db_cols = {c["name"] for c in insp.get_columns(t_name)}
+                m_cols = set(table.columns.keys())
+                missing_cols = m_cols - db_cols
+                assert not missing_cols, f"Table {t_name} missing columns after Alembic head: {missing_cols}"
+
+                db_indexes = {
+                    row[0]
+                    for row in raw_conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?",
+                        (t_name,),
+                    ).fetchall()
+                    if isinstance(row[0], str)
+                }
+                m_indexes = {idx.name for idx in table.indexes if idx.name}
+                missing_indexes = m_indexes - db_indexes
+                assert not missing_indexes, f"Table {t_name} missing indexes after Alembic head: {missing_indexes}"
+
+            fk_errors = raw_conn.execute("PRAGMA foreign_key_check").fetchall()
+            assert fk_errors == [], f"PRAGMA foreign_key_check failed: {fk_errors}"
+
+            ver = raw_conn.execute("SELECT version_num FROM alembic_version").fetchone()
+            assert ver is not None and ver[0] == "0023_harden_schema_parity_and_64bit_tickets"
+
+            # Verify 64-bit ticket storage (> 2**32) and PARTIALLY_FILLED partial unique index enforcement
+            raw_conn.execute(
+                "INSERT INTO orders (id, client_order_id, symbol, order_type, direction, requested_price, "
+                "slippage_pips, requested_volume, filled_volume, status, replay_policy, mt5_ticket, "
+                "is_paper, source_strategy_id, created_at, updated_at) "
+                "VALUES ('ORD_TEST_1', 'CID_TEST_1', 'XAUUSD', 'MARKET', 'BUY', 2600.0, 0.0, 0.1, 0.0, "
+                "'PARTIALLY_FILLED', 'never', 5000000001, 1, 'strat_a', '2026-11-19T00:00:00Z', '2026-11-19T00:00:00Z')"
+            )
+            with pytest.raises(sqlite3.IntegrityError):
+                raw_conn.execute(
+                    "INSERT INTO orders (id, client_order_id, symbol, order_type, direction, requested_price, "
+                    "slippage_pips, requested_volume, filled_volume, status, replay_policy, mt5_ticket, "
+                    "is_paper, source_strategy_id, created_at, updated_at) "
+                    "VALUES ('ORD_TEST_2', 'CID_TEST_2', 'XAUUSD', 'MARKET', 'BUY', 2601.0, 0.0, 0.1, 0.0, "
+                    "'PENDING_SUBMIT', 'never', 5000000002, 1, 'strat_a', '2026-11-19T00:00:00Z', '2026-11-19T00:00:00Z')"
+                )
+            raw_conn.commit()
+    finally:
+        sync_engine.dispose()
+
+    # 0023 downgrade must fail closed if >32-bit mt5_ticket exists
+    with pytest.raises(RuntimeError, match="32-bit"):
+        command.downgrade(cfg, "0022_add_strategy_attribution_and_slot_scope")
+
+    # Clear >32-bit ticket row and test full populated downgrade to base and re-upgrade to head
+    with sqlite3.connect(db_path) as raw_conn:
+        raw_conn.execute("UPDATE orders SET mt5_ticket = 12345 WHERE mt5_ticket = 5000000001")
+        raw_conn.commit()
+
+    command.downgrade(cfg, "base")
+    sync_engine_base = sa.create_engine(f"sqlite:///{db_path.as_posix()}")
+    try:
+        remaining = set(sa.inspect(sync_engine_base).get_table_names()) - {"alembic_version"}
+        assert remaining == set(), f"Tables leaked after downgrade base: {remaining}"
+    finally:
+        sync_engine_base.dispose()
+
+    command.upgrade(cfg, "head")
 
 
 @pytest.mark.asyncio

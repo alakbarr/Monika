@@ -10,7 +10,11 @@ Verifies:
 """
 
 import pytest
-from sqlalchemy import inspect
+from datetime import datetime, timezone
+from sqlalchemy import inspect, select, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from monika.infrastructure.database import db as db_mod
 from monika.infrastructure.database.models import (
     Base,
     AssetAnalysis,
@@ -115,3 +119,81 @@ class TestForeignKeyIntegrity:
             assert fk.ondelete.upper() == "CASCADE", (
                 f"Expected {table_name}.{col_name} to use ON DELETE CASCADE, got {fk.ondelete}"
             )
+
+
+class TestRuntimeForeignKeyEnforcement:
+    """Verifies that runtime SQLite connections enforce PRAGMA foreign_keys=ON, CASCADE, and SET NULL."""
+
+    @pytest.mark.asyncio
+    async def test_runtime_engine_enforces_foreign_keys_cascade_and_set_null(self, tmp_path, monkeypatch):
+        db_file = tmp_path / "fk_runtime.db"
+        monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}")
+        await db_mod.close_db()
+
+        try:
+            eng = db_mod.get_engine()
+            async with eng.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+                fk_state = (await conn.execute(text("PRAGMA foreign_keys"))).scalar_one()
+                assert fk_state == 1
+
+            maker = async_sessionmaker(bind=eng, class_=AsyncSession, expire_on_commit=False)
+            async with maker() as session:
+                assert (await session.execute(text("PRAGMA foreign_keys"))).scalar_one() == 1
+                analysis = AssetAnalysis(
+                    symbol="XAUUSD",
+                    generated_at=datetime.now(timezone.utc),
+                    decision="buy",
+                    confidence=0.8,
+                )
+                session.add(analysis)
+                await session.flush()
+
+                trigger = TradeTrigger(
+                    asset_analysis_id=analysis.id,
+                    trigger_type="price_level",
+                    condition_json='{"price": 2600.0}',
+                )
+                pos = Position(
+                    symbol="XAUUSD",
+                    direction="buy",
+                    volume=0.1,
+                    entry_price=2600.0,
+                    analysis_id=analysis.id,
+                    is_paper=True,
+                    status="open",
+                )
+                session.add_all([trigger, pos])
+                await session.flush()
+                pos_id = pos.id
+                trig_id = trigger.id
+
+                # Invalid foreign key insert must fail closed via IntegrityError
+                with pytest.raises(IntegrityError):
+                    async with session.begin_nested():
+                        session.add(
+                            OrderEvent(
+                                order_id="NON_EXISTENT_ORDER_999",
+                                from_status="PENDING",
+                                to_status="SUBMITTED",
+                            )
+                        )
+                        await session.flush()
+
+                # Deleting parent AssetAnalysis must CASCADE delete TradeTrigger and SET NULL on Position
+                await session.delete(analysis)
+                await session.flush()
+                session.expire_all()
+
+                remaining_trig = (
+                    await session.execute(select(TradeTrigger).where(TradeTrigger.id == trig_id))
+                ).scalar_one_or_none()
+                preserved_pos = (
+                    await session.execute(select(Position).where(Position.id == pos_id))
+                ).scalar_one_or_none()
+
+                assert remaining_trig is None
+                assert preserved_pos is not None
+                assert preserved_pos.analysis_id is None
+        finally:
+            await db_mod.close_db()
