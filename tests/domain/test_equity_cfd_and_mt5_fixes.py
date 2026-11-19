@@ -333,7 +333,12 @@ async def test_broker_adapters_url_quote_partial_fill_and_equity_leverage():
             return False
 
     adapter = MT5RemoteGatewayAdapter(gateway_url="http://127.0.0.1:8080")
-    with patch("aiohttp.ClientSession", return_value=FakeSess()):
+    fake_factory = MagicMock()
+    fake_factory.get_session = AsyncMock(return_value=FakeSess())
+    with patch(
+        "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance",
+        return_value=fake_factory,
+    ):
         tick = await adapter.get_tick("#ABBV")
         assert tick["bid"] == 180.0
     assert called_urls == ["http://127.0.0.1:8080/tick/%23ABBV"]

@@ -23,8 +23,8 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 
 
 @pytest.mark.asyncio
-async def test_mt5_close_position_requote_retry():
-    """Verify _close_position retries with updated tick price on requote retcode (10004)."""
+async def test_mt5_close_position_requote_fails_closed():
+    """Verify _close_position fails closed on requote (10004) without automatic retry (AGENTS.md §5.5)."""
     with (
         patch("MetaTrader5.positions_get", create=True) as mock_pos_get,
         patch("MetaTrader5.symbol_info_tick", create=True) as mock_tick,
@@ -38,55 +38,59 @@ async def test_mt5_close_position_requote_retry():
         mock_pos.profit = 42.0
         mock_pos_get.return_value = [mock_pos]
 
-        # Initial tick bid 1.1000, retry tick bid 1.0995
         tick1 = MagicMock(bid=1.1000, ask=1.1002)
-        tick2 = MagicMock(bid=1.0995, ask=1.0997)
-        mock_tick.side_effect = [tick1, tick2]
+        mock_tick.return_value = tick1
 
-        sym_info = MagicMock(filling_mode=1, bid=1.1000, ask=1.1002)
+        sym_info = MagicMock(
+            filling_mode=1,
+            bid=1.1000,
+            ask=1.1002,
+            volume_min=0.01,
+            volume_max=100.0,
+            volume_step=0.01,
+            digits=5,
+            trade_tick_size=0.00001,
+        )
         mock_sym.return_value = sym_info
 
-        # First attempt: 10004 (requote), Second attempt: 10009 (done)
         res_requote = MagicMock(retcode=10004, comment="Requote")
-        res_done = MagicMock(retcode=10009, price=1.0995, comment="Done")
-        mock_order_send.side_effect = [res_requote, res_done]
+        mock_order_send.return_value = res_requote
 
         res = _close_position(ticket=1001, volume=0.5, comment="CloseTest")
 
-        assert res["success"] is True
-        assert res["price"] == 1.0995
-        assert res["profit"] == 42.0
-        assert res["retcode"] == 10009
-        assert mock_order_send.call_count == 2
-
-        # Verify second call used updated price
-        second_request = mock_order_send.call_args_list[1][0][0]
-        assert second_request["price"] == 1.0995
+        assert res["success"] is False
+        assert res["retcode"] == 10004
+        assert mock_order_send.call_count == 1
 
 
 @pytest.mark.asyncio
 async def test_mt5_in_flight_reconciliation_pending_orders():
-    """Verify place_order timeout reconciliation checks active pending orders."""
+    """Verify place_order timeout reconciliation recovers exact m:<nonce> pending orders and refuses un-nonced heuristics."""
     client = MT5Client()
+    mock_pending_order = {
+        "ticket": 88888,
+        "symbol": "EURUSD",
+        "direction": "buy",
+        "volume": 0.2,
+        "price_open": 1.0950,
+        "time": datetime.now(timezone.utc),
+        "sl": 1.0900,
+        "tp": 1.1050,
+        "comment": "",
+    }
+
+    async def _timeout_with_nonce(fn, *args, **kwargs):
+        # args[6] is broker_comment sent to _place_order ("m:<nonce> ...")
+        if len(args) > 6 and isinstance(args[6], str):
+            mock_pending_order["comment"] = args[6]
+        raise asyncio.TimeoutError("MT5 Timeout")
 
     with (
         patch.object(client, "ensure_connected", new=AsyncMock(return_value=True)),
-        patch.object(client, "_run", side_effect=asyncio.TimeoutError("MT5 Timeout")),
+        patch.object(client, "_run", side_effect=_timeout_with_nonce),
         patch.object(client, "get_open_positions", new=AsyncMock(return_value=[])),
-        patch.object(client, "get_orders") as mock_get_orders,
+        patch.object(client, "get_orders", new=AsyncMock(return_value=[mock_pending_order])),
     ):
-        mock_pending_order = {
-            "ticket": 88888,
-            "symbol": "EURUSD",
-            "direction": "buy",
-            "volume": 0.2,
-            "price_open": 1.0950,
-            "time": datetime.now(timezone.utc),
-            "sl": 1.0900,
-            "tp": 1.1050,
-        }
-        mock_get_orders.return_value = [mock_pending_order]
-
         result = await client.place_order(
             symbol="EURUSD",
             direction="buy",
@@ -98,6 +102,25 @@ async def test_mt5_in_flight_reconciliation_pending_orders():
         assert result["success"] is True
         assert result["ticket"] == 88888
         assert result["price"] == 1.0950
+
+    # Un-nonced order with mismatched comment MUST fail closed as AMBIGUOUS_RECONCILE_REQUIRED
+    un_nonced_order = {**mock_pending_order, "ticket": 99999, "comment": "foreign_order"}
+    with (
+        patch.object(client, "ensure_connected", new=AsyncMock(return_value=True)),
+        patch.object(client, "_run", side_effect=asyncio.TimeoutError("MT5 Timeout")),
+        patch.object(client, "get_open_positions", new=AsyncMock(return_value=[])),
+        patch.object(client, "get_orders", new=AsyncMock(return_value=[un_nonced_order])),
+    ):
+        amb_result = await client.place_order(
+            symbol="EURUSD",
+            direction="buy",
+            volume=0.2,
+            price=1.0950,
+            order_type="LIMIT",
+        )
+
+        assert amb_result["success"] is False
+        assert amb_result["status"] == "AMBIGUOUS_RECONCILE_REQUIRED"
         assert result["recovered_from_timeout"] is True
 
 

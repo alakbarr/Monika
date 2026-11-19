@@ -142,6 +142,7 @@ class _MockResponse:
 class _MockClientSession:
     def __init__(self, response):
         self.response = response
+        self.closed = False
 
     def get(self, *args, **kwargs):
         return self.response
@@ -159,28 +160,35 @@ class _MockClientSession:
         pass
 
 
+def _patch_pooled_session(response):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    factory = MagicMock()
+    factory.get_session = AsyncMock(return_value=_MockClientSession(response))
+    return patch(
+        "monika.infrastructure.network.http_client_factory.HttpClientFactory.get_instance", return_value=factory
+    )
+
+
 @pytest.mark.asyncio
 async def test_mt5_remote_gateway_rpc_methods():
-    """Verify all MT5RemoteGatewayAdapter RPC operations (ensure_connected, get_tick, submit_order, close, positions)."""
-    from unittest.mock import patch
+    """Verify all MT5RemoteGatewayAdapter RPC operations via pooled HttpClientFactory session."""
     from monika.infrastructure.database.models import Order
 
     adapter = MT5RemoteGatewayAdapter(gateway_url="http://127.0.0.1:8080", api_token="sec_token")
 
     # 1. ensure_connected (success & failure)
-    with patch("aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(200, {"status": "ok"}))):
+    with _patch_pooled_session(_MockResponse(200, {"status": "ok"})):
         assert await adapter.ensure_connected() is True
         assert adapter._connected is True
 
-    with patch(
-        "aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(503, text_data="Service Unavailable"))
-    ):
+    with _patch_pooled_session(_MockResponse(503, text_data="Service Unavailable")):
         assert await adapter.ensure_connected() is False
         assert adapter._connected is False
 
     # 2. get_tick
     mock_tick = {"symbol": "EURUSD", "bid": 1.0850, "ask": 1.0852, "last": 1.0851, "spread": 0.0002}
-    with patch("aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(200, mock_tick))):
+    with _patch_pooled_session(_MockResponse(200, mock_tick)):
         tick = await adapter.get_tick("EURUSD")
         assert tick["bid"] == 1.0850
         assert tick["ask"] == 1.0852
@@ -195,33 +203,31 @@ async def test_mt5_remote_gateway_rpc_methods():
         client_order_id="ord_12345",
     )
     mock_order_res = {"success": True, "ticket": 999123, "price": 1.0850}
-    with patch("aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(200, mock_order_res))):
+    with _patch_pooled_session(_MockResponse(200, mock_order_res)):
         res = await adapter.submit_order(order, sl=1.0800, tp=1.0950, comment="Test Order")
         assert res["success"] is True
         assert res["ticket"] == 999123
 
     # 4. submit_order (gateway error reject)
-    with patch(
-        "aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(400, text_data="Invalid volume"))
-    ):
+    with _patch_pooled_session(_MockResponse(400, text_data="Invalid volume")):
         res_err = await adapter.submit_order(order)
         assert res_err["success"] is False
         assert "Gateway error 400" in res_err["error"]
 
     # 5. cancel_order
-    with patch("aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(200))):
+    with _patch_pooled_session(_MockResponse(200)):
         assert await adapter.cancel_order("ord_12345") is True
 
     # 6. close_position
     mock_close_res = {"success": True, "ticket": 999123, "price": 1.0890, "pnl": 40.0}
-    with patch("aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(200, mock_close_res))):
+    with _patch_pooled_session(_MockResponse(200, mock_close_res)):
         close_res = await adapter.close_position(999123, lots=0.1)
         assert close_res["success"] is True
         assert close_res["ticket"] == 999123
 
     # 7. get_positions & get_open_positions
     mock_positions = [{"ticket": 999123, "symbol": "EURUSD", "volume": 0.1}]
-    with patch("aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(200, mock_positions))):
+    with _patch_pooled_session(_MockResponse(200, mock_positions)):
         pos = await adapter.get_positions()
         assert len(pos) == 1
         assert pos[0]["ticket"] == 999123
@@ -234,7 +240,7 @@ async def test_mt5_remote_gateway_rpc_methods():
 
     # 8. get_account_info
     mock_acc = {"balance": 10500.0, "equity": 10540.0, "margin": 100.0, "free_margin": 10440.0}
-    with patch("aiohttp.ClientSession", return_value=_MockClientSession(_MockResponse(200, mock_acc))):
+    with _patch_pooled_session(_MockResponse(200, mock_acc)):
         acc = await adapter.get_account_info()
         assert acc["balance"] == 10500.0
         assert acc["equity"] == 10540.0
