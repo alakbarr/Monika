@@ -231,7 +231,7 @@ async def test_risk_gate_asymmetric_exit_pass_through():
         rr_ratio=2.0,
         is_valid=True,
     )
-    # Evaluating a "close" action must pass immediately via asymmetric exit pass-through
+    # Evaluating a "close" action through entry RiskGate.evaluate() is now blocked (fail-closed)
     verdict = await gate.evaluate(
         session=session,
         symbol="XAUUSD",
@@ -239,8 +239,17 @@ async def test_risk_gate_asymmetric_exit_pass_through():
         sizing=sizing,
         account_equity=10000.0,
     )
-    assert verdict.approved is True
-    assert "asymmetric_exit_pass_through" in verdict.checks_passed
+    assert verdict.approved is False
+    assert "exit_action_in_entry_gate" in verdict.checks_failed
+
+    # Dedicated bounded exit gate approves valid exit <= open volume and rejects oversized exit
+    exit_ok = gate.evaluate_exit("XAUUSD", close_lots=0.5, open_position_volume=0.5)
+    assert exit_ok.approved is True
+    assert "bounded_exit_verified" in exit_ok.checks_passed
+
+    exit_too_large = gate.evaluate_exit("XAUUSD", close_lots=1.0, open_position_volume=0.5)
+    assert exit_too_large.approved is False
+    assert "exit_exceeds_open_volume" in exit_too_large.checks_failed
 
 
 def test_bracket_coherence_validation():

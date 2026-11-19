@@ -87,13 +87,19 @@ def test_bracket_optimizer_geometry_invariants(entry, raw_sl, raw_tp, atr, min_r
         enforce_structural_buffer=True,
     )
 
-    if is_buy:
-        assert opt.stop_loss < opt.entry_price
-        assert opt.take_profit > opt.entry_price
+    if opt.valid:
+        if is_buy:
+            assert opt.stop_loss < opt.entry_price
+            assert opt.take_profit > opt.entry_price
+        else:
+            assert opt.stop_loss > opt.entry_price
+            assert opt.take_profit < opt.entry_price
+        assert opt.risk_distance > 0.0
+        assert opt.reward_distance > 0.0
+        assert opt.rr_ratio >= round(min_rr * 0.95, 2)
     else:
-        assert opt.stop_loss > opt.entry_price
-        assert opt.take_profit < opt.entry_price
-
-    assert opt.risk_distance > 0.0
-    assert opt.reward_distance > 0.0
-    assert opt.rr_ratio >= round(min_rr * 0.95, 2)
+        assert opt.stop_loss == 0.0
+        assert opt.take_profit == 0.0
+        assert opt.risk_distance == 0.0
+        assert opt.reward_distance == 0.0
+        assert opt.rejection_reason is not None

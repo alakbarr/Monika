@@ -23,7 +23,7 @@ def test_valid_buy_proposal():
         stop_loss=1.0820,
         take_profit=1.0910,
         lot_size=0.1,
-        confluence_score=85.0,
+        confluence_score=17.0,
     )
     assert prop.symbol == "EURUSD"
     assert prop.direction == "BUY"
@@ -238,11 +238,25 @@ def test_trade_proposal_accepts_analysis_and_dynamic_attributes():
     )
     assert prop2.analysis is ana
 
-    # Test dynamic attribute assignment (no "object has no field" error)
-    prop2.custom_flag = True
-    assert getattr(prop2, "custom_flag") is True
-    setattr(prop2, "analysis", ana)
-    assert prop2.analysis is ana
+    # Frozen + strict boundary: mutation and extra undeclared fields must be rejected
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        prop2.custom_flag = True  # type: ignore[attr-defined]
+
+    with pytest.raises(ValidationError):
+        TradeProposal(
+            symbol="EURUSD",
+            direction="BUY",
+            entry_price=1.0850,
+            stop_loss=1.0800,
+            take_profit=1.0950,
+            lot_size=0.1,
+            undeclared_field="nope",  # type: ignore[call-arg]
+        )
+
+    prop_copied = prop2.model_copy(update={"analysis": ana})
+    assert prop_copied.analysis is ana
 
 
 @pytest.mark.asyncio
@@ -267,10 +281,10 @@ async def test_risk_gate_evaluate_proposal_forwards_analysis():
     gate.evaluate.assert_awaited_once()
     assert gate.evaluate.call_args.kwargs["analysis"] is ana
 
-    # Also verify fallback to prop.analysis if not explicitly passed
+    # Also verify fallback to prop.analysis via immutable model_copy if not explicitly passed
     gate.evaluate.reset_mock()
-    prop.analysis = ana
-    await gate.evaluate_proposal(mock_session, prop, account_equity=10000.0)
+    prop_with_ana = prop.model_copy(update={"analysis": ana})
+    await gate.evaluate_proposal(mock_session, prop_with_ana, account_equity=10000.0)
     gate.evaluate.assert_awaited_once()
     assert gate.evaluate.call_args.kwargs["analysis"] is ana
 

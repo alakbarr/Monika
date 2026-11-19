@@ -35,7 +35,7 @@ def test_bracket_optimizer_expands_tight_sl_to_atr_floor():
 
 def test_bracket_optimizer_corrects_inverted_sl():
     optimizer = BracketOptimizer(default_min_rr=1.3)
-    # BUY with inverted SL (SL > entry)
+    # Fail-closed: BUY with inverted SL (SL > entry) must NOT silently flip levels
     opt = optimizer.optimize(
         symbol="EURUSD",
         direction="buy",
@@ -44,10 +44,10 @@ def test_bracket_optimizer_corrects_inverted_sl():
         take_profit=1.1080,
         atr=0.0020,
     )
-    assert opt.stop_loss < opt.entry_price
-    assert opt.take_profit > opt.entry_price
-    assert opt.rr_ratio >= 1.3
-    assert opt.adjusted is True
+    assert opt.valid is False
+    assert opt.stop_loss == 0.0
+    assert opt.take_profit == 0.0
+    assert opt.rejection_reason is not None and "Inverted BUY stop_loss" in opt.rejection_reason
 
 
 def test_bracket_optimizer_for_crypto_btcusd():
@@ -115,7 +115,7 @@ def test_bracket_optimizer_edge_cases_and_fail_closed(monkeypatch):
     with pytest.raises(ValueError, match="Invalid atr"):
         optimizer.optimize("EURUSD", "buy", 1.1000, 1.0950, 1.1100, atr=float("nan"))
 
-    # Inverted BUY TP and inverted SELL SL/TP + structural_buffer + enforce_structural_buffer
+    # Fail-closed on inverted BUY TP and inverted SELL SL/TP
     opt_inv_buy_tp = optimizer.optimize(
         symbol="EURUSD",
         direction="buy",
@@ -125,7 +125,7 @@ def test_bracket_optimizer_edge_cases_and_fail_closed(monkeypatch):
         atr=0.0010,
         structural_buffer=0.0002,
     )
-    assert opt_inv_buy_tp.take_profit > 1.1000
+    assert opt_inv_buy_tp.valid is False and opt_inv_buy_tp.stop_loss == 0.0
 
     opt_inv_sell = optimizer.optimize(
         symbol="XAUUSD",
@@ -136,8 +136,7 @@ def test_bracket_optimizer_edge_cases_and_fail_closed(monkeypatch):
         atr=5.0,
         enforce_structural_buffer=True,
     )
-    assert opt_inv_sell.stop_loss > 2000.0
-    assert opt_inv_sell.take_profit < 2000.0
+    assert opt_inv_sell.valid is False and opt_inv_sell.stop_loss == 0.0 and opt_inv_sell.take_profit == 0.0
 
     opt_fx_buf = optimizer.optimize(
         symbol="EURUSD",
@@ -185,7 +184,7 @@ def test_bracket_optimizer_edge_cases_and_fail_closed(monkeypatch):
     assert opt_capped.reward_distance == pytest.approx(0.0060, abs=1e-5)
     assert opt_capped.adjusted is True
 
-    # Zero ATR and zero raw SL distance falls back to 0.5% of entry price
+    # Fail-closed when stop_loss == 0.0 and take_profit == 0.0 (never synthesize 0.5% entry fallback)
     opt_zero_atr = optimizer.optimize(
         symbol="EURUSD",
         direction="sell",
@@ -194,8 +193,9 @@ def test_bracket_optimizer_edge_cases_and_fail_closed(monkeypatch):
         take_profit=0.0,
         atr=0.0,
     )
-    assert opt_zero_atr.stop_loss > 1.1000
-    assert opt_zero_atr.take_profit < 1.1000
+    assert opt_zero_atr.valid is False
+    assert opt_zero_atr.stop_loss == 0.0
+    assert opt_zero_atr.take_profit == 0.0
 
     # Fail-closed post-rounding directional geometry guards (lines 220, 224, 229, 233)
     with pytest.raises(ValueError, match="Fail-closed: BUY stop_loss"):
@@ -457,9 +457,9 @@ async def test_order_emulator_and_verification_engine_full_coverage(monkeypatch)
     )
     assert res_sell_limit is not None and res_sell_limit["fill_price"] == pytest.approx(1.1010)
 
-    # ClientOrderEmulator.get_symbol_digits
+    # ClientOrderEmulator.get_symbol_digits (JPY = 3, SILVER/UNKNOWN = 5/3 via canonical InstrumentSpec)
     assert ClientOrderEmulator.get_symbol_digits("EURUSD") == 5
-    assert ClientOrderEmulator.get_symbol_digits("CUSTOMJPY") == 2
+    assert ClientOrderEmulator.get_symbol_digits("CUSTOMJPY") == 3
     assert ClientOrderEmulator.get_symbol_digits("CUSTOMSILVER") == 3
     assert ClientOrderEmulator.get_symbol_digits("UNKNOWNPAIR") == 5
 

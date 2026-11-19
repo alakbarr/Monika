@@ -201,18 +201,18 @@ class TestPositionSizing:
 
     def test_calculate_by_atr_epsilon_floor(self, settings):
         sizer = PositionSizer(settings)
-        # Test with zero ATR -> should not raise ZeroDivisionError
+        # Fail-closed on zero ATR: refuses to fabricate epsilon floor and returns 0.0
         lot_zero_atr = sizer.calculate_by_atr(
             symbol="EURUSD",
             account_equity=10000.0,
             avg_atr=0.0,
         )
-        assert lot_zero_atr >= 0.01
+        assert lot_zero_atr == 0.0
 
-        # Test with extremely flat ATR (e.g. 1e-9)
+        # Non-zero tiny ATR fails closed if min_lot risk ($50) or tiny lot violates limits, or caps safely
         lot_flat_atr = sizer.calculate_by_atr(
             symbol="EURUSD",
             account_equity=10000.0,
             avg_atr=1e-9,
         )
-        assert lot_flat_atr >= 0.01
+        assert 0.0 <= lot_flat_atr <= 10.0

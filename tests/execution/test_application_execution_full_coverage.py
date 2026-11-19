@@ -3250,10 +3250,7 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
         take_profit=1.1100,
         lot_size=0.10,
         account_equity=10000.0,
-        confidence=0.85,
-        rationale="test",
-        source_agent="agent",
-        metadata={"analysis_id": 10},
+        metadata={"analysis_id": 10, "confidence": 0.85, "rationale": "test", "source_agent": "agent"},
     )
     svc.idempotency_guard = MagicMock(
         generate_key=MagicMock(return_value="k_dict"),

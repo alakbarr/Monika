@@ -893,7 +893,7 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
     reg.unregister_rule("boom_r")
 
     reg.register_sizing_plugin(_BoomSizer())
-    assert await reg.apply_dynamic_sizing(None, "EURUSD", 0.25, 10000.0) == 0.25
+    assert await reg.apply_dynamic_sizing(None, "EURUSD", 0.25, 10000.0) == 0.0
     reg.unregister_sizing_plugin("boom_s")
 
     reg.register_post_trade_plugin(_PostPlugin())
@@ -914,7 +914,7 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
             entry_price=1.10,
             stop_loss=1.11,
             take_profit=0.0,
-            metadata={"is_trailing": True},
+            allow_open_tp=True,
         )
     with pytest.raises(ValueError, match="SELL geometry violation: SL"):
         TradeProposal(
@@ -923,7 +923,7 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
             entry_price=1.10,
             stop_loss=1.09,
             take_profit=0.0,
-            metadata={"is_trailing": True},
+            allow_open_tp=True,
         )
 
     assert len(TradeProposal.compute_reasoning_hash(b"bytes_reasoning")) == 64
@@ -961,15 +961,19 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
         reg_inst._default_registrations.append(_bad_provider)
         try:
             with patch("builtins.__import__", side_effect=RuntimeError("import err")):
+                with pytest.raises(RuntimeError, match="import err|Critical failure importing"):
+                    reg_inst.register_defaults()
+            with pytest.raises(RuntimeError, match="Critical failure registering"):
                 reg_inst.register_defaults()
         finally:
             reg_inst._default_registrations.remove(_bad_provider)
 
         reg_inst.register("crashing_inv", lambda _ctx: (_ for _ in ()).throw(RuntimeError("inv boom")))
         res_list = reg_inst.run_all({}, fail_fast=False)
+        assert any(r.name == "risk_gate" and r.failed for r in res_list)
         assert any(r.name == "crashing_inv" and r.failed for r in res_list)
         with pytest.raises(InvariantViolationError, match="crashed"):
-            reg_inst.run_all({}, fail_fast=True)
+            reg_inst.run_all({"current_drawdown_pct": 0.0}, fail_fast=True)
         assert get_global_invariant_registry() is reg_inst
     finally:
         InvariantRegistry._instance = orig_inv_reg
@@ -988,7 +992,7 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
         def to_dict(self) -> dict[str, object]:
             return {"action": "buy", "entry_price": -1.0, "stop_loss": 1.09}
 
-    with pytest.raises(InvariantViolationError, match="must be positive"):
+    with pytest.raises(InvariantViolationError, match="finite and positive"):
         assert_risk_gate_invariants(_PropWithToDict(), 1.0)
 
     assert_risk_gate_invariants(42, 1.0)
@@ -1010,7 +1014,7 @@ async def test_ports_position_math_plugin_proposal_and_invariants_full_coverage(
     ):
         assert_risk_gate_invariants({"action": "buy", "entry_price": 1.10, "stop_loss": 1.09}, 1.0)
 
-    with pytest.raises(InvariantViolationError, match="TP .* must be positive"):
+    with pytest.raises(InvariantViolationError, match="TP .* positive"):
         assert_risk_gate_invariants({"action": "buy", "entry_price": 1.10, "stop_loss": 1.09, "take_profit": -1.0}, 1.0)
 
     with pytest.raises(InvariantViolationError, match="Geometry breach for BUY"):
@@ -1316,18 +1320,12 @@ async def test_position_sizing_full_coverage() -> None:
     with patch.object(PositionSizer, "_get_instrument_spec", side_effect=RuntimeError("err")):
         get_instrument_spec("EURUSD", mt5_client=_BrokenMt5Spec())
 
-    for custom_sym in (
-        "FOOJPY",
-        "FOOGOLD",
-        "FOOSILVER",
-        "FOOETH",
-        "FOOBTC",
-        "FOOOIL",
-        "FOOUS30",
-        "ABCDEF",
-        "CUSTOM_INDEX_123",
-    ):
-        assert get_instrument_spec(custom_sym) is not None
+    for known_sym in ("EURJPY", "XAUUSD", "XAGUSD", "ETHUSD", "BTCUSD", "XTIUSD", "US30", "USTEC", "SOLUSD"):
+        assert get_instrument_spec(known_sym) is not None
+
+    for unknown_sym in ("FOOJPY", "ABCDEF", "CUSTOM_INDEX_123"):
+        assert get_instrument_spec(unknown_sym) is None
+        assert get_instrument_spec(unknown_sym, allow_unknown_fallback=True) is not None
 
 
 @pytest.mark.asyncio
@@ -1487,14 +1485,13 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
 
     verdict_ok = RiskVerdict(approved=True, symbol="USDJPY", proposed_lots=0.1, checks_passed=[], checks_failed=[])
     with patch.object(gate, "_get_risk_state", AsyncMock(return_value=_MockRiskStateObj())):
-        with patch.object(
-            gate,
-            "evaluate",
-            AsyncMock(return_value=verdict_ok),
-        ):
-            with patch("monika.domain.risk.position_sizing.get_instrument_spec", side_effect=RuntimeError("spec err")):
-                v_prop_ok = await gate.evaluate_proposal(_MockSession(fail_exec=True), prop_buy, 10000.0)
-                assert v_prop_ok.approved is True
+        v_prop_fail_db = await gate.evaluate_proposal(_MockSession(fail_exec=True), prop_buy, 10000.0)
+        assert v_prop_fail_db.approved is False
+        assert "DB_OPEN_POSITIONS_ERROR" in v_prop_fail_db.checks_failed
+
+        with patch.object(gate, "evaluate", AsyncMock(return_value=verdict_ok)):
+            v_prop_ok = await gate.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
+            assert v_prop_ok.approved is True
 
     # Real RiskState ORM instance with dollar current_drawdown (regression test for AttributeError daily_drawdown_pct)
     from monika.infrastructure.database.domain_models.system import RiskState as RealRiskState
@@ -1508,7 +1505,7 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
     )
     with patch.object(gate, "_get_risk_state", AsyncMock(return_value=real_st_ok)):
         with patch.object(gate, "evaluate", AsyncMock(return_value=verdict_ok)):
-            v_real_ok = await gate.evaluate_proposal(_MockSession(fail_exec=True), prop_buy, 10000.0)
+            v_real_ok = await gate.evaluate_proposal(_MockSession(), prop_buy, 10000.0)
             assert v_real_ok.approved is True
 
     real_st_breach = RealRiskState(
@@ -1566,7 +1563,8 @@ async def test_risk_gate_and_evaluators_full_coverage(tmp_path: Path) -> None:
     assert await gate._get_risk_state(None) is None
     with patch.object(rg_mod, "RiskState", None), patch.object(rg_mod, "resolve_model", return_value=None):
         assert await gate._get_risk_state(_MockSession()) is None
-    assert await gate._get_risk_state(_MockSession(fail_exec=True)) is None
+    with pytest.raises(RuntimeError, match="db exec err"):
+        await gate._get_risk_state(_MockSession(fail_exec=True))
 
     with patch.object(rg_mod, "OrderLog", None), patch.object(rg_mod, "resolve_model", return_value=None):
         await gate._log_verdict(_MockSession(), "EURUSD", "BUY", sizing_ok, verdict_ok)

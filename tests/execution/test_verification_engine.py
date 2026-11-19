@@ -68,10 +68,17 @@ async def test_pre_trade_assertions_low_rr():
 @pytest.mark.asyncio
 async def test_post_execution_reconciliation_mock():
     verifier = EvidenceFirstVerifier()
-    order_result = {"ticket": 987654, "requested_price": 1.0850}
+    order_result = {"ticket": 987654, "requested_price": 1.0850, "sl": 1.0800}
     report = await verifier.post_execution_reconciliation(order_result, mt5_client=None)
     assert report["verified"] is True
     assert report["ticket"] == 987654
+
+    # Missing stop loss in paper mode must now fail closed
+    report_no_sl = await verifier.post_execution_reconciliation(
+        {"ticket": 987655, "requested_price": 1.0850}, mt5_client=None
+    )
+    assert report_no_sl["verified"] is False
+    assert any("Stop Loss" in issue for issue in report_no_sl["issues"])
 
 
 def test_record_evidence_payload_hash():

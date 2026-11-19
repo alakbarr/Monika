@@ -88,7 +88,9 @@ async def test_trading_service_preview_and_paper_submit(db_session):
         assert preview.estimated_reward_usd > 0
         assert preview.preview_token is not None
 
-        # Submit paper order with valid preview token
+        # Submit paper order with valid preview token through explicit mock-approved RiskGate (no magic actor backdoor)
+        mock_gate = MagicMock()
+        mock_gate.evaluate_proposal = AsyncMock(return_value=MagicMock(approved=True, rejection_reasons=[]))
         exec_res = await CanonicalTradingService.submit_order(
             session=db_session,
             symbol=preview.symbol,
@@ -101,7 +103,9 @@ async def test_trading_service_preview_and_paper_submit(db_session):
             preview_token=preview.preview_token,
             token_expires_at=preview.expires_at,
             actor="unit_test",
+            risk_gate=mock_gate,
         )
+        mock_gate.evaluate_proposal.assert_awaited_once()
 
         assert isinstance(exec_res, TradeExecutionResult)
         assert exec_res.success is True
