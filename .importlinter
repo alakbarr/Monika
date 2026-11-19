@@ -1,5 +1,6 @@
 [importlinter]
 root_package = monika
+include_external_packages = True
 
 [importlinter:contract:1]
 name = Core Layer Boundary
@@ -45,3 +46,16 @@ source_modules =
     monika.interfaces.cli
 forbidden_modules =
     monika.interfaces.telegram
+
+[importlinter:contract:6]
+name = Domain Layer External Isolation
+type = forbidden
+source_modules =
+    monika.domain
+forbidden_modules =
+    sqlalchemy
+    alembic
+    aiohttp
+    requests
+    httpx
+    MetaTrader5

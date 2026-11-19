@@ -351,24 +351,23 @@ class RiskGate(
         to None so the repository acquires an isolated read-only session cleanly.
         """
         eff_session = session
-        is_mock = eff_session is None or type(eff_session).__module__.startswith("unittest.mock")
         current_task = asyncio.current_task()
         active_task = (
             eff_session.__dict__.get("_risk_eval_task")
-            if (eff_session is not None and hasattr(eff_session, "__dict__") and not is_mock)
+            if (eff_session is not None and hasattr(eff_session, "__dict__"))
             else None
         )
 
-        if not is_mock and active_task is not None and active_task is not current_task:
+        if isinstance(active_task, asyncio.Task) and active_task is not current_task:
             # Detach shared session so SqlAlchemyRiskRepository uses its own isolated read session
             eff_session = None
 
         is_top_level_task = False
-        if not is_mock and eff_session is not None and active_task is None and hasattr(eff_session, "__dict__"):
+        if eff_session is not None and not isinstance(active_task, asyncio.Task) and hasattr(eff_session, "__dict__"):
             try:
                 eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
-            except Exception:
+            except AttributeError, TypeError:
                 pass
 
         try:
@@ -834,23 +833,22 @@ class RiskGate(
         If admitted, transforms proposal parameters into SizingResult and delegates to evaluate().
         """
         eff_session = session
-        is_mock = eff_session is None or type(eff_session).__module__.startswith("unittest.mock")
         current_task = asyncio.current_task()
         active_task = (
             eff_session.__dict__.get("_risk_eval_task")
-            if (eff_session is not None and hasattr(eff_session, "__dict__") and not is_mock)
+            if (eff_session is not None and hasattr(eff_session, "__dict__"))
             else None
         )
 
-        if not is_mock and active_task is not None and active_task is not current_task:
+        if isinstance(active_task, asyncio.Task) and active_task is not current_task:
             eff_session = None
 
         is_top_level_task = False
-        if not is_mock and eff_session is not None and active_task is None and hasattr(eff_session, "__dict__"):
+        if eff_session is not None and not isinstance(active_task, asyncio.Task) and hasattr(eff_session, "__dict__"):
             try:
                 eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
-            except Exception:
+            except AttributeError, TypeError:
                 pass
 
         try:
