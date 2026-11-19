@@ -9,7 +9,7 @@ If the primary Python process freezes due to an unhandled asyncio event loop blo
 ## Decision
 Implement `GuardianProcess` and `GuardianSupervisor` running as an isolated child OS process on dedicated port 8001:
 1. Listens on `/kill`, `/health`, and `/shutdown`.
-2. Monitors heartbeat timestamps written to shared runtime storage (`stale > 60s`).
+2. Monitors heartbeat timestamps written to shared runtime storage (`stale > 240s`).
 3. Possesses dedicated authority to trigger emergency position liquidation and set emergency halt flags even when PID A (main daemon) is completely locked up.
 
 ## Consequences

@@ -15,32 +15,29 @@ Modul ini berjalan sebagai task background asyncio.
 import asyncio
 import logging
 import os
+import platform
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-logger = logging.getLogger("TradingAgent.Heartbeat")
+from monika.core.paths import atomic_write_text, get_data_dir
 
-import platform
+logger = logging.getLogger("TradingAgent.Heartbeat")
 
 
 # MT5 uses the Common folder for file sharing between EA and Python
 # Default location: C:\Users\<user>\AppData\Roaming\MetaQuotes\Terminal\Common\Files\
-def _get_default_mt5_common():
+def _get_default_mt5_common() -> str:
     if platform.system() == "Windows":
         return os.path.expandvars(r"%APPDATA%\MetaQuotes\Terminal\Common\Files")
-    else:
-        # Linux/VPS: path bisa dikonfigurasi via env var
-        return os.getenv("MT5_COMMON_FILES_PATH", "/tmp/mt5_common")
+    return os.getenv("MT5_COMMON_FILES_PATH", str(get_data_dir() / "mt5_common"))
 
 
 _DEFAULT_MT5_COMMON = _get_default_mt5_common()
 
 HEARTBEAT_FILENAME = "ai_agent_heartbeat.txt"
-LEGACY_HEARTBEAT_FILENAME = "claude_agent_heartbeat.txt"
 EA_HEARTBEAT_FILENAME = "ea_heartbeat.txt"
-HEARTBEAT_INTERVAL_SECONDS = 20  # Write every 20s (EA timeout is 10min)
+HEARTBEAT_INTERVAL_SECONDS = 15  # Uniform 15s heartbeat write/poll cadence (EA timeout is 240s)
 EA_STALE_THRESHOLD_SECONDS = 240  # Alert if EA heartbeat is >4min old
 
 
@@ -53,10 +50,10 @@ class HeartbeatManager:
     def __init__(self, mt5_common_path: Optional[str] = None):
         self.common_path = Path(mt5_common_path or _DEFAULT_MT5_COMMON)
         self.heartbeat_file = self.common_path / HEARTBEAT_FILENAME
-        self.legacy_heartbeat_file = self.common_path / LEGACY_HEARTBEAT_FILENAME
         self.ea_heartbeat_file = self.common_path / EA_HEARTBEAT_FILENAME
         self._running = False
         self._stop_event = asyncio.Event()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._consecutive_write_failures = 0
 
     def get_common_path(self) -> str:
@@ -65,6 +62,7 @@ class HeartbeatManager:
 
     async def run_forever(self) -> None:
         """Tulis heartbeat setiap HEARTBEAT_INTERVAL_SECONDS terus-menerus."""
+        self._loop = asyncio.get_running_loop()
         self._running = True
         self._stop_event.clear()
         logger.info(f"Heartbeat writer started. Writing to: {self.heartbeat_file} every {HEARTBEAT_INTERVAL_SECONDS}s")
@@ -75,34 +73,43 @@ class HeartbeatManager:
             except asyncio.TimeoutError:
                 pass
 
+    def _dispatch_to_loop(self, callback: Callable[[], Any]) -> None:
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is not loop:
+                loop.call_soon_threadsafe(callback)
+                return
+        callback()
+
     def stop(self) -> None:
         self._running = False
-        self._stop_event.set()
+        self._dispatch_to_loop(self._stop_event.set)
 
     def _write_heartbeat_sync(self, payload_str: str) -> None:
-        """Internal synchronous helper to write heartbeat file atomics."""
+        """Internal synchronous helper to write heartbeat file atomically."""
         self.common_path.mkdir(parents=True, exist_ok=True)
-        for hb_file in (self.heartbeat_file, self.legacy_heartbeat_file):
-            tmp_file = hb_file.with_name(f"{hb_file.name}.tmp")
-            for attempt in range(5):
-                try:
-                    tmp_file.write_text(payload_str, encoding="utf-8")
-                    os.replace(tmp_file, hb_file)
-                    break
-                except PermissionError, OSError:
-                    if attempt < 4:
-                        time.sleep(0.5)
-                    else:
-                        raise
-                finally:
-                    if tmp_file.exists():
-                        try:
-                            tmp_file.unlink()
-                        except OSError:
-                            pass
+        atomic_write_text(self.heartbeat_file, payload_str)
+
+    def _publish_write_failure_event(self, err_msg: str) -> None:
+        try:
+            from monika.core.primitives.event_bus import CircuitBreakerEvent, get_event_bus
+
+            get_event_bus().publish_nowait(
+                CircuitBreakerEvent(
+                    component="Python_Heartbeat_Writer",
+                    is_active=True,
+                    reason=f"Heartbeat write failed: {err_msg}",
+                )
+            )
+        except Exception:
+            pass
 
     def _write_heartbeat(self) -> None:
-        """Tulis timestamp Unix saat ini ke file heartbeat (universal dan legacy untuk kompatibilitas)."""
+        """Tulis timestamp Unix saat ini ke file heartbeat EA bridge."""
         try:
             ts = int(time.time())
             self._write_heartbeat_sync(str(ts))
@@ -112,26 +119,18 @@ class HeartbeatManager:
             self._consecutive_write_failures += 1
             logger.error(f"Failed to write heartbeat ({self._consecutive_write_failures}): {e}")
             if self._consecutive_write_failures >= 3:
+                err_msg = str(e)
                 logger.critical(
                     f"CRITICAL: Python heartbeat writer failed {self._consecutive_write_failures} consecutive times; "
-                    f"arming ESTOP and halting heartbeat loop: {e}"
+                    f"arming ESTOP and halting heartbeat loop: {err_msg}"
                 )
                 try:
                     from monika.core.security.estop import arm_estop
 
-                    arm_estop(f"Heartbeat writer failed {self._consecutive_write_failures}x: {e}")
+                    arm_estop(f"Heartbeat writer failed {self._consecutive_write_failures}x: {err_msg}")
                 except Exception:
                     pass
-                try:
-                    from monika.core.primitives.event_bus import CircuitBreakerEvent, get_event_bus
-
-                    get_event_bus().publish_nowait(
-                        CircuitBreakerEvent(
-                            component="Python_Heartbeat_Writer", is_active=True, reason=f"Heartbeat write failed: {e}"
-                        )
-                    )
-                except Exception:
-                    pass
+                self._dispatch_to_loop(lambda msg=err_msg: self._publish_write_failure_event(msg))
                 self.stop()
 
     def check_ea_alive(self, stale_threshold_seconds: Optional[float] = None) -> tuple[bool, int]:
@@ -142,7 +141,7 @@ class HeartbeatManager:
 
             # Baca file heartbeat EA (support UTF-8 dan UTF-16LE fallback dengan retry jika kosong akibat race truncating)
             content = ""
-            for read_attempt in range(3):
+            for _read_attempt in range(3):
                 try:
                     content = self.ea_heartbeat_file.read_text(encoding="utf-8").strip()
                 except Exception:
@@ -161,6 +160,9 @@ class HeartbeatManager:
 
             ea_ts = int(content)
             stale = int(time.time()) - ea_ts
+            if stale < -30:
+                logger.warning(f"EA heartbeat clock skewed into future ({stale}s); failing closed")
+                return False, stale
 
             threshold = stale_threshold_seconds if stale_threshold_seconds is not None else EA_STALE_THRESHOLD_SECONDS
             if stale > threshold:

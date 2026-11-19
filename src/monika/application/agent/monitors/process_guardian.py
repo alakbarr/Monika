@@ -10,7 +10,7 @@ Runs as an independent OS child process completely isolated from the primary LLM
 
 Key Capabilities:
 1. Independent HTTP emergency listener on GUARDIAN_PORT (default 8001) for /kill and /health.
-2. Heartbeat monitor: tracks primary process heartbeats; detects freezes > 60s.
+2. Heartbeat monitor: tracks primary process heartbeats; detects freezes > 240s.
 3. Fail-closed kill switch enforcement: writes kill flag, trips database kill switch,
    and terminates stalled Python processes.
 4. Clean OS signal escalation and shutdown management on Windows and POSIX.

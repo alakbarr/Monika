@@ -24,7 +24,8 @@
 
 //--- EA Parameters
 input int    HEARTBEAT_TIMEOUT_SECONDS = 240;   // 240 seconds dead-man's switch per PRD FR-5.2
-input int    CHECK_INTERVAL_SECONDS    = 30;    // How often EA checks heartbeat & SL
+input int    CHECK_INTERVAL_SECONDS    = 15;    // How often EA checks heartbeat & SL
+input int    MAX_FUTURE_SKEW_SECONDS   = 120;   // Reject heartbeat timestamps absurdly in the future
 input string HEARTBEAT_FILE_PYTHON     = "ai_agent_heartbeat.txt";      // Written by Python
 input string HEARTBEAT_FILE_EA         = "ea_heartbeat.txt";            // Written by this EA
 input int    AI_MAGIC_NUMBER           = 20250101;  // Magic number used by Python's place_order
@@ -94,23 +95,63 @@ void OnTimer()
 }
 
 //+------------------------------------------------------------------+
+//| Count remaining open AI positions + pending AI orders             |
+//+------------------------------------------------------------------+
+int CountRemainingAIPositionsAndOrders()
+{
+    int count = 0;
+    int posTotal = PositionsTotal();
+    for(int i = posTotal - 1; i >= 0; i--)
+    {
+        ulong ticket = PositionGetTicket(i);
+        if(PositionSelectByTicket(ticket) && (int)PositionGetInteger(POSITION_MAGIC) == AI_MAGIC_NUMBER)
+            count++;
+    }
+    int ordTotal = OrdersTotal();
+    for(int j = ordTotal - 1; j >= 0; j--)
+    {
+        ulong orderTicket = OrderGetTicket(j);
+        if(orderTicket != 0 && (int)OrderGetInteger(ORDER_MAGIC) == AI_MAGIC_NUMBER)
+            count++;
+    }
+    return count;
+}
+
+//+------------------------------------------------------------------+
+//| Execute emergency close and latch emergencyClosed iff 0 remain   |
+//+------------------------------------------------------------------+
+void TriggerEmergencyCloseAndLatch(const string reasonTag)
+{
+    if(emergencyClosed)
+        return;
+
+    int remainingFailed = EmergencyCloseAllAIPositions();
+    int stillRemaining = CountRemainingAIPositionsAndOrders();
+    if(remainingFailed == 0 && stillRemaining == 0)
+    {
+        emergencyClosed = true;
+    }
+    else
+    {
+        Print("[AIAgent EA] ", reasonTag, ": remainingFailed=", remainingFailed,
+              " stillRemaining=", stillRemaining, ". Will retry on next timer tick.");
+    }
+}
+
+//+------------------------------------------------------------------+
 //| Check Python backend heartbeat file                               |
 //+------------------------------------------------------------------+
 void CheckPythonHeartbeat(datetime now)
 {
+    datetime refTime = (lastHeartbeatTime > 0) ? lastHeartbeatTime : eaInitTime;
+
     if(!FileIsExist(HEARTBEAT_FILE_PYTHON, FILE_COMMON))
     {
         Print("[AIAgent EA] Heartbeat file not found: ", HEARTBEAT_FILE_PYTHON);
-        datetime refTime = (lastHeartbeatTime > 0) ? lastHeartbeatTime : eaInitTime;
-        if(refTime > 0)
+        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS)
         {
-            long staleSeconds = (long)(now - refTime);
-            if(staleSeconds > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
-            {
-                Print("[AIAgent EA] HEARTBEAT FILE MISSING BEYOND TIMEOUT (", staleSeconds, "s)! CLOSING ALL AI POSITIONS");
-                EmergencyCloseAllAIPositions();
-                emergencyClosed = true;
-            }
+            Print("[AIAgent EA] HEARTBEAT FILE MISSING BEYOND TIMEOUT (", (long)(now - refTime), "s)! CLOSING ALL AI POSITIONS");
+            TriggerEmergencyCloseAndLatch("MissingHeartbeatFile");
         }
         return;
     }
@@ -119,12 +160,10 @@ void CheckPythonHeartbeat(datetime now)
     if(handle == INVALID_HANDLE)
     {
         Print("[AIAgent EA] Cannot open heartbeat file.");
-        datetime refTime = (lastHeartbeatTime > 0) ? lastHeartbeatTime : eaInitTime;
-        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
+        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS)
         {
             Print("[AIAgent EA] HEARTBEAT READ TIMEOUT! CLOSING ALL AI POSITIONS");
-            EmergencyCloseAllAIPositions();
-            emergencyClosed = true;
+            TriggerEmergencyCloseAndLatch("UnreadableHeartbeatFile");
         }
         return;
     }
@@ -140,35 +179,35 @@ void CheckPythonHeartbeat(datetime now)
     if(heartbeatTs <= 0)
     {
         Print("[AIAgent EA] Invalid heartbeat timestamp: ", content);
-        datetime refTime = (lastHeartbeatTime > 0) ? lastHeartbeatTime : eaInitTime;
-        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS && !emergencyClosed)
+        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS)
         {
             Print("[AIAgent EA] HEARTBEAT INVALID CONTENT TIMEOUT! CLOSING ALL AI POSITIONS");
-            EmergencyCloseAllAIPositions();
-            emergencyClosed = true;
+            TriggerEmergencyCloseAndLatch("InvalidHeartbeatTimestamp");
         }
         return;
     }
 
     long staleSeconds = (long)(now - heartbeatTs);
+    if(staleSeconds < -MAX_FUTURE_SKEW_SECONDS)
+    {
+        Print("[AIAgent EA] CRITICAL clock skew: Python heartbeat ", -staleSeconds,
+              "s in the future (> MAX_FUTURE_SKEW_SECONDS). Rejecting timestamp & falling back to refTime.");
+        if(refTime > 0 && (long)(now - refTime) > HEARTBEAT_TIMEOUT_SECONDS)
+        {
+            TriggerEmergencyCloseAndLatch("FutureSkewedHeartbeatTimeout");
+        }
+        return;
+    }
+    if(staleSeconds < -30)
+    {
+        Print("[AIAgent EA] WARNING minor clock skew: Python heartbeat ", -staleSeconds, "s ahead of terminal TimeGMT().");
+    }
 
     if(staleSeconds > HEARTBEAT_TIMEOUT_SECONDS)
     {
-        if(!emergencyClosed)
-        {
-            Print("[AIAgent EA] HEARTBEAT TIMEOUT! Last beat: ", TimeToString(heartbeatTs),
-                  " | Stale for: ", staleSeconds, "s | CLOSING ALL AI POSITIONS");
-
-            int remainingFailed = EmergencyCloseAllAIPositions();
-            if(remainingFailed == 0)
-            {
-                emergencyClosed = true;
-            }
-            else
-            {
-                Print("[AIAgent EA] Emergency close had ", remainingFailed, " failures. Will retry on next timer tick.");
-            }
-        }
+        Print("[AIAgent EA] HEARTBEAT TIMEOUT! Last beat: ", TimeToString(heartbeatTs),
+              " | Stale for: ", staleSeconds, "s | CLOSING ALL AI POSITIONS");
+        TriggerEmergencyCloseAndLatch("HeartbeatTimeout");
     }
     else
     {
@@ -206,6 +245,8 @@ int EmergencyCloseAllAIPositions()
     for(int attempt = 1; attempt <= maxRetries; attempt++)
     {
         failedCount = 0;
+        bool allMarketClosed = true;
+        bool anyMarketClosed = false;
         int total = PositionsTotal();
 
         for(int i = total - 1; i >= 0; i--)
@@ -247,6 +288,7 @@ int EmergencyCloseAllAIPositions()
             {
                 Print("[AIAgent EA] Market quote unavailable for ", sym, " (market closed?). Skipping close.");
                 failedCount++;
+                allMarketClosed = false;
                 continue;
             }
 
@@ -256,25 +298,38 @@ int EmergencyCloseAllAIPositions()
             req.comment      = "DeadManSwitch";
             req.magic        = AI_MAGIC_NUMBER;
 
-            if(OrderSend(req, res) && (res.retcode == TRADE_RETCODE_DONE || res.retcode == 10009 || res.retcode == 10010))
+            if(OrderSend(req, res) && (res.retcode == TRADE_RETCODE_DONE || res.retcode == 10009))
             {
                 Print("[AIAgent EA] Emergency closed ticket=", ticket, " sym=", sym);
                 closedCount++;
+                allMarketClosed = false;
+            }
+            else if(res.retcode == 10010)
+            {
+                Print("[AIAgent EA] Partial emergency close (10010) for ticket=", ticket,
+                      " sym=", sym, " remaining vol=", res.volume);
+                failedCount++;
+                allMarketClosed = false;
             }
             else
             {
-                Print("[AIAgent EA] FAILED to close ticket=", ticket,
-                      " retcode=", res.retcode, " comment=", res.comment);
-                failedCount++;
                 if(res.retcode == 10018)
                 {
-                    Print("[AIAgent EA] Market is closed for ", sym, ". Continuing next position.");
-                    continue;
+                    anyMarketClosed = true;
+                    if(attempt == 1)
+                        Print("[AIAgent EA] Market closed (10018) for ", sym, "; skipping Sleep retry.");
                 }
+                else
+                {
+                    allMarketClosed = false;
+                    Print("[AIAgent EA] FAILED to close ticket=", ticket,
+                          " retcode=", res.retcode, " comment=", res.comment);
+                }
+                failedCount++;
             }
         }
 
-        if(failedCount == 0) break;
+        if(failedCount == 0 || (anyMarketClosed && allMarketClosed)) break;
 
         if(attempt < maxRetries)
         {
@@ -303,6 +358,7 @@ int EmergencyCloseAllAIPositions()
         }
         else
         {
+            failedCount++;
             Print("[AIAgent EA] FAILED to cancel pending order ticket=", orderTicket,
                   " retcode=", oRes.retcode, " comment=", oRes.comment);
         }
@@ -351,6 +407,7 @@ void EnforceSLOnAIPositions()
             double ask = SymbolInfoDouble(sym, SYMBOL_ASK);
             if(bid == 0.0 || ask == 0.0)
             {
+                SymbolSelect(sym, true);
                 MqlTick tick;
                 if(SymbolInfoTick(sym, tick))
                 {
@@ -359,13 +416,20 @@ void EnforceSLOnAIPositions()
                 }
             }
 
-            req.price        = (posType == POSITION_TYPE_BUY) ? bid : ask;
+            double targetPrice = (posType == POSITION_TYPE_BUY) ? bid : ask;
+            if(targetPrice <= 0.0)
+            {
+                Print("[AIAgent EA] Invalid market quote (<= 0) for ", sym, " - retrying next tick.");
+                continue;
+            }
+
+            req.price        = targetPrice;
             req.deviation    = 30;
             req.type_filling = GetSymbolFilling(sym);
             req.comment      = "GuardianClose";
             req.magic        = AI_MAGIC_NUMBER;
 
-            if(!OrderSend(req, res) || res.retcode != TRADE_RETCODE_DONE)
+            if(!OrderSend(req, res) || (res.retcode != TRADE_RETCODE_DONE && res.retcode != 10009))
             {
                 Print("[AIAgent EA] FAILED to emergency close ticket=", ticket,
                       " retcode=", res.retcode);
@@ -379,6 +443,46 @@ int EmergencyCloseAllClaudePositions() { return EmergencyCloseAllAIPositions(); 
 void EnforceSLOnClaudePositions() { EnforceSLOnAIPositions(); }
 
 //+------------------------------------------------------------------+
+//| Escape special JSON characters for MQL5 string serialization      |
+//+------------------------------------------------------------------+
+string JsonEscape(string s)
+{
+    StringReplace(s, "\\", "\\\\");
+    StringReplace(s, "\"", "\\\"");
+    StringReplace(s, "\r", "\\r");
+    StringReplace(s, "\n", "\\n");
+    StringReplace(s, "\t", "\\t");
+    return s;
+}
+
+//+------------------------------------------------------------------+
+//| Atomic FILE_COMMON text file writer via temp + FileMove rewrite   |
+//+------------------------------------------------------------------+
+bool AtomicWriteCommonText(const string dstFile, const string payload)
+{
+    string tmpFile = dstFile + ".tmp";
+    if(FileIsExist(tmpFile, FILE_COMMON))
+        FileDelete(tmpFile, FILE_COMMON);
+
+    int handle = FileOpen(tmpFile, FILE_WRITE | FILE_TXT | FILE_COMMON | FILE_ANSI | FILE_SHARE_READ);
+    if(handle == INVALID_HANDLE)
+        return false;
+
+    FileWriteString(handle, payload);
+    FileClose(handle);
+
+    for(int attempt = 0; attempt < 3; attempt++)
+    {
+        if(FileMove(tmpFile, FILE_COMMON, dstFile, FILE_COMMON | FILE_REWRITE))
+            return true;
+        Sleep(50);
+    }
+    if(FileIsExist(tmpFile, FILE_COMMON))
+        FileDelete(tmpFile, FILE_COMMON);
+    return false;
+}
+
+//+------------------------------------------------------------------+
 //| Write EA's own heartbeat file                                     |
 //+------------------------------------------------------------------+
 void WriteEAHeartbeat()
@@ -390,14 +494,10 @@ void WriteEAHeartbeat()
         return;
     }
 
-    int handle = FileOpen(HEARTBEAT_FILE_EA, FILE_WRITE | FILE_TXT | FILE_COMMON | FILE_ANSI | FILE_SHARE_READ);
-    if(handle == INVALID_HANDLE)
+    if(!AtomicWriteCommonText(HEARTBEAT_FILE_EA, IntegerToString((long)TimeGMT())))
     {
         Print("[AIAgent EA] Cannot write EA heartbeat file.");
-        return;
     }
-    FileWriteString(handle, IntegerToString((long)TimeGMT()));
-    FileClose(handle);
 }
 
 //+------------------------------------------------------------------+
@@ -416,11 +516,9 @@ void ExportActiveChartObjects()
 {
     string sym = _Symbol;
     string fileName = "chart_objects_" + sym + ".json";
-    int handle = FileOpen(fileName, FILE_WRITE | FILE_TXT | FILE_COMMON | FILE_ANSI | FILE_SHARE_READ);
-    if(handle == INVALID_HANDLE) return;
 
     string json = "{\n";
-    json += "  \"symbol\": \"" + sym + "\",\n";
+    json += "  \"symbol\": \"" + JsonEscape(sym) + "\",\n";
     json += "  \"timeframe\": \"" + EnumToString((ENUM_TIMEFRAMES)_Period) + "\",\n";
     json += "  \"timestamp\": " + IntegerToString((long)TimeGMT()) + ",\n";
     json += "  \"objects\": [\n";
@@ -444,7 +542,7 @@ void ExportActiveChartObjects()
             color clr = (color)ObjectGetInteger(0, name, OBJPROP_COLOR);
 
             json += "    {\n";
-            json += "      \"name\": \"" + name + "\",\n";
+            json += "      \"name\": \"" + JsonEscape(name) + "\",\n";
             json += "      \"type\": \"" + EnumToString(type) + "\",\n";
             json += "      \"price1\": " + DoubleToString(p1, _Digits) + ",\n";
             json += "      \"price2\": " + DoubleToString(p2, _Digits) + ",\n";
@@ -456,6 +554,5 @@ void ExportActiveChartObjects()
     }
     json += "\n  ]\n}";
 
-    FileWriteString(handle, json);
-    FileClose(handle);
+    AtomicWriteCommonText(fileName, json);
 }

@@ -7,8 +7,7 @@ disconnects, or fails to write its heartbeat within threshold.
 
 import asyncio
 import logging
-import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Optional
 
 from monika.infrastructure.brokers.ea_bridge.heartbeat_writer import EA_STALE_THRESHOLD_SECONDS, HeartbeatManager
 
@@ -39,8 +38,9 @@ class EAWatchdog:
 
         self._running = False
         self._stop_event = asyncio.Event()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._is_ea_alive = False  # Fail-closed until first verified heartbeat
-        self._last_stale_seconds = 0
+        self._last_stale_seconds = -1
         self._consecutive_failures = 0
         self._tripped = False
 
@@ -53,6 +53,18 @@ class EAWatchdog:
     def last_stale_seconds(self) -> int:
         return self._last_stale_seconds
 
+    def _dispatch_to_loop(self, callback: Callable[[], Any]) -> None:
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                running_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                running_loop = None
+            if running_loop is not loop:
+                loop.call_soon_threadsafe(callback)
+                return
+        callback()
+
     def check_now(self) -> tuple[bool, int]:
         """
         Immediately inspects EA heartbeat freshness.
@@ -62,18 +74,19 @@ class EAWatchdog:
         alive, stale = self.hb_manager.check_ea_alive(stale_threshold_seconds=self.stale_threshold)
         self._last_stale_seconds = stale
 
-        if not alive or (stale >= 0 and stale > self.stale_threshold):
+        if not alive or stale < 0 or stale > self.stale_threshold:
             self._consecutive_failures += 1
             self._is_ea_alive = False
-            reason = (
-                f"EA heartbeat stale ({stale}s > {self.stale_threshold}s)"
-                if stale >= 0
-                else "EA heartbeat file missing"
-            )
+            if stale < -1:
+                reason = f"EA heartbeat clock skewed ({stale}s)"
+            elif stale >= 0:
+                reason = f"EA heartbeat stale ({stale}s > {self.stale_threshold}s)"
+            else:
+                reason = "EA heartbeat file missing"
             if self._consecutive_failures >= self.consecutive_failures_threshold and not self._tripped:
                 self._tripped = True
                 logger.error(f"[EAWatchdog] TRIP: {reason}")
-                self._emit_trip_event(reason)
+                self._dispatch_to_loop(lambda r=reason: self._emit_trip_event(r))
             return False, stale
 
         # EA is alive and fresh
@@ -82,12 +95,13 @@ class EAWatchdog:
         if self._tripped:
             self._tripped = False
             logger.info(f"[EAWatchdog] RECOVER: EA heartbeat restored ({stale}s lag).")
-            self._emit_recover_event()
+            self._dispatch_to_loop(self._emit_recover_event)
 
         return True, stale
 
     async def run_forever(self) -> None:
         """Runs the periodic watchdog loop."""
+        self._loop = asyncio.get_running_loop()
         self._running = True
         self._stop_event.clear()
         logger.info(f"[EAWatchdog] Started. Monitoring EA heartbeat every {self.check_interval}s.")
@@ -104,9 +118,9 @@ class EAWatchdog:
                 pass
 
     def stop(self) -> None:
-        """Signals watchdog loop to terminate."""
+        """Signals watchdog loop to terminate cleanly across threads."""
         self._running = False
-        self._stop_event.set()
+        self._dispatch_to_loop(self._stop_event.set)
 
     def _emit_trip_event(self, reason: str) -> None:
         """Emits circuit breaker trip on EventBus and invokes callback."""
