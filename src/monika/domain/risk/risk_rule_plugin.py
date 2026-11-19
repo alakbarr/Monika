@@ -10,6 +10,7 @@ hardcoded in RiskGate and cannot be bypassed.
 """
 
 import logging
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -185,12 +186,20 @@ class ModularRiskRegistry:
         base_lots: float,
         account_equity: float,
         max_lot_cap: float = 50.0,
+        volume_step: float = 0.01,
         **kwargs: Any,
     ) -> float:
         """
-        Chains active dynamic sizing plugins, strictly capping by max_lot_cap.
+        Chains active dynamic sizing plugins, strictly failing closed on invalid outputs
+        and flooring via Decimal ROUND_DOWN (never rounds up or overrides ceiling).
         """
-        lots = base_lots
+        from monika.domain.risk.position_math import round_lots_down
+
+        if not math.isfinite(base_lots) or base_lots <= 0 or not math.isfinite(max_lot_cap) or max_lot_cap <= 0:
+            return 0.0
+
+        ceiling = min(float(base_lots), float(max_lot_cap))
+        lots = float(base_lots)
         for plugin in self.get_sizing_plugins():
             plugin_id = plugin.metadata.id if hasattr(plugin, "metadata") else type(plugin).__name__
             try:
@@ -201,9 +210,15 @@ class ModularRiskRegistry:
                     account_equity=account_equity,
                     **kwargs,
                 )
-                # Safety clamping: lot size cannot be negative and cannot exceed max_lot_cap
-                lots = max(0.01, min(float(adjusted), max_lot_cap))
+                adj_f = float(adjusted)
+                if not math.isfinite(adj_f) or adj_f <= 0.0:
+                    logger.warning(
+                        f"Dynamic sizing plugin [{plugin_id}] returned non-finite/non-positive {adjusted!r}; fail-closed 0.0"
+                    )
+                    return 0.0
+                lots = min(adj_f, ceiling)
             except Exception as e:
-                logger.warning(f"Dynamic sizing plugin [{plugin_id}] failed: {e}. Keeping lots={lots}")
+                logger.error(f"Dynamic sizing plugin [{plugin_id}] crashed (fail-closed -> 0.0): {e}", exc_info=True)
+                return 0.0
 
-        return round(lots, 2)
+        return round_lots_down(lots, volume_step)

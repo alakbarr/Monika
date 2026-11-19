@@ -46,7 +46,6 @@ _PHASE3_STATIC_CATALOG_IO_FILES: frozenset[str] = frozenset(
     }
 )
 _TRANSITIONAL_DOMAIN_DISK_IO_ALLOWLIST: set[str] = {
-    "market/instrument_identity.py",
     "risk/approval_hub.py",
     "risk/crypto_audit_ledger.py",
     "risk/pending_action.py",
@@ -55,9 +54,7 @@ _TRANSITIONAL_DOMAIN_MOCK_DETECTION_ALLOWLIST: set[str] = {
     "entities/position.py",
     "risk/risk_gate.py",
 }
-_TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST: set[str] = {
-    "risk/risk_rule_plugin.py",
-}
+_TRANSITIONAL_DOMAIN_ROUND_LOT_ALLOWLIST: set[str] = set()
 
 _FORBIDDEN_DOMAIN_LIBS = frozenset(
     {

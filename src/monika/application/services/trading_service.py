@@ -172,6 +172,8 @@ class TradingService:
         expires_at = time.time() + 60.0  # 60s TTL
 
         spec = get_instrument_spec(sym)
+        if spec is None:
+            raise ValueError(f"Unknown symbol '{sym}': instrument specifications unavailable for order preview")
         pip_size = spec.pip_size if spec.pip_size > 0 else 0.0001
         pip_val = spec.pip_value_usd if spec.pip_value_usd > 0 else 10.0
         contract_size = spec.contract_size if spec.contract_size > 0 else 100_000.0
@@ -337,8 +339,6 @@ class TradingService:
                     "actor": actor,
                     "source": "TradingService.submit_order",
                 }
-                if is_open_ended_tp:
-                    proposal_meta["is_trailing"] = True
 
                 proposal = TradeProposal(
                     symbol=sym,
@@ -347,7 +347,8 @@ class TradingService:
                     stop_loss=stop_loss,
                     take_profit=tp_val,
                     lot_size=volume,
-                    confluence_score=75.0,
+                    confluence_score=15.0,
+                    allow_open_tp=bool(is_open_ended_tp),
                     metadata=proposal_meta,
                 )
                 if risk_gate is not None:
@@ -387,7 +388,6 @@ class TradingService:
                     proposal,
                     account_equity=resolved_equity,
                     is_paper=is_paper,
-                    is_backtest=(actor == "unit_test"),
                 )
                 if not verdict.approved:
                     err_msg = f"Rejected by RiskGate: {', '.join(verdict.rejection_reasons)}"

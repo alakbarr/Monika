@@ -111,8 +111,10 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
         total_lots = float(sizing.recommended_lots)
         ratio_1, ratio_2 = tranche_ratios
         spec = get_instrument_spec(symbol, getattr(self, "mt5_client", None))
-        lot_step = float(getattr(spec, "lot_step", 0.01) or 0.01)
-        min_lot = float(getattr(spec, "min_lot", 0.01) or 0.01)
+        if spec is None:
+            return {"success": False, "reason": f"Unknown instrument specification for {symbol} (fail-closed)"}
+        lot_step = float(spec.lot_step or 0.01)
+        min_lot = float(spec.min_lot or 0.01)
 
         lots_1 = PositionSizer._round_lots(total_lots * ratio_1, lot_step)
         lots_2 = PositionSizer._round_lots(total_lots - lots_1, lot_step)

@@ -487,21 +487,18 @@ class RiskGate(
         checks_failed: list[str] = []
         rejections: list[str] = []
 
-        # Asymmetric Exit Pass-Through:
-        # Exits and liquidations reduce market exposure and must never be blocked by entry risk limits.
-        req_action = str(direction).lower()
-        if req_action in ("close", "exit", "flatten") or str(getattr(analysis, "action", "")).lower() in (
-            "close",
-            "exit",
-            "flatten",
-        ):
+        # Exits must invoke evaluate_exit() explicitly rather than passing exit actions through entry checks.
+        req_action = str(direction).lower().strip()
+        if req_action in ("close", "exit", "flatten"):
             return RiskVerdict(
-                approved=True,
+                approved=False,
                 symbol=symbol,
                 proposed_lots=sizing.recommended_lots if sizing else 0.0,
-                checks_passed=["asymmetric_exit_pass_through"],
-                checks_failed=[],
-                rejection_reasons=[],
+                checks_passed=[],
+                checks_failed=["exit_action_in_entry_gate"],
+                rejection_reasons=[
+                    "Exit/close orders must use RiskGate.evaluate_exit() rather than entry RiskGate.evaluate()"
+                ],
             )
 
         self.clear_expired_override_if_needed()
@@ -531,7 +528,11 @@ class RiskGate(
                     ],
                 )
         if not effective_is_paper and not is_backtest:
-            if account_equity is None or account_equity <= 0:
+            try:
+                live_eq_val = float(account_equity) if account_equity is not None else float("nan")
+            except TypeError, ValueError:
+                live_eq_val = float("nan")
+            if account_equity is None or not math.isfinite(live_eq_val) or live_eq_val <= 0:
                 return RiskVerdict(
                     approved=False,
                     symbol=symbol,
@@ -539,10 +540,10 @@ class RiskGate(
                     checks_passed=[],
                     checks_failed=["live_equity_unavailable"],
                     rejection_reasons=[
-                        "Live account equity is unavailable or zero; order rejected for capital preservation"
+                        "Live account equity is unavailable, non-finite, or zero; order rejected for capital preservation"
                     ],
                 )
-            equity = account_equity
+            equity = live_eq_val
         else:
             fallback_equity = self._resolve_paper_initial_balance()
             equity = (
@@ -932,7 +933,7 @@ class RiskGate(
     ) -> RiskVerdict:
         from monika.domain.risk.trade_proposal import FortressAdmissionValidator
 
-        admitted, rejections = FortressAdmissionValidator.validate_proposal(proposal)
+        admitted, rejections = FortressAdmissionValidator.validate_proposal(proposal, is_backtest=is_backtest)
         if not admitted:
             logger.warning(
                 f"[{proposal.symbol}] Fortress admission rejected proposal {proposal.proposal_id}: {rejections}"
@@ -1027,7 +1028,15 @@ class RiskGate(
                             .all()
                         )
                 except Exception as e:
-                    logger.debug(f"Failed to fetch open positions for invariant check: {e}")
+                    logger.error(f"Failed to fetch open positions for invariant check: {e}", exc_info=True)
+                    return RiskVerdict(
+                        approved=False,
+                        symbol=proposal.symbol,
+                        proposed_lots=proposal.lot_size,
+                        checks_passed=[],
+                        checks_failed=["DB_OPEN_POSITIONS_ERROR"],
+                        rejection_reasons=["Fail-Closed: Open positions database query failed during invariant check"],
+                    )
 
             inv_ctx = {
                 "proposal": proposal,
@@ -1118,23 +1127,44 @@ class RiskGate(
             sl_dist = abs(proposal.entry_price - proposal.stop_loss)
             tp_dist = abs(proposal.take_profit - proposal.entry_price) if proposal.take_profit else 0.0
 
-        rr = (tp_dist / sl_dist) if sl_dist > 1e-7 else 1.0
-        risk_pct = float(proposal.metadata.get("risk_pct", 1.0)) if isinstance(proposal.metadata, dict) else 1.0
-        risk_amount = eq * (risk_pct / 100.0)
-        pip_val = 10.0
-        try:
-            from monika.domain.risk.position_sizing import get_instrument_spec
+        from monika.domain.risk.instruments import get_instrument_spec
+        from monika.domain.risk.position_math import compute_proposal_risk_metrics
 
-            spec = get_instrument_spec(proposal.symbol)
-            if spec and spec.pip_value_per_lot > 0:
-                pip_val = float(spec.pip_value_per_lot)
-            pips = (
-                sl_dist / spec.pip_size
-                if spec and spec.pip_size > 0
-                else (sl_dist * 100.0 if "JPY" in proposal.symbol else sl_dist * 10000.0)
+        spec = get_instrument_spec(proposal.symbol)
+        if spec is None or spec.pip_size <= 0 or spec.pip_value_per_lot <= 0:
+            return RiskVerdict(
+                approved=False,
+                symbol=proposal.symbol,
+                proposed_lots=proposal.lot_size,
+                checks_passed=[],
+                checks_failed=["instrument_spec_unavailable"],
+                rejection_reasons=[f"Instrument specifications unavailable for {proposal.symbol} (fail-closed)"],
             )
-        except Exception:
-            pips = sl_dist * 100.0 if "JPY" in proposal.symbol else sl_dist * 10000.0
+
+        metrics = compute_proposal_risk_metrics(
+            direction=proposal.direction,
+            entry_price=proposal.entry_price,
+            stop_loss=proposal.stop_loss,
+            lot_size=proposal.lot_size,
+            account_equity=eq,
+            pip_size=float(spec.pip_size),
+            pip_value_per_lot=float(spec.pip_value_per_lot),
+            digits=int(spec.digits),
+        )
+        if metrics is None:
+            return RiskVerdict(
+                approved=False,
+                symbol=proposal.symbol,
+                proposed_lots=proposal.lot_size,
+                checks_passed=[],
+                checks_failed=["invalid_proposal_risk_metrics"],
+                rejection_reasons=[
+                    f"Unable to compute deterministic finite risk metrics for {proposal.symbol} (fail-closed)"
+                ],
+            )
+
+        sl_dist, pips, risk_amount, risk_pct = metrics
+        rr = (tp_dist / sl_dist) if sl_dist > 1e-7 else None
 
         sizing = SizingResult(
             symbol=proposal.symbol,
@@ -1147,7 +1177,7 @@ class RiskGate(
             risk_amount_usd=risk_amount,
             sl_distance_price=sl_dist,
             sl_distance_pips=pips,
-            pip_value_per_lot=pip_val,
+            pip_value_per_lot=float(spec.pip_value_per_lot),
             raw_lots=proposal.lot_size,
             recommended_lots=proposal.lot_size,
             rr_ratio=rr,
@@ -1159,11 +1189,54 @@ class RiskGate(
             symbol=proposal.symbol,
             direction=proposal.direction.lower(),
             sizing=sizing,
-            account_equity=account_equity or proposal.account_equity,
+            account_equity=eq,
             analysis=analysis or getattr(proposal, "analysis", None),
             as_of=as_of,
             is_backtest=is_backtest,
             is_paper=is_paper,
+        )
+
+    def evaluate_exit(
+        self,
+        symbol: str,
+        close_lots: float,
+        open_position_volume: float,
+    ) -> RiskVerdict:
+        """Explicit, bounded exit gate ensuring closures are finite, positive, and <= open volume."""
+        try:
+            close_f = float(close_lots)
+            open_f = float(open_position_volume)
+        except TypeError, ValueError:
+            close_f = float("nan")
+            open_f = float("nan")
+
+        if not math.isfinite(close_f) or not math.isfinite(open_f) or close_f <= 0.0 or open_f <= 0.0:
+            return RiskVerdict(
+                approved=False,
+                symbol=symbol,
+                proposed_lots=0.0,
+                checks_passed=[],
+                checks_failed=["invalid_exit_volume"],
+                rejection_reasons=[
+                    f"Exit volume ({close_lots!r}) and open position volume ({open_position_volume!r}) must be finite and > 0"
+                ],
+            )
+        if close_f > open_f + 1e-8:
+            return RiskVerdict(
+                approved=False,
+                symbol=symbol,
+                proposed_lots=close_f,
+                checks_passed=[],
+                checks_failed=["exit_exceeds_open_volume"],
+                rejection_reasons=[f"Exit volume {close_f} exceeds open position volume {open_f}"],
+            )
+        return RiskVerdict(
+            approved=True,
+            symbol=symbol,
+            proposed_lots=close_f,
+            checks_passed=["bounded_exit_verified"],
+            checks_failed=[],
+            rejection_reasons=[],
         )
 
     # Backward compatibility aliases
@@ -1172,19 +1245,16 @@ class RiskGate(
     _check_weekend_gap_risk = RiskMarketChecksMixin.assess_weekend_gap_risk
 
     async def _get_risk_state(self, session: Any) -> Any | None:
-        """Fetch current RiskState from DB."""
+        """Fetch current RiskState from DB (propagates DB failures to caller)."""
         if not session:
             return None
-        try:
-            from sqlalchemy import desc, select
+        from sqlalchemy import desc, select
 
-            risk_model = RiskState or resolve_model("RiskState")
-            if risk_model is None:
-                return None
-            stmt = select(risk_model).order_by(desc(risk_model.date)).limit(1)
-            return (await session.execute(stmt)).scalar_one_or_none()
-        except Exception:
+        risk_model = RiskState or resolve_model("RiskState")
+        if risk_model is None:
             return None
+        stmt = select(risk_model).order_by(desc(risk_model.date)).limit(1)
+        return (await session.execute(stmt)).scalar_one_or_none()
 
     async def _log_verdict(
         self, session: Any, symbol: str, direction: str, sizing: SizingResult, verdict: RiskVerdict

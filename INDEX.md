@@ -238,6 +238,7 @@
   - `atomic_write_text(target: Union[str, Path], content: str, encoding: str, ...) -> None`: Atomically writes text using a temporary file and os.replace with backoff retry.
   - `resolve_data_path(rel_or_name: str) -> Path`: Resolve a filename or sub-path safely inside the canonical data directory.
   - `resolve_config_path(rel_or_name: str) -> Path`: Resolve a config filename safely inside active config/ first, then repo config/.
+  - `load_curated_equity_universe_file() -> tuple[frozenset[str], frozenset[str]]`: Load exact & canonical US equity CFD symbols from curated config/universes/us_equities_303.json.
 
 #### `platform.py` - *Universal Cross-Platform & Event Loop Compatibility Engine.*
 - **Path**: [`src/monika/core/platform.py`](src/monika/core/platform.py)
@@ -1443,7 +1444,7 @@
   - `class PendingOrder`: Representasi pending order untuk evaluasi emulator.
   - `class ClientOrderEmulator`: Sub-second event-driven client-side order emulator for Trailing Stop & Breakeven.
     - `__init__(execution_service: Optional[Any], event_bus: Optional[EventBus], settings: Optional[Dict[str, Any]], ...)`
-    - `get_symbol_digits(symbol: str) -> int` - *Deterministically resolves decimal precision digits for any traded symbol.*
+    - `get_symbol_digits(symbol: str) -> int` - *Deterministically resolves decimal precision digits via canonical InstrumentSpec SSOT.*
     - `subscribe(event_bus: EventBus) -> None` - *Berlangganan ke TickPriceEvent dengan priority 1.*
     - `unsubscribe(event_bus: EventBus) -> None` - *Berhenti berlangganan dari TickPriceEvent.*
     - `async register_position(ticket: int, symbol: str, direction: str, ...) -> TrackedPosition` - *Daftarkan posisi aktif ke emulator in-memory.*
@@ -4363,6 +4364,8 @@
 #### `direction.py` - *Market Direction Normalization Utility.*
 - **Path**: [`src/monika/domain/market/direction.py`](src/monika/domain/market/direction.py)
 - **Top-Level Functions**:
+  - `try_normalize_direction(direction: object) -> str | None`: Safely normalize trade direction to 'buy' or 'sell' without raising.
+  - `is_exit_direction(direction: object) -> bool`: Return True only if direction explicitly requests closing/flattening an exposure.
   - `normalize_direction(direction: Optional[str]) -> str`: Normalize trade direction string to lowercase ('buy' or 'sell').
   - `is_valid_direction(direction: Optional[str]) -> bool`: Check if direction is a valid trade direction without raising an exception.
 
@@ -4380,7 +4383,9 @@
   - `class InstrumentIdentity`: Canonical, deterministic identity of a traded instrument (H-4).
     - `to_dict() -> dict`
 - **Top-Level Functions**:
+  - `set_equity_universe(exact: set[str] | frozenset[str], canonical: set[str] | frozenset[str]) -> None`: Explicitly inject curated US equity CFD universe (test/DI hook).
   - `strip_broker_affixes(raw_symbol: str) -> str`: Strip leading '#'/'_' prefixes and trailing broker contract suffixes without distorting FX pairs.
+  - `canonical_symbol(raw_symbol: str) -> str`: Return canonical uppercase symbol with broker affixes stripped (alias-resolved where known).
   - `is_equity_cfd_symbol(raw_symbol: str) -> bool`: Return True if raw_symbol resolves to a Stock/Equity CFD rather than FX/Metal/Crypto/Index.
   - `resolve_instrument_identity(raw_symbol: str) -> InstrumentIdentity`: Deterministically resolves any ticker, symbol, or alias into an immutable InstrumentIdentity.
   - `get_cot_code_for_symbol(symbol: str) -> Optional[str]`: Deterministically returns the CFTC COT code for any symbol or alias.
@@ -4430,7 +4435,7 @@
     - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
     - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks via repository.*
   - `class PlaybookScreener`: Deterministic quantitative signal screener.
-    - `compute_atr(bars: List[Dict[str, Any]], period: int) -> float` - *Compute Wilder's ATR over a list of OHLCV bars.*
+    - `compute_atr(bars: List[Dict[str, Any]], period: int) -> Optional[float]` - *Compute Wilder's ATR over OHLCV bars; returns None when inputs are missing or non-positive.*
     - `compute_ema(values: List[float], period: int) -> float` - *Compute Exponential Moving Average.*
     - `compute_rsi(closes: List[float], period: int) -> float` - *Compute Relative Strength Index.*
     - `compute_stoch(closes: List[float], highs: List[float], lows: List[float], ...) -> Tuple[float, float]` - *Compute Fast/Slow Stochastic Oscillator (%K, %D).*
@@ -4444,7 +4449,7 @@
 #### `swap_estimator.py`
 - **Path**: [`src/monika/domain/market/swap_estimator.py`](src/monika/domain/market/swap_estimator.py)
 - **Top-Level Functions**:
-  - `async estimate_swap_cost(symbol: str, direction: str, lots: float, ...) -> float`
+  - `async estimate_swap_cost(symbol: str, direction: str, lots: float, ...) -> float`: Estimate overnight swap cost across NY 17:00 rollover boundaries, honoring swap_mode=0 (disabled).
 
 #### `usd_strength_proxy.py`
 - **Path**: [`src/monika/domain/market/usd_strength_proxy.py`](src/monika/domain/market/usd_strength_proxy.py)
@@ -4740,7 +4745,6 @@
     - `risk_parity(cov_matrix: np.ndarray, symbols: list[str]) -> OptimizationResult`
     - `turnover_aware(expected_returns: np.ndarray, cov_matrix: np.ndarray, current_weights: np.ndarray, ...) -> OptimizationResult`
 - **Top-Level Functions**:
-  - `get_asset_group(symbol: str) -> str`: Resolve portfolio sector group for any FX, Metal, Index, Energy, Crypto, or US Equity CFD symbol.
   - `project_vector_bounded_simplex(v: np.ndarray, upper_bounds: np.ndarray) -> np.ndarray`: Project vector v onto the bounded probability simplex: sum(w) = 1, 0 <= w_i <= upper_bounds[i].
 
 #### `ports.py` - *Domain Risk Ports & Protocols.*
@@ -4808,10 +4812,12 @@
   - `register_session_factory(factory: Any) -> None`: Register database session factory for domain risk state queries.
   - `get_default_session_factory() -> Any`: Returns registered database session factory or None.
 
-#### `position_math.py` - *Pure position-math helpers shared by risk checks and paper accounting.*
+#### `position_math.py` - *Pure position-math helpers shared by risk checks, sizing, and paper accounting.*
 - **Path**: [`src/monika/domain/risk/position_math.py`](src/monika/domain/risk/position_math.py)
 - **Top-Level Functions**:
+  - `round_lots_down(raw: float, step: float) -> float`: Round volume DOWN cleanly to broker step increment (never rounds up).
   - `validated_stop_distance(direction: str, entry_price: float | None, stop_loss: float | None) -> float | None`: Return the entry-to-stop distance on the loss side, or ``None`` when invalid.
+  - `compute_proposal_risk_metrics() -> tuple[float, float, float, float] | None`: Deterministically compute (sl_dist_price, sl_pips, risk_amount_usd, risk_pct) using Decimal.
 
 #### `position_sizing.py` - *Position Sizing Engine — Perhitungan lot berbasis risiko persentase (fixed-fractional).*
 - **Path**: [`src/monika/domain/risk/position_sizing.py`](src/monika/domain/risk/position_sizing.py)
@@ -4825,10 +4831,9 @@
     - `update_usdjpy_cache(rate: float)`
     - `async calculate_with_session(session, symbol: str, direction: str, ...) -> SizingResult` - *Version baru dengan akses DB untuk pip value dinamis.*
     - `calculate(symbol: str, direction: str, entry_price: float, ...) -> SizingResult` - *Menghitung lot untuk trade yang diusulkan (synchronous fallback).*
-    - `calculate_by_atr(symbol: str, account_equity: float, avg_atr: float, ...) -> float` - *Kalkulasi ukuran lot berbasis volatilitas ATR dengan guard pembagian nol.*
+    - `calculate_by_atr(symbol: str, account_equity: float, avg_atr: float, ...) -> float` - *Kalkulasi ukuran lot berbasis volatilitas ATR secara fail-closed pada input non-finite / <= 0.*
 - **Top-Level Functions**:
-  - `async calculate_lot_size(symbol: str, entry_price: float, stop_loss: float, ...) -> dict`: Helper fungsi publik untuk perhitungan lot size deterministik.
-  - `get_instrument_spec(symbol: str, mt5_client) -> InstrumentSpec`: Dapatkan spesifikasi instrumen trading (pip_size, pip_value_usd, contract_size, digits).
+  - `async calculate_lot_size(symbol: str, entry_price: float, stop_loss: float, ...) -> dict`: Helper fungsi publik untuk perhitungan lot size deterministik (fail-closed).
 
 #### `risk_gate.py` - *Risk Gate — Layer validasi pra-eksekusi. Sistem yang memutuskan, bukan AI.*
 - **Path**: [`src/monika/domain/risk/risk_gate.py`](src/monika/domain/risk/risk_gate.py)
@@ -4843,6 +4848,7 @@
     - `async sync_risk_override_from_db(session: Any) -> None` - *Read and enforce TTL expiration of persisted SystemConfig 'risk_override'.*
     - `async evaluate(session: Any, symbol: str, direction: str, ...) -> RiskVerdict` - *Memvalidasi semua aturan risiko pra-eksekusi.*
     - `async evaluate_proposal(session: Any, proposal: Any, account_equity: float | None, ...) -> RiskVerdict` - *PR-14: Financial Fortress entrypoint validating an immutable TradeProposal.*
+    - `evaluate_exit(symbol: str, close_lots: float, open_position_volume: float) -> RiskVerdict` - *Explicit, bounded exit gate ensuring closures are finite, positive, and <= open volume.*
     - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None` - *Update RiskState harian setelah posisi tertutup. Trigger auto-pause jika lewat batas.*
     - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None` - *Pause sistem trading secara manual dengan opsi durasi auto-unpause.*
     - `async clear_edge_status_pause(session: Any) -> None`
@@ -4874,7 +4880,7 @@
     - `get_rules() -> list[IRiskRulePlugin]`
     - `get_sizing_plugins() -> list[IDynamicSizingPlugin]`
     - `async evaluate_modular_rules(session: Any, symbol: str, direction: str, ...) -> tuple[bool, list[str], list[str], list[str]]` - *Runs all active modular risk rules.*
-    - `async apply_dynamic_sizing(session: Any, symbol: str, base_lots: float, ...) -> float` - *Chains active dynamic sizing plugins, strictly capping by max_lot_cap.*
+    - `async apply_dynamic_sizing(session: Any, symbol: str, base_lots: float, ...) -> float` - *Chains active dynamic sizing plugins, strictly failing closed on invalid outputs*
 
 #### `trade_proposal.py` - *File: risk/trade_proposal.py*
 - **Path**: [`src/monika/domain/risk/trade_proposal.py`](src/monika/domain/risk/trade_proposal.py)
@@ -4933,6 +4939,9 @@
     - `pip_value_per_lot() -> float` - *Alias: Nilai USD dari 1 pip per 1 lot.*
 - **Top-Level Functions**:
   - `make_equity_cfd_spec(symbol: str) -> InstrumentSpec`: Construct canonical USD Stock/Equity CFD InstrumentSpec matching MT5 CFD spec (cs=100, tick=0.01=$1/pip).
+  - `get_asset_group(symbol: str) -> str`: Resolve portfolio sector group for any FX, Metal, Index, Energy, Crypto, or US Equity CFD symbol.
+  - `parse_broker_symbol_info(symbol: str, info: Any) -> InstrumentSpec | None`: Safely convert broker symbol info dict/object into InstrumentSpec, returning None if malformed.
+  - `get_instrument_spec(symbol: str, mt5_client: Any) -> InstrumentSpec | None`: Canonical SSOT resolver for trading instrument specifications.
 
 ### Folder: `src/monika/domain/risk/invariants` <a id="folder-srcmonikadomainriskinvariants"></a>
 
@@ -4957,7 +4966,7 @@
     - `__init__()`
     - `register_default_provider(provider: Callable[[InvariantRegistry], None]) -> None` - *Register a callback that populates default invariants without circular imports.*
     - `get_instance(with_defaults: bool) -> InvariantRegistry`
-    - `register_defaults() -> None` - *Register default built-in invariants.*
+    - `register_defaults() -> None` - *Register default built-in invariants (fail-closed on registration error).*
     - `reset_instance() -> None` - *Reset singleton (primarily for testing).*
     - `register(name: str, check_fn: Callable[[dict[str, Any]], InvariantResult]) -> None` - *Register an invariant evaluation callable.*
     - `unregister(name: str) -> None` - *Remove a registered invariant.*
@@ -6995,7 +7004,7 @@
 - **Classes**:
   - `class Stage2DataBundler`: Engine penyusun (bundler) data teknikal untuk 1 simbol ke dalam format teks tunggal.
     - `__init__(session: AsyncSession, settings: Optional[dict], shared_global_cache: Optional[dict[str, Any]], ...)`
-    - `get_symbol_precision(symbol: str) -> int` - *Determines price precision dynamically using InstrumentSpec with fallback.*
+    - `get_symbol_precision(symbol: str) -> int` - *Determines price precision dynamically using canonical InstrumentSpec SSOT.*
     - `async fetch_bundle(symbol: str, cot_code: Optional[str], read_only: Optional[bool]) -> tuple[str, dict]` - *Menarik seluruh dataset yang dibutuhkan dan memformatnya menjadi string konteks. Mengembalikan `("", {})` jika gagal total.*
 
 ### Folder: `src/monika/application/analysis/prefetch/news_digest` <a id="folder-srcmonikaapplicationanalysisprefetchnewsdigest"></a>
@@ -10451,7 +10460,7 @@
 - **Path**: [`src/monika/application/execution/service/executors/proposal_executor.py`](src/monika/application/execution/service/executors/proposal_executor.py)
 - **Classes**:
   - `class ProposalOrderMixin(_ExecutionServiceMixinBase)`: Mixin for executing immutable TradeProposal objects through Fortress gate.
-    - `async execute_proposal(session: AsyncSession, proposal: Any, account_equity: Optional[float]) -> ExecutionResult` - *PR-14: Financial Fortress entrypoint executing an immutable TradeProposal.*
+    - `async execute_proposal(session: AsyncSession, proposal: Any, account_equity: Optional[float], ...) -> ExecutionResult` - *PR-14: Financial Fortress entrypoint executing an immutable TradeProposal.*
 
 #### `tranche_executor.py` - *Tranche Order Execution Mixin.*
 - **Path**: [`src/monika/application/execution/service/executors/tranche_executor.py`](src/monika/application/execution/service/executors/tranche_executor.py)

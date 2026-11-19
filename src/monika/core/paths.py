@@ -3,6 +3,8 @@ Canonical application path resolution for Monika Trading Agent.
 Provides CWD-invariant absolute paths for data, logs, configs, and repository root.
 """
 
+import functools
+import json
 import os
 import time
 import uuid
@@ -225,3 +227,24 @@ def resolve_config_path(rel_or_name: str) -> Path:
     if repo_cfg.is_relative_to(repo_cfg_root) and repo_cfg.exists():
         return repo_cfg
     return target
+
+
+@functools.lru_cache(maxsize=1)
+def load_curated_equity_universe_file() -> tuple[frozenset[str], frozenset[str]]:
+    """Load exact & canonical US equity CFD symbols from curated config/universes/us_equities_303.json."""
+    exact: set[str] = set()
+    canonical: set[str] = set()
+    cfg_path: Path = get_repo_root() / "config" / "universes" / "us_equities_303.json"
+    if cfg_path.is_file():
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        for row in data.get("symbols", []):
+            raw_s = str(row.get("symbol", "")).strip().upper()
+            canon_s = str(row.get("canonical", "")).strip().upper()
+            if raw_s:
+                exact.add(raw_s)
+                canon_stripped = raw_s.lstrip("#_").split(".")[0]
+                if canon_stripped:
+                    canonical.add(canon_stripped)
+            if canon_s:
+                canonical.add(canon_s.split(".")[0])
+    return frozenset(exact), frozenset(canonical)

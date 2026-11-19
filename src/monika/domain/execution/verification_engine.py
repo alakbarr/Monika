@@ -101,7 +101,11 @@ class EvidenceFirstVerifier:
             take_profit = float(signal.get("take_profit") or signal.get("tp") or 0.0)
         except TypeError, ValueError:
             take_profit = float("nan")
-        confidence = float(signal.get("confidence") or 0.0)
+        raw_conf = signal.get("confidence")
+        try:
+            confidence = float(raw_conf) if raw_conf is not None else 0.0
+        except TypeError, ValueError:
+            confidence = float("nan")
         confluence_score = int(signal.get("confluence_score") or 0)
         priced_in_score = int(signal.get("priced_in_score") or 0)
         invalidation = signal.get("invalidation") or signal.get("invalidation_condition") or ""
@@ -159,7 +163,7 @@ class EvidenceFirstVerifier:
                         f"ASSERT_3: Stop Loss distance ({sl_dist_pips:.1f} pips) is below minimum ({self.minimum_sl_pips:.1f} pips)."
                     )
 
-        # 4. Take Profit Validity & R:R
+        # 4. Take Profit Validity, Directional Geometry & R:R
         if (
             not math.isnan(take_profit)
             and not math.isinf(take_profit)
@@ -167,13 +171,38 @@ class EvidenceFirstVerifier:
             and not math.isinf(stop_loss)
             and not math.isnan(entry_price)
             and not math.isinf(entry_price)
+            and take_profit > 0
+            and entry_price > 0
         ):
+            if decision == "BUY" and take_profit <= entry_price:
+                violations.append(f"ASSERT_4: BUY Take Profit ({take_profit}) must be above Entry ({entry_price}).")
+            elif decision == "SELL" and take_profit >= entry_price:
+                violations.append(f"ASSERT_4: SELL Take Profit ({take_profit}) must be below Entry ({entry_price}).")
             sl_dist = abs(entry_price - stop_loss)
             tp_dist = abs(take_profit - entry_price)
             if sl_dist > 0:
                 rr = tp_dist / sl_dist
                 if rr < self.min_rr_ratio:
                     violations.append(f"ASSERT_4: R:R ratio ({rr:.2f}) is below minimum ({self.min_rr_ratio}).")
+
+        # 4b. Risk-Per-Trade Ceiling Check (when risk fields are attached to signal)
+        raw_risk_pct = signal.get("risk_percent", signal.get("risk_pct"))
+        if raw_risk_pct is None and signal.get("risk_amount_usd") is not None and signal.get("account_equity"):
+            try:
+                raw_risk_pct = (float(signal["risk_amount_usd"]) / float(signal["account_equity"])) * 100.0
+            except TypeError, ValueError, ZeroDivisionError:
+                raw_risk_pct = float("nan")
+        if raw_risk_pct is not None:
+            try:
+                risk_pct_val = float(raw_risk_pct)
+                if not math.isfinite(risk_pct_val) or risk_pct_val <= 0:
+                    violations.append(f"ASSERT_RISK: Signal risk_pct ({raw_risk_pct}) must be finite and positive.")
+                elif risk_pct_val > self.max_risk_per_trade_pct + 1e-6:
+                    violations.append(
+                        f"ASSERT_RISK: Risk per trade ({risk_pct_val:.2f}%) exceeds maximum allowed ({self.max_risk_per_trade_pct:.2f}%)."
+                    )
+            except TypeError, ValueError:
+                violations.append(f"ASSERT_RISK: Signal risk_pct ({raw_risk_pct}) cannot be parsed as float.")
 
         # 5. Invalidation Condition (Strict - Fail Closed)
         if not invalidation or len(str(invalidation).strip()) < 10:
@@ -190,9 +219,9 @@ class EvidenceFirstVerifier:
         decision_source = str(signal.get("decision_source") or "").lower()
         is_edge_signal = is_quantitative_source(decision_source)
         min_confidence = self.min_edge_confidence if is_edge_signal else 0.50
-        if confidence < min_confidence:
+        if not math.isfinite(confidence) or confidence < min_confidence:
             violations.append(
-                f"ASSERT_6: Confidence ({confidence:.2f}) is below execution floor ({min_confidence:.2f})."
+                f"ASSERT_6: Confidence ({confidence}) is non-finite or below execution floor ({min_confidence:.2f})."
             )
 
         # 6b. Scorecard requirement: quantitative signals need an explicit scorecard,
@@ -259,8 +288,13 @@ class EvidenceFirstVerifier:
 
         # 10. Quote Staleness Guard
         age_seconds = signal.get("quote_age_seconds")
-        if age_seconds is not None and age_seconds > 60:
-            violations.append(f"ASSERT_10: Market quote is stale ({age_seconds}s old > 60s max).")
+        if age_seconds is not None:
+            try:
+                age_val = float(age_seconds)
+            except TypeError, ValueError:
+                age_val = float("nan")
+            if not math.isfinite(age_val) or age_val < 0 or age_val > 60:
+                violations.append(f"ASSERT_10: Market quote is invalid or stale ({age_seconds}s, max 60s).")
 
         all_passed = len(violations) == 0
         if not all_passed:
@@ -302,10 +336,15 @@ class EvidenceFirstVerifier:
                     res = mt5_client.get_open_positions()
                     positions = (await res) if inspect.isawaitable(res) else res
 
+                def _field(obj: Any, name: str, default: Any = None) -> Any:
+                    if isinstance(obj, dict):
+                        return obj.get(name, default)
+                    return getattr(obj, name, default)
+
                 matched = None
                 if isinstance(positions, list):
                     for p in positions:
-                        if isinstance(p, dict) and p.get("ticket") == ticket:
+                        if _field(p, "ticket") == ticket:
                             matched = p
                             break
                 elif isinstance(positions, dict):
@@ -313,21 +352,27 @@ class EvidenceFirstVerifier:
                         matched = positions
                     elif "positions" in positions and isinstance(positions["positions"], list):
                         for p in positions["positions"]:
-                            if isinstance(p, dict) and p.get("ticket") == ticket:
+                            if _field(p, "ticket") == ticket:
                                 matched = p
                                 break
+                elif positions is not None and _field(positions, "ticket") == ticket:
+                    matched = positions
 
-                if matched:
-                    actual_sl = float(matched.get("sl", 0.0) or 0.0)
-                    if actual_sl <= 0:
+                if matched is None:
+                    report["issues"].append(
+                        f"Ticket #{ticket} not found in broker open positions during reconciliation (fail-closed)."
+                    )
+                else:
+                    actual_sl = float(_field(matched, "sl", 0.0) or 0.0)
+                    if not math.isfinite(actual_sl) or actual_sl <= 0:
                         report["issues"].append(f"Ticket #{ticket} opened without active Stop Loss in broker book!")
 
                     # Slippage check
                     requested = float(order_result.get("requested_price", 0.0) or 0.0)
-                    filled = float(matched.get("price_open", 0.0) or 0.0)
+                    filled = float(_field(matched, "price_open", 0.0) or 0.0)
                     if requested > 0 and filled > 0:
                         report["slippage_points"] = abs(filled - requested)
-                        symbol = matched.get("symbol") or order_result.get("symbol") or ""
+                        symbol = _field(matched, "symbol") or order_result.get("symbol") or ""
                         if symbol:
                             from monika.domain.market.instrument_identity import resolve_instrument_identity
 
@@ -345,13 +390,19 @@ class EvidenceFirstVerifier:
             except Exception as e:
                 report["issues"].append(f"Broker state polling exception: {e}")
         else:
-            # Paper trade or mock mode validation
+            # Paper trade or mock mode validation (SL mandatory in both paper and live)
             status = str(order_result.get("status", "")).upper()
             if status in ("REJECTED", "FAILED", "ERROR"):
                 report["issues"].append(f"Paper order #{ticket} execution returned failure status: {status}")
-            actual_sl = float(order_result.get("sl", 0.0) or order_result.get("stop_loss", 0.0) or 0.0)
-            if ("sl" in order_result or "stop_loss" in order_result) and actual_sl <= 0:
-                report["issues"].append(f"Paper order #{ticket} recorded with non-positive Stop Loss ({actual_sl}).")
+            raw_sl = order_result.get("sl", order_result.get("stop_loss", 0.0))
+            try:
+                actual_sl = float(raw_sl if raw_sl is not None else 0.0)
+            except TypeError, ValueError:
+                actual_sl = float("nan")
+            if not math.isfinite(actual_sl) or actual_sl <= 0:
+                report["issues"].append(
+                    f"Paper order #{ticket} recorded without valid positive Stop Loss ({raw_sl!r})."
+                )
             requested = float(order_result.get("requested_price", 0.0) or 0.0)
             filled = float(order_result.get("price_open", 0.0) or order_result.get("fill_price", 0.0) or 0.0)
             if requested > 0 and filled > 0:

@@ -695,9 +695,33 @@ class SignalArbitrator:
                             atr=atr_val if atr_val > 0 else None,
                             enforce_structural_buffer=enforce_buf,
                         )
+                        if not opt_b.valid:
+                            return ArbitrationResult(
+                                symbol=symbol,
+                                decision="wait",
+                                confidence=0.0,
+                                risk_multiplier=0.0,
+                                selected_source="wait",
+                                arbitration_reason=f"Concordant signal rejected by BracketOptimizer: {opt_b.rejection_reason}",
+                                entry_price=None,
+                                stop_loss=None,
+                                take_profit=None,
+                                meta={"bracket_rejection": opt_b.rejection_reason},
+                            )
                         entry_p, sl_p, tp_p = opt_b.entry_price, opt_b.stop_loss, opt_b.take_profit
                     except Exception as b_err:
-                        logger.debug(f"[{symbol}] Concordant BracketOptimizer: {b_err}")
+                        logger.warning(f"[{symbol}] Concordant BracketOptimizer fail-closed: {b_err}")
+                        return ArbitrationResult(
+                            symbol=symbol,
+                            decision="wait",
+                            confidence=0.0,
+                            risk_multiplier=0.0,
+                            selected_source="wait",
+                            arbitration_reason=f"Concordant signal rejected (BracketOptimizer error): {b_err}",
+                            entry_price=None,
+                            stop_loss=None,
+                            take_profit=None,
+                        )
 
                 return ArbitrationResult(
                     symbol=symbol,

@@ -39,52 +39,11 @@ except ImportError:
 
 logger = logging.getLogger("TradingAgent.Risk.PortfolioOptimizer")
 
-DEFAULT_GROUP_MAP: dict[str, str] = {
-    "EURUSD": "USD_MAJORS",
-    "GBPUSD": "USD_MAJORS",
-    "USDJPY": "USD_MAJORS",
-    "AUDUSD": "USD_MAJORS",
-    "USDCAD": "USD_MAJORS",
-    "USDCHF": "USD_MAJORS",
-    "NZDUSD": "USD_MAJORS",
-    "XAUUSD": "METALS",
-    "XAGUSD": "METALS",
-    "GOLD": "METALS",
-    "SILVER": "METALS",
-    "US500": "INDICES",
-    "SPX500": "INDICES",
-    "XTIUSD": "ENERGY",
-    "XBRUSD": "ENERGY",
-    "USOIL": "ENERGY",
-    "UKOIL": "ENERGY",
-    "WTI": "ENERGY",
-    "WTIUSD": "ENERGY",
-    "BRENT": "ENERGY",
-    "BTCUSD": "CRYPTO",
-    "ETHUSD": "CRYPTO",
-    "BTC": "CRYPTO",
-    "ETH": "CRYPTO",
-}
-
-DEFAULT_GROUP_CAPS: dict[str, float] = {
-    "USD_MAJORS": 0.40,
-    "METALS": 0.25,
-    "US_EQUITIES": 0.50,
-    "INDICES": 0.15,
-    "ENERGY": 0.15,
-    "CRYPTO": 0.20,
-}
-
-
-def get_asset_group(symbol: str) -> str:
-    """Resolve portfolio sector group for any FX, Metal, Index, Energy, Crypto, or US Equity CFD symbol."""
-    from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
-
-    if is_equity_cfd_symbol(symbol):
-        return "US_EQUITIES"
-    sym_u = (symbol or "").strip().upper()
-    canon = strip_broker_affixes(sym_u)
-    return DEFAULT_GROUP_MAP.get(canon, DEFAULT_GROUP_MAP.get(sym_u, "OTHER"))
+from monika.domain.risk.instruments.instruments import (  # noqa: F401
+    DEFAULT_GROUP_CAPS,
+    DEFAULT_GROUP_MAP,
+    get_asset_group,
+)
 
 
 @dataclass(frozen=True)

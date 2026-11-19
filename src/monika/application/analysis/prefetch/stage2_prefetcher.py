@@ -73,25 +73,6 @@ SYMBOL_FETCH_TASKS = [
 class Stage2DataBundler:
     """Engine penyusun (bundler) data teknikal untuk 1 simbol ke dalam format teks tunggal."""
 
-    _PRICE_PRECISION = {
-        "EURUSD": 5,
-        "GBPUSD": 5,
-        "AUDUSD": 5,
-        "NZDUSD": 5,
-        "USDCAD": 5,
-        "USDCHF": 5,
-        "USDJPY": 3,
-        "EURJPY": 3,
-        "GBPJPY": 3,
-        "AUDJPY": 3,
-        "XAUUSD": 2,
-        "XAGUSD": 3,
-        "XTIUSD": 3,
-        "XBRUSD": 3,
-        "BTCUSD": 1,
-        "ETHUSD": 2,
-    }
-
     def __init__(
         self,
         session: AsyncSession,
@@ -111,21 +92,19 @@ class Stage2DataBundler:
 
     @classmethod
     def get_symbol_precision(cls, symbol: str) -> int:
-        """Determines price precision dynamically using InstrumentSpec with fallback."""
+        """Determines price precision dynamically using canonical InstrumentSpec SSOT."""
         if not symbol:
             return 5
         sym = symbol.upper().strip().replace("/", "")
         try:
-            from monika.domain.risk.position_sizing import get_instrument_spec
+            from monika.domain.risk.instruments.instruments import get_instrument_spec
 
             spec = get_instrument_spec(sym)
-            if spec and hasattr(spec, "digits") and spec.digits is not None:
+            if spec is not None and spec.digits is not None:
                 return int(spec.digits)
         except Exception:
             pass
-        return cls._PRICE_PRECISION.get(
-            sym, 5 if "USD" in sym and sym not in ("XAUUSD", "BTCUSD") else (3 if "JPY" in sym else 4)
-        )
+        return 5 if "USD" in sym and sym not in ("XAUUSD", "BTCUSD") else (3 if "JPY" in sym else 4)
 
     def _compress_history(self, history: Any, symbol: Optional[str] = None) -> str:
         """Kompresi data OHLCV menjadi teks yang sangat ringkas dengan presisi dinamis."""

@@ -352,14 +352,16 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         ABSOLUTE_MAX_LOTS = 100.0
         try:
             from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-            from monika.domain.risk.position_sizing import get_instrument_spec
+            from monika.domain.risk.instruments.instruments import get_instrument_spec
 
             sym_val = str(getattr(sizing, "symbol", "") or "")
             if sym_val and is_equity_cfd_symbol(sym_val):
                 spec = get_instrument_spec(sym_val)
-                ABSOLUTE_MAX_LOTS = max(100.0, float(getattr(spec, "max_lot", 500.0) or 500.0))
-        except Exception:
-            pass
+                if spec is None:
+                    return False, f"Unknown equity CFD instrument spec for {sym_val} (fail-closed)"
+                ABSOLUTE_MAX_LOTS = max(100.0, float(spec.max_lot or 500.0))
+        except Exception as spec_err:
+            return False, f"Failed to verify instrument max_lot limit (fail-closed): {spec_err}"
         if sizing.recommended_lots > ABSOLUTE_MAX_LOTS:
             return False, f"Lot size {sizing.recommended_lots} exceeds absolute maximum {ABSOLUTE_MAX_LOTS}"
 
@@ -419,20 +421,13 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                     bid = float(tick.get("bid", 0.0))
                     ask = float(tick.get("ask", 0.0))
                     diff = max(0.0, ask - bid)
-                    sym_u = symbol.upper()
-                    from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+                    from monika.domain.risk.instruments.instruments import get_instrument_spec
 
-                    if is_equity_cfd_symbol(symbol):
-                        pip_size = 0.01
-                    elif "XAG" in sym_u:
-                        pip_size = 0.001
-                    elif any(k in sym_u for k in ("JPY", "XAU", "GOLD", "OIL", "XTI", "XBR")):
-                        pip_size = 0.01
-                    elif any(k in sym_u for k in ("BTC", "ETH", "US30", "US500", "SPX")):
-                        pip_size = 1.0
-                    else:
-                        pip_size = 0.0001
-                    pts = round(diff / pip_size, 1) if pip_size > 0 else 0.0
+                    spec = get_instrument_spec(symbol)
+                    if spec is None or spec.pip_size <= 0:
+                        return False, f"Unknown instrument pip_size for spread check on {symbol} (fail-closed)"
+                    pip_size = float(spec.pip_size)
+                    pts = round(diff / pip_size, 1)
                     spread_info = {
                         "symbol": symbol,
                         "spread_points": pts,

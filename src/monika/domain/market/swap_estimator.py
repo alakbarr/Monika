@@ -1,6 +1,12 @@
 import logging
+import math
+from datetime import datetime, timedelta, UTC
+from typing import Optional
+from zoneinfo import ZoneInfo
 
-logger = logging.getLogger("TradingAgent.SwapEstimator")
+logger = logging.getLogger(__name__)
+
+_NY_TZ = ZoneInfo("America/New_York")
 
 FALLBACK_SWAP = {
     "EURUSD": {"long": -6.5, "short": 1.2},
@@ -15,8 +21,25 @@ FALLBACK_SWAP = {
     "XBRUSD": {"long": -5.0, "short": -2.0},
 }
 
-from datetime import datetime, timedelta
-from typing import Optional
+
+def _count_ny_rollovers(start_time: datetime, holding_hours: float) -> float:
+    """Count FX 17:00 America/New_York rollover boundaries crossed (Wednesday = 3x swap)."""
+    start_utc = start_time.replace(tzinfo=UTC) if start_time.tzinfo is None else start_time.astimezone(UTC)
+    end_utc = start_utc + timedelta(hours=holding_hours)
+
+    start_ny = start_utc.astimezone(_NY_TZ)
+    first_roll_ny = start_ny.replace(hour=17, minute=0, second=0, microsecond=0)
+    if first_roll_ny <= start_ny:
+        first_roll_ny += timedelta(days=1)
+
+    effective_nights = 0.0
+    cur_roll_ny = first_roll_ny
+    while cur_roll_ny.astimezone(UTC) <= end_utc:
+        # Wednesday rollover (weekday == 2) incurs 3x swap
+        multiplier = 3.0 if cur_roll_ny.weekday() == 2 else 1.0
+        effective_nights += multiplier
+        cur_roll_ny = (cur_roll_ny + timedelta(days=1)).replace(hour=17, minute=0, second=0, microsecond=0)
+    return effective_nights
 
 
 async def estimate_swap_cost(
@@ -29,31 +52,22 @@ async def estimate_swap_cost(
     entry_price: Optional[float] = None,
     contract_size: Optional[float] = None,
 ) -> float:
+    """Estimate overnight swap cost across NY 17:00 rollover boundaries, honoring swap_mode=0 (disabled)."""
+    if not math.isfinite(lots) or lots <= 0 or not math.isfinite(holding_hours) or holding_hours <= 0:
+        return 0.0
     if holding_hours < 24.0 and not start_time:
         return 0.0
 
-    # Calculate effective rollover days (Wednesday = 3x swap)
-    effective_nights = 0.0
-    if start_time:
-        end_dt = start_time + timedelta(hours=holding_hours)
-        # Find first rollover (21:00 UTC) strictly after start_time
-        first_roll = start_time.replace(hour=21, minute=0, second=0, microsecond=0)
-        if first_roll <= start_time:
-            first_roll += timedelta(days=1)
-        cur_roll = first_roll
-        while cur_roll <= end_dt:
-            # Wednesday rollover (weekday == 2) incurs 3x swap
-            multiplier = 3.0 if cur_roll.weekday() == 2 else 1.0
-            effective_nights += multiplier
-            cur_roll += timedelta(days=1)
+    if start_time is not None:
+        effective_nights = _count_ny_rollovers(start_time, holding_hours)
     else:
         effective_nights = float(max(0, int(holding_hours // 24)))
 
     if effective_nights == 0.0:
         return 0.0
 
-    per_night = None
-    dir_clean = (direction or "").lower()
+    per_night: Optional[float] = None
+    dir_clean = (direction or "").strip().lower()
     is_buy = dir_clean in ("buy", "long")
 
     from monika.domain.market.instrument_identity import is_equity_cfd_symbol
@@ -62,13 +76,17 @@ async def estimate_swap_cost(
         try:
             info = await mt5_client.get_symbol_info(symbol)
             if info:
+                raw_mode = info.get("swap_mode")
+                swap_mode = 1 if raw_mode is None else int(raw_mode)
+                if swap_mode == 0:
+                    return 0.0
+
                 raw_swap = info.get("swap_long") if is_buy else info.get("swap_short")
-                swap_mode = int(info.get("swap_mode", 1) or 1)
                 point = info.get("point")
                 tick_value = info.get("tick_value") or info.get("trade_tick_value")
                 tick_size = info.get("tick_size") or info.get("trade_tick_size")
 
-                if raw_swap is not None:
+                if raw_swap is not None and math.isfinite(float(raw_swap)):
                     if swap_mode == 1:  # in points
                         if (
                             point is not None
@@ -80,7 +98,7 @@ async def estimate_swap_cost(
                         else:
                             point_val = 0.1
                         per_night = float(raw_swap) * point_val
-                    elif swap_mode in (5, 6):  # annualized % interest (open/current value)
+                    elif swap_mode in (5, 6):  # annualized % interest
                         cs = float(
                             contract_size
                             or info.get("contract_size")
@@ -99,7 +117,6 @@ async def estimate_swap_cost(
         if is_equity_cfd_symbol(symbol):
             px = float(entry_price or 100.0)
             cs = float(contract_size or 100.0)
-            # FBS USA Stock CFD standard: -6.85% annualized financing
             ann_rate = -0.0685 if is_buy else -0.035
             per_night = (cs * px * ann_rate) / 360.0
         else:

@@ -23,6 +23,7 @@ class MacroRegime(str, Enum):
     LIQUIDITY_CONTRACTION = "LIQUIDITY_CONTRACTION"
     RISK_ON_EXPANSION = "RISK_ON_EXPANSION"
     NEUTRAL = "NEUTRAL"
+    UNKNOWN = "UNKNOWN"
 
 
 @dataclass(frozen=True)
@@ -58,9 +59,41 @@ class RegimeClassifier:
         nominal_yield: Optional[float] = None,
     ) -> MacroEnvironment:
         """Classify macro environment from point-in-time DXY and US 10Y real / nominal yield."""
-        dxy_val = float(dxy) if dxy > 0 else 100.0
+        try:
+            dxy_val = float(dxy)
+        except TypeError, ValueError:
+            dxy_val = float("nan")
+        if not math.isfinite(dxy_val) or dxy_val <= 0.0:
+            return MacroEnvironment(
+                dxy_value=0.0,
+                us10y_yield=None,
+                regime=MacroRegime.UNKNOWN,
+                allowed_commodity_longs=False,
+                allowed_crypto_longs=False,
+                reasoning="Fail-Closed: DXY is missing, non-finite, or <= 0; unknown macro regime.",
+            )
 
-        r_val = float(real_yield) if (real_yield is not None and not math.isnan(float(real_yield))) else None
+        for y_label, y_arg in (
+            ("real_yield", real_yield),
+            ("nominal_yield", nominal_yield),
+            ("us10y_yield", us10y_yield),
+        ):
+            if y_arg is not None:
+                try:
+                    y_f = float(y_arg)
+                except TypeError, ValueError:
+                    y_f = float("nan")
+                if not math.isfinite(y_f):
+                    return MacroEnvironment(
+                        dxy_value=dxy_val,
+                        us10y_yield=None,
+                        regime=MacroRegime.UNKNOWN,
+                        allowed_commodity_longs=False,
+                        allowed_crypto_longs=False,
+                        reasoning=f"Fail-Closed: {y_label} is non-finite ({y_arg!r}); unknown macro regime.",
+                    )
+
+        r_val = float(real_yield) if real_yield is not None else None
         n_val = float(nominal_yield) if (nominal_yield is not None and float(nominal_yield) > 0.0) else None
 
         # Fallback if caller passed us10y_yield positionally
@@ -145,12 +178,21 @@ class RegimeClassifier:
         Validates whether a proposed trade direction is permitted under current macro regime.
         Returns (is_allowed, reason).
         """
-        dir_clean = str(direction).lower().strip()
-        if dir_clean != "buy":
-            # Shorting or waiting is always permissible under strong dollar regimes
-            return True, "Direction aligns with or is unaffected by macro regime"
+        from monika.domain.market.direction import try_normalize_direction
+
+        dir_clean = try_normalize_direction(direction)
+        if dir_clean is None:
+            return False, f"Fail-Closed: Unrecognized trade direction {direction!r}"
+        if dir_clean == "wait":
+            return True, "WAIT direction permitted under macro regime"
 
         env = cls.classify(dxy=dxy, us10y_yield=us10y_yield, real_yield=real_yield, nominal_yield=nominal_yield)
+        if env.regime == MacroRegime.UNKNOWN:
+            return False, env.reasoning
+
+        if dir_clean != "buy":
+            # Shorting is permissible under strong dollar regimes when macro telemetry is valid
+            return True, "Direction aligns with or is unaffected by macro regime"
         sym_upper = symbol.upper()
 
         is_commodity = any(k in sym_upper for k in ("XAU", "XAG", "XTI", "XBR", "GOLD", "SILVER", "OIL"))

@@ -32,6 +32,7 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
         session: AsyncSession,
         proposal: Any,
         account_equity: Optional[float] = None,
+        is_backtest: bool = False,
     ) -> ExecutionResult:
         """
         PR-14: Financial Fortress entrypoint executing an immutable TradeProposal.
@@ -71,7 +72,10 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
 
         from monika.domain.risk.trade_proposal import FortressAdmissionValidator
 
-        admitted, rejections = FortressAdmissionValidator.validate_proposal(proposal)
+        admitted, rejections = FortressAdmissionValidator.validate_proposal(
+            proposal,
+            is_backtest=is_backtest,
+        )
         if not admitted:
             elapsed = (clock.now() - start).total_seconds() * 1000
             logger.warning(f"[{proposal.symbol}] execute_proposal rejected by Fortress: {rejections}")

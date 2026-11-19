@@ -102,7 +102,10 @@ class OutcomeEvaluator:
             return 100.0
         if sym in DEFAULT_INSTRUMENTS:
             return float(DEFAULT_INSTRUMENTS[sym].contract_size)
-        return float(get_instrument_spec(symbol).contract_size)
+        spec = get_instrument_spec(symbol)
+        if spec is None:
+            raise ValueError(f"Unknown instrument spec for {symbol!r}")
+        return float(spec.contract_size)
 
     _get_contract_size = get_contract_size
 

@@ -18,26 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol, Set, Tuple
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 
-logger = logging.getLogger("TradingAgent.Market.PlaybookScreener")
-
-_PRICE_PRECISION: Dict[str, int] = {
-    "EURUSD": 5,
-    "GBPUSD": 5,
-    "AUDUSD": 5,
-    "NZDUSD": 5,
-    "USDCAD": 5,
-    "USDCHF": 5,
-    "USDJPY": 3,
-    "EURJPY": 3,
-    "GBPJPY": 3,
-    "AUDJPY": 3,
-    "XAUUSD": 2,
-    "XAGUSD": 3,
-    "XTIUSD": 3,
-    "XBRUSD": 3,
-    "BTCUSD": 1,
-    "ETHUSD": 2,
-}
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -284,13 +265,14 @@ class PlaybookScreener:
     """
 
     @classmethod
-    def compute_atr(cls, bars: List[Dict[str, Any]], period: int = 14) -> float:
-        """Compute Wilder's ATR over a list of OHLCV bars."""
+    def compute_atr(cls, bars: List[Dict[str, Any]], period: int = 14) -> Optional[float]:
+        """Compute Wilder's ATR over OHLCV bars; returns None when inputs are missing or non-positive."""
+        if not bars:
+            return None
         if len(bars) < period + 1:
-            if bars:
-                ranges = [float(b.get("high", 0.0)) - float(b.get("low", 0.0)) for b in bars]
-                return float(sum(ranges) / max(1, len(ranges)))
-            return 1.0
+            ranges = [float(b.get("high", 0.0)) - float(b.get("low", 0.0)) for b in bars]
+            val = float(sum(ranges) / len(ranges)) if ranges else 0.0
+            return val if math.isfinite(val) and val > 0 else None
 
         tr_list: List[float] = []
         for i in range(1, len(bars)):
@@ -301,7 +283,7 @@ class PlaybookScreener:
             tr_list.append(tr)
 
         if not tr_list:
-            return 1.0
+            return None
 
         # Initial SMA
         atr = sum(tr_list[:period]) / float(period)
@@ -309,7 +291,8 @@ class PlaybookScreener:
         for tr in tr_list[period:]:
             atr = (atr * (period - 1) + tr) / float(period)
 
-        return float(atr) if atr > 0 else 1.0
+        val = float(atr)
+        return val if math.isfinite(val) and val > 0 else None
 
     @classmethod
     def compute_ema(cls, values: List[float], period: int) -> float:
@@ -425,11 +408,24 @@ class PlaybookScreener:
         if current_close <= 0:
             return report
 
-        # Fallback/Indicator values
+        # Fallback/Indicator values (fail closed if ATR unavailable or non-positive)
         ind_dict = indicators or {}
-        atr = float(ind_dict.get("atr_14") or ind_dict.get("atr") or cls.compute_atr(bars, 14))
-        if atr <= 0:
-            atr = cls.compute_atr(bars, 14)
+        raw_atr = ind_dict.get("atr_14")
+        if raw_atr is None:
+            raw_atr = ind_dict.get("atr")
+        atr_val: Optional[float] = None
+        if raw_atr is not None:
+            try:
+                cand_atr = float(raw_atr)
+                if math.isfinite(cand_atr) and cand_atr > 0:
+                    atr_val = cand_atr
+            except TypeError, ValueError:
+                atr_val = None
+        if atr_val is None:
+            atr_val = cls.compute_atr(bars, 14)
+        if atr_val is None or not math.isfinite(atr_val) or atr_val <= 0:
+            return report
+        atr = atr_val
 
         rsi = float(ind_dict.get("rsi_14") or ind_dict.get("rsi") or cls.compute_rsi(closes, 14))
         ema9 = cls.compute_ema(closes, 9)
@@ -473,7 +469,10 @@ class PlaybookScreener:
         swing_high12 = max(highs[-13:-1]) if len(highs) >= 13 else current_high
         swing_low12 = min(lows[-13:-1]) if len(lows) >= 13 else current_low
 
-        prec = _PRICE_PRECISION.get(sym_clean, 4)
+        from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+        inst_spec = get_instrument_spec(sym_clean)
+        prec = int(inst_spec.digits) if inst_spec is not None else 4
 
         for spec in resolved_specs:
             name_lower = spec.name.lower()
@@ -1183,6 +1182,22 @@ class PlaybookScreener:
         report.active_signals.sort(key=_sort_key, reverse=True)
         return report
 
+    _MACRO_ALIGN_TABLE: Dict[str, Tuple[str, str]] = {
+        "strong_dollar_expansion": ("OPPOSED", "ALIGNED"),
+        "liquidity_contraction": ("OPPOSED", "ALIGNED"),
+        "risk_on_expansion": ("ALIGNED", "OPPOSED"),
+        "bullish": ("ALIGNED", "OPPOSED"),
+        "risk_on": ("ALIGNED", "OPPOSED"),
+        "weak_dollar": ("ALIGNED", "OPPOSED"),
+        "expansion": ("ALIGNED", "OPPOSED"),
+        "bearish": ("OPPOSED", "ALIGNED"),
+        "risk_off": ("OPPOSED", "ALIGNED"),
+        "strong_dollar": ("OPPOSED", "ALIGNED"),
+        "contraction": ("OPPOSED", "ALIGNED"),
+        "neutral": ("NEUTRAL", "NEUTRAL"),
+        "unknown": ("NEUTRAL", "NEUTRAL"),
+    }
+
     @classmethod
     def _create_signal(
         cls,
@@ -1193,36 +1208,38 @@ class PlaybookScreener:
         precision: int,
         reasons: List[str],
         macro_regime: Optional[str] = None,
-    ) -> PlaybookTriggerSignal:
-        """Calculate calibrated SL, TP, and R:R parameters adhering to empirical invariants."""
+    ) -> Optional[PlaybookTriggerSignal]:
+        """Calculate calibrated SL, TP, and R:R parameters; fail closed on invalid ATR or levels."""
+        if not math.isfinite(entry) or entry <= 0 or not math.isfinite(atr) or atr <= 0:
+            return None
+
         sl_dist = max(atr * 0.5, spec.sl_atr_mult * atr)
         tp_dist = max(sl_dist * spec.min_rr, spec.tp_atr_mult * atr)
 
         if direction == "BUY":
             sl_price = round(entry - sl_dist, precision)
             tp_price = round(entry + tp_dist, precision)
+            if sl_price <= 0 or sl_price >= entry or tp_price <= entry:
+                return None
         else:
             sl_price = round(entry + sl_dist, precision)
             tp_price = round(entry - tp_dist, precision)
+            if sl_price <= entry or tp_price <= 0 or tp_price >= entry:
+                return None
 
         real_sl_dist = abs(entry - sl_price)
         real_tp_dist = abs(tp_price - entry)
-        rr = round(real_tp_dist / max(1e-6, real_sl_dist), 2)
+        if real_sl_dist <= 0:
+            return None
+        rr = round(real_tp_dist / real_sl_dist, 2)
 
-        # Macro Alignment Evaluation
+        # Exact Macro Alignment Evaluation (avoids 'strong_dollar_expansion' matching 'expansion')
         macro_align = "NEUTRAL"
         if macro_regime:
-            m_clean = macro_regime.lower()
-            if direction == "BUY":
-                if any(w in m_clean for w in ["bullish", "risk_on", "weak_dollar", "expansion"]):
-                    macro_align = "ALIGNED"
-                elif any(w in m_clean for w in ["bearish", "risk_off", "strong_dollar", "contraction"]):
-                    macro_align = "OPPOSED"
-            else:
-                if any(w in m_clean for w in ["bearish", "risk_off", "strong_dollar", "contraction"]):
-                    macro_align = "ALIGNED"
-                elif any(w in m_clean for w in ["bullish", "risk_on", "weak_dollar", "expansion"]):
-                    macro_align = "OPPOSED"
+            m_key = str(macro_regime).strip().lower().replace("-", "_").replace(" ", "_")
+            pair = cls._MACRO_ALIGN_TABLE.get(m_key)
+            if pair is not None:
+                macro_align = pair[0] if direction == "BUY" else pair[1]
 
         base_conf = 0.70 + min(0.20, (spec.profit_factor - 1.0) * 0.15)
         if macro_align == "ALIGNED":

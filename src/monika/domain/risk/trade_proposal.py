@@ -15,7 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 
 def _utcnow() -> datetime:
-    return datetime.now(UTC)
+    from monika.core.primitives.clock import now as get_clock_now
+
+    return get_clock_now()
 
 
 class TradeProposal(BaseModel):
@@ -24,7 +26,7 @@ class TradeProposal(BaseModel):
     and validated independently by Plane 2 (Financial Fortress).
     """
 
-    model_config = ConfigDict(arbitrary_types_allowed=True, extra="allow")
+    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True, extra="forbid")
 
     proposal_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     timestamp: datetime = Field(default_factory=_utcnow)
@@ -34,8 +36,9 @@ class TradeProposal(BaseModel):
     stop_loss: float = Field(default=0.0)
     take_profit: float = Field(default=0.0)
     lot_size: float = Field(default=0.0)
-    confluence_score: float = Field(default=50.0, ge=0.0, le=100.0)
+    confluence_score: float = Field(default=0.0, ge=0.0, le=20.0)
     confidence_override: float | None = Field(default=None, ge=0.0, le=1.0)
+    allow_open_tp: bool = Field(default=False)
     reasoning_hash: str = Field(default="")
     provenance_verified: bool = Field(default=False)
     account_equity: float | None = None
@@ -62,15 +65,23 @@ class TradeProposal(BaseModel):
 
     @model_validator(mode="after")
     def validate_geometry_and_numerics(self) -> TradeProposal:
-        # Check for NaN / Inf
-        for f_name in ("entry_price", "stop_loss", "take_profit", "lot_size", "confluence_score"):
+        # Check for NaN / Inf across all numeric fields
+        for f_name in (
+            "entry_price",
+            "stop_loss",
+            "take_profit",
+            "lot_size",
+            "confluence_score",
+            "confidence_override",
+            "account_equity",
+            "free_margin",
+            "spread_pips",
+        ):
             val = getattr(self, f_name)
-            if val is not None and (math.isnan(val) or math.isinf(val)):
+            if val is not None and not math.isfinite(float(val)):
                 raise ValueError(f"Field '{f_name}' cannot be NaN or Infinite: {val}")
 
-        is_trailing = bool(
-            self.metadata.get("is_trailing") or self.metadata.get("trailing_stop") or self.metadata.get("runner")
-        )
+        is_trailing = bool(self.allow_open_tp)
         if self.direction in ("BUY", "SELL"):
             if self.entry_price <= 0.0:
                 raise ValueError(f"Active trade ({self.direction}) requires entry_price > 0, got {self.entry_price}")
@@ -125,8 +136,9 @@ class TradeProposal(BaseModel):
         stop_loss: float = 0.0,
         take_profit: float = 0.0,
         lot_size: float = 0.0,
-        confluence_score: float = 50.0,
+        confluence_score: float = 0.0,
         confidence_override: float | None = None,
+        allow_open_tp: bool = False,
         reasoning_text: str = "",
         provenance_verified: bool = False,
         account_equity: float | None = None,
@@ -161,6 +173,7 @@ class TradeProposal(BaseModel):
             lot_size=lot_size,
             confluence_score=confluence_score,
             confidence_override=confidence_override,
+            allow_open_tp=allow_open_tp,
             reasoning_hash=r_hash,
             provenance_verified=provenance_verified,
             account_equity=account_equity,
@@ -197,8 +210,8 @@ class FortressAdmissionValidator:
         """
         rejections: list[str] = []
 
-        # 1. Staleness check (skip in backtest)
-        is_bt = is_backtest or bool(proposal.metadata.get("is_backtest"))
+        # 1. Staleness check (skip in backtest; metadata flags are ignored)
+        is_bt = bool(is_backtest)
         if not is_bt:
             now = _utcnow()
             proposal_time = proposal.timestamp
@@ -217,30 +230,26 @@ class FortressAdmissionValidator:
         # 3. Active direction checks
         if proposal.direction in ("BUY", "SELL"):
             max_lot_ceiling = 50.0
-            try:
-                from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-                from monika.domain.risk.position_sizing import get_instrument_spec
+            from monika.domain.market.instrument_identity import is_equity_cfd_symbol
+            from monika.domain.risk.instruments import get_instrument_spec
 
-                if is_equity_cfd_symbol(proposal.symbol):
-                    spec = get_instrument_spec(proposal.symbol)
-                    max_lot_ceiling = max(50.0, float(getattr(spec, "max_lot", 500.0) or 500.0))
-            except Exception:
-                pass
+            if is_equity_cfd_symbol(proposal.symbol):
+                spec = get_instrument_spec(proposal.symbol)
+                if spec is None or spec.max_lot <= 0:
+                    rejections.append(f"Instrument specification unavailable for equity CFD {proposal.symbol}")
+                    max_lot_ceiling = 0.0
+                else:
+                    max_lot_ceiling = max(50.0, float(spec.max_lot))
 
             if proposal.lot_size <= 0.0:
                 rejections.append(f"Lot size must be positive, got {proposal.lot_size}")
-            elif proposal.lot_size > max_lot_ceiling:  # Absolute safety ceiling (instrument-aware for Equity CFDs)
+            elif max_lot_ceiling > 0.0 and proposal.lot_size > max_lot_ceiling:
                 rejections.append(
                     f"Lot size exceeds absolute fortress ceiling ({max_lot_ceiling:.1f} lots): {proposal.lot_size}"
                 )
 
-            # R:R ratio check (skip for trailing stop / runner strategies)
-            is_trailing = bool(
-                proposal.metadata.get("is_trailing")
-                or proposal.metadata.get("trailing_stop")
-                or proposal.metadata.get("runner")
-            )
-            if not is_trailing:
+            # R:R ratio check (only explicitly opted-in open TP bypasses TP check)
+            if not proposal.allow_open_tp:
                 risk = abs(proposal.entry_price - proposal.stop_loss)
                 reward = abs(proposal.take_profit - proposal.entry_price)
                 if risk > 0:

@@ -34,7 +34,10 @@ def _get_pip_size(symbol: str) -> float:
     try:
         from monika.domain.risk.position_sizing import get_instrument_spec
 
-        return float(get_instrument_spec(symbol).pip_size)
+        spec = get_instrument_spec(symbol)
+        if spec is None:
+            raise ValueError(f"Unknown instrument spec for {symbol!r}")
+        return float(spec.pip_size)
     except Exception:
         return 0.0001
 
@@ -44,7 +47,10 @@ def _get_contract_size(symbol: str) -> float:
     try:
         from monika.domain.risk.position_sizing import get_instrument_spec
 
-        return float(get_instrument_spec(symbol).contract_size)
+        spec = get_instrument_spec(symbol)
+        if spec is None:
+            raise ValueError(f"Unknown instrument spec for {symbol!r}")
+        return float(spec.contract_size)
     except Exception:
         return 100000.0
 

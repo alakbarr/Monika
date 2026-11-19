@@ -164,36 +164,21 @@ class ClientOrderEmulator:
 
     @staticmethod
     def get_symbol_digits(symbol: str) -> int:
-        """Deterministically resolves decimal precision digits for any traded symbol."""
-        from monika.domain.risk.instruments.instruments import DEFAULT_INSTRUMENTS
+        """Deterministically resolves decimal precision digits via canonical InstrumentSpec SSOT."""
+        from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
+        from monika.domain.risk.instruments.instruments import get_instrument_spec
 
-        clean_sym = symbol.upper().replace("/", "").replace(".", "")
-        spec = DEFAULT_INSTRUMENTS.get(clean_sym)
-        if spec is not None:
-            return spec.digits
+        spec = get_instrument_spec(symbol)
+        if spec is not None and spec.digits is not None:
+            return int(spec.digits)
+        clean_sym = strip_broker_affixes(symbol) or (symbol or "").strip().upper()
+        if "JPY" in clean_sym or "XAG" in clean_sym or "SILVER" in clean_sym:
+            return 3
         if any(
             x in clean_sym
-            for x in (
-                "JPY",
-                "XAU",
-                "GOLD",
-                "BTC",
-                "ETH",
-                "XTI",
-                "XBR",
-                "OIL",
-                "US30",
-                "SPX",
-                "NAS",
-                "USTEC",
-                "US500",
-            )
+            for x in ("XAU", "GOLD", "BTC", "ETH", "SOL", "XTI", "XBR", "OIL", "US30", "SPX", "NAS", "USTEC", "US500")
         ):
             return 2
-        elif "XAG" in clean_sym or "SILVER" in clean_sym:
-            return 3
-        from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-
         if is_equity_cfd_symbol(symbol):
             return 2
         return 5

@@ -49,6 +49,8 @@ class OptimizedBrackets:
     rr_ratio: float
     adjusted: bool
     adjustments: List[str] = field(default_factory=list)
+    valid: bool = True
+    rejection_reason: Optional[str] = None
 
 
 class BracketOptimizer:
@@ -98,28 +100,49 @@ class BracketOptimizer:
 
         target_min_rr = float(min_rr if min_rr is not None and min_rr > 0 else self.default_min_rr)
 
-        # 1. Geometry Correction (prevent inverted SL/TP)
-        cur_sl = float(stop_loss) if stop_loss > 0 else 0.0
-        cur_tp = float(take_profit) if take_profit > 0 else 0.0
+        # 1. Fail-Closed Geometry Validation (never flip inverted SL/TP or synthesize missing SL)
+        cur_sl = float(stop_loss)
+        cur_tp = float(take_profit)
 
+        def _reject(reason: str) -> OptimizedBrackets:
+            logger.warning(f"[{symbol}] BracketOptimizer rejected ({dir_clean}): {reason}")
+            return OptimizedBrackets(
+                symbol=symbol,
+                direction=dir_clean,
+                entry_price=round(entry_price, decimals),
+                stop_loss=0.0,
+                take_profit=0.0,
+                risk_distance=0.0,
+                reward_distance=0.0,
+                rr_ratio=0.0,
+                adjusted=False,
+                adjustments=[reason],
+                valid=False,
+                rejection_reason=reason,
+            )
+
+        if cur_sl <= 0.0:
+            return _reject(f"Non-positive stop_loss ({stop_loss}) cannot be synthesized safely")
+        if cur_tp <= 0.0:
+            return _reject(f"Non-positive take_profit ({take_profit}) cannot be synthesized safely")
         if is_buy:
             if cur_sl >= entry_price:
-                inverted_dist = abs(cur_sl - entry_price)
-                cur_sl = entry_price - (inverted_dist if inverted_dist > 0 else 0.001)
-                adjustments.append(f"Inverted BUY SL flipped below entry to {cur_sl:.{decimals}f}")
-            if cur_tp > 0 and cur_tp <= entry_price:
-                inverted_tp_dist = abs(entry_price - cur_tp)
-                cur_tp = entry_price + (inverted_tp_dist if inverted_tp_dist > 0 else 0.002)
-                adjustments.append(f"Inverted BUY TP flipped above entry to {cur_tp:.{decimals}f}")
+                return _reject(
+                    f"Inverted BUY stop_loss ({cur_sl}) >= entry_price ({entry_price}); refusing silent flip"
+                )
+            if cur_tp > 0.0 and cur_tp <= entry_price:
+                return _reject(
+                    f"Inverted BUY take_profit ({cur_tp}) <= entry_price ({entry_price}); refusing silent flip"
+                )
         else:
-            if cur_sl > 0 and cur_sl <= entry_price:
-                inverted_dist = abs(entry_price - cur_sl)
-                cur_sl = entry_price + (inverted_dist if inverted_dist > 0 else 0.001)
-                adjustments.append(f"Inverted SELL SL flipped above entry to {cur_sl:.{decimals}f}")
-            if cur_tp >= entry_price:
-                inverted_tp_dist = abs(cur_tp - entry_price)
-                cur_tp = entry_price - (inverted_tp_dist if inverted_tp_dist > 0 else 0.002)
-                adjustments.append(f"Inverted SELL TP flipped below entry to {cur_tp:.{decimals}f}")
+            if cur_sl <= entry_price:
+                return _reject(
+                    f"Inverted SELL stop_loss ({cur_sl}) <= entry_price ({entry_price}); refusing silent flip"
+                )
+            if cur_tp > 0.0 and cur_tp >= entry_price:
+                return _reject(
+                    f"Inverted SELL take_profit ({cur_tp}) >= entry_price ({entry_price}); refusing silent flip"
+                )
 
         # 2. Stop Loss Floor Alignment (ATR Floor & Structural Invalidation Buffer)
         raw_sl_dist = abs(entry_price - cur_sl) if cur_sl > 0 else 0.0
@@ -171,9 +194,7 @@ class BracketOptimizer:
             )
 
         if target_sl_dist <= 0:
-            fallback_atr = effective_atr if effective_atr else (entry_price * 0.005)
-            target_sl_dist = fallback_atr * 1.2
-            adjustments.append(f"SL synthesized from ATR fallback to {target_sl_dist:.{decimals}f}")
+            return _reject("Target SL distance resolved to non-positive value; refusing ATR fallback SL synthesis")
 
         # Calculate aligned SL price
         aligned_sl = (entry_price - target_sl_dist) if is_buy else (entry_price + target_sl_dist)

@@ -114,14 +114,20 @@ async def resolve_and_repair_levels(
     if tp_p > 0.0:
         r["take_profit"] = tp_p
 
-    levels_invalid = (
-        sl_p <= 0.0
-        or tp_p <= 0.0
-        or (dec_u == "BUY" and (sl_p >= entry_p or tp_p <= entry_p))
-        or (dec_u == "SELL" and (sl_p <= entry_p or tp_p >= entry_p))
-    )
+    levels_inverted = (
+        sl_p > 0.0 and ((dec_u == "BUY" and sl_p >= entry_p) or (dec_u == "SELL" and sl_p <= entry_p))
+    ) or (tp_p > 0.0 and ((dec_u == "BUY" and tp_p <= entry_p) or (dec_u == "SELL" and tp_p >= entry_p)))
+    levels_missing = sl_p <= 0.0 or tp_p <= 0.0
 
-    if levels_invalid and entry_p > 0.0:
+    if levels_inverted and entry_p > 0.0:
+        logger.warning(
+            f"[LevelSynthesizer] GEOMETRIC_INVERSION: {symbol} ({dec_u}) emitted inverted SL/TP "
+            f"(entry={entry_p}, sl={sl_p}, tp={tp_p}). Refusing ATR fallback fabrication; demoting to WAIT."
+        )
+        r["decision"] = "wait"
+        if ana:
+            ana.decision = "wait"
+    elif levels_missing and entry_p > 0.0:
         # Try IntradayLevelOptimizer first
         try:
             from monika.application.analysis.calculators.intraday_level_optimizer import compute_optimal_levels

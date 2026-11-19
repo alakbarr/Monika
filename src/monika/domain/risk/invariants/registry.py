@@ -68,18 +68,20 @@ class InvariantRegistry:
         return cls._instance
 
     def register_defaults(self) -> None:
-        """Register default built-in invariants."""
+        """Register default built-in invariants (fail-closed on registration error)."""
         try:
             import monika.domain.risk.invariants.risk_gate_invariant  # noqa: F401
             import monika.domain.risk.invariants.position_count_invariant  # noqa: F401
         except Exception as e:
-            logger.debug(f"[InvariantRegistry] Default invariant import non-fatal error: {e}")
+            logger.error(f"[InvariantRegistry] Critical failure importing default invariants: {e}", exc_info=True)
+            raise RuntimeError(f"Critical failure importing default invariants: {e}") from e
 
         for provider in self._default_registrations:
             try:
                 provider(self)
             except Exception as e:
-                logger.debug(f"[InvariantRegistry] Default registration non-fatal error: {e}")
+                logger.error(f"[InvariantRegistry] Critical failure registering default invariant: {e}", exc_info=True)
+                raise RuntimeError(f"Critical failure registering default invariant: {e}") from e
 
     @classmethod
     def reset_instance(cls) -> None:

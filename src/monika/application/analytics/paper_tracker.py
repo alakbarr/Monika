@@ -671,18 +671,20 @@ class PaperTracker:
                         or 0.01
                     )
                     mt5_client = getattr(self, "_mt5", None)
-                    swap_abs = await estimate_swap_cost(
-                        symbol=trade.symbol,
-                        direction=trade.direction,
-                        lots=float(lots),
-                        holding_hours=holding_hours,
-                        start_time=trade.opened_at,
-                        mt5_client=mt5_client,
-                        entry_price=trade.entry_price,
-                        contract_size=float(get_instrument_spec(trade.symbol).contract_size),
-                    )
-                    init_bal = _get_paper_initial_balance(self.settings)
-                    pnl_pct += swap_abs / max(1.0, init_bal) * 100
+                    spec = get_instrument_spec(trade.symbol)
+                    if spec is not None:
+                        swap_abs = await estimate_swap_cost(
+                            symbol=trade.symbol,
+                            direction=trade.direction,
+                            lots=float(lots),
+                            holding_hours=holding_hours,
+                            start_time=trade.opened_at,
+                            mt5_client=mt5_client,
+                            entry_price=trade.entry_price,
+                            contract_size=float(spec.contract_size),
+                        )
+                        init_bal = _get_paper_initial_balance(self.settings)
+                        pnl_pct += swap_abs / max(1.0, init_bal) * 100
 
             trade.status = "closed"
             trade.closed_at = bar.timestamp if bar.timestamp.tzinfo is not None else bar.timestamp.replace(tzinfo=UTC)
@@ -765,18 +767,20 @@ class PaperTracker:
                     from monika.domain.market.swap_estimator import estimate_swap_cost
 
                     lots = getattr(trade, "requested_lot", None) or getattr(trade, "volume", None) or 0.01
-                    swap_abs = await estimate_swap_cost(
-                        symbol=trade.symbol,
-                        direction=trade.direction,
-                        lots=float(lots),
-                        holding_hours=holding_hours,
-                        start_time=open_utc,
-                        mt5_client=getattr(self, "_mt5", None),
-                        entry_price=trade.entry_price,
-                        contract_size=float(get_instrument_spec(trade.symbol).contract_size),
-                    )
-                    init_bal = _get_paper_initial_balance(self.settings)
-                    pnl_pct += swap_abs / max(1.0, init_bal) * 100
+                    spec = get_instrument_spec(trade.symbol)
+                    if spec is not None:
+                        swap_abs = await estimate_swap_cost(
+                            symbol=trade.symbol,
+                            direction=trade.direction,
+                            lots=float(lots),
+                            holding_hours=holding_hours,
+                            start_time=open_utc,
+                            mt5_client=getattr(self, "_mt5", None),
+                            entry_price=trade.entry_price,
+                            contract_size=float(spec.contract_size),
+                        )
+                        init_bal = _get_paper_initial_balance(self.settings)
+                        pnl_pct += swap_abs / max(1.0, init_bal) * 100
 
             trade.status = "closed"
             trade.closed_at = close_utc
@@ -1185,18 +1189,20 @@ class PaperTracker:
                                         or getattr(trade, "lots", None)
                                         or 0.01
                                     )
-                                    swap_abs = await estimate_swap_cost(
-                                        symbol=trade.symbol,
-                                        direction=trade.direction,
-                                        lots=float(lots),
-                                        holding_hours=age_hours,
-                                        start_time=trade.opened_at,
-                                        mt5_client=getattr(self, "_mt5", None),
-                                        entry_price=trade.entry_price,
-                                        contract_size=float(get_instrument_spec(trade.symbol).contract_size),
-                                    )
-                                    init_bal = _get_paper_initial_balance(self.settings)
-                                    pnl_pct += swap_abs / max(1.0, init_bal) * 100
+                                    spec = get_instrument_spec(trade.symbol)
+                                    if spec is not None:
+                                        swap_abs = await estimate_swap_cost(
+                                            symbol=trade.symbol,
+                                            direction=trade.direction,
+                                            lots=float(lots),
+                                            holding_hours=age_hours,
+                                            start_time=trade.opened_at,
+                                            mt5_client=getattr(self, "_mt5", None),
+                                            entry_price=trade.entry_price,
+                                            contract_size=float(spec.contract_size),
+                                        )
+                                        init_bal = _get_paper_initial_balance(self.settings)
+                                        pnl_pct += swap_abs / max(1.0, init_bal) * 100
 
                             trade.status = "closed"
                             trade.closed_at = now

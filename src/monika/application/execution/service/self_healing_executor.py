@@ -102,6 +102,7 @@ class MT5SelfHealingExecutor:
                 stop_loss=float(current_sl or 0.0),
                 take_profit=float(current_tp or 0.0),
                 lot_size=vol,
+                allow_open_tp=(not current_tp or float(current_tp) <= 0.0),
                 metadata={"source_strategy_id": source_strategy_id} if source_strategy_id else {},
             )
             verdict = await self.risk_gate.evaluate_proposal(

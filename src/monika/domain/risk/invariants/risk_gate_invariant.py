@@ -11,10 +11,17 @@ from .registry import InvariantRegistry, InvariantResult, InvariantStatus, Invar
 logger = logging.getLogger("TradingAgent.RiskInvariants")
 
 
+def _first_not_none(*vals: Any) -> Any:
+    for v in vals:
+        if v is not None:
+            return v
+    return None
+
+
 def assert_risk_gate_invariants(
     proposal: Any,
     current_drawdown_pct: float,
-    max_drawdown_limit: float = 3.0,
+    max_drawdown_limit: float = 4.0,
     min_rr_ratio: float = 1.0,
 ) -> None:
     """
@@ -24,9 +31,9 @@ def assert_risk_gate_invariants(
     # 1. Hard drawdown ceiling invariant
     import math
 
-    if math.isnan(current_drawdown_pct) or math.isinf(current_drawdown_pct):
+    if not math.isfinite(current_drawdown_pct) or not math.isfinite(max_drawdown_limit) or max_drawdown_limit <= 0:
         raise InvariantViolationError(
-            f"Drawdown ceiling breach: invalid drawdown value ({current_drawdown_pct}). Execution forbidden (fail-closed)."
+            f"Drawdown ceiling breach: invalid drawdown value ({current_drawdown_pct}) or limit ({max_drawdown_limit}). Execution forbidden (fail-closed)."
         )
 
     if current_drawdown_pct > max_drawdown_limit:
@@ -45,27 +52,29 @@ def assert_risk_gate_invariants(
     else:
         p_dict = {}
 
-    action = str(p_dict.get("action") or getattr(proposal, "direction", "") or p_dict.get("direction", "")).lower()
+    action = str(
+        _first_not_none(p_dict.get("action"), getattr(proposal, "direction", None), p_dict.get("direction"), "")
+    ).lower()
     if action not in ("buy", "sell"):
         return  # Wait or hold proposals do not have order geometry
 
-    entry = (
-        p_dict.get("entry_price")
-        or p_dict.get("entry")
-        or getattr(proposal, "entry_price", None)
-        or getattr(proposal, "entry", None)
+    entry = _first_not_none(
+        p_dict.get("entry_price"),
+        p_dict.get("entry"),
+        getattr(proposal, "entry_price", None),
+        getattr(proposal, "entry", None),
     )
-    sl = (
-        p_dict.get("stop_loss")
-        or p_dict.get("sl")
-        or getattr(proposal, "stop_loss", None)
-        or getattr(proposal, "sl", None)
+    sl = _first_not_none(
+        p_dict.get("stop_loss"),
+        p_dict.get("sl"),
+        getattr(proposal, "stop_loss", None),
+        getattr(proposal, "sl", None),
     )
-    tp = (
-        p_dict.get("take_profit")
-        or p_dict.get("tp")
-        or getattr(proposal, "take_profit", None)
-        or getattr(proposal, "tp", None)
+    tp = _first_not_none(
+        p_dict.get("take_profit"),
+        p_dict.get("tp"),
+        getattr(proposal, "take_profit", None),
+        getattr(proposal, "tp", None),
     )
 
     if entry is not None and sl is not None:
@@ -73,8 +82,8 @@ def assert_risk_gate_invariants(
             e_val = float(entry)
             sl_val = float(sl)
 
-            if e_val <= 0 or sl_val <= 0:
-                raise InvariantViolationError(f"Entry ({e_val}) and SL ({sl_val}) must be positive.")
+            if not math.isfinite(e_val) or not math.isfinite(sl_val) or e_val <= 0 or sl_val <= 0:
+                raise InvariantViolationError(f"Entry ({e_val}) and SL ({sl_val}) must be finite and positive.")
 
             # 2. Strict order geometry invariant for SL
             if action == "buy":
@@ -90,14 +99,14 @@ def assert_risk_gate_invariants(
                     )
                 risk = sl_val - e_val
 
-            if risk <= 0:
+            if not math.isfinite(risk) or risk <= 0:
                 raise InvariantViolationError(f"Invalid risk distance: {risk} <= 0.")
 
             # 3. If TP is provided, validate TP geometry and R:R ratio
             if tp is not None:
                 tp_val = float(tp)
-                if tp_val <= 0:
-                    raise InvariantViolationError(f"TP ({tp_val}) must be positive.")
+                if not math.isfinite(tp_val) or tp_val <= 0:
+                    raise InvariantViolationError(f"TP ({tp_val}) must be positive and finite.")
 
                 if action == "buy":
                     if tp_val <= e_val:
@@ -127,9 +136,17 @@ def check_risk_gate_invariant(context: dict[str, Any]) -> Any:
     Returns InvariantResult.
     """
     proposal = context.get("proposal", {})
-    current_drawdown_pct = float(context.get("current_drawdown_pct", 0.0))
-    max_drawdown_limit = float(context.get("max_drawdown_limit", 3.0))
-    min_rr_ratio = float(context.get("min_rr_ratio", 1.0))
+    raw_dd = context.get("current_drawdown_pct")
+    try:
+        current_drawdown_pct = float(raw_dd) if raw_dd is not None else float("nan")
+    except TypeError, ValueError:
+        current_drawdown_pct = float("nan")
+    try:
+        max_drawdown_limit = float(context.get("max_drawdown_limit", 4.0))
+        min_rr_ratio = float(context.get("min_rr_ratio", 1.0))
+    except TypeError, ValueError:
+        max_drawdown_limit = float("nan")
+        min_rr_ratio = 1.0
 
     try:
         assert_risk_gate_invariants(

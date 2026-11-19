@@ -219,21 +219,56 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
                 },
             )
 
+    entry_price = payload.price
+    if not entry_price and mt5_client and hasattr(mt5_client, "get_current_price"):
+        try:
+            tick = await mt5_client.get_current_price(sym)
+            if tick:
+                entry_price = tick.get("ask") if direction == "buy" else tick.get("bid")
+        except Exception:
+            pass
+    if not entry_price or entry_price <= 0:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "status": "rejected",
+                "message": f"Valid market entry price unavailable for symbol {sym}. Order submission rejected.",
+            },
+        )
+    if not payload.sl or payload.sl <= 0:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "status": "rejected",
+                "message": f"Valid stop_loss (> 0) required for symbol {sym}. Order submission rejected.",
+            },
+        )
+
     dir_upper = direction.upper()
     prop_dir: Literal["BUY", "SELL", "WAIT"] = (
         "BUY" if dir_upper == "BUY" else ("SELL" if dir_upper == "SELL" else "WAIT")
     )
 
-    proposal = TradeProposal(
-        symbol=sym,
-        direction=prop_dir,
-        entry_price=payload.price or 0.0,
-        stop_loss=payload.sl or 0.0,
-        take_profit=payload.tp or 0.0,
-        lot_size=volume,
-        confluence_score=75.0,
-        metadata={"source": "manual:dashboard"},
-    )
+    try:
+        proposal = TradeProposal(
+            symbol=sym,
+            direction=prop_dir,
+            entry_price=entry_price,
+            stop_loss=payload.sl,
+            take_profit=payload.tp or 0.0,
+            lot_size=volume,
+            confluence_score=15.0,
+            allow_open_tp=(not payload.tp or payload.tp <= 0),
+            metadata={"source": "manual:dashboard"},
+        )
+    except ValueError as val_err:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "status": "rejected",
+                "message": f"Order geometry invalid for RiskGate: {val_err}",
+            },
+        )
 
     async with AsyncSessionLocal() as session:
         verdict = await risk_gate.evaluate_proposal(session, proposal, is_paper=is_paper)
@@ -253,23 +288,6 @@ async def submit_manual_order(payload: ManualOrderSubmitRequest, request: Reques
                     "rejection_reasons": verdict.rejection_reasons,
                 },
             )
-
-    entry_price = payload.price
-    if not entry_price and mt5_client and hasattr(mt5_client, "get_current_price"):
-        try:
-            tick = await mt5_client.get_current_price(sym)
-            if tick:
-                entry_price = tick.get("ask") if direction == "buy" else tick.get("bid")
-        except Exception:
-            pass
-    if not entry_price or entry_price <= 0:
-        return JSONResponse(
-            status_code=422,
-            content={
-                "status": "rejected",
-                "message": f"Valid market entry price unavailable for symbol {sym}. Order submission rejected.",
-            },
-        )
 
     from monika.application.services.trading_service import TradingService
 

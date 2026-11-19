@@ -3,13 +3,11 @@
 # ==============================================================================
 
 import functools
-import json
 import logging
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-logger = logging.getLogger("TradingAgent.InstrumentIdentity")
+logger = logging.getLogger(__name__)
 
 _KNOWN_BROKER_SUFFIXES: tuple[str, ...] = (
     ".CASH",
@@ -20,7 +18,7 @@ _KNOWN_BROKER_SUFFIXES: tuple[str, ...] = (
     ".RAW",
     ".ECN",
     ".CENT",
-    "CENT",
+    "_CENT",
     ".US",
     ".M",
     "_I",
@@ -31,31 +29,28 @@ _KNOWN_BROKER_SUFFIXES: tuple[str, ...] = (
     "+",
 )
 
+_EQUITY_UNIVERSE_OVERRIDE: tuple[frozenset[str], frozenset[str]] | None = None
+
+
+def set_equity_universe(exact: set[str] | frozenset[str], canonical: set[str] | frozenset[str]) -> None:
+    """Explicitly inject curated US equity CFD universe (test/DI hook)."""
+    global _EQUITY_UNIVERSE_OVERRIDE
+    _EQUITY_UNIVERSE_OVERRIDE = (frozenset(exact), frozenset(canonical))
+    resolve_instrument_identity.cache_clear()
+
 
 @functools.lru_cache(maxsize=1)
 def _load_curated_equity_universe() -> tuple[frozenset[str], frozenset[str]]:
-    """Load exact & canonical US equity CFD symbols from curated config JSON."""
-    exact: set[str] = set()
-    canonical: set[str] = set()
+    """Load exact & canonical US equity CFD symbols via core config loader (zero direct I/O in domain)."""
+    if _EQUITY_UNIVERSE_OVERRIDE is not None:
+        return _EQUITY_UNIVERSE_OVERRIDE
     try:
-        from monika.core.paths import get_repo_root
+        from monika.core.paths import load_curated_equity_universe_file
 
-        cfg_path: Path = get_repo_root() / "config" / "universes" / "us_equities_303.json"
-        if cfg_path.is_file():
-            data = json.loads(cfg_path.read_text(encoding="utf-8"))
-            for row in data.get("symbols", []):
-                raw_s = str(row.get("symbol", "")).strip().upper()
-                canon_s = str(row.get("canonical", "")).strip().upper()
-                if raw_s:
-                    exact.add(raw_s)
-                    canon_stripped = raw_s.lstrip("#_").split(".")[0]
-                    if canon_stripped:
-                        canonical.add(canon_stripped)
-                if canon_s:
-                    canonical.add(canon_s.split(".")[0])
+        return load_curated_equity_universe_file()
     except Exception as exc:
         logger.debug(f"Unable to load us_equities_303.json: {exc}")
-    return frozenset(exact), frozenset(canonical)
+    return frozenset(), frozenset()
 
 
 def strip_broker_affixes(raw_symbol: str) -> str:
@@ -69,7 +64,17 @@ def strip_broker_affixes(raw_symbol: str) -> str:
         if len(sym) > len(sfx) and sym.endswith(sfx):
             sym = sym[: -len(sfx)]
             break
+    else:
+        # Handle unseparated 'CENT' micro-account suffix only when stripping leaves a valid 6-char instrument
+        if len(sym) == 10 and sym.endswith("CENT") and sym[:-4].isalpha():
+            sym = sym[:-4]
     return sym.replace("/", "").replace("_", "").replace("-", "").replace(".", "")
+
+
+def canonical_symbol(raw_symbol: str) -> str:
+    """Return canonical uppercase symbol with broker affixes stripped (alias-resolved where known)."""
+    stripped = strip_broker_affixes(raw_symbol)
+    return ALIAS_MAP.get(stripped, stripped)
 
 
 def is_equity_cfd_symbol(raw_symbol: str) -> bool:
@@ -347,7 +352,45 @@ KNOWN_INSTRUMENTS: Dict[str, InstrumentIdentity] = {
         trading_sessions=("Sydney", "Tokyo", "London", "New York"),
         is_24_7=False,
     ),
+    "SOLUSD": InstrumentIdentity(
+        symbol="SOLUSD",
+        canonical_symbol="SOLUSD",
+        official_name="Solana / US Dollar",
+        asset_class="CRYPTO",
+        base_currency="SOL",
+        quote_currency="USD",
+        pip_size=0.01,
+        point_size=0.01,
+        cot_code=None,
+        trading_sessions=("Global 24/7",),
+        is_24_7=True,
+    ),
 }
+
+_KNOWN_FX_CURRENCIES = frozenset(
+    {
+        "EUR",
+        "GBP",
+        "USD",
+        "JPY",
+        "AUD",
+        "NZD",
+        "CAD",
+        "CHF",
+        "SGD",
+        "HKD",
+        "NOK",
+        "SEK",
+        "IDR",
+        "MXN",
+        "ZAR",
+        "TRY",
+        "CNH",
+        "PLN",
+        "DKK",
+    }
+)
+_CRYPTO_BASE_PREFIXES = ("BTC", "ETH", "SOL", "XRP", "ADA", "DOGE", "BNB", "AVAX", "DOT", "LINK", "LTC", "MATIC", "TON")
 
 ALIAS_MAP: Dict[str, str] = {
     "GOLD": "XAUUSD",
@@ -366,6 +409,8 @@ ALIAS_MAP: Dict[str, str] = {
     "BTC": "BTCUSD",
     "ETHEREUM": "ETHUSD",
     "ETH": "ETHUSD",
+    "SOLANA": "SOLUSD",
+    "SOL": "SOLUSD",
     "DOW": "US30",
     "DJI": "US30",
     "DJIA": "US30",
@@ -421,22 +466,43 @@ def resolve_instrument_identity(raw_symbol: str) -> InstrumentIdentity:
     if canonical in KNOWN_INSTRUMENTS:
         return KNOWN_INSTRUMENTS[canonical]
 
-    # Heuristic fallback for unlisted FX pairs only (pure 6-letter non-equity symbols)
-    if len(canonical) == 6 and canonical.isalpha():
-        base = canonical[:3]
-        quote = canonical[3:]
-        is_jpy = quote == "JPY"
+    # Explicit crypto pairs before FX heuristic (e.g., SOLUSD, XRPUSD)
+    if canonical.endswith(("USD", "USDT", "EUR")) and canonical.startswith(_CRYPTO_BASE_PREFIXES):
+        base_c = canonical[:3] if canonical.startswith(_CRYPTO_BASE_PREFIXES[:10]) else canonical[:4]
+        for pref in _CRYPTO_BASE_PREFIXES:
+            if canonical.startswith(pref):
+                base_c = pref
+                break
+        quote_c = canonical[len(base_c) :] or "USD"
         return InstrumentIdentity(
             symbol=canonical,
             canonical_symbol=canonical,
-            official_name=f"{base} / {quote}",
-            asset_class="FOREX",
-            base_currency=base,
-            quote_currency=quote,
-            pip_size=0.01 if is_jpy else 0.0001,
-            point_size=0.001 if is_jpy else 0.00001,
-            is_24_7=False,
+            official_name=f"{base_c} / {quote_c}",
+            asset_class="CRYPTO",
+            base_currency=base_c,
+            quote_currency=quote_c,
+            pip_size=0.1 if base_c == "ETH" else 0.01,
+            point_size=0.01,
+            is_24_7=True,
         )
+
+    # Heuristic fallback for unlisted FX pairs only (validated 3+3 ISO FX currencies)
+    if len(canonical) == 6 and canonical.isalpha():
+        base = canonical[:3]
+        quote = canonical[3:]
+        if base in _KNOWN_FX_CURRENCIES and quote in _KNOWN_FX_CURRENCIES:
+            is_jpy = quote == "JPY"
+            return InstrumentIdentity(
+                symbol=canonical,
+                canonical_symbol=canonical,
+                official_name=f"{base} / {quote}",
+                asset_class="FOREX",
+                base_currency=base,
+                quote_currency=quote,
+                pip_size=0.01 if is_jpy else 0.0001,
+                point_size=0.001 if is_jpy else 0.00001,
+                is_24_7=False,
+            )
 
     # Generic fallback
     return InstrumentIdentity(

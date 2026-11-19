@@ -111,6 +111,111 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             )
         return factors
 
+    @staticmethod
+    def _preflight_bracket_align(
+        symbol: str,
+        decision: str,
+        entry_price: float,
+        sl_price: Optional[float],
+        tp_price: Optional[float],
+        atr_val: Optional[float],
+        adr_ctx: Optional[dict],
+        min_rr: float,
+        min_sl_multiplier: float,
+        inp: dict,
+        errors: list[str],
+        rationale: str,
+    ) -> tuple[Optional[float], Optional[float], float, float, str]:
+        sl_dist = abs(entry_price - sl_price) if sl_price else 0.0
+        tp_dist = abs((tp_price or 0.0) - entry_price) if tp_price else 0.0
+        try:
+            from monika.domain.execution.bracket_optimizer import BracketOptimizer
+
+            bracket_opt = BracketOptimizer(default_min_rr=min_rr)
+            opt_res = bracket_opt.optimize(
+                symbol=symbol,
+                direction=decision,
+                entry_price=entry_price,
+                stop_loss=float(sl_price or 0.0),
+                take_profit=float(tp_price or 0.0),
+                atr=atr_val,
+                adr_ctx=adr_ctx,
+                min_rr=min_rr,
+                min_sl_atr_multiplier=min_sl_multiplier,
+            )
+            if not opt_res.valid:
+                errors.append(opt_res.rejection_reason or "BracketOptimizer rejected invalid SL/TP geometry.")
+            elif opt_res.adjusted:
+                logger.info(
+                    f"[{symbol}] BracketOptimizer aligned levels: {opt_res.adjustments} "
+                    f"(SL: {sl_price} -> {opt_res.stop_loss}, TP: {tp_price} -> {opt_res.take_profit})"
+                )
+                sl_price = opt_res.stop_loss
+                tp_price = opt_res.take_profit
+                inp["stop_loss"] = sl_price
+                inp["take_profit"] = tp_price
+                sl_dist = abs(entry_price - sl_price)
+                tp_dist = abs(tp_price - entry_price)
+                rationale += (
+                    "\n\n[SYSTEM AUTO-ALIGNMENT (BracketOptimizer): "
+                    + "; ".join(opt_res.adjustments)
+                    + f" (SL={sl_price}, TP={tp_price}, R:R={opt_res.rr_ratio:.2f})]"
+                )
+        except Exception as opt_err:
+            logger.warning(f"[{symbol}] BracketOptimizer preflight fail-closed: {opt_err}")
+            errors.append(f"Bracket alignment failed: {opt_err}")
+        return sl_price, tp_price, sl_dist, tp_dist, rationale
+
+    @staticmethod
+    def _attempt3_structural_heal(
+        symbol: str,
+        decision: str,
+        entry_price: float,
+        sl_price: float,
+        tp_price: float,
+        atr_val: float,
+        adr_ctx: Optional[dict],
+        inp: dict,
+        errors: list[str],
+        rationale: str,
+        attempts: int,
+    ) -> tuple[str, Optional[float], float, float, str, list[str]]:
+        from monika.domain.execution.bracket_optimizer import BracketOptimizer
+
+        bracket_opt = BracketOptimizer(default_min_rr=1.50)
+        opt_res = bracket_opt.optimize(
+            symbol=symbol,
+            direction=decision,
+            entry_price=entry_price,
+            stop_loss=sl_price,
+            take_profit=tp_price,
+            atr=atr_val,
+            adr_ctx=adr_ctx,
+            min_rr=1.50,
+            min_sl_atr_multiplier=1.2,
+        )
+        if opt_res.valid:
+            logger.info(
+                f"[{symbol}] Attempt {attempts}: Auto-healing structural level distances to preserve valid {decision.upper()} signal. Prior errors: {errors}"
+            )
+            new_sl = opt_res.stop_loss
+            new_tp = opt_res.take_profit
+            inp["stop_loss"] = new_sl
+            inp["take_profit"] = new_tp
+            rationale += (
+                "\n\n[SYSTEM AUTO-HEAL (BracketOptimizer): Structural SL/TP aligned to valid geometry "
+                f"(SL={new_sl}, TP={new_tp}, R:R={opt_res.rr_ratio:.2f})]"
+            )
+            return decision, None, new_sl, new_tp, rationale, []
+
+        logger.warning(
+            f"[{symbol}] Attempt {attempts}: Structural auto-heal refused inverted/zero levels ({opt_res.rejection_reason}). Forcing WAIT."
+        )
+        rationale = (
+            f"[SYSTEM FORCED WAIT AFTER FAILED VALIDATION ({attempts} attempt(s)): {', '.join(errors)}]\n\n" + rationale
+        )
+        return "wait", 0.0, sl_price, tp_price, rationale, []
+
     async def _tool_submit_asset_analysis(self, inp: dict) -> dict:
         """Persist per-asset analysis and trigger execution workflow."""
         inp.pop("submit_attempts", None)  # Tolerate supplementary attempt argument emitted by LLM
@@ -696,39 +801,20 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                         min_sl_from_atr = min(raw_min_sl, effective_sl_ceiling * 0.85)
 
                     # Preflight auto-repair via BracketOptimizer: snap brackets into valid ATR / ADR ranges
-                    try:
-                        from monika.domain.execution.bracket_optimizer import BracketOptimizer
-
-                        bracket_opt = BracketOptimizer(default_min_rr=min_rr)
-                        opt_res = bracket_opt.optimize(
-                            symbol=symbol,
-                            direction=decision,
-                            entry_price=entry_price,
-                            stop_loss=float(sl_price or 0.0),
-                            take_profit=float(tp_price or 0.0),
-                            atr=atr_value_for_validation,
-                            adr_ctx=adr_ctx_for_validation,
-                            min_rr=min_rr,
-                            min_sl_atr_multiplier=min_sl_multiplier,
-                        )
-                        if opt_res.adjusted:
-                            logger.info(
-                                f"[{symbol}] BracketOptimizer aligned levels: {opt_res.adjustments} "
-                                f"(SL: {sl_price} -> {opt_res.stop_loss}, TP: {tp_price} -> {opt_res.take_profit})"
-                            )
-                            sl_price = opt_res.stop_loss
-                            tp_price = opt_res.take_profit
-                            inp["stop_loss"] = sl_price
-                            inp["take_profit"] = tp_price
-                            sl_dist = abs(entry_price - sl_price)
-                            tp_dist = abs(tp_price - entry_price)
-                            rationale += (
-                                f"\n\n[SYSTEM AUTO-ALIGNMENT (BracketOptimizer): "
-                                + "; ".join(opt_res.adjustments)
-                                + f" (SL={sl_price}, TP={tp_price}, R:R={opt_res.rr_ratio:.2f})]"
-                            )
-                    except Exception as opt_err:
-                        logger.debug(f"[{symbol}] BracketOptimizer preflight skipped: {opt_err}")
+                    sl_price, tp_price, sl_dist, tp_dist, rationale = self._preflight_bracket_align(
+                        symbol,
+                        decision,
+                        entry_price,
+                        sl_price,
+                        tp_price,
+                        atr_value_for_validation,
+                        adr_ctx_for_validation,
+                        min_rr,
+                        min_sl_multiplier,
+                        inp,
+                        errors,
+                        rationale,
+                    )
 
                     if sl_dist < (min_sl_from_atr - 1e-4):
                         errors.append(
@@ -1149,35 +1235,27 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
                 and error_class == "STRUCTURAL"
                 and decision in ("buy", "sell")
                 and entry_price
+                and sl_price
+                and sl_price > 0
+                and tp_price
+                and tp_price > 0
                 and atr_value_for_validation
             ):
-                # Auto-heal structural levels to prevent dropping high-conviction trade to WAIT
-                logger.info(
-                    f"[{symbol}] Attempt {attempts}: Auto-healing structural level geometry to preserve valid {decision.upper()} signal. Prior errors: {errors}"
+                decision, conf_override, sl_price, tp_price, rationale, errors = self._attempt3_structural_heal(
+                    symbol,
+                    decision,
+                    entry_price,
+                    sl_price,
+                    tp_price,
+                    atr_value_for_validation,
+                    locals().get("adr_ctx_for_validation"),
+                    inp,
+                    errors,
+                    rationale,
+                    attempts,
                 )
-                from monika.domain.execution.bracket_optimizer import BracketOptimizer
-
-                bracket_opt = BracketOptimizer(default_min_rr=1.50)
-                opt_res = bracket_opt.optimize(
-                    symbol=symbol,
-                    direction=decision,
-                    entry_price=entry_price,
-                    stop_loss=sl_price or 0.0,
-                    take_profit=tp_price or 0.0,
-                    atr=atr_value_for_validation,
-                    adr_ctx=locals().get("adr_ctx_for_validation"),
-                    min_rr=1.50,
-                    min_sl_atr_multiplier=1.2,
-                )
-                sl_price = opt_res.stop_loss
-                tp_price = opt_res.take_profit
-                inp["stop_loss"] = sl_price
-                inp["take_profit"] = tp_price
-                rationale += (
-                    f"\n\n[SYSTEM AUTO-HEAL (BracketOptimizer): Structural SL/TP aligned to valid geometry "
-                    f"(SL={sl_price}, TP={tp_price}, R:R={opt_res.rr_ratio:.2f})]"
-                )
-                errors = []
+                if conf_override is not None:
+                    confidence = conf_override
             elif (
                 error_class == "FATAL"
                 or attempts >= 3
