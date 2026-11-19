@@ -437,7 +437,7 @@ def generate_equity_curve_chart(
 
 
 def generate_configured_workspace_chart(
-    ohlcv_rows: list[dict],
+    ohlcv_rows: list[dict] | pd.DataFrame,
     symbol: str,
     timeframe: str = "H4",
     workspace_config: Optional[dict[str, Any]] = None,
@@ -901,7 +901,7 @@ def generate_configured_workspace_chart(
 
 
 async def generate_configured_workspace_chart_async(
-    ohlcv_rows: list[dict],
+    ohlcv_rows: list[dict] | pd.DataFrame,
     symbol: str,
     timeframe: str = "H4",
     workspace_config: Optional[dict[str, Any]] = None,

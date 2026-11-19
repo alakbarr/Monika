@@ -77,6 +77,8 @@ class PaperTradingBrokerPlugin(BrokerPlugin):
         from monika.domain.risk.position_sizing import get_instrument_spec
 
         ds = get_instrument_spec(symbol)
+        if ds is None:
+            raise ValueError(f"Unknown instrument specification: {symbol}")
         return InstrumentSpec(
             symbol=symbol.upper(),
             contract_size=float(ds.contract_size),

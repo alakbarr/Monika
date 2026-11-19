@@ -251,7 +251,8 @@ class CounterfactualSimulator:
             bars = (await session.execute(bar_stmt)).scalars().all()
 
             if bars:
-                lot = float(trade.lot_size if trade else (getattr(pos, "volume", 0.01) or 0.01))
+                raw_lot = trade.lot_size if trade is not None else getattr(pos, "volume", None)
+                lot = float(raw_lot) if raw_lot is not None else 0.01
 
                 if trailing_stop_atr_mult is not None and trailing_stop_atr_mult > 0:
                     # Compute approximate ATR

@@ -195,6 +195,8 @@ class ProvenanceLedger:
                 from monika.domain.risk.position_sizing import get_instrument_spec
 
                 spec = get_instrument_spec(sym_u)
+                if spec is None:
+                    raise ValueError(f"Unknown instrument spec for {sym_u}")
                 contract_size = float(spec.contract_size)
             except Exception:
                 contract_size = 100000.0

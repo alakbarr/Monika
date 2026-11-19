@@ -612,6 +612,17 @@ class MT5MarketDataMixin(MT5MixinBase):
             from monika.domain.risk.position_sizing import get_instrument_spec
 
             spec = get_instrument_spec(clean_sym)
+            if spec is None:
+                logger.warning(f"[{clean_sym}] Margin calculation failed-closed: unknown instrument specification")
+                return {
+                    "symbol": clean_sym,
+                    "lot_size": lot,
+                    "action": action.upper(),
+                    "price": price,
+                    "required_margin_usd": None,
+                    "currency": "USD",
+                    "error": f"Unknown instrument specification: {clean_sym}",
+                }
             contract = spec.contract_size
             cur_price = price or (
                 2650.0 if "XAU" in clean_sym else (100.0 if is_equity_cfd_symbol(clean_sym) else 1.1000)

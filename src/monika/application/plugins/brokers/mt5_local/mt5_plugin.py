@@ -116,6 +116,8 @@ class MT5LocalBrokerPlugin(BrokerPlugin):
         from monika.domain.risk.position_sizing import get_instrument_spec
 
         ds = get_instrument_spec(sym)
+        if ds is None:
+            raise ValueError(f"Unknown instrument specification: {sym}")
         return InstrumentSpec(
             symbol=sym,
             contract_size=ds.contract_size,

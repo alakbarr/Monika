@@ -557,6 +557,12 @@ async def handle_get_symbol_specification(args: dict, **ctx) -> dict:
     from monika.domain.risk.position_sizing import get_instrument_spec
 
     spec = get_instrument_spec(norm_sym, mt5_client=client)
+    if spec is None:
+        return {
+            "symbol": norm_sym,
+            "status": "error",
+            "error": f"Unknown instrument specification: {norm_sym}",
+        }
 
     return {
         "symbol": norm_sym,
