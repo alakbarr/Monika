@@ -112,10 +112,11 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                 import json
                 from datetime import datetime, timedelta, timezone
 
+                import monika.core.primitives.clock as clock
                 from sqlalchemy import desc, select
 
                 max_age = float(tfm_cfg.get("cache_ttl_hours", 8.0))
-                cutoff = datetime.now(UTC) - timedelta(hours=max_age)
+                cutoff = clock.now() - timedelta(hours=max_age)
                 stmt = (
                     select(TimesFMForecast)
                     .where(TimesFMForecast.symbol == symbol, TimesFMForecast.timeframe == "H1")
@@ -187,19 +188,23 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                         horizon_hours = 6.0
 
             def _get_step_val(q_list: list[Any]) -> float:
-                if not q_list:
-                    return 0.0
+                if not q_list or not isinstance(q_list, list):
+                    return float("nan")
                 if horizon_hours is not None:
                     idx = max(0, min(int(round(horizon_hours)) - 1, len(q_list) - 1))
-                    return float(q_list[idx])
-                default_intraday = int(exp_gate_cfg.get("default_horizon_steps", 6))
-                idx = max(0, min(default_intraday - 1, len(q_list) - 1))
-                return float(q_list[idx])
+                    val = float(q_list[idx])
+                else:
+                    default_intraday = int(exp_gate_cfg.get("default_horizon_steps", 6))
+                    idx = max(0, min(default_intraday - 1, len(q_list) - 1))
+                    val = float(q_list[idx])
+                return val
 
-            # Check reachability in horizon envelope
+            # Check reachability in horizon envelope (fail closed if quantiles non-finite)
             if direction.lower() == "buy":
                 if "q90" in q and q["q90"]:
                     q90 = float(q["q90"][-1])
+                    if not math.isfinite(q90):
+                        return False, "TimesFM expectancy check failed: non-finite Q90 quantile (fail-closed)"
                     if tp > (q90 * 1.02):
                         return (
                             False,
@@ -208,6 +213,8 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                 if "q30" in q and q["q30"] and "q10" in q and q["q10"]:
                     q30 = _get_step_val(q["q30"])
                     q10 = _get_step_val(q["q10"])
+                    if not math.isfinite(q30) or not math.isfinite(q10):
+                        return False, "TimesFM expectancy check failed: non-finite Q10/Q30 quantiles (fail-closed)"
                     if sl > q30 and (entry - sl) < max(0.0, entry - q10) * noise_buffer_ratio:
                         return (
                             False,
@@ -216,6 +223,8 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             elif direction.lower() == "sell":
                 if "q10" in q and q["q10"]:
                     q10 = float(q["q10"][-1])
+                    if not math.isfinite(q10):
+                        return False, "TimesFM expectancy check failed: non-finite Q10 quantile (fail-closed)"
                     if tp < (q10 * 0.98):
                         return (
                             False,
@@ -224,6 +233,8 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                 if "q70" in q and q["q70"] and "q90" in q and q["q90"]:
                     q70 = _get_step_val(q["q70"])
                     q90 = _get_step_val(q["q90"])
+                    if not math.isfinite(q70) or not math.isfinite(q90):
+                        return False, "TimesFM expectancy check failed: non-finite Q70/Q90 quantiles (fail-closed)"
                     if sl < q70 and (sl - entry) < max(0.0, q90 - entry) * noise_buffer_ratio:
                         return (
                             False,
@@ -330,6 +341,8 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
     async def _check_edge_status_not_paused(self, session: Any, is_backtest: bool = False) -> tuple[bool, str]:
         if is_backtest:
             return (True, "ok")
+        if session is None:
+            return (False, "edge_status_unverifiable_no_session")
 
         from sqlalchemy import select
 
@@ -435,10 +448,17 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                 if asyncio.iscoroutine(scalar_val):
                     scalar_val = await scalar_val
                 open_count = int(scalar_val or 0)
-            except Exception:
-                open_count = 0
+            except Exception as e:
+                logger.error(f"Bounded mandate position count query failed (fail-closed): {e}", exc_info=True)
+                return False, f"Bounded mandate check failed (open positions query error): {e}"
 
-        risk_pct = getattr(sizing, "risk_percent", 1.0)
+        raw_rpct = getattr(sizing, "risk_percent", None)
+        try:
+            risk_pct = float(raw_rpct) if raw_rpct is not None else 1.0
+        except TypeError, ValueError:
+            risk_pct = float("nan")
+        if not math.isfinite(risk_pct) or risk_pct < 0:
+            return False, f"Bounded mandate rejected: non-finite risk_percent={raw_rpct!r}"
         check_ts = None
         if as_of is not None:
             check_ts = as_of.timestamp() if hasattr(as_of, "timestamp") else float(as_of)

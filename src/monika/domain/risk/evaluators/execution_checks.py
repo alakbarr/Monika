@@ -136,14 +136,19 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             elif streak_policy == "warn_and_scale":
                 scale_factor = paper_cfg.get("streak_risk_scale_factor", 0.5) if isinstance(paper_cfg, dict) else 0.5
                 if consecutive_losses >= max_consecutive:
-                    if proposed_sizing is not None:
-                        is_scaled = getattr(proposed_sizing, "metadata", {}).get("streak_scaled", False)
-                        if not is_scaled:
-                            return (
-                                False,
-                                f"Consecutive loss limit reached ({consecutive_losses}/{max_consecutive}): "
-                                f"trade proposal was not scaled by PositionSizer under warn_and_scale policy",
-                            )
+                    if proposed_sizing is None:
+                        return (
+                            False,
+                            f"Consecutive loss limit reached ({consecutive_losses}/{max_consecutive}): "
+                            f"cannot verify streak risk scaling without sizing payload (fail-closed)",
+                        )
+                    is_scaled = getattr(proposed_sizing, "metadata", {}).get("streak_scaled", False)
+                    if not is_scaled:
+                        return (
+                            False,
+                            f"Consecutive loss limit reached ({consecutive_losses}/{max_consecutive}): "
+                            f"trade proposal was not scaled by PositionSizer under warn_and_scale policy",
+                        )
                     return (
                         True,
                         f"consecutive_losses_paper_warn_and_scale(streak={consecutive_losses}, scale={scale_factor})",
@@ -418,8 +423,15 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             elif hasattr(client, "get_tick"):
                 tick = await client.get_tick(symbol)
                 if tick and isinstance(tick, dict):
-                    bid = float(tick.get("bid", 0.0))
-                    ask = float(tick.get("ask", 0.0))
+                    try:
+                        bid = float(tick.get("bid", 0.0))
+                        ask = float(tick.get("ask", 0.0))
+                    except TypeError, ValueError:
+                        bid, ask = 0.0, 0.0
+                    if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask <= 0:
+                        if effective_paper:
+                            return True, "tick_invalid_paper_skipped"
+                        return False, f"Invalid/non-positive tick bid={bid!r}, ask={ask!r} for {symbol} (fail-closed)"
                     diff = max(0.0, ask - bid)
                     from monika.domain.risk.instruments.instruments import get_instrument_spec
 
@@ -457,16 +469,19 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
             spread_cost = float(spread_info.get("spread_cost", 0.0) or 0.0)
             bid = float(spread_info.get("bid", 0.0) or 0.0)
             ask = float(spread_info.get("ask", 0.0) or 0.0)
-            current_price = (bid + ask) / 2.0 if (bid and ask) else 0.0
+            current_price = (bid + ask) / 2.0 if (bid > 0 and ask > 0) else 0.0
 
+            from monika.domain.market.instrument_identity import canonical_symbol, is_equity_cfd_symbol
+
+            sym_canon = canonical_symbol(symbol)
             max_spread_cfg = self.settings.get("trading", {}).get("risk", {}).get("max_spread_points") or {}
-            default_spread = DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, max_spread_cfg.get("default", 100.0))
-            max_spread = float(max_spread_cfg.get(symbol, default_spread))
+            default_spread = DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(
+                sym_canon, DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, max_spread_cfg.get("default", 100.0))
+            )
+            max_spread = float(max_spread_cfg.get(symbol, max_spread_cfg.get(sym_canon, default_spread)))
 
             # Relative spread check: <= 0.05% for FX/Crypto/Metals; <= 0.15% for curated US Equity CFDs
-            if current_price > 0 and spread_cost > 0:
-                from monika.domain.market.instrument_identity import is_equity_cfd_symbol
-
+            if current_price > 0 and spread_cost > 0 and math.isfinite(spread_cost):
                 spread_pct = spread_cost / current_price
                 rel_limit = 0.0015 if is_equity_cfd_symbol(symbol) else 0.0005
                 if spread_pct <= rel_limit:
@@ -545,6 +560,9 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         req_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source)
 
         if simulated_positions is not None:
+            from monika.domain.market.instrument_identity import canonical_symbol
+
+            canon_target = canonical_symbol(symbol)
             for pos in simulated_positions:
                 pos_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
                 pos_group = getattr(pos, "pair_group_id", None) or (
@@ -557,7 +575,7 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                     pos.get("decision_source") if isinstance(pos, dict) else None
                 )
                 pos_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else None)
-                if pos_sym == symbol:
+                if pos_sym and canonical_symbol(str(pos_sym)) == canon_target:
                     if pair_group_id and pos_group == pair_group_id:
                         continue
                     pos_slot = resolve_effective_strategy_slot(pos_strat, pos_dec)
@@ -696,6 +714,8 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         from sqlalchemy import select
 
         now = as_of or clock.now()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
         since = now - timedelta(hours=cooldown_hours)
 
         recent_sl = None
@@ -710,7 +730,10 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 outcome_stmt = outcome_stmt.where(TradeOutcome.source_strategy_id == source_strategy_id)
             recent_sl = (await session.execute(outcome_stmt.limit(1))).scalar_one_or_none()
             if recent_sl is not None and recent_sl.closed_at is not None:
-                hours_ago = (now - recent_sl.closed_at).total_seconds() / 3600
+                c_at = recent_sl.closed_at
+                if c_at.tzinfo is None:
+                    c_at = c_at.replace(tzinfo=UTC)
+                hours_ago = (now - c_at).total_seconds() / 3600
                 return False, (
                     f"Post-SL cooldown active for {symbol}: SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h."
                 )
@@ -726,7 +749,10 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 paper_stmt = paper_stmt.where(PaperTradeRecord.source_strategy_id == source_strategy_id)
             recent_sl_paper = (await session.execute(paper_stmt.limit(1))).scalar_one_or_none()
             if recent_sl_paper and recent_sl_paper.closed_at is not None:
-                hours_ago = (now - recent_sl_paper.closed_at).total_seconds() / 3600
+                c_at = recent_sl_paper.closed_at
+                if c_at.tzinfo is None:
+                    c_at = c_at.replace(tzinfo=UTC)
+                hours_ago = (now - c_at).total_seconds() / 3600
                 return False, (
                     f"Post-SL cooldown active for {symbol}: "
                     f"SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h. "

@@ -4375,7 +4375,7 @@
   - `is_crypto_or_commodity_symbol(sym: str) -> bool`
   - `get_correlation_uncertainty_multiplier(sym1: str, sym2: str, source: str) -> float`: Mengembalikan sizing multiplier penalti jika fallback statis digunakan untuk aset non-stasioner.
   - `async get_rolling_correlation(session: Any, symbol1: str, symbol2: str, ...) -> tuple[float, str]`: Menghitung korelasi dinamis antara 2 instrumen dengan metode EWMA (default) atau rolling Pearson.
-  - `async compute_cross_asset_macro_correlation(session: Any, lookback_days: int) -> dict`: Computes cross-asset macro correlations joining DB Treasury Yields (US10Y, US02Y),
+  - `async compute_cross_asset_macro_correlation(session: Any, lookback_days: int, as_of: Optional[datetime]) -> dict`: Computes cross-asset macro correlations joining DB Treasury Yields (US10Y, US02Y),
 
 #### `instrument_identity.py`
 - **Path**: [`src/monika/domain/market/instrument_identity.py`](src/monika/domain/market/instrument_identity.py)
@@ -4444,6 +4444,9 @@
 #### `session_info.py` - *Market session tracking and timing rules utility with DST and weekend awareness.*
 - **Path**: [`src/monika/domain/market/session_info.py`](src/monika/domain/market/session_info.py)
 - **Top-Level Functions**:
+  - `get_trading_day_start(settings: dict[str, Any] | None, now: datetime | None) -> datetime`: Compute trading day start from broker rollover (17:00 America/New_York DST-aware by default).
+  - `get_daily_risk_cutoff(now: datetime, risk_cfg: dict[str, Any]) -> datetime`: Helper alias for get_trading_day_start with (now, risk_cfg).
+  - `assess_ny_weekend_gap_window(now: datetime, gap_protection_hours: int) -> tuple[bool, str]`: Check whether `now` falls in FX/CFD weekend close or Friday gap window (17:00 America/New_York).
   - `get_current_market_session(dt: Optional[datetime]) -> Dict[str, Any]`: Mengembalikan sesi pasar yang sedang aktif, status overlap London-NY,
 
 #### `swap_estimator.py`
@@ -4901,9 +4904,6 @@
 
 #### `base.py` - *Base typing and model resolution infrastructure for modular RiskGate check mixins.*
 - **Path**: [`src/monika/domain/risk/evaluators/base.py`](src/monika/domain/risk/evaluators/base.py)
-- **Top-Level Functions**:
-  - `get_trading_day_start(settings: dict, now: datetime | None) -> datetime`: Menghitung waktu mulai hari perdagangan berdasarkan broker daily rollover.
-  - `get_daily_risk_cutoff(now: datetime, risk_cfg: dict) -> datetime`: Helper alias untuk get_trading_day_start dengan parameter (now, risk_cfg).
 
 #### `execution_checks.py` - *Order, position sizing, spread, duplicate, and loss cooldown checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/execution_checks.py`](src/monika/domain/risk/evaluators/execution_checks.py)
@@ -4919,7 +4919,7 @@
 - **Path**: [`src/monika/domain/risk/evaluators/market_checks.py`](src/monika/domain/risk/evaluators/market_checks.py)
 - **Classes**:
   - `class RiskMarketChecksMixin(_RiskGateMixinBase)`: Market condition, VIX, news event, and liquidity risk validation mixin.
-    - `async assess_weekend_gap_risk(session: Any, symbol: str, as_of: datetime | None) -> tuple[bool, str]` - *Blokir entri saat akhir pekan untuk aset non-24/7 (menghindari risiko gap).*
+    - `async assess_weekend_gap_risk(session: Any, symbol: str, as_of: datetime | None) -> tuple[bool, str]` - *Blokir entri saat akhir pekan untuk aset non-24/7 (America/New_York DST-aware).*
 
 #### `portfolio_checks.py` - *Drawdown, portfolio heat, correlation exposure, and copula tail risk checks for RiskGate.*
 - **Path**: [`src/monika/domain/risk/evaluators/portfolio_checks.py`](src/monika/domain/risk/evaluators/portfolio_checks.py)
@@ -13117,10 +13117,10 @@
     - `pnl_pct() -> float`
   - `class TradeOutcome(Base)`: Link antara AssetAnalysis -> Position -> actual P&L outcome.
   - `class PaperTradeRecord(Base)`: Pelacakan paper trade persisten untuk mode dry-run.
-    - `lot_size() -> float`
-    - `lot_size(val: float)`
-    - `volume() -> float`
-    - `volume(val: float)`
+    - `lot_size() -> Optional[float]` - *Fail-closed alias for requested_lot (returns None when unset instead of 0.01).*
+    - `lot_size(val: Optional[float]) -> None`
+    - `volume() -> Optional[float]` - *Fail-closed alias for requested_lot (returns None when unset instead of 0.01).*
+    - `volume(val: Optional[float]) -> None`
     - `pnl_usd() -> float`
   - `class EquityDrawdownSnapshot(Base)`: Historical equity, balance, and drawdown telemetry snapshot.
   - `class TradePlan(Base)`: Rencana eksekusi multi-phase / milestone state machine:

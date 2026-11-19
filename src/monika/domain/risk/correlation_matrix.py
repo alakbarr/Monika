@@ -116,7 +116,8 @@ class DynamicCorrelationMatrix:
         total_heat_score = max(0.0, total_heat_score)
         n_pos = len(positions)
         total_possible_edges = (n_pos * (n_pos - 1)) / 2 if n_pos >= 3 else 0
-        edge_density = (len(correlated_pairs) / total_possible_edges) if total_possible_edges >= 3 else 0.0
+        additive_edges = sum(1 for p in correlated_pairs if p.get("type") == "additive_risk")
+        edge_density = (additive_edges / total_possible_edges) if total_possible_edges >= 3 else 0.0
 
         # Schmitt-trigger hysteresis for correlation contagion fusing (requires multi-asset cluster >= 3 edges)
         if total_possible_edges >= 3:

@@ -250,6 +250,8 @@ class PortfolioOptimizer:
 
         effective_max = max(max_weight, 1.0 / n)
 
+        w_opt: np.ndarray
+        converged = True
         if _HAS_SCIPY and minimize is not None:
 
             def _neg_sharpe(w: np.ndarray) -> float:
@@ -269,7 +271,8 @@ class PortfolioOptimizer:
                 constraints=constraints,
                 options={"maxiter": 200, "ftol": 1e-7},
             )
-            w_opt = opt.x if opt.success else init_w
+            converged = bool(getattr(opt, "success", False))
+            w_opt = opt.x if converged else init_w
         else:
             # Pure-NumPy projected gradient ascent with bounded simplex projection
             w = np.full(n, 1.0 / n)
@@ -290,7 +293,7 @@ class PortfolioOptimizer:
         sharpe = (port_ret - risk_free_rate) / port_vol if port_vol > 1e-9 else 0.0
 
         w_dict = {sym: round(float(w), 4) for sym, w in zip(self.symbols, w_opt)}
-        return OptimizationResult(w_dict, port_ret, port_vol, sharpe, 0.0, True, "mean_variance")
+        return OptimizationResult(w_dict, port_ret, port_vol, sharpe, 0.0, converged, "mean_variance")
 
     def solve_turnover_aware(
         self,
@@ -336,32 +339,32 @@ class PortfolioOptimizer:
         else:
             w_prev = np.full(n, 1.0 / n, dtype=np.float64)
 
-        # Check active group caps
-        active_groups = set(g_map.get(s, "OTHER") for s in self.symbols)
+        def _sym_group(sym: str) -> str:
+            if group_map is not None:
+                return group_map.get(sym, get_asset_group(sym))
+            return get_asset_group(sym)
+
+        # Check active group caps without raising explicit user/default group caps
+        active_groups = set(_sym_group(s) for s in self.symbols)
         adjusted_caps = dict(g_caps)
 
         # Base bounds per symbol
         asset_bounds = np.array(
             [
-                float(g_caps.get("METALS", 0.25))
-                if g_map.get(s, "OTHER") == "METALS"
-                else max(float(max_weight), 1.0 / n)
+                float(g_caps.get("METALS", 0.25)) if _sym_group(s) == "METALS" else max(float(max_weight), 1.0 / n)
                 for s in self.symbols
             ]
         )
 
         # If sum of asset_bounds < 1.0, expand non-metals
         if np.sum(asset_bounds) < 1.0:
-            non_metals_idx = [i for i, s in enumerate(self.symbols) if g_map.get(s, "OTHER") != "METALS"]
+            non_metals_idx = [i for i, s in enumerate(self.symbols) if _sym_group(s) != "METALS"]
             shortfall = 1.0 - float(np.sum(asset_bounds))
             if non_metals_idx:
                 asset_bounds[non_metals_idx] += shortfall / len(non_metals_idx)
 
-        # Update adjusted_caps so group enforcement respects asset bounds
-        for grp in active_groups:
-            idx = [i for i, s in enumerate(self.symbols) if g_map.get(s, "OTHER") == grp]
-            if idx:
-                adjusted_caps[grp] = max(adjusted_caps.get(grp, 1.0), float(np.sum(asset_bounds[idx])))
+        total_group_cap = sum(float(adjusted_caps.get(g, 1.0)) for g in active_groups)
+        infeasible_caps = total_group_cap < 1.0 - 1e-6
 
         def _project(w_in: np.ndarray) -> np.ndarray:
             w = project_vector_bounded_simplex(w_in, asset_bounds)
@@ -370,7 +373,7 @@ class PortfolioOptimizer:
             for _ in range(20):
                 violated = False
                 for grp, cap in adjusted_caps.items():
-                    idx = [i for i, s in enumerate(self.symbols) if g_map.get(s, "OTHER") == grp]
+                    idx = [i for i, s in enumerate(self.symbols) if _sym_group(s) == grp]
                     if not idx:
                         continue
                     grp_sum = float(np.sum(w[idx]))
@@ -378,7 +381,7 @@ class PortfolioOptimizer:
                         violated = True
                         excess = grp_sum - cap
                         w[idx] = w[idx] * (cap / grp_sum)
-                        other_idx = [i for i, s in enumerate(self.symbols) if g_map.get(s, "OTHER") != grp]
+                        other_idx = [i for i, s in enumerate(self.symbols) if _sym_group(s) != grp]
                         if other_idx:
                             headroom = np.array([max(0.0, float(asset_bounds[i] - w[i])) for i in other_idx])
                             hr_sum = float(np.sum(headroom))
@@ -398,7 +401,7 @@ class PortfolioOptimizer:
 
             group_list = sorted(list(active_groups))
             grp_to_id = {g: i for i, g in enumerate(group_list)}
-            group_indices = np.array([grp_to_id[g_map.get(s, "OTHER")] for s in self.symbols], dtype=np.uintp)
+            group_indices = np.array([grp_to_id[_sym_group(s)] for s in self.symbols], dtype=np.uintp)
             group_caps_arr = np.array([adjusted_caps.get(g, 1.0) for g in group_list], dtype=np.float64)
 
             w_res = solve_turnover_aware_f64(
@@ -437,13 +440,21 @@ class PortfolioOptimizer:
             # Final projection guaranteeing group caps and upper bounds
             w = _project(w)
 
+        simplex_ok = abs(float(np.sum(w)) - 1.0) <= 1e-3
+        caps_ok = all(
+            float(np.sum(w[[i for i, s in enumerate(self.symbols) if _sym_group(s) == grp]]))
+            <= float(adjusted_caps.get(grp, 1.0)) + 1e-3
+            for grp in active_groups
+        )
+        converged = bool(simplex_ok and caps_ok and not infeasible_caps)
+
         turnover = float(0.5 * np.sum(np.abs(w - w_prev)))
         port_ret = float(np.dot(w, self.expected_returns))
         port_vol = float(np.sqrt(w @ self.cov_matrix @ w))
         sharpe = port_ret / port_vol if port_vol > 1e-9 else 0.0
 
         w_dict = {sym: round(float(wi), 4) for sym, wi in zip(self.symbols, w)}
-        return OptimizationResult(w_dict, port_ret, port_vol, sharpe, turnover, True, "turnover_aware")
+        return OptimizationResult(w_dict, port_ret, port_vol, sharpe, turnover, converged, "turnover_aware")
 
     # --------------------------------------------------------------------------
     # Backward Compatibility Static Methods

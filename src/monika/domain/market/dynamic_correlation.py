@@ -80,18 +80,22 @@ def get_correlation_uncertainty_multiplier(sym1: str, sym2: str, source: str) ->
 
 
 def _static_fallback(sym1: str, sym2: str) -> float:
-    val = STATIC_CORRELATION_FALLBACK.get((sym1, sym2)) or STATIC_CORRELATION_FALLBACK.get((sym2, sym1))
+    from monika.domain.market.instrument_identity import canonical_symbol
+
+    s1 = canonical_symbol(sym1)
+    s2 = canonical_symbol(sym2)
+    val = STATIC_CORRELATION_FALLBACK.get((s1, s2)) or STATIC_CORRELATION_FALLBACK.get((s2, s1))
     if val is not None:
         res = val
     else:
-        s1, s2 = (sym1 or "").upper(), (sym2 or "").upper()
         if (s1.endswith("USD") and s2.endswith("USD")) or (s1.startswith("USD") and s2.startswith("USD")):
             res = 0.65
         elif (s1.endswith("USD") and s2.startswith("USD")) or (s1.startswith("USD") and s2.endswith("USD")):
             res = -0.65
         else:
-            res = 0.40
-    if is_crypto_or_commodity_symbol(sym1) or is_crypto_or_commodity_symbol(sym2):
+            # Conservative positive fallback between non-USD pairs to prevent under-estimating heat
+            res = 0.50
+    if is_crypto_or_commodity_symbol(s1) or is_crypto_or_commodity_symbol(s2):
         logger.warning(
             f"[DynamicCorrelation] Using static correlation fallback for {sym1}-{sym2}: {res:.2f} (D1 history < 20 bars). Exercise caution."
         )
@@ -199,16 +203,17 @@ async def get_rolling_correlation(
 async def compute_cross_asset_macro_correlation(
     session: Any,
     lookback_days: int = 60,
+    as_of: Optional[datetime] = None,
 ) -> dict:
     """
     Computes cross-asset macro correlations joining DB Treasury Yields (US10Y, US02Y),
     Gold (XAUUSD), and Forex pairs (USDJPY, EURUSD).
     """
-    from datetime import datetime, timedelta, timezone
+    from datetime import timedelta
+    import monika.core.primitives.clock as clock
 
-    import numpy as np
-
-    cutoff = datetime.now(timezone.utc) - timedelta(days=lookback_days + 30)
+    ref_now = as_of or clock.now()
+    cutoff = ref_now - timedelta(days=lookback_days + 30)
 
     try:
         from sqlalchemy import select
@@ -220,12 +225,12 @@ async def compute_cross_asset_macro_correlation(
         # 1. Fetch 10Y and 2Y yields
         stmt_10y = (
             select(TreasuryYield.date, TreasuryYield.yield_percent)
-            .where(TreasuryYield.tenor == "10Y", TreasuryYield.date >= cutoff)
+            .where(TreasuryYield.tenor == "10Y", TreasuryYield.date >= cutoff, TreasuryYield.date <= ref_now)
             .order_by(TreasuryYield.date.asc())
         )
         stmt_2y = (
             select(TreasuryYield.date, TreasuryYield.yield_percent)
-            .where(TreasuryYield.tenor == "2Y", TreasuryYield.date >= cutoff)
+            .where(TreasuryYield.tenor == "2Y", TreasuryYield.date >= cutoff, TreasuryYield.date <= ref_now)
             .order_by(TreasuryYield.date.asc())
         )
 
@@ -238,12 +243,22 @@ async def compute_cross_asset_macro_correlation(
         # 2. Fetch OHLCV D1 for Gold and FX
         stmt_xau = (
             select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(PriceOHLCV.symbol == "XAUUSD", PriceOHLCV.timeframe == "D1", PriceOHLCV.timestamp >= cutoff)
+            .where(
+                PriceOHLCV.symbol == "XAUUSD",
+                PriceOHLCV.timeframe == "D1",
+                PriceOHLCV.timestamp >= cutoff,
+                PriceOHLCV.timestamp <= ref_now,
+            )
             .order_by(PriceOHLCV.timestamp.asc())
         )
         stmt_jpy = (
             select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(PriceOHLCV.symbol == "USDJPY", PriceOHLCV.timeframe == "D1", PriceOHLCV.timestamp >= cutoff)
+            .where(
+                PriceOHLCV.symbol == "USDJPY",
+                PriceOHLCV.timeframe == "D1",
+                PriceOHLCV.timestamp >= cutoff,
+                PriceOHLCV.timestamp <= ref_now,
+            )
             .order_by(PriceOHLCV.timestamp.asc())
         )
 

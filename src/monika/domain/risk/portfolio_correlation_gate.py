@@ -4,6 +4,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 from monika.domain.market.dynamic_correlation import _static_fallback, get_rolling_correlation
+from monika.domain.market.instrument_identity import canonical_symbol
+from monika.domain.risk.instruments import get_asset_group
 
 logger = logging.getLogger("TradingAgent.PortfolioCorrelationGate")
 
@@ -51,9 +53,7 @@ def _get_usd_directional_delta(symbol: str, direction: str) -> int:
     -1 = Short USD (misal Sell USDJPY, Buy EURUSD, Buy GBPUSD, Buy XAUUSD)
      0 = Komoditas energi (XTIUSD/XBRUSD), crypto (BTCUSD), indeks, saham, atau non-USD
     """
-    from monika.domain.risk.portfolio_optimizer import get_asset_group
-
-    sym = (symbol or "").upper()
+    sym = canonical_symbol(symbol)
     dir_lower = (direction or "").lower()
     if dir_lower not in ("buy", "sell"):
         return 0
@@ -77,8 +77,6 @@ def check_single_proposal_concentration(
     settings: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
     """Enforce systemic net-USD and sector/group position limits for one candidate trade."""
-    from monika.domain.risk.portfolio_optimizer import get_asset_group
-
     dir_lower = (direction or "").lower()
     if dir_lower not in ("buy", "sell"):
         return True, "concentration_non_directional"
@@ -204,12 +202,14 @@ async def filter_correlated_proposals(
     if not actionable_trades:
         return ([], [])
 
-    # 0. Query existing open exposures to enforce true portfolio risk
+    # 0. Query existing open exposures to enforce true portfolio risk (fail-closed if DB query errors)
     open_positions: list[Any] = []
     if session is not None:
+        query_ok = False
         try:
             open_positions = await fetch_open_exposure_positions(session, is_paper=is_paper)
-        except Exception:
+            query_ok = True
+        except Exception as primary_err:
             try:
                 from monika.domain.risk.ports import get_default_risk_data_provider
 
@@ -219,12 +219,14 @@ async def filter_correlated_proposals(
                         is_paper=bool(is_paper) if is_paper is not None else False,
                         session=session,
                     )
+                    query_ok = True
             except Exception as e:
-                logger.warning(f"Correlation Gate: Failed to query open positions from repository: {e}")
+                logger.error(f"Correlation Gate: Failed to query open positions (fail-closed): {e}")
+            if not query_ok:
+                reason = f"Fail-Closed: unable to query open portfolio exposures ({primary_err})"
+                return ([], [(sym, r, reason) for sym, r in actionable_trades])
 
     # Calculate starting net USD exposure and sector counts from existing open positions
-    from monika.domain.risk.portfolio_optimizer import get_asset_group
-
     eff_group_limits = resolve_group_position_limits(settings)
 
     net_usd_exposure = 0
@@ -281,7 +283,7 @@ async def filter_correlated_proposals(
             pos_dir = str(
                 getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "") or ""
             ).lower()
-            if pos_sym.upper() == sym.upper():
+            if canonical_symbol(pos_sym) == canonical_symbol(sym):
                 continue
             pos_grp = get_asset_group(pos_sym)
             pair_thresh = eq_corr_thresh if (is_eq_slot_decay and pos_grp == "US_EQUITIES") else threshold

@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 import monika.core.primitives.clock as clock
 from monika.domain.macro.regime_classifier import RegimeClassifier
 from monika.domain.market.currency_utils import get_symbol_currencies
+from monika.domain.market.instrument_identity import canonical_symbol
+from monika.domain.market.session_info import assess_ny_weekend_gap_window
 from monika.domain.risk.evaluators.base import _RiskGateMixinBase, bind_module_models, resolve_model
 from monika.domain.risk.position_sizing import SizingResult
 
@@ -104,14 +106,21 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         ).scalar_one_or_none()
 
         vix_close = defensive_threshold  # Fail-safe default (defensive volatility)
+        effective_is_paper = self._resolve_is_paper(None)
         if vix_row is None:
-            effective_is_paper = self.settings.get("paper_trading", {}).get("enabled", True)
             if not effective_is_paper and not is_backtest:
                 return False, "VIX volatility data unavailable in database for live trade (fail-closed)"
             vix_age_days = 0
             vix_str_info = f"defaulting to {defensive_threshold} (Defensive Fail-Safe)"
         else:
-            vix_close = vix_row.close
+            try:
+                vix_close = float(vix_row.close)
+            except TypeError, ValueError:
+                vix_close = float("nan")
+            if not math.isfinite(vix_close) or vix_close <= 0:
+                if not effective_is_paper and not is_backtest:
+                    return False, f"VIX volatility value is invalid/non-finite ({vix_row.close!r}) for live trade"
+                vix_close = defensive_threshold
             now_dt = now if (hasattr(now, "tzinfo") and now.tzinfo) else now.replace(tzinfo=UTC)
             row_dt = (
                 vix_row.date
@@ -143,43 +152,23 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
     async def assess_weekend_gap_risk(
         self, session: Any, symbol: str, as_of: datetime | None = None
     ) -> tuple[bool, str]:
-        """Blokir entri saat akhir pekan untuk aset non-24/7 (menghindari risiko gap)."""
+        """Blokir entri saat akhir pekan untuk aset non-24/7 (America/New_York DST-aware)."""
         weekend_cfg = self.settings.get("trading", {}).get("weekend_management", {})
-        exempted = weekend_cfg.get("exempted_symbols", ["BTCUSD", "ETHUSD"])
-        gap_hours = weekend_cfg.get("gap_protection_hours", 2)
+        exempted = weekend_cfg.get("exempted_symbols", ["BTCUSD", "ETHUSD", "SOLUSD"])
+        gap_hours = int(weekend_cfg.get("gap_protection_hours", 2))
 
-        sym_clean = symbol.upper().split(".")[0].rstrip("m").rstrip("+")
-        if sym_clean in exempted or symbol in exempted or any(ex in symbol.upper() for ex in ("BTC", "ETH")):
+        sym_clean = canonical_symbol(symbol)
+        exempt_norm = {canonical_symbol(s) for s in exempted}
+        if sym_clean in exempt_norm or any(ex in sym_clean for ex in ("BTC", "ETH", "SOL")):
             return True, f"{symbol} is exempted (24/7)"
 
         now = as_of or clock.now()
-        weekday = now.weekday()  # 0=Monday, 4=Friday, 5=Saturday, 6=Sunday
-        hour = now.hour
-
-        # Block during actual weekend (market closed)
-        if weekday == 5:
-            return False, f"Forex/commodity markets closed all day Saturday. No new positions until Sunday 21:00 UTC."
-        if weekday == 6 and hour < 21:
-            return False, f"Forex/commodity markets closed (Sunday before 21:00 UTC). Sydney opens at ~21:00 UTC."
-
-        # Block Friday within gap_protection_hours of close (21:00 UTC = high weekend gap risk)
-        threshold_hour = 21 - gap_hours
-        if weekday == 4 and hour >= threshold_hour:
-            return False, (
-                f"Blocked: {hour}:00 UTC Friday is within {gap_hours}h of weekend close (21:00 UTC). "
-                f"High weekend gap risk. Wait until Sunday 21:00 UTC for new positions."
-            )
-
-        return True, "ok - not near weekend"
+        return assess_ny_weekend_gap_window(now, gap_protection_hours=gap_hours)
 
     async def _check_rollover_window(self, symbol: str, as_of: datetime | None = None) -> tuple[bool, str]:
-        """Blokir entri saat jeda rollover harian (spread membesar). BTCUSD & ETHUSD kebal."""
-        sym_clean = symbol.upper().split(".")[0].rstrip("m").rstrip("+")
-        if (
-            sym_clean in ("BTCUSD", "ETHUSD")
-            or symbol in ("BTCUSD", "ETHUSD")
-            or any(ex in symbol.upper() for ex in ("BTC", "ETH"))
-        ):
+        """Blokir entri saat jeda rollover harian (spread membesar). BTC/ETH/SOL 24/7 kebal."""
+        sym_clean = canonical_symbol(symbol)
+        if sym_clean in ("BTCUSD", "ETHUSD", "SOLUSD") or any(ex in sym_clean for ex in ("BTC", "ETH", "SOL")):
             return True, f"{symbol} exempt from rollover check"
 
         now = as_of or clock.now()
@@ -297,22 +286,25 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         # allow up to 60.0h calendar age.
         is_crypto_weekend = False
         weekend_cfg = self.settings.get("trading", {}).get("weekend_management", {})
-        exempted_symbols = weekend_cfg.get("exempted_symbols", ["BTCUSD", "ETHUSD"])
-        is_exempt = symbol in exempted_symbols or any(c in symbol.upper() for c in ("BTC", "ETH", "SOL", "CRYPTO"))
+        exempted_symbols = weekend_cfg.get("exempted_symbols", ["BTCUSD", "ETHUSD", "SOLUSD"])
+        sym_clean = canonical_symbol(symbol)
+        exempt_norm = {canonical_symbol(s) for s in exempted_symbols}
+        is_exempt = sym_clean in exempt_norm or any(c in sym_clean for c in ("BTC", "ETH", "SOL", "CRYPTO"))
         if is_exempt and now.weekday() in (5, 6) and future_coverage is not None:
             is_crypto_weekend = True
 
         stale_limit = 60.0 if is_crypto_weekend else 8.0
+        paper_stale_limit = 60.0 if is_crypto_weekend else 12.0
 
         if not is_paper and calendar_age_hours > stale_limit:
             return (
                 False,
                 f"Economic calendar data is {calendar_age_hours:.1f}h stale (>{stale_limit:.1f}h limit). Live trade blocked (fail-closed).",
             )
-        if is_paper and calendar_age_hours > 12.0:
+        if is_paper and calendar_age_hours > paper_stale_limit:
             return (
                 False,
-                f"Economic calendar data is {calendar_age_hours:.1f}h stale in paper mode (>12.0h limit). Paper trade blocked to maintain parity.",
+                f"Economic calendar data is {calendar_age_hours:.1f}h stale in paper mode (>{paper_stale_limit:.1f}h limit). Paper trade blocked to maintain parity.",
             )
 
         if calendar_age_hours > stale_limit:
@@ -568,7 +560,7 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             from sqlalchemy import select
             from monika.domain.indicators.microstructure import VPIN_SYMBOLS
 
-            if symbol.upper() not in VPIN_SYMBOLS:
+            if canonical_symbol(symbol) not in VPIN_SYMBOLS:
                 return True, f"{symbol} exempt from VPIN check"
 
             stmt = (
@@ -584,11 +576,17 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
 
             if row and row.value_json:
                 data = json.loads(row.value_json)
-                vpin = data.get("vpin")
-                if vpin is not None and float(vpin) > 0.75:
-                    return False, f"VPIN order flow toxicity {vpin:.2f} > 0.75 threshold (adverse selection risk high)"
-                if vpin is not None:
-                    return True, f"VPIN={vpin} (clean flow)"
+                raw_vpin = data.get("vpin")
+                if raw_vpin is not None:
+                    vpin_val = float(raw_vpin)
+                    if not math.isfinite(vpin_val):
+                        return False, f"VPIN toxicity value is non-finite ({raw_vpin!r}) (fail-closed)"
+                    if vpin_val > 0.75:
+                        return (
+                            False,
+                            f"VPIN order flow toxicity {vpin_val:.2f} > 0.75 threshold (adverse selection risk high)",
+                        )
+                    return True, f"VPIN={vpin_val} (clean flow)"
             if is_paper or is_backtest:
                 return True, "VPIN check skipped (paper/backtest no snapshot)"
             return False, f"liquidity_unavailable: ORDER_FLOW_SNAPSHOT missing for {symbol} in live mode"
@@ -633,7 +631,10 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             )
             rows = (await session.execute(stmt)).scalars().all()
             if rows and len(rows) >= 5:
-                adv = float(sum(rows)) / len(rows)
+                valid_vols = [float(v) for v in rows if v is not None and math.isfinite(float(v)) and float(v) >= 0]
+                if len(valid_vols) < 5:
+                    return False, f"Insufficient finite ADV volume rows for {symbol} (fail-closed)"
+                adv = float(sum(valid_vols)) / len(valid_vols)
                 if not math.isfinite(adv) or adv <= 0:
                     from monika.domain.market.instrument_identity import is_equity_cfd_symbol, strip_broker_affixes
 

@@ -495,20 +495,22 @@ class PaperTradeRecord(Base):
     )
 
     @property
-    def lot_size(self) -> float:
-        return self.requested_lot or 0.01
+    def lot_size(self) -> Optional[float]:
+        """Fail-closed alias for requested_lot (returns None when unset instead of 0.01)."""
+        return float(self.requested_lot) if self.requested_lot is not None else None
 
     @lot_size.setter
-    def lot_size(self, val: float):
-        self.requested_lot = float(val)
+    def lot_size(self, val: Optional[float]) -> None:
+        self.requested_lot = float(val) if val is not None else None
 
     @property
-    def volume(self) -> float:
-        return self.requested_lot or 0.01
+    def volume(self) -> Optional[float]:
+        """Fail-closed alias for requested_lot (returns None when unset instead of 0.01)."""
+        return float(self.requested_lot) if self.requested_lot is not None else None
 
     @volume.setter
-    def volume(self, val: float):
-        self.requested_lot = float(val)
+    def volume(self, val: Optional[float]) -> None:
+        self.requested_lot = float(val) if val is not None else None
 
     @property
     def pnl_usd(self) -> float:

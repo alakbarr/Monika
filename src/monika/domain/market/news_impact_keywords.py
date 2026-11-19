@@ -96,6 +96,7 @@ SHOCK_KEYWORDS = [
     "oil supply disruption",
     "pipeline explosion",
     "major pipeline explosion",
+    "naval blockade",
 ]
 
 GEOPOLITICAL_HOTSPOT_ENTITIES = [
@@ -148,7 +149,6 @@ DEESCALATION_KEYWORDS = [
     "hormuz reopening",
     "reopen the strait",
     "lifting blockade",
-    "naval blockade",
     "diplomatic breakthrough",
     "draft proposal",
 ]
@@ -165,7 +165,9 @@ HIGH_IMPACT_KEYWORDS = (
         "rate decision",
         "monetary policy",
         "quantitative tightening",
-        "qt",
+        "fed qt",
+        "ecb qt",
+        "qt taper",
         "recession",
         "financial crisis",
         "nfp",

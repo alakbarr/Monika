@@ -81,7 +81,7 @@ class SqlAlchemyRiskRepository(RiskDataProviderProtocol):
                         "id": rec.id,
                         "symbol": rec.symbol,
                         "direction": rec.direction,
-                        "lots": float(rec.lot_size),
+                        "lots": float(rec.requested_lot) if rec.requested_lot is not None else 0.0,
                         "entry_price": float(rec.entry_price or 0.0),
                         "stop_loss": float(rec.stop_loss or 0.0) if rec.stop_loss else None,
                         "take_profit": float(rec.take_profit or 0.0) if rec.take_profit else None,

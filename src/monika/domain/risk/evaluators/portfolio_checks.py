@@ -163,7 +163,18 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         # the paper-mode signal. The main evaluate() path passes is_paper
         # explicitly, so this default only preserves that contract.
         is_paper_mode = is_paper if is_paper is not None else bool(getattr(self, "dry_run", False))
-        eff_equity = float(equity) if (equity is not None and equity > 0) else self._resolve_paper_initial_balance()
+        eff_equity = 0.0
+        if equity is not None:
+            try:
+                cand_eq = float(equity)
+                if math.isfinite(cand_eq) and cand_eq > 0:
+                    eff_equity = cand_eq
+            except TypeError, ValueError:
+                eff_equity = 0.0
+        if eff_equity <= 0 and is_paper_mode:
+            cand_pt = self._resolve_paper_initial_balance()
+            if math.isfinite(cand_pt) and cand_pt > 0:
+                eff_equity = cand_pt
         if eff_equity <= 0:
             return False, "Weekly drawdown unverifiable: equity is missing or non-positive"
 
@@ -439,6 +450,15 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 open_positions = await fetch_open_exposure_positions(session, is_paper=is_paper)
 
         if not open_positions:
+            ok_conc, conc_reason = check_single_proposal_concentration(
+                symbol=symbol,
+                direction=direction,
+                open_positions=[],
+                max_usd_exposure=int(getattr(self, "correlation_limit", 3) or 3),
+                settings=self.settings if isinstance(self.settings, dict) else None,
+            )
+            if not ok_conc:
+                return False, conc_reason
             return True, "no existing positions"
 
         risk_cfg = self.settings.get("trading", {}).get("risk", {}) if isinstance(self.settings, dict) else {}
@@ -489,28 +509,62 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 return max(0.05, min(1.0, vol_val / 25.0))
             return vol_val / max(max_lot, 0.01)
 
+        def _extract_open_lot(p: Any) -> float | None:
+            for attr in ("volume", "lot_size", "requested_lot", "executed_lots"):
+                raw = p.get(attr) if isinstance(p, dict) else getattr(p, attr, None)
+                v = _finite_pos_float(raw)
+                if v is not None:
+                    return v
+            return None
+
+        def _risk_unit_from_position(sym_s: str, raw_pos: Any) -> float | None:
+            p_rpct = _finite_pos_float(
+                getattr(raw_pos, "initial_risk_pct", None)
+                or getattr(raw_pos, "risk_pct", None)
+                or (raw_pos.get("risk_pct") if isinstance(raw_pos, dict) else None)
+            )
+            if p_rpct is not None:
+                return max(0.05, p_rpct / base_risk_pct)
+            p_rusd = _finite_pos_float(
+                getattr(raw_pos, "risk_amount_usd", None)
+                or (raw_pos.get("risk_amount_usd") if isinstance(raw_pos, dict) else None)
+            )
+            if p_rusd is not None and eff_eq > 0:
+                return max(0.05, (p_rusd / eff_eq * 100.0) / base_risk_pct)
+            p_vol = _extract_open_lot(raw_pos)
+            if p_vol is None:
+                return None
+            return _risk_unit_for_pos(sym_s, p_vol, raw_pos=raw_pos)
+
         # Evaluate portfolio heat using DynamicCorrelationMatrix weighted by risk units
         pos_list = []
+        pos_units: list[tuple[str, float, str]] = []
         for pos in open_positions:
             p_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
-            p_vol = (
-                getattr(pos, "volume", None)
-                or getattr(pos, "executed_lots", None)
-                or (pos.get("volume", 0.1) if isinstance(pos, dict) else 0.1)
-                or 0.1
-            )
-            p_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "buy")
-            if p_sym:
-                pos_list.append(
-                    {
-                        "symbol": str(p_sym),
-                        "volume": _risk_unit_for_pos(str(p_sym), float(p_vol), raw_pos=pos),
-                        "direction": str(p_dir),
-                    }
+            if not p_sym:
+                continue
+            r_unit = _risk_unit_from_position(str(p_sym), pos)
+            if r_unit is None:
+                return (
+                    False,
+                    f"Correlation exposure unverifiable: open position {p_sym} missing valid risk/volume (fail-closed)",
                 )
+            p_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "buy")
+            pos_list.append({"symbol": str(p_sym), "volume": r_unit, "direction": str(p_dir)})
+            pos_units.append((str(p_sym), r_unit, str(p_dir)))
 
-        cand_vol = float(volume) if volume is not None and float(volume) > 0 else 0.1
-        cand_risk_unit = _risk_unit_for_pos(symbol, cand_vol, sz=sizing)
+        if volume is not None:
+            cand_v_f = float(volume)
+            if not math.isfinite(cand_v_f) or cand_v_f <= 0:
+                return False, f"Correlation exposure unverifiable: invalid candidate volume {volume!r} (fail-closed)"
+            cand_risk_unit = _risk_unit_for_pos(symbol, cand_v_f, sz=sizing)
+        elif sizing is not None:
+            cand_v_f = float(sizing.recommended_lots)
+            if not math.isfinite(cand_v_f) or cand_v_f <= 0:
+                return False, f"Correlation exposure unverifiable: invalid sizing lots {cand_v_f!r} (fail-closed)"
+            cand_risk_unit = _risk_unit_for_pos(symbol, cand_v_f, sz=sizing)
+        else:
+            cand_risk_unit = 1.0  # Normalized 1R unit when correlation check invoked standalone without sizing
         corr_limit_val = float(getattr(self, "correlation_limit", 3) or 3)
         has_slot_decay_eq = is_equity_cfd_symbol(symbol) and bool(risk_cfg.get("slot_decay_weights"))
         eff_corr_limit = (
@@ -546,29 +600,15 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         correlated_exposure = max(cand_risk_unit, 0.1)  # Normalized base exposure for the new trade
 
-        for pos in open_positions:
-            pos_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
-            pos_vol = (
-                getattr(pos, "volume", None)
-                or getattr(pos, "executed_lots", None)
-                or (pos.get("volume", 0.1) if isinstance(pos, dict) else 0.1)
-                or 0.1
-            )
-            pos_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "buy")
-
-            if not pos_sym:
-                continue
-
+        for pos_sym_s, pos_unit, pos_dir in pos_units:
             # Dynamic correlation calculation and std_dev
-            corr, std_dev = await self._get_dynamic_correlation(session, symbol, pos_sym, as_of=as_of)
+            corr, std_dev = await self._get_dynamic_correlation(session, symbol, pos_sym_s, as_of=as_of)
 
             if corr != 0.0 and abs(corr) > 0.7:
                 # Volatility-adjusted exposure: Aset dengan volatilitas rendah memiliki penalty lebih kecil
                 volatility_multiplier = max(std_dev * 100, 0.1)
 
-                normalized_exposure = (
-                    _risk_unit_for_pos(str(pos_sym), float(pos_vol), raw_pos=pos) * volatility_multiplier
-                )
+                normalized_exposure = pos_unit * volatility_multiplier
 
                 same_dir = direction == pos_dir
                 actual_direction_factor = 1 if (corr > 0 and same_dir) or (corr < 0 and not same_dir) else -0.5
@@ -705,21 +745,36 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
 
         for pos in open_positions:
             pos_sym = getattr(pos, "symbol", None) or (pos.get("symbol") if isinstance(pos, dict) else None)
+            if not pos_sym:
+                continue
             pos_entry = getattr(pos, "entry_price", None) or (pos.get("entry_price") if isinstance(pos, dict) else None)
             pos_sl = (
                 getattr(pos, "sl", None)
                 or getattr(pos, "stop_loss", None)
                 or (pos.get("sl") or pos.get("stop_loss") if isinstance(pos, dict) else None)
             )
-            pos_vol = (
-                getattr(pos, "volume", None)
-                or getattr(pos, "executed_lots", None)
-                or (pos.get("volume") or pos.get("executed_lots") if isinstance(pos, dict) else None)
-            )
+            pos_vol: Any = None
+            for attr in ("volume", "lot_size", "requested_lot", "executed_lots"):
+                cand = pos.get(attr) if isinstance(pos, dict) else getattr(pos, attr, None)
+                if cand is not None and not isinstance(cand, bool):
+                    pos_vol = cand
+                    break
             pos_dir = getattr(pos, "direction", None) or (pos.get("direction") if isinstance(pos, dict) else "buy")
 
-            if not pos_entry or not pos_vol or not pos_sym:
-                continue
+            if pos_entry is None or pos_vol is None:
+                return False, (
+                    f"Portfolio heat unverifiable: open position {pos_sym} missing entry_price or volume (fail-closed)"
+                )
+            try:
+                pos_entry_f = float(pos_entry)
+                pos_vol_f = float(pos_vol)
+            except TypeError, ValueError:
+                pos_entry_f, pos_vol_f = 0.0, 0.0
+            if not math.isfinite(pos_entry_f) or pos_entry_f <= 0 or not math.isfinite(pos_vol_f) or pos_vol_f <= 0:
+                return False, (
+                    f"Portfolio heat unverifiable: open position {pos_sym} has non-finite/non-positive "
+                    f"entry_price={pos_entry!r} or volume={pos_vol!r} (fail-closed)"
+                )
 
             pos_sym_str = str(pos_sym)
 

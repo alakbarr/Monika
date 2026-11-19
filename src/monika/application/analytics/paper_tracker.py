@@ -1379,11 +1379,18 @@ class PaperTracker:
                 .scalars()
                 .all()
             )
+            if trade.requested_lot is None or float(trade.requested_lot) <= 0.0:
+                raise ValueError(
+                    f"Pending fill aborted (fail-closed): PaperTradeRecord id={trade.id} ({trade.symbol}) "
+                    f"has invalid requested_lot={trade.requested_lot!r}"
+                )
+            fill_lot = float(trade.requested_lot)
+
             for o in orders:
                 o.status = OrderStatus.FILLED
                 o.executed_price = fill_price
                 o.updated_at = fill_time
-                o.filled_volume = float(trade.requested_lot or 0.01)
+                o.filled_volume = fill_lot
 
             # 2. Sync / create Position
             pos = (
@@ -1404,9 +1411,9 @@ class PaperTracker:
                     mt5_ticket=orders[0].mt5_ticket if orders else None,
                     symbol=trade.symbol,
                     direction=trade.direction,
-                    volume=float(trade.requested_lot or 0.01),
-                    initial_volume=float(trade.requested_lot or 0.01),
-                    requested_volume=float(trade.requested_lot or 0.01),
+                    volume=fill_lot,
+                    initial_volume=fill_lot,
+                    requested_volume=fill_lot,
                     entry_price=fill_price,
                     sl=trade.stop_loss,
                     tp=trade.take_profit,
