@@ -13,9 +13,12 @@ import math
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import yaml
+from monika.core.paths import REPO_ROOT
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 
-from monika.domain.market.playbook_screener import PlaybookRegistry, PlaybookSpec
+from monika.domain.market.playbook_screener import PlaybookSpec
 
 logger = logging.getLogger("TradingAgent.Storage.PlaybookCatalogRepository")
 
@@ -39,7 +42,7 @@ class PlaybookCatalogRepository:
             self._playbooks_dir = base
             return base
 
-        fallback = Path("skills/trading/playbooks").resolve()
+        fallback = (REPO_ROOT / "skills" / "trading" / "playbooks").resolve()
         if fallback.exists():
             self._playbooks_dir = fallback
             return fallback
@@ -139,14 +142,20 @@ class PlaybookCatalogRepository:
         body = parts[2]
 
         fm: Dict[str, Any] = {}
-        for line in frontmatter_raw.strip().split("\n"):
-            line = line.strip()
-            if not line or line.startswith("#") or ":" not in line:
-                continue
-            k, v = line.split(":", 1)
-            k = k.strip()
-            v = v.strip().strip("'").strip('"')
-            fm[k] = v
+        try:
+            loaded_fm = yaml.safe_load(frontmatter_raw)
+            if isinstance(loaded_fm, dict):
+                fm = loaded_fm
+        except yaml.YAMLError:
+            loaded_fm = None
+
+        if not fm:
+            for line in frontmatter_raw.strip().split("\n"):
+                line = line.strip()
+                if not line or line.startswith("#") or ":" not in line:
+                    continue
+                k, v = line.split(":", 1)
+                fm[k.strip()] = v.strip().strip("'").strip('"')
 
         name = fm.get("name", path.stem if path else "unnamed_playbook")
         symbol = fm.get("symbol", expected_symbol).upper()
@@ -258,7 +267,3 @@ class PlaybookCatalogRepository:
             legacy_unvalidated=legacy_unvalidated,
             legacy_t_statistic=legacy_t_stat,
         )
-
-
-# Register default repository factory into domain registry upon module import
-PlaybookRegistry.register_default_repository_factory(lambda: PlaybookCatalogRepository())

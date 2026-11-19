@@ -3,16 +3,15 @@
 # Monika Cryptographic Tamper-Evident Audit Ledger
 # ==============================================================================
 
-"""
-Append-Only Cryptographic Hash/HMAC-Chained Audit Ledger.
+"""Append-Only Cryptographic Hash/HMAC-Chained Audit Ledger.
 
 Maintains an immutable chain of audit records for trade proposals, RiskGate
 clearance verdicts, and broker order executions.
 
 Guarantees:
 - Chained SHA-256 or keyed HMAC-SHA256 records anchored to GENESIS_PREV_HASH.
-- O(1) tail verification on subsequent appends (with full O(N) verify_integrity()).
-- Fail-closed file locking (raises LedgerLockError instead of ignoring lock failure).
+- O(1) tail & O(delta) incremental verification on subsequent appends (supports >64 KB records).
+- Fail-closed cross-process locking via FileLockGuard (raises LedgerLockError on timeout/error).
 - Async offload helper (`append_async`) via `asyncio.to_thread` so event loops never block.
 """
 
@@ -24,7 +23,6 @@ import hmac
 import json
 import logging
 import os
-import sys
 import threading
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -32,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from monika.core.paths import get_data_dir
+from monika.core.primitives.file_lock import FileLockGuard
 
 logger = logging.getLogger("TradingAgent.Infrastructure.AuditLedger")
 
@@ -63,10 +62,7 @@ class AuditRecord:
 
 
 class CryptographicAuditLedger:
-    """
-    Append-only tamper-evident audit ledger on local filesystem.
-    Implements `AuditLedgerPort` cleanly outside domain layer.
-    """
+    """Append-only tamper-evident audit ledger on local filesystem implementing AuditLedgerPort."""
 
     def __init__(
         self,
@@ -86,6 +82,7 @@ class CryptographicAuditLedger:
         self._last_verified_size: int = 0
         self._load_error: str | None = None
         self._lock = threading.RLock()
+        self._lock_path = self.ledger_path.with_name(f"{self.ledger_path.name}.lock")
         try:
             self._init_or_load()
         except LedgerCorruptionError as err:
@@ -148,13 +145,63 @@ class CryptographicAuditLedger:
         self._last_record = records[-1]
         self._last_verified_size = self.ledger_path.stat().st_size
 
+    def _read_last_non_empty_line(self, current_size: int) -> str:
+        """Read the final non-empty JSONL record from tail without truncating records >64 KB."""
+        chunk_size = 65536
+        offset = current_size
+        trailing = b""
+        with open(self.ledger_path, "rb") as fb:
+            while offset > 0:
+                read_len = min(offset, chunk_size)
+                offset -= read_len
+                fb.seek(offset, os.SEEK_SET)
+                buf = fb.read(read_len) + trailing
+                stripped = buf.rstrip(b"\r\n\t ")
+                if not stripped:
+                    trailing = b""
+                    continue
+                nl_idx = stripped.rfind(b"\n")
+                if nl_idx != -1 or offset == 0:
+                    last_bytes = stripped[nl_idx + 1 :] if nl_idx != -1 else stripped
+                    return last_bytes.decode("utf-8", errors="strict").strip()
+                trailing = stripped
+        raise LedgerCorruptionError("Audit ledger tail missing expected final record.")
+
+    def _verify_delta_from_last(self, current_size: int) -> None:
+        """O(delta) incremental chain verification from the last verified file offset."""
+        if self._last_record is None or self._last_verified_size <= 0:
+            self._init_or_load()
+            return
+
+        expected_seq = self._last_record.seq + 1
+        expected_prev = self._last_record.record_hash
+        last_rec = self._last_record
+
+        with open(self.ledger_path, "rb") as fb:
+            fb.seek(self._last_verified_size, os.SEEK_SET)
+            delta_raw = fb.read(current_size - self._last_verified_size).decode("utf-8", errors="strict")
+
+        lines = [ln.strip() for ln in delta_raw.splitlines() if ln.strip()]
+        if not lines:
+            return
+
+        for idx, line in enumerate(lines):
+            rec = self._parse_line(line, expected_seq + idx)
+            if rec.seq != expected_seq + idx:
+                raise LedgerCorruptionError(f"Sequence mismatch at seq {expected_seq + idx}: got {rec.seq}")
+            if not hmac.compare_digest(rec.prev_record_hash, expected_prev):
+                raise LedgerCorruptionError(f"Broken hash chain at seq {rec.seq}: prev_hash mismatch")
+            computed = self._compute_hash(rec.seq, rec.prev_record_hash, rec.timestamp_utc, rec.action, rec.payload)
+            if not hmac.compare_digest(computed, rec.record_hash):
+                raise LedgerCorruptionError(f"Tampered record at seq {rec.seq}: hash mismatch")
+            expected_prev = rec.record_hash
+            last_rec = rec
+
+        self._last_record = last_rec
+        self._last_verified_size = current_size
+
     def _verify_tail_o1(self) -> None:
-        """
-        O(1) tail verification prior to append:
-        - File missing or truncated -> raise LedgerCorruptionError
-        - Size matches cached verified size -> inspect last line in O(1) to confirm tail integrity
-        - External file growth -> verify full chain to re-establish tail trust
-        """
+        """O(1)/O(delta) tail verification prior to append."""
         if not self.ledger_path.exists():
             if self._last_record is not None or self._last_verified_size > 0:
                 raise LedgerCorruptionError("Audit ledger file vanished or was truncated.")
@@ -171,19 +218,12 @@ class CryptographicAuditLedger:
                 self._init_or_load()
             return
 
-        if current_size != self._last_verified_size:
-            self._init_or_load()
+        if current_size > self._last_verified_size:
+            self._verify_delta_from_last(current_size)
             return
 
-        # O(1) seek from tail of file to inspect final newline-delimited record
-        with open(self.ledger_path, "rb") as fb:
-            read_back = min(current_size, 65536)
-            fb.seek(current_size - read_back, os.SEEK_SET)
-            tail_chunk = fb.read(read_back).decode("utf-8", errors="strict")
-        lines = [ln.strip() for ln in tail_chunk.splitlines() if ln.strip()]
-        if not lines:
-            raise LedgerCorruptionError("Audit ledger tail missing expected final record.")
-        tail_rec = self._parse_line(lines[-1], self._last_record.seq)
+        tail_line = self._read_last_non_empty_line(current_size)
+        tail_rec = self._parse_line(tail_line, self._last_record.seq)
         if tail_rec.seq != self._last_record.seq or not hmac.compare_digest(
             tail_rec.record_hash, self._last_record.record_hash
         ):
@@ -196,86 +236,49 @@ class CryptographicAuditLedger:
             tail_rec.payload,
         )
         if not hmac.compare_digest(recomputed, tail_rec.record_hash):
-            raise LedgerCorruptionError(f"Tail record digest mismatch at seq {tail_rec.seq}.")
+            raise LedgerCorruptionError(f"Tail record digest mismatch at seq {self._last_record.seq}.")
 
     def append(self, action: str, payload: dict[str, Any]) -> AuditRecord:
-        """
-        Appends a new verified audit record with fail-closed OS lock and fsync durability.
-        """
+        """Appends a new verified audit record with fail-closed OS FileLockGuard and fsync durability."""
         with self._lock:
             if self._load_error:
                 raise LedgerCorruptionError(f"Cannot append to corrupted audit ledger: {self._load_error}")
 
             try:
-                self._verify_tail_o1()
-            except LedgerCorruptionError as err:
-                self._load_error = str(err)
-                raise
+                with FileLockGuard(self._lock_path, timeout=5.0):
+                    try:
+                        self._verify_tail_o1()
+                    except LedgerCorruptionError as err:
+                        self._load_error = str(err)
+                        raise
 
-            seq = (self._last_record.seq + 1) if self._last_record is not None else 0
-            prev_hash = self._last_record.record_hash if self._last_record is not None else GENESIS_PREV_HASH
-            ts_utc = datetime.now(UTC).isoformat()
+                    seq = (self._last_record.seq + 1) if self._last_record is not None else 0
+                    prev_hash = self._last_record.record_hash if self._last_record is not None else GENESIS_PREV_HASH
+                    ts_utc = datetime.now(UTC).isoformat()
 
-            rec_hash = self._compute_hash(seq, prev_hash, ts_utc, action, payload)
-            record = AuditRecord(
-                seq=seq,
-                prev_record_hash=prev_hash,
-                record_hash=rec_hash,
-                timestamp_utc=ts_utc,
-                action=action,
-                payload=payload,
-            )
+                    rec_hash = self._compute_hash(seq, prev_hash, ts_utc, action, payload)
+                    record = AuditRecord(
+                        seq=seq,
+                        prev_record_hash=prev_hash,
+                        record_hash=rec_hash,
+                        timestamp_utc=ts_utc,
+                        action=action,
+                        payload=payload,
+                    )
 
-            line = record.to_json() + "\n"
-            with open(self.ledger_path, "a", encoding="utf-8") as f:
-                fd = f.fileno()
-                locked_win = False
-                lock_pos = 0
-                try:
-                    if sys.platform == "win32":
-                        import msvcrt
+                    line = record.to_json() + "\n"
+                    with open(self.ledger_path, "a", encoding="utf-8") as f:
+                        f.write(line)
+                        f.flush()
+                        os.fsync(f.fileno())
 
-                        f.seek(0, os.SEEK_END)
-                        lock_pos = f.tell()
-                        try:
-                            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                            locked_win = True
-                        except OSError as exc:
-                            raise LedgerLockError(
-                                f"Failed acquiring Windows ledger lock on {self.ledger_path}: {exc}"
-                            ) from exc
-                    else:
-                        import fcntl
-
-                        try:
-                            getattr(fcntl, "flock")(fd, getattr(fcntl, "LOCK_EX", 2))
-                        except OSError as exc:
-                            raise LedgerLockError(f"Failed acquiring flock on {self.ledger_path}: {exc}") from exc
-
-                    f.write(line)
-                    f.flush()
-                    os.fsync(fd)
-                finally:
-                    if sys.platform == "win32":
-                        if locked_win:
-                            try:
-                                import msvcrt
-
-                                f.seek(lock_pos, os.SEEK_SET)
-                                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                            except OSError:
-                                pass
-                    else:
-                        try:
-                            import fcntl
-
-                            getattr(fcntl, "flock")(fd, getattr(fcntl, "LOCK_UN", 8))
-                        except OSError:
-                            pass
-
-            self._last_record = record
-            self._last_verified_size = self.ledger_path.stat().st_size
-            return record
+                    self._last_record = record
+                    self._last_verified_size = self.ledger_path.stat().st_size
+                    return record
+            except (TimeoutError, OSError) as lock_err:
+                raise LedgerLockError(
+                    f"Failed acquiring audit ledger lock on {self._lock_path}: {lock_err}"
+                ) from lock_err
 
     async def append_async(self, action: str, payload: dict[str, Any]) -> AuditRecord:
         """Non-blocking async offload wrapper for appending an audit record."""

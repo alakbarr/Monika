@@ -320,8 +320,12 @@ class AuditLedgerPort(Protocol):
         """Append a cryptographically chained audit record."""
         ...
 
-    def verify_integrity(self) -> tuple[bool, int, str]:
+    def verify_integrity(self) -> bool:
         """Verify ledger cryptographic integrity and sequence continuity."""
+        ...
+
+    def verify_chain_integrity(self) -> tuple[bool, str]:
+        """Verify ledger chain integrity and return detailed diagnostic verdict."""
         ...
 
 

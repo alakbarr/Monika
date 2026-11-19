@@ -397,6 +397,7 @@ def build_application_container(
     from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
 
     container.register_factory("playbook_repository", lambda c: PlaybookCatalogRepository())
+    PlaybookRegistry.register_default_repository_factory(lambda: PlaybookCatalogRepository())
     PlaybookRegistry.set_repository(PlaybookCatalogRepository())
 
     # Canonical application services

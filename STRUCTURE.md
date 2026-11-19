@@ -1734,7 +1734,6 @@ Monika/
 │       │   │   └── http_client_factory.py
 │       │   ├── notifications/
 │       │   │   ├── __init__.py
-│       │   │   ├── discord_notifier.py
 │       │   │   └── telegram_notifier.py
 │       │   ├── providers/
 │       │   │   ├── __init__.py
@@ -2567,6 +2566,7 @@ Monika/
 │   │   ├── test_fase5_mt5_watchdog_scrapers.py
 │   │   ├── test_flake_tolerant_health.py
 │   │   ├── test_heartbeat_writer.py
+│   │   ├── test_ibkr_adapter.py
 │   │   ├── test_idempotency_guard.py
 │   │   ├── test_inflight_reconciliation.py
 │   │   ├── test_modular_execution_service.py

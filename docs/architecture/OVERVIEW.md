@@ -89,7 +89,7 @@ graph TD
         subgraph Guardian["Guardian Process (PID B)"]
             SUPER["Guardian Supervisor (Port 8001)"]
             KILL_EP["/kill Emergency Endpoint"]
-            WATCHDOG["Heartbeat Watchdog (Stale > 60s)"]
+            WATCHDOG["Heartbeat Watchdog (Stale > 240s)"]
             FLAG["Emergency Halt Flag (data/kill_switch.flag)"]
         end
 
@@ -129,8 +129,8 @@ Monika supports a seamless dual-tier database strategy designed for zero-frictio
 | **Engine** | Canonical SQLite (`data/monika.db`) | PostgreSQL 16+ with connection pooling |
 | **Concurrency Mode** | Write-Ahead Logging (WAL) with busy timeout | Asyncpg + `psycopg[pool]` + Advisory Locks |
 | **Setup Overhead** | Zero-config, automatic creation in ~2 minutes | External PostgreSQL service |
-| **Migration Path** | Run `python -m monika.interfaces.cli.main upgrade` to migrate state | Seamless upgrade with Alembic migration head `0018` |
-| **Schema Mapping** | 75 mapped SQLAlchemy DeclarativeBase tables across `domain_models/` | Identical schema parity guaranteed |
+| **Migration Path** | Run `python -m monika.interfaces.cli.main upgrade` to migrate state | Seamless upgrade with Alembic migration head `0023` |
+| **Schema Mapping** | 80 mapped SQLAlchemy DeclarativeBase tables across `domain_models/` | Identical schema parity guaranteed |
 
 ---
 

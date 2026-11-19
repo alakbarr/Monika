@@ -25,7 +25,7 @@ import shutil
 import time
 import uuid
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -415,7 +415,9 @@ class PendingActionManager:
             # 3. Inspect historical deals (closed/filled quickly before boot)
             if not resolved and hasattr(mt5_client, "get_deal_history"):
                 try:
-                    date_from = datetime.fromtimestamp(max(0.0, act.timestamp - 60.0)) if act.timestamp > 0 else None
+                    date_from = (
+                        datetime.fromtimestamp(max(0.0, act.timestamp - 60.0), tz=UTC) if act.timestamp > 0 else None
+                    )
                     async with asyncio.timeout(5.0):
                         deals = await mt5_client.get_deal_history(
                             ticket=act.broker_ticket, symbol=act.symbol, date_from=date_from

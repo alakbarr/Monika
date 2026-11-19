@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from monika.core.paths import atomic_write_text
+
 
 def format_dataview_journal(trade_data: Dict[str, Any]) -> str:
     """
@@ -125,16 +127,23 @@ def record_trade_to_workspace(settings: Optional[Dict[str, Any]], trade_data: Di
             target_dir.mkdir(parents=True, exist_ok=True)
 
             now = datetime.now(timezone.utc)
-            date_str = trade_data.get("date") or now.strftime("%Y-%m-%d")
-            symbol = str(trade_data.get("symbol", "TRADE")).upper().replace("/", "")
-            ticket = str(trade_data.get("ticket", "x")).replace("#", "")
-            action = str(trade_data.get("action", "EXEC")).upper()
+            date_str = (
+                str(trade_data.get("date") or now.strftime("%Y-%m-%d"))
+                .replace("/", "-")
+                .replace("\\", "-")
+                .replace("..", "")
+            )
+            symbol = str(trade_data.get("symbol", "TRADE")).upper().replace("/", "").replace("\\", "").replace("..", "")
+            ticket = (
+                str(trade_data.get("ticket", "x")).replace("#", "").replace("/", "").replace("\\", "").replace("..", "")
+            )
+            action = str(trade_data.get("action", "EXEC")).upper().replace("/", "").replace("\\", "").replace("..", "")
 
             filename = f"{date_str}-{symbol}-{action}-{ticket}.md"
             file_path = target_dir / filename
 
             content = format_dataview_journal(trade_data)
-            file_path.write_text(content, encoding="utf-8")
+            atomic_write_text(file_path, content)
             res["obsidian_saved"] = True
             res["obsidian_path"] = str(file_path)
         except Exception as e:

@@ -67,7 +67,7 @@ class HttpClientFactory:
         """
         current_loop = asyncio.get_running_loop()
 
-        if self._session is not None and not self._session.closed and self._loop == current_loop:
+        if self._session is not None and not getattr(self._session, "closed", False) and self._loop == current_loop:
             return self._session
 
         # Ensure lock is instantiated within the active event loop
@@ -77,11 +77,11 @@ class HttpClientFactory:
 
         async with self._async_lock:
             # Double check pattern inside lock
-            if self._session is not None and not self._session.closed and self._loop == current_loop:
+            if self._session is not None and not getattr(self._session, "closed", False) and self._loop == current_loop:
                 return self._session
 
             # Needs creation or recreation
-            if self._session is not None and not self._session.closed:
+            if self._session is not None and not getattr(self._session, "closed", False):
                 try:
                     await self._session.close()
                 except Exception:
@@ -107,7 +107,7 @@ class HttpClientFactory:
 
     async def close_all(self) -> None:
         """Gracefully closes all open connections and underlying pooled connector."""
-        if self._session is not None and not self._session.closed:
+        if self._session is not None and not getattr(self._session, "closed", False):
             logger.debug("[HttpClientFactory] Closing shared HTTP connection pool...")
             try:
                 await self._session.close()
@@ -115,7 +115,7 @@ class HttpClientFactory:
                 logger.warning(f"[HttpClientFactory] Error closing session: {e}")
             finally:
                 self._session = None
-        if self._connector is not None and not self._connector.closed:
+        if self._connector is not None and not getattr(self._connector, "closed", False):
             try:
                 await self._connector.close()
             except Exception as e:

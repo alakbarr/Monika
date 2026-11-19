@@ -3614,7 +3614,8 @@
     - `parse_playbook_file(path: Any, expected_symbol: str) -> Any | None` - *Parse a single playbook markdown file.*
   - `class AuditLedgerPort(Protocol)`: Pure domain port for tamper-evident cryptographic audit ledger operations.
     - `append_record(action: str, payload: dict[str, Any]) -> Any` - *Append a cryptographically chained audit record.*
-    - `verify_integrity() -> tuple[bool, int, str]` - *Verify ledger cryptographic integrity and sequence continuity.*
+    - `verify_integrity() -> bool` - *Verify ledger cryptographic integrity and sequence continuity.*
+    - `verify_chain_integrity() -> tuple[bool, str]` - *Verify ledger chain integrity and return detailed diagnostic verdict.*
   - `class RiskCollaborators`: Explicit dependency bundle injected into RiskGate without global locator side effects.
   - `class RiskPortRegistry`: Centralized, resettable registry for domain risk, market, and similarity pluggable providers.
     - `reset() -> None` - *Reset all registered factories and hooks to default None state (for tests).*
@@ -4635,20 +4636,10 @@
 #### `spill_store.py` - *Creation-time output spill store and spill policy.*
 - **Path**: [`src/monika/application/agent/harness/spill_store.py`](src/monika/application/agent/harness/spill_store.py)
 - **Classes**:
-  - `class SpillRef`: Reference to spilled output stored on disk.
-  - `class SpillStore`: Stores spilled outputs under root_dir / session-<sha256(session_id)[:12]> with TTL eviction.
-    - `__init__(root_dir: str | Path | None) -> None`
-    - `get_session_dir(session_id: str) -> Path`
-    - `reap_expired(ttl_seconds: float, max_bytes: int) -> int` - *Evicts spilled files older than ttl_seconds or until total storage is below max_bytes.*
-    - `clean_session(session_id: str) -> bool` - *Clean all spilled files for a specific session upon archival.*
-    - `save_text(session_id: str, tool_name: str, content: str) -> SpillRef`
   - `class SpillPolicy`: Enforces token budgets by spilling oversized tool outputs and generating head/tail excerpts.
     - `__init__(store: SpillStore, max_inline_tokens: int, exempt_tools: frozenset[str] | None) -> None`
     - `estimate_tokens(content: str) -> int`
     - `apply(session_id: str, tool_name: str, content: str) -> tuple[str, SpillRef | None]`
-- **Top-Level Functions**:
-  - `get_default_spill_dir() -> Path`: Resolve OS-appropriate default spill directory respecting MONIKA_DATA_DIR/MONIKA_HOME.
-  - `encode_safe_segment(name: str) -> str`: Encode string for safe filesystem usage.
 
 #### `stall_guard.py`
 - **Path**: [`src/monika/application/agent/harness/stall_guard.py`](src/monika/application/agent/harness/stall_guard.py)
@@ -11313,6 +11304,7 @@
 - **Path**: [`src/monika/infrastructure/catalogs/alpha_catalog_loader.py`](src/monika/infrastructure/catalogs/alpha_catalog_loader.py)
 - **Classes**:
   - `class AlphaCatalogLoader`: Infrastructure adapter for reading compiled JSON alpha catalogs.
+    - `get_default_catalog_path() -> Path`
     - `load_catalog_dict(catalog_path: Optional[Path | str]) -> dict[str, Any]` - *Read and return the ``factors`` dictionary from JSON catalog, or {} if missing.*
     - `hydrate_factor_registry(catalog_path: Optional[Path | str]) -> int` - *Load JSON factor metadata and populate FactorRegistry's lazy manifest.*
 
@@ -13235,23 +13227,12 @@
 #### `__init__.py` - *Notification dispatchers for Monika algorithmic trading platform.*
 - **Path**: [`src/monika/infrastructure/notifications/__init__.py`](src/monika/infrastructure/notifications/__init__.py)
 
-#### `discord_notifier.py` - *Discord Webhook Notifier & Rich Embed Dispatcher (Async).*
-- **Path**: [`src/monika/infrastructure/notifications/discord_notifier.py`](src/monika/infrastructure/notifications/discord_notifier.py)
-- **Classes**:
-  - `class DiscordNotifier`: Dispatches rich embeds and trade alerts to Discord via webhooks.
-    - `__init__(webhook_url: Optional[str], enabled: Optional[bool])`
-    - `from_settings(settings: Optional[dict]) -> 'DiscordNotifier'` - *Instantiate from settings.yaml notifications.discord section.*
-    - `async send_message(content: str) -> bool` - *Send a plain text message to the Discord webhook.*
-    - `async send_embed(title: str, description: str, color: int, ...) -> bool` - *Send a formatted embed card.*
-    - `async send_trade_alert(trade_data: Dict[str, Any]) -> bool` - *Dispatches a standardized trade execution alert.*
-    - `async send_risk_alert(title: str, details: str, severity: str) -> bool` - *Dispatch critical risk or circuit breaker alert.*
-
 #### `telegram_notifier.py` - *Telegram Notification Engine & Persistent Outbox Queue.*
 - **Path**: [`src/monika/infrastructure/notifications/telegram_notifier.py`](src/monika/infrastructure/notifications/telegram_notifier.py)
 - **Classes**:
   - `class AgentNotifier(NotifierPort)`: Mengirim notifikasi atau alert kritis ke admin via Telegram dengan Outbox Retry Queue persisten.
     - `__init__()`
-    - `async flush_outbox() -> int` - *Mencoba mengirim ulang pesan-pesan yang tertunda di outbox saat koneksi pulih.*
+    - `async flush_outbox() -> int` - *Mencoba mengirim ulang pesan-pesan yang tertunda di outbox secara thread/async-safe.*
     - `async flush_outbox_loop(interval_seconds: int)` - *Background coroutine to periodically retry flushing pending outbox alerts.*
     - `async send_critical(message)`
     - `async send_warning(message)`
@@ -13760,9 +13741,9 @@
   - `class LedgerLockError(RuntimeError)`: Raised when exclusive OS file lock acquisition fails for audit ledger writes.
   - `class AuditRecord`
     - `to_json() -> str`
-  - `class CryptographicAuditLedger`: Append-only tamper-evident audit ledger on local filesystem.
+  - `class CryptographicAuditLedger`: Append-only tamper-evident audit ledger on local filesystem implementing AuditLedgerPort.
     - `__init__(ledger_path: str | Path | None)`
-    - `append(action: str, payload: dict[str, Any]) -> AuditRecord` - *Appends a new verified audit record with fail-closed OS lock and fsync durability.*
+    - `append(action: str, payload: dict[str, Any]) -> AuditRecord` - *Appends a new verified audit record with fail-closed OS FileLockGuard and fsync durability.*
     - `async append_async(action: str, payload: dict[str, Any]) -> AuditRecord` - *Non-blocking async offload wrapper for appending an audit record.*
     - `read_all() -> list[AuditRecord]` - *Reads all records from disk.*
     - `verify_integrity() -> bool` - *Verifies the complete ledger from genesis to tail.*
@@ -13811,18 +13792,25 @@
     - `parse_playbook_file(path: Path, expected_symbol: str) -> Optional[PlaybookSpec]` - *Parse frontmatter and quantitative directives from a markdown playbook file.*
     - `parse_playbook_text(text: str, expected_symbol: str, path: Optional[Path]) -> Optional[PlaybookSpec]` - *Parse frontmatter and quantitative directives from markdown text.*
 
-#### `spill_store.py` - *Output Spill Store for Large Artifacts (Phase 7.4).*
+#### `spill_store.py` - *Canonical Output Spill Store (Single Source of Truth — Decision 5).*
 - **Path**: [`src/monika/infrastructure/storage/spill_store.py`](src/monika/infrastructure/storage/spill_store.py)
 - **Classes**:
-  - `class SpillStore`: Local artifact store for offloading bulky contextual data with preview generation.
-    - `get_instance(base_dir: Optional[Union[str, Path]], max_preview_chars: int) -> 'SpillStore'`
+  - `class SpillRef`: Reference to spilled output stored on disk.
+  - `class SpillStore`: Unified artifact and session-isolated tool output store.
+    - `get_instance(base_dir: Optional[Union[str, Path]], max_preview_chars: int) -> SpillStore`
     - `reset() -> None`
-    - `__init__(base_dir: Optional[Union[str, Path]], max_preview_chars: int)`
+    - `__init__(base_dir: Optional[Union[str, Path]], max_preview_chars: int) -> None`
     - `generate_preview(text: str, max_chars: int, head_ratio: float) -> str` - *Generate bounded head/tail preview of large text content.*
-    - `spill_artifact(content: Union[str, dict, list], artifact_type: str, artifact_id: Optional[str], ...) -> Dict[str, Any]` - *Save large artifact payload to disk and return metadata with bounded preview.*
+    - `spill_artifact(content: Union[str, dict, list], artifact_type: str, artifact_id: Optional[str], ...) -> Dict[str, Any]` - *Save large artifact payload to disk atomically and return metadata with bounded preview.*
     - `load_artifact(artifact_id_or_path: str) -> Optional[Union[str, dict, list]]` - *Retrieve full artifact from disk by ID or direct path, strictly inside base_dir.*
     - `cleanup_expired(max_age_seconds: int) -> int` - *Purge spilled artifacts older than max_age_seconds (default 24h). Returns count deleted.*
+    - `get_session_dir(session_id: str) -> Path`
+    - `reap_expired(ttl_seconds: float, max_bytes: int) -> int` - *Evicts spilled files older than ttl_seconds or until total storage is below max_bytes.*
+    - `clean_session(session_id: str) -> bool` - *Clean all spilled files for a specific session upon archival.*
+    - `save_text(session_id: str, tool_name: str, content: str) -> SpillRef`
 - **Top-Level Functions**:
+  - `get_default_spill_dir() -> Path`: Resolve OS-appropriate default spill directory respecting MONIKA_DATA_DIR/MONIKA_HOME.
+  - `encode_safe_segment(name: str) -> str`: Encode string for safe filesystem usage.
   - `get_spill_store() -> SpillStore`: Get or instantiate default SpillStore singleton.
 
 ### Folder: `src/monika/interfaces` <a id="folder-srcmonikainterfaces"></a>

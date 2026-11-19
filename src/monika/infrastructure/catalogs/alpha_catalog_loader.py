@@ -12,7 +12,7 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import get_data_dir
 
 logger = logging.getLogger("Monika.Infrastructure.AlphaCatalogLoader")
 
@@ -20,17 +20,22 @@ logger = logging.getLogger("Monika.Infrastructure.AlphaCatalogLoader")
 class AlphaCatalogLoader:
     """Infrastructure adapter for reading compiled JSON alpha catalogs."""
 
-    DEFAULT_CATALOG_PATH: Path = DATA_DIR / "alpha_catalog" / "factors.json"
+    @classmethod
+    def get_default_catalog_path(cls) -> Path:
+        return get_data_dir() / "alpha_catalog" / "factors.json"
 
     @classmethod
     def load_catalog_dict(cls, catalog_path: Optional[Path | str] = None) -> dict[str, Any]:
         """Read and return the ``factors`` dictionary from JSON catalog, or {} if missing."""
-        path = Path(catalog_path) if catalog_path is not None else cls.DEFAULT_CATALOG_PATH
+        path = Path(catalog_path) if catalog_path is not None else cls.get_default_catalog_path()
         if not path.is_file():
             logger.debug("Alpha catalog file not found at %s", path)
             return {}
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                logger.warning("Alpha catalog root at %s must be a JSON object", path)
+                return {}
             factors = payload.get("factors", {})
             return factors if isinstance(factors, dict) else {}
         except Exception as exc:

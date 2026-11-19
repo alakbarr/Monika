@@ -20,16 +20,30 @@ from collections import deque
 from pathlib import Path
 from typing import Any, ClassVar, Optional
 
+import aiohttp
 from telegram import Bot
-from telegram.error import TelegramError
+from telegram.error import BadRequest, Forbidden, TelegramError
 
-from monika.core.paths import DATA_DIR
+from monika.core.paths import atomic_write_text, get_data_dir
+from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.streaming.sanitizer import sanitize_telegram_html
+from monika.core.telemetry.activity_logger import get_activity_logger
 from monika.domain.ports import NotifierPort
 
 logger = logging.getLogger("TradingAgent.Notifier")
 
-_OUTBOX_FILE = DATA_DIR / "notifier_outbox.json"
+_TELEGRAM_MAX_LEN = 4096
+
+
+def _get_outbox_file() -> Path:
+    return get_data_dir() / "notifier_outbox.json"
+
+
+def _clamp_telegram_message(text: str, max_len: int = _TELEGRAM_MAX_LEN) -> str:
+    if len(text) <= max_len:
+        return text
+    suffix = "\n...[truncated]"
+    return text[: max_len - len(suffix)] + suffix
 
 
 class AgentNotifier(NotifierPort):
@@ -39,6 +53,8 @@ class AgentNotifier(NotifierPort):
     _loaded_from_disk: ClassVar[bool] = False
     _shared_bot: ClassVar[Optional[Bot]] = None
     _shared_token: ClassVar[Optional[str]] = None
+    _flush_lock: ClassVar[Optional[asyncio.Lock]] = None
+    _flush_lock_loop: ClassVar[Optional[asyncio.AbstractEventLoop]] = None
 
     def __init__(self):
         self.token = os.getenv("TELEGRAM_BOT_TOKEN") or None
@@ -53,13 +69,22 @@ class AgentNotifier(NotifierPort):
         self._ensure_loaded()
 
     @classmethod
+    def _get_flush_lock(cls) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if cls._flush_lock is None or cls._flush_lock_loop is not loop:
+            cls._flush_lock = asyncio.Lock()
+            cls._flush_lock_loop = loop
+        return cls._flush_lock
+
+    @classmethod
     def _ensure_loaded(cls):
         if cls._loaded_from_disk:
             return
         cls._loaded_from_disk = True
         try:
-            if _OUTBOX_FILE.exists():
-                raw = _OUTBOX_FILE.read_text(encoding="utf-8")
+            outbox_file = _get_outbox_file()
+            if outbox_file.exists():
+                raw = outbox_file.read_text(encoding="utf-8")
                 items = json.loads(raw)
                 if isinstance(items, list):
                     for item in items:
@@ -71,34 +96,70 @@ class AgentNotifier(NotifierPort):
     @classmethod
     def _save_outbox_to_disk(cls):
         try:
-            _OUTBOX_FILE.parent.mkdir(parents=True, exist_ok=True)
+            outbox_file = _get_outbox_file()
+            outbox_file.parent.mkdir(parents=True, exist_ok=True)
             payload = list(cls._outbox)
-            _OUTBOX_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            atomic_write_text(outbox_file, json.dumps(payload, indent=2))
         except Exception as e:
             logger.debug(f"Could not save notifier outbox to disk: {e}")
 
+    @classmethod
+    def _enqueue_outbox_item(cls, text: str, prefix: str = "", *, critical: bool = False) -> None:
+        redacted = redact_sensitive_text(text)
+        item = {"text": _clamp_telegram_message(redacted), "prefix": prefix, "critical": critical}
+        if critical:
+            if len(cls._outbox) >= (cls._outbox.maxlen or 50):
+                # Evict lowest-priority non-critical item first so critical alerts are preserved
+                evicted = False
+                for existing in list(cls._outbox):
+                    if not existing.get("critical"):
+                        cls._outbox.remove(existing)
+                        evicted = True
+                        break
+                if not evicted:
+                    cls._outbox.pop()
+            cls._outbox.appendleft(item)
+        else:
+            cls._outbox.append(item)
+
     async def flush_outbox(self) -> int:
-        """Mencoba mengirim ulang pesan-pesan yang tertunda di outbox saat koneksi pulih."""
+        """Mencoba mengirim ulang pesan-pesan yang tertunda di outbox secara thread/async-safe."""
         self._ensure_loaded()
         if not self.bot or not self.admin_id or not self._outbox:
             return 0
+
         sent_count = 0
-        while self._outbox:
-            item = self._outbox[0]
-            msg_text = item.get("text")
-            try:
+        async with self._get_flush_lock():
+            # Prioritize critical queued notifications first while keeping relative order
+            if any(it.get("critical") for it in self._outbox):
+                crit_items = [it for it in self._outbox if it.get("critical")]
+                other_items = [it for it in self._outbox if not it.get("critical")]
+                self._outbox.clear()
+                self._outbox.extend(crit_items + other_items)
+
+            while self._outbox:
+                item = self._outbox[0]
+                msg_text = _clamp_telegram_message(redact_sensitive_text(str(item.get("text", ""))))
                 try:
-                    clean_html = sanitize_telegram_html(msg_text)
-                    await self.bot.send_message(chat_id=self.admin_id, text=clean_html, parse_mode="HTML")
-                except TelegramError:
-                    plain_text = re.sub(r"<[^>]+>", "", msg_text)
-                    await self.bot.send_message(chat_id=self.admin_id, text=plain_text)
-                self._outbox.popleft()
-                sent_count += 1
-                self._save_outbox_to_disk()
-            except Exception as e:
-                logger.debug(f"Outbox retry failed: {e}")
-                break
+                    try:
+                        clean_html = _clamp_telegram_message(sanitize_telegram_html(msg_text))
+                        async with asyncio.timeout(10.0):
+                            await self.bot.send_message(chat_id=self.admin_id, text=clean_html, parse_mode="HTML")
+                    except TelegramError:
+                        plain_text = _clamp_telegram_message(re.sub(r"<[^>]+>", "", msg_text))
+                        async with asyncio.timeout(10.0):
+                            await self.bot.send_message(chat_id=self.admin_id, text=plain_text)
+                    self._outbox.popleft()
+                    sent_count += 1
+                    await asyncio.to_thread(self._save_outbox_to_disk)
+                except (BadRequest, Forbidden) as poison_err:
+                    # Drop deterministic 4xx poison-pill payloads so queue never head-of-line deadlocks
+                    logger.error(f"Dropping unsendable poison-pill outbox alert: {poison_err}")
+                    self._outbox.popleft()
+                    await asyncio.to_thread(self._save_outbox_to_disk)
+                except Exception as e:
+                    logger.debug(f"Outbox retry deferred (transient): {e}")
+                    break
         if sent_count > 0:
             logger.info(f"Successfully flushed {sent_count} pending alerts from outbox.")
         return sent_count
@@ -110,97 +171,113 @@ class AgentNotifier(NotifierPort):
                 await asyncio.sleep(interval_seconds)
                 await self.flush_outbox()
             except asyncio.CancelledError:
-                break
+                raise
             except Exception as e:
                 logger.debug(f"Periodic outbox flusher encountered non-fatal error: {e}")
 
-    async def _send(self, message: str, prefix: str = "", reply_markup=None):
+    async def _forward_discord(self, full_msg: str) -> None:
+        discord_url = os.getenv("DISCORD_WEBHOOK_URL")
+        if not discord_url:
+            return
+        try:
+            from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+            plain_content = redact_sensitive_text(re.sub(r"<[^>]+>", "", full_msg))[:2000]
+            session = await HttpClientFactory.get_instance().get_session()
+            async with asyncio.timeout(5.0):
+                async with session.post(
+                    discord_url,
+                    json={"content": plain_content},
+                    headers={"User-Agent": "Monika-Notifier/1.0"},
+                    timeout=aiohttp.ClientTimeout(total=5.0),
+                ) as resp:
+                    if resp.status >= 400:
+                        logger.debug(f"Discord webhook returned HTTP {resp.status}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as d_err:
+            logger.debug(f"Discord webhook dispatch non-fatal error: {d_err}")
+
+    async def _send(self, message: str, prefix: str = "", reply_markup=None, *, critical: bool = False):
+        redacted_msg = redact_sensitive_text(message)
+        full_msg = f"{prefix}\n{redacted_msg}" if prefix else redacted_msg
+
+        # Forward to Discord independently of Telegram credentials if webhook URL is configured
+        await self._forward_discord(full_msg)
+
         if not self.bot or not self.admin_id:
-            logger.debug(f"Notifier skipping message (no token/admin): {message}")
+            logger.debug(f"Notifier skipping Telegram dispatch (no token/admin): {redacted_msg}")
             return
 
-        full_msg = f"{prefix}\n{message}" if prefix else message
         await self.flush_outbox()
+        clamped_raw = _clamp_telegram_message(full_msg)
 
         try:
             try:
-                clean_html = sanitize_telegram_html(full_msg)
-                if reply_markup is not None:
-                    await self.bot.send_message(
-                        chat_id=self.admin_id,
-                        text=clean_html,
-                        parse_mode="HTML",
-                        reply_markup=reply_markup,
-                    )
-                else:
-                    await self.bot.send_message(
-                        chat_id=self.admin_id,
-                        text=clean_html,
-                        parse_mode="HTML",
-                    )
+                clean_html = _clamp_telegram_message(sanitize_telegram_html(clamped_raw))
+                async with asyncio.timeout(10.0):
+                    if reply_markup is not None:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=clean_html,
+                            parse_mode="HTML",
+                            reply_markup=reply_markup,
+                        )
+                    else:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=clean_html,
+                            parse_mode="HTML",
+                        )
+            except BadRequest as parse_err:
+                logger.warning(f"HTML parse/bad-request on Telegram notification ({parse_err}), retrying plain text...")
+                plain_text = _clamp_telegram_message(re.sub(r"<[^>]+>", "", clamped_raw))
+                async with asyncio.timeout(10.0):
+                    if reply_markup is not None:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=plain_text,
+                            reply_markup=reply_markup,
+                        )
+                    else:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=plain_text,
+                        )
             except TelegramError as e:
-                logger.warning(f"HTML parse failed on Telegram notification ({e}), retrying plain text...")
-                plain_text = re.sub(r"<[^>]+>", "", full_msg)
-                if reply_markup is not None:
-                    await self.bot.send_message(
-                        chat_id=self.admin_id,
-                        text=plain_text,
-                        reply_markup=reply_markup,
-                    )
-                else:
-                    await self.bot.send_message(
-                        chat_id=self.admin_id,
-                        text=plain_text,
-                    )
-
-            # Forward notification to Discord webhook if configured
-            discord_url = os.getenv("DISCORD_WEBHOOK_URL")
-            if discord_url:
-                try:
-                    import urllib.request
-
-                    plain_content = re.sub(r"<[^>]+>", "", full_msg)
-
-                    def _dispatch_discord_sync(url: str, text: str) -> None:
-                        req_data = json.dumps({"content": text[:2000]}).encode("utf-8")
-                        d_req = urllib.request.Request(
-                            url,
-                            data=req_data,
-                            headers={"Content-Type": "application/json", "User-Agent": "Monika-Notifier/1.0"},
+                logger.warning(f"Telegram send error ({e}), retrying plain text...")
+                plain_text = _clamp_telegram_message(re.sub(r"<[^>]+>", "", clamped_raw))
+                async with asyncio.timeout(10.0):
+                    if reply_markup is not None:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=plain_text,
+                            reply_markup=reply_markup,
                         )
-                        with urllib.request.urlopen(d_req, timeout=5.0):
-                            pass
+                    else:
+                        await self.bot.send_message(
+                            chat_id=self.admin_id,
+                            text=plain_text,
+                        )
 
-                    await asyncio.to_thread(_dispatch_discord_sync, discord_url, plain_content)
-                except Exception as d_err:
-                    logger.debug(f"Discord webhook dispatch non-fatal error: {d_err}")
-
-            # Log to ActivityLog
             try:
-                from monika.infrastructure.database.db import get_session
-                from monika.infrastructure.database.models import ActivityLog
-
-                async with get_session() as session:
-                    clean_msg = re.sub(r"<[^>]+>", "", full_msg)
-                    session.add(
-                        ActivityLog(
-                            category="telegram",
-                            description=clean_msg[:500],
-                            actor="system",
-                        )
-                    )
-                    await session.commit()
+                clean_msg = redact_sensitive_text(re.sub(r"<[^>]+>", "", clamped_raw))
+                await get_activity_logger().telegram(clean_msg[:500], actor="system")
             except Exception as log_err:
-                logger.debug(f"Failed to log Telegram message to DB: {log_err}")
+                logger.debug(f"Failed to record Telegram activity log: {log_err}")
 
-        except (TelegramError, Exception) as e:
+        except asyncio.CancelledError:
+            raise
+        except (BadRequest, Forbidden) as client_err:
+            logger.error(f"Dropping rejected Telegram notification (non-retryable {client_err})")
+        except Exception as e:
             logger.error(f"Failed to send Telegram notification: {e}. Enqueuing to outbox.")
-            self._outbox.append({"text": full_msg, "prefix": prefix})
-            self._save_outbox_to_disk()
+            self._enqueue_outbox_item(clamped_raw, prefix=prefix, critical=critical)
+            await asyncio.to_thread(self._save_outbox_to_disk)
 
     async def send_critical(self, message):
         msg_str = str(message) if not isinstance(message, str) else message
-        await self._send(msg_str, prefix="<b>[KRITIS] KESALAHAN SISTEM</b>")
+        await self._send(msg_str, prefix="<b>[KRITIS] KESALAHAN SISTEM</b>", critical=True)
 
     async def send_warning(self, message):
         msg_str = str(message) if not isinstance(message, str) else message

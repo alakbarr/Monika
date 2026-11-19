@@ -180,8 +180,8 @@ flowchart TD
 - **FR-4.4 (Pending Action & Crypto Audit Ledger):** Persistent ledger tracking pending broker requests (`pending_action.py`) and cryptographic audit records (`crypto_audit_ledger.py`).
 
 ### FR-5: MetaTrader 5 Broker Connectivity & Execution
-- **FR-5.1 (Native IPC & Containerized Wine Bridge):** High-speed Python IPC on Windows hosts; Docker/Wine RPC bridge for Linux VPS deployments.
-- **FR-5.2 (MQL5 EA Dead-Man's Switch):** Independent Expert Advisor (`AIAgent_EA.mq5`) monitoring `heartbeat.txt`. Automatically protects open capital if the Python daemon hangs or disconnects for $>240$ seconds.
+- **FR-5.1 (Native IPC, Containerized Wine Bridge & IBKR):** High-speed Python IPC on Windows hosts, Docker/Wine RPC bridge for Linux VPS deployments, and `IBKRBrokerAdapter` (`ib_async` / `ib_insync`) with paper-port safety (`port=7497`, `allow_live_ports=false`) and mandatory bracket SL/TP protection.
+- **FR-5.2 (MQL5 EA Dead-Man's Switch):** Independent Expert Advisor (`AIAgent_EA.mq5`) monitoring `ai_agent_heartbeat.txt` (15s write/poll cadence). Automatically closes positions and cancels pending orders if the Python daemon hangs or disconnects for $>240$ seconds.
 - **FR-5.3 (Paper Trading Graduation Protocol):** Default strict paper trading (`paper_trading.enabled: true`). Switching to live money requires at least 50 validated paper trades with win rate $\ge 55\%$, scoped per active `(strategy_id/profile, is_paper)`.
 - **FR-5.4 (Order Idempotency & Reconciliation):** Cryptographic idempotency keys prevent duplicate order dispatches; periodic reconciliation audits local state against live broker records.
 
@@ -196,7 +196,7 @@ flowchart TD
 
 ### FR-7: Omnichannel Gateway & Remote Supervision
 - **FR-7.1 (Supervision Bot & Voice Safety Gate):** Telegram bot supporting operator commands (`/status`, `/positions`, `/brief`, `/risk`, `/pause`, `/resume`, `/kill`) with voice note processing (Whisper speech-to-text) protected by `VoiceSafetyGate`.
-- **FR-7.2 (Multi-Platform Adapters):** Extensible adapters for Discord (`discord_notifier.py`), Slack, and Webhooks with rate limiting and turn-lease concurrency management.
+- **FR-7.2 (Multi-Platform Adapters):** Integrated Telegram Bot (`telegram_notifier.py`) with async Discord webhook forwarding (`DISCORD_WEBHOOK_URL` via `HttpClientFactory`) and Webhooks with priority outbox, poison-pill eviction, and turn-lease concurrency management.
 
 ### FR-8: Memory, Continuous Learning & Crystallized Skills
 - **FR-8.1 (Layered Memory Architecture):**
