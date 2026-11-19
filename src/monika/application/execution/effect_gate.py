@@ -75,6 +75,13 @@ class EffectGate:
         """Returns the reason string for the most recent abort request."""
         return self._abort_reason
 
+    def require_reconciliation(self, reason: str = "Ambiguous broker state requires reconciliation") -> None:
+        """Fail-closed latch blocking new order admissions until broker reconciliation succeeds."""
+        self._needs_reconciliation = True
+        if reason and not self._abort_reason:
+            self._abort_reason = reason
+        logger.warning("[EffectGate] Reconciliation latch ARMED: %s", reason)
+
     def mark_reconciled(self) -> None:
         """Clears the reconciliation-required flag after broker state is verified."""
         self._needs_reconciliation = False

@@ -798,14 +798,25 @@ class OrderReconciler:
             pos_stats = await self.reconcile_positions(session, terminal_positions)
             await session.flush()
             merged = {**order_stats, **pos_stats}
-            return merged
+        else:
+            async with get_session() as new_session:
+                order_stats = await self.reconcile_orders(new_session, terminal_orders, terminal_positions)
+                pos_stats = await self.reconcile_positions(new_session, terminal_positions)
+                await new_session.commit()
+                merged = {**order_stats, **pos_stats}
 
-        async with get_session() as new_session:
-            order_stats = await self.reconcile_orders(new_session, terminal_orders, terminal_positions)
-            pos_stats = await self.reconcile_positions(new_session, terminal_positions)
-            await new_session.commit()
-            merged = {**order_stats, **pos_stats}
-            return merged
+        pam = getattr(self.mt5_client, "pending_action_manager", None)
+        if pam is not None and hasattr(pam, "reconcile_at_boot"):
+            try:
+                await pam.reconcile_at_boot(self.mt5_client)
+                if not pam.has_ambiguous_actions():
+                    eg = getattr(getattr(self, "execution_service", None), "effect_gate", None)
+                    if eg is not None and hasattr(eg, "mark_reconciled"):
+                        eg.mark_reconciled()
+            except Exception as pam_err:
+                logger.warning("[OrderReconciler] PendingAction reconciliation note: %s", pam_err)
+
+        return merged
 
     async def start(self) -> None:
         """Run the continuous reconciliation background loop."""

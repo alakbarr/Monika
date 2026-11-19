@@ -216,12 +216,13 @@ async def _cmd_resume(args: Any) -> int:
             )
             return 1
 
+    from monika.application.agent.estop import is_estop_active
     from monika.core import paths as core_paths
 
-    flag_active = (core_paths.get_data_dir() / "kill_switch.flag").exists()
+    flag_active = (core_paths.get_data_dir() / "kill_switch.flag").exists() or is_estop_active()
     if flag_active and not getattr(args, "clear_kill_switch", False):
         console.print(
-            f"{stamp_err('BLOCKED')} Emergency disk kill_switch.flag is active. "
+            f"{stamp_err('BLOCKED')} Emergency disk kill_switch.flag or ESTOP sentinel is active. "
             "Pass '--clear-kill-switch' explicitly to clear a kill-switch halt."
         )
         return 1

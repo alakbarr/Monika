@@ -277,13 +277,23 @@ async def run_cold_start_preflight(agent, max_wait_sec: float = 30.0) -> dict:
     is_alive = await verify_broker_ping(broker_client)
     summary["broker_ping"] = is_alive or agent.dry_run
 
-    # 2. Position Reconciliation
+    # 2. Position & PendingAction Boot Reconciliation
     watchdog.report_progress("position_reconciliation", lease_seconds=30.0)
     try:
         if agent.execution_service:
             await agent.execution_service.sync_positions()
             if hasattr(agent.execution_service, "reconcile_inflight_orders"):
                 await agent.execution_service.reconcile_inflight_orders()
+        pam = getattr(broker_client, "pending_action_manager", None)
+        if pam is not None and hasattr(pam, "reconcile_at_boot"):
+            active_broker = getattr(getattr(agent, "execution_service", None), "broker_adapter", None) or broker_client
+            boot_results = await pam.reconcile_at_boot(active_broker)
+            if any(r.get("status") in ("RECONCILED_AMBIGUOUS", "RECONCILED_UNCONFIRMED") for r in boot_results) or (
+                hasattr(pam, "has_ambiguous_actions") and pam.has_ambiguous_actions()
+            ):
+                eg = getattr(getattr(agent, "execution_service", None), "effect_gate", None)
+                if eg is not None and hasattr(eg, "require_reconciliation"):
+                    eg.require_reconciliation("Unconfirmed/ambiguous pending order markers detected at cold-start")
         summary["positions_reconciled"] = True
     except Exception as e:
         logger.warning(f"[StartupWatchdog] Position reconciliation non-fatal: {e}")

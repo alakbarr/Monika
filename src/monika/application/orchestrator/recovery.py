@@ -294,13 +294,30 @@ class AgentRecoveryMixin:
                             logger.warning(f"[Recovery] Sync attempt {attempt + 1} failed: {e}")
                             await asyncio.sleep(15)
 
-                    # 1a. Reconcile in-flight orders stuck during crash/restart (C-4)
+                    # 1a. Reconcile in-flight orders and disk PendingAction markers before completing recovery
                     try:
                         inflight_res = await self.execution_service.reconcile_inflight_orders()
                         if inflight_res.get("total", 0) > 0:
                             logger.info(f"[Recovery] In-flight orders processed: {inflight_res}")
                     except Exception as inflight_err:
                         logger.error(f"[Recovery] In-flight order reconciliation failed (non-fatal): {inflight_err}")
+                    try:
+                        active_broker = getattr(self.execution_service, "broker_adapter", None) or self.mt5_client
+                        pam = getattr(self.mt5_client, "pending_action_manager", None) or getattr(
+                            getattr(self.execution_service, "mt5", None), "pending_action_manager", None
+                        )
+                        if pam is not None and hasattr(pam, "reconcile_at_boot"):
+                            boot_res = await pam.reconcile_at_boot(active_broker)
+                            if any(
+                                r.get("status") in ("RECONCILED_AMBIGUOUS", "RECONCILED_UNCONFIRMED") for r in boot_res
+                            ) or (hasattr(pam, "has_ambiguous_actions") and pam.has_ambiguous_actions()):
+                                eg = getattr(self.execution_service, "effect_gate", None)
+                                if eg is not None and hasattr(eg, "require_reconciliation"):
+                                    eg.require_reconciliation(
+                                        "Ambiguous pending order markers remain after boot recovery"
+                                    )
+                    except Exception as pam_err:
+                        logger.error(f"[Recovery] PendingAction boot reconciliation failed: {pam_err}")
 
                 # 1b. Check Friday close protection if it's Friday and past 20:00 UTC
                 now = datetime.now(timezone.utc)

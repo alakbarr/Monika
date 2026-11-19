@@ -19,6 +19,7 @@ Decomposed into specialized sub-modules in `graph.nodes.risk.*`:
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from typing import Any, Dict, List, Optional
@@ -34,6 +35,7 @@ from monika.application.graph.nodes.risk.portfolio_synthesis import (
 )
 from monika.application.graph.nodes.risk.proposal_notifier import send_proposal_notifications
 from monika.core.risk.quant_scorecard import is_ai_discretionary_source
+from monika.domain.risk.invariants.state_immutability_invariant import StateFreezeGuard
 from monika.application.graph.nodes.risk.quant_arbitration import run_quant_arbitration
 from monika.application.graph.nodes.risk.rejection_auditor import audit_trade_rejection
 from monika.application.graph.state import TradingState
@@ -48,13 +50,22 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
     LangGraph execution node for evaluating trade proposals through
     Portfolio Synthesis, Correlation Filters, and Institutional RiskGate.
     """
+    with StateFreezeGuard(
+        dict(state),
+        protected_keys=("symbol", "cycle_id", "macro_brief", "market_regime", "user_market_intel"),
+        node_name="risk_gate_node",
+    ):
+        return await _risk_gate_node_impl(state, config=config)
+
+
+async def _risk_gate_node_impl(state: TradingState, config: Optional[RunnableConfig] = None) -> Dict[str, Any]:
     configurable = (
         config.get("configurable") if isinstance(config, dict) else getattr(config, "configurable", None)
     ) or {}
     scheduler = configurable.get("scheduler") if isinstance(configurable, dict) else None
-    summary = state.get("summary", {})
-    actionable = list(state.get("actionable_trades", []) or [])
-    asset_analyses = dict(state.get("asset_analyses", {}) or {})
+    summary = copy.deepcopy(state.get("summary", {}) or {})
+    actionable = copy.deepcopy(list(state.get("actionable_trades", []) or []))
+    asset_analyses = copy.deepcopy(dict(state.get("asset_analyses", {}) or {}))
 
     if scheduler is None:
         logger.error("Scheduler not found in config")

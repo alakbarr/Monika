@@ -86,10 +86,10 @@ class TradeConfirmManager:
         try:
             from monika.domain.risk.approval_hub import ApprovalHub
 
-            hub_req = ApprovalHub.get_instance()._requests.get(confirm_id)
-            if hub_req and hub_req.status != "pending":
+            hub_status = ApprovalHub.get_instance().get_request_status(confirm_id)
+            if hub_status is not None and str(getattr(hub_status, "value", hub_status)) != "pending":
                 self._pending_actions.pop(confirm_id, None)
-                logger.info(f"Pending action {confirm_id} already resolved via ApprovalHub ({hub_req.status}).")
+                logger.info(f"Pending action {confirm_id} already resolved via ApprovalHub ({hub_status}).")
                 return None
         except Exception:
             pass
@@ -100,9 +100,7 @@ class TradeConfirmManager:
             try:
                 from monika.domain.risk.approval_hub import ApprovalHub
 
-                hub = ApprovalHub.get_instance()
-                if confirm_id in hub._requests:
-                    hub._requests[confirm_id].status = "expired"
+                ApprovalHub.get_instance().mark_expired(confirm_id, "Pending trade action TTL expired")
             except Exception:
                 pass
             return None
@@ -128,9 +126,7 @@ class TradeConfirmManager:
             try:
                 from monika.domain.risk.approval_hub import ApprovalHub
 
-                hub = ApprovalHub.get_instance()
-                if confirm_id in hub._requests:
-                    hub._requests[confirm_id].status = "expired"
+                ApprovalHub.get_instance().mark_expired(confirm_id, "Pending trade action TTL expired")
             except Exception:
                 pass
             return False, f"Aksi kedaluwarsa (batas waktu {action.ttl_seconds} detik terlampaui).", None
@@ -151,24 +147,26 @@ class TradeConfirmManager:
             result = await handler(action.payload)
             # Sync approval to ApprovalHub
             try:
-                from monika.domain.risk.approval_hub import ApprovalHub
+                from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
 
-                hub = ApprovalHub.get_instance()
-                if confirm_id in hub._requests:
-                    hub._requests[confirm_id].status = "approved"
-                    hub._requests[confirm_id].operator = action.channel_origin
+                ApprovalHub.get_instance().mark_resolved(
+                    confirm_id,
+                    ApprovalStatus.APPROVED,
+                    operator=action.channel_origin,
+                )
             except Exception:
                 pass
             return True, f"Aksi '{action.description}' berhasil dieksekusi.", result
         except Exception as exec_err:
             logger.error(f"Execution error on confirmed action {confirm_id}: {exec_err}", exc_info=True)
             try:
-                from monika.domain.risk.approval_hub import ApprovalHub
+                from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
 
-                hub = ApprovalHub.get_instance()
-                if confirm_id in hub._requests:
-                    hub._requests[confirm_id].status = "rejected"
-                    hub._requests[confirm_id].rejection_reason = str(exec_err)
+                ApprovalHub.get_instance().mark_resolved(
+                    confirm_id,
+                    ApprovalStatus.REJECTED,
+                    reason=str(exec_err),
+                )
             except Exception:
                 pass
             return False, f"Eksekusi gagal: {exec_err}", None
@@ -179,12 +177,13 @@ class TradeConfirmManager:
             self._pending_actions.pop(confirm_id, None)
             logger.info(f"Pending action {confirm_id} was cancelled by operator.")
             try:
-                from monika.domain.risk.approval_hub import ApprovalHub
+                from monika.domain.risk.approval_hub import ApprovalHub, ApprovalStatus
 
-                hub = ApprovalHub.get_instance()
-                if confirm_id in hub._requests:
-                    hub._requests[confirm_id].status = "rejected"
-                    hub._requests[confirm_id].rejection_reason = "Cancelled by operator"
+                ApprovalHub.get_instance().mark_resolved(
+                    confirm_id,
+                    ApprovalStatus.REJECTED,
+                    reason="Cancelled by operator",
+                )
             except Exception:
                 pass
             return True

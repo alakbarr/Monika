@@ -101,7 +101,7 @@ class MT5ConnectionMixin(MT5MixinBase):
         )
         self._broker_utc_offset_seconds: Optional[int] = None
         # 2-Phase Order Commit Protocol Manager
-        from monika.domain.risk.pending_action import PendingActionManager
+        from monika.infrastructure.storage.pending_action import PendingActionManager
 
         self.pending_action_manager = PendingActionManager()
         self.mt5_fail_count = 0

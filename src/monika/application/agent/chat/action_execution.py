@@ -396,7 +396,7 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
 
             async with get_session() as session:
                 gate = resolve_shared_risk_gate(self.settings)
-                await gate.resume_trading(session)
+                await gate.resume_trading(session, allow_clear_emergency=False, clear_disk_flag=False)
             return "[RESUMED] Trading resumed."
 
         elif action.action_type == "modify_sl_tp":

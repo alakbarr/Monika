@@ -279,6 +279,15 @@ def build_application_container(
 
     container.register("settings", cfg)
 
+    # Configure domain mandate secret without disk/env leakage in domain/
+    import os
+    from monika.domain.risk.approval_hub import configure_mandate_secret
+
+    mandate_sec = os.getenv("MONIKA_MANDATE_SECRET", "").strip() or None
+    prev_mandate_sec = os.getenv("MONIKA_MANDATE_PREVIOUS_SECRET", "").strip() or None
+    if mandate_sec is not None or prev_mandate_sec is not None:
+        configure_mandate_secret(mandate_sec, previous_secret=prev_mandate_sec)
+
     # Configure credential pool cooldowns if declared in settings
     llm_cfg = cfg.get("llm") if isinstance(cfg, dict) else None
     if isinstance(llm_cfg, dict):
@@ -342,6 +351,21 @@ def build_application_container(
         lambda c: FlashCrashDetector(settings=c.get("settings", {}), mt5_client=c.get("mt5_client")),
     )
 
+    def _default_is_kill_switch_active() -> bool:
+        from monika.application.agent.estop import is_estop_active
+        from monika.core.paths import get_data_dir
+
+        return (get_data_dir() / "kill_switch.flag").exists() or is_estop_active()
+
+    def _clear_kill_switch_and_estop() -> None:
+        from monika.application.agent.estop import disarm_estop
+        from monika.core.paths import get_data_dir
+
+        flag_path = get_data_dir() / "kill_switch.flag"
+        if flag_path.exists():
+            flag_path.unlink(missing_ok=True)
+        disarm_estop()
+
     def _build_risk_gate(c: ServiceContainer) -> Any:
         from monika.domain.ports import RiskCollaborators, get_default_audit_ledger
         from monika.domain.risk.risk_gate import RiskGate
@@ -363,6 +387,8 @@ def build_application_container(
             data_provider=data_provider,
             modular_risk_registry=ModularRiskRegistry.get_instance(),
             collaborators=collaborators,
+            is_kill_switch_active=_default_is_kill_switch_active,
+            clear_kill_switch_callback=_clear_kill_switch_and_estop,
         )
 
     container.register_factory("risk_gate", _build_risk_gate)
@@ -430,6 +456,7 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
     try:
         from monika.domain.ports import (
             register_adaptive_risk_policy_factory,
+            register_audit_ledger,
             register_broker_client_factory,
             register_copula_tail_risk_fitter,
             register_evidence_store_factory,
@@ -441,6 +468,9 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
             register_timesfm_alpha_calculator,
             register_unified_threshold_calculator,
         )
+        from monika.infrastructure.storage.crypto_audit_ledger import CryptographicAuditLedger
+
+        register_audit_ledger(lambda: CryptographicAuditLedger())
         from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 
         register_risk_data_provider_factory(
@@ -590,6 +620,21 @@ def resolve_shared_risk_gate(
         fc_det = FlashCrashDetector(settings=eff_settings, mt5_client=eff_mt5)
         container.register_instance("flash_crash_detector", fc_det)
 
+    def _default_is_kill_switch_active() -> bool:
+        from monika.application.agent.estop import is_estop_active
+        from monika.core.paths import get_data_dir
+
+        return (get_data_dir() / "kill_switch.flag").exists() or is_estop_active()
+
+    def _clear_kill_switch_and_estop() -> None:
+        from monika.application.agent.estop import disarm_estop
+        from monika.core.paths import get_data_dir
+
+        flag_path = get_data_dir() / "kill_switch.flag"
+        if flag_path.exists():
+            flag_path.unlink(missing_ok=True)
+        disarm_estop()
+
     collaborators = RiskCollaborators(
         data_provider=data_provider,
         broker_client=eff_mt5,
@@ -602,6 +647,8 @@ def resolve_shared_risk_gate(
         data_provider=data_provider,
         modular_risk_registry=ModularRiskRegistry.get_instance(),
         collaborators=collaborators,
+        is_kill_switch_active=_default_is_kill_switch_active,
+        clear_kill_switch_callback=_clear_kill_switch_and_estop,
     )
     container.register_instance("risk_gate", rg)
     return rg

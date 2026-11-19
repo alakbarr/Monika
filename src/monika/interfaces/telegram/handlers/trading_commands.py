@@ -422,10 +422,15 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             ):
                 await self.execution_service.resume_trading(session, requested_by="telegram_admin")
             else:
+                from monika.application.agent.estop import disarm_estop
+                from monika.core.paths import get_data_dir
+
                 gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
                     self.settings
                 )
-                await gate.resume_trading(session)
+                await gate.resume_trading(session, allow_clear_emergency=True, clear_disk_flag=True)
+                (get_data_dir() / "kill_switch.flag").unlink(missing_ok=True)
+                disarm_estop()
             await CostTracker.clear_budget_pause(session)
         await update.message.reply_text(
             "[ RESUMED ] Trading & AI Budget dilanjutkan (All pause & kill flags cleared).",

@@ -894,9 +894,11 @@ class TradingService:
         )
         await session.commit()
 
-        # Ensure physical disk kill switch flag is removed
+        # Ensure physical disk kill switch flag and ESTOP sentinel are removed
+        from monika.application.agent.estop import disarm_estop
         from monika.core.paths import get_data_dir
 
+        disarm_estop()
         disk_flag = get_data_dir() / "kill_switch.flag"
         if disk_flag.exists():
             try:

@@ -402,16 +402,21 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
 
         hub = get_approval_hub()
 
-        if not hub._mandates and hub._active_mandate_id is None:
+        if not hub.has_mandate_policy():
             return True, "No operator mandate registered; mandate enforcement dormant"
 
         open_count = len(simulated_positions) if simulated_positions is not None else 0
+        current_daily_dd_pct: float | None = None
         if simulated_positions is None and session:
             try:
                 repo = self._resolve_risk_provider(session)
                 if repo is None:
                     return False, "Bounded mandate check failed (RiskDataProvider unavailable)"
                 open_count = int(await repo.count_open_positions(is_paper=is_paper, session=session) or 0)
+                if hasattr(repo, "get_recent_drawdown"):
+                    dd_val = await repo.get_recent_drawdown(is_paper=bool(is_paper), session=session)
+                    if isinstance(dd_val, (int, float)) and math.isfinite(float(dd_val)) and float(dd_val) >= 0.0:
+                        current_daily_dd_pct = float(dd_val)
             except Exception as e:
                 logger.error(f"Bounded mandate position count query failed (fail-closed): {e}", exc_info=True)
                 return False, f"Bounded mandate check failed (open positions query error): {e}"
@@ -423,6 +428,17 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             risk_pct = float("nan")
         if not math.isfinite(risk_pct) or risk_pct < 0:
             return False, f"Bounded mandate rejected: non-finite risk_percent={raw_rpct!r}"
+
+        raw_lev = getattr(sizing, "leverage", None)
+        if raw_lev is None:
+            leverage = 1.0
+        elif isinstance(raw_lev, (int, float)):
+            leverage = float(raw_lev)
+        else:
+            leverage = 1.0
+        if not math.isfinite(leverage) or leverage <= 0:
+            return False, f"Bounded mandate rejected: non-finite leverage={raw_lev!r}"
+
         check_ts = None
         if as_of is not None:
             check_ts = as_of.timestamp() if hasattr(as_of, "timestamp") else float(as_of)
@@ -431,7 +447,9 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             symbol=symbol,
             risk_pct=risk_pct,
             current_positions=open_count,
+            leverage=leverage,
             as_of=check_ts,
+            current_daily_drawdown_pct=current_daily_dd_pct,
         )
 
 

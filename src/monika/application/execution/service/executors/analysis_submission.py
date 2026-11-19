@@ -755,6 +755,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     )
 
                 is_pending: bool = False
+                slippage: float = 0.0
                 if mt5_result.get("success"):
                     status_returned = mt5_result.get("status")
                     is_pending = status_returned in ("accepted", "pending") or (
@@ -900,6 +901,30 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         except Exception as e:
                             logger.debug(f"Paper trade open (pending) failed (non-fatal): {e}")
                         await session.commit()
+
+                    # Dispatch post-trade inspection plugins on successful order acknowledgement
+                    try:
+                        from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
+
+                        await ModularRiskRegistry.get_instance().run_post_trade_inspections(
+                            session=session,
+                            deal_data={
+                                "symbol": symbol,
+                                "direction": decision,
+                                "ticket": mt5_result.get("ticket"),
+                                "requested_price": entry_price,
+                                "executed_price": mt5_result.get("price"),
+                                "requested_lots": sizing.recommended_lots,
+                                "executed_volume": mt5_result.get("executed_volume"),
+                                "slippage_pips": slippage,
+                                "elapsed_ms": elapsed,
+                                "is_pending": is_pending,
+                                "is_paper": self.dry_run,
+                                "analysis_id": getattr(analysis, "id", None),
+                            },
+                        )
+                    except Exception as plugin_err:
+                        logger.debug(f"Post-trade plugin dispatch note (non-fatal): {plugin_err}")
             finally:
                 _EXECUTION_LOCK.release()
 

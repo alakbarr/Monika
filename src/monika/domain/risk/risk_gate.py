@@ -149,6 +149,7 @@ class RiskGate(
         modular_risk_registry: Any | None = None,
         collaborators: Any | None = None,
         is_kill_switch_active: Any | None = None,
+        clear_kill_switch_callback: Any | None = None,
     ):
         """
         Args:
@@ -196,6 +197,7 @@ class RiskGate(
         self._data_provider = data_provider
         self._collaborators = collaborators
         self._kill_switch_callback = is_kill_switch_active
+        self._clear_kill_switch_callback = clear_kill_switch_callback
         from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
 
         self.dynamic_correlation_matrix = DynamicCorrelationMatrix(
@@ -754,6 +756,29 @@ class RiskGate(
                     logger.warning(f"Failed to persist post-eval auto-unpause: {exc}")
             await self._log_verdict(session, symbol, direction, sizing, verdict)
             try:
+                from monika.domain.ports import get_default_audit_ledger
+
+                ledger = (
+                    getattr(self._collaborators, "audit_ledger", None)
+                    if getattr(self, "_collaborators", None) is not None
+                    else None
+                ) or get_default_audit_ledger()
+                if ledger is not None:
+                    audit_payload = {
+                        "symbol": symbol,
+                        "direction": direction,
+                        "approved": approved,
+                        "proposed_lots": sizing.recommended_lots if sizing else 0.0,
+                        "checks_passed": list(checks_passed),
+                        "checks_failed": list(checks_failed),
+                    }
+                    if hasattr(ledger, "append_async"):
+                        await ledger.append_async("risk.verdict", audit_payload)
+                    elif hasattr(ledger, "append_record"):
+                        await asyncio.to_thread(ledger.append_record, "risk.verdict", audit_payload)
+            except Exception as ledger_err:
+                logger.warning("CryptoAuditLedger verdict append failed: %s", ledger_err)
+            try:
                 from monika.domain.ports import get_default_event_publisher
 
                 event_store_cls = get_default_event_publisher()
@@ -1265,16 +1290,49 @@ class RiskGate(
         ok, _ = await self._check_not_paused(session, is_backtest=is_backtest)
         return not ok
 
-    async def resume_trading(self, session: Any) -> None:
-        """Manually resume trading via RiskRepositoryPort."""
+    async def resume_trading(
+        self,
+        session: Any,
+        *,
+        allow_clear_emergency: bool = False,
+        clear_disk_flag: bool = False,
+    ) -> None:
+        """Manually resume trading via RiskRepositoryPort with emergency kill-switch guard."""
+        from monika.core.paths import get_data_dir
+
         repo = self.data_provider()
         if repo is None:
             raise RuntimeError("RiskDataProvider unavailable for resume_trading")
         today_start = get_trading_day_start(self.settings)
+
+        if not allow_clear_emergency:
+            disk_flag_active = (get_data_dir() / "kill_switch.flag").exists()
+            cb_active = False
+            if callable(self._kill_switch_callback):
+                try:
+                    cb_active = bool(self._kill_switch_callback())
+                except Exception:
+                    cb_active = True
+            ks_cfg = await repo.get_system_config_value("kill_switch", default=None, session=session)
+            db_ks_active = str(ks_cfg or "").strip().lower() in ("true", "1", "yes", "on")
+            snap = await repo.get_risk_gate_read_snapshot(today_start=today_start, session=session)
+            state_row = snap.get("state") if isinstance(snap, dict) else None
+            pause_reason = str(state_row.get("reason") or "") if isinstance(state_row, dict) else ""
+            emergency_reason = pause_reason.startswith(("KILL SWITCH:", "Auto-paused:"))
+            if disk_flag_active or cb_active or db_ks_active or emergency_reason:
+                raise PermissionError(
+                    "Emergency halt (kill switch / ESTOP / auto-pause) cannot be cleared without allow_clear_emergency=True."
+                )
+            clear_keys: tuple[str, ...] = ("manual_trading_paused", "trading_paused", "system_paused")
+        else:
+            clear_keys = ("manual_trading_paused", "kill_switch", "trading_paused", "system_paused")
+            if clear_disk_flag and callable(self._clear_kill_switch_callback):
+                self._clear_kill_switch_callback()
+
         await repo.set_trading_paused(
             paused=False,
             today_start=today_start,
-            clear_keys=("manual_trading_paused", "kill_switch", "trading_paused", "system_paused"),
+            clear_keys=clear_keys,
             session=session,
         )
 
@@ -1292,7 +1350,9 @@ class RiskGate(
         if session is not None and hasattr(session, "commit"):
             await session.commit()
         logger.info(
-            "Trading manually RESUMED (RiskState + Manual + KillSwitch + EdgeTracker + SuspendedSymbols flags cleared)"
+            "Trading manually RESUMED (allow_clear_emergency=%s, clear_disk_flag=%s)",
+            allow_clear_emergency,
+            clear_disk_flag,
         )
 
     async def get_current_scorecard(
@@ -1301,25 +1361,59 @@ class RiskGate(
         symbol: str = "EURUSD",
         equity: float | None = None,
     ) -> dict[str, Any]:
-        """Menghasilkan evaluasi scorecard 22-poin Risk Gate saat ini untuk status inspeksi."""
-        fallback_equity = float(self.settings.get("paper_trading", {}).get("initial_balance", 10000.0))
-        eq = equity or fallback_equity
+        """Generate deterministic Risk Gate scorecard evaluation for live inspection."""
+        from monika.domain.risk.instruments.instruments import get_instrument_spec
+
+        is_paper = self._resolve_is_paper(None)
+        eq: float = 0.0
+        if equity is not None:
+            eq_cand = float(equity)
+            if math.isfinite(eq_cand) and eq_cand > 0:
+                eq = eq_cand
+        elif is_paper:
+            eq = self._resolve_paper_initial_balance()
+        elif self._mt5 is not None and hasattr(self._mt5, "get_account_info"):
+            try:
+                async with asyncio.timeout(2.0):
+                    acc = await self._mt5.get_account_info()
+                if isinstance(acc, dict):
+                    raw_eq = acc.get("normalized_equity") if acc.get("is_cent_account") else acc.get("equity")
+                    if raw_eq is not None and math.isfinite(float(raw_eq)) and float(raw_eq) > 0:
+                        eq = float(raw_eq)
+            except Exception:
+                eq = 0.0
+
+        spec = get_instrument_spec(symbol)
+        sym_up = symbol.strip().upper()
+        if "JPY" in sym_up:
+            entry_px = 150.0
+        elif any(tag in sym_up for tag in ("XAU", "GOLD", "BTC", "ETH", "US30", "SPX", "NAS")):
+            entry_px = 2000.0
+        else:
+            entry_px = 1.1000
+        pip_size = float(spec.pip_size) if spec and spec.pip_size > 0 else (0.01 if "JPY" in sym_up else 0.0001)
+        pip_value = float(spec.pip_value_per_lot) if spec and spec.pip_value_per_lot > 0 else 10.0
+        lots = float(spec.min_lot) if spec and spec.min_lot > 0 else 0.01
+        sl_pips = 20.0
+        sl_dist = sl_pips * pip_size
+        risk_usd = round(lots * sl_pips * pip_value, 4)
+        risk_pct = round((risk_usd / eq) * 100.0, 4) if eq > 0 else self.max_risk_pct
         dummy_sizing = SizingResult(
             symbol=symbol,
             direction="BUY",
-            entry_price=1.0,
-            stop_loss=0.99,
-            take_profit=1.02,
+            entry_price=entry_px,
+            stop_loss=round(entry_px - sl_dist, 6),
+            take_profit=round(entry_px + (2.0 * sl_dist), 6),
             account_equity=eq,
-            risk_percent=self.max_risk_pct,
-            risk_amount_usd=eq * (self.max_risk_pct / 100.0),
-            sl_distance_price=0.01,
-            sl_distance_pips=20.0,
-            pip_value_per_lot=10.0,
-            raw_lots=0.01,
-            recommended_lots=0.01,
+            risk_percent=risk_pct,
+            risk_amount_usd=risk_usd,
+            sl_distance_price=sl_dist,
+            sl_distance_pips=sl_pips,
+            pip_value_per_lot=pip_value,
+            raw_lots=lots,
+            recommended_lots=lots,
             rr_ratio=2.0,
-            is_valid=True,
+            is_valid=eq > 0,
         )
 
         checks_data: dict[str, Any] = {}
@@ -1352,7 +1446,6 @@ class RiskGate(
             ("vpin_toxicity", self._check_vpin_toxicity(session, symbol)),
             ("adv_liquidity_floor", self._check_adv_liquidity(session, symbol, dummy_sizing)),
             ("copula_tail_risk", self._check_copula_tail_risk(session, symbol)),
-            ("evidence_gate", self._check_evidence_gate(session, symbol)),
             ("bounded_mandate", self._check_bounded_mandate(session, symbol, dummy_sizing)),
         ]
 
@@ -1368,22 +1461,29 @@ class RiskGate(
                 checks_data[name] = {"passed": False, "reason": f"Check error: {e}"}
                 failed.append(name)
 
+        checks_data["evidence_gate"] = {"passed": True, "reason": "skipped_requires_proposal"}
+
         return {
             "symbol": symbol,
             "account_equity": eq,
             "total_checks": len(checks),
             "passed_count": len(passed),
             "failed_count": len(failed),
-            "pass_rate_pct": round((len(passed) / len(checks)) * 100, 1),
+            "pass_rate_pct": round((len(passed) / len(checks)) * 100, 1) if checks else 0.0,
             "checks_passed": passed,
             "checks_failed": failed,
             "checks": checks_data,
             "timestamp": datetime.now(UTC).isoformat(),
         }
 
+    async def get_current_risk_state(self, session: Any | None = None) -> dict:
+        """Delegate to canonical portfolio risk status snapshot using this RiskGate's settings."""
+        return await get_current_risk_state(session=session, settings=self.settings)
+
 
 async def get_current_risk_state(session: Any | None = None, settings: dict | None = None) -> dict:
     """Return portfolio risk & drawdown status snapshot via RiskRepositoryPort."""
+    from monika.core.config.settings import get_paper_trading_config
     from monika.domain.ports import get_default_broker_client, get_default_risk_data_provider
 
     repo = get_default_risk_data_provider(settings=settings, session=session)
@@ -1400,31 +1500,50 @@ async def get_current_risk_state(session: Any | None = None, settings: dict | No
     risk_row = snap.get("state")
     pos_count = int(snap.get("open_positions_count") or 0)
     max_dd = float((settings or {}).get("trading", {}).get("risk", {}).get("max_daily_drawdown_percent", 4.0))
+    pt_cfg = get_paper_trading_config(settings)
+    is_paper = bool(pt_cfg.get("enabled", True))
 
-    live_equity = 0.0
+    live_equity: float | None = None
     try:
         client: Any = get_default_broker_client(settings)
         if client and hasattr(client, "get_account_info"):
             try:
                 async with asyncio.timeout(2.0):
                     acc = await client.get_account_info()
-                    if acc and acc.get("equity"):
-                        live_equity = float(acc["equity"])
+                if isinstance(acc, dict):
+                    raw_eq = acc.get("normalized_equity") if acc.get("is_cent_account") else acc.get("equity")
+                    if raw_eq is not None:
+                        val = float(raw_eq)
+                        if math.isfinite(val) and val > 0:
+                            live_equity = val
             except Exception:
                 pass
     except Exception:
         pass
-    if live_equity <= 0:
-        live_equity = float((settings or {}).get("paper_trading", {}).get("initial_balance", 10000.0))
+
+    equity_available = live_equity is not None
+    if not equity_available and is_paper:
+        paper_bal = float(pt_cfg.get("initial_balance", 10000.0))
+        if math.isfinite(paper_bal) and paper_bal > 0:
+            live_equity = paper_bal
+            equity_available = True
 
     if isinstance(risk_row, dict):
         row_date = risk_row.get("date")
         date_iso = row_date.isoformat() if isinstance(row_date, datetime) else row_date
+        dd_usd = float(risk_row.get("current_drawdown") or 0.0)
+        dd_pct: float | None = (
+            round((abs(dd_usd) / live_equity) * 100.0, 2)
+            if (equity_available and live_equity and live_equity > 0)
+            else None
+        )
         return {
             "date": date_iso,
             "starting_equity": live_equity,
             "current_equity": live_equity,
-            "current_drawdown_pct": risk_row.get("current_drawdown", 0.0),
+            "equity_available": equity_available,
+            "current_drawdown_usd": round(dd_usd, 2),
+            "current_drawdown_pct": dd_pct,
             "max_drawdown_limit_pct": max_dd,
             "is_trading_paused": bool(risk_row.get("trading_paused", False)),
             "pause_reason": risk_row.get("reason"),
@@ -1435,7 +1554,9 @@ async def get_current_risk_state(session: Any | None = None, settings: dict | No
         "status": "normal",
         "starting_equity": live_equity,
         "current_equity": live_equity,
-        "current_drawdown_pct": 0.0,
+        "equity_available": equity_available,
+        "current_drawdown_usd": 0.0,
+        "current_drawdown_pct": 0.0 if equity_available else None,
         "max_drawdown_limit_pct": max_dd,
         "is_trading_paused": False,
         "open_positions_count": pos_count,

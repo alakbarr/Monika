@@ -1628,9 +1628,7 @@ Monika/
 │       │   │   ├── approval_hub.py
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
-│       │   │   ├── crypto_audit_ledger.py
 │       │   │   ├── execution_simulator.py
-│       │   │   ├── pending_action.py
 │       │   │   ├── portfolio_correlation_gate.py
 │       │   │   ├── portfolio_optimizer.py
 │       │   │   ├── position_math.py
@@ -1674,7 +1672,6 @@ Monika/
 │       │   │   │   ├── order_ops.py
 │       │   │   │   └── primitives.py
 │       │   │   ├── __init__.py
-│       │   │   ├── approval_transport.py
 │       │   │   ├── audit_logger.py
 │       │   │   ├── broker_adapter.py
 │       │   │   ├── ibkr_adapter.py
@@ -2913,6 +2910,7 @@ Monika/
 │   │   ├── test_risk_gate_expectancy.py
 │   │   ├── test_risk_rule_pipeline.py
 │   │   ├── test_safety_audit.py
+│   │   ├── test_single_risk_gate_di.py
 │   │   ├── test_subsystem5_risk_and_dom.py
 │   │   ├── test_timesfm_decoupled_risk_gate.py
 │   │   ├── test_trade_proposal.py
@@ -3506,4 +3504,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 307 | **Total Tracked Files**: 3169
+**Total Tracked Directories**: 307 | **Total Tracked Files**: 3167

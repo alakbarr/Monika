@@ -68,20 +68,42 @@ async def ai_portfolio_synthesis(
         )
 
     corr_context = []
-    for i in range(len(proposed_trades)):
-        for j in range(i + 1, len(proposed_trades)):
+    n_trades = len(proposed_trades)
+    corr_matrix_raw = [[1.0 if r == c else 0.0 for c in range(n_trades)] for r in range(n_trades)]
+    for i in range(n_trades):
+        for j in range(i + 1, n_trades):
             sym1, sym2 = proposed_trades[i]["symbol"], proposed_trades[j]["symbol"]
             try:
                 corr, source = await get_rolling_correlation(session, sym1, sym2)
+                corr_f = float(corr)
+                corr_matrix_raw[i][j] = corr_f
+                corr_matrix_raw[j][i] = corr_f
                 d1, d2 = proposed_trades[i]["decision"], proposed_trades[j]["decision"]
-                aligned = (d1 == d2 and corr > 0) or (d1 != d2 and corr < 0)
-                if abs(corr) >= 0.3:
+                aligned = (d1 == d2 and corr_f > 0) or (d1 != d2 and corr_f < 0)
+                if abs(corr_f) >= 0.3:
                     corr_context.append(
-                        f"{sym1}({d1}) & {sym2}({d2}): Correlation={corr:.2f}[{source}] -> "
+                        f"{sym1}({d1}) & {sym2}({d2}): Correlation={corr_f:.2f}[{source}] -> "
                         f"{'MULTIPLYING RISK' if aligned else 'HEDGING'}"
                     )
             except Exception:
                 pass
+
+    advisory_weights: Dict[str, float] = {}
+    if n_trades >= 2:
+        try:
+            import numpy as np
+            from monika.domain.risk.portfolio_optimizer import PortfolioOptimizer
+
+            opt_syms = [t["symbol"] for t in proposed_trades]
+            dirs = [1.0 if str(t["decision"]).lower() == "buy" else -1.0 for t in proposed_trades]
+            pos_cov = PortfolioOptimizer.compute_position_return_covariance(
+                np.asarray(corr_matrix_raw, dtype=float), dirs
+            )
+            opt_res = PortfolioOptimizer(opt_syms, pos_cov).solve_risk_parity_erc()
+            if opt_res.converged and isinstance(opt_res.weights, dict):
+                advisory_weights = {str(k): round(float(v), 4) for k, v in opt_res.weights.items()}
+        except Exception as opt_err:
+            logger.debug("PortfolioOptimizer ERC advisory skipped: %s", opt_err)
 
     intel_context = []
     if user_market_intel:
@@ -175,6 +197,8 @@ Respond in JSON:
         task_role="portfolio_synthesis",
     )
     if result:
+        if advisory_weights and isinstance(result, dict):
+            result.setdefault("advisory_erc_weights", advisory_weights)
         return result
 
     # Fail-closed institutional fallback: under LLM synthesis outage, damp portfolio risk.

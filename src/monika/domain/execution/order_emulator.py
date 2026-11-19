@@ -18,6 +18,7 @@ Spesifikasi:
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
@@ -359,9 +360,16 @@ class ClientOrderEmulator:
         from monika.domain.market.instrument_identity import canonical_tick_symbol
 
         sym_clean = canonical_tick_symbol(symbol)
-        bid = float(getattr(event, "bid", 0.0) or 0.0)
-        ask = float(getattr(event, "ask", 0.0) or 0.0)
-        last_price = float(getattr(event, "last", 0.0) or 0.0)
+        try:
+            bid = float(getattr(event, "bid", 0.0) or 0.0)
+            ask = float(getattr(event, "ask", 0.0) or 0.0)
+            last_price = float(getattr(event, "last", 0.0) or 0.0)
+        except TypeError, ValueError:
+            return []
+
+        if not (math.isfinite(bid) and math.isfinite(ask) and math.isfinite(last_price)):
+            logger.warning("[ClientOrderEmulator] Ignoring non-finite tick price for %s", sym_clean)
+            return []
 
         # Matching positions for this symbol
         async with self._lock:
@@ -386,6 +394,9 @@ class ClientOrderEmulator:
         last: float,
     ) -> Optional[Dict[str, Any]]:
         """Evaluasi mutasi harga tick terhadap watermark, BE, dan trailing stop."""
+        if not (math.isfinite(bid) and math.isfinite(ask) and math.isfinite(last)):
+            return None
+
         async with self._lock:
             if getattr(pos, "is_modifying", False):
                 return None
@@ -393,111 +404,109 @@ class ClientOrderEmulator:
             current_price = bid if pos.direction == "buy" else (ask if ask > 0 else bid)
             if current_price <= 0:
                 current_price = last
-            if current_price <= 0:
+            if current_price <= 0 or not math.isfinite(current_price):
                 return None
 
             # Update high/low watermark
             pos.high_watermark = max(pos.high_watermark, current_price)
             pos.low_watermark = min(pos.low_watermark, current_price)
 
-        entry = pos.entry_price
-        current_sl = pos.current_sl
-        new_sl: Optional[float] = None
-        reason = ""
+            entry = pos.entry_price
+            current_sl = pos.current_sl
+            new_sl: Optional[float] = None
+            reason = ""
 
-        # Honor per-ticket trailing_override_json custom strategy modes before generic ATR trailing
-        raw_meta = getattr(pos, "metadata", None)
-        meta = raw_meta if isinstance(raw_meta, dict) else {}
-        raw_ov = meta.get("trailing_override") or meta.get("trailing_override_json")
-        override_cfg = parse_trailing_override(raw_ov)
+            # Honor per-ticket trailing_override_json custom strategy modes before generic ATR trailing
+            raw_meta = getattr(pos, "metadata", None)
+            meta = raw_meta if isinstance(raw_meta, dict) else {}
+            raw_ov = meta.get("trailing_override") or meta.get("trailing_override_json")
+            override_cfg = parse_trailing_override(raw_ov)
 
-        if override_cfg.get("disabled") or override_cfg.get("enabled") is False:
-            return None
-
-        custom_mode = override_cfg.get("mode")
-        if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail"):
-            return None
-
-        atr = pos.atr
-        if custom_mode in R_TRAILING_MODES:
-            initial_sl = float(meta.get("initial_sl") or current_sl or 0.0)
-            cand_sl, cand_reason = compute_r_ratchet_stop(
-                direction=pos.direction,
-                entry_price=entry,
-                initial_sl=initial_sl,
-                current_sl=current_sl,
-                favorable_price=current_price,
-                override_cfg=override_cfg,
-            )
-            if cand_sl is None:
-                return None
-            new_sl = cand_sl
-            reason = cand_reason
-        else:
-            if atr <= 0:
+            if override_cfg.get("disabled") or override_cfg.get("enabled") is False:
                 return None
 
-            min_step = self.min_trail_step_atr * atr
+            custom_mode = override_cfg.get("mode")
+            if custom_mode in ("equity_sma5_d1", "metals_h4_ema20_trail"):
+                return None
 
-            if pos.direction == "buy":
-                profit_distance = current_price - entry
+            atr = pos.atr
+            if custom_mode in R_TRAILING_MODES:
+                initial_sl = float(meta.get("initial_sl") or current_sl or 0.0)
+                cand_sl, cand_reason = compute_r_ratchet_stop(
+                    direction=pos.direction,
+                    entry_price=entry,
+                    initial_sl=initial_sl,
+                    current_sl=current_sl,
+                    favorable_price=current_price,
+                    override_cfg=override_cfg,
+                )
+                if cand_sl is None:
+                    return None
+                new_sl = cand_sl
+                reason = cand_reason
+            else:
+                if atr <= 0:
+                    return None
 
-                # 1. Breakeven condition
-                if profit_distance >= (self.breakeven_atr_multiple * atr):
-                    be_sl = entry + (self.spread_buffer_atr * atr)
-                    if be_sl > current_sl:
-                        new_sl = be_sl
-                        reason = f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
+                min_step = self.min_trail_step_atr * atr
 
-                # 2. Trailing stop condition
-                if profit_distance >= (self.trailing_activation_atr_multiple * atr):
-                    trail_sl = pos.high_watermark - (self.trail_atr_multiple * atr)
-                    if (trail_sl - current_sl) >= min_step and (new_sl is None or trail_sl > new_sl):
-                        new_sl = trail_sl
-                        reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
+                if pos.direction == "buy":
+                    profit_distance = current_price - entry
 
-                # 3. Near-TP profit ratchet lock
-                curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
-                if curr_tp is not None and curr_tp > entry:
-                    tp_dist = curr_tp - entry
-                    if profit_distance >= (0.90 * tp_dist):
-                        lock_sl = entry + (0.45 * tp_dist)
-                        if lock_sl > (new_sl or current_sl):
-                            new_sl = lock_sl
-                            reason = (
-                                f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
-                            )
+                    # 1. Breakeven condition
+                    if profit_distance >= (self.breakeven_atr_multiple * atr):
+                        be_sl = entry + (self.spread_buffer_atr * atr)
+                        if be_sl > current_sl:
+                            new_sl = be_sl
+                            reason = f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
 
-            elif pos.direction == "sell":
-                profit_distance = entry - current_price
+                    # 2. Trailing stop condition
+                    if profit_distance >= (self.trailing_activation_atr_multiple * atr):
+                        trail_sl = pos.high_watermark - (self.trail_atr_multiple * atr)
+                        if (trail_sl - current_sl) >= min_step and (new_sl is None or trail_sl > new_sl):
+                            new_sl = trail_sl
+                            reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
 
-                # 1. Breakeven condition
-                if profit_distance >= (self.breakeven_atr_multiple * atr):
-                    be_sl = entry - (self.spread_buffer_atr * atr)
-                    if be_sl < current_sl:
-                        new_sl = be_sl
-                        reason = f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
+                    # 3. Near-TP profit ratchet lock
+                    curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
+                    if curr_tp is not None and curr_tp > entry:
+                        tp_dist = curr_tp - entry
+                        if profit_distance >= (0.90 * tp_dist):
+                            lock_sl = entry + (0.45 * tp_dist)
+                            if lock_sl > (new_sl or current_sl):
+                                new_sl = lock_sl
+                                reason = f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
 
-                # 2. Trailing stop condition
-                if profit_distance >= (self.trailing_activation_atr_multiple * atr):
-                    trail_sl = pos.low_watermark + (self.trail_atr_multiple * atr)
-                    if (current_sl - trail_sl) >= min_step and (new_sl is None or trail_sl < new_sl):
-                        new_sl = trail_sl
-                        reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
+                elif pos.direction == "sell":
+                    profit_distance = entry - current_price
 
-                # 3. Near-TP profit ratchet lock
-                curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
-                if curr_tp is not None and curr_tp < entry:
-                    tp_dist = entry - curr_tp
-                    if profit_distance >= (0.90 * tp_dist):
-                        lock_sl = entry - (0.45 * tp_dist)
-                        if lock_sl < (new_sl or current_sl):
-                            new_sl = lock_sl
-                            reason = (
-                                f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
-                            )
-        if new_sl is not None:
-            # Financial Fortress: Physical Directional Sanity & Minimum Breathing Room Invariant
+                    # 1. Breakeven condition
+                    if profit_distance >= (self.breakeven_atr_multiple * atr):
+                        be_sl = entry - (self.spread_buffer_atr * atr)
+                        if be_sl < current_sl:
+                            new_sl = be_sl
+                            reason = f"be_triggered (profit={profit_distance:.5f} >= {self.breakeven_atr_multiple}x ATR {atr:.5f})"
+
+                    # 2. Trailing stop condition
+                    if profit_distance >= (self.trailing_activation_atr_multiple * atr):
+                        trail_sl = pos.low_watermark + (self.trail_atr_multiple * atr)
+                        if (current_sl - trail_sl) >= min_step and (new_sl is None or trail_sl < new_sl):
+                            new_sl = trail_sl
+                            reason = f"trailing_stop (profit={profit_distance:.5f}, trail={trail_sl:.5f})"
+
+                    # 3. Near-TP profit ratchet lock
+                    curr_tp = getattr(pos, "current_tp", None) or getattr(pos, "tp", None)
+                    if curr_tp is not None and curr_tp < entry:
+                        tp_dist = entry - curr_tp
+                        if profit_distance >= (0.90 * tp_dist):
+                            lock_sl = entry - (0.45 * tp_dist)
+                            if lock_sl < (new_sl or current_sl):
+                                new_sl = lock_sl
+                                reason = f"near_tp_lock (profit={profit_distance:.5f} >= 0.90 TP, locked 0.45 TP {lock_sl:.5f})"
+
+            if new_sl is None or not math.isfinite(new_sl):
+                return None
+
             min_stop_distance = float(self.settings.get("stops_level", 0.0) or 0.0)
             min_buffer = max(min_stop_distance, 0.25 * atr if atr > 0 else 0.0001)
 
@@ -516,7 +525,6 @@ class ClientOrderEmulator:
                 )
                 return None
 
-            # Check broker stops level distance to prevent MT5 invalid stops rejection
             if min_stop_distance > 0 and abs(new_sl - current_price) < min_stop_distance:
                 logger.warning(
                     f"[ClientOrderEmulator] New SL {new_sl} is within broker stops level ({min_stop_distance}) "
@@ -536,9 +544,13 @@ class ClientOrderEmulator:
             )
 
             pos.is_modifying = True
-            try:
-                # Dispatch modification first before committing state
-                success = await self._dispatch_sl_modification(pos.ticket, new_sl, reason, pos.analysis_id)
+
+        success = False
+        try:
+            # Release self._lock while awaiting network broker dispatch (bounded by timeout)
+            success = await self._dispatch_sl_modification(pos.ticket, new_sl, reason, pos.analysis_id)
+        finally:
+            async with self._lock:
                 if success:
                     pos.current_sl = new_sl
                     pos.last_sl_update = clock.now().timestamp()
@@ -552,20 +564,17 @@ class ClientOrderEmulator:
                         f"[ClientOrderEmulator] Modification dispatch failed for #{pos.ticket}. "
                         f"Retaining previous SL {old_sl:.5f}."
                     )
-            finally:
                 pos.is_modifying = False
 
-            return {
-                "ticket": pos.ticket,
-                "symbol": pos.symbol,
-                "direction": pos.direction,
-                "old_sl": old_sl,
-                "new_sl": new_sl,
-                "reason": reason,
-                "success": success,
-            }
-
-        return None
+        return {
+            "ticket": pos.ticket,
+            "symbol": pos.symbol,
+            "direction": pos.direction,
+            "old_sl": old_sl,
+            "new_sl": new_sl,
+            "reason": reason,
+            "success": success,
+        }
 
     async def _dispatch_sl_modification(
         self,
@@ -577,7 +586,8 @@ class ClientOrderEmulator:
         """Mengirim permintaan perubahan SL ke callback atau ExecutionService."""
         if self.on_sl_adjustment:
             try:
-                res = await self.on_sl_adjustment(ticket, new_sl, reason, analysis_id)
+                async with asyncio.timeout(5.0):
+                    res = await self.on_sl_adjustment(ticket, new_sl, reason, analysis_id)
                 return bool(res.get("success", False)) if isinstance(res, dict) else bool(res)
             except Exception as e:
                 logger.error(f"[ClientOrderEmulator] Callback adjustment failed for #{ticket}: {e}")
@@ -585,21 +595,17 @@ class ClientOrderEmulator:
 
         if self.execution_service and hasattr(self.execution_service, "modify_position_sl_tp"):
             try:
-                res = await self.execution_service.modify_position_sl_tp(
-                    ticket=ticket,
-                    sl=new_sl,
-                    tp=None,
-                    requested_by="client_order_emulator",
-                )
-                return bool(res.get("success", False))
+                async with asyncio.timeout(5.0):
+                    res = await self.execution_service.modify_position_sl_tp(
+                        ticket=ticket,
+                        sl=new_sl,
+                        tp=None,
+                        requested_by="client_order_emulator",
+                    )
+                return bool(res.get("success", False)) if isinstance(res, dict) else bool(res)
             except Exception as e:
                 logger.error(f"[ClientOrderEmulator] ExecutionService adjustment failed for #{ticket}: {e}")
                 return False
 
-        if self.on_sl_adjustment is None and self.execution_service is None:
-            # Standalone emulator mode (simulation / test without bound service)
-            logger.info(f"[ClientOrderEmulator] Standalone emulator modified #{ticket} SL to {new_sl:.5f}")
-            return True
-
-        logger.warning(f"[ClientOrderEmulator] No execution service handler available to modify SL for #{ticket}")
+        logger.warning(f"[ClientOrderEmulator] No broker handler bound (fail-closed) to modify SL for #{ticket}")
         return False

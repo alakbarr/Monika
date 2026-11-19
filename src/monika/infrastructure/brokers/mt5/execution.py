@@ -69,8 +69,9 @@ class MT5ExecutionMixin(MT5MixinBase):
             mult_map = exec_cfg.get("max_spread_multiplier", {})
             max_spread_multiplier = mult_map.get(symbol, 10.0)  # Default 10x if not found
 
-        # Phase 1: Persistent pre-dispatch marker
+        # Phase 1: Persistent pre-dispatch marker with exact m:<16-hex> correlation token
         pending_act = None
+        broker_comment = comment or ""
         if hasattr(self, "pending_action_manager") and self.pending_action_manager:
             try:
                 pending_act = self.pending_action_manager.begin_action(
@@ -83,6 +84,11 @@ class MT5ExecutionMixin(MT5MixinBase):
                     order_type=order_type,
                     comment=comment,
                 )
+                marker = f"m:{pending_act.nonce[:16]}"
+                if marker not in broker_comment:
+                    max_prefix = max(0, 31 - len(marker) - 1)
+                    prefix = broker_comment[:max_prefix].strip()
+                    broker_comment = f"{prefix} {marker}".strip() if prefix else marker
             except Exception as e:
                 logger.error(f"Failed writing Phase 1 pending action marker: {e}")
 
@@ -96,7 +102,7 @@ class MT5ExecutionMixin(MT5MixinBase):
                 price,
                 sl,
                 tp,
-                comment,
+                broker_comment,
                 order_type,
                 max_spread_multiplier,
                 broker_offset,
@@ -220,15 +226,34 @@ class MT5ExecutionMixin(MT5MixinBase):
         except ValueError, TypeError:
             logger.warning(f"Failed to parse ticket: {ticket!r}")
             return {"success": False, "error": f"Invalid ticket: {ticket}", "retcode": -1}
+        pending_act = None
+        if hasattr(self, "pending_action_manager") and self.pending_action_manager:
+            try:
+                pending_act = self.pending_action_manager.begin_action(
+                    symbol=f"TICKET_{ticket_id}",
+                    action="modify",
+                    volume=0.0,
+                    sl=sl,
+                    tp=tp,
+                    order_type="modify",
+                )
+            except Exception as e:
+                logger.error(f"Failed writing modify pending action marker: {e}")
         try:
             result = await self._run(_modify_position, ticket_id, sl, tp, priority=PRIORITY_CRITICAL, timeout=3.0)
         except TimeoutError, asyncio.TimeoutError:
+            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                self.pending_action_manager.mark_unconfirmed(pending_act.client_order_id, "Modify timeout")
             logger.error(f"Modify position {ticket_id} timed out")
             return {"success": False, "error": f"Modify position {ticket_id} timed out", "retcode": -999}
 
         if result.get("success"):
+            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                self.pending_action_manager.commit_action(pending_act.client_order_id, broker_ticket=ticket_id)
             logger.info(f"Position {ticket_id} modified: SL={sl}, TP={tp}")
         else:
+            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                self.pending_action_manager.fail_action(pending_act.client_order_id, str(result.get("error")))
             logger.error(f"Modify {ticket_id} failed: {result.get('error')}")
         return result
 
@@ -248,17 +273,47 @@ class MT5ExecutionMixin(MT5MixinBase):
             logger.warning(f"Failed to parse ticket: {ticket!r}")
             return {"success": False, "error": f"Invalid ticket: {ticket}", "retcode": -1}
         eff_volume = lots if volume is None and lots is not None else volume
+        pending_act = None
+        close_comment = comment or ""
+        if hasattr(self, "pending_action_manager") and self.pending_action_manager:
+            try:
+                pending_act = self.pending_action_manager.begin_action(
+                    symbol=f"TICKET_{ticket_id}",
+                    action="close",
+                    volume=float(eff_volume or 0.0),
+                    order_type="close",
+                    comment=close_comment,
+                )
+                marker = f"m:{pending_act.nonce[:16]}"
+                if marker not in close_comment:
+                    max_prefix = max(0, 31 - len(marker) - 1)
+                    prefix = close_comment[:max_prefix].strip()
+                    close_comment = f"{prefix} {marker}".strip() if prefix else marker
+            except Exception as e:
+                logger.error(f"Failed writing close pending action marker: {e}")
         try:
             result = await self._run(
-                _close_position, ticket_id, eff_volume, comment, lots=lots, priority=PRIORITY_CRITICAL, timeout=3.0
+                _close_position,
+                ticket_id,
+                eff_volume,
+                close_comment,
+                lots=lots,
+                priority=PRIORITY_CRITICAL,
+                timeout=3.0,
             )
         except TimeoutError, asyncio.TimeoutError:
+            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                self.pending_action_manager.mark_unconfirmed(pending_act.client_order_id, "Close timeout")
             logger.error(f"Close position {ticket_id} timed out")
             return {"success": False, "error": f"Close position {ticket_id} timed out", "retcode": -999}
 
         if result.get("success"):
+            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                self.pending_action_manager.commit_action(pending_act.client_order_id, broker_ticket=ticket_id)
             logger.info(f"Position {ticket_id} closed @ {result.get('price')} | profit={result.get('profit')}")
         else:
+            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                self.pending_action_manager.fail_action(pending_act.client_order_id, str(result.get("error")))
             logger.error(f"Close {ticket_id} failed: {result.get('error')}")
         return result
 

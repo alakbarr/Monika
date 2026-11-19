@@ -666,9 +666,10 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         if hasattr(self, "effect_gate") and self.effect_gate is not None:
             self.effect_gate.reset()
 
-        # Ensure physical disk kill switch flag is removed
+        from monika.application.agent.estop import disarm_estop
         from monika.core.paths import get_data_dir
 
+        disarm_estop()
         disk_flag = get_data_dir() / "kill_switch.flag"
         if disk_flag.exists():
             try:
@@ -679,7 +680,7 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
 
         async def _do_resume(sess: AsyncSession):
             if hasattr(self, "gate") and self.gate is not None:
-                await self.gate.resume_trading(sess)
+                await self.gate.resume_trading(sess, allow_clear_emergency=True, clear_disk_flag=True)
 
             # Ensure all flags are cleared in SystemConfig
             for key in ("kill_switch", "manual_trading_paused", "trading_paused", "system_paused"):

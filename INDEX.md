@@ -4727,9 +4727,11 @@
     - `rejection_reason(val: str | None) -> None`
     - `is_expired() -> bool`
   - `class BoundedMandate`: Institutional Bounded Mandate Contract.
-    - `compute_signature(secret: str | None) -> str`
-    - `verify_integrity(secret: str | None) -> bool`
+    - `compute_signature(secret: str | bytes | None) -> str`
+    - `verify_integrity(secret: str | bytes | None) -> bool`
     - `is_expired() -> bool`
+    - `to_dict() -> dict[str, Any]`
+    - `from_dict(data: dict[str, Any]) -> BoundedMandate`
   - `class ApprovalHub`: Coordinates interactive human approval workflows across Telegram, Web Dashboard, and API.
     - `get_instance() -> ApprovalHub`
     - `reset_instance() -> None`
@@ -4737,43 +4739,55 @@
     - `register_listener(listener: Callable[[str, dict[str, Any]], Awaitable[None]]) -> None` - *Registers a cross-surface listener callback.*
     - `create_request(request_id: str, symbol: str, action: str, ...) -> ApprovalRequest` - *Creates and registers a cross-surface trade confirmation or intervention request.*
     - `request_approval(action_type: str, level: int, description: str, ...) -> ApprovalRequest` - *Creates a new approval request. For Level 0 and 1, automatically approves.*
+    - `get_request_status(request_id: str) -> ApprovalStatus | str | None` - *Public accessor returning request status without exposing internal storage.*
+    - `mark_expired(request_id: str, reason: str) -> bool` - *Public mutator marking a tracked request as expired.*
+    - `mark_resolved(request_id: str, status: Union[ApprovalStatus, str]) -> bool` - *Public mutator used by external confirmation coordinators (e.g. TradeConfirmManager).*
     - `async approve(request_id: str, operator: str, reason: str | None) -> tuple[bool, str]` - *Approves an open request with full cross-surface synchronization.*
     - `async reject(request_id: str, operator: str, reason: str | None) -> tuple[bool, str]` - *Rejects an open request with full cross-surface synchronization.*
-    - `async steer(symbol: str, instruction: str, operator: str) -> dict[str, Any]` - *Injects a dynamic steering directive for an asset or system wide.*
+    - `async steer(symbol: str, instruction: str, operator: str) -> dict[str, Any]` - *Injects a bounded dynamic steering directive for an asset or system wide.*
     - `get_open_requests() -> list[ApprovalRequest]` - *Returns active, non-expired pending requests.*
     - `get_pending_requests() -> list[ApprovalRequest]` - *Alias for get_open_requests.*
     - `get_request(request_id: str) -> ApprovalRequest | None` - *Retrieves an approval request by its token/ID.*
     - `async await_decision(token: str, timeout_seconds: float | None) -> tuple[bool, str]` - *Asynchronously waits for human operator approval or rejection.*
-    - `decide(token: str, approved: bool, user_id: str, ...) -> bool` - *Synchronously resolves a pending approval card with operator decision.*
+    - `decide(token: str, approved: bool, user_id: str, ...) -> bool` - *Synchronously resolves a pending approval card with operator decision (thread-safe RLock).*
     - `verify_request_binding(token: str) -> tuple[bool, str]` - *Validates cryptographic integrity and binding between request and decision.*
     - `format_card_markdown(token: str) -> str` - *Renders GitHub-style alert markdown card for human review.*
     - `format_telegram_inline_keyboard(token: str) -> list[list[dict[str, str]]]` - *Generates inline keyboard markup buttons for Telegram bot.*
-    - `issue_mandate(operator: str, authorized_symbols: list[str] | None, max_risk_pct: float, ...) -> BoundedMandate` - *Issues a cryptographic Bounded Mandate Contract with a strict 30-day TTL.*
+    - `issue_mandate(operator: str, authorized_symbols: list[str] | None, max_risk_pct: float, ...) -> BoundedMandate` - *Issues a cryptographic Bounded Mandate Contract with immutable signed fields*
+    - `has_mandate_policy() -> bool` - *True if any mandate exists, was revoked, or store failed to load cleanly.*
     - `validate_mandate(symbol: str, risk_pct: float, current_positions: int, ...) -> tuple[bool, str]` - *Validates trade execution against the active Bounded Mandate Contract.*
-    - `revoke_mandate(mandate_id: str, operator: str, reason: str) -> tuple[bool, str]` - *Revokes an active mandate immediately.*
-    - `get_active_mandate(mandate_id: str | None) -> BoundedMandate | None` - *Retrieves active mandate, verifying non-expiry.*
-    - `list_mandates() -> list[BoundedMandate]` - *Lists all registered mandates with refreshed expiry status.*
+    - `revoke_mandate(mandate_id: str, operator: str, reason: str) -> tuple[bool, str]` - *Revokes an active mandate immediately and signs revocation set separately.*
+    - `get_active_mandate(mandate_id: str | None) -> BoundedMandate | None` - *Retrieves active mandate, verifying non-revocation and non-expiry dynamically.*
+    - `list_mandates() -> list[BoundedMandate]` - *Lists all registered mandates with dynamically evaluated expiry status.*
+    - `async persist_mandate_state(repo: Any, session: Any | None) -> None` - *Persist active bounded mandate + signed revocation list via SystemConfig/RiskRepository.*
+    - `async load_mandate_state(repo: Any, session: Any | None) -> bool` - *Restore active bounded mandate + signed revocation list, latching fail-closed on corruption.*
 - **Top-Level Functions**:
-  - `get_approval_hub() -> ApprovalHub`
+  - `configure_mandate_secret(secret: str | bytes | None) -> None`: Configure process mandate/transport HMAC secret from bootstrap layer.
+  - `get_approval_hub() -> ApprovalHub`: Return canonical singleton ApprovalHub instance.
 
 #### `approval_transport.py` - *Cryptographic Approval Transport & Tamper-Proof Binding Protocol.*
 - **Path**: [`src/monika/domain/risk/approval_transport.py`](src/monika/domain/risk/approval_transport.py)
 - **Classes**:
   - `class ApprovalRequestPayload`
-    - `compute_digest() -> str` - *Computes SHA-256 digest over the canonical request content.*
-    - `verify_integrity() -> bool` - *Verifies if request_digest matches current payload content.*
+    - `compute_digest(secret: bytes | None) -> str` - *Computes keyed HMAC-SHA256 digest when secret is supplied, else canonical SHA-256.*
+    - `verify_integrity(secret: bytes | None) -> bool` - *Verifies request_digest against payload content using constant-time comparison.*
     - `to_dict() -> dict[str, Any]`
   - `class ApprovalDecisionPayload`
-    - `compute_digest() -> str` - *Computes SHA-256 digest over the canonical decision content and bound request_digest.*
-    - `verify_integrity() -> bool` - *Verifies if decision_digest matches current decision payload.*
+    - `compute_digest(secret: bytes | None) -> str` - *Computes keyed HMAC-SHA256 digest when secret is supplied, else canonical SHA-256.*
+    - `verify_integrity(secret: bytes | None) -> bool` - *Verifies decision_digest against payload content using constant-time comparison.*
     - `to_dict() -> dict[str, Any]`
   - `class ApprovalTransport`: High-assurance transport protocol validator for trade executions & HITL authorizations.
+    - `__init__(secret: bytes | None) -> None`
+    - `seal_request(payload: dict[str, Any]) -> str` - *Seal an arbitrary payload dict for transport verification (ApprovalTransportProtocol).*
+    - `verify_decision(request_payload: dict[str, Any], token: str) -> bool` - *Verify sealed token integrity over request payload (ApprovalTransportProtocol).*
     - `create_request(token: str, action_type: str, level: int, ...) -> ApprovalRequestPayload` - *Creates a cryptographically sealed approval request payload.*
     - `create_decision(request: ApprovalRequestPayload, approved: bool, decided_by: str, ...) -> ApprovalDecisionPayload` - *Creates an approval decision cryptographically bound to request's digest.*
-    - `verify_binding(request: ApprovalRequestPayload, decision: ApprovalDecisionPayload, now: float | None) -> tuple[bool, str]` - *Validates cryptographic integrity and tamper-proof binding between request and decision:*
+    - `verify_binding(request: ApprovalRequestPayload, decision: ApprovalDecisionPayload, now: float | None, ...) -> tuple[bool, str]` - *Validates cryptographic integrity and tamper-proof binding between request and decision:*
 - **Top-Level Functions**:
   - `canonical_json(data: Any) -> str`: Serializes arbitrary data into deterministic canonical JSON format:
   - `compute_sha256_digest(content: Union[str, bytes]) -> str`: Computes lowercase hex SHA-256 digest of utf-8 encoded content.
+  - `compute_hmac_sha256(content: Union[str, bytes], secret: bytes) -> str`: Compute keyed HMAC-SHA256 tag formatted as `<key_id>:<hex>` (or `<hex>` if key_id is empty).
+  - `verify_hmac_sha256(content: Union[str, bytes], mac: str, secret: bytes) -> bool`: Constant-time verification of HMAC-SHA256 tag with optional key rotation fallback.
 
 #### `correlation_matrix.py` - *Dynamic Correlation Matrix and Portfolio Covariance Engine (Phase 8 - M7).*
 - **Path**: [`src/monika/domain/risk/correlation_matrix.py`](src/monika/domain/risk/correlation_matrix.py)
@@ -4784,20 +4798,6 @@
     - `async get_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]` - *Compute full N x N correlation matrix for the given active instruments.*
     - `calculate_portfolio_heat(positions: list[dict[str, Any]], correlation_matrix: dict[str, dict[str, float]]) -> dict[str, Any]` - *Compute aggregate correlated exposure and concentration score for open positions.*
 
-#### `crypto_audit_ledger.py` - *Append-Only Cryptographic Hash-Chained Audit Ledger.*
-- **Path**: [`src/monika/domain/risk/crypto_audit_ledger.py`](src/monika/domain/risk/crypto_audit_ledger.py)
-- **Classes**:
-  - `class LedgerCorruptionError(Exception)`: Raised when ledger integrity verification fails due to tampering or file truncation.
-  - `class AuditRecord`
-    - `to_json() -> str`
-  - `class CryptographicAuditLedger`: Append-only tamper-evident audit ledger on local filesystem.
-    - `__init__(ledger_path: str | Path)`
-    - `append(action: str, payload: dict[str, Any]) -> AuditRecord` - *Appends a new verified audit record with immediate fsync.*
-    - `read_all() -> list[AuditRecord]` - *Reads all records from disk.*
-    - `verify_integrity() -> bool` - *Verifies the complete ledger from genesis to tail.*
-    - `verify_chain_integrity() -> tuple[bool, str]` - *Verifies the complete ledger from genesis to tail.*
-    - `append_audit_record(action: str, payload: dict[str, Any]) -> AuditRecord` - *Alias for append.*
-
 #### `execution_simulator.py` - *Pre-Execution Market Replay & Slippage Simulation Sandbox (Phase 7).*
 - **Path**: [`src/monika/domain/risk/execution_simulator.py`](src/monika/domain/risk/execution_simulator.py)
 - **Classes**:
@@ -4807,24 +4807,6 @@
     - `__init__(settings: dict | None, mt5_client: Any | None)`
     - `async fetch_recent_ticks(symbol: str, count: int, session: Any | None, ...) -> list[dict[str, float]]` - *Retrieves up to `count` recent price ticks.*
     - `async simulate_execution(symbol: str, direction: str, entry_price: float, ...) -> ExecutionSimulationResult` - *Runs tick-level market replay and stress tests across 3 slippage scenarios.*
-
-#### `pending_action.py` - *2-Phase Order Commit Protocol (Fail-Closed Architecture).*
-- **Path**: [`src/monika/domain/risk/pending_action.py`](src/monika/domain/risk/pending_action.py)
-- **Classes**:
-  - `class PendingActionStatus(str, Enum)`
-  - `class PendingAction`
-    - `to_dict() -> dict[str, Any]`
-    - `from_dict(data: dict[str, Any]) -> PendingAction`
-  - `class PendingActionManager`: Manages file-backed 2-phase order commit lifecycle with atomic disk sync.
-    - `__init__(base_dir: Path | str) -> None`
-    - `begin_action(symbol: str, action: str, volume: float, ...) -> PendingAction` - *Phase 1: Writes pre-dispatch action to persistent disk before sending order over network socket.*
-    - `commit_action(client_order_id: str, broker_ticket: int | None) -> PendingAction | None` - *Phase 2: Confirms broker filled / placed the order successfully.*
-    - `fail_action(client_order_id: str, error_message: str) -> PendingAction | None` - *Phase 2: Marks order as rejected by broker.*
-    - `mark_unconfirmed(client_order_id: str, error_message: str) -> PendingAction | None` - *Phase 2: Marks order as in-flight / unconfirmed due to socket timeout or connection drop.*
-    - `get_action(client_order_id: str) -> PendingAction | None`
-    - `get_unconfirmed_actions() -> list[PendingAction]` - *Scans disk for any orders that remain DISPATCHING or UNCONFIRMED_DISPATCH.*
-    - `cleanup_old_actions(max_age_seconds: float) -> int` - *Cleans up committed or failed action files older than max_age_seconds.*
-    - `async reconcile_at_boot(mt5_client: Any) -> list[dict[str, Any]]` - *Inspects MT5 open positions and history to resolve any unconfirmed in-flight actions.*
 
 #### `portfolio_correlation_gate.py`
 - **Path**: [`src/monika/domain/risk/portfolio_correlation_gate.py`](src/monika/domain/risk/portfolio_correlation_gate.py)
@@ -4894,8 +4876,9 @@
     - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None` - *Manually pause trading with optional timed auto-unpause via RiskRepositoryPort.*
     - `async clear_edge_status_pause(session: Any) -> None` - *Clear EdgeTracker auto-pause flag via RiskRepositoryPort.*
     - `async is_trading_paused(session: Any, is_backtest: bool) -> bool` - *Public status helper returning True when trading is paused (fail-closed on errors).*
-    - `async resume_trading(session: Any) -> None` - *Manually resume trading via RiskRepositoryPort.*
-    - `async get_current_scorecard(session: Any, symbol: str, equity: float | None) -> dict[str, Any]` - *Menghasilkan evaluasi scorecard 22-poin Risk Gate saat ini untuk status inspeksi.*
+    - `async resume_trading(session: Any) -> None` - *Manually resume trading via RiskRepositoryPort with emergency kill-switch guard.*
+    - `async get_current_scorecard(session: Any, symbol: str, equity: float | None) -> dict[str, Any]` - *Generate deterministic Risk Gate scorecard evaluation for live inspection.*
+    - `async get_current_risk_state(session: Any | None) -> dict` - *Delegate to canonical portfolio risk status snapshot using this RiskGate's settings.*
 - **Top-Level Functions**:
   - `get_trading_day_start(settings: dict, now: datetime | None) -> datetime`: Menghitung waktu mulai hari perdagangan berdasarkan broker daily rollover.
   - `get_daily_risk_cutoff(now: datetime, risk_cfg: dict) -> datetime`: Helper alias untuk get_trading_day_start dengan parameter (now, risk_cfg).
@@ -4921,6 +4904,8 @@
     - `register_post_trade_plugin(plugin: IPostTradeInspectionPlugin) -> None`
     - `get_rules() -> list[IRiskRulePlugin]`
     - `get_sizing_plugins() -> list[IDynamicSizingPlugin]`
+    - `get_post_trade_plugins() -> list[IPostTradeInspectionPlugin]`
+    - `async run_post_trade_inspections(session: Any, deal_data: dict[str, Any]) -> int` - *Run all enabled post-trade inspection plugins against fill telemetry (error-isolated).*
     - `async evaluate_modular_rules(session: Any, symbol: str, direction: str, ...) -> tuple[bool, list[str], list[str], list[str]]` - *Runs all active modular risk rules.*
     - `async apply_dynamic_sizing(session: Any, symbol: str, base_lots: float, ...) -> float` - *Chains active dynamic sizing plugins, strictly failing closed on invalid outputs*
 
@@ -10331,6 +10316,7 @@
     - `needs_reconciliation() -> bool` - *Returns True if an in-flight effect was interrupted and reconciliation is required.*
     - `in_flight_count() -> int` - *Returns the number of currently executing admitted effects.*
     - `abort_reason() -> str` - *Returns the reason string for the most recent abort request.*
+    - `require_reconciliation(reason: str) -> None` - *Fail-closed latch blocking new order admissions until broker reconciliation succeeds.*
     - `mark_reconciled() -> None` - *Clears the reconciliation-required flag after broker state is verified.*
     - `request_abort(reason: str)` - *Triggers a synchronous abort signal on the gate and cancels active in-flight tasks.*
     - `reset()` - *Resets gate status to active (used when trading is resumed).*
@@ -11909,9 +11895,6 @@
 
 #### `__init__.py` - *Broker adapters, MT5 client, and execution transport layer.*
 - **Path**: [`src/monika/infrastructure/brokers/__init__.py`](src/monika/infrastructure/brokers/__init__.py)
-
-#### `approval_transport.py` - *Approval Transport Façade.*
-- **Path**: [`src/monika/infrastructure/brokers/approval_transport.py`](src/monika/infrastructure/brokers/approval_transport.py)
 
 #### `audit_logger.py` - *Trade audit logging and position persistence engine.*
 - **Path**: [`src/monika/infrastructure/brokers/audit_logger.py`](src/monika/infrastructure/brokers/audit_logger.py)

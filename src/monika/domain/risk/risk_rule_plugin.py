@@ -135,6 +135,25 @@ class ModularRiskRegistry:
     def get_sizing_plugins(self) -> list[IDynamicSizingPlugin]:
         return [s for s in self._sizing_plugins.values() if getattr(s, "is_enabled", True)]
 
+    def get_post_trade_plugins(self) -> list[IPostTradeInspectionPlugin]:
+        return [p for p in self._post_trade_plugins.values() if getattr(p, "is_enabled", True)]
+
+    async def run_post_trade_inspections(
+        self,
+        session: Any,
+        deal_data: dict[str, Any],
+    ) -> int:
+        """Run all enabled post-trade inspection plugins against fill telemetry (error-isolated)."""
+        executed = 0
+        for plugin in self.get_post_trade_plugins():
+            plugin_id = plugin.metadata.id if hasattr(plugin, "metadata") else type(plugin).__name__
+            try:
+                await plugin.inspect_post_trade(session=session, deal_data=deal_data)
+                executed += 1
+            except Exception as exc:
+                logger.warning("PostTradeInspectionPlugin [%s] failed: %s", plugin_id, exc, exc_info=True)
+        return executed
+
     async def evaluate_modular_rules(
         self,
         session: Any,

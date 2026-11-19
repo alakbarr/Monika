@@ -205,16 +205,18 @@ async def action_emergency_kill(request: Request):
     """Latch ESTOP, disk kill_switch.flag, and DB state FIRST (<10ms), then trigger broker liquidation."""
     import os
     from monika.application.agent.estop import arm_estop
-    from monika.core.paths import DATA_DIR
     from monika.infrastructure.database.db import AsyncSessionLocal
     from monika.infrastructure.database.repositories import ActivityLogRepository, SystemConfigRepository
 
     # Step 1 (<5ms): Latch in-memory ESTOP and atomic write+fsync kill_switch.flag BEFORE broker calls
     arm_estop("Dashboard emergency kill switch")
-    flag_path = DATA_DIR / "kill_switch.flag"
-    tmp_flag = DATA_DIR / "kill_switch.flag.tmp"
+    from monika.core.paths import get_data_dir
+
+    data_dir = get_data_dir()
+    flag_path = data_dir / "kill_switch.flag"
+    tmp_flag = data_dir / "kill_switch.flag.tmp"
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        data_dir.mkdir(parents=True, exist_ok=True)
         payload = f"ACTIVATED {datetime.now(timezone.utc).isoformat()} Dashboard emergency kill switch\n"
         with open(tmp_flag, "w", encoding="utf-8") as fh:
             fh.write(payload)
@@ -320,14 +322,23 @@ async def action_resume_trading(request: Request):
         if exec_svc and hasattr(exec_svc, "resume_trading"):
             res = await exec_svc.resume_trading(session, requested_by="dashboard_admin")
         elif risk_gate and hasattr(risk_gate, "resume_trading"):
-            await risk_gate.resume_trading(session)
+            from monika.application.agent.estop import disarm_estop
+            from monika.core.paths import get_data_dir
+
+            await risk_gate.resume_trading(session, allow_clear_emergency=True, clear_disk_flag=True)
+            (get_data_dir() / "kill_switch.flag").unlink(missing_ok=True)
+            disarm_estop()
             res = {"success": True, "message": "Trading resumed via RiskGate."}
         else:
+            from monika.application.agent.estop import disarm_estop
             from monika.application.bootstrap import resolve_shared_risk_gate
+            from monika.core.paths import get_data_dir
 
             settings = get_dashboard_dependency("settings") or {}
             gate = resolve_shared_risk_gate(settings)
-            await gate.resume_trading(session)
+            await gate.resume_trading(session, allow_clear_emergency=True, clear_disk_flag=True)
+            (get_data_dir() / "kill_switch.flag").unlink(missing_ok=True)
+            disarm_estop()
             res = {"success": True, "message": "Trading resumed."}
 
     await broadcast_live_event(
