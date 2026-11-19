@@ -484,6 +484,22 @@ Monika/
 │       │   │   ├── scenario_tree.py
 │       │   │   ├── subagent_blackboard.py
 │       │   │   └── subagent_spawner.py
+│       │   ├── analytics/
+│       │   │   ├── __init__.py
+│       │   │   ├── adversarial_outcome_tracker.py
+│       │   │   ├── agent_performance_monitor.py
+│       │   │   ├── analysis_tracker.py
+│       │   │   ├── cds_outcome_tracker.py
+│       │   │   ├── chart_generator.py
+│       │   │   ├── edge_tracker.py
+│       │   │   ├── news_classification_tracker.py
+│       │   │   ├── paper_suspension.py
+│       │   │   ├── paper_tracker.py
+│       │   │   ├── performance_reviewer.py
+│       │   │   ├── specialist_tracker.py
+│       │   │   ├── strategy_edge_tracker.py
+│       │   │   ├── token_auditor.py
+│       │   │   └── trade_autopsy.py
 │       │   ├── backtest/
 │       │   │   ├── engines/
 │       │   │   │   ├── __init__.py
@@ -629,6 +645,14 @@ Monika/
 │       │   │   ├── task_specs.py
 │       │   │   ├── token_drift_tracker.py
 │       │   │   └── trade_trajectory_logger.py
+│       │   ├── calibration/
+│       │   │   ├── __init__.py
+│       │   │   ├── cds_threshold_calibrator.py
+│       │   │   ├── confidence_calibrator.py
+│       │   │   └── prescreen_calibrator.py
+│       │   ├── diagnostics/
+│       │   │   ├── __init__.py
+│       │   │   └── doctor.py
 │       │   ├── evals/
 │       │   │   ├── fixtures/
 │       │   │   │   ├── risk_trap_daily_dd.json
@@ -848,6 +872,10 @@ Monika/
 │       │   │   ├── trading_skill_linter.py
 │       │   │   ├── unified_runtime.py
 │       │   │   └── usage_tracker.py
+│       │   ├── validation/
+│       │   │   ├── __init__.py
+│       │   │   ├── data_temporal_validator.py
+│       │   │   └── data_validator.py
 │       │   ├── __init__.py
 │       │   ├── bootstrap.py
 │       │   └── main.py
@@ -855,7 +883,8 @@ Monika/
 │       │   ├── analytics/
 │       │   │   ├── __init__.py
 │       │   │   ├── paper_analytics.py
-│       │   │   └── pricing.py
+│       │   │   ├── pricing.py
+│       │   │   └── trade_metrics.py
 │       │   ├── calibration/
 │       │   │   ├── __init__.py
 │       │   │   └── cot_thresholds.py
@@ -885,6 +914,9 @@ Monika/
 │       │   │   ├── monika_core_rs/
 │       │   │   │   ├── .cargo/
 │       │   │   │   │   └── config.toml
+│       │   │   │   ├── compat/
+│       │   │   │   │   ├── crt_shim.rs
+│       │   │   │   │   └── win_linker.cmd
 │       │   │   │   ├── src/
 │       │   │   │   │   ├── indicators/
 │       │   │   │   │   │   ├── mod.rs
@@ -941,6 +973,7 @@ Monika/
 │       │   │   ├── compaction.py
 │       │   │   ├── constants.py
 │       │   │   ├── content_distiller.py
+│       │   │   ├── currency_tags.py
 │       │   │   ├── event_bus.py
 │       │   │   ├── jev_primitives.py
 │       │   │   ├── prompt_primitives.py
@@ -999,6 +1032,7 @@ Monika/
 │       │   ├── validation/
 │       │   │   ├── __init__.py
 │       │   │   ├── indicator_sanitizer.py
+│       │   │   ├── market_calendar.py
 │       │   │   └── tool_response_validator.py
 │       │   ├── __init__.py
 │       │   ├── container.py
@@ -1792,6 +1826,7 @@ Monika/
 │       │   │   ├── adapters.py
 │       │   │   ├── backup.py
 │       │   │   ├── cleanup.py
+│       │   │   ├── cost_tracker.py
 │       │   │   ├── db.py
 │       │   │   ├── event_store.py
 │       │   │   ├── fts5_cjk.py
@@ -1800,7 +1835,8 @@ Monika/
 │       │   │   ├── safe_ops.py
 │       │   │   ├── session_db_wal.py
 │       │   │   ├── session_lifecycle.py
-│       │   │   └── sqlite_wal.py
+│       │   │   ├── sqlite_wal.py
+│       │   │   └── telemetry_sinks.py
 │       │   ├── graph/
 │       │   │   ├── checkpointers/
 │       │   │   │   ├── __init__.py
@@ -2606,7 +2642,8 @@ Monika/
 │   │   ├── test_settings_llm.py
 │   │   ├── test_settings_task_roles.py
 │   │   ├── test_skill_risk_contract_sync.py
-│   │   └── test_strategy_profiles.py
+│   │   ├── test_strategy_profiles.py
+│   │   └── test_wave5_config_hardening.py
 │   ├── core/
 │   │   ├── test_bounded_lru_cache.py
 │   │   ├── test_fast_json.py
@@ -2616,7 +2653,8 @@ Monika/
 │   │   ├── test_rust_native_bridge.py
 │   │   ├── test_rust_risk_parity.py
 │   │   ├── test_rust_simulation_parity.py
-│   │   └── test_tick_coalescer.py
+│   │   ├── test_tick_coalescer.py
+│   │   └── test_wave4_core_and_features_wiring.py
 │   ├── data_sources/
 │   │   ├── __init__.py
 │   │   ├── test_bond_yields.py
@@ -3344,6 +3382,8 @@ Monika/
 │   │   └── ADR-005-unified-api-v1-and-openapi-contract-sync.md
 │   ├── architecture/
 │   │   └── OVERVIEW.md
+│   ├── audits/
+│   │   └── FASE_1_AUDIT_REPORT.md
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
 │   │   ├── antigravity_bridge_acp_hardening.md
@@ -3361,6 +3401,7 @@ Monika/
 │   │   ├── monika_unified_general_and_trading_harness.md
 │   │   ├── multi_asset_quant_profiles.md
 │   │   ├── nextgen_agent_harness_architecture.md
+│   │   ├── phase1_core_architecture_hardening.md
 │   │   ├── polars_adoption_architecture.md
 │   │   ├── README.md
 │   │   ├── risk_gate_and_execution_fortress_hardening.md
@@ -3463,4 +3504,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 301 | **Total Tracked Files**: 3132
+**Total Tracked Directories**: 307 | **Total Tracked Files**: 3167
