@@ -4,22 +4,20 @@
 # ==============================================================================
 
 """
-High-Performance Polars-Native Indicator Calculations.
-
-Replaces the legacy, slow, pure-Python 'ta' library with vectorized Polars expressions
-and zero-allocation Rust C-ABI kernel fast paths.
+High-Performance Polars-Native Indicator Calculations (SSOT Numerical Fallbacks).
 
 Guarantees:
-- Zero Python object churn (no intermediate Series/DataFrame allocations per row).
-- Multi-threaded execution on Rust Rayon engine when running on large batches.
-- 100% numerical parity with classical Wilder/Mantis formulas.
-- Strict fail-closed NaN handling: inputs with missing/stale bars produce NaN warmup.
+- 100% numerical parity with compiled Rust C-ABI kernels (`monika_core_rs`).
+- Canonical TradingView / TA-Lib SMA-seeded EMA, Wilder SMA-seeded RSI (flat=50.0),
+  Wilder ATR & ADX with strict NaN warmup (never 0.0 during warmup), and Yang-Zhang
+  with strict NaN propagation.
+- Zero silent coercion of NaN/missing bars to 0.0 or 100.0.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional, Union
+from typing import Optional, Union
 
 import numpy as np
 import polars as pl
@@ -40,14 +38,36 @@ logger = logging.getLogger("TradingAgent.Indicators.Polars")
 
 
 def _to_f64_numpy(series: Union[pl.Series, np.ndarray]) -> np.ndarray:
-    """Helper to obtain a contiguous float64 numpy view without copying if already float64."""
-    if isinstance(series, pl.Series):
-        arr = series.to_numpy()
-    else:
-        arr = np.asarray(series)
+    """Obtain a contiguous float64 numpy view without copying if already float64."""
+    arr = series.to_numpy() if isinstance(series, pl.Series) else np.asarray(series)
     if arr.dtype != np.float64:
         return arr.astype(np.float64)
     return np.ascontiguousarray(arr)
+
+
+def _sma_seeded_ema_np(arr: np.ndarray, period: int) -> np.ndarray:
+    """Canonical SMA-seeded EMA with strict NaN warmup [0..period-2] and NaN propagation."""
+    n = len(arr)
+    out = np.full(n, np.nan, dtype=np.float64)
+    if period < 1 or n < period:
+        return out
+
+    alpha = 2.0 / (float(period) + 1.0)
+    seed = arr[:period]
+    if not np.all(np.isfinite(seed)):
+        curr = np.nan
+    else:
+        curr = float(np.mean(seed))
+    out[period - 1] = curr
+
+    for t in range(period, n):
+        v = float(arr[t])
+        if not np.isfinite(v) or not np.isfinite(curr):
+            curr = np.nan
+        else:
+            curr = alpha * v + (1.0 - alpha) * curr
+        out[t] = curr
+    return out
 
 
 # ------------------------------------------------------------------------------
@@ -56,9 +76,7 @@ def _to_f64_numpy(series: Union[pl.Series, np.ndarray]) -> np.ndarray:
 
 
 def compute_sma_polars(close: pl.Series, period: int = 20) -> pl.Series:
-    """
-    Computes Simple Moving Average (SMA) via native Rust C-ABI with Polars fallback.
-    """
+    """Computes Simple Moving Average (SMA) via native Rust C-ABI with Polars fallback."""
     if len(close) < period or period < 1:
         return pl.Series(close.name, [None] * len(close), dtype=pl.Float64)
 
@@ -71,9 +89,7 @@ def compute_sma_polars(close: pl.Series, period: int = 20) -> pl.Series:
 
 
 def compute_ema_polars(close: pl.Series, period: int = 20) -> pl.Series:
-    """
-    Computes Exponential Moving Average (EMA) via native Rust C-ABI with Polars fallback.
-    """
+    """Computes canonical SMA-seeded EMA via native Rust C-ABI with exact fallback."""
     if len(close) < period or period < 1:
         return pl.Series(close.name, [None] * len(close), dtype=pl.Float64)
 
@@ -82,9 +98,7 @@ def compute_ema_polars(close: pl.Series, period: int = 20) -> pl.Series:
     if res is not None:
         return pl.Series(close.name, res, dtype=pl.Float64)
 
-    out = close.ewm_mean(span=period, adjust=False).to_numpy().copy()
-    out[: period - 1] = np.nan
-    return pl.Series(close.name, out, dtype=pl.Float64)
+    return pl.Series(close.name, _sma_seeded_ema_np(arr, period), dtype=pl.Float64)
 
 
 # ------------------------------------------------------------------------------
@@ -92,11 +106,23 @@ def compute_ema_polars(close: pl.Series, period: int = 20) -> pl.Series:
 # ------------------------------------------------------------------------------
 
 
+def _rsi_from_avgs(avg_up: float, avg_dn: float) -> float:
+    if not np.isfinite(avg_up) or not np.isfinite(avg_dn):
+        return float("nan")
+    if avg_up == 0.0 and avg_dn == 0.0:
+        return 50.0
+    if avg_dn == 0.0:
+        return 100.0
+    if avg_up == 0.0:
+        return 0.0
+    rs = avg_up / avg_dn
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
 def compute_rsi_polars(close: pl.Series, period: int = 14) -> pl.Series:
     """
-    Computes Relative Strength Index (RSI) using Wilder's smoothing.
-    Fast-path: Compiled native Rust C-ABI kernel (monika_core_rs).
-    Fallback: Vectorized Polars expression with 100% numerical parity.
+    Computes canonical Wilder SMA-seeded Relative Strength Index (RSI).
+    Warmup [0..period-1] is NaN; perfectly flat market returns 50.0 (neutral).
     """
     if len(close) < period + 1 or period < 1:
         return pl.Series(close.name, [None] * len(close), dtype=pl.Float64)
@@ -106,26 +132,37 @@ def compute_rsi_polars(close: pl.Series, period: int = 14) -> pl.Series:
     if res is not None:
         return pl.Series(close.name, res, dtype=pl.Float64)
 
-    # Numerical parity fallback
-    diff = np.diff(arr)
-    up = np.where(diff > 0, diff, 0.0)
-    dn = np.where(diff < 0, -diff, 0.0)
-    alpha = 1.0 / float(period)
+    n = len(arr)
+    out = np.full(n, np.nan, dtype=np.float64)
+    p_f = float(period)
 
-    curr_up = 0.0
-    curr_dn = 0.0
-    out = np.full(len(arr), np.nan, dtype=np.float64)
+    if np.all(np.isfinite(arr[: period + 1])):
+        diffs_seed = np.diff(arr[: period + 1])
+        curr_up = float(np.sum(np.where(diffs_seed > 0.0, diffs_seed, 0.0))) / p_f
+        curr_dn = float(np.sum(np.where(diffs_seed < 0.0, -diffs_seed, 0.0))) / p_f
+    else:
+        curr_up = float("nan")
+        curr_dn = float("nan")
 
-    for t in range(len(diff)):
-        curr_up = alpha * up[t] + (1.0 - alpha) * curr_up
-        curr_dn = alpha * dn[t] + (1.0 - alpha) * curr_dn
-        if t >= period - 2:
-            idx = t + 1
-            if curr_dn == 0.0:
-                out[idx] = 100.0
-            else:
-                rs = curr_up / curr_dn
-                out[idx] = 100.0 - (100.0 / (1.0 + rs))
+    out[period] = _rsi_from_avgs(curr_up, curr_dn)
+
+    for t in range(period + 1, n):
+        if (
+            not np.isfinite(arr[t])
+            or not np.isfinite(arr[t - 1])
+            or not np.isfinite(curr_up)
+            or not np.isfinite(curr_dn)
+        ):
+            curr_up = float("nan")
+            curr_dn = float("nan")
+            out[t] = float("nan")
+            continue
+        diff = float(arr[t] - arr[t - 1])
+        up = diff if diff > 0.0 else 0.0
+        dn = -diff if diff < 0.0 else 0.0
+        curr_up = (curr_up * (p_f - 1.0) + up) / p_f
+        curr_dn = (curr_dn * (p_f - 1.0) + dn) / p_f
+        out[t] = _rsi_from_avgs(curr_up, curr_dn)
 
     return pl.Series(close.name, out, dtype=pl.Float64)
 
@@ -137,10 +174,7 @@ def compute_stochastic_polars(
     k_period: int = 14,
     d_period: int = 3,
 ) -> pl.DataFrame:
-    """
-    Computes Stochastic Oscillator %K and %D.
-    Accepts either (pl.DataFrame) or (high, low, close).
-    """
+    """Computes Stochastic Oscillator %K and %D with flat-range 50.0 parity."""
     if isinstance(high, pl.DataFrame):
         df = high
         h_s = df["high"]
@@ -177,7 +211,7 @@ def compute_stochastic_polars(
     k = (
         pl.DataFrame({"c": c_series, "l": lowest_l, "denom": denom})
         .select(
-            pl.when(pl.col("denom").is_null())
+            pl.when(pl.col("denom").is_null() | pl.col("c").is_null())
             .then(None)
             .when(pl.col("denom").abs() <= 1e-12)
             .then(50.0)
@@ -203,9 +237,8 @@ def compute_atr_polars(
     period: int = 14,
 ) -> pl.Series:
     """
-    Computes Average True Range (ATR) with Wilder's exponential smoothing.
+    Computes canonical Average True Range (ATR) with Wilder smoothing and NaN warmup.
     Fast-path: Compiled native Rust C-ABI kernel (monika_core_rs).
-    Accepts either (pl.DataFrame) or (high, low, close).
     """
     if isinstance(high, pl.DataFrame):
         df = high
@@ -230,28 +263,38 @@ def compute_atr_polars(
     if res is not None:
         return pl.Series("atr", res, dtype=pl.Float64)
 
-    # Numerical parity fallback matching Rust kernel
     n = len(c_arr)
-    atr_py = np.zeros(n, dtype=np.float64)
+    atr_py = np.full(n, np.nan, dtype=np.float64)
     tr_sum = 0.0
-    prev_atr = 0.0
+    seed_valid = True
+    prev_atr = float("nan")
     p_f = float(period)
 
     for i in range(n):
-        h = h_arr[i]
-        l = l_arr[i]
-        if i == 0:
+        h = float(h_arr[i])
+        l = float(l_arr[i])
+        bar_valid = np.isfinite(h) and np.isfinite(l) and (i == 0 or np.isfinite(c_arr[i - 1]))
+        if not bar_valid:
+            tr = float("nan")
+        elif i == 0:
             tr = h - l
         else:
-            cp = c_arr[i - 1]
-            tr = max(h - l, max(abs(h - cp), abs(l - cp)))
+            cp = float(c_arr[i - 1])
+            tr = max(h - l, abs(h - cp), abs(l - cp))
+
         if i < period:
-            tr_sum += tr
+            if not np.isfinite(tr):
+                seed_valid = False
+            else:
+                tr_sum += tr
             if i == period - 1:
-                prev_atr = tr_sum / p_f
+                prev_atr = (tr_sum / p_f) if seed_valid else float("nan")
                 atr_py[i] = prev_atr
         else:
-            prev_atr = (prev_atr * (p_f - 1.0) + tr) / p_f
+            if not np.isfinite(tr) or not np.isfinite(prev_atr):
+                prev_atr = float("nan")
+            else:
+                prev_atr = (prev_atr * (p_f - 1.0) + tr) / p_f
             atr_py[i] = prev_atr
 
     return pl.Series("atr", atr_py, dtype=pl.Float64)
@@ -262,56 +305,31 @@ def compute_bollinger_bands_polars(
     period: int = 20,
     num_std: float = 2.0,
 ) -> pl.DataFrame:
-    """
-    Computes Bollinger Bands: middle, upper, lower, pct_b, and bandwidth.
-    Fast-path: Native Rust C-ABI kernel.
-    """
+    """Computes Bollinger Bands: middle, upper, lower, pct_b, and bandwidth."""
     if len(close) < period or period < 1:
         empty = pl.Series([None] * len(close), dtype=pl.Float64)
-        return pl.DataFrame(
-            {
-                "upper": empty,
-                "middle": empty,
-                "lower": empty,
-                "pct_b": empty,
-                "bandwidth": empty,
-            }
-        )
+        return pl.DataFrame({"upper": empty, "middle": empty, "lower": empty, "pct_b": empty, "bandwidth": empty})
 
     c_arr = _to_f64_numpy(close)
     res = bollinger_bands_f64(c_arr, period, num_std)
     if res is not None:
         mavg, upper, lower = res
-        diff = upper - lower
-        safe_diff = np.where(diff != 0.0, diff, 1.0)
-        pct_b = np.where(diff != 0.0, (c_arr - lower) / safe_diff, 0.0)
-        safe_mavg = np.where(mavg != 0.0, mavg, 1.0)
-        bandwidth = np.where(mavg != 0.0, (diff / safe_mavg) * 100.0, 0.0)
-        return pl.DataFrame(
-            {
-                "upper": upper,
-                "middle": mavg,
-                "lower": lower,
-                "pct_b": pct_b,
-                "bandwidth": bandwidth,
-            }
-        )
+    else:
+        s = close if isinstance(close, pl.Series) else pl.Series("close", close)
+        mavg = s.rolling_mean(window_size=period, min_samples=period).to_numpy()
+        std_pl = s.rolling_std(window_size=period, min_samples=period, ddof=0).to_numpy()
+        upper = mavg + num_std * std_pl
+        lower = mavg - num_std * std_pl
 
-    s = close if isinstance(close, pl.Series) else pl.Series("close", close)
-    m_pl = s.rolling_mean(window_size=period, min_samples=period).to_numpy()
-    std_pl = s.rolling_std(window_size=period, min_samples=period, ddof=0).to_numpy()
-    upper = m_pl + num_std * std_pl
-    lower = m_pl - num_std * std_pl
     diff = upper - lower
-    safe_diff = np.where(diff != 0.0, diff, 1.0)
-    pct_b = np.where(diff != 0.0, (c_arr - lower) / safe_diff, 0.0)
-    safe_mavg = np.where(m_pl != 0.0, m_pl, 1.0)
-    bandwidth = np.where(m_pl != 0.0, (diff / safe_mavg) * 100.0, 0.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pct_b = np.where(~np.isfinite(diff), np.nan, np.where(diff != 0.0, (c_arr - lower) / diff, 0.0))
+        bandwidth = np.where(~np.isfinite(mavg), np.nan, np.where(mavg != 0.0, (diff / mavg) * 100.0, 0.0))
 
     return pl.DataFrame(
         {
             "upper": upper,
-            "middle": m_pl,
+            "middle": mavg,
             "lower": lower,
             "pct_b": pct_b,
             "bandwidth": bandwidth,
@@ -325,7 +343,7 @@ def compute_yang_zhang_polars(
 ) -> pl.Series:
     """
     Computes Yang-Zhang historical volatility estimator.
-    Fast-path: Compiled native Rust kernel (15.8x faster).
+    Warmup [0..window-1] and corrupted windows preserve NaN (fail-closed).
     """
     if len(df) < window + 1 or window < 2:
         return pl.Series("yang_zhang", [None] * len(df), dtype=pl.Float64)
@@ -337,10 +355,9 @@ def compute_yang_zhang_polars(
 
     res = yang_zhang_f64(o_arr, h_arr, l_arr, c_arr, window)
     if res is not None:
-        # Fill warmup with 0.0 matching legacy interface contract
-        return pl.Series("yang_zhang", np.nan_to_num(res, nan=0.0), dtype=pl.Float64)
+        return pl.Series("yang_zhang", res, dtype=pl.Float64)
 
-    # Polars fallback
+    # Strict Polars fallback preserving NaN warmup and corrupted bars
     open_p = df["open"].clip(lower_bound=1e-6)
     close_p = df["close"].clip(lower_bound=1e-6)
     high_p = df["high"].clip(lower_bound=1e-6)
@@ -359,8 +376,7 @@ def compute_yang_zhang_polars(
 
     k = 0.34 / (1.34 + (window + 1) / (window - 1))
     sigma2 = overnight_var + k * oc_var + (1.0 - k) * rs
-    vol = sigma2.clip(lower_bound=0.0).sqrt()
-    return vol.fill_null(0.0).alias("yang_zhang")
+    return sigma2.clip(lower_bound=0.0).sqrt().alias("yang_zhang")
 
 
 # ------------------------------------------------------------------------------
@@ -374,11 +390,8 @@ def compute_macd_polars(
     slow: int = 26,
     signal: int = 9,
 ) -> pl.DataFrame:
-    """
-    Computes Moving Average Convergence Divergence (MACD).
-    Fast-path: Compiled native Rust C-ABI kernel.
-    """
-    if len(close) < slow or slow < 1:
+    """Computes MACD using canonical SMA-seeded EMAs matching Rust C-ABI."""
+    if len(close) < slow or slow < 1 or fast < 1 or slow <= fast or signal < 1:
         empty = pl.Series([None] * len(close), dtype=pl.Float64)
         return pl.DataFrame({"macd": empty, "macd_signal": empty, "macd_diff": empty})
 
@@ -386,49 +399,20 @@ def compute_macd_polars(
     res = macd_f64(c_arr, fast, slow, signal)
     if res is not None:
         macd_val, macd_sig, macd_hist = res
-        return pl.DataFrame(
-            {
-                "macd": macd_val,
-                "macd_signal": macd_sig,
-                "macd_diff": macd_hist,
-            }
-        )
+        return pl.DataFrame({"macd": macd_val, "macd_signal": macd_sig, "macd_diff": macd_hist})
 
-    ema_fast = close.ewm_mean(span=fast, adjust=False)
-    ema_slow = close.ewm_mean(span=slow, adjust=False)
-    raw_macd = ema_fast - ema_slow
-    n = len(close)
-    idx = pl.arange(0, n, eager=True)
-    macd_line = (
-        pl.DataFrame({"m": raw_macd, "idx": idx})
-        .select(pl.when(pl.col("idx") >= (slow - 1)).then(pl.col("m")).otherwise(None))
-        .to_series()
-        .alias("macd")
-    )
+    fast_ema = _sma_seeded_ema_np(c_arr, fast)
+    slow_ema = _sma_seeded_ema_np(c_arr, slow)
+    macd_line = np.full(len(c_arr), np.nan, dtype=np.float64)
+    t0 = slow - 1
+    macd_line[t0:] = fast_ema[t0:] - slow_ema[t0:]
 
-    sig_tail = macd_line.slice(slow - 1).ewm_mean(span=signal, adjust=False)
-    pad_len = min(slow - 1, n)
-    raw_signal = (
-        pl.concat([pl.Series("s", [None] * pad_len, dtype=pl.Float64), sig_tail.cast(pl.Float64)])
-        if pad_len > 0
-        else sig_tail.cast(pl.Float64)
-    )
-    sig_start = slow + signal - 2
-    signal_line = (
-        pl.DataFrame({"s": raw_signal, "idx": idx})
-        .select(pl.when(pl.col("idx") >= sig_start).then(pl.col("s")).otherwise(None))
-        .to_series()
-        .alias("macd_signal")
-    )
-    hist = (macd_line - signal_line).alias("macd_diff")
+    sig_tail = _sma_seeded_ema_np(macd_line[t0:], signal)
+    signal_line = np.full(len(c_arr), np.nan, dtype=np.float64)
+    signal_line[t0:] = sig_tail
+    hist = macd_line - signal_line
 
-    return pl.DataFrame(
-        {
-            "macd": macd_line,
-            "macd_signal": signal_line,
-            "macd_diff": hist,
-        }
-    )
+    return pl.DataFrame({"macd": macd_line, "macd_signal": signal_line, "macd_diff": hist})
 
 
 # ------------------------------------------------------------------------------
@@ -443,9 +427,8 @@ def compute_adx_polars(
     period: int = 14,
 ) -> pl.DataFrame:
     """
-    Computes Average Directional Index (ADX), +DI, and -DI with 100% Wilder parity.
-    Zero dependency on external 'ta' library.
-    Accepts either (pl.DataFrame) or (high, low, close).
+    Computes Average Directional Index (ADX), +DI, and -DI with canonical Wilder
+    smoothing, zero off-by-one, and NaN warmup.
     """
     if isinstance(high, pl.DataFrame):
         df = high
@@ -479,70 +462,58 @@ def compute_adx_polars(
             }
         )
 
-    close_shift = np.roll(c, 1)
-    close_shift[0] = np.nan
+    out_adx = np.full(n, np.nan, dtype=np.float64)
+    out_pdi = np.full(n, np.nan, dtype=np.float64)
+    out_ndi = np.full(n, np.nan, dtype=np.float64)
 
-    pdm = np.maximum(h, close_shift)
-    pdn = np.minimum(l, close_shift)
-    diff_dm = pdm - pdn
+    if not np.all(np.isfinite(h)) or not np.all(np.isfinite(l)) or not np.all(np.isfinite(c)):
+        return pl.DataFrame({"adx": out_adx, "adx_pos": out_pdi, "adx_neg": out_ndi})
 
-    trs_initial = np.zeros(period - 1)
-    trs_len = n - (period - 1)
-    trs = np.zeros(trs_len)
-    valid_dm = diff_dm[1:]
-    trs[0] = np.sum(valid_dm[:period])
-
-    p_float = float(period)
-    for i in range(1, trs_len - 1):
-        trs[i] = trs[i - 1] - (trs[i - 1] / p_float) + valid_dm[period - 1 + i]
+    pdm = np.maximum(h[1:], c[:-1])
+    pdn = np.minimum(l[1:], c[:-1])
+    valid_dm = pdm - pdn
 
     diff_up = h[1:] - h[:-1]
     diff_down = l[:-1] - l[1:]
+    pos = np.where((diff_up > diff_down) & (diff_up > 0.0), diff_up, 0.0)
+    neg = np.where((diff_down > diff_up) & (diff_down > 0.0), diff_down, 0.0)
 
-    pos = np.where((diff_up > diff_down) & (diff_up > 0), diff_up, 0.0)
-    neg = np.where((diff_down > diff_up) & (diff_down > 0), diff_down, 0.0)
+    p_float = float(period)
+    m = n - period
+    trs = np.zeros(m, dtype=np.float64)
+    dip = np.zeros(m, dtype=np.float64)
+    din = np.zeros(m, dtype=np.float64)
 
-    dip = np.zeros(trs_len)
-    dip[0] = np.sum(pos[:period])
-    for i in range(1, trs_len - 1):
-        dip[i] = dip[i - 1] - (dip[i - 1] / p_float) + pos[period - 1 + i]
+    trs[0] = float(np.sum(valid_dm[:period]))
+    dip[0] = float(np.sum(pos[:period]))
+    din[0] = float(np.sum(neg[:period]))
 
-    din = np.zeros(trs_len)
-    din[0] = np.sum(neg[:period])
-    for i in range(1, trs_len - 1):
-        din[i] = din[i - 1] - (din[i - 1] / p_float) + neg[period - 1 + i]
+    for i in range(1, m):
+        k_idx = period - 1 + i
+        trs[i] = trs[i - 1] - (trs[i - 1] / p_float) + valid_dm[k_idx]
+        dip[i] = dip[i - 1] - (dip[i - 1] / p_float) + pos[k_idx]
+        din[i] = din[i - 1] - (din[i - 1] / p_float) + neg[k_idx]
 
-    dip_pct = np.zeros(trs_len)
-    din_pct = np.zeros(trs_len)
-    nz = trs != 0
-    dip_pct[nz] = 100.0 * (dip[nz] / trs[nz])
-    din_pct[nz] = 100.0 * (din[nz] / trs[nz])
+    dx = np.zeros(m, dtype=np.float64)
+    for i in range(m):
+        if trs[i] > 0.0:
+            pdi = 100.0 * (dip[i] / trs[i])
+            ndi = 100.0 * (din[i] / trs[i])
+        else:
+            pdi = 0.0
+            ndi = 0.0
+        out_pdi[period + i] = pdi
+        out_ndi[period + i] = ndi
+        sum_di = pdi + ndi
+        dx[i] = (100.0 * abs(pdi - ndi) / sum_di) if sum_di > 0.0 else 0.0
 
-    dx = np.zeros(trs_len)
-    sum_di = dip_pct + din_pct
-    nz_sum = sum_di != 0
-    dx[nz_sum] = 100.0 * np.abs(dip_pct[nz_sum] - din_pct[nz_sum]) / sum_di[nz_sum]
+    adx_curr = float(np.mean(dx[:period]))
+    out_adx[2 * period - 1] = adx_curr
+    for i in range(period, m):
+        adx_curr = ((adx_curr * (p_float - 1.0)) + dx[i]) / p_float
+        out_adx[period + i] = adx_curr
 
-    adx_series = np.zeros(trs_len)
-    adx_series[period] = np.mean(dx[:period])
-    for i in range(period + 1, trs_len):
-        adx_series[i] = ((adx_series[i - 1] * (period - 1)) + dx[i - 1]) / p_float
-
-    full_adx = np.concatenate((trs_initial, adx_series))
-    full_dip = np.zeros(n)
-    full_din = np.zeros(n)
-    for i in range(1, trs_len - 1):
-        if trs[i] != 0:
-            full_dip[i + period] = 100.0 * (dip[i] / trs[i])
-            full_din[i + period] = 100.0 * (din[i] / trs[i])
-
-    return pl.DataFrame(
-        {
-            "adx": full_adx,
-            "adx_pos": full_dip,
-            "adx_neg": full_din,
-        }
-    )
+    return pl.DataFrame({"adx": out_adx, "adx_pos": out_pdi, "adx_neg": out_ndi})
 
 
 __all__ = [

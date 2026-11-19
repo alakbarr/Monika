@@ -2,7 +2,7 @@ use crate::error::{MonikaError, Result};
 use std::slice;
 
 // ============================================================================
-// Average True Range (ATR)
+// Average True Range (ATR) — Canonical Wilder with NaN Warmup
 // ============================================================================
 
 pub fn atr(highs: &[f64], lows: &[f64], closes: &[f64], period: usize) -> Result<Vec<f64>> {
@@ -10,7 +10,7 @@ pub fn atr(highs: &[f64], lows: &[f64], closes: &[f64], period: usize) -> Result
     if len != lows.len() || len != closes.len() || len < period || period == 0 {
         return Err(MonikaError::InvalidWindow);
     }
-    let mut out = vec![0.0_f64; len];
+    let mut out = vec![f64::NAN; len];
     let code = monika_atr_f64(
         highs.as_ptr(),
         lows.as_ptr(),
@@ -42,18 +42,22 @@ pub extern "C" fn monika_atr_f64(
     let closes = unsafe { slice::from_raw_parts(closes_ptr, len) };
     let out = unsafe { slice::from_raw_parts_mut(out_ptr, len) };
 
-    for i in 0..(period - 1) {
-        out[i] = 0.0;
+    for i in 0..len {
+        out[i] = f64::NAN;
     }
 
     let mut tr_sum = 0.0_f64;
-    let mut prev_atr = 0.0_f64;
+    let mut seed_valid = true;
+    let mut prev_atr = f64::NAN;
     let p_f = period as f64;
 
     for i in 0..len {
         let h = highs[i];
         let l = lows[i];
-        let tr = if i == 0 {
+        let bar_valid = h.is_finite() && l.is_finite() && (i == 0 || closes[i - 1].is_finite());
+        let tr = if !bar_valid {
+            f64::NAN
+        } else if i == 0 {
             h - l
         } else {
             let cp = closes[i - 1];
@@ -61,13 +65,26 @@ pub extern "C" fn monika_atr_f64(
         };
 
         if i < period {
-            tr_sum += tr;
+            if !tr.is_finite() {
+                seed_valid = false;
+            } else {
+                tr_sum += tr;
+            }
             if i == period - 1 {
-                prev_atr = tr_sum / p_f;
-                out[i] = prev_atr;
+                if seed_valid {
+                    prev_atr = tr_sum / p_f;
+                    out[i] = prev_atr;
+                } else {
+                    prev_atr = f64::NAN;
+                    out[i] = f64::NAN;
+                }
             }
         } else {
-            prev_atr = (prev_atr * (p_f - 1.0) + tr) / p_f;
+            if !tr.is_finite() || !prev_atr.is_finite() {
+                prev_atr = f64::NAN;
+            } else {
+                prev_atr = (prev_atr * (p_f - 1.0) + tr) / p_f;
+            }
             out[i] = prev_atr;
         }
     }
@@ -185,7 +202,7 @@ pub extern "C" fn monika_bollinger_bands_f64(
 }
 
 // ============================================================================
-// Average Directional Index (ADX)
+// Average Directional Index (ADX) — Canonical Wilder without Off-By-One & NaN Warmup
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq)]
@@ -205,9 +222,9 @@ pub fn adx(
     if len != lows.len() || len != closes.len() || len == 0 || period < 1 || len < period * 2 {
         return Err(MonikaError::InvalidWindow);
     }
-    let mut out_adx = vec![0.0_f64; len];
-    let mut out_plus_di = vec![0.0_f64; len];
-    let mut out_minus_di = vec![0.0_f64; len];
+    let mut out_adx = vec![f64::NAN; len];
+    let mut out_plus_di = vec![f64::NAN; len];
+    let mut out_minus_di = vec![f64::NAN; len];
 
     let code = monika_adx_f64(
         highs.as_ptr(),
@@ -260,17 +277,24 @@ pub extern "C" fn monika_adx_f64(
     let out_plus_di = unsafe { slice::from_raw_parts_mut(out_plus_di_ptr, len) };
     let out_minus_di = unsafe { slice::from_raw_parts_mut(out_minus_di_ptr, len) };
 
-    out_adx.fill(0.0);
-    out_plus_di.fill(0.0);
-    out_minus_di.fill(0.0);
+    out_adx.fill(f64::NAN);
+    out_plus_di.fill(f64::NAN);
+    out_minus_di.fill(f64::NAN);
+
+    if !highs.iter().all(|v| v.is_finite())
+        || !lows.iter().all(|v| v.is_finite())
+        || !closes.iter().all(|v| v.is_finite())
+    {
+        return -1;
+    }
 
     let n = len;
     let p_float = period as f64;
-    let trs_len = n - (period - 1);
+    let m = n - period; // Valid DI/DX count covering bars [period .. n - 1]
 
-    let mut valid_dm = vec![0.0; n - 1];
-    let mut pos = vec![0.0; n - 1];
-    let mut neg = vec![0.0; n - 1];
+    let mut valid_dm = vec![0.0_f64; n - 1];
+    let mut pos = vec![0.0_f64; n - 1];
+    let mut neg = vec![0.0_f64; n - 1];
 
     for k in 0..(n - 1) {
         let h = highs[k + 1];
@@ -288,13 +312,13 @@ pub extern "C" fn monika_adx_f64(
         neg[k] = if diff_down > diff_up && diff_down > 0.0 { diff_down } else { 0.0 };
     }
 
-    let mut trs = vec![0.0; trs_len];
-    let mut dip = vec![0.0; trs_len];
-    let mut din = vec![0.0; trs_len];
+    let mut trs = vec![0.0_f64; m];
+    let mut dip = vec![0.0_f64; m];
+    let mut din = vec![0.0_f64; m];
 
-    let mut sum_dm = 0.0;
-    let mut sum_pos = 0.0;
-    let mut sum_neg = 0.0;
+    let mut sum_dm = 0.0_f64;
+    let mut sum_pos = 0.0_f64;
+    let mut sum_neg = 0.0_f64;
     for k in 0..period {
         sum_dm += valid_dm[k];
         sum_pos += pos[k];
@@ -304,56 +328,41 @@ pub extern "C" fn monika_adx_f64(
     dip[0] = sum_pos;
     din[0] = sum_neg;
 
-    if trs_len > 1 {
-        for i in 1..(trs_len - 1) {
-            let dm_val = valid_dm[period - 1 + i];
-            trs[i] = trs[i - 1] - (trs[i - 1] / p_float) + dm_val;
-
-            let pos_val = pos[period - 1 + i];
-            dip[i] = dip[i - 1] - (dip[i - 1] / p_float) + pos_val;
-
-            let neg_val = neg[period - 1 + i];
-            din[i] = din[i - 1] - (din[i - 1] / p_float) + neg_val;
-        }
+    for i in 1..m {
+        let k_idx = period - 1 + i;
+        trs[i] = trs[i - 1] - (trs[i - 1] / p_float) + valid_dm[k_idx];
+        dip[i] = dip[i - 1] - (dip[i - 1] / p_float) + pos[k_idx];
+        din[i] = din[i - 1] - (din[i - 1] / p_float) + neg[k_idx];
     }
 
-    let mut dx = vec![0.0; trs_len];
-    for i in 0..trs_len {
-        let (dip_pct, din_pct) = if trs[i] != 0.0 {
+    let mut dx = vec![0.0_f64; m];
+    for i in 0..m {
+        let (pdi, ndi) = if trs[i] > 0.0 {
             (100.0 * (dip[i] / trs[i]), 100.0 * (din[i] / trs[i]))
         } else {
             (0.0, 0.0)
         };
-        let sum_di = dip_pct + din_pct;
-        dx[i] = if sum_di != 0.0 {
-            100.0 * (dip_pct - din_pct).abs() / sum_di
+        out_plus_di[period + i] = pdi;
+        out_minus_di[period + i] = ndi;
+
+        let sum_di = pdi + ndi;
+        dx[i] = if sum_di > 0.0 {
+            100.0 * (pdi - ndi).abs() / sum_di
         } else {
             0.0
         };
     }
 
-    let mut adx_series = vec![0.0; trs_len];
-    let mut sum_dx = 0.0;
+    let mut sum_dx = 0.0_f64;
     for k in 0..period {
         sum_dx += dx[k];
     }
-    adx_series[period] = sum_dx / p_float;
+    let mut adx_curr = sum_dx / p_float;
+    out_adx[2 * period - 1] = adx_curr;
 
-    for i in (period + 1)..trs_len {
-        adx_series[i] = ((adx_series[i - 1] * (p_float - 1.0)) + dx[i - 1]) / p_float;
-    }
-
-    for k in (period - 1)..n {
-        out_adx[k] = adx_series[k - (period - 1)];
-    }
-
-    if trs_len > 1 {
-        for i in 1..(trs_len - 1) {
-            if trs[i] != 0.0 && (i + period) < n {
-                out_plus_di[i + period] = 100.0 * (dip[i] / trs[i]);
-                out_minus_di[i + period] = 100.0 * (din[i] / trs[i]);
-            }
-        }
+    for i in period..m {
+        adx_curr = ((adx_curr * (p_float - 1.0)) + dx[i]) / p_float;
+        out_adx[period + i] = adx_curr;
     }
 
     0
@@ -369,9 +378,23 @@ mod tests {
         let lows = [9.0, 9.5, 10.0, 10.5, 11.0];
         let closes = [9.5, 10.5, 11.0, 11.0, 12.5];
         let res = atr(&highs, &lows, &closes, 3).unwrap();
-        assert_eq!(res[0], 0.0);
-        assert_eq!(res[1], 0.0);
+        assert!(res[0].is_nan());
+        assert!(res[1].is_nan());
         assert!(res[2] > 0.0);
+        assert!(res[4] > 0.0);
+    }
+
+    #[test]
+    fn test_adx_warmup_nan_and_bounds() {
+        let n = 40;
+        let highs: Vec<f64> = (0..n).map(|i| 101.0 + (i as f64) * 0.5).collect();
+        let lows: Vec<f64> = (0..n).map(|i| 99.0 + (i as f64) * 0.5).collect();
+        let closes: Vec<f64> = (0..n).map(|i| 100.0 + (i as f64) * 0.5).collect();
+        let res = adx(&highs, &lows, &closes, 14).unwrap();
+        assert!(res.plus_di[..14].iter().all(|v| v.is_nan()));
+        assert!(res.plus_di[14..].iter().all(|v| v.is_finite()));
+        assert!(res.adx[..27].iter().all(|v| v.is_nan()));
+        assert!(res.adx[27..].iter().all(|v| v.is_finite()));
     }
 
     #[test]

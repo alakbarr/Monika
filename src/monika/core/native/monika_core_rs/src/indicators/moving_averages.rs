@@ -71,22 +71,15 @@ pub extern "C" fn monika_sma_f64(
 // Exponential Moving Average (EMA)
 // ============================================================================
 
-/// Safe idiomatic Rust API for Exponential Moving Average.
+/// Safe idiomatic Rust API for canonical SMA-seeded Exponential Moving Average.
 pub fn ema(arr: &[f64], period: usize) -> Result<Vec<f64>> {
     if period == 0 || arr.len() < period {
         return Err(MonikaError::InvalidWindow);
     }
     let mut out = vec![f64::NAN; arr.len()];
-    let alpha = 2.0_f64 / (period as f64 + 1.0_f64);
-    let mut curr = arr[0];
-
-    for t in 1..(period - 1) {
-        curr = alpha * arr[t] + (1.0_f64 - alpha) * curr;
-    }
-
-    for t in (period - 1)..arr.len() {
-        curr = alpha * arr[t] + (1.0_f64 - alpha) * curr;
-        out[t] = curr;
+    let code = monika_ema_f64(arr.as_ptr(), arr.len(), period, out.as_mut_ptr());
+    if code != 0 {
+        return Err(MonikaError::MathError("EMA calculation failed".into()));
     }
     Ok(out)
 }
@@ -108,15 +101,31 @@ pub extern "C" fn monika_ema_f64(
         out[i] = f64::NAN;
     }
 
-    let alpha = 2.0_f64 / (period as f64 + 1.0_f64);
-    let mut curr = arr[0];
+    let p_f = period as f64;
+    let alpha = 2.0_f64 / (p_f + 1.0_f64);
 
-    for t in 1..(period - 1) {
-        curr = alpha * arr[t] + (1.0_f64 - alpha) * curr;
+    // Canonical SMA seed on the first `period` finite bars; propagate NaN strictly on non-finite input.
+    let mut seed_sum = 0.0_f64;
+    let mut seed_valid = true;
+    for i in 0..period {
+        let v = arr[i];
+        if !v.is_finite() {
+            seed_valid = false;
+            break;
+        }
+        seed_sum += v;
     }
 
-    for t in (period - 1)..len {
-        curr = alpha * arr[t] + (1.0_f64 - alpha) * curr;
+    let mut curr = if seed_valid { seed_sum / p_f } else { f64::NAN };
+    out[period - 1] = curr;
+
+    for t in period..len {
+        let v = arr[t];
+        if !v.is_finite() || !curr.is_finite() {
+            curr = f64::NAN;
+        } else {
+            curr = alpha * v + (1.0_f64 - alpha) * curr;
+        }
         out[t] = curr;
     }
     0
@@ -431,7 +440,10 @@ mod tests {
         let res = ema(&data, 3).unwrap();
         assert!(res[0].is_nan());
         assert!(res[1].is_nan());
-        assert!(res[2].is_finite());
+        // SMA-seeded: mean(10, 11, 12) = 11.0 at index 2
+        assert!((res[2] - 11.0).abs() < 1e-12);
+        // index 3: 0.5 * 13 + 0.5 * 11 = 12.0
+        assert!((res[3] - 12.0).abs() < 1e-12);
     }
 
     #[test]

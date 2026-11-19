@@ -3,9 +3,9 @@
 # ==============================================================================
 
 """
-Pure Mathematical and Statistical Indicator Functions.
-Includes moving averages, oscillators, volatility, and divergence detectors.
-Modernized with Polars vectorization and native Rust C-ABI acceleration (monika_core_rs).
+Pure Mathematical and Statistical Indicator Functions (Domain SSOT Facade).
+Includes moving averages, oscillators, volatility, Ichimoku, pivots, and divergence
+detectors backed by Polars vectorization and native Rust C-ABI acceleration.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ from monika.domain.indicators.polars_indicators import (
 
 logger = logging.getLogger("TradingAgent.Indicators")
 
+
 # ------------------------------------------------------------------
 # Pure Statistical & Volatility Functions
 # ------------------------------------------------------------------
@@ -50,7 +51,7 @@ logger = logging.getLogger("TradingAgent.Indicators")
 def compute_yang_zhang_volatility(df: pd.DataFrame, window: int = 20) -> pd.Series:
     """
     Yang-Zhang (2000) historical volatility estimator.
-    Handles overnight jump risk and open-to-close drift, ~14x more efficient than close-to-close.
+    Handles overnight jump risk and open-to-close drift with strict NaN warmup.
     """
     if df is None or len(df) < window + 1:
         return pd.Series(index=df.index if df is not None else [], dtype=float)
@@ -61,7 +62,6 @@ def compute_yang_zhang_volatility(df: pd.DataFrame, window: int = 20) -> pd.Seri
     low_p = df["low"].astype(float).clip(lower=1e-6)
     close_p = df["close"].astype(float)
 
-    # Fast-path via native Rust C-ABI kernel (monika_core_rs)
     yz_arr = yang_zhang_f64(
         open_p.to_numpy(dtype=np.float64),
         high_p.to_numpy(dtype=np.float64),
@@ -70,54 +70,32 @@ def compute_yang_zhang_volatility(df: pd.DataFrame, window: int = 20) -> pd.Seri
         n,
     )
     if yz_arr is not None:
-        # Fill warmup with 0.0 to match legacy interface contract
-        return pd.Series(np.nan_to_num(yz_arr, nan=0.0), index=df.index, dtype=float)
+        return pd.Series(yz_arr, index=df.index, dtype=float)
 
-    # Vectorized Polars fallback
-    try:
-        pl_df = pl.DataFrame(
-            {
-                "open": open_p.to_numpy(dtype=np.float64),
-                "high": high_p.to_numpy(dtype=np.float64),
-                "low": low_p.to_numpy(dtype=np.float64),
-                "close": close_p.to_numpy(dtype=np.float64),
-            }
-        )
-        yz_pl = compute_yang_zhang_polars(pl_df, window=n)
-        return pd.Series(np.nan_to_num(yz_pl.to_numpy(), nan=0.0), index=df.index, dtype=float)
-    except Exception:
-        pass
-
-    # Log components pure numpy fallback
-    log_oc = pd.Series(np.log(close_p / (open_p + 1e-12)), index=df.index)
-    log_co_prev = pd.Series(np.log(open_p / (close_p.shift(1) + 1e-12)), index=df.index)
-    log_ho = pd.Series(np.log(high_p / (open_p + 1e-12)), index=df.index)
-    log_lo = pd.Series(np.log(low_p / (open_p + 1e-12)), index=df.index)
-    log_hc = pd.Series(np.log(high_p / (close_p + 1e-12)), index=df.index)
-    log_lc = pd.Series(np.log(low_p / (close_p + 1e-12)), index=df.index)
-
-    rs = pd.Series((log_ho * log_hc + log_lo * log_lc).rolling(n).mean(), index=df.index)
-    overnight_var = pd.Series(log_co_prev.rolling(n).var(), index=df.index)
-    oc_var = pd.Series(log_oc.rolling(n).var(), index=df.index)
-
-    k = 0.34 / (1.34 + ((n + 1) / (n - 1)))
-    yz_var = pd.Series(overnight_var + (oc_var * k) + (rs * (1.0 - k)), index=df.index)
-
-    return pd.Series(yz_var.apply(lambda x: float(np.sqrt(max(0.0, x))) if pd.notna(x) else 0.0), index=df.index)
+    pl_df = pl.DataFrame(
+        {
+            "open": open_p.to_numpy(dtype=np.float64),
+            "high": high_p.to_numpy(dtype=np.float64),
+            "low": low_p.to_numpy(dtype=np.float64),
+            "close": close_p.to_numpy(dtype=np.float64),
+        }
+    )
+    yz_pl = compute_yang_zhang_polars(pl_df, window=n)
+    return pd.Series(yz_pl.to_numpy(), index=df.index, dtype=float)
 
 
 def compute_lag1_autocorrelation(close: pd.Series, window: int = 20) -> pd.Series:
     """
-    Menghitung lag-1 return autocorrelation rolling window.
-    Indikator regime: AC1 > 0 menandakan momentum/trending, AC1 < 0 mean-reverting.
+    Lag-1 return autocorrelation rolling window.
+    AC1 > 0 signals trending persistence; AC1 < 0 signals mean reversion.
     """
     if close is None or len(close) < window + 2:
         return pd.Series(index=close.index if close is not None else [], dtype=float)
 
-    returns = close.astype(float).pct_change()
+    returns = close.astype(float).pct_change(fill_method=None)
     r_lag = returns.shift(1)
-    ac1 = returns.rolling(window).corr(r_lag).fillna(0.0).clip(-1.0, 1.0)
-    return pd.Series(ac1)
+    ac1 = returns.rolling(window).corr(r_lag).clip(-1.0, 1.0)
+    return pd.Series(ac1, index=close.index, dtype=float)
 
 
 # ------------------------------------------------------------------
@@ -130,7 +108,7 @@ def compute_moving_averages(
     sma_periods: tuple[int, ...] = (20, 50, 200),
     ema_periods: tuple[int, ...] = (9, 21, 50, 200),
 ) -> dict[str, pd.Series]:
-    """Computes SMAs and EMAs for specified periods with native Rust acceleration and Polars fallback."""
+    """Computes SMAs and canonical SMA-seeded EMAs via Rust C-ABI with Polars fallback."""
     result: dict[str, pd.Series] = {}
     close_vals = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
@@ -156,7 +134,7 @@ def compute_moving_averages(
 
 
 def compute_rsi(close: pd.Series, period: int = 14) -> pd.Series:
-    """Computes RSI (Relative Strength Index) with native Rust acceleration and Polars fallback."""
+    """Computes canonical Wilder SMA-seeded RSI via Rust C-ABI with Polars fallback."""
     close_vals = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
 
@@ -175,7 +153,7 @@ def compute_stochastic(
     k_period: int = 14,
     d_period: int = 3,
 ) -> tuple[pd.Series, pd.Series]:
-    """Computes Stochastic %K and %D with native Rust acceleration and Polars fallback."""
+    """Computes Stochastic %K and %D with Rust acceleration and Polars fallback."""
     high_vals = high.to_numpy(dtype=float) if isinstance(high, pd.Series) else np.asarray(high, dtype=float)
     low_vals = low.to_numpy(dtype=float) if isinstance(low, pd.Series) else np.asarray(low, dtype=float)
     close_vals = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
@@ -186,13 +164,7 @@ def compute_stochastic(
         out_k, out_d = stoch_res
         return pd.Series(out_k, index=idx), pd.Series(out_d, index=idx)
 
-    pl_df = pl.DataFrame(
-        {
-            "high": high_vals,
-            "low": low_vals,
-            "close": close_vals,
-        }
-    )
+    pl_df = pl.DataFrame({"high": high_vals, "low": low_vals, "close": close_vals})
     stoch_df = compute_stochastic_polars(pl_df, k_period=k_period, d_period=d_period)
     return pd.Series(stoch_df["stoch_k"].to_numpy(), index=idx), pd.Series(stoch_df["stoch_d"].to_numpy(), index=idx)
 
@@ -203,7 +175,7 @@ def compute_macd(
     slow: int = 26,
     signal: int = 9,
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
-    """Computes MACD line, signal line, and histogram with native Rust acceleration and Polars fallback."""
+    """Computes MACD line, signal line, and histogram with Rust acceleration and Polars fallback."""
     close_vals = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
 
@@ -225,7 +197,7 @@ def compute_bollinger_bands(
     period: int = 20,
     std_dev: float = 2.0,
 ) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]:
-    """Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth with native Rust acceleration and Polars fallback."""
+    """Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth."""
     close_vals = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
     idx = close.index if isinstance(close, pd.Series) else None
 
@@ -233,10 +205,9 @@ def compute_bollinger_bands(
     if bb_arrs is not None:
         mavg, upper, lower = bb_arrs
         diff = upper - lower
-        safe_diff = np.where(diff != 0.0, diff, 1.0)
-        pct_b = np.where(diff != 0.0, (close_vals - lower) / safe_diff, 0.0)
-        safe_mavg = np.where(mavg != 0.0, mavg, 1.0)
-        wband = np.where(mavg != 0.0, (diff / safe_mavg) * 100.0, 0.0)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            pct_b = np.where(~np.isfinite(diff), np.nan, np.where(diff != 0.0, (close_vals - lower) / diff, 0.0))
+            wband = np.where(~np.isfinite(mavg), np.nan, np.where(mavg != 0.0, (diff / mavg) * 100.0, 0.0))
         return (
             pd.Series(upper, index=idx),
             pd.Series(mavg, index=idx),
@@ -261,7 +232,7 @@ def compute_atr(
     close: pd.Series,
     period: int = 14,
 ) -> pd.Series:
-    """Computes Average True Range with native Rust acceleration and Polars fallback."""
+    """Computes canonical Wilder ATR with Rust acceleration and Polars fallback."""
     h_arr = high.to_numpy(dtype=float) if isinstance(high, pd.Series) else np.asarray(high, dtype=float)
     l_arr = low.to_numpy(dtype=float) if isinstance(low, pd.Series) else np.asarray(low, dtype=float)
     c_arr = close.to_numpy(dtype=float) if isinstance(close, pd.Series) else np.asarray(close, dtype=float)
@@ -271,13 +242,7 @@ def compute_atr(
     if a_arr is not None:
         return pd.Series(a_arr, index=idx)
 
-    pl_df = pl.DataFrame(
-        {
-            "high": h_arr,
-            "low": l_arr,
-            "close": c_arr,
-        }
-    )
+    pl_df = pl.DataFrame({"high": h_arr, "low": l_arr, "close": c_arr})
     atr_pl = compute_atr_polars(pl_df, period=period)
     return pd.Series(atr_pl.to_numpy(), index=idx)
 
@@ -303,13 +268,7 @@ def compute_adx(
             pd.Series(r_ndi, index=idx),
         )
 
-    pl_df = pl.DataFrame(
-        {
-            "high": h_arr,
-            "low": l_arr,
-            "close": c_arr,
-        }
-    )
+    pl_df = pl.DataFrame({"high": h_arr, "low": l_arr, "close": c_arr})
     adx_pl, pdi_pl, ndi_pl = compute_adx_polars(pl_df, period=period)
     return (
         pd.Series(adx_pl.to_numpy(), index=idx),
@@ -319,9 +278,7 @@ def compute_adx(
 
 
 def compute_pivot_points(high: float, low: float, close: float, method: str = "classic") -> dict[str, Any]:
-    """
-    Menghitung Classical / Camarilla / Fibonacci / Woodie Pivot Points dari satu bar D1/W1.
-    """
+    """Computes Classical / Camarilla / Fibonacci / Woodie Pivot Points from one bar."""
     if method == "fibonacci":
         pp = (high + low + close) / 3.0
         rng = high - low
@@ -384,12 +341,10 @@ def compute_ichimoku(
     senkou_b_period: int = 52,
 ) -> dict[str, Any]:
     """
-    Menghitung komponen Ichimoku Kinko Hyo:
-    - Tenkan-sen (Conversion Line)
-    - Kijun-sen (Base Line)
-    - Senkou Span A (Leading Span A)
-    - Senkou Span B (Leading Span B)
-    - Chikou Span (Lagging Span)
+    Computes causal Ichimoku Kinko Hyo components (zero negative-shift look-ahead):
+    - Tenkan-sen, Kijun-sen
+    - Senkou Span A/B shifted forward (+kijun_period) for the current Kumo cloud
+    - Causal Chikou value (close price compared against price kijun_period bars ago)
     """
     if df is None or len(df) < senkou_b_period:
         return {"status": "unavailable"}
@@ -414,16 +369,16 @@ def compute_ichimoku(
         )
         / 2.0
     ).shift(kijun_period)
-    chikou = close.shift(-kijun_period)
+    # Causal lag reference: price kijun_period bars back relative to current close (no close.shift(-k))
+    chikou_ref_close = close.shift(kijun_period)
 
     last_close = float(close.iloc[-1])
     tk_val = float(tenkan.iloc[-1]) if pd.notna(tenkan.iloc[-1]) else None
     kj_val = float(kijun.iloc[-1]) if pd.notna(kijun.iloc[-1]) else None
     sa_val = float(senkou_a.iloc[-1]) if pd.notna(senkou_a.iloc[-1]) else None
     sb_val = float(senkou_b.iloc[-1]) if pd.notna(senkou_b.iloc[-1]) else None
-    ck_val = float(chikou.iloc[-1]) if pd.notna(chikou.iloc[-1]) else last_close
+    ck_ref = float(chikou_ref_close.iloc[-1]) if pd.notna(chikou_ref_close.iloc[-1]) else None
 
-    # Cloud position
     cloud_color = "neutral"
     price_vs_cloud = "inside"
     if sa_val is not None and sb_val is not None:
@@ -441,11 +396,12 @@ def compute_ichimoku(
         "kijun_sen": round(kj_val, 5) if kj_val is not None else None,
         "senkou_span_a": round(sa_val, 5) if sa_val is not None else None,
         "senkou_span_b": round(sb_val, 5) if sb_val is not None else None,
-        "chikou_span": round(ck_val, 5) if ck_val is not None else None,
+        "chikou_span": round(last_close, 5),
+        "chikou_above_historical_price": bool(last_close > ck_ref) if ck_ref is not None else None,
         "cloud_bias": cloud_color,
         "cloud_color": cloud_color,
         "price_vs_cloud": price_vs_cloud,
-        "tk_cross": bool(tk_val > kj_val) if (tk_val and kj_val) else None,
+        "tk_cross": bool(tk_val > kj_val) if (tk_val is not None and kj_val is not None) else None,
     }
 
 
@@ -458,14 +414,14 @@ def detect_rsi_divergence(
 ) -> dict[str, Any]:
     """
     Detect regular bullish and bearish RSI divergences:
-    - Regular Bullish: Price Lower Low, RSI Higher Low (reversal up signal)
-    - Regular Bearish: Price Higher High, RSI Lower High (reversal down signal)
+    - Regular Bullish: Price Lower Low, RSI Higher Low
+    - Regular Bearish: Price Higher High, RSI Lower High
     """
     if rsi is None:
         try:
             rsi = compute_rsi(close=close, period=14)
-        except Exception:
-            return {"divergence": "none", "strength": 0.0, "details": "RSI computation failed"}
+        except (ValueError, TypeError, KeyError) as exc:
+            return {"divergence": "none", "strength": 0.0, "details": f"RSI computation failed: {exc}"}
 
     if len(close) < 20 or len(rsi) < 20:
         return {"divergence": "none", "strength": 0.0, "details": "Insufficient data"}
@@ -478,39 +434,37 @@ def detect_rsi_divergence(
     bearish_div = False
     details = []
 
-    try:
-        min_idx_1 = sub_low.iloc[-10:].idxmin()
-        min_idx_2 = sub_low.iloc[:-10].idxmin()
-
-        price_low_1 = float(sub_low.loc[min_idx_1])
-        price_low_2 = float(sub_low.loc[min_idx_2])
+    low_recent = sub_low.iloc[-10:]
+    low_prior = sub_low.iloc[:-10]
+    if not low_recent.dropna().empty and not low_prior.dropna().empty:
+        min_idx_1 = low_recent.idxmin()
+        min_idx_2 = low_prior.idxmin()
         rsi_low_1 = float(sub_rsi.loc[min_idx_1])
         rsi_low_2 = float(sub_rsi.loc[min_idx_2])
+        if np.isfinite(rsi_low_1) and np.isfinite(rsi_low_2):
+            price_low_1 = float(sub_low.loc[min_idx_1])
+            price_low_2 = float(sub_low.loc[min_idx_2])
+            if price_low_1 < price_low_2 and rsi_low_1 > rsi_low_2 and rsi_low_1 < 50:
+                bullish_div = True
+                details.append(
+                    f"Bullish Divergence: Price Lower Low ({price_low_2:.5f} -> {price_low_1:.5f}) with RSI Higher Low ({rsi_low_2:.1f} -> {rsi_low_1:.1f})"
+                )
 
-        if price_low_1 < price_low_2 and rsi_low_1 > rsi_low_2 and rsi_low_1 < 50:
-            bullish_div = True
-            details.append(
-                f"Bullish Divergence: Price Lower Low ({price_low_2:.5f} -> {price_low_1:.5f}) with RSI Higher Low ({rsi_low_2:.1f} -> {rsi_low_1:.1f})"
-            )
-    except Exception:
-        pass
-
-    try:
-        max_idx_1 = sub_high.iloc[-10:].idxmax()
-        max_idx_2 = sub_high.iloc[:-10].idxmax()
-
-        price_high_1 = float(sub_high.loc[max_idx_1])
-        price_high_2 = float(sub_high.loc[max_idx_2])
+    high_recent = sub_high.iloc[-10:]
+    high_prior = sub_high.iloc[:-10]
+    if not high_recent.dropna().empty and not high_prior.dropna().empty:
+        max_idx_1 = high_recent.idxmax()
+        max_idx_2 = high_prior.idxmax()
         rsi_high_1 = float(sub_rsi.loc[max_idx_1])
         rsi_high_2 = float(sub_rsi.loc[max_idx_2])
-
-        if price_high_1 > price_high_2 and rsi_high_1 < rsi_high_2 and rsi_high_1 > 50:
-            bearish_div = True
-            details.append(
-                f"Bearish Divergence: Price Higher High ({price_high_2:.5f} -> {price_high_1:.5f}) with RSI Lower High ({rsi_high_2:.1f} -> {rsi_high_1:.1f})"
-            )
-    except Exception:
-        pass
+        if np.isfinite(rsi_high_1) and np.isfinite(rsi_high_2):
+            price_high_1 = float(sub_high.loc[max_idx_1])
+            price_high_2 = float(sub_high.loc[max_idx_2])
+            if price_high_1 > price_high_2 and rsi_high_1 < rsi_high_2 and rsi_high_1 > 50:
+                bearish_div = True
+                details.append(
+                    f"Bearish Divergence: Price Higher High ({price_high_2:.5f} -> {price_high_1:.5f}) with RSI Lower High ({rsi_high_2:.1f} -> {rsi_high_1:.1f})"
+                )
 
     if bullish_div and not bearish_div:
         return {"divergence": "bullish", "strength": 0.8, "details": "; ".join(details)}
@@ -530,21 +484,15 @@ def detect_macd_divergence(
     macd_hist: Optional[pd.Series] = None,
     lookback: int = 30,
 ) -> dict[str, Any]:
-    """
-    Detect regular and hidden MACD divergences (Line and Histogram):
-    - Regular Bullish: Price Lower Low, MACD Higher Low (reversal up signal)
-    - Regular Bearish: Price Higher High, MACD Lower High (reversal down signal)
-    - Hidden Bullish: Price Higher Low, MACD Lower Low (continuation up signal)
-    - Hidden Bearish: Price Lower High, MACD Higher High (continuation down signal)
-    """
+    """Detect regular and hidden MACD divergences (Line and Histogram)."""
     if macd_line is None:
         try:
             m_line, _, m_diff = compute_macd(close=close)
             macd_line = m_line
             if macd_hist is None:
                 macd_hist = m_diff
-        except Exception:
-            return {"divergence": "none", "type": "none", "strength": 0.0, "details": "MACD computation failed"}
+        except (ValueError, TypeError, KeyError) as exc:
+            return {"divergence": "none", "type": "none", "strength": 0.0, "details": f"MACD computation failed: {exc}"}
 
     if len(close) < 20 or len(macd_line) < 20:
         return {"divergence": "none", "type": "none", "strength": 0.0, "details": "Insufficient data"}
@@ -559,49 +507,47 @@ def detect_macd_divergence(
     hidden_bear = False
     details = []
 
-    try:
-        min_idx_1 = sub_low.iloc[-10:].idxmin()
-        min_idx_2 = sub_low.iloc[:-10].idxmin()
-
-        price_low_1 = float(sub_low.loc[min_idx_1])
-        price_low_2 = float(sub_low.loc[min_idx_2])
+    low_recent = sub_low.iloc[-10:]
+    low_prior = sub_low.iloc[:-10]
+    if not low_recent.dropna().empty and not low_prior.dropna().empty:
+        min_idx_1 = low_recent.idxmin()
+        min_idx_2 = low_prior.idxmin()
         macd_low_1 = float(sub_macd.loc[min_idx_1])
         macd_low_2 = float(sub_macd.loc[min_idx_2])
+        if np.isfinite(macd_low_1) and np.isfinite(macd_low_2):
+            price_low_1 = float(sub_low.loc[min_idx_1])
+            price_low_2 = float(sub_low.loc[min_idx_2])
+            if price_low_1 < price_low_2 and macd_low_1 > macd_low_2:
+                bullish_div = True
+                details.append(
+                    f"Regular Bullish MACD Divergence: Price Lower Low ({price_low_2:.5f} -> {price_low_1:.5f}) with MACD Higher Low ({macd_low_2:.5f} -> {macd_low_1:.5f})"
+                )
+            elif price_low_1 > price_low_2 and macd_low_1 < macd_low_2:
+                hidden_bull = True
+                details.append(
+                    f"Hidden Bullish MACD Divergence: Price Higher Low ({price_low_2:.5f} -> {price_low_1:.5f}) with MACD Lower Low ({macd_low_2:.5f} -> {macd_low_1:.5f})"
+                )
 
-        if price_low_1 < price_low_2 and macd_low_1 > macd_low_2:
-            bullish_div = True
-            details.append(
-                f"Regular Bullish MACD Divergence: Price Lower Low ({price_low_2:.5f} -> {price_low_1:.5f}) with MACD Higher Low ({macd_low_2:.5f} -> {macd_low_1:.5f})"
-            )
-        elif price_low_1 > price_low_2 and macd_low_1 < macd_low_2:
-            hidden_bull = True
-            details.append(
-                f"Hidden Bullish MACD Divergence: Price Higher Low ({price_low_2:.5f} -> {price_low_1:.5f}) with MACD Lower Low ({macd_low_2:.5f} -> {macd_low_1:.5f})"
-            )
-    except Exception:
-        pass
-
-    try:
-        max_idx_1 = sub_high.iloc[-10:].idxmax()
-        max_idx_2 = sub_high.iloc[:-10].idxmax()
-
-        price_high_1 = float(sub_high.loc[max_idx_1])
-        price_high_2 = float(sub_high.loc[max_idx_2])
+    high_recent = sub_high.iloc[-10:]
+    high_prior = sub_high.iloc[:-10]
+    if not high_recent.dropna().empty and not high_prior.dropna().empty:
+        max_idx_1 = high_recent.idxmax()
+        max_idx_2 = high_prior.idxmax()
         macd_high_1 = float(sub_macd.loc[max_idx_1])
         macd_high_2 = float(sub_macd.loc[max_idx_2])
-
-        if price_high_1 > price_high_2 and macd_high_1 < macd_high_2:
-            bearish_div = True
-            details.append(
-                f"Regular Bearish MACD Divergence: Price Higher High ({price_high_2:.5f} -> {price_high_1:.5f}) with MACD Lower High ({macd_high_2:.5f} -> {macd_high_1:.5f})"
-            )
-        elif price_high_1 < price_high_2 and macd_high_1 > macd_high_2:
-            hidden_bear = True
-            details.append(
-                f"Hidden Bearish MACD Divergence: Price Lower High ({price_high_2:.5f} -> {price_high_1:.5f}) with MACD Higher High ({macd_high_2:.5f} -> {macd_high_1:.5f})"
-            )
-    except Exception:
-        pass
+        if np.isfinite(macd_high_1) and np.isfinite(macd_high_2):
+            price_high_1 = float(sub_high.loc[max_idx_1])
+            price_high_2 = float(sub_high.loc[max_idx_2])
+            if price_high_1 > price_high_2 and macd_high_1 < macd_high_2:
+                bearish_div = True
+                details.append(
+                    f"Regular Bearish MACD Divergence: Price Higher High ({price_high_2:.5f} -> {price_high_1:.5f}) with MACD Lower High ({macd_high_2:.5f} -> {macd_high_1:.5f})"
+                )
+            elif price_high_1 < price_high_2 and macd_high_1 > macd_high_2:
+                hidden_bear = True
+                details.append(
+                    f"Hidden Bearish MACD Divergence: Price Lower High ({price_high_2:.5f} -> {price_high_1:.5f}) with MACD Higher High ({macd_high_2:.5f} -> {macd_high_1:.5f})"
+                )
 
     if bullish_div:
         return {"divergence": "bullish", "type": "regular", "strength": 0.85, "details": "; ".join(details)}
@@ -618,10 +564,3 @@ def detect_macd_divergence(
         "strength": 0.0,
         "details": "No MACD divergence detected across lookback window",
     }
-
-
-# ------------------------------------------------------------------
-# Pure Domain TechnicalIndicatorCalculator Class
-# ------------------------------------------------------------------
-
-_SERVICE_CLS: Optional[type] = None

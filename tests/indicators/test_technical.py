@@ -213,7 +213,9 @@ class TestTechnicalIndicatorCalculator:
         vol = compute_yang_zhang_volatility(df, window=10)
         assert isinstance(vol, pd.Series)
         assert len(vol) == 30
-        assert (vol >= 0.0).all()
+        assert vol.iloc[:10].isna().all()
+        valid_vol = vol.iloc[10:]
+        assert (valid_vol >= 0.0).all()
         # After window periods, volatility should be strictly positive
         assert (vol.iloc[11:] > 0.0).any()
 

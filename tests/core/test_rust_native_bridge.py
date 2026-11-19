@@ -348,7 +348,9 @@ class TestRustNumericalParity:
         rb._LIB_INSTANCE = None
         atr_fallback = compute_atr(high, low, close, period=14)
 
-        np.testing.assert_allclose(atr_rust.values[14:], atr_fallback.values[14:], rtol=1e-10)
+        np.testing.assert_allclose(atr_rust.values[:13], np.nan)
+        np.testing.assert_allclose(atr_fallback.values[:13], np.nan)
+        np.testing.assert_allclose(atr_rust.values[13:], atr_fallback.values[13:], rtol=1e-10)
 
     def test_bollinger_bands_parity(self, monkeypatch):
         """Verify Bollinger Bands exact parity between Rust accelerator and fallback."""
