@@ -607,14 +607,14 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
         )
         assert res_ta_arr.converged is True
 
-        # Also trigger hr_sum <= 1e-9 inside group cap projection loop
+        # Also trigger hr_sum <= 1e-9 inside group cap projection loop (infeasible total caps 0.10+0.10 < 1.0)
         res_ta_tight = opt_mv.solve_turnover_aware(
             prev_weights=None,
             max_weight=0.20,
             group_map={"EURUSD": "FOREX", "GBPUSD": "FOREX", "XAUUSD": "METALS"},
             group_caps={"FOREX": 0.10, "METALS": 0.10},
         )
-        assert res_ta_tight.converged is True
+        assert res_ta_tight.converged is False
 
     # Static convenience wrappers
     df_ret = pd.DataFrame({"EURUSD": [0.01, -0.005, 0.008, 0.002], "GBPUSD": [0.005, 0.002, -0.003, 0.006]})
@@ -627,8 +627,18 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
             cov_matrix=np.eye(2) * 0.04,
             current_weights=np.array([0.5, 0.5]),
             symbols=["EURUSD", "GBPUSD"],
+            group_caps={"USD_MAJORS": 1.0},
         ).converged
         is True
+    )
+    assert (
+        PortfolioOptimizer.turnover_aware(
+            expected_returns=np.array([0.05, 0.06]),
+            cov_matrix=np.eye(2) * 0.04,
+            current_weights=np.array([0.5, 0.5]),
+            symbols=["EURUSD", "GBPUSD"],
+        ).converged
+        is False
     )
 
     # Cover lines 36-38 (ImportError fallback for scipy.optimize) via controlled exec of try/except block
@@ -2584,7 +2594,18 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
     # line 100 (streak_policy == 'warn_and_scale' with consecutive_losses >= max_consecutive)
     gate.settings["paper_trading"]["streak_loss_policy"] = "warn_and_scale"
     loss_rows = [MagicMock(pnl_pct=-1.0, exit_reason="sl_hit"), MagicMock(pnl_pct=-1.0, exit_reason="sl_hit")]
-    assert "warn_and_scale" in (await gate._check_consecutive_losses(_MockSession(rows=loss_rows), "EURUSD"))[1]
+    ok_no_sz, reason_no_sz = await gate._check_consecutive_losses(_MockSession(rows=loss_rows), "EURUSD")
+    assert ok_no_sz is False and "without sizing payload" in reason_no_sz
+    assert (
+        "warn_and_scale"
+        in (
+            await gate._check_consecutive_losses(
+                _MockSession(rows=loss_rows),
+                "EURUSD",
+                proposed_sizing=MagicMock(metadata={"streak_scaled": True}),
+            )
+        )[1]
+    )
 
     # line 128 (auto_execute=True, consecutive_losses < max_consecutive)
     gate.settings["trading"]["auto_execute"] = True
@@ -2718,7 +2739,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
             await gate._check_bounded_mandate(
                 _MockSession(fail_execute=True), "EURUSD", MagicMock(risk_percent=1.0), as_of=1700000000.0
             )
-        )[0] is True
+        )[0] is False
     finally:
         hub_global._mandates.clear()
         hub_global._active_mandate_id = None

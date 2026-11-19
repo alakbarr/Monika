@@ -26,6 +26,20 @@ class _DummySession:
 @pytest.mark.parametrize("bad_equity", [None, 0.0, -500.0, math.nan, math.inf])
 async def test_risk_gate_proposal_rejects_missing_or_invalid_equity(bad_equity: float | None) -> None:
     gate = RiskGate(settings={"paper_trading": {"enabled": True, "initial_balance": 10000.0}})
+    if isinstance(bad_equity, float) and not math.isfinite(bad_equity):
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError):
+            TradeProposal(
+                proposal_id="p0a_eq_test",
+                symbol="EURUSD",
+                direction="buy",
+                entry_price=1.1000,
+                stop_loss=1.0950,
+                take_profit=1.1100,
+                lot_size=0.1,
+                account_equity=bad_equity,
+            )
     proposal = TradeProposal(
         proposal_id="p0a_eq_test",
         symbol="EURUSD",
@@ -34,7 +48,7 @@ async def test_risk_gate_proposal_rejects_missing_or_invalid_equity(bad_equity: 
         stop_loss=1.0950,
         take_profit=1.1100,
         lot_size=0.1,
-        account_equity=bad_equity if isinstance(bad_equity, (int, float)) else None,
+        account_equity=bad_equity if (isinstance(bad_equity, (int, float)) and math.isfinite(bad_equity)) else None,
     )
     verdict = await gate._evaluate_proposal_internal(
         session=_DummySession(),
