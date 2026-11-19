@@ -74,6 +74,10 @@ class CandleRingBuffer:
     def size(self) -> int:
         return self._size
 
+    def has_sufficient_bars(self, min_bars: int) -> bool:
+        """Returns True if the buffer contains at least min_bars."""
+        return self._size >= min_bars
+
     @property
     def latest_timestamp(self) -> Optional[int]:
         """Returns the UTC epoch second timestamp of the latest recorded bar, or None if empty."""
