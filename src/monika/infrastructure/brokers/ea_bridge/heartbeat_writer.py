@@ -117,7 +117,7 @@ class HeartbeatManager:
                     f"arming ESTOP and halting heartbeat loop: {e}"
                 )
                 try:
-                    from monika.application.agent.estop import arm_estop
+                    from monika.core.security.estop import arm_estop
 
                     arm_estop(f"Heartbeat writer failed {self._consecutive_write_failures}x: {e}")
                 except Exception:

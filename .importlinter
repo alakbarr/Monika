@@ -73,3 +73,39 @@ forbidden_modules =
     monika.infrastructure
     monika.interfaces
     monika.core.primitives.jev_primitives
+
+[importlinter:contract:8]
+name = Phase 4 Infrastructure No Application Dependency
+type = forbidden
+source_modules =
+    monika.infrastructure.database
+    monika.infrastructure.brokers
+    monika.infrastructure.graph
+    monika.infrastructure.storage
+    monika.infrastructure.network
+    monika.infrastructure.notifications
+    monika.infrastructure.catalogs
+forbidden_modules =
+    monika.application
+
+[importlinter:contract:9]
+name = Phase 4 Infrastructure No unittest.mock in Production
+type = forbidden
+source_modules =
+    monika.infrastructure.database
+    monika.infrastructure.brokers
+    monika.infrastructure.graph
+    monika.infrastructure.storage
+    monika.infrastructure.network
+    monika.infrastructure.notifications
+    monika.infrastructure.catalogs
+forbidden_modules =
+    unittest
+
+[importlinter:contract:10]
+name = Database No Direct Notifier Coupling
+type = forbidden
+source_modules =
+    monika.infrastructure.database
+forbidden_modules =
+    monika.infrastructure.notifications

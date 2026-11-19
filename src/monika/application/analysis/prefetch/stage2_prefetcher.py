@@ -668,12 +668,13 @@ class Stage2DataBundler:
             from monika.application.analysis.tools.domain.multimodal_tools import VisionImageProcessor
             from monika.application.services.technical_indicator_service import TechnicalIndicatorService
             from monika.application.analytics.chart_generator import generate_configured_workspace_chart_async
+            from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
             from monika.infrastructure.database.repositories.user_preference_repository import (
                 SqlAlchemyUserPreferenceRepository,
             )
 
             pref_repo = SqlAlchemyUserPreferenceRepository(self.executor.session)
-            workspace_config = await pref_repo.resolve_chart_workspace_config(symbol)
+            workspace_config = normalize_chart_workspace_config(await pref_repo.resolve_chart_workspace_config(symbol))
             tech_svc = TechnicalIndicatorService(self.executor.session, self.executor.settings)
             ws_summary = await tech_svc.compute_multi_tf_workspace_summary(symbol, workspace_config)
             data["user_chart_workspace"] = ws_summary

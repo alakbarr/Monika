@@ -137,12 +137,10 @@ class MT5MarketDataMixin(MT5MixinBase):
 
     async def get_latest_tick(self, symbol: str) -> Any:
         """Ambil tick terbaru (bid, ask, last, spread, time) untuk simbol tertentu."""
-        from unittest.mock import AsyncMock
-
         if not await self.ensure_connected():
             return None
 
-        if hasattr(self, "_run") and not isinstance(self._run, AsyncMock):
+        if hasattr(self, "_run"):
             return await self._run(_get_last_tick, symbol, priority=PRIORITY_STANDARD)
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, _get_last_tick, symbol)
@@ -157,9 +155,8 @@ class MT5MarketDataMixin(MT5MixinBase):
         """Ambil array ticks historis dalam rentang waktu tertentu dari MT5."""
         if not await self.ensure_connected():
             return []
-        from unittest.mock import AsyncMock
 
-        if hasattr(self, "_run") and not isinstance(self._run, AsyncMock):
+        if hasattr(self, "_run"):
             return await self._run(_copy_ticks_range, symbol, date_from, date_to, flags, priority=PRIORITY_STANDARD)
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, _copy_ticks_range, symbol, date_from, date_to, flags)
@@ -475,20 +472,22 @@ class MT5MarketDataMixin(MT5MixinBase):
                 logger.debug(f"RingBufferHub update error: {ring_err}")
 
             try:
-                from monika.application.services.market_snapshot_service import MarketSnapshotService
+                from monika.core.primitives.event_bus import BarClosedEvent, get_event_bus
 
-                MarketSnapshotService.get_instance().set_snapshot(
-                    symbol=symbol,
-                    timeframe=timeframe,
-                    timestamp=last_ts,
-                    open_=l_open,
-                    high=l_high,
-                    low=l_low,
-                    close=l_close,
-                    volume=l_vol,
+                get_event_bus().publish_nowait(
+                    BarClosedEvent(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        timestamp=last_ts,
+                        open=l_open,
+                        high=l_high,
+                        low=l_low,
+                        close=l_close,
+                        volume=l_vol,
+                    )
                 )
-            except Exception:
-                pass
+            except Exception as bus_err:
+                logger.debug(f"BarClosedEvent publish skip for {symbol}/{timeframe}: {bus_err}")
 
         if saved:
             from monika.infrastructure.database.safe_ops import safe_commit

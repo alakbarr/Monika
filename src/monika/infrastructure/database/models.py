@@ -26,6 +26,8 @@ from monika.infrastructure.database.domain_models import (
     BacktestRun,
     BacktestTrade,
     Base,
+    BenchmarkResult,
+    BenchmarkRun,
     BondYieldData,
     CandidateLesson,
     CentralBankDocument,
@@ -105,6 +107,7 @@ from monika.infrastructure.database.domain_models import (
 import monika.infrastructure.database.domain_models as _dm_pkg
 import monika.infrastructure.database.domain_models.analysis as _analysis_mod
 import monika.infrastructure.database.domain_models.base as _base_mod
+import monika.infrastructure.database.domain_models.benchmark as _benchmark_mod
 import monika.infrastructure.database.domain_models.market as _market_mod
 import monika.infrastructure.database.domain_models.memory as _memory_mod
 import monika.infrastructure.database.domain_models.news as _news_mod
@@ -204,6 +207,9 @@ __all__ = [
     "ScheduledJob",
     "JobDelivery",
     "SessionStreamIndex",
+    # Benchmark
+    "BenchmarkRun",
+    "BenchmarkResult",
 ]
 
 
@@ -221,6 +227,7 @@ class _ModelsFacadeModule(types.ModuleType):
             _news_mod,
             _memory_mod,
             _system_mod,
+            _benchmark_mod,
         ):
             if hasattr(submodule, name):
                 setattr(submodule, name, value)

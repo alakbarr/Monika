@@ -461,12 +461,15 @@ async def build_fact_sheet(session: AsyncSession, analysis_id: Any) -> Dict[str,
     # Inject user chart workspace summary and telemetry for debate agents (Wave 2)
     try:
         from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+        from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
         from monika.infrastructure.database.repositories.user_preference_repository import (
             SqlAlchemyUserPreferenceRepository,
         )
 
         ws_repo = SqlAlchemyUserPreferenceRepository(session)
-        workspace_config = await ws_repo.resolve_chart_workspace_config(analysis.symbol)
+        workspace_config = normalize_chart_workspace_config(
+            await ws_repo.resolve_chart_workspace_config(analysis.symbol)
+        )
         tech_svc = TechnicalIndicatorService(session)
         ws_summary = await tech_svc.compute_multi_tf_workspace_summary(analysis.symbol, workspace_config)
         if ws_summary and ws_summary.get("overall_bias") and ws_summary.get("formatted_report"):

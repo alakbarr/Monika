@@ -129,7 +129,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                     }
                 )
         else:
-            stmt = select(Position).where(Position.status == "open", Position.is_paper == False)  # noqa: E712
+            stmt = select(Position).where(Position.status == "open", Position.is_paper.is_(False))
             res = await session.execute(stmt)
             for pos in res.scalars().all():
                 ticket = pos.mt5_ticket or pos.id
@@ -213,7 +213,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                     }
                 )
             pos_res = await session.execute(
-                select(Position).where(Position.status == "open", Position.is_paper == True)  # noqa: E712
+                select(Position).where(Position.status == "open", Position.is_paper.is_(True))
             )
             for p in pos_res.scalars().all():
                 oid = getattr(p, "order_id", None)
@@ -222,7 +222,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 positions_list.append(_pos_dict(p, paper_flag=True))
         else:
             pos_res = await session.execute(
-                select(Position).where(Position.status == "open", Position.is_paper == False)  # noqa: E712
+                select(Position).where(Position.status == "open", Position.is_paper.is_(False))
             )
             for p in pos_res.scalars().all():
                 oid = getattr(p, "order_id", None)
@@ -319,7 +319,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 select(func.count(PaperTradeRecord.id))
                 .where(PaperTradeRecord.opened_at >= today_start)
                 .where(PaperTradeRecord.opened_at < today_end)
-                .where(PaperTradeRecord.is_pending_fill == False)  # noqa: E712
+                .where(PaperTradeRecord.is_pending_fill.is_(False))
             )
             if symbol:
                 stmt = stmt.where(PaperTradeRecord.symbol == symbol.upper().strip())
@@ -328,7 +328,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 select(func.count(Order.id)).where(Order.created_at >= today_start).where(Order.created_at < today_end)
             )
             if hasattr(Order, "is_paper"):
-                stmt = stmt.where(Order.is_paper == False)  # noqa: E712
+                stmt = stmt.where(Order.is_paper.is_(False))
             if symbol:
                 stmt = stmt.where(Order.symbol == symbol.upper().strip())
 
@@ -358,7 +358,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 select(func.count(Position.id))
                 .where(Position.opened_at >= today_start)
                 .where(Position.opened_at < today_end)
-                .where(Position.is_paper == False)  # noqa: E712
+                .where(Position.is_paper.is_(False))
             )
         ).scalar_one_or_none() or 0
         paper_today = (
@@ -366,7 +366,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 select(func.count(PaperTradeRecord.id))
                 .where(PaperTradeRecord.opened_at >= today_start)
                 .where(PaperTradeRecord.opened_at < today_end)
-                .where(PaperTradeRecord.is_pending_fill == False)  # noqa: E712
+                .where(PaperTradeRecord.is_pending_fill.is_(False))
             )
         ).scalar_one_or_none() or 0
         return int(live_today), int(paper_today)
@@ -1164,7 +1164,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
         elif is_paper is False:
             open_count_stmt = select(func.count(Position.id)).where(
                 Position.status == "open",
-                Position.is_paper == False,  # noqa: E712
+                Position.is_paper.is_(False),
             )
         else:
             open_count_stmt = select(func.count(Position.id)).where(Position.status == "open")
@@ -1425,7 +1425,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 (
                     await session.execute(
                         select(UserPreference).where(
-                            UserPreference.is_active == True,  # noqa: E712
+                            UserPreference.is_active.is_(True),
                             (UserPreference.category == "event_blacklist") | (UserPreference.key == "event_blacklist"),
                         )
                     )
@@ -1549,7 +1549,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 await session.execute(
                     select(PaperTradeRecord)
                     .where(PaperTradeRecord.status == "open")
-                    .where(PaperTradeRecord.is_pending_fill == False)  # noqa: E712
+                    .where(PaperTradeRecord.is_pending_fill.is_(False))
                     .where(PaperTradeRecord.opened_at <= now)
                 )
             )
@@ -1711,7 +1711,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
 
         stmt = select(Position).where(Position.status == "open")
         if is_paper is False:
-            stmt = stmt.where(Position.is_paper == False)  # noqa: E712
+            stmt = stmt.where(Position.is_paper.is_(False))
         pos_recs = (await session.execute(stmt)).scalars().all()
         for pos in pos_recs:
             rows.append(

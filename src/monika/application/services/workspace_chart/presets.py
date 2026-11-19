@@ -11,7 +11,9 @@ import json
 from pathlib import Path
 from typing import Any, Optional
 
-_PRESETS_PATH = Path(__file__).resolve().parents[5] / "config" / "workspace_presets.json"
+from monika.core.paths import resolve_config_path
+
+_PRESETS_PATH = resolve_config_path("workspace_presets.json")
 
 
 def _load_presets() -> dict[str, dict[str, Any]]:

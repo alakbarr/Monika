@@ -451,6 +451,22 @@ def build_application_container(
     return container
 
 
+def _on_bar_closed_snapshot(event: Any) -> None:
+    """Update MarketSnapshotService when MarketData emits BarClosedEvent."""
+    from monika.application.services.market_snapshot_service import MarketSnapshotService
+
+    MarketSnapshotService.get_instance().set_snapshot(
+        symbol=event.symbol,
+        timeframe=event.timeframe,
+        timestamp=event.timestamp,
+        open_=event.open,
+        high=event.high,
+        low=event.low,
+        close=event.close,
+        volume=event.volume,
+    )
+
+
 def ensure_risk_ports_registered(settings: dict | None = None) -> None:
     """Wire domain risk ports with application and infrastructure providers idempotently."""
     try:
@@ -574,7 +590,12 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
         register_playbook_catalog_repository(PlaybookCatalogRepository())
 
         from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+        from monika.core.primitives.event_bus import BarClosedEvent, get_event_bus
         from monika.infrastructure.providers.base_provider import BaseLLMClient
+
+        bus = get_event_bus()
+        bus.unsubscribe(BarClosedEvent, _on_bar_closed_snapshot)
+        bus.subscribe(BarClosedEvent, _on_bar_closed_snapshot)
 
         BaseLLMClient.register_agent_harness_factory(UnifiedAgentLoop)
     except Exception as e:

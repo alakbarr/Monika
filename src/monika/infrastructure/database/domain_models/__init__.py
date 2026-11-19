@@ -26,6 +26,10 @@ from monika.infrastructure.database.domain_models.base import (
     Base,
     _utcnow,
 )
+from monika.infrastructure.database.domain_models.benchmark import (
+    BenchmarkResult,
+    BenchmarkRun,
+)
 from monika.infrastructure.database.domain_models.market import (
     BondYieldData,
     CentralBankDocument,
@@ -203,4 +207,7 @@ __all__ = [
     "ScheduledJob",
     "JobDelivery",
     "SessionStreamIndex",
+    # Benchmark
+    "BenchmarkRun",
+    "BenchmarkResult",
 ]

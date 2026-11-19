@@ -10,8 +10,8 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from monika.domain.ports.risk_ports import get_default_notifier
 from monika.infrastructure.database.models import SystemConfig
-from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
 logger = logging.getLogger("TradingAgent.CostTracker")
 
@@ -383,8 +383,9 @@ class CostTracker:
         if alerts and (usage_pct < 95 and not is_daily_budget_exceeded and not is_weekly_budget_exceeded):
             msg = "[PERINGATAN] <b>DAILY API LIMIT WARNING</b>\n" + "\n".join(alerts)
             try:
-                notifier = AgentNotifier()
-                await notifier.send_critical(msg)
+                notifier = get_default_notifier()
+                if notifier is not None:
+                    await notifier.send_critical(msg)
             except Exception:
                 pass
 
@@ -397,8 +398,9 @@ class CostTracker:
             )
             logger.error(f"API budget exceeded: ${mtd_cost:.4f} / ${budget_usd:.2f}")
             try:
-                notifier = AgentNotifier()
-                await notifier.send_critical(msg)
+                notifier = get_default_notifier()
+                if notifier is not None:
+                    await notifier.send_critical(msg)
             except Exception as e:
                 logger.warning(f"Could not send budget alert: {e}")
 
@@ -430,18 +432,20 @@ class CostTracker:
                 CostTracker._cached_pause_time = now
             if is_daily_budget_exceeded and not is_monthly_budget_exceeded:
                 try:
-                    notifier = AgentNotifier()
-                    await notifier.send_critical(
-                        f"[STOP] <b>DAILY SPEND CIRCUIT BREAKER TRIPPED</b>\nDaily AI spend (${daily_cost_usd:.2f}) reached daily limit (${daily_budget_usd:.2f}). Pausing paid models; continuing with free models."
-                    )
+                    notifier = get_default_notifier()
+                    if notifier is not None:
+                        await notifier.send_critical(
+                            f"[STOP] <b>DAILY SPEND CIRCUIT BREAKER TRIPPED</b>\nDaily AI spend (${daily_cost_usd:.2f}) reached daily limit (${daily_budget_usd:.2f}). Pausing paid models; continuing with free models."
+                        )
                 except Exception:
                     pass
             elif is_weekly_budget_exceeded and not is_monthly_budget_exceeded:
                 try:
-                    notifier = AgentNotifier()
-                    await notifier.send_critical(
-                        f"[STOP] <b>WEEKLY SPEND CIRCUIT BREAKER TRIPPED</b>\nWeekly AI spend (${weekly_cost_usd:.2f}) reached weekly limit (${weekly_budget_usd:.2f}). Pausing paid models; continuing with free models."
-                    )
+                    notifier = get_default_notifier()
+                    if notifier is not None:
+                        await notifier.send_critical(
+                            f"[STOP] <b>WEEKLY SPEND CIRCUIT BREAKER TRIPPED</b>\nWeekly AI spend (${weekly_cost_usd:.2f}) reached weekly limit (${weekly_budget_usd:.2f}). Pausing paid models; continuing with free models."
+                        )
                 except Exception:
                     pass
         else:
@@ -470,8 +474,9 @@ class CostTracker:
             )
             logger.warning(f"API budget at {usage_pct:.1f}%: ${mtd_cost:.4f} / ${budget_usd:.2f}")
             try:
-                notifier = AgentNotifier()
-                await notifier.send_warning(msg)
+                notifier = get_default_notifier()
+                if notifier is not None:
+                    await notifier.send_warning(msg)
             except Exception as e:
                 logger.warning(f"Could not send budget warning: {e}")
 

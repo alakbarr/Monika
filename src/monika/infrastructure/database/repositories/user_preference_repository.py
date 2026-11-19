@@ -27,37 +27,11 @@ logger = logging.getLogger("TradingAgent.Infrastructure.UserPreferenceRepository
 CHART_WORKSPACE_CATEGORY: str = "chart_workspace"
 
 
-def _normalize_chart_workspace(raw: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """Normalize chart workspace configs against canonical workspace_chart presets."""
-    try:
-        from monika.application.services.workspace_chart.presets import (
-            normalize_chart_workspace_config as _norm_fn,
-        )
-
-        res = _norm_fn(raw)
-        if isinstance(res, dict):
-            return res
-    except ImportError, AttributeError:
-        pass
-
-    cfg = dict(raw or {})
-    cfg.setdefault("scope", "global")
-    cfg.setdefault("symbol", "")
-    cfg.setdefault("timeframe", "H1")
-    cfg.setdefault("indicators", {})
-    cfg.setdefault("overlays", {})
-    return cfg
-
-
-def normalize_chart_workspace_config(raw: Optional[dict[str, Any]] = None) -> dict[str, Any]:
-    """Normalize a chart workspace configuration dictionary, preserving scope and symbol."""
-    norm = _normalize_chart_workspace(raw)
-    if isinstance(raw, dict):
-        if "scope" in raw:
-            norm["scope"] = raw["scope"]
-        if "symbol" in raw:
-            norm["symbol"] = raw["symbol"]
-    return norm
+def _prepare_raw_chart_workspace(raw: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Return a clean shallow copy of persisted chart workspace JSON without application coupling."""
+    if not isinstance(raw, dict):
+        return {}
+    return dict(raw)
 
 
 class SqlAlchemyUserPreferenceRepository(UserPreferenceRepositoryPort):
@@ -198,7 +172,7 @@ class SqlAlchemyUserPreferenceRepository(UserPreferenceRepositoryPort):
                 user_id=user_id,
             )
             if raw_sym is not None:
-                return normalize_chart_workspace_config({**raw_sym, "scope": "symbol", "symbol": sym_upper})
+                return _prepare_raw_chart_workspace({**raw_sym, "scope": "symbol", "symbol": sym_upper})
 
         raw_global = await self.get_preference(
             category=CHART_WORKSPACE_CATEGORY,
@@ -206,27 +180,27 @@ class SqlAlchemyUserPreferenceRepository(UserPreferenceRepositoryPort):
             user_id=user_id,
         )
         if raw_global is not None:
-            return normalize_chart_workspace_config(
+            return _prepare_raw_chart_workspace(
                 {**raw_global, "scope": "global", "symbol": (symbol or "").strip().upper()}
             )
 
-        return normalize_chart_workspace_config({"scope": "global", "symbol": (symbol or "").strip().upper()})
+        return _prepare_raw_chart_workspace({"scope": "global", "symbol": (symbol or "").strip().upper()})
 
     async def get_chart_workspace_bundle(
         self,
         user_id: str = "default",
     ) -> dict[str, Any]:
-        """Return global config and all symbol override configs as a bundle."""
+        """Return raw global config and all symbol override configs as a bundle."""
         all_prefs = await self.list_preferences(CHART_WORKSPACE_CATEGORY, user_id=user_id)
         raw_global = all_prefs.get("global", {})
-        global_cfg = normalize_chart_workspace_config({**raw_global, "scope": "global", "symbol": ""})
+        global_cfg = _prepare_raw_chart_workspace({**raw_global, "scope": "global", "symbol": ""})
 
         symbol_map: dict[str, dict[str, Any]] = {}
         for key, raw_val in all_prefs.items():
             if key.lower() == "global":
                 continue
             sym = key.strip().upper()
-            symbol_map[sym] = normalize_chart_workspace_config({**raw_val, "scope": "symbol", "symbol": sym})
+            symbol_map[sym] = _prepare_raw_chart_workspace({**raw_val, "scope": "symbol", "symbol": sym})
 
         return {
             "global": global_cfg,

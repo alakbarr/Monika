@@ -302,9 +302,11 @@ class MT5ConnectionMixin(MT5MixinBase):
             if getattr(self, "mt5_fail_count", 0) > 0:
                 self.mt5_fail_count = 0
                 try:
-                    from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                    from monika.domain.ports.risk_ports import get_default_notifier
 
-                    await AgentNotifier().send_info("[OK] <b>MT5 Reconnected</b>")
+                    notifier = get_default_notifier()
+                    if notifier is not None:
+                        await notifier.send_info("[OK] <b>MT5 Reconnected</b>")
                 except Exception:
                     pass
             return True
@@ -339,15 +341,16 @@ class MT5ConnectionMixin(MT5MixinBase):
 
         if self.mt5_fail_count % 6 == 1:
             try:
-                from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+                from monika.domain.ports.risk_ports import get_default_notifier
 
-                notifier = AgentNotifier()
-                await notifier.send_critical(
-                    f"[DARURAT] <b>MT5 CONNECTION FAILED</b>\n"
-                    f"Cannot reconnect to MetaTrader5 after max attempts.\n"
-                    f"(Fail count: {self.mt5_fail_count}).\n"
-                    f"Please check MT5 terminal immediately!"
-                )
+                notifier = get_default_notifier()
+                if notifier is not None:
+                    await notifier.send_critical(
+                        f"[DARURAT] <b>MT5 CONNECTION FAILED</b>\n"
+                        f"Cannot reconnect to MetaTrader5 after max attempts.\n"
+                        f"(Fail count: {self.mt5_fail_count}).\n"
+                        f"Please check MT5 terminal immediately!"
+                    )
             except Exception as notif_err:
                 logger.error(f"Failed to send MT5 connection critical alert: {notif_err}")
         return False

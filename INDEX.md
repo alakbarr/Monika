@@ -4053,19 +4053,8 @@
 - **Top-Level Functions**:
   - `classify_api_error(exc: Exception, provider: Optional[str], model: Optional[str]) -> ClassifiedError`: Parses any exception and maps it to a canonical ClassifiedError.
 
-#### `estop.py` - *Emergency Stop (ESTOP) File-Level Sentinel System.*
+#### `estop.py` - *Backward-compatible application facade for :mod:`monika.core.security.estop`.*
 - **Path**: [`src/monika/application/agent/estop.py`](src/monika/application/agent/estop.py)
-- **Classes**:
-  - `class ESTOPActiveError(Exception)`: Raised when an operation is rejected because ESTOP is armed.
-    - `__init__(message: str, reason: str)`
-- **Top-Level Functions**:
-  - `get_estop_file_path() -> Path`: Resolve authoritative path to the ESTOP sentinel file.
-  - `get_estop_candidate_paths() -> list[Path]`: Returns all potential sentinel paths checked for ESTOP state.
-  - `is_estop_active() -> bool`: Checks if the emergency stop sentinel file exists.
-  - `get_estop_details() -> Optional[Dict[str, Any]]`: Retrieve metadata stored in the ESTOP sentinel file, if present.
-  - `arm_estop(reason: str, actor: str) -> Path`: Arms the emergency stop sentinel file atomically.
-  - `disarm_estop() -> bool`: Disarms the emergency stop by removing all sentinel files.
-  - `check_estop_or_raise(action_label: str)`: Convenience assertion: raises ESTOPActiveError if ESTOP is armed.
 
 #### `moa_alternation.py` - *Reactive same-role message alternation merger for MoA and multi-turn LLM requests.*
 - **Path**: [`src/monika/application/agent/moa_alternation.py`](src/monika/application/agent/moa_alternation.py)
@@ -8828,11 +8817,8 @@
   - `async latest_user_message(session: AsyncSession) -> str | None`
   - `entry_context(analysis: AssetAnalysis) -> dict`
 
-#### `db_models.py`
+#### `db_models.py` - *Backward-compatible application re-export for benchmark ORM models.*
 - **Path**: [`src/monika/application/benchmark/db_models.py`](src/monika/application/benchmark/db_models.py)
-- **Classes**:
-  - `class BenchmarkRun(Base)`
-  - `class BenchmarkResult(Base)`
 
 #### `deterministic.py` - *Check objektif & reproducible -- independen dari LLM judge -- dihitung*
 - **Path**: [`src/monika/application/benchmark/deterministic.py`](src/monika/application/benchmark/deterministic.py)
@@ -12525,9 +12511,7 @@
     - `async delete_preference(category: str, key: str, user_id: str) -> bool` - *Delete matching preference row(s) or deactivate them, flushing changes.*
     - `async list_preferences(category: str, user_id: str) -> dict[str, dict[str, Any]]` - *List all active preferences within a category.*
     - `async resolve_chart_workspace_config(symbol: Optional[str], user_id: str) -> dict[str, Any]` - *Resolve effective chart workspace configuration for symbol or fallback to global.*
-    - `async get_chart_workspace_bundle(user_id: str) -> dict[str, Any]` - *Return global config and all symbol override configs as a bundle.*
-- **Top-Level Functions**:
-  - `normalize_chart_workspace_config(raw: Optional[dict[str, Any]]) -> dict[str, Any]`: Normalize a chart workspace configuration dictionary, preserving scope and symbol.
+    - `async get_chart_workspace_bundle(user_id: str) -> dict[str, Any]` - *Return raw global config and all symbol override configs as a bundle.*
 
 ### Folder: `src/monika/infrastructure/graph` <a id="folder-srcmonikainfrastructuregraph"></a>
 

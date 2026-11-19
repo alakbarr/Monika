@@ -314,16 +314,8 @@ async def cleanup_old_data(
         except Exception as part_err:
             logger.debug(f"Partition cleanup skip: {part_err}")
 
-        # ---- Cognitive Macro Chronicle Consolidation & Lifecycle ----
-        try:
-            from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
-
-            cw = ChronicleWriter(settings)
-            chronicle_res = await cw.maintain_chronicle_lifecycle(session, as_of=now)
-            if isinstance(chronicle_res, dict) and chronicle_res.get("status") == "success":
-                logger.info(f"MarketChronicle weekly consolidation successful: {chronicle_res.get('stats')}")
-        except Exception as chron_err:
-            logger.debug(f"MarketChronicle lifecycle maintenance skip: {chron_err}")
+        # Macro Chronicle lifecycle maintenance now executes in application scheduler
+        # right after cleanup_old_data() to preserve infrastructure -> application boundaries.
 
         # ---- LangGraph Checkpointer Disk Database Pruning ----
         try:
@@ -543,15 +535,7 @@ async def reset_paper_trading_history(
     try:
         # 1. Kumpulkan data untuk dicadangkan
         paper_trades = (await session.execute(select(PaperTradeRecord))).scalars().all()
-        positions = (
-            (
-                await session.execute(
-                    select(Position).where(Position.is_paper == True)  # noqa: E712
-                )
-            )
-            .scalars()
-            .all()
-        )
+        positions = (await session.execute(select(Position).where(Position.is_paper.is_(True)))).scalars().all()
 
         paper_analysis_ids = [p.analysis_id for p in paper_trades if p.analysis_id is not None]
         for pos in positions:
@@ -732,9 +716,7 @@ async def reset_paper_trading_history(
                 .values(position_id=None)
             )
 
-        res_pos = await session.execute(
-            delete(Position).where(Position.is_paper == True)  # noqa: E712
-        )
+        res_pos = await session.execute(delete(Position).where(Position.is_paper.is_(True)))
         summary["positions_deleted"] = getattr(res_pos, "rowcount", 0) or len(positions)
 
         if signal_conds:

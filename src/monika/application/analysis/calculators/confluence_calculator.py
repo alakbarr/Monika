@@ -488,12 +488,13 @@ async def calculate_confluence(
     ws_eval_result = None
     try:
         from monika.application.services.workspace_chart import evaluate_workspace_indicators
+        from monika.application.services.workspace_chart.presets import normalize_chart_workspace_config
         from monika.infrastructure.database.repositories.user_preference_repository import (
             SqlAlchemyUserPreferenceRepository,
         )
 
         ws_repo = SqlAlchemyUserPreferenceRepository(session)
-        workspace_config = await ws_repo.resolve_chart_workspace_config(symbol)
+        workspace_config = normalize_chart_workspace_config(await ws_repo.resolve_chart_workspace_config(symbol))
         ws_tf = str(workspace_config.get("timeframe", "H4")).upper()
 
         ws_ohlcv_stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == ws_tf)

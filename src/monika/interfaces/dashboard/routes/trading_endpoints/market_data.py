@@ -337,10 +337,23 @@ async def get_chart_workspace_config_bundle(
 ) -> dict[str, Any]:
     """Retrieve saved global and per-symbol chart workspace configurations with preset definitions."""
     repo = SqlAlchemyUserPreferenceRepository(session)
-    bundle = await repo.get_chart_workspace_bundle()
+    raw_bundle = await repo.get_chart_workspace_bundle()
+    raw_global = raw_bundle.get("global", {})
+    global_cfg = {
+        **normalize_chart_workspace_config(raw_global),
+        **({"scope": raw_global["scope"]} if "scope" in raw_global else {"scope": "global"}),
+        **({"symbol": raw_global["symbol"]} if "symbol" in raw_global else {"symbol": ""}),
+    }
+    symbol_map: dict[str, dict[str, Any]] = {}
+    for sym_key, sym_raw in (raw_bundle.get("symbols") or {}).items():
+        symbol_map[sym_key] = {
+            **normalize_chart_workspace_config(sym_raw),
+            "scope": sym_raw.get("scope", "symbol") if isinstance(sym_raw, dict) else "symbol",
+            "symbol": sym_raw.get("symbol", sym_key) if isinstance(sym_raw, dict) else sym_key,
+        }
     return {
-        "global": bundle["global"],
-        "symbols": bundle["symbols"],
+        "global": global_cfg,
+        "symbols": symbol_map,
         "presets": CHART_WORKSPACE_PRESETS,
         "updated_at": datetime.now(UTC).isoformat(),
     }
@@ -397,7 +410,12 @@ async def get_chart_workspace(
     """
     sym = symbol.strip().upper().replace("/", "")
     repo = SqlAlchemyUserPreferenceRepository(session)
-    workspace_config = await repo.resolve_chart_workspace_config(sym)
+    raw_ws_cfg = await repo.resolve_chart_workspace_config(sym)
+    workspace_config = {
+        **normalize_chart_workspace_config(raw_ws_cfg),
+        **({"scope": raw_ws_cfg["scope"]} if "scope" in raw_ws_cfg else {}),
+        **({"symbol": raw_ws_cfg["symbol"]} if "symbol" in raw_ws_cfg else {}),
+    }
 
     tf = (timeframe or workspace_config.get("timeframe") or "H4").strip().upper()
     if tf not in _TF_DURATION_MAP:

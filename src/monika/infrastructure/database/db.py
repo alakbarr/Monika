@@ -575,46 +575,12 @@ async def transactional_advisory_lock(
         else int(lock_key)
     )
 
-    is_mock = False
-    try:
-        from unittest.mock import AsyncMock, MagicMock
-
-        if isinstance(session, (AsyncMock, MagicMock)) or isinstance(bind, (AsyncMock, MagicMock)):
-            is_mock = True
-    except ImportError:
-        pass
-
-    if is_mock and dialect_name == "postgresql":
-        acquired = False
-        try:
-            res = await session.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": numeric_key})
-            val = res.scalar() if hasattr(res, "scalar") else None
-            acquired = bool(val) if val is not None else True
-        except Exception as e:
-            logger.critical(
-                f"[DB] PostgreSQL advisory lock mock failed with error: {e}. BLOCKING execution (Fail-Closed)."
-            )
-            acquired = False
-
-        if not acquired:
-            yield False
-            return
-
-        try:
-            yield True
-        finally:
-            try:
-                await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": numeric_key})
-            except Exception:
-                pass
-        return
-
     if dialect_name == "postgresql":
         acquired = False
         try:
             res = await session.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": numeric_key})
             val = res.scalar() if hasattr(res, "scalar") else None
-            acquired = bool(val) if val is not None else True
+            acquired = val is True
             if not acquired:
                 logger.warning(
                     f"[DB] Could not acquire PostgreSQL transaction-scoped advisory lock {numeric_key} (concurrent execution active)."

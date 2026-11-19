@@ -910,6 +910,18 @@ class GraphCycleScheduler(CycleScheduler):
                 async with get_session() as session:
                     await cleanup_old_data(session, settings=self.settings)
                 logger.debug("Post-cycle DB cleanup completed")
+
+                # Maintain Macro Chronicle lifecycle in application layer post-cleanup
+                try:
+                    from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
+
+                    cw = ChronicleWriter(self.settings)
+                    async with get_session() as chron_session:
+                        chron_res = await cw.maintain_chronicle_lifecycle(chron_session)
+                        if isinstance(chron_res, dict) and chron_res.get("status") == "success":
+                            logger.info(f"MarketChronicle lifecycle consolidation successful: {chron_res.get('stats')}")
+                except Exception as chron_err:
+                    logger.debug(f"MarketChronicle lifecycle maintenance skip: {chron_err}")
                 try:
                     await run_post_cleanup_maintenance()
                     logger.debug("Post-cycle DB autocommit maintenance completed")
