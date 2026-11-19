@@ -246,3 +246,6 @@ class RegimeClassifier:
             return False, msg
 
         return True, f"Trade permitted under {env.regime.value}"
+
+
+MacroRegimeClassifier = RegimeClassifier

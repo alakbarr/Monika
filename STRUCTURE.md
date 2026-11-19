@@ -1045,7 +1045,6 @@ Monika/
 │       │   │   ├── order.py
 │       │   │   ├── order_status.py
 │       │   │   ├── position.py
-│       │   │   ├── snapshots.py
 │       │   │   └── trade_trigger.py
 │       │   ├── execution/
 │       │   │   ├── __init__.py
@@ -1959,7 +1958,9 @@ Monika/
 │       │   │   └── worktree_manager.py
 │       │   ├── storage/
 │       │   │   ├── __init__.py
+│       │   │   ├── crypto_audit_ledger.py
 │       │   │   ├── journal_helper.py
+│       │   │   ├── pending_action.py
 │       │   │   ├── playbook_catalog_repository.py
 │       │   │   └── spill_store.py
 │       │   └── __init__.py
@@ -2914,6 +2915,7 @@ Monika/
 │   │   ├── test_subsystem5_risk_and_dom.py
 │   │   ├── test_timesfm_decoupled_risk_gate.py
 │   │   ├── test_trade_proposal.py
+│   │   ├── test_w3d_fortress_security.py
 │   │   └── test_weekly_drawdown_source.py
 │   ├── scheduler/
 │   │   ├── __init__.py
@@ -3504,4 +3506,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 307 | **Total Tracked Files**: 3167
+**Total Tracked Directories**: 307 | **Total Tracked Files**: 3169

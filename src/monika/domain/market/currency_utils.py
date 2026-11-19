@@ -9,7 +9,7 @@ Digunakan secara terpusat oleh RiskGate, ExecutionService, Schedulers, dan Analy
 
 from typing import Tuple
 
-SYMBOL_CURRENCIES: dict[str, Tuple[str, str]] = {
+SYMBOL_CURRENCIES: dict[str, Tuple[str, ...]] = {
     "XAUUSD": ("XAU", "USD"),
     "XAGUSD": ("XAG", "USD"),
     "EURUSD": ("EUR", "USD"),
@@ -24,9 +24,10 @@ SYMBOL_CURRENCIES: dict[str, Tuple[str, str]] = {
     "XBRUSD": ("OIL", "USD"),
     "BTCUSD": ("BTC", "USD"),
     "ETHUSD": ("ETH", "USD"),
-    "US30": ("USD", "USD"),
-    "USTEC": ("USD", "USD"),
-    "US500": ("USD", "USD"),
+    "SOLUSD": ("SOL", "USD"),
+    "US30": ("USD",),
+    "USTEC": ("USD",),
+    "US500": ("USD",),
 }
 
 
@@ -41,7 +42,7 @@ def get_symbol_currencies(symbol: str) -> Tuple[str, ...]:
         get_symbol_currencies("XTIUSD") -> ("OIL", "USD")
         get_symbol_currencies("GOLD")   -> ("XAU", "USD")
         get_symbol_currencies("USDCAD") -> ("USD", "CAD")
-        get_symbol_currencies("USTEC")  -> ("USD", "USD")
+        get_symbol_currencies("USTEC")  -> ("USD",)
         get_symbol_currencies("UNKNOWN")-> ("USD",)
     """
     from monika.domain.market.instrument_identity import (

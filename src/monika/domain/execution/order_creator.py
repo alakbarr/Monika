@@ -76,7 +76,9 @@ class OrderCreator:
         order_cls = cls.get_order_class()
         extra_kwargs: dict[str, Any] = {}
         if is_paper is not None:
-            extra_kwargs["is_paper"] = is_paper
+            extra_kwargs["is_paper"] = bool(is_paper)
+        else:
+            extra_kwargs["is_paper"] = True
         if source_strategy_id is not None:
             extra_kwargs["source_strategy_id"] = source_strategy_id
         if decision_source is not None:

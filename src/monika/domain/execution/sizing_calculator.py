@@ -50,20 +50,33 @@ class SizingCalculator:
         symbol: Optional[str] = None,
     ) -> float:
         """Computes slippage in pips between expected entry and filled price."""
+        try:
+            exp_f = float(expected_price)
+            exec_f = float(executed_price)
+        except TypeError, ValueError:
+            raise ValueError(
+                f"Cannot compute slippage: expected_price and executed_price must be numeric "
+                f"(got expected={expected_price!r}, executed={executed_price!r})"
+            ) from None
+        if not (math.isfinite(exp_f) and exp_f > 0 and math.isfinite(exec_f) and exec_f > 0):
+            raise ValueError(
+                f"Cannot compute slippage: expected_price and executed_price must be finite and > 0 "
+                f"(got expected={expected_price!r}, executed={executed_price!r})"
+            )
         sz = pip_size
         if sz is None and symbol:
             try:
                 from monika.domain.market.instrument_identity import resolve_instrument_identity
 
                 sz = resolve_instrument_identity(symbol).pip_size
-            except Exception:
+            except KeyError, ValueError, RuntimeError:
                 sz = None
         if sz is None and point_size is not None:
             sz = point_size
-        if sz is None or sz <= 0:
+        if sz is None or not math.isfinite(float(sz)) or float(sz) <= 0:
             raise ValueError(
-                f"Cannot compute slippage: valid pip_size, point_size, or symbol is required "
+                f"Cannot compute slippage: valid finite pip_size, point_size, or symbol is required "
                 f"(got pip_size={pip_size}, point_size={point_size}, symbol={symbol})"
             )
-        diff = abs(executed_price - expected_price)
-        return round(diff / sz, 2)
+        diff = abs(exec_f - exp_f)
+        return round(diff / float(sz), 2)

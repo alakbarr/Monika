@@ -25,10 +25,18 @@ class _RiskGateMixinBase:
     if TYPE_CHECKING:
         settings: Dict[str, Any]
         max_daily_drawdown_pct: float
+        max_weekly_drawdown_pct: float
+        max_portfolio_heat_pct: float
         max_concurrent: int
+        max_daily_trades: int
+        us_equity_max_concurrent: int
+        metals_max_concurrent: int
+        metals_risk_multiplier: float
+        slot_decay_weights: list[float]
         correlation_limit: int
         news_window_minutes: int
         max_risk_pct: float
+        dry_run: bool
         _mt5: Any
         _data_provider: Any
         _pending_auto_unpause: Optional[Dict[str, Any]]

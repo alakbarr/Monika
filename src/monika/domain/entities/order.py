@@ -10,11 +10,12 @@ Pure domain representation of an execution order, isolated from ORM mapping.
 
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import datetime
 from typing import Any, Dict, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 import monika.core.primitives.clock as clock
 from monika.domain.entities.order_status import (
@@ -44,11 +45,23 @@ class OrderEntity(BaseModel):
     intent_committed_at: Optional[datetime] = None
     settlement_committed_at: Optional[datetime] = None
     mt5_ticket: Optional[int] = None
-    is_paper: Optional[bool] = None
+    is_paper: bool = True
     source_strategy_id: Optional[str] = None
     decision_source: Optional[str] = None
     created_at: datetime = Field(default_factory=clock.now)
     updated_at: datetime = Field(default_factory=clock.now)
+
+    @model_validator(mode="after")
+    def validate_invariants(self) -> OrderEntity:
+        if not math.isfinite(self.requested_volume) or self.requested_volume <= 0:
+            raise ValueError(f"Order requested_volume must be finite and > 0, got {self.requested_volume}")
+        if not math.isfinite(self.requested_price) or self.requested_price < 0:
+            raise ValueError(f"Order requested_price must be finite and >= 0, got {self.requested_price}")
+        if self.requested_price == 0.0 and self.order_type.upper() != "MARKET":
+            raise ValueError(f"requested_price must be > 0 for {self.order_type} orders")
+        if self.direction.upper() not in ("BUY", "SELL"):
+            raise ValueError(f"Order direction must be BUY or SELL, got {self.direction}")
+        return self
 
     @property
     def is_terminal(self) -> bool:
@@ -129,7 +142,10 @@ class OrderEntity(BaseModel):
         """Create domain OrderEntity from ORM model or compatible object."""
         if isinstance(obj, cls):
             return obj
-        return cls.model_validate(obj, from_attributes=True)
+        ent = cls.model_validate(obj, from_attributes=True)
+        if getattr(obj, "is_paper", None) is None:
+            ent.is_paper = False
+        return ent
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert entity to a plain dictionary."""

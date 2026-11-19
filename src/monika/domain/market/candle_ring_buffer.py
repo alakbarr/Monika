@@ -17,6 +17,7 @@ strategies, indicators, and risk guards:
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import math
 import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -96,7 +97,7 @@ class CandleRingBuffer:
 
     def append_or_update(
         self,
-        timestamp: Union[int, float, datetime],
+        timestamp: Union[int, float, datetime, str],
         open_: float,
         high: float,
         low: float,
@@ -105,24 +106,48 @@ class CandleRingBuffer:
     ) -> None:
         """
         Appends a new candle or updates the latest candle in-place if timestamps match.
-        This seamlessly handles forming candles that receive tick updates before closing.
+        Rejects non-finite/non-positive prices, negative volume, invalid timestamps,
+        and strictly out-of-order historical timestamps.
         """
         ts_sec = self._normalize_timestamp(timestamp)
+        if ts_sec <= 0:
+            raise ValueError(f"Candle timestamp must be positive Unix seconds, got {ts_sec}")
+        if not (
+            math.isfinite(open_)
+            and math.isfinite(high)
+            and math.isfinite(low)
+            and math.isfinite(close)
+            and math.isfinite(volume)
+        ):
+            raise ValueError("Candle OHLCV values must be finite")
+        if open_ <= 0 or high <= 0 or low <= 0 or close <= 0 or volume < 0 or high < low:
+            raise ValueError(f"Invalid candle OHLCV values: o={open_}, h={high}, l={low}, c={close}, v={volume}")
+
         with self._lock:
+            last_ts = self.latest_timestamp
+            if last_ts is not None and ts_sec < last_ts:
+                raise ValueError(f"Out-of-order candle timestamp {ts_sec} < latest {last_ts}")
+
             if self._native_buf is not None:
-                self._native_buf.append_or_update(ts_sec, open_, high, low, close, volume)
+                effective_vol = float(volume)
+                if last_ts is not None and last_ts == ts_sec and effective_vol == 0.0:
+                    existing = np.empty(1, dtype=CANDLE_DTYPE)
+                    if self._native_buf.get_latest_candles(1, existing) == 1:
+                        effective_vol = float(existing["volume"][0])
+                self._native_buf.append_or_update(ts_sec, open_, high, low, close, effective_vol)
                 self._size = self._native_buf.size()
                 return
 
             if self._size > 0:
                 last_idx = (self._write_idx - 1) % self.capacity
-                last_ts = int(self._buffer["timestamp"][last_idx])
-                if last_ts == ts_sec:
-                    # In-place update of current forming bar
+                last_buf_ts = int(self._buffer["timestamp"][last_idx])
+                if last_buf_ts == ts_sec:
+                    # In-place update of current forming bar; preserve positive volume on zero-volume ticks
                     self._buffer["high"][last_idx] = max(self._buffer["high"][last_idx], high)
                     self._buffer["low"][last_idx] = min(self._buffer["low"][last_idx], low)
                     self._buffer["close"][last_idx] = close
-                    self._buffer["volume"][last_idx] = volume
+                    if volume > 0.0:
+                        self._buffer["volume"][last_idx] = max(float(self._buffer["volume"][last_idx]), volume)
                     return
 
             # Append new bar
@@ -262,21 +287,28 @@ class CandleRingBuffer:
     @staticmethod
     def _normalize_timestamp(ts: Union[int, float, datetime, str]) -> int:
         if isinstance(ts, (int, float)):
+            if not math.isfinite(ts) or ts <= 0:
+                raise ValueError(f"Invalid numeric candle timestamp: {ts!r}")
             return int(ts)
         if isinstance(ts, datetime):
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=timezone.utc)
-            return int(ts.timestamp())
+            val = int(ts.timestamp())
+            if val <= 0:
+                raise ValueError(f"Invalid datetime candle timestamp: {ts!r}")
+            return val
         if isinstance(ts, str):
             try:
                 dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
                 return int(dt.timestamp())
-            except Exception:
-                p_ts = pd.to_datetime(ts, utc=True)
+            except ValueError:
+                p_ts = pd.to_datetime(ts, utc=True, errors="coerce")
                 if isinstance(p_ts, pd.Timestamp) and not pd.isna(p_ts):
                     return int(p_ts.timestamp())
-                return 0
-        return int(ts)
+                raise ValueError(f"Unparseable candle timestamp string: {ts!r}") from None
+        raise ValueError(f"Unsupported candle timestamp type: {type(ts).__name__}")
 
 
 class RingBufferHub:
@@ -325,6 +357,13 @@ class RingBufferHub:
         with self._hub_lock:
             return key in self._buffers and self._buffers[key].size > 0
 
+    def get_buffer_size(self, symbol: str, timeframe: str) -> int:
+        """Return buffered candle count in O(1) without allocating a new buffer."""
+        key = (symbol.upper(), timeframe.upper())
+        with self._hub_lock:
+            buf = self._buffers.get(key)
+            return buf.size if buf is not None else 0
+
     def update_from_ohlcv_rows(self, symbol: str, timeframe: str, rows: Sequence[Any]) -> int:
         """Seed or append OHLCV records to the ring buffer."""
         buf = self.get_buffer(symbol, timeframe)
@@ -340,11 +379,19 @@ class RingBufferHub:
     ) -> None:
         """
         Updates the forming bar across fast timeframes (M1, M5, M15) on tick reception.
+        Rejects non-finite or non-positive prices and out-of-order stale ticks.
         """
         sym = symbol.upper()
         now_dt = timestamp or datetime.now(timezone.utc)
-        curr_price = last or ((bid + ask) / 2.0 if bid > 0 and ask > 0 else (bid or ask))
-        if curr_price <= 0.0:
+        if last is not None and math.isfinite(last) and last > 0.0:
+            curr_price = float(last)
+        elif math.isfinite(bid) and math.isfinite(ask) and bid > 0.0 and ask > 0.0:
+            curr_price = (float(bid) + float(ask)) / 2.0
+        elif math.isfinite(bid) and bid > 0.0:
+            curr_price = float(bid)
+        elif math.isfinite(ask) and ask > 0.0:
+            curr_price = float(ask)
+        else:
             return
 
         with self._hub_lock:
@@ -355,6 +402,9 @@ class RingBufferHub:
                     # Compute bucket timestamp
                     bucket_sec = 60 if tf == "M1" else (300 if tf == "M5" else 900)
                     ts_bucket = (int(now_dt.timestamp()) // bucket_sec) * bucket_sec
+                    latest_ts = buf.latest_timestamp
+                    if latest_ts is not None and ts_bucket < latest_ts:
+                        continue
                     buf.append_or_update(
                         timestamp=ts_bucket,
                         open_=curr_price,

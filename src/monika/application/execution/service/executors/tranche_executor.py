@@ -165,6 +165,7 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                 requested_price=float(entry_price),
                 requested_volume=float(lots),
                 analysis_id=analysis.id,
+                is_paper=self.dry_run,
             )
             order.replay_policy = "never"
             session.add(order)

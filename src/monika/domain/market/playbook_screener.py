@@ -16,7 +16,20 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol, Set, Tuple
+
+import pandas as pd
+
 from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
+from monika.domain.indicators.classic import (
+    compute_atr as canonical_compute_atr,
+    compute_bollinger_bands as canonical_compute_bollinger_bands,
+    compute_moving_averages as canonical_compute_moving_averages,
+    compute_rsi as canonical_compute_rsi,
+    compute_stochastic as canonical_compute_stochastic,
+)
+from monika.domain.indicators.workspace_indicators import (
+    compute_donchian_channels as canonical_compute_donchian_channels,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +273,7 @@ class PlaybookScreener:
 
     @classmethod
     def compute_atr(cls, bars: List[Dict[str, Any]], period: int = 14) -> Optional[float]:
-        """Compute Wilder's ATR over OHLCV bars; returns None when inputs are missing or non-positive."""
+        """Compute Wilder's ATR using canonical domain indicators; returns None if missing or non-positive."""
         if not bars:
             return None
         if len(bars) < period + 1:
@@ -268,66 +281,46 @@ class PlaybookScreener:
             val = float(sum(ranges) / len(ranges)) if ranges else 0.0
             return val if math.isfinite(val) and val > 0 else None
 
-        tr_list: List[float] = []
-        for i in range(1, len(bars)):
-            h = float(bars[i].get("high", 0.0))
-            l = float(bars[i].get("low", 0.0))
-            prev_c = float(bars[i - 1].get("close", 0.0))
-            tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
-            tr_list.append(tr)
-
-        if not tr_list:
-            return None
-
-        # Initial SMA
-        atr = sum(tr_list[:period]) / float(period)
-        # Wilder smoothing
-        for tr in tr_list[period:]:
-            atr = (atr * (period - 1) + tr) / float(period)
-
-        val = float(atr)
-        return val if math.isfinite(val) and val > 0 else None
+        highs = pd.Series([float(b.get("high", 0.0)) for b in bars], dtype=float)
+        lows = pd.Series([float(b.get("low", 0.0)) for b in bars], dtype=float)
+        closes = pd.Series([float(b.get("close", 0.0)) for b in bars], dtype=float)
+        atr_series = canonical_compute_atr(highs, lows, closes, period=period)
+        if not atr_series.empty:
+            val = float(atr_series.iloc[-1])
+            if math.isfinite(val) and val > 0:
+                return val
+        return None
 
     @classmethod
     def compute_ema(cls, values: List[float], period: int) -> float:
-        """Compute Exponential Moving Average."""
+        """Compute Exponential Moving Average via canonical domain indicators."""
         if not values:
             return 0.0
         if len(values) < period:
             return float(sum(values) / len(values))
-        k = 2.0 / (period + 1.0)
-        ema = float(sum(values[:period]) / period)
-        for v in values[period:]:
-            ema = (v * k) + (ema * (1.0 - k))
-        return float(ema)
+        ma_map = canonical_compute_moving_averages(
+            pd.Series(values, dtype=float),
+            sma_periods=(),
+            ema_periods=(period,),
+        )
+        ema_series = ma_map.get(f"EMA_{period}")
+        if ema_series is not None and not ema_series.empty:
+            val = float(ema_series.iloc[-1])
+            if math.isfinite(val):
+                return val
+        return float(sum(values) / len(values))
 
     @classmethod
     def compute_rsi(cls, closes: List[float], period: int = 14) -> float:
-        """Compute Relative Strength Index."""
+        """Compute Relative Strength Index via canonical domain indicators."""
         if len(closes) < period + 1:
             return 50.0
-        gains: List[float] = []
-        losses: List[float] = []
-        for i in range(1, len(closes)):
-            diff = closes[i] - closes[i - 1]
-            if diff >= 0:
-                gains.append(diff)
-                losses.append(0.0)
-            else:
-                gains.append(0.0)
-                losses.append(abs(diff))
-
-        avg_gain = sum(gains[:period]) / float(period)
-        avg_loss = sum(losses[:period]) / float(period)
-
-        for i in range(period, len(gains)):
-            avg_gain = (avg_gain * (period - 1) + gains[i]) / float(period)
-            avg_loss = (avg_loss * (period - 1) + losses[i]) / float(period)
-
-        if avg_loss == 0.0:
-            return 100.0 if avg_gain > 0 else 50.0
-        rs = avg_gain / avg_loss
-        return float(100.0 - (100.0 / (1.0 + rs)))
+        rsi_series = canonical_compute_rsi(pd.Series(closes, dtype=float), period=period)
+        if not rsi_series.empty:
+            val = float(rsi_series.iloc[-1])
+            if math.isfinite(val):
+                return val
+        return 50.0
 
     @classmethod
     def compute_stoch(
@@ -338,21 +331,22 @@ class PlaybookScreener:
         k_period: int = 14,
         d_period: int = 3,
     ) -> Tuple[float, float]:
-        """Compute Fast/Slow Stochastic Oscillator (%K, %D)."""
+        """Compute Fast/Slow Stochastic Oscillator (%K, %D) via canonical domain indicators."""
         if len(closes) < k_period + d_period:
             return 50.0, 50.0
-
-        k_values: List[float] = []
-        for i in range(len(closes) - d_period, len(closes)):
-            window_high = max(highs[max(0, i - k_period + 1) : i + 1])
-            window_low = min(lows[max(0, i - k_period + 1) : i + 1])
-            denom = window_high - window_low
-            k = ((closes[i] - window_low) / max(1e-8, denom)) * 100.0
-            k_values.append(k)
-
-        curr_k = k_values[-1]
-        curr_d = sum(k_values) / float(len(k_values))
-        return float(curr_k), float(curr_d)
+        k_series, d_series = canonical_compute_stochastic(
+            pd.Series(highs, dtype=float),
+            pd.Series(lows, dtype=float),
+            pd.Series(closes, dtype=float),
+            k_period=k_period,
+            d_period=d_period,
+        )
+        if not k_series.empty and not d_series.empty:
+            k_val = float(k_series.iloc[-1])
+            d_val = float(d_series.iloc[-1])
+            if math.isfinite(k_val) and math.isfinite(d_val):
+                return k_val, d_val
+        return 50.0, 50.0
 
     @classmethod
     def screen(
@@ -438,20 +432,39 @@ class PlaybookScreener:
         pre_london_low = min([float(b.get("low", 0.0)) for b in pre_london_bars]) if pre_london_bars else current_low
         asian_range = pre_london_high - pre_london_low
 
-        # Dynamic Donchian channel helper
+        # Dynamic Donchian channel helper via canonical workspace indicator (anti-look-ahead slice [:-1])
         def _get_donchian(p_bars: int) -> Tuple[float, float]:
             p = max(2, min(p_bars, len(highs) - 1))
-            h_win = highs[-p - 1 : -1] if len(highs) >= p + 1 else highs[:-1]
-            l_win = lows[-p - 1 : -1] if len(lows) >= p + 1 else lows[:-1]
-            dh = max(h_win) if h_win else current_high
-            dl = min(l_win) if l_win else current_low
-            return dh, dl
+            if len(highs) >= p + 1:
+                up_s, _mid_s, low_s = canonical_compute_donchian_channels(
+                    pd.Series(highs[:-1], dtype=float),
+                    pd.Series(lows[:-1], dtype=float),
+                    pd.Series(closes[:-1], dtype=float),
+                    window=p,
+                )
+                if not up_s.empty and not low_s.empty:
+                    dh_val = float(up_s.iloc[-1])
+                    dl_val = float(low_s.iloc[-1])
+                    if math.isfinite(dh_val) and math.isfinite(dl_val):
+                        return dh_val, dl_val
+            h_win = highs[:-1]
+            l_win = lows[:-1]
+            return (max(h_win) if h_win else current_high), (min(l_win) if l_win else current_low)
 
         donchian_high20, donchian_low20 = _get_donchian(20)
 
-        # 20-period standard deviation for Bollinger Band evaluations
-        sma20 = sum(closes[-20:]) / max(1.0, len(closes[-20:])) if len(closes) >= 20 else current_close
-        std20 = math.sqrt(sum((c - sma20) ** 2 for c in closes[-20:]) / 20.0) if len(closes) >= 20 else max(atr, 1e-4)
+        # 20-period standard deviation via canonical Bollinger Bands (1-sigma band width)
+        std20 = max(atr, 1e-4)
+        if len(closes) >= 20:
+            upper_1s, mid_1s, _, _, _ = canonical_compute_bollinger_bands(
+                pd.Series(closes, dtype=float),
+                period=20,
+                std_dev=1.0,
+            )
+            if not upper_1s.empty and not mid_1s.empty:
+                cand_std = float(upper_1s.iloc[-1] - mid_1s.iloc[-1])
+                if math.isfinite(cand_std) and cand_std > 0:
+                    std20 = cand_std
 
         # Fast Stochastic (14, 3)
         stoch14_k, stoch14_d = cls.compute_stoch(closes, highs, lows, 14, 3)

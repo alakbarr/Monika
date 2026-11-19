@@ -410,6 +410,7 @@
     - `validate_ascending_thresholds() -> VixThresholdsConfig`
   - `class FlashCrashSymbolRuleConfig(SubscriptableConfig)`
   - `class FlashCrashConfig(SubscriptableConfig)`
+  - `class VolatilityParityConfig(SubscriptableConfig)`
   - `class RiskConfig(SubscriptableConfig)`
   - `class PaperTradingConfig(SubscriptableConfig)`
   - `class TaskRoleConfig(SubscriptableConfig)`
@@ -1322,6 +1323,7 @@
 - **Path**: [`src/monika/domain/entities/order.py`](src/monika/domain/entities/order.py)
 - **Classes**:
   - `class OrderEntity(BaseModel)`: Pure domain entity representing an execution order.
+    - `validate_invariants() -> OrderEntity`
     - `is_terminal() -> bool` - *Returns True if the order is in a terminal state.*
     - `can_transition_to(target: Union[OrderStatus, str]) -> bool` - *Check whether transition to target state is legally permissible.*
     - `transition_to(new_status: Union[OrderStatus, str], reason: Optional[str], executed_price: Optional[float], ...) -> Dict[str, Any]` - *Pure in-memory transition to a new status.*
@@ -1340,24 +1342,12 @@
 - **Path**: [`src/monika/domain/entities/position.py`](src/monika/domain/entities/position.py)
 - **Classes**:
   - `class PositionEntity(BaseModel)`: Pure domain entity representing a trading position.
+    - `validate_invariants() -> PositionEntity`
     - `ticket() -> Optional[int]` - *Convenience alias for mt5_ticket.*
     - `stop_loss() -> Optional[float]` - *Convenience alias for sl.*
     - `take_profit() -> Optional[float]` - *Convenience alias for tp.*
     - `from_orm(obj: Any) -> PositionEntity` - *Create domain PositionEntity from ORM model or compatible object.*
     - `to_dict() -> Dict[str, Any]` - *Convert entity to a plain dictionary.*
-
-#### `snapshots.py` - *Domain Value Objects & Snapshots for Risk and Portfolio Evaluation.*
-- **Path**: [`src/monika/domain/entities/snapshots.py`](src/monika/domain/entities/snapshots.py)
-- **Classes**:
-  - `class AccountSnapshot(BaseModel)`: Snapshot of account capital, balance, and risk metrics.
-    - `floating_pnl() -> float` - *Unrealized floating profit or loss.*
-    - `drawdown_pct() -> float` - *Current equity drawdown percentage relative to balance.*
-  - `class ActivePositionSnapshot(BaseModel)`: Standardized snapshot of an active open position.
-    - `lots() -> float` - *Alias for volume in lots.*
-  - `class CalendarRiskEvent(BaseModel)`: High or medium impact macroeconomic event record.
-  - `class CalendarRiskEvents(BaseModel)`: Collection of upcoming or active calendar risk events.
-    - `is_in_blackout_window(symbol: str, current_time: Optional[datetime]) -> bool` - *Check if current_time falls within window_minutes of any high-impact event*
-  - `class SymbolExposure(BaseModel)`: Aggregate exposure metrics across open positions for a symbol.
 
 #### `trade_trigger.py` - *Trade Trigger Domain Entity.*
 - **Path**: [`src/monika/domain/entities/trade_trigger.py`](src/monika/domain/entities/trade_trigger.py)
@@ -4325,7 +4315,7 @@
     - `size() -> int`
     - `latest_timestamp() -> Optional[int]` - *Returns the UTC epoch second timestamp of the latest recorded bar, or None if empty.*
     - `clear() -> None`
-    - `append_or_update(timestamp: Union[int, float, datetime], open_: float, high: float, ...) -> None` - *Appends a new candle or updates the latest candle in-place if timestamps match.*
+    - `append_or_update(timestamp: Union[int, float, datetime, str], open_: float, high: float, ...) -> None` - *Appends a new candle or updates the latest candle in-place if timestamps match.*
     - `append_bulk(rows: Sequence[Any]) -> int` - *Bulk appends chronological OHLCV rows.*
     - `get_latest(count: int) -> np.ndarray` - *Retrieves the latest `count` candles ordered chronologically (oldest to newest).*
     - `get_latest_dicts(count: int) -> list[dict[str, Any]]` - *Retrieves the latest candles as a list of dicts compatible with CandleDict.*
@@ -4339,6 +4329,7 @@
     - `clear_all() -> None`
     - `get_buffer(symbol: str, timeframe: str, capacity: Optional[int]) -> CandleRingBuffer`
     - `has_buffer(symbol: str, timeframe: str) -> bool`
+    - `get_buffer_size(symbol: str, timeframe: str) -> int` - *Return buffered candle count in O(1) without allocating a new buffer.*
     - `update_from_ohlcv_rows(symbol: str, timeframe: str, rows: Sequence[Any]) -> int` - *Seed or append OHLCV records to the ring buffer.*
     - `on_tick(symbol: str, bid: float, ask: float, ...) -> None` - *Updates the forming bar across fast timeframes (M1, M5, M15) on tick reception.*
     - `get_latest_candles(symbol: str, timeframe: str, count: int) -> list[dict[str, Any]]` - *Ultra-fast zero-DB retrieval of recent candles.*
@@ -4396,7 +4387,7 @@
     - `get_latest_candles(symbol: str, timeframe: str, count: int) -> list[dict[str, Any]]` - *Retrieve recent candles as a list of dicts directly from memory.*
     - `seed_from_records(symbol: str, timeframe: str, rows: Sequence[Any]) -> int` - *Seed or append OHLCV records to the in-memory buffer.*
     - `on_tick(symbol: str, bid: float, ask: float, ...) -> None` - *Stream tick arrival into forming bars in memory.*
-    - `has_sufficient_bars(symbol: str, timeframe: str, min_bars: int) -> bool` - *Check if buffer has at least min_bars available.*
+    - `has_sufficient_bars(symbol: str, timeframe: str, min_bars: int) -> bool` - *Check if buffer has at least min_bars available without allocating on miss.*
 
 #### `news_impact_keywords.py` - *Sumber tunggal untuk taksonomi shock/high-impact keywords — dipakai oleh*
 - **Path**: [`src/monika/domain/market/news_impact_keywords.py`](src/monika/domain/market/news_impact_keywords.py)
@@ -4425,10 +4416,10 @@
     - `load_playbooks_for_symbol(symbol: str) -> List[PlaybookSpec]` - *Load and cache all playbook specifications for a given symbol.*
     - `load_reserve_playbooks(symbol: Optional[str]) -> List[Dict[str, Any]]` - *Load quantitative reserve playbooks via repository.*
   - `class PlaybookScreener`: Deterministic quantitative signal screener.
-    - `compute_atr(bars: List[Dict[str, Any]], period: int) -> Optional[float]` - *Compute Wilder's ATR over OHLCV bars; returns None when inputs are missing or non-positive.*
-    - `compute_ema(values: List[float], period: int) -> float` - *Compute Exponential Moving Average.*
-    - `compute_rsi(closes: List[float], period: int) -> float` - *Compute Relative Strength Index.*
-    - `compute_stoch(closes: List[float], highs: List[float], lows: List[float], ...) -> Tuple[float, float]` - *Compute Fast/Slow Stochastic Oscillator (%K, %D).*
+    - `compute_atr(bars: List[Dict[str, Any]], period: int) -> Optional[float]` - *Compute Wilder's ATR using canonical domain indicators; returns None if missing or non-positive.*
+    - `compute_ema(values: List[float], period: int) -> float` - *Compute Exponential Moving Average via canonical domain indicators.*
+    - `compute_rsi(closes: List[float], period: int) -> float` - *Compute Relative Strength Index via canonical domain indicators.*
+    - `compute_stoch(closes: List[float], highs: List[float], lows: List[float], ...) -> Tuple[float, float]` - *Compute Fast/Slow Stochastic Oscillator (%K, %D) via canonical domain indicators.*
     - `screen(symbol: str, bars: List[Dict[str, Any]], indicators: Optional[Dict[str, Any]], ...) -> PlaybookScreeningReport` - *Screen the latest bars for symbol against empirical playbooks.*
 
 #### `session_info.py` - *Market session tracking and timing rules utility with DST and weekend awareness.*
@@ -14722,12 +14713,51 @@
 #### `__init__.py` - *Storage utilities, journal helpers, and spill stores.*
 - **Path**: [`src/monika/infrastructure/storage/__init__.py`](src/monika/infrastructure/storage/__init__.py)
 
+#### `crypto_audit_ledger.py` - *Append-Only Cryptographic Hash/HMAC-Chained Audit Ledger.*
+- **Path**: [`src/monika/infrastructure/storage/crypto_audit_ledger.py`](src/monika/infrastructure/storage/crypto_audit_ledger.py)
+- **Classes**:
+  - `class LedgerCorruptionError(Exception)`: Raised when ledger integrity verification fails due to tampering or file truncation.
+  - `class LedgerLockError(RuntimeError)`: Raised when exclusive OS file lock acquisition fails for audit ledger writes.
+  - `class AuditRecord`
+    - `to_json() -> str`
+  - `class CryptographicAuditLedger`: Append-only tamper-evident audit ledger on local filesystem.
+    - `__init__(ledger_path: str | Path | None)`
+    - `append(action: str, payload: dict[str, Any]) -> AuditRecord` - *Appends a new verified audit record with fail-closed OS lock and fsync durability.*
+    - `async append_async(action: str, payload: dict[str, Any]) -> AuditRecord` - *Non-blocking async offload wrapper for appending an audit record.*
+    - `read_all() -> list[AuditRecord]` - *Reads all records from disk.*
+    - `verify_integrity() -> bool` - *Verifies the complete ledger from genesis to tail.*
+    - `verify_chain_integrity() -> tuple[bool, str]` - *Verifies complete ledger from genesis to tail, returning (is_valid, message).*
+    - `append_record(action: str, payload: dict[str, Any]) -> AuditRecord` - *AuditLedgerPort contract method.*
+    - `append_audit_record(action: str, payload: dict[str, Any]) -> AuditRecord` - *Alias for append.*
+
 #### `journal_helper.py` - *Obsidian Dataview & Spreadsheet Trading Journal Helper.*
 - **Path**: [`src/monika/infrastructure/storage/journal_helper.py`](src/monika/infrastructure/storage/journal_helper.py)
 - **Top-Level Functions**:
   - `format_dataview_journal(trade_data: Dict[str, Any]) -> str`: Format trade execution data into an Obsidian Dataview-compatible markdown file
   - `format_spreadsheet_row(trade_data: Dict[str, Any]) -> Dict[str, Any]`: Format trade record into a dictionary row suitable for Excel or CSV appending.
   - `record_trade_to_workspace(settings: Optional[Dict[str, Any]], trade_data: Dict[str, Any]) -> Dict[str, Any]`: Safely writes trade log to Obsidian vault and appends row to Excel spreadsheet
+
+#### `pending_action.py` - *2-Phase Order Commit Protocol (Fail-Closed Architecture).*
+- **Path**: [`src/monika/infrastructure/storage/pending_action.py`](src/monika/infrastructure/storage/pending_action.py)
+- **Classes**:
+  - `class PendingActionStatus(str, Enum)`
+  - `class PendingAction`
+    - `to_dict() -> dict[str, Any]`
+    - `from_dict(data: dict[str, Any]) -> PendingAction`
+  - `class PendingActionManager`: Manages file-backed 2-phase order commit lifecycle with atomic disk sync.
+    - `__init__(base_dir: Path | str | None) -> None`
+    - `begin_action(symbol: str, action: str, volume: float, ...) -> PendingAction` - *Phase 1: Writes pre-dispatch action to persistent disk before sending order over network socket.*
+    - `commit_action(client_order_id: str, broker_ticket: int | None) -> PendingAction | None` - *Phase 2: Confirms broker filled / placed / executed the action successfully.*
+    - `fail_action(client_order_id: str, error_message: str) -> PendingAction | None` - *Phase 2: Marks order as rejected by broker.*
+    - `mark_unconfirmed(client_order_id: str, error_message: str) -> PendingAction | None` - *Phase 2: Marks order as in-flight / unconfirmed due to socket timeout or connection drop.*
+    - `mark_ambiguous(client_order_id: str, reason: str) -> PendingAction | None` - *Marks an action as AMBIGUOUS_RECONCILE_REQUIRED (fails EffectGate closed until reconciled).*
+    - `get_action(client_order_id: str) -> PendingAction | None`
+    - `get_unconfirmed_actions() -> list[PendingAction]` - *Scans disk for DISPATCHING, UNCONFIRMED_DISPATCH, or AMBIGUOUS_RECONCILE_REQUIRED orders.*
+    - `has_ambiguous_actions() -> bool` - *True if any pending action on disk requires reconciliation before admitting new orders.*
+    - `cleanup_old_actions(max_age_seconds: float) -> int` - *Cleans up committed or failed action files older than max_age_seconds.*
+    - `async reconcile_at_boot(mt5_client: Any) -> list[dict[str, Any]]` - *Inspects broker open positions, active orders, and deal history to resolve unconfirmed actions.*
+- **Top-Level Functions**:
+  - `default_pending_dir() -> Path`: Resolve canonical data-anchored pending order directory.
 
 #### `playbook_catalog_repository.py` - *Filesystem storage adapter for empirical trading playbooks.*
 - **Path**: [`src/monika/infrastructure/storage/playbook_catalog_repository.py`](src/monika/infrastructure/storage/playbook_catalog_repository.py)

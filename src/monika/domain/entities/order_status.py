@@ -77,7 +77,6 @@ VALID_ORDER_TRANSITIONS: Dict[OrderStatus, Set[OrderStatus]] = {
         OrderStatus.REJECTED,
         OrderStatus.CANCELLED,
         OrderStatus.ABORT_REQUESTED,
-        OrderStatus.ABORT_REQUESTED,
         OrderStatus.INTERRUPTED,
     },
     OrderStatus.SUBMITTED: {
@@ -90,7 +89,6 @@ VALID_ORDER_TRANSITIONS: Dict[OrderStatus, Set[OrderStatus]] = {
         OrderStatus.EXPIRED,
         OrderStatus.ABORT_REQUESTED,
         OrderStatus.INTERRUPTED,
-        OrderStatus.ABORT_REQUESTED,
     },
     OrderStatus.ACCEPTED: {
         OrderStatus.ACCEPTED,
@@ -101,7 +99,6 @@ VALID_ORDER_TRANSITIONS: Dict[OrderStatus, Set[OrderStatus]] = {
         OrderStatus.REJECTED,
         OrderStatus.ABORT_REQUESTED,
         OrderStatus.INTERRUPTED,
-        OrderStatus.ABORT_REQUESTED,
     },
     OrderStatus.PARTIALLY_FILLED: {
         OrderStatus.PARTIALLY_FILLED,
@@ -110,7 +107,6 @@ VALID_ORDER_TRANSITIONS: Dict[OrderStatus, Set[OrderStatus]] = {
         OrderStatus.EXPIRED,
         OrderStatus.ABORT_REQUESTED,
         OrderStatus.INTERRUPTED,
-        OrderStatus.ABORT_REQUESTED,
         OrderStatus.REJECTED,
     },
     OrderStatus.ABORT_REQUESTED: {

@@ -101,9 +101,8 @@ class MarketDataBus:
         self._hub.on_tick(symbol=symbol, bid=bid, ask=ask, last=last, timestamp=timestamp)
 
     def has_sufficient_bars(self, symbol: str, timeframe: str, min_bars: int = 50) -> bool:
-        """Check if buffer has at least min_bars available."""
-        buf = self._hub.get_buffer(symbol, timeframe)
-        return buf.size >= min_bars
+        """Check if buffer has at least min_bars available without allocating on miss."""
+        return self._hub.get_buffer_size(symbol, timeframe) >= min_bars
 
 
 __all__ = [

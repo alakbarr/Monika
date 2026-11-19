@@ -11,10 +11,11 @@ completely decoupled from SQLAlchemy database models and sessions.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 import monika.core.primitives.clock as clock
 
@@ -43,7 +44,7 @@ class PositionEntity(BaseModel):
     status: str = "open"  # open, closed
     pnl: Optional[float] = None
     pnl_pct: Optional[float] = None
-    is_paper: Optional[bool] = False
+    is_paper: bool = True
     pair_group_id: Optional[str] = None
     trailing_override_json: Optional[str] = None
     mae_pips: Optional[float] = None
@@ -53,6 +54,20 @@ class PositionEntity(BaseModel):
     market_regime: Optional[str] = None
     source_strategy_id: Optional[str] = None
     decision_source: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_invariants(self) -> PositionEntity:
+        if not math.isfinite(self.volume) or self.volume <= 0:
+            raise ValueError(f"Position volume must be finite and > 0, got {self.volume}")
+        if not math.isfinite(self.entry_price) or self.entry_price <= 0:
+            raise ValueError(f"Position entry_price must be finite and > 0, got {self.entry_price}")
+        if self.direction.lower() not in ("buy", "sell"):
+            raise ValueError(f"Position direction must be buy or sell, got {self.direction}")
+        if self.sl is not None and (not math.isfinite(self.sl) or self.sl <= 0):
+            raise ValueError(f"Position sl must be finite and > 0 if provided, got {self.sl}")
+        if self.tp is not None and (not math.isfinite(self.tp) or self.tp <= 0):
+            raise ValueError(f"Position tp must be finite and > 0 if provided, got {self.tp}")
+        return self
 
     @property
     def ticket(self) -> Optional[int]:
@@ -77,26 +92,13 @@ class PositionEntity(BaseModel):
         if isinstance(obj, cls):
             return obj
 
-        is_mock = type(obj).__name__ in ("MagicMock", "Mock", "AsyncMock") or hasattr(obj, "_mock_return_value")
-        if is_mock:
-            # Check if this mock represents an intentional position or an unconfigured mock return
-            def _is_explicit(attr_name: str) -> bool:
-                val = getattr(obj, attr_name, None)
-                return val is not None and type(val).__name__ not in ("MagicMock", "Mock", "AsyncMock")
-
-            has_explicit = (
-                _is_explicit("id") or _is_explicit("symbol") or _is_explicit("mt5_ticket") or _is_explicit("ticket")
-            )
-            if not has_explicit:
-                # Unconfigured blank mock (e.g. from mock_session.execute().scalar_one_or_none())
-                raise ValueError(f"Cannot convert unconfigured mock to PositionEntity: {obj}")
-
+        ent: PositionEntity
         try:
-            return cls.model_validate(obj, from_attributes=True)
+            ent = cls.model_validate(obj, from_attributes=True)
         except Exception as err:
 
             def _clean(val: Any) -> Any:
-                if val is None or callable(val) or type(val).__name__ in ("MagicMock", "Mock", "AsyncMock"):
+                if val is None or callable(val):
                     return None
                 return val
 
@@ -121,7 +123,10 @@ class PositionEntity(BaseModel):
                     f"Cannot convert object to PositionEntity (volume={volume_val} and entry_price={entry_price_val} must be positive): {obj}"
                 ) from err
 
-            return cls(
+            raw_paper = getattr(obj, "is_paper", None)
+            eff_paper = bool(raw_paper) if raw_paper is not None else False
+
+            ent = cls(
                 id=_clean(getattr(obj, "id", None)),
                 order_id=_clean(getattr(obj, "order_id", None)),
                 analysis_id=_clean(getattr(obj, "analysis_id", None)),
@@ -141,7 +146,7 @@ class PositionEntity(BaseModel):
                 status=str(_clean(getattr(obj, "status", None)) or "open"),
                 pnl=_clean(getattr(obj, "pnl", None)),
                 pnl_pct=_clean(getattr(obj, "pnl_pct", None)),
-                is_paper=bool(_clean(getattr(obj, "is_paper", None)) or False),
+                is_paper=eff_paper,
                 pair_group_id=_clean(getattr(obj, "pair_group_id", None)),
                 trailing_override_json=_clean(getattr(obj, "trailing_override_json", None)),
                 mae_pips=_clean(getattr(obj, "mae_pips", None)),
@@ -152,6 +157,10 @@ class PositionEntity(BaseModel):
                 source_strategy_id=_clean(getattr(obj, "source_strategy_id", None)),
                 decision_source=_clean(getattr(obj, "decision_source", None)),
             )
+
+        if getattr(obj, "is_paper", None) is None:
+            ent.is_paper = False
+        return ent
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert entity to a plain dictionary."""

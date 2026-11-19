@@ -241,6 +241,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 requested_price=p_price,
                 requested_volume=sizing_primary.recommended_lots,
                 analysis_id=primary.id,
+                is_paper=self.dry_run,
             )
             order_primary.replay_policy = "never"
             session.add(order_primary)
@@ -347,6 +348,7 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                 requested_price=h_price,
                 requested_volume=sizing_hedge.recommended_lots,
                 analysis_id=hedge.id,
+                is_paper=self.dry_run,
             )
             order_hedge.replay_policy = "never"
             session.add(order_hedge)

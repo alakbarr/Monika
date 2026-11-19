@@ -98,7 +98,7 @@ class PositionRepository(PositionRepositoryPort):
         sl: Optional[float] = None,
         tp: Optional[float] = None,
         mt5_ticket: Optional[int] = None,
-        is_paper: bool = False,
+        is_paper: bool = True,
         order_id: Optional[str] = None,
         analysis_id: Optional[int] = None,
         pair_group_id: Optional[str] = None,
