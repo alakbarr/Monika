@@ -354,10 +354,10 @@ class TradingService:
                 if risk_gate is not None:
                     rg = risk_gate
                 else:
+                    from monika.application.bootstrap import resolve_shared_risk_gate
                     from monika.core.config.settings import load_settings
-                    from monika.domain.risk.risk_gate import RiskGate
 
-                    rg = RiskGate(settings=load_settings(), mt5_client=broker_adapter)
+                    rg = resolve_shared_risk_gate(settings=load_settings(), mt5_client=broker_adapter)
 
                 resolved_equity: float | None = None
                 if is_paper:

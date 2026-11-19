@@ -32,6 +32,7 @@ class GraphCycleScheduler(CycleScheduler):
         recovery_event: Optional[asyncio.Event] = None,
         macro_data_scheduler: Optional[Any] = None,
         execution_service: Optional[Any] = None,
+        risk_gate: Optional[Any] = None,
     ):
         super().__init__(
             settings,
@@ -40,6 +41,7 @@ class GraphCycleScheduler(CycleScheduler):
             per_asset_stage,
             dry_run=dry_run,
             macro_data_scheduler=macro_data_scheduler,
+            risk_gate=risk_gate,
         )
         self.execution_service = execution_service
         db_url = os.getenv("DATABASE_URL", "").replace("+asyncpg", "")

@@ -20,6 +20,7 @@ class CycleScheduler:
         per_asset_stage: Optional[Any] = None,
         dry_run: bool = False,
         macro_data_scheduler: Optional[Any] = None,
+        risk_gate: Optional[Any] = None,
     ) -> None:
         self.settings = settings
         self._mt5 = mt5_client
@@ -51,7 +52,7 @@ class CycleScheduler:
 
         self._paper_tracker = PaperTracker(settings)
         self._execution_service: Optional[Any] = None
-        self._risk_gate: Optional[Any] = None
+        self._risk_gate: Optional[Any] = risk_gate
         self._activity_log: Optional[Any] = None
         self._running = False
         self._stop_event = asyncio.Event()

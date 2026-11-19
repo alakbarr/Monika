@@ -203,13 +203,13 @@ async def get_risk_scorecard(
     symbol: str = Query(default="EURUSD", description="Asset symbol to evaluate against risk gate"),
 ):
     """Evaluate 22-point deterministic Risk Gate rules scorecard for live telemetry."""
+    from monika.application.bootstrap import resolve_shared_risk_gate
     from monika.core.config.settings import load_settings
-    from monika.domain.risk.risk_gate import RiskGate
     from monika.infrastructure.database.db import AsyncSessionLocal
 
     async with AsyncSessionLocal() as session:
-        settings = load_settings()
-        risk_gate = RiskGate(settings=settings)
+        settings = get_dashboard_dependency("settings") or load_settings()
+        risk_gate = get_dashboard_dependency("risk_gate") or resolve_shared_risk_gate(settings=settings)
         return await risk_gate.get_current_scorecard(session=session, symbol=symbol.upper())
 
 

@@ -37,9 +37,9 @@ class AdHocSchedulerProxy:
         self._risk_gate = risk_gate
         if self._risk_gate is None:
             try:
-                from monika.domain.risk.risk_gate import RiskGate
+                from monika.application.bootstrap import resolve_shared_risk_gate
 
-                self._risk_gate = RiskGate(settings=self.settings)
+                self._risk_gate = resolve_shared_risk_gate(settings=self.settings, mt5_client=self._mt5)
             except Exception:
                 pass
 

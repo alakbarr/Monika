@@ -323,10 +323,10 @@ async def action_resume_trading(request: Request):
             await risk_gate.resume_trading(session)
             res = {"success": True, "message": "Trading resumed via RiskGate."}
         else:
-            from monika.domain.risk.risk_gate import RiskGate
+            from monika.application.bootstrap import resolve_shared_risk_gate
 
             settings = get_dashboard_dependency("settings") or {}
-            gate = RiskGate(settings)
+            gate = resolve_shared_risk_gate(settings)
             await gate.resume_trading(session)
             res = {"success": True, "message": "Trading resumed."}
 

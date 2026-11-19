@@ -16,6 +16,7 @@ Tindakan saat terdeteksi:
 4. Persistensi status karantina ke PostgreSQL SystemConfig agar tahan restart.
 """
 
+import inspect
 import json
 import logging
 from datetime import datetime, timedelta, timezone
@@ -47,10 +48,19 @@ class FlashCrashDetector:
     Sistem pemantau dan circuit breaker lonjakan harga kilat (Flash Crash) berbasis Dual-Threshold.
     """
 
-    def __init__(self, settings: dict, execution_service=None, notifier=None):
+    def __init__(
+        self,
+        settings: dict,
+        execution_service: Any = None,
+        notifier: Any = None,
+        breakeven_callback: Any = None,
+        mt5_client: Any = None,
+    ):
         self.settings = settings or {}
         self.execution_service = execution_service
         self.notifier = notifier
+        self._breakeven_callback = breakeven_callback
+        self._mt5 = mt5_client
 
         flash_cfg = self.settings.get("trading", {}).get("risk", {}).get("flash_crash", {})
         self.enabled: bool = flash_cfg.get("enabled", True)
@@ -65,6 +75,12 @@ class FlashCrashDetector:
         # Simpan waktu expiry blokir per simbol {symbol: datetime_utc}
         self._blocked_symbols: dict[str, datetime] = {}
         self._persisted_loaded: bool = False
+
+    def set_breakeven_callback(self, callback: Any, mt5_client: Any = None) -> None:
+        """Bind a late-initialized breakeven SL/TP modifier callback without constructor cycles."""
+        self._breakeven_callback = callback
+        if mt5_client is not None:
+            self._mt5 = mt5_client
 
     def get_symbol_thresholds(self, symbol: str) -> tuple[float, float]:
         """Mengembalikan (atr_multiplier, min_pct_move) untuk simbol tertentu."""
@@ -335,14 +351,15 @@ class FlashCrashDetector:
                 # Fetch live quote to verify position is in profit before moving SL to breakeven
                 current_price = None
                 exec_svc = self.execution_service
+                mt5_cli = self._mt5 or (getattr(exec_svc, "mt5", None) if exec_svc else None)
                 if exec_svc and hasattr(exec_svc, "get_current_price"):
                     try:
                         current_price = await exec_svc.get_current_price(pos.symbol)
                     except Exception:
                         pass
-                if current_price is None and exec_svc and hasattr(exec_svc, "mt5"):
+                if current_price is None and mt5_cli and hasattr(mt5_cli, "get_current_price"):
                     try:
-                        tick = await exec_svc.mt5.get_current_price(pos.symbol)
+                        tick = await mt5_cli.get_current_price(pos.symbol)
                         if isinstance(tick, dict):
                             current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
                     except Exception:
@@ -364,11 +381,16 @@ class FlashCrashDetector:
                             should_tighten = True
                             new_sl = entry
 
-                if should_tighten and new_sl is not None and exec_svc and hasattr(exec_svc, "modify_position_sl_tp"):
+                be_cb = self._breakeven_callback or (
+                    getattr(exec_svc, "modify_position_sl_tp", None) if exec_svc else None
+                )
+                if should_tighten and new_sl is not None and callable(be_cb):
                     try:
-                        await exec_svc.modify_position_sl_tp(
+                        cb_result = be_cb(
                             ticket=pos.mt5_ticket, sl=new_sl, tp=pos.tp, requested_by="flash_crash_detector"
                         )
+                        if inspect.isawaitable(cb_result):
+                            await cb_result
                         logger.info(
                             f"FlashCrash: SL tightened to breakeven ({new_sl}) for {pos.symbol} ticket={pos.mt5_ticket}"
                         )

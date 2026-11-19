@@ -56,9 +56,13 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
             logger.warning(f"Data freshness check error for {symbol}: {e}")
             return False, f"Data freshness check failed: {e}"
 
-    async def _check_flash_crash_cooldown(self, symbol: str) -> tuple[bool, str]:
+    async def _check_flash_crash_cooldown(self, symbol: str, is_backtest: bool = False) -> tuple[bool, str]:
         """Pastikan simbol tidak sedang dalam status karantina Flash Crash circuit breaker."""
-        if self.flash_crash_detector and self.flash_crash_detector.is_symbol_blocked(symbol):
+        if self.flash_crash_detector is None:
+            if not is_backtest and not self._resolve_is_paper(None):
+                return False, "Flash crash detector unavailable in live mode (fail-closed)"
+            return True, "flash_crash_not_active"
+        if self.flash_crash_detector.is_symbol_blocked(symbol):
             return False, f"Symbol {symbol} is in cooldown after Flash Crash circuit breaker trigger."
         return True, "flash_crash_not_active"
 

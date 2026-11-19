@@ -319,10 +319,53 @@ def build_application_container(
     from monika.infrastructure.brokers.mt5_client import MT5Client
 
     container.register_factory("mt5_client", lambda c: MT5Client(settings=c.get("settings", {})))
+    container.register("dry_run", False)
 
-    from monika.domain.risk.risk_gate import RiskGate
+    from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
 
-    container.register_factory("risk_gate", lambda c: RiskGate(settings=c.get("settings", {})))
+    container.register_factory(
+        "broker_adapter",
+        lambda c: create_broker_adapter_from_settings(c.get("settings", {})),
+    )
+
+    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
+
+    container.register_factory(
+        "risk_repository",
+        lambda c: SqlAlchemyRiskRepository(settings=c.get("settings", {})),
+    )
+
+    from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
+
+    container.register_factory(
+        "flash_crash_detector",
+        lambda c: FlashCrashDetector(settings=c.get("settings", {}), mt5_client=c.get("mt5_client")),
+    )
+
+    def _build_risk_gate(c: ServiceContainer) -> Any:
+        from monika.domain.ports import RiskCollaborators, get_default_audit_ledger
+        from monika.domain.risk.risk_gate import RiskGate
+        from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
+
+        rg_settings = c.get("settings", {})
+        mt5_cli = c.get("mt5_client")
+        data_provider = c.get("risk_repository")
+        fc_det = c.get("flash_crash_detector")
+        collaborators = RiskCollaborators(
+            data_provider=data_provider,
+            broker_client=mt5_cli,
+            audit_ledger=get_default_audit_ledger(),
+        )
+        return RiskGate(
+            settings=rg_settings,
+            mt5_client=mt5_cli,
+            flash_crash_detector=fc_det,
+            data_provider=data_provider,
+            modular_risk_registry=ModularRiskRegistry.get_instance(),
+            collaborators=collaborators,
+        )
+
+    container.register_factory("risk_gate", _build_risk_gate)
 
     from monika.domain.market.playbook_screener import PlaybookRegistry
     from monika.infrastructure.storage.playbook_catalog_repository import PlaybookCatalogRepository
@@ -345,17 +388,15 @@ def build_application_container(
 
     # Execution service
     from monika.application.execution.execution_service import ExecutionService
-    from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
 
     def _build_execution_service(c: ServiceContainer) -> ExecutionService:
-        settings = c.get("settings", {})
-        broker_adapter = create_broker_adapter_from_settings(settings)
+        exec_settings = c.get("settings", {})
         return ExecutionService(
-            settings=settings,
+            settings=exec_settings,
             mt5_client=c.get("mt5_client"),
             risk_gate=c.get("risk_gate"),
-            broker_adapter=broker_adapter,
-            dry_run=c.get("dry_run", False),
+            broker_adapter=c.get("broker_adapter"),
+            dry_run=bool(c.get("dry_run", False)),
         )
 
     container.register_factory("execution_service", _build_execution_service)
@@ -510,6 +551,62 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
         logger.warning(f"Error wiring domain risk ports at bootstrap: {e}")
 
 
+def resolve_shared_risk_gate(
+    settings: Optional[dict[str, Any]] = None,
+    mt5_client: Any = None,
+) -> Any:
+    """Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed."""
+    from monika.core.container import get_container
+
+    container = get_container()
+    existing = container.get("risk_gate")
+    if existing is not None:
+        return existing
+
+    if settings is not None:
+        container.register("settings", settings)
+    elif not container.has("settings"):
+        from monika.core.config.settings import load_settings
+
+        container.register("settings", load_settings())
+
+    eff_settings = container.get("settings", {})
+    ensure_risk_ports_registered(eff_settings)
+
+    from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
+    from monika.domain.ports import RiskCollaborators, get_default_audit_ledger
+    from monika.domain.risk.risk_gate import RiskGate
+    from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
+    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
+
+    eff_mt5 = mt5_client if mt5_client is not None else container.get("mt5_client")
+    data_provider = container.get("risk_repository")
+    if data_provider is None:
+        data_provider = SqlAlchemyRiskRepository(settings=eff_settings)
+        container.register_instance("risk_repository", data_provider)
+
+    fc_det = container.get("flash_crash_detector")
+    if fc_det is None:
+        fc_det = FlashCrashDetector(settings=eff_settings, mt5_client=eff_mt5)
+        container.register_instance("flash_crash_detector", fc_det)
+
+    collaborators = RiskCollaborators(
+        data_provider=data_provider,
+        broker_client=eff_mt5,
+        audit_ledger=get_default_audit_ledger(),
+    )
+    rg = RiskGate(
+        settings=eff_settings,
+        mt5_client=eff_mt5,
+        flash_crash_detector=fc_det,
+        data_provider=data_provider,
+        modular_risk_registry=ModularRiskRegistry.get_instance(),
+        collaborators=collaborators,
+    )
+    container.register_instance("risk_gate", rg)
+    return rg
+
+
 def bootstrap_application(
     settings: Optional[dict[str, Any]] = None,
     overrides: Optional[dict[str, Any]] = None,
@@ -556,6 +653,7 @@ __all__ = [
     "bootstrap_runtime",
     "install_bootstrap_hardening",
     "build_application_container",
+    "resolve_shared_risk_gate",
     "bootstrap_application",
     "preseed_market_state",
 ]

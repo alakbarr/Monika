@@ -303,10 +303,10 @@ class DataSyncMixin(_TuiMixinBase):
 
                 # 9. Deterministic Risk Gate Scorecard
                 try:
-                    from monika.domain.risk.risk_gate import RiskGate
+                    from monika.application.bootstrap import resolve_shared_risk_gate
 
                     cfg = load_settings()
-                    gate = RiskGate(cfg)
+                    gate = resolve_shared_risk_gate(cfg)
                     res_data["scorecard"] = await gate.get_current_scorecard(session)
                 except Exception as sc_err:
                     logger.debug(f"[TUI] Scorecard DB fetch note: {sc_err}")

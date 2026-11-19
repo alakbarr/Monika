@@ -4893,6 +4893,7 @@
     - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None` - *Update daily RiskState after position close via RiskRepositoryPort.*
     - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None` - *Manually pause trading with optional timed auto-unpause via RiskRepositoryPort.*
     - `async clear_edge_status_pause(session: Any) -> None` - *Clear EdgeTracker auto-pause flag via RiskRepositoryPort.*
+    - `async is_trading_paused(session: Any, is_backtest: bool) -> bool` - *Public status helper returning True when trading is paused (fail-closed on errors).*
     - `async resume_trading(session: Any) -> None` - *Manually resume trading via RiskRepositoryPort.*
     - `async get_current_scorecard(session: Any, symbol: str, equity: float | None) -> dict[str, Any]` - *Menghasilkan evaluasi scorecard 22-poin Risk Gate saat ini untuk status inspeksi.*
 - **Top-Level Functions**:
@@ -5047,6 +5048,7 @@
   - `bootstrap_runtime() -> None`: One-shot idempotent runtime bootstrapper.
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk ports with application and infrastructure providers idempotently.
+  - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed.
   - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Unified one-shot application composition root.
   - `async preseed_market_state(container: Any) -> None`: Pre-seeds OHLCV bars and technical indicators on startup for all universe symbols.
 
@@ -11274,7 +11276,8 @@
 - **Path**: [`src/monika/application/scheduler/flash_crash_detector.py`](src/monika/application/scheduler/flash_crash_detector.py)
 - **Classes**:
   - `class FlashCrashDetector`: Sistem pemantau dan circuit breaker lonjakan harga kilat (Flash Crash) berbasis Dual-Threshold.
-    - `__init__(settings: dict, execution_service, notifier)`
+    - `__init__(settings: dict, execution_service: Any, notifier: Any, ...)`
+    - `set_breakeven_callback(callback: Any, mt5_client: Any) -> None` - *Bind a late-initialized breakeven SL/TP modifier callback without constructor cycles.*
     - `get_symbol_thresholds(symbol: str) -> tuple[float, float]` - *Mengembalikan (atr_multiplier, min_pct_move) untuk simbol tertentu.*
     - `async load_persisted_blocks(session: AsyncSession) -> None` - *Memuat status karantina aktif dari database SystemConfig saat inisialisasi/restart.*
     - `is_symbol_blocked(symbol: str) -> bool` - *Mengecek apakah simbol sedang dalam status karantina flash crash.*

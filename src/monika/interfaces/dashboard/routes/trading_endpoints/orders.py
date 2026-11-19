@@ -135,12 +135,20 @@ async def preview_manual_order(payload: ManualOrderPreviewRequest, request: Requ
     if risk_gate:
         try:
             async with AsyncSessionLocal() as session:
-                allowed, reason = await risk_gate._check_not_paused(session)
-                if allowed:
-                    is_allowed = True
+                if hasattr(risk_gate, "is_trading_paused"):
+                    paused = await risk_gate.is_trading_paused(session)
+                    if not paused:
+                        is_allowed = True
+                    else:
+                        is_allowed = False
+                        gate_reason = "Trading is currently paused by RiskGate"
                 else:
-                    is_allowed = False
-                    gate_reason = reason
+                    allowed, reason = await risk_gate._check_not_paused(session)
+                    if allowed:
+                        is_allowed = True
+                    else:
+                        is_allowed = False
+                        gate_reason = reason
         except Exception as e:
             is_allowed = False
             gate_reason = f"Risk evaluation failed closed: {e}"

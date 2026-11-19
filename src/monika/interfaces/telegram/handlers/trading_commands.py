@@ -390,10 +390,12 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             )
             return
 
-        from monika.domain.risk.risk_gate import RiskGate
+        from monika.application.bootstrap import resolve_shared_risk_gate
         from monika.infrastructure.database.db import get_session
 
-        gate = RiskGate(self.settings)
+        gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
+            self.settings
+        )
         async with get_session() as session:
             await gate.pause_trading(session, reason, duration_hours=duration_hours)
         dur_msg = f"\nDurasi: {duration_desc} (auto-unpause aktif)" if duration_desc else ""
@@ -408,8 +410,8 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             return await self._reject_unauthorized(update)
         if not self._is_admin(update):
             return await self._reject_non_admin(update)
+        from monika.application.bootstrap import resolve_shared_risk_gate
         from monika.infrastructure.database.cost_tracker import CostTracker
-        from monika.domain.risk.risk_gate import RiskGate
         from monika.infrastructure.database.db import get_session
 
         async with get_session() as session:
@@ -420,7 +422,9 @@ class TelegramTradingCommandsMixin(_TelegramBotMixinBase):
             ):
                 await self.execution_service.resume_trading(session, requested_by="telegram_admin")
             else:
-                gate = RiskGate(self.settings)
+                gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
+                    self.settings
+                )
                 await gate.resume_trading(session)
             await CostTracker.clear_budget_pause(session)
         await update.message.reply_text(

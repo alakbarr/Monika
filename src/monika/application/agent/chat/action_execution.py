@@ -357,7 +357,7 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                 return f"[OK] Trigger #{trigger.id} cancelled."
 
         elif action.action_type == "pause_trading":
-            from monika.domain.risk.risk_gate import RiskGate
+            from monika.application.bootstrap import resolve_shared_risk_gate
 
             dur_raw = params.get("duration") or params.get("duration_hours") or params.get("duration_str")
             duration_hours = None
@@ -385,17 +385,17 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
 
             reason = params.get("reason", "Paused via Telegram chat")
             async with get_session() as session:
-                gate = RiskGate(self.settings)
+                gate = resolve_shared_risk_gate(self.settings)
                 await gate.pause_trading(session, reason, duration_hours=duration_hours)
             if duration_hours:
                 return f"[PAUSED] Trading paused for {duration_hours:g} hours. Auto-unpause scheduled."
             return "[PAUSED] Trading paused."
 
         elif action.action_type == "resume_trading":
-            from monika.domain.risk.risk_gate import RiskGate
+            from monika.application.bootstrap import resolve_shared_risk_gate
 
             async with get_session() as session:
-                gate = RiskGate(self.settings)
+                gate = resolve_shared_risk_gate(self.settings)
                 await gate.resume_trading(session)
             return "[RESUMED] Trading resumed."
 
@@ -471,11 +471,11 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                     session.add(SystemConfig(key=str(key), value=str(value)))
                 await session.commit()
                 try:
-                    from monika.domain.risk.risk_gate import RiskGate
+                    from monika.application.bootstrap import resolve_shared_risk_gate
 
-                    gate = RiskGate(self.settings)
-                    if hasattr(gate, "hot_reload_risk_parameters"):
-                        getattr(gate, "hot_reload_risk_parameters")({str(key): value})
+                    gate = getattr(svc, "risk_gate", None) or resolve_shared_risk_gate(self.settings)
+                    if hasattr(gate, "update_parameters"):
+                        gate.update_parameters({str(key): value})
                 except Exception:
                     pass
                 return f"[OK] Configuration '{key}' updated to '{value}'."

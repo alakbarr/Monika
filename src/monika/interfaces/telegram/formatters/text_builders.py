@@ -307,12 +307,14 @@ class TelegramFormatterMixin(_TelegramBotMixinBase):
             return f"[ GAGAL ] Error: {e}"
 
     async def _build_risk_deep_text(self) -> str:
-        from monika.domain.risk.risk_gate import RiskGate
+        from monika.application.bootstrap import resolve_shared_risk_gate
         from monika.infrastructure.database.db import get_session
         from monika.interfaces.telegram.message_formatter import format_risk_deep_slip
 
         try:
-            gate = RiskGate(self.settings)
+            gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
+                self.settings
+            )
             async with get_session() as session:
                 scorecard = await gate.get_current_scorecard(session)
 

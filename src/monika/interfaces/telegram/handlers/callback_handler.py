@@ -385,10 +385,12 @@ class TelegramCallbackHandlerMixin(_TelegramBotMixinBase):
                     duration_desc = entry.get("duration_desc", "")
                 self._active_nonces.pop(nonce, None)
 
-            from monika.domain.risk.risk_gate import RiskGate
+            from monika.application.bootstrap import resolve_shared_risk_gate
             from monika.infrastructure.database.db import get_session
 
-            gate = RiskGate(self.settings)
+            gate = getattr(getattr(self, "execution_service", None), "risk_gate", None) or resolve_shared_risk_gate(
+                self.settings
+            )
             async with get_session() as session:
                 await gate.pause_trading(session, reason, duration_hours=duration_hours)
             dur_msg = f"\nDurasi: {duration_desc} (auto-unpause aktif)" if duration_desc else ""

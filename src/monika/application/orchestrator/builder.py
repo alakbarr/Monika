@@ -150,16 +150,25 @@ class AgentBuilderMixin:
         warmup_evt = getattr(self, "_warmup_complete", self._recovery_complete)
         self.macro_data_scheduler = MacroDataScheduler(self.settings, recovery_event=warmup_evt)
 
-        from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
+        if not container.has("dry_run"):
+            container.register_instance("dry_run", self.dry_run)
 
-        broker_adapter = create_broker_adapter_from_settings(self.settings)
+        broker_adapter = container.get("broker_adapter")
+        if broker_adapter is None:
+            from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
+
+            broker_adapter = create_broker_adapter_from_settings(self.settings)
+            if broker_adapter is not None:
+                container.register_instance("broker_adapter", broker_adapter)
+
         if broker_adapter is not None:
             logger.info(
                 f"ExecutionService configured with {type(broker_adapter).__name__} ({getattr(broker_adapter, 'gateway_url', 'custom')})"
             )
 
-        if broker_adapter is not None or not container.has("execution_service"):
-            shared_risk_gate = container.get("risk_gate") if container.has("risk_gate") else None
+        shared_risk_gate = container.get("risk_gate")
+        self.execution_service = container.get("execution_service")
+        if self.execution_service is None:
             self.execution_service = ExecutionService(
                 self.settings,
                 mt5_client=self.mt5_client,
@@ -168,8 +177,8 @@ class AgentBuilderMixin:
                 risk_gate=shared_risk_gate,
             )
             container.register_instance("execution_service", self.execution_service)
-        else:
-            self.execution_service = container.get("execution_service")
+        if shared_risk_gate is None:
+            shared_risk_gate = getattr(self.execution_service, "risk_gate", None)
         mt5_common = self.settings.get("execution", {}).get("mt5_common_dir", "")
         self.heartbeat_mgr = HeartbeatManager(mt5_common_path=mt5_common)
         self.ea_watchdog = self.heartbeat_mgr.get_watchdog()
@@ -305,6 +314,7 @@ class AgentBuilderMixin:
             recovery_event=warmup_evt,
             macro_data_scheduler=self.macro_data_scheduler,
             execution_service=self.execution_service,
+            risk_gate=shared_risk_gate,
         )
         # Wire ActivityLogger to key components
         self.cycle_scheduler._activity_log = self._activity_log
@@ -373,13 +383,26 @@ class AgentBuilderMixin:
 
         self.notifier = AgentNotifier()
 
-        from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
+        fc_det = container.get("flash_crash_detector") if container.has("flash_crash_detector") else None
+        if fc_det is None:
+            from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
 
-        self.flash_crash_detector = FlashCrashDetector(
-            self.settings,
-            execution_service=self.execution_service,
-            notifier=self.notifier,
-        )
+            fc_det = FlashCrashDetector(
+                self.settings,
+                notifier=self.notifier,
+                mt5_client=self.mt5_client,
+            )
+            container.register_instance("flash_crash_detector", fc_det)
+        else:
+            fc_det.notifier = self.notifier
+        if self.execution_service is not None:
+            fc_det.execution_service = self.execution_service
+            if hasattr(fc_det, "set_breakeven_callback"):
+                fc_det.set_breakeven_callback(
+                    self.execution_service.modify_position_sl_tp,
+                    mt5_client=self.mt5_client,
+                )
+        self.flash_crash_detector = fc_det
         if self.execution_service is not None:
             if hasattr(self.execution_service, "gate") and getattr(self.execution_service, "gate", None):
                 self.execution_service.gate.flash_crash_detector = self.flash_crash_detector

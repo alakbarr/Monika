@@ -82,10 +82,14 @@ async def handle_simulate_portfolio_drawdown(args: dict, **ctx) -> dict:
 
     if equity <= 0 and settings:
         try:
-            from monika.domain.risk.risk_gate import RiskGate
+            from monika.application.bootstrap import resolve_shared_risk_gate
+            from monika.domain.risk.risk_gate import get_current_risk_state
 
-            rg = RiskGate(settings=settings, mt5_client=client)
-            rg_eq = getattr(rg, "current_equity", None)
+            rg = resolve_shared_risk_gate(settings=settings, mt5_client=client)
+            state = await get_current_risk_state(session=session, settings=settings)
+            rg_eq = state.get("current_equity") if isinstance(state, dict) else None
+            if (rg_eq is None or float(rg_eq) <= 0) and rg._resolve_is_paper(None):
+                rg_eq = rg._resolve_paper_initial_balance()
             if rg_eq is not None and float(rg_eq) > 0:
                 equity = float(rg_eq)
                 margin_free = equity

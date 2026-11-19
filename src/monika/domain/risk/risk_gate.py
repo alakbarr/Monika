@@ -146,6 +146,9 @@ class RiskGate(
         mt5_client=None,
         flash_crash_detector=None,
         data_provider: Any | None = None,
+        modular_risk_registry: Any | None = None,
+        collaborators: Any | None = None,
+        is_kill_switch_active: Any | None = None,
     ):
         """
         Args:
@@ -153,7 +156,15 @@ class RiskGate(
         mt5_client: Optional live MT5Client for real-time account info.
         flash_crash_detector: Optional FlashCrashDetector instance.
         data_provider: Optional RiskDataProviderProtocol instance for decoupled persistence.
+        modular_risk_registry: Optional shared ModularRiskRegistry instance (defaults to global singleton).
+        collaborators: Optional RiskCollaborators bundle injected via DI container.
+        is_kill_switch_active: Optional synchronous emergency kill-switch probe callback.
         """
+        if collaborators is not None:
+            if data_provider is None and getattr(collaborators, "data_provider", None) is not None:
+                data_provider = collaborators.data_provider
+            if mt5_client is None and getattr(collaborators, "broker_client", None) is not None:
+                mt5_client = collaborators.broker_client
         risk_cfg = (
             settings.get("trading", {}).get("risk") or settings.get("risk", {}) if isinstance(settings, dict) else {}
         )
@@ -183,6 +194,8 @@ class RiskGate(
         self._mt5 = mt5_client
         self.flash_crash_detector = flash_crash_detector
         self._data_provider = data_provider
+        self._collaborators = collaborators
+        self._kill_switch_callback = is_kill_switch_active
         from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
 
         self.dynamic_correlation_matrix = DynamicCorrelationMatrix(
@@ -192,7 +205,9 @@ class RiskGate(
         self.correlation_matrix = self.dynamic_correlation_matrix
         from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
 
-        self.modular_risk_registry = ModularRiskRegistry()
+        self.modular_risk_registry = (
+            modular_risk_registry if modular_risk_registry is not None else ModularRiskRegistry.get_instance()
+        )
 
     def data_provider(self):
         """Lazy-load default RiskDataProvider via domain port when not explicitly injected."""
@@ -421,10 +436,18 @@ class RiskGate(
         effective_slot = resolve_effective_strategy_slot(source_strategy_id, decision_source) or source_strategy_id
 
         if not is_backtest:
-            from monika.core.paths import get_data_dir
+            ks_active = False
+            if callable(self._kill_switch_callback):
+                try:
+                    ks_active = bool(self._kill_switch_callback())
+                except Exception:
+                    ks_active = True
+            if not ks_active:
+                from monika.core.paths import get_data_dir
 
-            flag_file = get_data_dir() / "kill_switch.flag"
-            if flag_file.exists():
+                flag_file = get_data_dir() / "kill_switch.flag"
+                ks_active = flag_file.exists()
+            if ks_active:
                 return RiskVerdict(
                     approved=False,
                     symbol=symbol,
@@ -500,7 +523,7 @@ class RiskGate(
                 ("trading_not_paused", self._check_not_paused(session, is_backtest=is_backtest)),
                 ("edge_status_not_paused", self._check_edge_status_not_paused(session, is_backtest=is_backtest)),
                 ("vix_threshold", self._check_vix_threshold(session, as_of=as_of, is_backtest=is_backtest)),
-                ("flash_crash_cooldown", self._check_flash_crash_cooldown(symbol)),
+                ("flash_crash_cooldown", self._check_flash_crash_cooldown(symbol, is_backtest=is_backtest)),
                 ("sizing_valid", self._check_sizing_valid(sizing)),
                 ("lot_size", self._check_lot_size(sizing)),
                 (
@@ -1237,6 +1260,11 @@ class RiskGate(
             session=session,
         )
 
+    async def is_trading_paused(self, session: Any, is_backtest: bool = False) -> bool:
+        """Public status helper returning True when trading is paused (fail-closed on errors)."""
+        ok, _ = await self._check_not_paused(session, is_backtest=is_backtest)
+        return not ok
+
     async def resume_trading(self, session: Any) -> None:
         """Manually resume trading via RiskRepositoryPort."""
         repo = self.data_provider()
@@ -1303,7 +1331,7 @@ class RiskGate(
             ("trading_not_paused", self._check_not_paused(session)),
             ("edge_status_not_paused", self._check_edge_status_not_paused(session)),
             ("vix_threshold", self._check_vix_threshold(session)),
-            ("flash_crash_cooldown", self._check_flash_crash_cooldown(symbol)),
+            ("flash_crash_cooldown", self._check_flash_crash_cooldown(symbol, is_backtest=False)),
             ("sizing_valid", self._check_sizing_valid(dummy_sizing)),
             ("lot_size", self._check_lot_size(dummy_sizing)),
             ("daily_drawdown", self._check_daily_drawdown(session, eq)),

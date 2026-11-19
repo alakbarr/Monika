@@ -130,7 +130,7 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
     # 4. Institutional 22-Check Risk Gate Evaluation
     if actionable:
         try:
-            from monika.domain.risk.risk_gate import RiskGate
+            from monika.application.bootstrap import resolve_shared_risk_gate
             from monika.domain.risk.trade_proposal import TradeProposal
             from monika.infrastructure.database.db import get_session as _gs_rg
             from monika.infrastructure.database.models import AssetAnalysis
@@ -147,8 +147,11 @@ async def risk_gate_node(state: TradingState, config: Optional[RunnableConfig] =
                 if scheduler is not None and hasattr(scheduler, "settings") and isinstance(scheduler.settings, dict)
                 else {}
             )
-            risk_gate = getattr(scheduler, "risk_gate", getattr(scheduler, "_risk_gate", None)) or RiskGate(
-                sched_settings, mt5_client=mt5_client
+            risk_gate = (
+                getattr(scheduler, "risk_gate", None)
+                or getattr(scheduler, "_risk_gate", None)
+                or getattr(getattr(scheduler, "execution_service", None), "risk_gate", None)
+                or resolve_shared_risk_gate(settings=sched_settings, mt5_client=mt5_client)
             )
             gate_approved = []
 
