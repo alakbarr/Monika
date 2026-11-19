@@ -20,33 +20,8 @@ from monika.domain.macro.regime_classifier import RegimeClassifier
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import canonical_symbol
 from monika.domain.market.session_info import assess_ny_weekend_gap_window
-from monika.domain.risk.evaluators.base import _RiskGateMixinBase, bind_module_models, resolve_model
+from monika.domain.risk.evaluators.base import _RiskGateMixinBase
 from monika.domain.risk.position_sizing import SizingResult
-
-Position: Any = resolve_model("Position")
-EconomicCalendar: Any = resolve_model("EconomicCalendar")
-PriceOHLCV: Any = resolve_model("PriceOHLCV")
-VIXData: Any = resolve_model("VIXData")
-UserPreference: Any = resolve_model("UserPreference")
-TechnicalIndicator: Any = resolve_model("TechnicalIndicator")
-SystemConfig: Any = resolve_model("SystemConfig")
-DXYData: Any = resolve_model("DXYData")
-TreasuryYield: Any = resolve_model("TreasuryYield")
-
-bind_module_models(
-    globals(),
-    (
-        "Position",
-        "EconomicCalendar",
-        "PriceOHLCV",
-        "VIXData",
-        "UserPreference",
-        "TechnicalIndicator",
-        "SystemConfig",
-        "DXYData",
-        "TreasuryYield",
-    ),
-)
 
 logger = logging.getLogger("TradingAgent.RiskGate")
 
@@ -93,7 +68,6 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         """Block new positions when VIX exceeds the configured pause threshold."""
         if is_backtest:
             return True, "vix_threshold_backtest_ok"
-        from sqlalchemy import select
 
         risk_cfg = self.settings.get("trading", {}).get("risk", {})
         vix_thresholds = risk_cfg.get("vix_thresholds", {})
@@ -101,36 +75,35 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         defensive_threshold = float(vix_thresholds.get("defensive", 25.0))
 
         now = as_of or clock.now()
-        vix_row = (
-            await session.execute(select(VIXData).where(VIXData.date <= now).order_by(VIXData.date.desc()).limit(1))
-        ).scalar_one_or_none()
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "VIX volatility check failed: RiskDataProvider unavailable (fail-closed)"
+        vix_rec = await repo.get_latest_vix_record(as_of=now, session=session)
 
         vix_close = defensive_threshold  # Fail-safe default (defensive volatility)
         effective_is_paper = self._resolve_is_paper(None)
-        if vix_row is None:
+        if vix_rec is None:
             if not effective_is_paper and not is_backtest:
                 return False, "VIX volatility data unavailable in database for live trade (fail-closed)"
             vix_age_days = 0
             vix_str_info = f"defaulting to {defensive_threshold} (Defensive Fail-Safe)"
         else:
+            raw_close = vix_rec.get("close")
+            raw_date = vix_rec.get("date")
             try:
-                vix_close = float(vix_row.close)
+                vix_close = float(raw_close)
             except TypeError, ValueError:
                 vix_close = float("nan")
             if not math.isfinite(vix_close) or vix_close <= 0:
                 if not effective_is_paper and not is_backtest:
-                    return False, f"VIX volatility value is invalid/non-finite ({vix_row.close!r}) for live trade"
+                    return False, f"VIX volatility value is invalid/non-finite ({raw_close!r}) for live trade"
                 vix_close = defensive_threshold
             now_dt = now if (hasattr(now, "tzinfo") and now.tzinfo) else now.replace(tzinfo=UTC)
-            row_dt = (
-                vix_row.date
-                if (hasattr(vix_row.date, "tzinfo") and vix_row.date.tzinfo)
-                else vix_row.date.replace(tzinfo=UTC)
-            )
+            row_dt = raw_date if (hasattr(raw_date, "tzinfo") and raw_date.tzinfo) else raw_date.replace(tzinfo=UTC)
             vix_age_days = (now_dt - row_dt).total_seconds() / 86400
             vix_str_info = f"{vix_age_days:.1f} days old"
 
-        if vix_row is not None and vix_age_days > 3.0:
+        if vix_rec is not None and vix_age_days > 3.0:
             # Check if it's weekend or Monday before US close (vix_age_days up to 4.5 is normal for Friday close)
             is_weekend_or_monday = now.weekday() in (5, 6, 0)
             if is_weekend_or_monday and vix_age_days <= 4.5:
@@ -223,40 +196,20 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         now = as_of or clock.now()
         if now.tzinfo is None:
             now = now.replace(tzinfo=UTC)
-        window = timedelta(minutes=self.news_window_minutes)
 
-        from sqlalchemy import func, select
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "economic_calendar_provider_unavailable_blocked"
 
-        # 1. Check calendar data freshness via SystemConfig metadata first
-        latest_calendar_fetch: datetime | None = None
-        try:
-            latest_fetch_cfg = (
-                await session.execute(select(SystemConfig).where(SystemConfig.key == "last_calendar_fetch_at"))
-            ).scalar_one_or_none()
-            if latest_fetch_cfg and latest_fetch_cfg.value:
-                dt = datetime.fromisoformat(latest_fetch_cfg.value)
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=UTC)
-                latest_calendar_fetch = dt
-        except Exception as e:
-            logger.debug(f"Could not read last_calendar_fetch_at from SystemConfig: {e}")
-
-        # Fallback to MAX(EconomicCalendar.fetched_at)
-        if latest_calendar_fetch is None:
-            max_fetched = (
-                await session.execute(
-                    select(func.max(EconomicCalendar.fetched_at)).where(EconomicCalendar.fetched_at <= now)
-                )
-            ).scalar_one_or_none()
-            if max_fetched is not None:
-                if max_fetched.tzinfo is None:
-                    max_fetched = max_fetched.replace(tzinfo=UTC)
-                latest_calendar_fetch = max_fetched
-
-        # Check if any calendar rows exist in DB at all
-        total_events = (
-            await session.execute(select(func.count(EconomicCalendar.id)).where(EconomicCalendar.fetched_at <= now))
-        ).scalar_one_or_none() or 0
+        cal_status = await repo.get_economic_calendar_status(
+            currencies=list(currencies),
+            now=now,
+            window_minutes=self.news_window_minutes,
+            session=session,
+        )
+        latest_calendar_fetch = cal_status.get("latest_calendar_fetch")
+        total_events = int(cal_status.get("total_events") or 0)
+        has_future_coverage = bool(cal_status.get("has_future_coverage"))
 
         if total_events == 0 and latest_calendar_fetch is None:
             if is_paper:
@@ -270,27 +223,14 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
 
         calendar_age_hours = (now - latest_calendar_fetch).total_seconds() / 3600 if latest_calendar_fetch else 999.0
 
-        # Check future coverage in DB (events within [-1h, +12h])
-        future_coverage = (
-            await session.execute(
-                select(EconomicCalendar.id)
-                .where(EconomicCalendar.event_time >= now - timedelta(hours=1))
-                .where(EconomicCalendar.event_time <= now + timedelta(hours=12))
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
         stale_warning = ""
-        # Weekend crypto awareness: Macro economic calendars do not release scheduled news on weekends.
-        # If symbol is 24/7 crypto, it is the weekend (Sat/Sun UTC), and future coverage exists for the upcoming week,
-        # allow up to 60.0h calendar age.
         is_crypto_weekend = False
         weekend_cfg = self.settings.get("trading", {}).get("weekend_management", {})
         exempted_symbols = weekend_cfg.get("exempted_symbols", ["BTCUSD", "ETHUSD", "SOLUSD"])
         sym_clean = canonical_symbol(symbol)
         exempt_norm = {canonical_symbol(s) for s in exempted_symbols}
         is_exempt = sym_clean in exempt_norm or any(c in sym_clean for c in ("BTC", "ETH", "SOL", "CRYPTO"))
-        if is_exempt and now.weekday() in (5, 6) and future_coverage is not None:
+        if is_exempt and now.weekday() in (5, 6) and has_future_coverage:
             is_crypto_weekend = True
 
         stale_limit = 60.0 if is_crypto_weekend else 8.0
@@ -318,76 +258,28 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 f" [WARNING: Calendar data is {calendar_age_hours:.1f}h old — check upcoming events manually]"
             )
 
-        # Check user-defined blacklisted events from UserPreference
-        try:
-            pref_stmt = select(UserPreference).where(
-                UserPreference.is_active == True,
-                (UserPreference.category == "event_blacklist") | (UserPreference.key == "event_blacklist"),
-            )
-            blacklists = (await session.execute(pref_stmt)).scalars().all()
-            user_blacklisted_terms = []
-            for pref in blacklists:
-                try:
-                    data = json.loads(pref.value_json)
-                    if isinstance(data, list):
-                        user_blacklisted_terms.extend([str(x).upper() for x in data])
-                    elif isinstance(data, str):
-                        user_blacklisted_terms.append(data.upper())
-                except Exception:
-                    if pref.value_json:
-                        user_blacklisted_terms.append(str(pref.value_json).upper())
-
-            if user_blacklisted_terms:
-                user_blocked = (
-                    (
-                        await session.execute(
-                            select(EconomicCalendar)
-                            .where(EconomicCalendar.currency.in_(list(currencies)))
-                            .where(EconomicCalendar.event_time >= now - window)
-                            .where(EconomicCalendar.event_time <= now + window)
-                        )
-                    )
-                    .scalars()
-                    .all()
+        user_blacklisted_terms = cal_status.get("blacklisted_terms") or []
+        for ev in cal_status.get("blacklist_events") or []:
+            ev_time = ev.get("event_time")
+            if ev_time is None:
+                continue
+            ev_name = ev.get("event_name") or ""
+            if any(term in ev_name.upper() for term in user_blacklisted_terms):
+                delta = abs((ev_time - now).total_seconds() / 60)
+                return False, (
+                    f"Event blacklisted by user preference: '{ev_name}' "
+                    f"({ev.get('currency')}) at {ev_time.strftime('%H:%M UTC')} "
+                    f"(~{delta:.0f}min away, window={self.news_window_minutes}min)"
+                    f"{stale_warning}"
                 )
-                for ev in user_blocked:
-                    if not ev.event_time:
-                        continue
-                    ev_time = ev.event_time if (ev.event_time.tzinfo is not None) else ev.event_time.replace(tzinfo=UTC)
-                    ev_name_upper = (ev.event_name or "").upper()
-                    if any(term in ev_name_upper for term in user_blacklisted_terms):
-                        delta = abs((ev_time - now).total_seconds() / 60)
-                        return False, (
-                            f"Event blacklisted by user preference: '{ev.event_name}' "
-                            f"({ev.currency}) at {ev.event_time.strftime('%H:%M UTC')} "
-                            f"(~{delta:.0f}min away, window={self.news_window_minutes}min)"
-                            f"{stale_warning}"
-                        )
-        except Exception as e:
-            logger.debug(f"[RiskGate] UserPreference blacklist check error: {e}")
 
-        # Check for actual upcoming high-impact events
-        upcoming = (
-            await session.execute(
-                select(EconomicCalendar)
-                .where(EconomicCalendar.impact.in_(["high", "High", "HIGH"]))
-                .where(EconomicCalendar.currency.in_(list(currencies)))
-                .where(EconomicCalendar.event_time >= now - window)
-                .where(EconomicCalendar.event_time <= now + window)
-                .limit(1)
-            )
-        ).scalar_one_or_none()
-
-        if upcoming is not None and upcoming.event_time is not None:
-            up_time = (
-                upcoming.event_time
-                if (upcoming.event_time.tzinfo is not None)
-                else upcoming.event_time.replace(tzinfo=UTC)
-            )
+        upcoming = cal_status.get("upcoming_high_impact")
+        if isinstance(upcoming, dict) and upcoming.get("event_time") is not None:
+            up_time = upcoming["event_time"]
             delta = abs((up_time - now).total_seconds() / 60)
             return False, (
-                f"High-impact event within news window: '{upcoming.event_name}' "
-                f"({upcoming.currency}) at {upcoming.event_time.strftime('%H:%M UTC')} "
+                f"High-impact event within news window: '{upcoming.get('event_name', '')}' "
+                f"({upcoming.get('currency')}) at {up_time.strftime('%H:%M UTC')} "
                 f"(~{delta:.0f}min away, window={self.news_window_minutes}min)"
                 f"{stale_warning}"
             )
@@ -409,7 +301,6 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         if is_backtest:
             return True, "schmitt_regime_backtest_exempt"
         try:
-            from sqlalchemy import func, select
             from monika.domain.indicators.regime_detector import RegimeState, get_schmitt_regime_detector
             from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
@@ -420,10 +311,10 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
 
             detector = get_schmitt_regime_detector()
             if detector.state == RegimeState.FUSED:
-                pos_stmt = select(func.count(Position.id)).where(Position.status == "open")
-                if is_paper is not None:
-                    pos_stmt = pos_stmt.where(Position.is_paper == is_paper)
-                open_count = (await session.execute(pos_stmt)).scalar_one_or_none() or 0
+                repo = self._resolve_risk_provider(session)
+                if repo is None:
+                    return False, "schmitt_regime_check_failed: RiskDataProvider unavailable"
+                open_count = await repo.count_open_positions(is_paper=is_paper, session=session)
                 if simulated_positions:
                     open_count += len(simulated_positions)
                 if open_count >= 2:
@@ -451,41 +342,15 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         or US 10Y Real Yields >= 1.50%.
         """
         try:
-            from sqlalchemy import select
-
-            dxy_cls = DXYData or resolve_model("DXYData")
-            yield_cls = TreasuryYield or resolve_model("TreasuryYield")
-
             eff_now = as_of or clock.now()
             eod_cutoff = clock.get_eod_cutoff(eff_now)
-
-            dxy_val = 100.0
-            if dxy_cls is not None:
-                dxy_stmt = select(dxy_cls).where(dxy_cls.date <= eod_cutoff).order_by(dxy_cls.date.desc()).limit(1)
-                dxy_row = (await session.execute(dxy_stmt)).scalar_one_or_none()
-                if dxy_row and getattr(dxy_row, "close", None) is not None:
-                    dxy_val = float(dxy_row.close)
-
-            real_yield_val: Optional[float] = None
-            nominal_yield_val: Optional[float] = None
-            if yield_cls is not None:
-                for tenor in ("10Y_REAL", "10Y"):
-                    yield_stmt = (
-                        select(yield_cls)
-                        .where(yield_cls.tenor == tenor)
-                        .where(yield_cls.date <= eod_cutoff)
-                        .order_by(yield_cls.date.desc())
-                        .limit(1)
-                    )
-                    yield_row = (await session.execute(yield_stmt)).scalar_one_or_none()
-                    if yield_row and getattr(yield_row, "yield_percent", None) is not None:
-                        val = float(yield_row.yield_percent)
-                        if tenor == "10Y_REAL":
-                            real_yield_val = val
-                            break
-                        else:
-                            nominal_yield_val = val
-                            break
+            repo = self._resolve_risk_provider(session)
+            if repo is None:
+                return False, "macro_regime_check_failed: RiskDataProvider unavailable"
+            macro_inputs = await repo.get_macro_regime_inputs(eod_cutoff=eod_cutoff, session=session)
+            dxy_val = float(macro_inputs.get("dxy_val", 100.0))
+            real_yield_val = macro_inputs.get("real_yield_val")
+            nominal_yield_val = macro_inputs.get("nominal_yield_val")
 
             dr_pos = getattr(proposal, "dealing_range_pos", None) or (
                 proposal.get("dealing_range_pos") if isinstance(proposal, dict) else None
@@ -557,36 +422,25 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         if is_backtest and as_of is None:
             return True, "vpin_check_backtest_exempt"
         try:
-            from sqlalchemy import select
             from monika.domain.indicators.microstructure import VPIN_SYMBOLS
 
             if canonical_symbol(symbol) not in VPIN_SYMBOLS:
                 return True, f"{symbol} exempt from VPIN check"
 
-            stmt = (
-                select(TechnicalIndicator)
-                .where(TechnicalIndicator.symbol == symbol)
-                .where(TechnicalIndicator.indicator_name == "ORDER_FLOW_SNAPSHOT")
-            )
-            if as_of is not None:
-                stmt = stmt.where(TechnicalIndicator.timestamp <= as_of)
-            row = (
-                await session.execute(stmt.order_by(TechnicalIndicator.timestamp.desc()).limit(1))
-            ).scalar_one_or_none()
-
-            if row and row.value_json:
-                data = json.loads(row.value_json)
-                raw_vpin = data.get("vpin")
-                if raw_vpin is not None:
-                    vpin_val = float(raw_vpin)
-                    if not math.isfinite(vpin_val):
-                        return False, f"VPIN toxicity value is non-finite ({raw_vpin!r}) (fail-closed)"
-                    if vpin_val > 0.75:
-                        return (
-                            False,
-                            f"VPIN order flow toxicity {vpin_val:.2f} > 0.75 threshold (adverse selection risk high)",
-                        )
-                    return True, f"VPIN={vpin_val} (clean flow)"
+            repo = self._resolve_risk_provider(session)
+            if repo is None:
+                return False, "vpin_check_failed: RiskDataProvider unavailable"
+            raw_vpin = await repo.get_latest_vpin(symbol=symbol, as_of=as_of, session=session)
+            if raw_vpin is not None:
+                vpin_val = float(raw_vpin)
+                if not math.isfinite(vpin_val):
+                    return False, f"VPIN toxicity value is non-finite ({raw_vpin!r}) (fail-closed)"
+                if vpin_val > 0.75:
+                    return (
+                        False,
+                        f"VPIN order flow toxicity {vpin_val:.2f} > 0.75 threshold (adverse selection risk high)",
+                    )
+                return True, f"VPIN={vpin_val} (clean flow)"
             if is_paper or is_backtest:
                 return True, "VPIN check skipped (paper/backtest no snapshot)"
             return False, f"liquidity_unavailable: ORDER_FLOW_SNAPSHOT missing for {symbol} in live mode"
@@ -618,18 +472,15 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                 )
 
         try:
-            from sqlalchemy import select
-
             cutoff = now - timedelta(days=30)
-            stmt = (
-                select(PriceOHLCV.volume)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe.in_(["D1", "D", "1D"]))
-                .where(PriceOHLCV.timestamp >= cutoff)
-                .order_by(PriceOHLCV.timestamp.desc())
-                .limit(20)
+            repo = self._resolve_risk_provider(session)
+            if repo is None:
+                if not is_backtest:
+                    return False, "ADV liquidity check failed: RiskDataProvider unavailable (fail-closed)"
+                return True, "ADV liquidity skipped (backtest)"
+            rows = await repo.get_daily_ohlcv_volumes(
+                symbol=symbol, since=cutoff, limit=20, as_of=as_of, session=session
             )
-            rows = (await session.execute(stmt)).scalars().all()
             if rows and len(rows) >= 5:
                 valid_vols = [float(v) for v in rows if v is not None and math.isfinite(float(v)) and float(v) >= 0]
                 if len(valid_vols) < 5:

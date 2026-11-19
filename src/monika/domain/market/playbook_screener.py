@@ -181,21 +181,15 @@ class PlaybookRegistry:
 
     @classmethod
     def get_repository(cls) -> Optional[PlaybookRepositoryProtocol]:
-        """Get the active repository or lazily instantiate from registered factory or default adapter."""
+        """Get the active repository from instance, registered factory, or domain port."""
         global _DEFAULT_PLAYBOOK_REPO_FACTORY
         if cls._repository is None:
             if _DEFAULT_PLAYBOOK_REPO_FACTORY is not None:
                 cls._repository = _DEFAULT_PLAYBOOK_REPO_FACTORY()
             else:
-                try:
-                    import importlib
+                from monika.domain.ports import get_default_playbook_catalog_repository
 
-                    repo_mod = importlib.import_module("monika.infrastructure.storage.playbook_catalog_repository")
-                    repo_cls = getattr(repo_mod, "PlaybookCatalogRepository", None)
-                    if repo_cls is not None:
-                        cls._repository = repo_cls()
-                except Exception as e:
-                    logger.debug(f"PlaybookRegistry lazy repository fallback unavailable: {e}")
+                cls._repository = get_default_playbook_catalog_repository()
         return cls._repository
 
     @classmethod
@@ -214,7 +208,7 @@ class PlaybookRegistry:
         repo = cls.get_repository()
         if repo is not None:
             return repo.get_playbooks_dir()
-        return Path("skills/trading/playbooks").resolve()
+        raise RuntimeError("PlaybookCatalogPort repository not configured in domain port registry")
 
     @classmethod
     def set_playbooks_dir(cls, custom_dir: Path) -> None:

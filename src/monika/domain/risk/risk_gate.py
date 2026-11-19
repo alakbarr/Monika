@@ -30,43 +30,6 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 import monika.core.primitives.clock as clock
 from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
 from monika.domain.entities.order_status import OrderStatus
-from monika.domain.risk.evaluators.base import bind_module_models, resolve_model
-
-Position: Any = resolve_model("Position")
-RiskState: Any = resolve_model("RiskState")
-EconomicCalendar: Any = resolve_model("EconomicCalendar")
-OrderLog: Any = resolve_model("OrderLog")
-TradeOutcome: Any = resolve_model("TradeOutcome")
-PaperTradeRecord: Any = resolve_model("PaperTradeRecord")
-AssetAnalysis: Any = resolve_model("AssetAnalysis")
-SystemConfig: Any = resolve_model("SystemConfig")
-Order: Any = resolve_model("Order")
-PriceOHLCV: Any = resolve_model("PriceOHLCV")
-VIXData: Any = resolve_model("VIXData")
-UserPreference: Any = resolve_model("UserPreference")
-TechnicalIndicator: Any = resolve_model("TechnicalIndicator")
-TimesFMForecast: Any = resolve_model("TimesFMForecast")
-
-bind_module_models(
-    globals(),
-    (
-        "Position",
-        "RiskState",
-        "EconomicCalendar",
-        "OrderLog",
-        "TradeOutcome",
-        "PaperTradeRecord",
-        "AssetAnalysis",
-        "SystemConfig",
-        "Order",
-        "PriceOHLCV",
-        "VIXData",
-        "UserPreference",
-        "TechnicalIndicator",
-        "TimesFMForecast",
-    ),
-)
-
 
 from monika.domain.risk.position_sizing import SizingResult
 from monika.domain.risk.evaluators import (
@@ -74,6 +37,8 @@ from monika.domain.risk.evaluators import (
     RiskIntelligenceChecksMixin,
     RiskMarketChecksMixin,
     RiskPortfolioChecksMixin,
+    get_daily_risk_cutoff,
+    get_trading_day_start,
 )
 
 
@@ -325,29 +290,22 @@ class RiskGate(
 
     async def sync_risk_override_from_db(self, session: Any) -> None:
         """Read and enforce TTL expiration of persisted SystemConfig 'risk_override'."""
-        if not session or not hasattr(session, "execute"):
-            return
         try:
-            import json
             import time
-            from sqlalchemy import delete, select
 
-            cfg_model = resolve_model("SystemConfig")
-            if cfg_model is None:
+            repo = self.data_provider()
+            if repo is None:
                 return
-            row = (
-                await session.execute(select(cfg_model).where(cfg_model.key == "risk_override"))
-            ).scalar_one_or_none()
-            if row is None or not getattr(row, "value", None):
+            raw_val = await repo.get_system_config_value("risk_override", default=None, session=session)
+            if not raw_val:
                 return
-            payload = json.loads(row.value)
+            payload = json.loads(raw_val) if isinstance(raw_val, str) else raw_val
             if not isinstance(payload, dict):
                 return
             expires_at = payload.get("expires_at")
             if expires_at is not None and float(expires_at) <= time.time():
-                await session.execute(delete(cfg_model).where(cfg_model.key == "risk_override"))
-                if hasattr(session, "commit"):
-                    await session.commit()
+                if hasattr(repo, "get_and_clear_risk_override"):
+                    await repo.get_and_clear_risk_override(session=session)
                 self.clear_expired_override_if_needed(now_ts=time.time() + 1.0)
                 return
             self.update_parameters(payload)
@@ -371,85 +329,35 @@ class RiskGate(
         is_paper: bool | None = None,
     ) -> RiskVerdict:
         """
-        Memvalidasi semua aturan risiko pra-eksekusi.
-
-        Args:
-            session: Sesi DB.
-            symbol: Simbol aset.
-            direction: Arah trade ('buy' atau 'sell').
-            sizing: Hasil position sizing.
-            account_equity: Ekuitas akun live dari broker atau simulasi backtest.
-            analysis: Analisis aset terkait jika ada.
-            as_of: Timestamp simulasi waktu jika mode backtest/point-in-time.
-            simulated_positions: List posisi terbuka virtual saat simulasi backtest.
-            simulated_equity: Ekuitas simulasi saat mode backtest.
-            simulated_daily_pnl: PnL harian simulasi saat mode backtest.
-            is_backtest: Flag apakah dieksekusi di bawah lingkungan backtest.
-            pair_group_id: ID group multi-leg atau tranche jika order bagian dari sepasang leg.
-            is_paper: Explicitly specify if trade is paper vs live (defaults to config check).
-
-        Returns:
-        RiskVerdict (diizinkan atau ditolak beserta alasannya).
+        Validate all pre-execution risk rules (strictly read-only across checks).
+        When called concurrently on a session active in another task, detaches `session`
+        to None so the repository acquires an isolated read-only session cleanly.
         """
-        if session is None:
-            import importlib
-
-            db_mod = importlib.import_module("monika.infrastructure.database.db")
-            async with db_mod.get_read_session() as isolated_sess:
-                return await self.evaluate(
-                    session=isolated_sess,
-                    symbol=symbol,
-                    direction=direction,
-                    sizing=sizing,
-                    account_equity=account_equity,
-                    analysis=analysis,
-                    as_of=as_of,
-                    simulated_positions=simulated_positions,
-                    simulated_equity=simulated_equity,
-                    simulated_daily_pnl=simulated_daily_pnl,
-                    is_backtest=is_backtest,
-                    pair_group_id=pair_group_id,
-                    is_paper=is_paper,
-                )
-
-        is_mock = type(session).__module__.startswith("unittest.mock")
+        eff_session = session
+        is_mock = eff_session is None or type(eff_session).__module__.startswith("unittest.mock")
         current_task = asyncio.current_task()
         active_task = (
-            session.__dict__.get("_risk_eval_task") if (hasattr(session, "__dict__") and not is_mock) else None
+            eff_session.__dict__.get("_risk_eval_task")
+            if (eff_session is not None and hasattr(eff_session, "__dict__") and not is_mock)
+            else None
         )
 
         if not is_mock and active_task is not None and active_task is not current_task:
-            import importlib
-
-            db_mod = importlib.import_module("monika.infrastructure.database.db")
-            async with db_mod.get_read_session() as isolated_sess:
-                return await self.evaluate(
-                    session=isolated_sess,
-                    symbol=symbol,
-                    direction=direction,
-                    sizing=sizing,
-                    account_equity=account_equity,
-                    analysis=analysis,
-                    as_of=as_of,
-                    simulated_positions=simulated_positions,
-                    simulated_equity=simulated_equity,
-                    simulated_daily_pnl=simulated_daily_pnl,
-                    is_backtest=is_backtest,
-                    pair_group_id=pair_group_id,
-                    is_paper=is_paper,
-                )
+            # Detach shared session so SqlAlchemyRiskRepository uses its own isolated read session
+            eff_session = None
 
         is_top_level_task = False
-        if not is_mock and active_task is None and hasattr(session, "__dict__"):
+        if not is_mock and eff_session is not None and active_task is None and hasattr(eff_session, "__dict__"):
             try:
-                session.__dict__["_risk_eval_task"] = current_task
+                eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
             except Exception:
                 pass
 
         try:
+            self._pending_auto_unpause = None
             return await self._evaluate_internal(
-                session=session,
+                session=eff_session,
                 symbol=symbol,
                 direction=direction,
                 sizing=sizing,
@@ -464,8 +372,8 @@ class RiskGate(
                 is_paper=is_paper,
             )
         finally:
-            if is_top_level_task and hasattr(session, "_risk_eval_task"):
-                session.__dict__.pop("_risk_eval_task", None)
+            if is_top_level_task and eff_session is not None and hasattr(eff_session, "__dict__"):
+                eff_session.__dict__.pop("_risk_eval_task", None)
 
     async def _evaluate_internal(
         self,
@@ -805,8 +713,22 @@ class RiskGate(
             rejection_reasons=rejections,
         )
 
-        # Log to orders_log only in live/paper execution (skip in backtest simulation to avoid polluting DB)
+        # Persist deferred audit logs & expired pause cleanup cleanly outside the read checks
         if not is_backtest:
+            pending_unpause = getattr(self, "_pending_auto_unpause", None)
+            if isinstance(pending_unpause, dict):
+                self._pending_auto_unpause = None
+                try:
+                    repo = self.data_provider()
+                    if repo is not None and hasattr(repo, "record_auto_unpause"):
+                        await repo.record_auto_unpause(
+                            risk_state_id=pending_unpause.get("risk_state_id"),
+                            clear_manual_pause_cfg=bool(pending_unpause.get("clear_manual_pause_cfg", False)),
+                            clear_trading_paused_cfg=bool(pending_unpause.get("clear_trading_paused_cfg", False)),
+                            session=session,
+                        )
+                except Exception as exc:
+                    logger.warning(f"Failed to persist post-eval auto-unpause: {exc}")
             await self._log_verdict(session, symbol, direction, sizing, verdict)
             try:
                 from monika.domain.ports import get_default_event_publisher
@@ -863,53 +785,29 @@ class RiskGate(
         First executes FortressAdmissionValidator boundary checks.
         If admitted, transforms proposal parameters into SizingResult and delegates to evaluate().
         """
-        if session is None:
-            import importlib
-
-            db_mod = importlib.import_module("monika.infrastructure.database.db")
-            async with db_mod.get_read_session() as isolated_sess:
-                return await self.evaluate_proposal(
-                    session=isolated_sess,
-                    proposal=proposal,
-                    account_equity=account_equity,
-                    analysis=analysis,
-                    as_of=as_of,
-                    is_backtest=is_backtest,
-                    is_paper=is_paper,
-                )
-
-        is_mock = type(session).__module__.startswith("unittest.mock")
+        eff_session = session
+        is_mock = eff_session is None or type(eff_session).__module__.startswith("unittest.mock")
         current_task = asyncio.current_task()
         active_task = (
-            session.__dict__.get("_risk_eval_task") if (hasattr(session, "__dict__") and not is_mock) else None
+            eff_session.__dict__.get("_risk_eval_task")
+            if (eff_session is not None and hasattr(eff_session, "__dict__") and not is_mock)
+            else None
         )
 
         if not is_mock and active_task is not None and active_task is not current_task:
-            import importlib
-
-            db_mod = importlib.import_module("monika.infrastructure.database.db")
-            async with db_mod.get_read_session() as isolated_sess:
-                return await self.evaluate_proposal(
-                    session=isolated_sess,
-                    proposal=proposal,
-                    account_equity=account_equity,
-                    analysis=analysis,
-                    as_of=as_of,
-                    is_backtest=is_backtest,
-                    is_paper=is_paper,
-                )
+            eff_session = None
 
         is_top_level_task = False
-        if not is_mock and active_task is None and hasattr(session, "__dict__"):
+        if not is_mock and eff_session is not None and active_task is None and hasattr(eff_session, "__dict__"):
             try:
-                session.__dict__["_risk_eval_task"] = current_task
+                eff_session.__dict__["_risk_eval_task"] = current_task
                 is_top_level_task = True
             except Exception:
                 pass
 
         try:
             return await self._evaluate_proposal_internal(
-                session=session,
+                session=eff_session,
                 proposal=proposal,
                 account_equity=account_equity,
                 analysis=analysis,
@@ -918,8 +816,8 @@ class RiskGate(
                 is_paper=is_paper,
             )
         finally:
-            if is_top_level_task and hasattr(session, "_risk_eval_task"):
-                session.__dict__.pop("_risk_eval_task", None)
+            if is_top_level_task and eff_session is not None and hasattr(eff_session, "__dict__"):
+                eff_session.__dict__.pop("_risk_eval_task", None)
 
     async def _evaluate_proposal_internal(
         self,
@@ -1012,21 +910,10 @@ class RiskGate(
             effective_is_paper = self._resolve_is_paper(is_paper)
             if session is not None:
                 try:
-                    from sqlalchemy import select
-
-                    pos_model = Position or resolve_model("Position")
-                    if pos_model:
-                        open_pos_list = list(
-                            (
-                                await session.execute(
-                                    select(pos_model).where(
-                                        pos_model.status == "open", pos_model.is_paper == effective_is_paper
-                                    )
-                                )
-                            )
-                            .scalars()
-                            .all()
-                        )
+                    repo = self.data_provider()
+                    if repo is None:
+                        raise RuntimeError("RiskDataProvider unavailable")
+                    open_pos_list = await repo.get_open_positions(is_paper=effective_is_paper, session=session)
                 except Exception as e:
                     logger.error(f"Failed to fetch open positions for invariant check: {e}", exc_info=True)
                     return RiskVerdict(
@@ -1245,30 +1132,23 @@ class RiskGate(
     _check_weekend_gap_risk = RiskMarketChecksMixin.assess_weekend_gap_risk
 
     async def _get_risk_state(self, session: Any) -> Any | None:
-        """Fetch current RiskState from DB (propagates DB failures to caller)."""
-        if not session:
+        """Fetch current RiskState via RiskRepositoryPort (propagates DB failures)."""
+        repo = self.data_provider()
+        if repo is None:
             return None
-        from sqlalchemy import desc, select
-
-        risk_model = RiskState or resolve_model("RiskState")
-        if risk_model is None:
-            return None
-        stmt = select(risk_model).order_by(desc(risk_model.date)).limit(1)
-        return (await session.execute(stmt)).scalar_one_or_none()
+        return await repo.get_latest_risk_state(session=session)
 
     async def _log_verdict(
         self, session: Any, symbol: str, direction: str, sizing: SizingResult, verdict: RiskVerdict
     ) -> None:
-        """Catat keputusan risk gate ke tabel orders_log."""
-        import json
-
-        log_model = OrderLog or resolve_model("OrderLog")
-        if log_model is None:
+        """Record risk gate verdict audit entry via RiskRepositoryPort."""
+        repo = self.data_provider()
+        if repo is None or not hasattr(repo, "record_risk_verdict_log"):
             return
-        record = log_model(
-            action="risk_check",
-            symbol=symbol,
-            params_json=json.dumps(
+        payload = {
+            "action": "risk_check",
+            "symbol": symbol,
+            "params_json": json.dumps(
                 {
                     "direction": direction,
                     "proposed_lots": sizing.recommended_lots,
@@ -1278,9 +1158,9 @@ class RiskGate(
                     "rr_ratio": sizing.rr_ratio,
                 }
             ),
-            requested_by="strategy_pipeline",
-            approved_by="risk_gate" if verdict.approved else None,
-            result=json.dumps(
+            "requested_by": "strategy_pipeline",
+            "approved_by": "risk_gate" if verdict.approved else None,
+            "result": json.dumps(
                 {
                     "approved": verdict.approved,
                     "checks_passed": verdict.checks_passed,
@@ -1288,9 +1168,8 @@ class RiskGate(
                     "rejection_reasons": verdict.rejection_reasons,
                 }
             ),
-        )
-        session.add(record)
-        await session.flush()
+        }
+        await repo.record_risk_verdict_log(payload, session=session)
 
     async def update_risk_state(
         self,
@@ -1298,133 +1177,80 @@ class RiskGate(
         pnl_delta: float,
         equity: float | None = None,
     ) -> None:
-        """Update RiskState harian setelah posisi tertutup. Trigger auto-pause jika lewat batas."""
-        from sqlalchemy import select
-
-        risk_model = RiskState or resolve_model("RiskState")
+        """Update daily RiskState after position close via RiskRepositoryPort."""
+        repo = self.data_provider()
+        if repo is None:
+            raise RuntimeError("RiskDataProvider unavailable for update_risk_state")
         today_start = get_trading_day_start(self.settings)
-        state = (
-            await session.execute(
-                select(risk_model).where(risk_model.date >= today_start).order_by(risk_model.date.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
-
-        if state is None:
-            state = risk_model(
-                date=clock.now(),
-                daily_pnl=0.0,
-                current_drawdown=0.0,
-                trading_paused=False,
-            )
-            session.add(state)
-
-        state.daily_pnl += pnl_delta
-
-        # Update drawdown to track the worst net PnL of the day
-        if state.daily_pnl < state.current_drawdown:
-            state.current_drawdown = state.daily_pnl
-
-        # Auto-pause if drawdown breached
-        # current_drawdown tracks the lowest point of daily_pnl
-        drawdown_pct = (
-            (abs(state.current_drawdown) / equity * 100)
-            if (equity is not None and equity > 0 and state.current_drawdown < 0)
-            else 0.0
+        res = await repo.apply_risk_state_pnl_delta(
+            pnl_delta=pnl_delta,
+            equity=equity,
+            max_daily_drawdown_pct=self.max_daily_drawdown_pct,
+            today_start=today_start,
+            session=session,
         )
-        if drawdown_pct >= self.max_daily_drawdown_pct and not state.trading_paused:
-            state.trading_paused = True
-            state.reason = f"Auto-paused: daily drawdown {drawdown_pct:.2f}% >= limit {self.max_daily_drawdown_pct}%"
-            logger.warning(f"TRADING AUTO-PAUSED: {state.reason}")
-
+        if res.get("newly_paused"):
+            reason = res.get("reason") or "Daily drawdown limit breached"
+            logger.warning(f"TRADING AUTO-PAUSED: {reason}")
             try:
                 from monika.domain.ports import get_default_notifier
 
                 notifier = get_default_notifier()
                 if notifier and hasattr(notifier, "send_critical"):
-                    await notifier.send_critical(f"[STOP] <b>TRADING AUTO-PAUSED</b>\n{state.reason}")
+                    await notifier.send_critical(f"[STOP] <b>TRADING AUTO-PAUSED</b>\n{reason}")
             except Exception as e:
                 logger.error(f"Failed to notify auto-pause: {e}")
 
-        await session.commit()
+        if session is not None and hasattr(session, "commit"):
+            await session.commit()
         logger.info(
-            f"RiskState updated: daily_pnl=${state.daily_pnl:.2f}, "
-            f"drawdown=${state.current_drawdown:.2f} ({drawdown_pct:.2f}%), "
-            f"paused={state.trading_paused}"
+            f"RiskState updated: daily_pnl=${float(res.get('daily_pnl', 0.0)):.2f}, "
+            f"drawdown=${float(res.get('current_drawdown', 0.0)):.2f} ({float(res.get('drawdown_pct', 0.0)):.2f}%), "
+            f"paused={bool(res.get('newly_paused', False))}"
         )
 
     async def pause_trading(self, session: Any, reason: str, duration_hours: float | None = None) -> None:
-        """Pause sistem trading secara manual dengan opsi durasi auto-unpause."""
-        from datetime import timedelta
-        from sqlalchemy import select
-
-        risk_model = RiskState or resolve_model("RiskState")
-        sys_model = SystemConfig or resolve_model("SystemConfig")
+        """Manually pause trading with optional timed auto-unpause via RiskRepositoryPort."""
+        repo = self.data_provider()
+        if repo is None:
+            raise RuntimeError("RiskDataProvider unavailable for pause_trading")
         today_start = get_trading_day_start(self.settings)
-        state = (
-            await session.execute(select(risk_model).where(risk_model.date >= today_start).limit(1))
-        ).scalar_one_or_none()
-
-        now = clock.now()
-        unpause_at = (now + timedelta(hours=duration_hours)) if duration_hours and duration_hours > 0 else None
-
-        if state is None:
-            state = risk_model(date=now, daily_pnl=0, current_drawdown=0)
-            session.add(state)
-
-        state.trading_paused = True
-        state.reason = reason
-        state.unpause_at = unpause_at
-
-        # Persist across midnight rollover via SystemConfig
-        cfg_val = f"true:{reason}"
-        if unpause_at:
-            cfg_val += f"|unpause_at:{unpause_at.isoformat()}"
-
-        cfg = (
-            await session.execute(select(sys_model).where(sys_model.key == "manual_trading_paused"))
-        ).scalar_one_or_none()
-        if cfg:
-            cfg.value = cfg_val
-        else:
-            session.add(sys_model(key="manual_trading_paused", value=cfg_val))
-
-        await session.commit()
-        unpause_info = f" (auto-unpause at {unpause_at.strftime('%Y-%m-%d %H:%M UTC')})" if unpause_at else ""
-        logger.warning(f"Trading manually PAUSED: {reason}{unpause_info}")
+        await repo.set_trading_paused(
+            paused=True,
+            reason=reason,
+            duration_hours=duration_hours,
+            today_start=today_start,
+            session=session,
+        )
+        if session is not None and hasattr(session, "commit"):
+            await session.commit()
+        logger.warning(f"Trading manually PAUSED: {reason}")
 
     async def clear_edge_status_pause(self, session: Any) -> None:
-        from sqlalchemy import select
-
-        sys_model = SystemConfig or resolve_model("SystemConfig")
-        cfg = (await session.execute(select(sys_model).where(sys_model.key == "trading_paused"))).scalar_one_or_none()
-        if cfg and cfg.value:
-            cfg.value = "false"
-            logger.info("Edge-status auto-pause cleared.")
+        """Clear EdgeTracker auto-pause flag via RiskRepositoryPort."""
+        repo = self.data_provider()
+        if repo is None:
+            raise RuntimeError("RiskDataProvider unavailable for clear_edge_status_pause")
+        await repo.set_trading_paused(
+            paused=False,
+            clear_keys=("trading_paused",),
+            session=session,
+        )
 
     async def resume_trading(self, session: Any) -> None:
-        """Lanjutkan (resume) trading secara manual."""
-        from sqlalchemy import select
-
-        risk_model = RiskState or resolve_model("RiskState")
-        sys_model = SystemConfig or resolve_model("SystemConfig")
+        """Manually resume trading via RiskRepositoryPort."""
+        repo = self.data_provider()
+        if repo is None:
+            raise RuntimeError("RiskDataProvider unavailable for resume_trading")
         today_start = get_trading_day_start(self.settings)
-        state = (
-            await session.execute(select(risk_model).where(risk_model.date >= today_start).limit(1))
-        ).scalar_one_or_none()
+        await repo.set_trading_paused(
+            paused=False,
+            today_start=today_start,
+            clear_keys=("manual_trading_paused", "kill_switch", "trading_paused", "system_paused"),
+            session=session,
+        )
 
-        if state:
-            state.trading_paused = False
-            state.reason = None
-            state.unpause_at = None
-
-        for key in ("manual_trading_paused", "kill_switch", "trading_paused", "system_paused"):
-            cfg = (await session.execute(select(sys_model).where(sys_model.key == key))).scalar_one_or_none()
-            if cfg:
-                cfg.value = "false"
-
-        await self.clear_edge_status_pause(session)
-
-        # Bersihkan juga suspended symbols saat resume trading dipanggil
+        # Clear suspended symbols on explicit resume
         try:
             from monika.domain.ports import get_default_suspended_symbols_provider
 
@@ -1435,7 +1261,8 @@ class RiskGate(
         except Exception as e:
             logger.debug(f"Failed to clear suspended symbols on resume: {e}")
 
-        await session.commit()
+        if session is not None and hasattr(session, "commit"):
+            await session.commit()
         logger.info(
             "Trading manually RESUMED (RiskState + Manual + KillSwitch + EdgeTracker + SuspendedSymbols flags cleared)"
         )
@@ -1528,50 +1355,21 @@ class RiskGate(
 
 
 async def get_current_risk_state(session: Any | None = None, settings: dict | None = None) -> dict:
-    """Mengambil snapshot status risiko portofolio & drawdown saat ini."""
-    if not session:
-        try:
-            from monika.domain.ports import get_default_session_factory
+    """Return portfolio risk & drawdown status snapshot via RiskRepositoryPort."""
+    from monika.domain.ports import get_default_broker_client, get_default_risk_data_provider
 
-            session_fn = get_default_session_factory()
-            if session_fn:
-                async with session_fn() as sess:
-                    return await get_current_risk_state(session=sess, settings=settings)
-        except Exception:
-            pass
-        return {"status": "unavailable", "message": "No active DB session"}
-
-    from sqlalchemy import func, select
-
-    risk_model = RiskState or resolve_model("RiskState")
-    pos_model = Position or resolve_model("Position")
+    repo = get_default_risk_data_provider(settings=settings, session=session)
+    if repo is None:
+        return {"status": "unavailable", "message": "RiskDataProvider unavailable"}
 
     today_start = get_daily_risk_cutoff(clock.now(), (settings or {}).get("trading", {}).get("risk", {}))
-    exec_res = await session.execute(
-        select(risk_model).where(risk_model.date >= today_start).order_by(risk_model.date.desc()).limit(1)
-    )
-    risk_row = exec_res.scalar_one_or_none()
-    if asyncio.iscoroutine(risk_row):
-        risk_row = await risk_row
-
-    if not risk_row:
-        exec_res2 = await session.execute(select(risk_model).order_by(risk_model.date.desc()).limit(1))
-        risk_row = exec_res2.scalar_one_or_none()
-        if asyncio.iscoroutine(risk_row):
-            risk_row = await risk_row
-
-    pos_exec = await session.execute(select(func.count(pos_model.id)).where(pos_model.status == "open"))
-    pos_count = pos_exec.scalar()
-    if asyncio.iscoroutine(pos_count):
-        pos_count = await pos_count
-    pos_count = pos_count or 0
+    snap = await repo.get_risk_gate_read_snapshot(today_start=today_start, session=session)
+    risk_row = snap.get("state")
+    pos_count = int(snap.get("open_positions_count") or 0)
     max_dd = float((settings or {}).get("trading", {}).get("risk", {}).get("max_daily_drawdown_percent", 4.0))
 
-    # Fetch live equity from MT5 or fallback to paper trading initial balance
     live_equity = 0.0
     try:
-        from monika.domain.ports import get_default_broker_client
-
         client: Any = get_default_broker_client(settings)
         if client and hasattr(client, "get_account_info"):
             try:
@@ -1586,17 +1384,19 @@ async def get_current_risk_state(session: Any | None = None, settings: dict | No
     if live_equity <= 0:
         live_equity = float((settings or {}).get("paper_trading", {}).get("initial_balance", 10000.0))
 
-    if risk_row:
+    if isinstance(risk_row, dict):
+        row_date = risk_row.get("date")
+        date_iso = row_date.isoformat() if isinstance(row_date, datetime) else row_date
         return {
-            "date": risk_row.date.isoformat() if risk_row.date else None,
+            "date": date_iso,
             "starting_equity": live_equity,
             "current_equity": live_equity,
-            "current_drawdown_pct": risk_row.current_drawdown,
+            "current_drawdown_pct": risk_row.get("current_drawdown", 0.0),
             "max_drawdown_limit_pct": max_dd,
-            "is_trading_paused": risk_row.trading_paused,
-            "pause_reason": risk_row.reason,
+            "is_trading_paused": bool(risk_row.get("trading_paused", False)),
+            "pause_reason": risk_row.get("reason"),
             "open_positions_count": pos_count,
-            "status": "paused" if risk_row.trading_paused else "normal",
+            "status": "paused" if risk_row.get("trading_paused") else "normal",
         }
     return {
         "status": "normal",

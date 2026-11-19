@@ -9,7 +9,6 @@ Order, position sizing, spread, duplicate, and loss cooldown checks for RiskGate
 from __future__ import annotations
 
 import asyncio
-import importlib
 import logging
 import math
 from datetime import datetime, timedelta, timezone, UTC
@@ -22,32 +21,8 @@ from monika.core.risk.quant_scorecard import (
     resolve_effective_strategy_slot,
 )
 from monika.domain.entities.order_status import OrderStatus
-from monika.domain.risk.evaluators.base import (
-    _RiskGateMixinBase,
-    bind_module_models,
-    get_trading_day_start,
-    resolve_model,
-)
+from monika.domain.risk.evaluators.base import _RiskGateMixinBase, get_trading_day_start
 from monika.domain.risk.position_sizing import SizingResult
-
-Position: Any = resolve_model("Position")
-RiskState: Any = resolve_model("RiskState")
-TradeOutcome: Any = resolve_model("TradeOutcome")
-PaperTradeRecord: Any = resolve_model("PaperTradeRecord")
-SystemConfig: Any = resolve_model("SystemConfig")
-Order: Any = resolve_model("Order")
-
-bind_module_models(
-    globals(),
-    (
-        "Position",
-        "RiskState",
-        "TradeOutcome",
-        "PaperTradeRecord",
-        "SystemConfig",
-        "Order",
-    ),
-)
 
 logger = logging.getLogger("TradingAgent.RiskGate")
 
@@ -79,8 +54,6 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if is_backtest:
             return (True, "consecutive_losses_backtest_ok")
 
-        from sqlalchemy import or_, select
-
         trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings.get("trading"), dict) else {}
         auto_execute = trading_cfg.get("auto_execute", False)
         paper_raw = trading_cfg.get("paper_trading", {})
@@ -98,36 +71,21 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         risk_cfg = trading_cfg.get("risk", {}) if isinstance(trading_cfg.get("risk"), dict) else {}
         max_consecutive = risk_cfg.get("max_consecutive_losses_per_symbol", 3)
 
-        # Check recent losses (limited to past 7 days lookback)
-        cutoff = clock.now() - timedelta(days=7)
-        streak_stmt = (
-            select(PaperTradeRecord)
-            .where(PaperTradeRecord.symbol == symbol)
-            .where(PaperTradeRecord.status == "closed")
-            .where(PaperTradeRecord.closed_at >= cutoff)
-        )
-        if source_strategy_id and hasattr(PaperTradeRecord, "source_strategy_id"):
-            if source_strategy_id == AI_DISCRETIONARY_SLOT:
-                streak_stmt = streak_stmt.where(
-                    or_(
-                        PaperTradeRecord.source_strategy_id == AI_DISCRETIONARY_SLOT,
-                        PaperTradeRecord.source_strategy_id.is_(None),
-                    )
-                )
-            else:
-                streak_stmt = streak_stmt.where(PaperTradeRecord.source_strategy_id == source_strategy_id)
-        recent = (
-            (await session.execute(streak_stmt.order_by(PaperTradeRecord.closed_at.desc()).limit(max_consecutive + 1)))
-            .scalars()
-            .all()
-        )
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return (False, "Consecutive loss check failed: RiskDataProvider unavailable (fail-closed)")
 
-        consecutive_losses = 0
-        for trade in recent:
-            if (trade.pnl_pct is not None and trade.pnl_pct < 0) or trade.exit_reason == "sl_hit":
-                consecutive_losses += 1
-            else:
-                break
+        cutoff = clock.now() - timedelta(days=7)
+        consecutive_losses = int(
+            await repo.count_recent_closed_losses(
+                symbol=symbol,
+                cutoff=cutoff,
+                max_consecutive=max_consecutive,
+                source_strategy_id=source_strategy_id,
+                session=session,
+            )
+            or 0
+        )
 
         # Jika mode paper trading (auto_execute=False atau is_paper)
         if not auto_execute or is_paper:
@@ -186,71 +144,50 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         return (True, f"consecutive_losses={consecutive_losses}/{max_consecutive}")
 
     async def _check_not_paused(self, session: Any, is_backtest: bool = False) -> tuple[bool, str]:
-        """Periksa bahwa trading belum di-pause manual."""
+        """Read-only check verifying trading is not manually paused or killed (queues expired unpause)."""
         if is_backtest:
             return (True, "ok")
 
-        from sqlalchemy import select
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "Trading pause status unverifiable: RiskDataProvider unavailable (fail-closed)"
 
-        # Check persistent SystemConfig manual pause & emergency kill switch (persists across midnight rollover)
-        pause_configs = (
-            (
-                await session.execute(
-                    select(SystemConfig).where(
-                        SystemConfig.key.in_(
-                            ["manual_trading_paused", "system_paused", "kill_switch", "system_kill_switch"]
-                        )
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        for cfg in pause_configs:
-            if cfg and cfg.value and cfg.value.split(":", 1)[0].strip().lower() == "true":
-                val_parts = cfg.value.split("|unpause_at:", 1)
-                if len(val_parts) > 1 and cfg.key == "manual_trading_paused":
+        today_start = get_trading_day_start(self.settings)
+        status_data = await repo.get_pause_and_kill_status(today_start=today_start, session=session)
+        clear_manual_cfg = False
+        for cfg in status_data.get("pause_configs") or []:
+            key = cfg.get("key")
+            val = cfg.get("value")
+            if isinstance(val, str) and val.split(":", 1)[0].strip().lower() == "true":
+                val_parts = val.split("|unpause_at:", 1)
+                if len(val_parts) > 1 and key == "manual_trading_paused":
                     try:
                         exp_dt = datetime.fromisoformat(val_parts[1].strip())
                         if clock.now() >= exp_dt:
-                            cfg.value = "false"
-                            if hasattr(session, "commit"):
-                                try:
-                                    await session.commit()
-                                except Exception as e:
-                                    logger.debug(f"Failed to commit auto-unpause config: {e}")
+                            clear_manual_cfg = True
                             continue
                     except Exception:
                         pass
-                reason = cfg.value.split(":", 1)[1] if ":" in cfg.value else f"kill switch active ({cfg.key})"
-                return False, f"Trading is blocked by {cfg.key}: {reason}"
+                reason = val.split(":", 1)[1] if ":" in val else f"kill switch active ({key})"
+                return False, f"Trading is blocked by {key}: {reason}"
 
-        today_start = get_trading_day_start(self.settings)
-        state = (
-            await session.execute(
-                select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-            )
-        ).scalar_one_or_none()
-
-        if state and state.trading_paused:
-            unpause_time = getattr(state, "unpause_at", None)
+        state = status_data.get("risk_state")
+        if isinstance(state, dict) and state.get("trading_paused"):
+            unpause_time = state.get("unpause_at")
             if isinstance(unpause_time, datetime) and clock.now() >= unpause_time:
-                state.trading_paused = False
-                state.unpause_at = None
-                state.reason = None
-                cfg = (
-                    await session.execute(select(SystemConfig).where(SystemConfig.key == "manual_trading_paused"))
-                ).scalar_one_or_none()
-                if cfg:
-                    cfg.value = "false"
-                if hasattr(session, "commit"):
-                    try:
-                        await session.commit()
-                    except Exception as e:
-                        logger.warning(f"Failed to commit auto-unpause state: {e}")
-                logger.info("Timed trading pause expired, automatically resumed.")
+                self._pending_auto_unpause = {
+                    "risk_state_id": state.get("id"),
+                    "clear_manual_pause_cfg": True,
+                }
+                logger.info("Timed trading pause expired; scheduled post-evaluation resume.")
                 return True, "ok"
-            return False, f"Trading is manually paused: {state.reason or 'no reason given'}"
+            return False, f"Trading is manually paused: {state.get('reason') or 'no reason given'}"
+
+        if clear_manual_cfg:
+            self._pending_auto_unpause = {
+                "risk_state_id": None,
+                "clear_manual_pause_cfg": True,
+            }
         return True, "ok"
 
     async def _check_daily_trade_count(
@@ -263,32 +200,17 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if is_backtest:
             return (True, "daily_trades_backtest_ok")
         today_start = get_trading_day_start(self.settings)
-        from datetime import timedelta
-        from sqlalchemy import func, select
-
         today_end = today_start + timedelta(days=1)
-        # Count from positions opened today (separating live vs paper positions)
-        # to ensure paper simulation trades do not exhaust live quota limits.
 
-        # Hitung posisi live yang dibuka hari ini
-        live_today = (
-            await session.execute(
-                select(func.count(Position.id))
-                .where(Position.opened_at >= today_start)
-                .where(Position.opened_at < today_end)
-                .where(Position.is_paper == False)  # noqa: E712
-            )
-        ).scalar_one_or_none() or 0
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "Daily trade count unverifiable: RiskDataProvider unavailable (fail-closed)"
 
-        # Hitung paper trades yang dibuka hari ini (sebagai proxy jika belum ada live trades)
-        paper_today = (
-            await session.execute(
-                select(func.count(PaperTradeRecord.id))
-                .where(PaperTradeRecord.opened_at >= today_start)
-                .where(PaperTradeRecord.opened_at < today_end)
-                .where(PaperTradeRecord.is_pending_fill == False)  # noqa: E712
-            )
-        ).scalar_one_or_none() or 0
+        live_today, paper_today = await repo.count_daily_positions_and_paper_trades(
+            today_start=today_start,
+            today_end=today_end,
+            session=session,
+        )
 
         # Pisahkan live vs paper (DB-14)
         is_paper = self._resolve_is_paper(is_paper)
@@ -507,33 +429,18 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 return False, f"Max concurrent positions reached (simulated): {count}/{self.max_concurrent}"
             return True, f"open_positions={count}/{self.max_concurrent}"
 
-        from sqlalchemy import func, select
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "Max concurrent exposure unverifiable: RiskDataProvider unavailable (fail-closed)"
 
-        if is_paper is True:
-            if PaperTradeRecord is not None:
-                stmt = select(func.count(PaperTradeRecord.id)).where(PaperTradeRecord.status == "open")
-            else:
-                stmt = select(func.count(Position.id)).where(Position.status == "open", Position.is_paper == True)
-        elif is_paper is False:
-            stmt = select(func.count(Position.id)).where(Position.status == "open", Position.is_paper == False)
-        else:
-            stmt = select(func.count(Position.id)).where(Position.status == "open")
-        count = (await session.execute(stmt)).scalar_one_or_none() or 0
-
-        # Also account for pending/in-flight orders to prevent concurrent over-allocation (isolated by is_paper)
-        order_stmt = select(func.count(Order.id)).where(
-            Order.status.in_(
-                [
-                    OrderStatus.ACCEPTED,
-                    OrderStatus.SUBMITTED,
-                    OrderStatus.INTENT_COMMITTED,
-                    OrderStatus.PARTIALLY_FILLED,
-                ]
-            )
+        snap = await repo.get_active_exposure_snapshot(
+            symbol="",
+            is_paper=is_paper,
+            pair_group_id=None,
+            session=session,
         )
-        if is_paper is not None and hasattr(Order, "is_paper"):
-            order_stmt = order_stmt.where(Order.is_paper == is_paper)
-        pending_count = (await session.execute(order_stmt)).scalar_one_or_none() or 0
+        count = int(snap.get("open_count") or 0)
+        pending_count = int(snap.get("pending_count") or 0)
         total_exposure = count + pending_count
 
         if total_exposure >= self.max_concurrent:
@@ -589,30 +496,20 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                     return False, f"Already have an open simulated position for {symbol}"
             return True, "no duplicate (simulated)"
 
-        from sqlalchemy import func, select
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "Duplicate exposure check failed: RiskDataProvider unavailable (fail-closed)"
+
+        snap = await repo.get_active_exposure_snapshot(
+            symbol=symbol,
+            is_paper=is_paper,
+            pair_group_id=pair_group_id,
+            session=session,
+        )
 
         # Check pending/in-flight orders scoped by is_paper and canonical slot (+ opposite direction if netting)
-        pending_stmt = select(
-            Order.id,
-            Order.source_strategy_id,
-            Order.direction,
-            Order.decision_source,
-        ).where(
-            Order.symbol == symbol,
-            Order.status.in_(
-                [
-                    OrderStatus.ACCEPTED,
-                    OrderStatus.SUBMITTED,
-                    OrderStatus.INTENT_COMMITTED,
-                    OrderStatus.PARTIALLY_FILLED,
-                ]
-            ),
-        )
-        if is_paper is not None and hasattr(Order, "is_paper"):
-            pending_stmt = pending_stmt.where(Order.is_paper == is_paper)
-        pending_res = await session.execute(pending_stmt)
         pending_order = find_conflicting_exposure_row(
-            pending_res,
+            snap.get("pending_rows") or [],
             req_slot=req_slot,
             req_direction=req_dir,
             allow_hedging=allow_hedging,
@@ -622,18 +519,8 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
 
         # Phase 0: in paper mode the PaperTradeRecord IS the exposure (scoped by canonical slot).
         if is_paper and not pair_group_id:
-            paper_res = await session.execute(
-                select(
-                    PaperTradeRecord.id,
-                    PaperTradeRecord.source_strategy_id,
-                    PaperTradeRecord.direction,
-                    PaperTradeRecord.decision_source,
-                )
-                .where(PaperTradeRecord.symbol == symbol)
-                .where(PaperTradeRecord.status == "open")
-            )
             existing_paper = find_conflicting_exposure_row(
-                paper_res,
+                snap.get("paper_rows") or [],
                 req_slot=req_slot,
                 req_direction=req_dir,
                 allow_hedging=allow_hedging,
@@ -642,50 +529,19 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
                 return False, f"Already have an open paper trade for {symbol} (id={existing_paper})"
 
         if pair_group_id:
-            # DB-15: Posisi dengan pair_group_id diizinkan multi-leg/tranche dalam group yang sama
-            conflict_stmt = (
-                select(Position.id)
-                .where(Position.symbol == symbol)
-                .where(Position.status == "open")
-                .where((Position.pair_group_id != pair_group_id) | (Position.pair_group_id.is_(None)))
-            )
-            if is_paper is not None:
-                conflict_stmt = conflict_stmt.where(Position.is_paper == is_paper)
-            conflict = (await session.execute(conflict_stmt.limit(1))).scalar_one_or_none()
+            conflict = snap.get("outside_pair_conflict_id")
             if conflict is not None:
                 return (
                     False,
                     f"Already have an open position for {symbol} outside pair group {pair_group_id} (id={conflict})",
                 )
-
-            group_stmt = (
-                select(func.count(Position.id))
-                .where(Position.symbol == symbol)
-                .where(Position.status == "open")
-                .where(Position.pair_group_id == pair_group_id)
-            )
-            if is_paper is not None:
-                group_stmt = group_stmt.where(Position.is_paper == is_paper)
-            group_count = (await session.execute(group_stmt)).scalar_one_or_none() or 0
+            group_count = int(snap.get("pair_group_count") or 0)
             if group_count >= 2:
                 return False, f"Pair group {pair_group_id} already has max legs ({group_count}) for {symbol}"
             return True, "no duplicate (pair group leg allowed)"
 
-        existing_stmt = (
-            select(
-                Position.id,
-                Position.source_strategy_id,
-                Position.direction,
-                Position.decision_source,
-            )
-            .where(Position.symbol == symbol)
-            .where(Position.status == "open")
-        )
-        if is_paper is not None:
-            existing_stmt = existing_stmt.where(Position.is_paper == is_paper)
-        existing_res = await session.execute(existing_stmt)
         existing = find_conflicting_exposure_row(
-            existing_res,
+            snap.get("existing_rows") or [],
             req_slot=req_slot,
             req_direction=req_dir,
             allow_hedging=allow_hedging,
@@ -711,53 +567,29 @@ class RiskExecutionChecksMixin(_RiskGateMixinBase):
         if cooldown_hours <= 0:
             return True, "cooldown disabled"
 
-        from sqlalchemy import select
-
         now = as_of or clock.now()
         if now.tzinfo is None:
             now = now.replace(tzinfo=UTC)
         since = now - timedelta(hours=cooldown_hours)
 
-        recent_sl = None
-        if is_paper is not True:
-            outcome_stmt = (
-                select(TradeOutcome)
-                .where(TradeOutcome.symbol == symbol)
-                .where(TradeOutcome.exit_reason == "sl_hit")
-                .where(TradeOutcome.closed_at >= since)
-            )
-            if source_strategy_id and hasattr(TradeOutcome, "source_strategy_id"):
-                outcome_stmt = outcome_stmt.where(TradeOutcome.source_strategy_id == source_strategy_id)
-            recent_sl = (await session.execute(outcome_stmt.limit(1))).scalar_one_or_none()
-            if recent_sl is not None and recent_sl.closed_at is not None:
-                c_at = recent_sl.closed_at
-                if c_at.tzinfo is None:
-                    c_at = c_at.replace(tzinfo=UTC)
-                hours_ago = (now - c_at).total_seconds() / 3600
-                return False, (
-                    f"Post-SL cooldown active for {symbol}: SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h."
-                )
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "Post-SL cooldown unverifiable: RiskDataProvider unavailable (fail-closed)"
 
-        if is_paper is not False:
-            paper_stmt = (
-                select(PaperTradeRecord)
-                .where(PaperTradeRecord.symbol == symbol)
-                .where(PaperTradeRecord.exit_reason == "sl_hit")
-                .where(PaperTradeRecord.closed_at >= since)
+        last_sl_closed = await repo.get_latest_stop_loss_hit(
+            symbol=symbol,
+            cutoff=since,
+            as_of=as_of,
+            is_paper=is_paper,
+            source_strategy_id=source_strategy_id,
+            session=session,
+        )
+        if last_sl_closed is not None:
+            c_at = last_sl_closed if last_sl_closed.tzinfo is not None else last_sl_closed.replace(tzinfo=UTC)
+            hours_ago = (now - c_at).total_seconds() / 3600
+            return False, (
+                f"Post-SL cooldown active for {symbol}: SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h."
             )
-            if source_strategy_id and hasattr(PaperTradeRecord, "source_strategy_id"):
-                paper_stmt = paper_stmt.where(PaperTradeRecord.source_strategy_id == source_strategy_id)
-            recent_sl_paper = (await session.execute(paper_stmt.limit(1))).scalar_one_or_none()
-            if recent_sl_paper and recent_sl_paper.closed_at is not None:
-                c_at = recent_sl_paper.closed_at
-                if c_at.tzinfo is None:
-                    c_at = c_at.replace(tzinfo=UTC)
-                hours_ago = (now - c_at).total_seconds() / 3600
-                return False, (
-                    f"Post-SL cooldown active for {symbol}: "
-                    f"SL was hit {hours_ago:.1f}h ago. Cooldown: {cooldown_hours}h. "
-                    f"Prevents immediate re-entry after loss."
-                )
 
         return True, "no recent SL hits"
 

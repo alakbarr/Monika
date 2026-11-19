@@ -19,31 +19,10 @@ from monika.core.risk.quant_scorecard import resolve_effective_strategy_slot
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.risk.evaluators.base import (
     _RiskGateMixinBase,
-    bind_module_models,
     get_trading_day_start,
-    resolve_model,
 )
 from monika.domain.risk.position_math import validated_stop_distance
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
-
-Position: Any = resolve_model("Position")
-RiskState: Any = resolve_model("RiskState")
-TradeOutcome: Any = resolve_model("TradeOutcome")
-PaperTradeRecord: Any = resolve_model("PaperTradeRecord")
-AssetAnalysis: Any = resolve_model("AssetAnalysis")
-PriceOHLCV: Any = resolve_model("PriceOHLCV")
-
-bind_module_models(
-    globals(),
-    (
-        "Position",
-        "RiskState",
-        "TradeOutcome",
-        "PaperTradeRecord",
-        "AssetAnalysis",
-        "PriceOHLCV",
-    ),
-)
 
 logger = logging.getLogger("TradingAgent.RiskGate")
 
@@ -95,6 +74,8 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         else:
             max_family_limit = int(family_defaults.get(factor_family, 3))
 
+        repo = self._resolve_risk_provider(session)
+
         async def _resolve_entry_family(entry: Any) -> str | None:
             e_strat = (
                 entry.get("source_strategy_id") or entry.get("strategy_id")
@@ -106,16 +87,9 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             if slot:
                 return get_strategy_factor_family(slot)
             ana_id = entry.get("analysis_id") if isinstance(entry, dict) else getattr(entry, "analysis_id", None)
-            if ana_id:
-                ana_row = await session.get(AssetAnalysis, ana_id)
-                ana_slot = (
-                    resolve_effective_strategy_slot(
-                        getattr(ana_row, "source_strategy_id", None),
-                        getattr(ana_row, "decision_source", None),
-                    )
-                    if ana_row
-                    else None
-                )
+            if ana_id and repo is not None:
+                ana_strat, ana_dec = await repo.get_analysis_factor_slot(int(ana_id), session=session)
+                ana_slot = resolve_effective_strategy_slot(ana_strat, ana_dec)
                 if ana_slot:
                     return get_strategy_factor_family(ana_slot)
             return None
@@ -126,12 +100,9 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 if await _resolve_entry_family(p) == factor_family:
                     current_count += 1
         else:
-            from sqlalchemy import select
-
-            pos_stmt = select(Position).where(Position.status == "open")
-            if is_paper is not None:
-                pos_stmt = pos_stmt.where(Position.is_paper == is_paper)
-            open_positions = (await session.execute(pos_stmt)).scalars().all()
+            if repo is None:
+                return False, "strategy_factor_exposure unverifiable: RiskDataProvider unavailable (fail-closed)"
+            open_positions = await repo.get_open_positions_detailed(is_paper=is_paper, session=session)
             for pos in open_positions:
                 if await _resolve_entry_family(pos) == factor_family:
                     current_count += 1
@@ -153,15 +124,13 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
     ) -> tuple[bool, str]:
         if is_backtest:
             return True, "weekly_drawdown_backtest_ok"
-        from datetime import timedelta
-        from sqlalchemy import select
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "Weekly drawdown unverifiable: RiskDataProvider unavailable (fail-closed)"
 
         now = clock.now()
         week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
         max_weekly = float(self.settings.get("trading", {}).get("risk", {}).get("max_weekly_drawdown_percent", 15.0))
-        # Direct callers (unit tests, wellness) historically used ``dry_run`` as
-        # the paper-mode signal. The main evaluate() path passes is_paper
-        # explicitly, so this default only preserves that contract.
         is_paper_mode = is_paper if is_paper is not None else bool(getattr(self, "dry_run", False))
         eff_equity = 0.0
         if equity is not None:
@@ -179,43 +148,27 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             return False, "Weekly drawdown unverifiable: equity is missing or non-positive"
 
         if is_paper_mode:
-            paper_trades = (
-                (
-                    await session.execute(
-                        select(PaperTradeRecord).where(
-                            PaperTradeRecord.closed_at >= week_start,
-                            PaperTradeRecord.closed_at <= now,
-                            PaperTradeRecord.status == "closed",
-                        )
-                    )
-                )
-                .scalars()
-                .all()
+            paper_snap = await repo.get_paper_drawdown_snapshot(
+                week_start=week_start, today_start=week_start, now=now, session=session
             )
-            # Phase 0 fail-closed: a closed trade whose entry-time anchor cannot
-            # be verified must block the limit, not be silently counted as zero.
-            unverified = [t for t in paper_trades if t.accounting_status not in ("ok", "not_filled")]
+            paper_trades = paper_snap.get("weekly_closed") or []
+            unverified = [t for t in paper_trades if t.get("accounting_status") not in ("ok", "not_filled")]
             if unverified:
                 sample = unverified[0]
                 return False, (
                     f"Weekly drawdown unverifiable: {len(unverified)} closed paper trade(s) this week lack "
-                    f"a verified entry-time risk anchor (e.g. {sample.symbol} id={sample.id}, "
-                    f"status={sample.accounting_status}). Refusing to trust unverified PnL."
+                    f"a verified entry-time risk anchor (e.g. {sample.get('symbol')} id={sample.get('id')}, "
+                    f"status={sample.get('accounting_status')}). Refusing to trust unverified PnL."
                 )
-            verified = [t for t in paper_trades if t.accounting_status == "ok"]
-            total_paper_profit = sum(eff_equity * (float(t.pnl_pct or 0.0) / 100.0) for t in verified)
+            verified = [t for t in paper_trades if t.get("accounting_status") == "ok"]
+            total_paper_profit = sum(eff_equity * (float(t.get("pnl_pct") or 0.0) / 100.0) for t in verified)
             weekly_pnl = (total_paper_profit / eff_equity) * 100.0
         else:
-            live_outcomes = (
-                (
-                    await session.execute(
-                        select(TradeOutcome).where(TradeOutcome.closed_at >= week_start, TradeOutcome.closed_at <= now)
-                    )
-                )
-                .scalars()
-                .all()
+            live_snap = await repo.get_live_drawdown_snapshot(
+                week_start=week_start, today_start=week_start, now=now, session=session
             )
-            total_live_profit = sum(float(o.pnl_usd or 0.0) for o in live_outcomes)
+            live_pnls = live_snap.get("weekly_live_pnl_usd") or []
+            total_live_profit = sum(float(v or 0.0) for v in live_pnls)
             weekly_pnl = (total_live_profit / eff_equity) * 100.0
 
         if weekly_pnl <= -max_weekly:
@@ -242,12 +195,13 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                 return True, f"simulated_drawdown={drawdown_pct:.2f}%"
             return True, "backtest_mode_dd_ok"
 
-        from sqlalchemy import select
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return False, "Daily drawdown unverifiable: RiskDataProvider unavailable (fail-closed)"
 
         today_start = get_trading_day_start(self.settings)
         now = clock.now()
-        # See _check_weekly_drawdown: evaluate() passes is_paper explicitly;
-        # direct callers keep the historical dry_run signal.
+        week_start = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
         is_paper_mode = is_paper if is_paper is not None else bool(getattr(self, "dry_run", False))
         eff_equity = 0.0
         if equity is not None:
@@ -265,66 +219,30 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             return False, "Daily drawdown unverifiable: equity is missing or non-positive"
 
         if is_paper_mode:
-            # Paper closes never reach RiskGate.update_risk_state (that path is
-            # wired to broker closes), so RiskState.daily_pnl is structurally
-            # zero in paper mode. Derive today's realized PnL from the verified
-            # paper ledger itself.
-            closed_today = (
-                (
-                    await session.execute(
-                        select(PaperTradeRecord).where(
-                            PaperTradeRecord.status == "closed",
-                            PaperTradeRecord.closed_at >= today_start,
-                            PaperTradeRecord.closed_at <= now,
-                        )
-                    )
-                )
-                .scalars()
-                .all()
+            paper_snap = await repo.get_paper_drawdown_snapshot(
+                week_start=week_start, today_start=today_start, now=now, session=session
             )
-            unverified = [t for t in closed_today if t.accounting_status not in ("ok", "not_filled")]
+            closed_today = paper_snap.get("today_closed") or []
+            unverified = [t for t in closed_today if t.get("accounting_status") not in ("ok", "not_filled")]
             if unverified:
                 sample = unverified[0]
                 return False, (
                     f"Daily drawdown unverifiable: {len(unverified)} closed paper trade(s) today lack "
-                    f"a verified entry-time risk anchor (e.g. {sample.symbol} id={sample.id}, "
-                    f"status={sample.accounting_status}). Refusing to trust unverified PnL."
+                    f"a verified entry-time risk anchor (e.g. {sample.get('symbol')} id={sample.get('id')}, "
+                    f"status={sample.get('accounting_status')}). Refusing to trust unverified PnL."
                 )
             realized_pnl = sum(
-                eff_equity * (float(t.pnl_pct or 0.0) / 100.0) for t in closed_today if t.accounting_status == "ok"
+                eff_equity * (float(t.get("pnl_pct") or 0.0) / 100.0)
+                for t in closed_today
+                if t.get("accounting_status") == "ok"
             )
 
             unrealized_pnl = 0.0
-            open_papers = (
-                (
-                    await session.execute(
-                        select(PaperTradeRecord)
-                        .where(PaperTradeRecord.status == "open")
-                        .where(PaperTradeRecord.is_pending_fill == False)
-                        .where(PaperTradeRecord.opened_at <= clock.now())
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            for paper in open_papers:
-                last_bar = None
-                for tf_cand in ("M15", "H1", "H4", "D1"):
-                    last_bar = (
-                        await session.execute(
-                            select(PriceOHLCV.close)
-                            .where(PriceOHLCV.symbol == paper.symbol)
-                            .where(PriceOHLCV.timeframe == tf_cand)
-                            .where(PriceOHLCV.timestamp <= clock.now())
-                            .order_by(PriceOHLCV.timestamp.desc())
-                            .limit(1)
-                        )
-                    ).scalar_one_or_none()
-                    if last_bar is not None:
-                        break
+            for paper in paper_snap.get("open_papers") or []:
+                last_bar = paper.get("last_db_price")
                 if last_bar is None and self._mt5 is not None and hasattr(self._mt5, "get_current_price"):
                     try:
-                        q_px = await self._mt5.get_current_price(paper.symbol)
+                        q_px = await self._mt5.get_current_price(paper["symbol"])
                         if isinstance(q_px, dict):
                             px_val = float(q_px.get("bid") or q_px.get("last") or q_px.get("ask") or 0.0)
                             if px_val > 0:
@@ -333,41 +251,39 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
                         pass
                 if last_bar is None:
                     return False, (
-                        f"Daily drawdown unverifiable: no price for open paper trade {paper.symbol} id={paper.id}"
+                        f"Daily drawdown unverifiable: no price for open paper trade "
+                        f"{paper.get('symbol')} id={paper.get('id')}"
                     )
-                anchor = paper.initial_stop_loss
-                if anchor is None and paper.analysis_id:
-                    anchor = (
-                        await session.execute(
-                            select(AssetAnalysis.stop_loss).where(AssetAnalysis.id == paper.analysis_id)
-                        )
-                    ).scalar_one_or_none()
-                sl_dist = validated_stop_distance(paper.direction, paper.entry_price, anchor)
+                anchor = paper.get("initial_stop_loss")
+                sl_dist = validated_stop_distance(paper.get("direction"), paper.get("entry_price"), anchor)
                 if sl_dist is None:
                     return False, (
                         f"Daily drawdown unverifiable: invalid entry stop for open paper trade "
-                        f"{paper.symbol} id={paper.id} (entry={paper.entry_price}, anchor={anchor})"
+                        f"{paper.get('symbol')} id={paper.get('id')} (entry={paper.get('entry_price')}, anchor={anchor})"
                     )
-                risk_pct = paper.initial_risk_pct if paper.initial_risk_pct is not None else paper.risk_pct
+                risk_pct = (
+                    paper.get("initial_risk_pct")
+                    if paper.get("initial_risk_pct") is not None
+                    else paper.get("risk_pct")
+                )
                 if risk_pct is None or float(risk_pct) <= 0.0:
                     return False, (
                         f"Daily drawdown unverifiable: missing risk_pct for open paper trade "
-                        f"{paper.symbol} id={paper.id}"
+                        f"{paper.get('symbol')} id={paper.get('id')}"
                     )
+                entry_px = float(paper["entry_price"])
                 diff = (
-                    (float(last_bar) - paper.entry_price)
-                    if paper.direction == "buy"
-                    else (paper.entry_price - float(last_bar))
+                    (float(last_bar) - entry_px)
+                    if str(paper.get("direction")).lower() == "buy"
+                    else (entry_px - float(last_bar))
                 )
                 trade_pnl_pct = float(risk_pct) * (diff / sl_dist)
                 unrealized_pnl += eff_equity * (trade_pnl_pct / 100.0)
         else:
-            state = (
-                await session.execute(
-                    select(RiskState).where(RiskState.date >= today_start).order_by(RiskState.date.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
-            realized_pnl = float(state.daily_pnl) if state is not None else 0.0
+            live_snap = await repo.get_live_drawdown_snapshot(
+                week_start=week_start, today_start=today_start, now=now, session=session
+            )
+            realized_pnl = float(live_snap.get("today_realized_pnl") or 0.0)
 
             if realized_pnl < 0:
                 realized_dd = abs(realized_pnl) / eff_equity * 100
@@ -662,22 +578,27 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
     ) -> tuple[float, float]:
         """Hitung korelasi harian secara dinamis berdasar PriceOHLCV, return (corr, std_dev2)."""
         import pandas as pd
-        from sqlalchemy import select
-
         from monika.domain.market.dynamic_correlation import get_rolling_correlation
 
         sim_time = as_of or clock.now()
-        corr, source = await get_rolling_correlation(session, symbol1, symbol2, as_of=sim_time)
+        corr, _source = await get_rolling_correlation(session, symbol1, symbol2, as_of=sim_time)
         fallback_std = 0.01
 
         try:
-            s2_stmt = select(PriceOHLCV.timestamp, PriceOHLCV.close).where(
-                PriceOHLCV.symbol == symbol2, PriceOHLCV.timeframe == "D1"
+            repo = self._resolve_risk_provider(session)
+            s2_rows = (
+                await repo.get_series_points(
+                    symbol=symbol2,
+                    timeframe="D1",
+                    end_time=sim_time,
+                    limit=60,
+                    descending=True,
+                    series_kind="ohlcv",
+                    session=session,
+                )
+                if repo is not None
+                else []
             )
-            if sim_time is not None:
-                s2_stmt = s2_stmt.where(PriceOHLCV.timestamp <= sim_time)
-
-            s2_rows = (await session.execute(s2_stmt.order_by(PriceOHLCV.timestamp.desc()).limit(60))).all()
 
             if len(s2_rows) >= 30:
                 df2 = pd.DataFrame(s2_rows, columns=["timestamp", "close2"]).set_index("timestamp").sort_index()
@@ -702,8 +623,6 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         simulated_positions: list | None = None,
         is_paper: bool | None = None,
     ) -> tuple[bool, str]:
-        from sqlalchemy import select
-
         heat_cfg = self.settings.get("trading", {}).get("risk", {})
         max_heat_pct = float(heat_cfg.get("max_portfolio_heat_pct", 4.0))
         eff_equity = equity if (equity is not None and equity > 0) else self._resolve_paper_initial_balance()
@@ -711,34 +630,11 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         if simulated_positions is not None:
             open_positions = simulated_positions
         else:
+            repo = self._resolve_risk_provider(session)
+            if repo is None:
+                return False, "Portfolio heat unverifiable: RiskDataProvider unavailable (fail-closed)"
             is_paper_mode = self._resolve_is_paper(is_paper)
-            if is_paper_mode:
-                if PaperTradeRecord is not None:
-                    open_positions = (
-                        (await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open")))
-                        .scalars()
-                        .all()
-                    )
-                else:
-                    open_positions = (
-                        (
-                            await session.execute(
-                                select(Position).where(Position.status == "open", Position.is_paper == True)
-                            )
-                        )
-                        .scalars()
-                        .all()
-                    )
-            else:
-                open_positions = (
-                    (
-                        await session.execute(
-                            select(Position).where(Position.status == "open", Position.is_paper == False)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+            open_positions = await repo.get_open_positions_detailed(is_paper=is_paper_mode, session=session)
 
         current_heat_usd = 0.0
         position_details = []
@@ -853,17 +749,17 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
         If tail risk lambda > 0.40, enforces caution or rejection to protect against market crash contagion.
         """
         try:
-            from sqlalchemy import select
-
+            repo = self._resolve_risk_provider(session)
             if simulated_positions is not None:
                 active_symbols = list(
                     {p.get("symbol") for p in simulated_positions if isinstance(p, dict) and p.get("symbol") != symbol}
                 )
             else:
-                stmt = select(Position.symbol).where(Position.symbol != symbol).where(Position.status == "open")
-                if is_paper is not None:
-                    stmt = stmt.where(Position.is_paper == is_paper)
-                active_symbols = (await session.execute(stmt.distinct())).scalars().all()
+                if repo is None:
+                    return False, "Copula tail risk unverifiable: RiskDataProvider unavailable (fail-closed)"
+                active_symbols = await repo.get_active_other_symbols(
+                    exclude_symbol=symbol, is_paper=is_paper, session=session
+                )
 
             if not active_symbols:
                 return True, "No concurrent portfolio positions for tail dependency"
@@ -876,33 +772,36 @@ class RiskPortfolioChecksMixin(_RiskGateMixinBase):
             if not callable(fit_clayton_copula):
                 return True, "Copula fitter unavailable"
 
+            if repo is None:
+                return True, "Insufficient candle history for copula tail risk"
+
             now = as_of or clock.now()
             cutoff = now - timedelta(days=60)
 
-            c_stmt = (
-                select(PriceOHLCV.timestamp, PriceOHLCV.close)
-                .where(PriceOHLCV.symbol == symbol)
-                .where(PriceOHLCV.timeframe == "H1")
-                .where(PriceOHLCV.timestamp >= cutoff)
-                .where(PriceOHLCV.timestamp <= now)
-                .order_by(PriceOHLCV.timestamp.asc())
+            c_rows = await repo.get_series_points(
+                symbol=symbol,
+                timeframe="H1",
+                start_time=cutoff,
+                end_time=now,
+                descending=False,
+                series_kind="ohlcv",
+                session=session,
             )
-            c_rows = (await session.execute(c_stmt)).all()
             if len(c_rows) < 30:
                 return True, "Insufficient candle history for copula tail risk"
 
             c_dict = {row[0]: float(row[1]) for row in c_rows}
 
-            for other_sym in active_symbols[:3]:
-                o_stmt = (
-                    select(PriceOHLCV.timestamp, PriceOHLCV.close)
-                    .where(PriceOHLCV.symbol == other_sym)
-                    .where(PriceOHLCV.timeframe == "H1")
-                    .where(PriceOHLCV.timestamp >= cutoff)
-                    .where(PriceOHLCV.timestamp <= now)
-                    .order_by(PriceOHLCV.timestamp.asc())
+            for other_sym in active_symbols:
+                o_rows = await repo.get_series_points(
+                    symbol=other_sym,
+                    timeframe="H1",
+                    start_time=cutoff,
+                    end_time=now,
+                    descending=False,
+                    series_kind="ohlcv",
+                    session=session,
                 )
-                o_rows = (await session.execute(o_stmt)).all()
                 if len(o_rows) < 30:
                     continue
 

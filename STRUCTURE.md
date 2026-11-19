@@ -1605,6 +1605,7 @@ Monika/
 │       │   │   ├── market_data.py
 │       │   │   ├── notifier.py
 │       │   │   ├── repository.py
+│       │   │   ├── risk_ports.py
 │       │   │   └── unit_of_work.py
 │       │   ├── risk/
 │       │   │   ├── evaluators/
@@ -1637,8 +1638,7 @@ Monika/
 │       │   │   ├── risk_gate.py
 │       │   │   ├── risk_rule_plugin.py
 │       │   │   └── trade_proposal.py
-│       │   ├── __init__.py
-│       │   └── models_resolver.py
+│       │   └── __init__.py
 │       ├── infrastructure/
 │       │   ├── api/
 │       │   │   ├── __init__.py
@@ -1815,6 +1815,7 @@ Monika/
 │       │   │   │   ├── harness_experience_repository.py
 │       │   │   │   ├── market_data_repository.py
 │       │   │   │   ├── paper_trade_repository.py
+│       │   │   │   ├── pattern_similarity_repository.py
 │       │   │   │   ├── position_repository.py
 │       │   │   │   ├── risk_repository.py
 │       │   │   │   ├── system_config_repository.py
@@ -3505,4 +3506,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 307 | **Total Tracked Files**: 3168
+**Total Tracked Directories**: 307 | **Total Tracked Files**: 3169

@@ -8,7 +8,6 @@ import logging
 import math
 
 import pandas as pd
-from monika.domain.models_resolver import resolve_model
 
 logger = logging.getLogger("TradingAgent.DynamicCorrelation")
 
@@ -122,42 +121,44 @@ async def get_rolling_correlation(
     if symbol1 == symbol2:
         return (1.0, "identity")
     try:
-        from sqlalchemy import select
+        from monika.domain.ports import get_default_risk_data_provider
 
-        DXYData = resolve_model("DXYData")
-        PriceOHLCV = resolve_model("PriceOHLCV")
-        TreasuryYield = resolve_model("TreasuryYield")
-        if not all([DXYData, PriceOHLCV, TreasuryYield]):
-            return (0.0, "models_unavailable")
+        provider = get_default_risk_data_provider(session=session)
+        if provider is None:
+            return (_static_fallback(symbol1, symbol2), "static_fallback_provider_unavailable")
 
-        def _build_stmt(sym: str):
+        async def _fetch_sym(sym: str):
             sym_clean = (sym or "").upper().replace("/", "")
             if sym_clean in ("DXY", "USDX"):
-                q = select(DXYData.date.label("timestamp"), DXYData.close.label("close"))
-                if as_of is not None:
-                    q = q.where(DXYData.date <= as_of)
-                return q.order_by(DXYData.date.desc()).limit(lookback_bars)
-            elif sym_clean in YIELD_TENOR_MAP:
-                tenor = YIELD_TENOR_MAP[sym_clean]
-                q = select(TreasuryYield.date.label("timestamp"), TreasuryYield.yield_percent.label("close")).where(
-                    TreasuryYield.tenor == tenor
+                return await provider.get_series_points(
+                    symbol="DXY",
+                    end_time=as_of,
+                    limit=lookback_bars,
+                    descending=True,
+                    series_kind="dxy",
+                    session=session,
                 )
-                if as_of is not None:
-                    q = q.where(TreasuryYield.date <= as_of)
-                return q.order_by(TreasuryYield.date.desc()).limit(lookback_bars)
-            else:
-                q = select(PriceOHLCV.timestamp, PriceOHLCV.close).where(
-                    PriceOHLCV.symbol == sym, PriceOHLCV.timeframe == "D1"
+            if sym_clean in YIELD_TENOR_MAP:
+                return await provider.get_series_points(
+                    symbol=YIELD_TENOR_MAP[sym_clean],
+                    end_time=as_of,
+                    limit=lookback_bars,
+                    descending=True,
+                    series_kind="yield",
+                    session=session,
                 )
-                if as_of is not None:
-                    q = q.where(PriceOHLCV.timestamp <= as_of)
-                return q.order_by(PriceOHLCV.timestamp.desc()).limit(lookback_bars)
+            return await provider.get_series_points(
+                symbol=sym,
+                timeframe="D1",
+                end_time=as_of,
+                limit=lookback_bars,
+                descending=True,
+                series_kind="ohlcv",
+                session=session,
+            )
 
-        q1 = _build_stmt(symbol1)
-        q2 = _build_stmt(symbol2)
-
-        s1_rows = (await session.execute(q1)).all()
-        s2_rows = (await session.execute(q2)).all()
+        s1_rows = await _fetch_sym(symbol1)
+        s2_rows = await _fetch_sym(symbol2)
         if len(s1_rows) < 20 or len(s2_rows) < 20:
             return (_static_fallback(symbol1, symbol2), "static_fallback_insufficient_history")
         df1 = pd.DataFrame(s1_rows, columns=["timestamp", "close1"])
@@ -216,54 +217,51 @@ async def compute_cross_asset_macro_correlation(
     cutoff = ref_now - timedelta(days=lookback_days + 30)
 
     try:
-        from sqlalchemy import select
+        from monika.domain.ports import get_default_risk_data_provider
 
-        PriceOHLCV = resolve_model("PriceOHLCV")
-        TreasuryYield = resolve_model("TreasuryYield")
-        if not PriceOHLCV or not TreasuryYield:
+        provider = get_default_risk_data_provider(session=session)
+        if provider is None:
             return {}
-        # 1. Fetch 10Y and 2Y yields
-        stmt_10y = (
-            select(TreasuryYield.date, TreasuryYield.yield_percent)
-            .where(TreasuryYield.tenor == "10Y", TreasuryYield.date >= cutoff, TreasuryYield.date <= ref_now)
-            .order_by(TreasuryYield.date.asc())
-        )
-        stmt_2y = (
-            select(TreasuryYield.date, TreasuryYield.yield_percent)
-            .where(TreasuryYield.tenor == "2Y", TreasuryYield.date >= cutoff, TreasuryYield.date <= ref_now)
-            .order_by(TreasuryYield.date.asc())
-        )
 
-        rows_10y = (await session.execute(stmt_10y)).all()
-        rows_2y = (await session.execute(stmt_2y)).all()
+        rows_10y = await provider.get_series_points(
+            symbol="10Y",
+            start_time=cutoff,
+            end_time=ref_now,
+            descending=False,
+            series_kind="yield",
+            session=session,
+        )
+        rows_2y = await provider.get_series_points(
+            symbol="2Y",
+            start_time=cutoff,
+            end_time=ref_now,
+            descending=False,
+            series_kind="yield",
+            session=session,
+        )
 
         df_10y = pd.DataFrame(rows_10y, columns=["date", "us10y"]).dropna()
         df_2y = pd.DataFrame(rows_2y, columns=["date", "us2y"]).dropna()
 
         # 2. Fetch OHLCV D1 for Gold and FX
-        stmt_xau = (
-            select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(
-                PriceOHLCV.symbol == "XAUUSD",
-                PriceOHLCV.timeframe == "D1",
-                PriceOHLCV.timestamp >= cutoff,
-                PriceOHLCV.timestamp <= ref_now,
-            )
-            .order_by(PriceOHLCV.timestamp.asc())
+        rows_xau = await provider.get_series_points(
+            symbol="XAUUSD",
+            timeframe="D1",
+            start_time=cutoff,
+            end_time=ref_now,
+            descending=False,
+            series_kind="ohlcv",
+            session=session,
         )
-        stmt_jpy = (
-            select(PriceOHLCV.timestamp, PriceOHLCV.close)
-            .where(
-                PriceOHLCV.symbol == "USDJPY",
-                PriceOHLCV.timeframe == "D1",
-                PriceOHLCV.timestamp >= cutoff,
-                PriceOHLCV.timestamp <= ref_now,
-            )
-            .order_by(PriceOHLCV.timestamp.asc())
+        rows_jpy = await provider.get_series_points(
+            symbol="USDJPY",
+            timeframe="D1",
+            start_time=cutoff,
+            end_time=ref_now,
+            descending=False,
+            series_kind="ohlcv",
+            session=session,
         )
-
-        rows_xau = (await session.execute(stmt_xau)).all()
-        rows_jpy = (await session.execute(stmt_jpy)).all()
 
         df_xau = pd.DataFrame(rows_xau, columns=["date", "xauusd"]).dropna()
         df_jpy = pd.DataFrame(rows_jpy, columns=["date", "usdjpy"]).dropna()

@@ -1313,16 +1313,6 @@
 #### `__init__.py` - *Monika Financial Domain Core.*
 - **Path**: [`src/monika/domain/__init__.py`](src/monika/domain/__init__.py)
 
-#### `models_resolver.py` - *Model resolver for Domain layer.*
-- **Path**: [`src/monika/domain/models_resolver.py`](src/monika/domain/models_resolver.py)
-- **Top-Level Functions**:
-  - `bind_module_models(target_globals: dict[str, Any], model_names: Iterable[str]) -> None`: Bind and auto-synchronize model references in a module's global namespace.
-  - `register_model(name: str, model_cls: Any) -> None`: Register a database model class into the domain registry.
-  - `register_models(models_dict: dict[str, Any]) -> None`: Batch register model classes into the domain registry.
-  - `register_model_provider(provider: Callable[[str], Any]) -> None`: Register a provider callable (from outer layers) to lazily supply model classes.
-  - `resolve_model(name: str) -> Any`: Resolves an explicitly registered database model by class name.
-  - `clear_registered_models() -> None`: Clears registered models (for testing).
-
 ### Folder: `src/monika/domain/entities` <a id="folder-srcmonikadomainentities"></a>
 
 #### `__init__.py` - *Monika Pure Domain Entities & Value Objects.*
@@ -4226,24 +4216,24 @@
 - **Path**: [`src/monika/domain/indicators/pattern_similarity/context_scorer.py`](src/monika/domain/indicators/pattern_similarity/context_scorer.py)
 - **Classes**:
   - `class ContextScorer`: Evaluates how closely the macro environment of historical pattern matches
-    - `__init__(session: Any, settings: Optional[dict])`
+    - `__init__(session: Any, settings: Optional[dict], data_port: Optional[Any])`
     - `async score_matches(matches: List[PatternMatch], symbol: str, timeframe: str, ...) -> None` - *Calculates context similarity scores for a list of pattern matches.*
-    - `async annotate_top_matches(matches: List[PatternMatch], limit: int) -> List[ContextAnnotation]` - *Tier 2: Annotates top matches with historical narrative from MarketChronicle.*
+    - `async annotate_top_matches(matches: List[PatternMatch], limit: int) -> List[ContextAnnotation]` - *Tier 2: Annotate top matches with historical narrative via PatternSimilarityDataPort.*
 
 #### `context_verifier.py` - *Dual-Engine LLM Context Verifier.*
 - **Path**: [`src/monika/domain/indicators/pattern_similarity/context_verifier.py`](src/monika/domain/indicators/pattern_similarity/context_verifier.py)
 - **Classes**:
   - `class PatternContextVerifier`: Verifies macro context comparability for top historical chart pattern matches.
-    - `__init__(settings: Optional[dict])`
+    - `__init__(settings: Optional[dict], data_port: Optional[Any])`
     - `async verify_top_matches(symbol: str, result: MultiTimeframeScreeningResult, current_context: MarketContext, ...) -> List[ContextVerdict]` - *Runs parallel LLM verification on top historical matches.*
 
 #### `engine.py` - *Main Pattern Similarity Screening Engine.*
 - **Path**: [`src/monika/domain/indicators/pattern_similarity/engine.py`](src/monika/domain/indicators/pattern_similarity/engine.py)
 - **Classes**:
   - `class PatternSimilarityEngine`: Context-aware, multi-timeframe historical chart pattern similarity engine.
-    - `__init__(session: Any, settings: Optional[dict])`
+    - `__init__(session: Any, settings: Optional[dict], data_port: Optional[Any])`
     - `async screen(symbol: str, timeframes: Optional[List[str]], llm_client: Optional[Any]) -> MultiTimeframeScreeningResult` - *Executes end-to-end multi-timeframe pattern similarity screening for a symbol.*
-    - `async compare_specific_date(symbol: str, target_date_str: str, timeframe: str, ...) -> str` - *Compares current market pattern against an exact historical date window (Q044).*
+    - `async compare_specific_date(symbol: str, target_date_str: str, timeframe: str, ...) -> str` - *Compare current market pattern against an exact historical date window (Q044).*
 
 #### `feature_extractor.py` - *Structural feature extraction from OHLCV bars for enhanced pattern characterization.*
 - **Path**: [`src/monika/domain/indicators/pattern_similarity/feature_extractor.py`](src/monika/domain/indicators/pattern_similarity/feature_extractor.py)
@@ -4427,7 +4417,7 @@
   - `class PlaybookRegistry`: In-memory registry and resolver for empirical playbook specifications.
     - `register_default_repository_factory(factory: Callable[[], PlaybookRepositoryProtocol]) -> None` - *Register the default infrastructure repository factory.*
     - `set_repository(repo: Optional[PlaybookRepositoryProtocol]) -> None` - *Set the active playbook repository adapter.*
-    - `get_repository() -> Optional[PlaybookRepositoryProtocol]` - *Get the active repository or lazily instantiate from registered factory or default adapter.*
+    - `get_repository() -> Optional[PlaybookRepositoryProtocol]` - *Get the active repository from instance, registered factory, or domain port.*
     - `register_specs(symbol: str, specs: List[PlaybookSpec]) -> None` - *Explicitly register in-memory specs for a symbol (testing/mocking).*
     - `clear_cache() -> None` - *Clear all cached playbook specifications.*
     - `get_playbooks_dir() -> Path` - *Resolve the playbooks directory path via repository.*
@@ -4566,7 +4556,7 @@
     - `async get_risk_override() -> Optional[str]` - *Fetch active risk override payload if configured.*
     - `async set_risk_override(override_json: Optional[str]) -> None` - *Set or clear dynamic risk parameter override.*
   - `class RiskRepositoryPort(RiskDataProviderProtocol, Protocol)`: Pure domain protocol for Risk state and metric persistence.
-    - `async get_open_exposure_positions(is_paper: Optional[bool], session: Any | None) -> list[dict[str, Any]]` - *Return open exposure records combining Position, PaperTradeRecord, and in-flight Orders.*
+    - `async get_open_exposure_positions(is_paper: Optional[bool], exclude_order_id: Optional[Any], session: Any | None) -> list[dict[str, Any]]` - *Return open exposure records combining Position, PaperTradeRecord, and in-flight Orders.*
     - `async get_pause_and_kill_status(today_start: datetime, session: Any | None) -> dict[str, Any]` - *Return SystemConfig pause/kill flags and latest RiskState row since today_start.*
     - `async record_auto_unpause(risk_state_id: Optional[int], clear_manual_pause_cfg: bool, clear_trading_paused_cfg: bool, ...) -> None` - *Persist expiration cleanup for timed trading pauses outside RiskGate.evaluate().*
     - `async set_trading_paused(paused: bool, reason: Optional[str], duration_hours: Optional[float], ...) -> None` - *Persist manual pause or resume state across RiskState and SystemConfig.*
@@ -4588,6 +4578,8 @@
     - `async record_risk_verdict_log(order_log_payload: dict[str, Any], session: Any | None) -> None` - *Persist a RiskGate decision audit entry to OrderLog.*
     - `async apply_risk_state_pnl_delta(pnl_delta: float, equity: Optional[float], max_daily_drawdown_pct: float, ...) -> dict[str, Any]` - *Atomically update daily RiskState PnL/drawdown and return pause decision metadata.*
     - `async get_and_clear_risk_override(session: Any | None) -> Optional[dict[str, Any]]` - *Consume and delete one-shot risk_override from SystemConfig if present.*
+    - `async get_latest_vix_record(as_of: Optional[datetime], session: Any | None) -> Optional[dict[str, Any]]` - *Return latest VIX close and timestamp on or before as_of.*
+    - `async count_open_positions(is_paper: Optional[bool], session: Any | None) -> int` - *Count currently open Position rows optionally scoped by is_paper.*
   - `class AnalysisRepositoryPort(Protocol)`: Pure domain protocol for Analysis and deduplication queries.
     - `async get_recent_executed_analysis_ids(limit: int) -> Sequence[int]` - *Fetch recent executed asset analysis IDs.*
     - `async get_by_id(analysis_id: int) -> Optional[Any]` - *Fetch an analysis record by ID.*
@@ -4608,6 +4600,95 @@
     - `async list_preferences(category: str, user_id: str) -> dict[str, dict[str, Any]]` - *List all active preferences within a category.*
     - `async resolve_chart_workspace_config(symbol: Optional[str], user_id: str) -> dict[str, Any]` - *Resolve effective chart workspace configuration for symbol or fallback to global.*
     - `async get_chart_workspace_bundle(user_id: str) -> dict[str, Any]` - *Return global config and all symbol override configs as a bundle.*
+
+#### `risk_ports.py` - *Domain Risk, Market & Pattern-Similarity Ports & Plug-in Registry.*
+- **Path**: [`src/monika/domain/ports/risk_ports.py`](src/monika/domain/ports/risk_ports.py)
+- **Classes**:
+  - `class RiskDataProviderProtocol(Protocol)`: Pure domain protocol for retrieving historical data, open positions,
+    - `async get_open_positions(is_paper: bool, session: Any | None) -> list[dict[str, Any]]` - *Return list of active open positions as standardized dictionary records.*
+    - `async get_account_equity_and_balance(is_paper: bool, session: Any | None) -> tuple[float, float]` - *Return (equity, balance) in account base currency (USD).*
+    - `async get_daily_trades_count(symbol: str | None, is_paper: bool, session: Any | None, ...) -> int` - *Return number of executed trades for today.*
+    - `async get_recent_drawdown(is_paper: bool, session: Any | None) -> float` - *Return current intraday drawdown percentage relative to peak equity.*
+    - `async get_recent_vix(session: Any | None, as_of: datetime | None) -> float | None` - *Return latest available VIX index level.*
+    - `async get_system_config_value(key: str, default: Any, session: Any | None) -> Any` - *Retrieve dynamic configuration override by key.*
+    - `async get_user_preference(key: str, default: Any, session: Any | None) -> Any` - *Retrieve user configuration preference value.*
+    - `async get_recent_price_bars(symbol: str, timeframe: str, limit: int, ...) -> list[dict[str, Any]]` - *Retrieve OHLCV price bars for volatility, correlation, or indicator checks.*
+    - `async get_loss_streak(is_paper: bool, session: Any | None, as_of: datetime | None, ...) -> int` - *Return count of consecutive realized losses.*
+    - `async get_economic_calendar_events(start_time: datetime, end_time: datetime, currencies: list[str] | None, ...) -> list[dict[str, Any]]` - *Retrieve high and medium impact economic calendar events in time window.*
+    - `async get_latest_timesfm_forecast(symbol: str, timeframe: str, max_age_hours: float, ...) -> dict[str, Any] | None` - *Retrieve most recent cached TimesFM forecast quantiles for symbol.*
+    - `async get_latest_risk_state(session: Any | None) -> dict[str, Any] | None` - *Retrieve latest recorded RiskState row as a dictionary.*
+    - `async record_risk_state(payload: dict[str, Any], session: Any | None) -> None` - *Persist or update current daily RiskState metrics.*
+    - `async set_system_config_value(key: str, value: Any, session: Any | None) -> None` - *Update or insert a dynamic configuration value.*
+    - `async get_conflicting_order(symbol: str, is_paper: bool | None, session: Any | None) -> dict[str, Any] | None` - *Retrieve any pending or submitted order for symbol to prevent double submission.*
+    - `async get_recent_stop_losses(symbol: str, window_minutes: int, session: Any | None, ...) -> int` - *Count realized stop-loss hits in the last window_minutes for cooldown.*
+    - `async get_symbol_closes(symbols: list[str], timeframe: str, limit: int, ...) -> dict[str, list[float]]` - *Retrieve closing prices series for multiple symbols for correlation calculation.*
+  - `class InstrumentRegistryProtocol(Protocol)`: Protocol for looking up instrument trading specifications (tick value, min lots, step).
+    - `get_instrument_spec(symbol: str) -> dict[str, Any] | None` - *Return trading specification dict for symbol or None if unlisted.*
+  - `class ApprovalTransportProtocol(Protocol)`: Protocol for cryptographic sealing and transport verification of approval requests.
+    - `seal_request(payload: dict[str, Any]) -> str` - *Create deterministic tamper-proof signature or token for approval payload.*
+    - `verify_decision(request_payload: dict[str, Any], token: str) -> bool` - *Verify authenticity and integrity of approved decision token.*
+  - `class PatternSimilarityDataPort(Protocol)`: Pure domain port for historical pattern similarity market/macro/chronicle lookups.
+    - `async get_vix_value(match_date: datetime | None, session: Any | None) -> tuple[float, datetime] | None` - *Fetch latest VIX (close, date) on or before match_date.*
+    - `async get_dxy_series(match_date: datetime | None, limit: int, session: Any | None) -> list[tuple[datetime, float]]` - *Fetch recent DXY (date, close) points in chronological order.*
+    - `async get_interest_rate_history(bank: str, match_date: datetime | None, limit: int, ...) -> list[tuple[datetime, float]]` - *Fetch recent central bank interest rate decisions (newest first).*
+    - `async get_market_chronicles(start_date: datetime, end_date: datetime, limit: int, ...) -> list[dict[str, Any]]` - *Fetch MarketChronicle rows within [start_date, end_date].*
+    - `async cache_market_chronicle(event_date: datetime, category: str, headline: str, ...) -> bool` - *Persist an auto-curated MarketChronicle archive row.*
+    - `async get_ohlcv_bars(symbol: str, timeframe: str, limit: int | None, ...) -> list[dict[str, Any]]` - *Fetch chronological OHLCV bar dicts [timestamp, open, high, low, close, volume].*
+    - `async search_web_finance(query: str, max_results: int, settings: dict[str, Any] | None) -> list[dict[str, Any]]` - *Perform bounded financial news web search via infrastructure web search adapter.*
+  - `class PlaybookCatalogPort(Protocol)`: Pure domain port for reading and parsing trading playbook specifications.
+    - `get_playbooks_dir() -> Any` - *Return resolved playbook catalog directory path.*
+    - `set_playbooks_dir(custom_dir: Any) -> None` - *Override playbook catalog directory path.*
+    - `load_playbooks_for_symbol(symbol: str) -> list[Any]` - *Load playbook specifications matching symbol.*
+    - `load_reserve_playbooks(symbol: str | None) -> list[dict[str, Any]]` - *Load quantitative reserve catalog entries.*
+    - `parse_playbook_file(path: Any, expected_symbol: str) -> Any | None` - *Parse a single playbook markdown file.*
+  - `class AuditLedgerPort(Protocol)`: Pure domain port for tamper-evident cryptographic audit ledger operations.
+    - `append_record(action: str, payload: dict[str, Any]) -> Any` - *Append a cryptographically chained audit record.*
+    - `verify_integrity() -> tuple[bool, int, str]` - *Verify ledger cryptographic integrity and sequence continuity.*
+  - `class RiskCollaborators`: Explicit dependency bundle injected into RiskGate without global locator side effects.
+  - `class RiskPortRegistry`: Centralized, resettable registry for domain risk, market, and similarity pluggable providers.
+    - `reset() -> None` - *Reset all registered factories and hooks to default None state (for tests).*
+  - `class DefaultTimesFMAlphaCalculator`: Default domain fallback for TimesFM Quantile Asymmetry Skew Alpha Calculator.
+    - `calculate_skew_from_quantiles(quantiles: dict[str, Any], current_price: float | None) -> dict[str, Any]` - *Compute directional skewness summary from q10/q50/q90 forecast quantiles.*
+    - `get_sizing_multiplier(alpha_result: dict[str, Any], direction: str) -> float` - *Return bounded position sizing multiplier based on quantile bias alignment.*
+- **Top-Level Functions**:
+  - `register_data_freshness_validator(validator: Any) -> None`: Register market data freshness validator callable.
+  - `get_default_data_freshness_validator() -> Any`: Return registered market data freshness validator or None.
+  - `register_suspended_symbols_provider(provider: Any) -> None`: Register provider for querying/clearing suspended trading symbols.
+  - `get_default_suspended_symbols_provider() -> Any`: Return registered suspended symbols provider or None.
+  - `register_risk_data_provider_factory(factory: Any) -> None`: Register concrete RiskDataProvider factory from infrastructure layer.
+  - `get_default_risk_data_provider(settings: dict[str, Any] | None, session: Any | None) -> Any`: Resolve default RiskDataProvider registered by infrastructure layer.
+  - `register_regime_classifier(fn: Any) -> None`: Register market regime classification provider from application layer.
+  - `get_default_regime_classifier() -> Any`: Return registered default regime classifier function or None.
+  - `register_timesfm_alpha_calculator(calc: Any) -> None`: Register TimesFM alpha calculator from application layer.
+  - `get_default_timesfm_alpha_calculator() -> Any`: Return registered default TimesFM alpha calculator or domain fallback.
+  - `register_evt_tail_calculator(calc: Any) -> None`: Register EVT tail risk calculator from application layer.
+  - `get_default_evt_tail_calculator() -> Any`: Return registered default EVT tail calculator or None.
+  - `register_risk_hook_emitter(emitter: Any) -> None`: Register risk lifecycle hook emitter from application layer.
+  - `async emit_risk_hook(hook_name: str) -> None`: Safely emit a risk lifecycle hook via registered emitter.
+  - `register_adaptive_risk_policy_factory(factory: Any) -> None`: Register adaptive risk policy factory from application layer.
+  - `get_default_adaptive_risk_policy(settings: dict[str, Any] | None) -> Any`: Return registered default AdaptiveRiskPolicy instance or None.
+  - `register_unified_threshold_calculator(fn: Any) -> None`: Register unified confluence threshold calculator coroutine from application layer.
+  - `get_default_unified_threshold_calculator() -> Any`: Return registered unified confluence threshold calculator coroutine or None.
+  - `register_evidence_store_factory(factory: Any) -> None`: Register evidence store factory from application layer.
+  - `get_default_evidence_store() -> Any`: Return registered EvidenceStore instance or None.
+  - `register_copula_tail_risk_fitter(fitter: Any) -> None`: Register Archimedean copula tail risk fitting function from application layer.
+  - `get_default_copula_tail_risk_fitter() -> Any`: Return registered fit_clayton_copula or None.
+  - `register_strategy_factor_family_resolver(resolver: Any) -> None`: Register strategy factor family resolver from application layer.
+  - `get_strategy_factor_family(strategy_id: str | None) -> str`: Resolve factor family for given strategy id via registered resolver or builtin fallback.
+  - `register_broker_client_factory(factory: Any) -> None`: Register factory providing broker client implementation to domain risk.
+  - `get_default_broker_client(settings: Any | None) -> Any`: Return registered default broker client or None.
+  - `register_event_publisher(publisher: Any) -> None`: Register domain event publisher implementation.
+  - `get_default_event_publisher() -> Any`: Return registered event publisher or None.
+  - `register_notifier(notifier: Any) -> None`: Register domain emergency notifier implementation.
+  - `get_default_notifier() -> Any`: Return registered notifier or None.
+  - `register_session_factory(factory: Any) -> None`: Register database session factory for domain risk state queries.
+  - `get_default_session_factory() -> Any`: Return registered database session factory or None.
+  - `register_pattern_similarity_repository(factory: Any) -> None`: Register PatternSimilarityDataPort factory from infrastructure layer.
+  - `get_default_pattern_similarity_repository(settings: dict[str, Any] | None, session: Any | None) -> Any`: Resolve default PatternSimilarityDataPort registered by infrastructure layer.
+  - `register_playbook_catalog_repository(repo: Any) -> None`: Register concrete PlaybookCatalogPort instance or factory from infrastructure layer.
+  - `get_default_playbook_catalog_repository() -> Any`: Return registered PlaybookCatalogPort implementation or None.
+  - `register_audit_ledger(factory: Any) -> None`: Register cryptographic audit ledger factory or instance from infrastructure layer.
+  - `get_default_audit_ledger() -> Any`: Resolve default AuditLedgerPort instance or None.
 
 #### `unit_of_work.py` - *Domain Unit of Work Port.*
 - **Path**: [`src/monika/domain/ports/unit_of_work.py`](src/monika/domain/ports/unit_of_work.py)
@@ -4751,7 +4832,7 @@
   - `async compute_portfolio_correlation_matrix(session: Any, symbols: list[str], as_of: datetime | None) -> dict[str, dict[str, float]]`: Menghitung matriks korelasi penuh N x N antar instrumen portofolio aktif.
   - `resolve_group_position_limits(settings: dict[str, Any] | None) -> dict[str, int]`: Return profile-aware per-sector concurrent position caps from config/defaults.
   - `check_single_proposal_concentration(symbol: str, direction: str, open_positions: list[Any], ...) -> tuple[bool, str]`: Enforce systemic net-USD and sector/group position limits for one candidate trade.
-  - `async fetch_open_exposure_positions(session: Any | None, is_paper: bool | None, exclude_order_id: int | None) -> list[Any]`: Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) scoped by is_paper.
+  - `async fetch_open_exposure_positions(session: Any | None, is_paper: bool | None, exclude_order_id: int | None) -> list[Any]`: Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) via RiskRepositoryPort.
   - `async filter_correlated_proposals(session: Any | None, actionable_trades: list, threshold: float, ...) -> tuple[list, list]`: Menyaring proposal trade yang berkorelasi tinggi atau menumpuk risiko sistemik USD agregat,
 
 #### `portfolio_optimizer.py` - *Portfolio Optimization Engine for MetaTrader 5 Multi-Asset Portfolios.*
@@ -4806,18 +4887,18 @@
     - `update_parameters(new_risk_cfg: dict) -> None` - *Hot-reload risk parameters dynamically without restarting (supports optional TTL override).*
     - `clear_expired_override_if_needed(now_ts: float | None) -> bool` - *Expire temporary TTL risk overrides automatically and restore baseline values.*
     - `async sync_risk_override_from_db(session: Any) -> None` - *Read and enforce TTL expiration of persisted SystemConfig 'risk_override'.*
-    - `async evaluate(session: Any, symbol: str, direction: str, ...) -> RiskVerdict` - *Memvalidasi semua aturan risiko pra-eksekusi.*
+    - `async evaluate(session: Any, symbol: str, direction: str, ...) -> RiskVerdict` - *Validate all pre-execution risk rules (strictly read-only across checks).*
     - `async evaluate_proposal(session: Any, proposal: Any, account_equity: float | None, ...) -> RiskVerdict` - *PR-14: Financial Fortress entrypoint validating an immutable TradeProposal.*
     - `evaluate_exit(symbol: str, close_lots: float, open_position_volume: float) -> RiskVerdict` - *Explicit, bounded exit gate ensuring closures are finite, positive, and <= open volume.*
-    - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None` - *Update RiskState harian setelah posisi tertutup. Trigger auto-pause jika lewat batas.*
-    - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None` - *Pause sistem trading secara manual dengan opsi durasi auto-unpause.*
-    - `async clear_edge_status_pause(session: Any) -> None`
-    - `async resume_trading(session: Any) -> None` - *Lanjutkan (resume) trading secara manual.*
+    - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None` - *Update daily RiskState after position close via RiskRepositoryPort.*
+    - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None` - *Manually pause trading with optional timed auto-unpause via RiskRepositoryPort.*
+    - `async clear_edge_status_pause(session: Any) -> None` - *Clear EdgeTracker auto-pause flag via RiskRepositoryPort.*
+    - `async resume_trading(session: Any) -> None` - *Manually resume trading via RiskRepositoryPort.*
     - `async get_current_scorecard(session: Any, symbol: str, equity: float | None) -> dict[str, Any]` - *Menghasilkan evaluasi scorecard 22-poin Risk Gate saat ini untuk status inspeksi.*
 - **Top-Level Functions**:
   - `get_trading_day_start(settings: dict, now: datetime | None) -> datetime`: Menghitung waktu mulai hari perdagangan berdasarkan broker daily rollover.
   - `get_daily_risk_cutoff(now: datetime, risk_cfg: dict) -> datetime`: Helper alias untuk get_trading_day_start dengan parameter (now, risk_cfg).
-  - `async get_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Mengambil snapshot status risiko portofolio & drawdown saat ini.
+  - `async get_current_risk_state(session: Any | None, settings: dict | None) -> dict`: Return portfolio risk & drawdown status snapshot via RiskRepositoryPort.
 
 #### `risk_rule_plugin.py` - *Risk Rule and Dynamic Sizing Plugin Contracts for Monika Trading Harness.*
 - **Path**: [`src/monika/domain/risk/risk_rule_plugin.py`](src/monika/domain/risk/risk_rule_plugin.py)
@@ -4859,7 +4940,7 @@
 #### `__init__.py` - *Modular RiskGate Evaluator Mixins Package.*
 - **Path**: [`src/monika/domain/risk/evaluators/__init__.py`](src/monika/domain/risk/evaluators/__init__.py)
 
-#### `base.py` - *Base typing and model resolution infrastructure for modular RiskGate check mixins.*
+#### `base.py` - *Base typing and shared dependency resolution helpers for modular RiskGate check mixins.*
 - **Path**: [`src/monika/domain/risk/evaluators/base.py`](src/monika/domain/risk/evaluators/base.py)
 
 #### `execution_checks.py` - *Order, position sizing, spread, duplicate, and loss cooldown checks for RiskGate.*
@@ -13292,6 +13373,19 @@
     - `async create_record(symbol: str, direction: str, entry_price: float, ...) -> PaperTradeRecord` - *Create and persist a new simulated paper trade record.*
     - `async close_record(record_id: int, exit_price: float, pnl_pct: float, ...) -> Optional[PaperTradeRecord]` - *Close an existing paper trade record with exit price and calculated PnL.*
 
+#### `pattern_similarity_repository.py` - *SQLAlchemy Pattern Similarity Data Repository (`D1-A`).*
+- **Path**: [`src/monika/infrastructure/database/repositories/pattern_similarity_repository.py`](src/monika/infrastructure/database/repositories/pattern_similarity_repository.py)
+- **Classes**:
+  - `class SqlAlchemyPatternSimilarityRepository(PatternSimilarityDataPort)`: Concrete SQLAlchemy & web-search repository fulfilling PatternSimilarityDataPort.
+    - `__init__(session: Optional[AsyncSession], settings: Optional[Dict[str, Any]]) -> None`
+    - `async get_vix_value(match_date: Optional[datetime], session: Optional[Any]) -> Optional[Tuple[float, datetime]]` - *Fetch latest VIX (close, date) on or before match_date.*
+    - `async get_dxy_series(match_date: Optional[datetime], limit: int, session: Optional[Any]) -> List[Tuple[datetime, float]]` - *Fetch recent DXY (date, close) points ordered oldest-to-newest.*
+    - `async get_interest_rate_history(bank: str, match_date: Optional[datetime], limit: int, ...) -> List[Tuple[datetime, float]]` - *Fetch recent central bank interest rate decisions (newest first).*
+    - `async get_market_chronicles(start_date: datetime, end_date: datetime, limit: int, ...) -> List[Dict[str, Any]]` - *Fetch MarketChronicle rows within [start_date, end_date].*
+    - `async cache_market_chronicle(event_date: datetime, category: str, headline: str, ...) -> bool` - *Persist an auto-curated MarketChronicle archive row.*
+    - `async get_ohlcv_bars(symbol: str, timeframe: str, limit: Optional[int], ...) -> List[Dict[str, Any]]` - *Fetch chronological OHLCV bar dicts [timestamp, open, high, low, close, volume].*
+    - `async search_web_finance(query: str, max_results: int, settings: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]` - *Perform bounded financial news web search via infrastructure web search adapter.*
+
 #### `position_repository.py` - *Position Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/position_repository.py`](src/monika/infrastructure/database/repositories/position_repository.py)
 - **Classes**:
@@ -13322,7 +13416,7 @@
   - `class SqlAlchemyRiskRepository(RiskRepositoryPort)`: Concrete SQLAlchemy repository fulfilling RiskRepositoryPort.
     - `__init__(session: Optional[AsyncSession], settings: Optional[Dict[str, Any]]) -> None`
     - `async get_open_positions(is_paper: bool, session: Optional[Any]) -> List[Dict[str, Any]]` - *Return list of active open positions as standardized dictionaries.*
-    - `async get_open_exposure_positions(is_paper: Optional[bool], session: Optional[Any]) -> List[Dict[str, Any]]` - *Return all open Position, PaperTradeRecord, and in-flight Order exposures.*
+    - `async get_open_exposure_positions(is_paper: Optional[bool], exclude_order_id: Optional[Any], session: Optional[Any]) -> List[Dict[str, Any]]` - *Return all open Position, PaperTradeRecord, and in-flight Order exposures.*
     - `async get_account_equity_and_balance(is_paper: bool, session: Optional[Any]) -> Tuple[float, float]` - *Return (equity, balance) in USD.*
     - `async get_daily_trades_count(symbol: Optional[str], is_paper: bool, session: Optional[Any], ...) -> int` - *Return count of filled/executed trades within the current NY trading day.*
     - `async count_daily_positions_and_paper_trades(today_start: datetime, today_end: datetime, session: Optional[Any]) -> Tuple[int, int]` - *Return (live_positions_today, filled_paper_trades_today) for trading day window.*
@@ -13360,6 +13454,8 @@
     - `async record_risk_verdict_log(order_log_payload: Dict[str, Any], session: Optional[Any]) -> None` - *Persist a RiskGate decision audit entry to OrderLog.*
     - `async apply_risk_state_pnl_delta(pnl_delta: float, equity: Optional[float], max_daily_drawdown_pct: float, ...) -> Dict[str, Any]` - *Update daily RiskState PnL/drawdown and return updated metrics plus auto-pause status.*
     - `async get_and_clear_risk_override(session: Optional[Any]) -> Optional[Dict[str, Any]]` - *Consume and delete one-shot risk_override from SystemConfig if present.*
+    - `async get_latest_vix_record(as_of: Optional[datetime], session: Optional[Any]) -> Optional[Dict[str, Any]]` - *Return latest VIX close and timestamp on or before as_of.*
+    - `async count_open_positions(is_paper: Optional[bool], session: Optional[Any]) -> int` - *Count currently open Position rows optionally scoped by is_paper.*
 
 #### `system_config_repository.py` - *System Config Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/system_config_repository.py`](src/monika/infrastructure/database/repositories/system_config_repository.py)

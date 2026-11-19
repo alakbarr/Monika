@@ -39,10 +39,18 @@ class ContextScorer:
         "elevated": 34.0,
     }
 
-    def __init__(self, session: Any, settings: Optional[dict] = None):
+    def __init__(self, session: Any, settings: Optional[dict] = None, data_port: Optional[Any] = None):
         self.session = session
         self.settings = settings or {}
+        self._data_port = data_port
         self._current_context: Optional[MarketContext] = None
+
+    def _get_data_port(self) -> Any:
+        if self._data_port is not None:
+            return self._data_port
+        from monika.domain.ports import get_default_pattern_similarity_repository
+
+        return get_default_pattern_similarity_repository(settings=self.settings, session=self.session)
 
     async def score_matches(
         self,
@@ -129,38 +137,15 @@ class ContextScorer:
     async def _get_vix_or_proxy(
         self, match_date: Optional[datetime], bars_slice: Optional[np.ndarray]
     ) -> Tuple[float, str]:
-        """Fetches VIX from DB or falls back to Yang-Zhang Realized Volatility."""
+        """Fetch VIX via PatternSimilarityDataPort or fall back to Yang-Zhang Realized Volatility."""
         try:
-            from sqlalchemy import desc, select
-            from monika.domain.models_resolver import resolve_model
-
-            VIXData = resolve_model("VIXData")
-            if not VIXData:
-                return 0.0, "missing"
-
-            stmt = select(VIXData)
-            if match_date:
-                stmt = stmt.where(VIXData.date <= match_date)
-            stmt = stmt.order_by(desc(VIXData.date)).limit(1)
-
-            res = await self.session.execute(stmt)
-            row = res.scalar_one_or_none()
-
-            if row and row.close and row.close > 0:
-                # Check that date is reasonably close (within 10 days)
-                if (
-                    match_date
-                    and abs(
-                        (
-                            match_date
-                            - row.date.replace(tzinfo=timezone.utc if row.date.tzinfo is None else row.date.tzinfo)
-                        ).days
-                    )
-                    > 14
-                ):
-                    pass  # Fall through to OHLCV proxy
-                else:
-                    return float(row.close), "db"
+            port = self._get_data_port()
+            if port is not None:
+                vix_res = await port.get_vix_value(match_date=match_date, session=self.session)
+                if vix_res is not None:
+                    vix_close, vix_dt = vix_res
+                    if match_date is None or abs((match_date - vix_dt).days) <= 14:
+                        return float(vix_close), "db"
         except Exception as e:
             logger.debug(f"VIX DB lookup error: {e}")
 
@@ -172,34 +157,19 @@ class ContextScorer:
         return 20.0, "default"
 
     async def _get_dxy_trend_or_proxy(self, match_date: Optional[datetime]) -> Tuple[str, str]:
-        """Fetches DXY trend from DB or falls back to compute_usd_strength_proxy."""
+        """Fetch DXY trend via PatternSimilarityDataPort or fall back to compute_usd_strength_proxy."""
         try:
-            from sqlalchemy import desc, select
-            from monika.domain.models_resolver import resolve_model
-
-            DXYData = resolve_model("DXYData")
-            if not DXYData:
-                raise ValueError("DXYData model unavailable")
-
-            stmt = select(DXYData)
-            if match_date:
-                stmt = stmt.where(DXYData.date <= match_date)
-            stmt = stmt.order_by(desc(DXYData.date)).limit(15)
-
-            res = await self.session.execute(stmt)
-            rows = res.scalars().all()
-
-            if len(rows) >= 5:
-                # Verify recency of the latest row
-                latest_dt = rows[0].date
-                if latest_dt.tzinfo is None:
-                    latest_dt = latest_dt.replace(tzinfo=timezone.utc)
-                if match_date is None or abs((match_date - latest_dt).days) <= 14:
-                    prices = [r.close for r in reversed(rows)]
-                    diff = prices[-1] - prices[0]
-                    pct = (diff / prices[0]) * 100.0 if prices[0] > 0 else 0.0
-                    trend = "bullish" if pct > 0.5 else ("bearish" if pct < -0.5 else "flat")
-                    return trend, "db"
+            port = self._get_data_port()
+            if port is not None:
+                series = await port.get_dxy_series(match_date=match_date, limit=15, session=self.session)
+                if len(series) >= 5:
+                    latest_dt = series[-1][0]
+                    if match_date is None or abs((match_date - latest_dt).days) <= 14:
+                        prices = [p[1] for p in series]
+                        diff = prices[-1] - prices[0]
+                        pct = (diff / prices[0]) * 100.0 if prices[0] > 0 else 0.0
+                        trend = "bullish" if pct > 0.5 else ("bearish" if pct < -0.5 else "flat")
+                        return trend, "db"
         except Exception as e:
             logger.debug(f"DXY DB lookup error: {e}")
 
@@ -217,33 +187,22 @@ class ContextScorer:
             return "unknown", "missing"
 
     async def _get_rate_cycle(self, match_date: Optional[datetime]) -> Tuple[str, str]:
-        """Determines monetary policy cycle from interest_rates table."""
+        """Determine monetary policy cycle via PatternSimilarityDataPort."""
         try:
-            from sqlalchemy import desc, select
-            from monika.domain.models_resolver import resolve_model
-
-            InterestRate = resolve_model("InterestRate")
-            if not InterestRate:
-                return "unknown", "missing"
-
-            stmt = select(InterestRate).where(InterestRate.bank == "FED")
-            if match_date:
-                stmt = stmt.where(InterestRate.effective_date <= match_date)
-            stmt = stmt.order_by(desc(InterestRate.effective_date)).limit(2)
-
-            res = await self.session.execute(stmt)
-            rows = res.scalars().all()
-
-            if len(rows) >= 2:
-                rate_diff = rows[0].rate_percent - rows[1].rate_percent
-                if rate_diff > 0.1:
-                    return "hiking", "db"
-                elif rate_diff < -0.1:
-                    return "cutting", "db"
-                else:
+            port = self._get_data_port()
+            if port is not None:
+                rows = await port.get_interest_rate_history(
+                    bank="FED", match_date=match_date, limit=2, session=self.session
+                )
+                if len(rows) >= 2:
+                    rate_diff = rows[0][1] - rows[1][1]
+                    if rate_diff > 0.1:
+                        return "hiking", "db"
+                    if rate_diff < -0.1:
+                        return "cutting", "db"
                     return "pause", "db"
-            elif len(rows) == 1:
-                return "pause", "db"
+                if len(rows) == 1:
+                    return "pause", "db"
         except Exception:
             pass
 
@@ -401,12 +360,9 @@ class ContextScorer:
         return (r1, r2) in compatible_pairs
 
     async def annotate_top_matches(self, matches: List[PatternMatch], limit: int = 5) -> List[ContextAnnotation]:
-        """Tier 2: Annotates top matches with historical narrative from MarketChronicle."""
-        from sqlalchemy import desc, select
-        from monika.domain.models_resolver import resolve_model
-
-        MarketChronicle = resolve_model("MarketChronicle")
-        if not MarketChronicle:
+        """Tier 2: Annotate top matches with historical narrative via PatternSimilarityDataPort."""
+        port = self._get_data_port()
+        if port is None:
             return []
 
         annotations: List[ContextAnnotation] = []
@@ -416,21 +372,13 @@ class ContextScorer:
             match_dt = datetime.fromtimestamp(match.end_time, tz=timezone.utc)
             start_window = match_dt - timedelta(days=7)
             end_window = match_dt + timedelta(days=7)
-
-            stmt = (
-                select(MarketChronicle)
-                .where(MarketChronicle.event_date.between(start_window, end_window))
-                .order_by(desc(MarketChronicle.severity))
-                .limit(3)
+            chronicles = await port.get_market_chronicles(
+                start_date=start_window, end_date=end_window, limit=3, session=self.session
             )
-
-            res = await self.session.execute(stmt)
-            chronicles = res.scalars().all()
-
             annotations.append(
                 ContextAnnotation(
                     match=match,
-                    chronicle_events=[f"[{c.category.upper()}] {c.headline}" for c in chronicles],
+                    chronicle_events=[f"[{c['category'].upper()}] {c['headline']}" for c in chronicles],
                     context_label=match.context_label,
                     context_score=match.context_score,
                 )

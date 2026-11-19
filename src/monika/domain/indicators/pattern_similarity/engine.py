@@ -43,16 +43,17 @@ class PatternSimilarityEngine:
     DEFAULT_LOOKBACK_YEARS = {"D1": 4.0, "H4": 3.0, "H1": 1.5}
     TF_WEIGHTS = {"D1": 0.40, "H4": 0.35, "H1": 0.25}
 
-    def __init__(self, session: Any, settings: Optional[dict] = None):
+    def __init__(self, session: Any, settings: Optional[dict] = None, data_port: Optional[Any] = None):
         self.session = session
         self.settings = settings or {}
+        self._data_port = data_port
 
         self.normalizer = PriceNormalizer()
         self.feature_extractor = FeatureExtractor()
         self.scanner = SimilarityScanner()
-        self.context_scorer = ContextScorer(session, self.settings)
+        self.context_scorer = ContextScorer(session, self.settings, data_port=data_port)
         self.outcome_analyzer = OutcomeAnalyzer()
-        self.context_verifier = PatternContextVerifier(self.settings)
+        self.context_verifier = PatternContextVerifier(self.settings, data_port=data_port)
 
         # Config extraction
         ps_cfg = self.settings.get("pattern_similarity", {})
@@ -66,6 +67,13 @@ class PatternSimilarityEngine:
         self.llm_context_verify = ps_cfg.get("llm_context_verify", True)
         self.window_sizes = ps_cfg.get("window_sizes", self.DEFAULT_WINDOW_SIZES)
         self.lookback_years = ps_cfg.get("lookback_years", self.DEFAULT_LOOKBACK_YEARS)
+
+    def _get_data_port(self) -> Any:
+        if self._data_port is not None:
+            return self._data_port
+        from monika.domain.ports import get_default_pattern_similarity_repository
+
+        return get_default_pattern_similarity_repository(settings=self.settings, session=self.session)
 
     async def screen(
         self,
@@ -107,17 +115,15 @@ class PatternSimilarityEngine:
         timeframe: str = "D1",
         window_size: int = 30,
     ) -> str:
-        """Compares current market pattern against an exact historical date window (Q044)."""
+        """Compare current market pattern against an exact historical date window (Q044)."""
         from datetime import timezone
 
         import numpy as np
         from dateutil import parser
-        from sqlalchemy import select
-        from monika.domain.models_resolver import resolve_model
 
-        PriceOHLCV = resolve_model("PriceOHLCV")
-        if not PriceOHLCV:
-            return "Error: Database models unavailable."
+        port = self._get_data_port()
+        if port is None:
+            return "Error: Pattern similarity data repository unavailable."
 
         try:
             target_dt = parser.parse(target_date_str)
@@ -126,23 +132,20 @@ class PatternSimilarityEngine:
         except Exception:
             return f"Error: Invalid date format '{target_date_str}'. Use ISO format YYYY-MM-DD."
 
-        current_bars = await self._fetch_recent_bars(symbol, timeframe, window_size)
-        if current_bars is None or len(current_bars) < window_size:
+        cur_bars = await port.get_ohlcv_bars(
+            symbol=symbol, timeframe=timeframe, limit=window_size, session=self.session
+        )
+        if not cur_bars or len(cur_bars) < window_size:
             return f"Error: Insufficient recent price history for {symbol} ({timeframe})."
 
-        stmt = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe, PriceOHLCV.timestamp <= target_dt)
-            .order_by(PriceOHLCV.timestamp.desc())
-            .limit(window_size)
+        hist_bars = await port.get_ohlcv_bars(
+            symbol=symbol, timeframe=timeframe, limit=window_size, until=target_dt, session=self.session
         )
-        rows = (await self.session.execute(stmt)).scalars().all()
-        if not rows or len(rows) < window_size:
+        if not hist_bars or len(hist_bars) < window_size:
             return f"Error: Insufficient historical price bars around {target_date_str} for {symbol} ({timeframe})."
 
-        hist_bars = list(reversed(rows))
-        cur_closes = np.array([float(b.close) for b in current_bars])
-        hist_closes = np.array([float(b.close) for b in hist_bars])
+        cur_closes = np.array([float(b["close"]) for b in cur_bars])
+        hist_closes = np.array([float(b["close"]) for b in hist_bars])
 
         cur_norm = (cur_closes - np.mean(cur_closes)) / (np.std(cur_closes) + 1e-8)
         hist_norm = (hist_closes - np.mean(hist_closes)) / (np.std(hist_closes) + 1e-8)
@@ -156,8 +159,8 @@ class PatternSimilarityEngine:
 
         return (
             f"=== Pattern Comparison: {symbol} ({timeframe}) ===\n"
-            f"Current Window: {current_bars[0].timestamp.strftime('%Y-%m-%d')} to {current_bars[-1].timestamp.strftime('%Y-%m-%d')} (Return: {cur_ret:+.2f}%)\n"
-            f"Target Window:  {hist_bars[0].timestamp.strftime('%Y-%m-%d')} to {hist_bars[-1].timestamp.strftime('%Y-%m-%d')} (Return: {hist_ret:+.2f}%)\n"
+            f"Current Window: {cur_bars[0]['timestamp'].strftime('%Y-%m-%d')} to {cur_bars[-1]['timestamp'].strftime('%Y-%m-%d')} (Return: {cur_ret:+.2f}%)\n"
+            f"Target Window:  {hist_bars[0]['timestamp'].strftime('%Y-%m-%d')} to {hist_bars[-1]['timestamp'].strftime('%Y-%m-%d')} (Return: {hist_ret:+.2f}%)\n"
             f"Correlation: {corr:.3f}\n"
             f"Similarity Score: {similarity_score * 100:.1f}%\n"
             f"Normalized Euclidean Distance: {eucl_dist:.2f}\n"
@@ -350,70 +353,45 @@ class PatternSimilarityEngine:
         result.context_verdicts = verdicts
 
     async def _fetch_recent_bars(self, symbol: str, timeframe: str, count: int) -> Optional[np.ndarray]:
-        """Fetches recent closed bars from DB or MT5."""
-        from sqlalchemy import desc, select
-        from monika.domain.models_resolver import resolve_model
-
-        PriceOHLCV = resolve_model("PriceOHLCV")
-        if not PriceOHLCV:
+        """Fetch recent closed bars via PatternSimilarityDataPort."""
+        port = self._get_data_port()
+        if port is None:
             return None
-
-        stmt = (
-            select(PriceOHLCV)
-            .where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)
-            .order_by(desc(PriceOHLCV.timestamp))
-            .limit(count)
-        )
-        res = await self.session.execute(stmt)
-        rows = list(reversed(res.scalars().all()))
-
+        rows = await port.get_ohlcv_bars(symbol=symbol, timeframe=timeframe, limit=count, session=self.session)
         if len(rows) < count:
             return None
-
-        # Build numpy array [timestamp, O, H, L, C, V]
-        data = []
-        for r in rows:
-            ts = r.timestamp.timestamp() if r.timestamp else 0.0
-            data.append([ts, r.open, r.high, r.low, r.close, r.volume])
-
+        data = [
+            [
+                r["timestamp"].timestamp() if r.get("timestamp") else 0.0,
+                r["open"],
+                r["high"],
+                r["low"],
+                r["close"],
+                r.get("volume", 0.0),
+            ]
+            for r in rows
+        ]
         return np.array(data, dtype=float)
 
     async def _fetch_historical_bars(self, symbol: str, timeframe: str, lookback_years: float) -> Optional[np.ndarray]:
-        """Fetches historical price bars up to lookback_years."""
-        from sqlalchemy import func, select
-        from monika.domain.models_resolver import resolve_model
-
-        PriceOHLCV = resolve_model("PriceOHLCV")
-        if not PriceOHLCV:
+        """Fetch historical price bars up to lookback_years via PatternSimilarityDataPort."""
+        port = self._get_data_port()
+        if port is None:
             return None
-
-        # Anchor lookback window to the latest available bar in the database
-        stmt_max = select(func.max(PriceOHLCV.timestamp)).where(
-            PriceOHLCV.symbol == symbol,
-            PriceOHLCV.timeframe == timeframe,
+        rows = await port.get_ohlcv_bars(
+            symbol=symbol, timeframe=timeframe, lookback_years=lookback_years, session=self.session
         )
-        max_ts_val = (await self.session.execute(stmt_max)).scalar()
-        ref_time = max_ts_val if max_ts_val else datetime.now(timezone.utc)
-        since = ref_time - timedelta(days=int(lookback_years * 365))
-
-        stmt = (
-            select(PriceOHLCV)
-            .where(
-                PriceOHLCV.symbol == symbol,
-                PriceOHLCV.timeframe == timeframe,
-                PriceOHLCV.timestamp >= since,
-            )
-            .order_by(PriceOHLCV.timestamp.asc())
-        )
-        res = await self.session.execute(stmt)
-        rows = res.scalars().all()
-
         if len(rows) < 40:
             return None
-
-        data = []
-        for r in rows:
-            ts = r.timestamp.timestamp() if r.timestamp else 0.0
-            data.append([ts, r.open, r.high, r.low, r.close, r.volume])
-
+        data = [
+            [
+                r["timestamp"].timestamp() if r.get("timestamp") else 0.0,
+                r["open"],
+                r["high"],
+                r["low"],
+                r["close"],
+                r.get("volume", 0.0),
+            ]
+            for r in rows
+        ]
         return np.array(data, dtype=float)

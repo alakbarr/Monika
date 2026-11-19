@@ -15,7 +15,7 @@ import math
 from datetime import datetime, timedelta, timezone, UTC
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from monika.domain.risk.evaluators.base import _RiskGateMixinBase, bind_module_models, resolve_model
+from monika.domain.risk.evaluators.base import _RiskGateMixinBase
 from monika.domain.risk.position_sizing import SizingResult
 from monika.core.config.risk_defaults import (
     DEFAULT_AUTO_EXECUTE_MIN_CONFIDENCE,
@@ -28,21 +28,6 @@ from monika.core.risk.quant_scorecard import (
     extract_quant_scorecard,
     is_concordant_source,
     is_quantitative_source,
-)
-
-Position: Any = resolve_model("Position")
-AssetAnalysis: Any = resolve_model("AssetAnalysis")
-SystemConfig: Any = resolve_model("SystemConfig")
-TimesFMForecast: Any = resolve_model("TimesFMForecast")
-
-bind_module_models(
-    globals(),
-    (
-        "Position",
-        "AssetAnalysis",
-        "SystemConfig",
-        "TimesFMForecast",
-    ),
 )
 
 logger = logging.getLogger("TradingAgent.RiskGate")
@@ -108,25 +93,12 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
             if not q:
                 if is_backtest:
                     return True, "TimesFM expectancy check skipped in backtest mode (no forecast metadata)"
-                # Lightweight database query without loading TimesFMEngine or PyTorch
-                import json
-                from datetime import datetime, timedelta, timezone
-
-                import monika.core.primitives.clock as clock
-                from sqlalchemy import desc, select
-
-                max_age = float(tfm_cfg.get("cache_ttl_hours", 8.0))
-                cutoff = clock.now() - timedelta(hours=max_age)
-                stmt = (
-                    select(TimesFMForecast)
-                    .where(TimesFMForecast.symbol == symbol, TimesFMForecast.timeframe == "H1")
-                    .where(TimesFMForecast.generated_at >= cutoff)
-                    .order_by(desc(TimesFMForecast.generated_at))
-                    .limit(1)
-                )
-                record = (await session.execute(stmt)).scalar_one_or_none()
-                if record and getattr(record, "quantiles_json", None):
-                    q = json.loads(record.quantiles_json)
+                repo = self._resolve_risk_provider(session)
+                if repo is not None:
+                    max_age = float(tfm_cfg.get("cache_ttl_hours", 8.0))
+                    q = await repo.get_latest_timesfm_forecast(
+                        symbol=symbol, timeframe="H1", max_age_hours=max_age, session=session
+                    )
 
             if not q:
                 return True, "No fresh TimesFM forecast available — gate bypassed"
@@ -344,16 +316,14 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         if session is None:
             return (False, "edge_status_unverifiable_no_session")
 
-        from sqlalchemy import select
+        repo = self._resolve_risk_provider(session)
+        if repo is None:
+            return (False, "edge_status_unverifiable_no_provider")
 
-        cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "trading_paused"))
-        ).scalar_one_or_none()
-        if cfg and cfg.value and cfg.value.split(":", 1)[0].strip().lower() == "true":
+        cfg_val = await repo.get_system_config_value("trading_paused", default=None, session=session)
+        if isinstance(cfg_val, str) and cfg_val.split(":", 1)[0].strip().lower() == "true":
             reason = (
-                cfg.value.split(":", 1)[1]
-                if ":" in cfg.value
-                else "No statistical edge detected (EdgeTracker auto-pause)"
+                cfg_val.split(":", 1)[1] if ":" in cfg_val else "No statistical edge detected (EdgeTracker auto-pause)"
             )
             return (False, f"EdgeTracker auto-pause active: {reason}")
         return (True, "ok")
@@ -438,16 +408,10 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         open_count = len(simulated_positions) if simulated_positions is not None else 0
         if simulated_positions is None and session:
             try:
-                from sqlalchemy import func, select
-
-                stmt = select(func.count(Position.id)).where(Position.status == "open")
-                if is_paper is not None:
-                    stmt = stmt.where(Position.is_paper == is_paper)
-                res = await session.execute(stmt)
-                scalar_val = res.scalar() if hasattr(res, "scalar") else 0
-                if asyncio.iscoroutine(scalar_val):
-                    scalar_val = await scalar_val
-                open_count = int(scalar_val or 0)
+                repo = self._resolve_risk_provider(session)
+                if repo is None:
+                    return False, "Bounded mandate check failed (RiskDataProvider unavailable)"
+                open_count = int(await repo.count_open_positions(is_paper=is_paper, session=session) or 0)
             except Exception as e:
                 logger.error(f"Bounded mandate position count query failed (fail-closed): {e}", exc_info=True)
                 return False, f"Bounded mandate check failed (open positions query error): {e}"

@@ -28,7 +28,7 @@ async def _get_pct_change(
         provider = get_default_risk_data_provider(session=session)
         if provider:
             bars = await provider.get_recent_price_bars(
-                symbol=symbol, timeframe=timeframe, limit=lookback_bars, session=session
+                symbol=symbol, timeframe=timeframe, limit=lookback_bars, session=session, as_of=as_of
             )
             if bars and len(bars) >= 2:
                 recent = float(bars[-1].get("close", 0))
@@ -37,32 +37,7 @@ async def _get_pct_change(
                     return (recent - old) / old * 100
     except Exception:
         pass
-
-    if session is None:
-        return None
-
-    try:
-        from monika.domain.models_resolver import resolve_model
-
-        PriceOHLCV = resolve_model("PriceOHLCV")
-        if not PriceOHLCV:
-            return None
-        from sqlalchemy import select
-
-        stmt = select(PriceOHLCV.close).where(PriceOHLCV.symbol == symbol).where(PriceOHLCV.timeframe == timeframe)
-        if as_of:
-            stmt = stmt.where(PriceOHLCV.timestamp <= as_of)
-        stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(lookback_bars)
-        rows = (await session.execute(stmt)).scalars().all()
-        if len(rows) < 2:
-            return None
-        recent = rows[0]
-        old = rows[-1]
-        if not old:
-            return None
-        return float((recent - old) / old * 100)
-    except Exception:
-        return None
+    return None
 
 
 async def compute_usd_strength_proxy(
@@ -116,31 +91,32 @@ async def compute_usd_strength_proxy(
         }
 
     try:
-        from monika.domain.models_resolver import resolve_model
+        from monika.domain.ports import get_default_risk_data_provider
 
-        DXYData = resolve_model("DXYData")
-        if not DXYData:
+        provider = get_default_risk_data_provider(session=session)
+        if provider is None:
             return {
                 "weighted_usd_change_pct": 0.0,
                 "direction": "flat",
-                "method": "dxy_daily_fallback_no_model",
+                "method": "dxy_daily_fallback_no_provider",
             }
-        from sqlalchemy import select
-
-        stmt = select(DXYData)
-        if as_of:
-            stmt = stmt.where(DXYData.date <= as_of.date())
-        stmt = stmt.order_by(DXYData.date.desc()).limit(lookback_bars)
-        rows = (await session.execute(stmt)).scalars().all()
-        if not rows or len(rows) < 2:
+        points = await provider.get_series_points(
+            symbol="DXY",
+            end_time=as_of,
+            limit=lookback_bars,
+            descending=True,
+            series_kind="dxy",
+            session=session,
+        )
+        if not points or len(points) < 2:
             return {
                 "weighted_usd_change_pct": 0.0,
                 "direction": "flat",
                 "method": "dxy_daily_fallback_insufficient_data",
             }
-        recent = rows[0].close
-        old = rows[-1].close
-        change = (recent - old) / old * 100
+        recent = float(points[0][1])
+        old = float(points[-1][1])
+        change = (recent - old) / old * 100 if old else 0.0
         return {
             "weighted_usd_change_pct": round(change, 4),
             "direction": "strengthening" if change > 0 else "weakening",

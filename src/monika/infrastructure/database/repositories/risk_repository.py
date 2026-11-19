@@ -151,45 +151,74 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
     async def get_open_exposure_positions(
         self,
         is_paper: Optional[bool] = None,
+        exclude_order_id: Optional[Any] = None,
         session: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """Return all open Position, PaperTradeRecord, and in-flight Order exposures."""
-        return await self._run_read(session, lambda s: self._query_open_exposure_positions(s, is_paper))
+        return await self._run_read(
+            session,
+            lambda s: self._query_open_exposure_positions(s, is_paper, exclude_order_id),
+        )
 
     async def _query_open_exposure_positions(
         self,
         session: AsyncSession,
         is_paper: Optional[bool],
+        exclude_order_id: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         positions_list: List[Dict[str, Any]] = []
+        seen_order_ids: set[Any] = set()
         if is_paper is None:
             res = await session.execute(select(Position).where(Position.status == "open"))
             for p in res.scalars().all():
                 positions_list.append(
-                    {"symbol": p.symbol, "direction": p.direction, "is_paper": getattr(p, "is_paper", False)}
+                    {
+                        "id": p.id,
+                        "order_id": getattr(p, "order_id", None),
+                        "symbol": p.symbol,
+                        "direction": p.direction,
+                        "is_paper": getattr(p, "is_paper", False),
+                    }
                 )
-        elif is_paper:
+            return positions_list
+        if is_paper:
             p_res = await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open"))
             for p in p_res.scalars().all():
-                positions_list.append({"symbol": p.symbol, "direction": p.direction, "is_paper": True})
+                positions_list.append({"id": p.id, "symbol": p.symbol, "direction": p.direction, "is_paper": True})
             pos_res = await session.execute(
                 select(Position).where(Position.status == "open", Position.is_paper == True)  # noqa: E712
             )
             for p in pos_res.scalars().all():
-                positions_list.append({"symbol": p.symbol, "direction": p.direction, "is_paper": True})
+                oid = getattr(p, "order_id", None)
+                if oid is not None:
+                    seen_order_ids.add(oid)
+                positions_list.append(
+                    {"id": p.id, "order_id": oid, "symbol": p.symbol, "direction": p.direction, "is_paper": True}
+                )
         else:
             pos_res = await session.execute(
                 select(Position).where(Position.status == "open", Position.is_paper == False)  # noqa: E712
             )
             for p in pos_res.scalars().all():
-                positions_list.append({"symbol": p.symbol, "direction": p.direction, "is_paper": False})
+                oid = getattr(p, "order_id", None)
+                if oid is not None:
+                    seen_order_ids.add(oid)
+                positions_list.append(
+                    {"id": p.id, "order_id": oid, "symbol": p.symbol, "direction": p.direction, "is_paper": False}
+                )
 
         ord_stmt = select(Order).where(Order.status.in_(_ACTIVE_ORDER_STATUSES))
-        if is_paper is not None and hasattr(Order, "is_paper"):
+        if hasattr(Order, "is_paper"):
             ord_stmt = ord_stmt.where(Order.is_paper == is_paper)
+        if exclude_order_id is not None and hasattr(Order, "id"):
+            ord_stmt = ord_stmt.where(Order.id != exclude_order_id)
         ord_res = await session.execute(ord_stmt)
         for o in ord_res.scalars().all():
-            positions_list.append({"symbol": o.symbol, "direction": o.direction, "is_pending": True})
+            if exclude_order_id is not None and o.id == exclude_order_id:
+                continue
+            if o.id in seen_order_ids:
+                continue
+            positions_list.append({"id": o.id, "symbol": o.symbol, "direction": o.direction, "is_pending": True})
         return positions_list
 
     async def get_account_equity_and_balance(
@@ -1777,6 +1806,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
         state_payload = None
         if state is not None:
             state_payload = {
+                "date": getattr(state, "date", None),
                 "daily_pnl": float(getattr(state, "daily_pnl", 0.0) or 0.0),
                 "current_drawdown": float(getattr(state, "current_drawdown", 0.0) or 0.0),
                 "trading_paused": bool(getattr(state, "trading_paused", False)),
@@ -1877,3 +1907,38 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
         await session.delete(cfg)
         await session.flush()
         return payload if isinstance(payload, dict) else None
+
+    async def get_latest_vix_record(
+        self,
+        as_of: Optional[datetime] = None,
+        session: Optional[Any] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Return latest VIX close and timestamp on or before as_of."""
+        return await self._run_read(session, lambda s: self._query_latest_vix_record(s, as_of))
+
+    async def _query_latest_vix_record(
+        self,
+        session: AsyncSession,
+        as_of: Optional[datetime],
+    ) -> Optional[Dict[str, Any]]:
+        stmt = select(VIXData)
+        if as_of is not None:
+            stmt = stmt.where(VIXData.date <= as_of)
+        vix_row = (await session.execute(stmt.order_by(VIXData.date.desc()).limit(1))).scalar_one_or_none()
+        if vix_row is None:
+            return None
+        return {"close": getattr(vix_row, "close", None), "date": getattr(vix_row, "date", None)}
+
+    async def count_open_positions(
+        self,
+        is_paper: Optional[bool] = None,
+        session: Optional[Any] = None,
+    ) -> int:
+        """Count currently open Position rows optionally scoped by is_paper."""
+        return await self._run_read(session, lambda s: self._query_count_open_positions(s, is_paper))
+
+    async def _query_count_open_positions(self, session: AsyncSession, is_paper: Optional[bool]) -> int:
+        stmt = select(func.count(Position.id)).where(Position.status == "open")
+        if is_paper is not None:
+            stmt = stmt.where(Position.is_paper == is_paper)
+        return int((await session.execute(stmt)).scalar_one_or_none() or 0)

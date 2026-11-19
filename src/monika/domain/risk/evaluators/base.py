@@ -3,8 +3,7 @@
 # ==============================================================================
 
 """
-Base typing and model resolution infrastructure for modular RiskGate check mixins.
-Provides dynamic database model resolution, trading day cutoff helpers, and static attribute declarations.
+Base typing and shared dependency resolution helpers for modular RiskGate check mixins.
 """
 
 from __future__ import annotations
@@ -15,12 +14,12 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from monika.core.config.risk_defaults import DEFAULT_ALLOW_HEDGING
 from monika.domain.market.session_info import get_daily_risk_cutoff, get_trading_day_start
-from monika.domain.models_resolver import bind_module_models, resolve_model
+from monika.domain.ports import get_default_risk_data_provider
 
 
 class _RiskGateMixinBase:
     """
-    Type-checking and shared settings resolution base class for RiskGate evaluators.
+    Type-checking and shared settings/repository resolution base class for RiskGate evaluators.
     """
 
     if TYPE_CHECKING:
@@ -31,8 +30,17 @@ class _RiskGateMixinBase:
         news_window_minutes: int
         max_risk_pct: float
         _mt5: Any
+        _data_provider: Any
+        _pending_auto_unpause: Optional[Dict[str, Any]]
         flash_crash_detector: Any
         dynamic_correlation_matrix: Any
+
+    def _resolve_risk_provider(self, session: Any = None) -> Any:
+        """Return injected RiskRepositoryPort / data provider or resolve via domain port registry."""
+        dp = getattr(self, "_data_provider", None)
+        if dp is not None:
+            return dp
+        return get_default_risk_data_provider(settings=getattr(self, "settings", None), session=session)
 
     def _resolve_is_paper(self, is_paper: bool | None = None) -> bool:
         """Resolve effective paper-trading mode cleanly across nested or legacy settings shapes."""
@@ -88,8 +96,6 @@ class _RiskGateMixinBase:
 
 __all__ = [
     "_RiskGateMixinBase",
-    "bind_module_models",
-    "resolve_model",
     "get_trading_day_start",
     "get_daily_risk_cutoff",
 ]

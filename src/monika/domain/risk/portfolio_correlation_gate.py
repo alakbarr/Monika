@@ -120,70 +120,29 @@ async def fetch_open_exposure_positions(
     is_paper: bool | None = None,
     exclude_order_id: int | None = None,
 ) -> list[Any]:
-    """Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) scoped by is_paper."""
+    """Fetch open portfolio exposures (Position / PaperTradeRecord / active Orders) via RiskRepositoryPort."""
     if session is None:
         return []
 
-    from sqlalchemy import select
-    from monika.domain.entities.order_status import OrderStatus
-    from monika.domain.models_resolver import resolve_model
+    from monika.domain.ports import get_default_risk_data_provider
 
-    Position = resolve_model("Position")
-    PaperTradeRecord = resolve_model("PaperTradeRecord")
-    Order = resolve_model("Order")
-
-    if is_paper is None:
-        if Position is None:
-            return []
-        res = await session.execute(select(Position).where(Position.status == "open"))
-        return list(res.scalars().all())
-
-    exposures: list[Any] = []
-    seen_order_ids: set[Any] = set()
-    if is_paper:
-        if PaperTradeRecord is not None:
-            p_res = await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open"))
-            for row in p_res.scalars().all():
-                exposures.append(row)
-        if Position is not None:
-            pos_res = await session.execute(
-                select(Position).where(Position.status == "open", Position.is_paper == True)
+    provider = get_default_risk_data_provider(session=session)
+    if provider is None:
+        raise RuntimeError("RiskDataProviderProtocol not registered; cannot fetch open exposures (fail-closed)")
+    if hasattr(provider, "get_open_exposure_positions"):
+        return list(
+            await provider.get_open_exposure_positions(
+                is_paper=is_paper,
+                exclude_order_id=exclude_order_id,
+                session=session,
             )
-            pos_rows = list(pos_res.scalars().all())
-            if not exposures:
-                exposures.extend(pos_rows)
-                for row in pos_rows:
-                    if getattr(row, "order_id", None) is not None:
-                        seen_order_ids.add(row.order_id)
-    elif Position is not None:
-        pos_res = await session.execute(select(Position).where(Position.status == "open", Position.is_paper == False))
-        for row in pos_res.scalars().all():
-            exposures.append(row)
-            if getattr(row, "order_id", None) is not None:
-                seen_order_ids.add(row.order_id)
-
-    if Order is not None:
-        active_statuses = [
-            OrderStatus.ACCEPTED,
-            OrderStatus.SUBMITTED,
-            OrderStatus.INTENT_COMMITTED,
-            OrderStatus.PARTIALLY_FILLED,
-        ]
-        ord_stmt = select(Order).where(Order.status.in_(active_statuses))
-        if hasattr(Order, "is_paper"):
-            ord_stmt = ord_stmt.where(Order.is_paper == is_paper)
-        if exclude_order_id is not None and hasattr(Order, "id"):
-            ord_stmt = ord_stmt.where(Order.id != exclude_order_id)
-        ord_res = await session.execute(ord_stmt)
-        for ord_row in ord_res.scalars().all():
-            row_id = getattr(ord_row, "id", None)
-            if exclude_order_id is not None and row_id == exclude_order_id:
-                continue
-            if row_id in seen_order_ids:
-                continue
-            exposures.append(ord_row)
-
-    return exposures
+        )
+    return list(
+        await provider.get_open_positions(
+            is_paper=bool(is_paper) if is_paper is not None else False,
+            session=session,
+        )
+    )
 
 
 async def filter_correlated_proposals(

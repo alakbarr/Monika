@@ -67,8 +67,16 @@ HISTORICAL MATCH ATTRIBUTES:
 - Current Market Conditions:
 {current_context_summary}"""
 
-    def __init__(self, settings: Optional[dict] = None):
+    def __init__(self, settings: Optional[dict] = None, data_port: Optional[Any] = None):
         self.settings = settings or {}
+        self._data_port = data_port
+
+    def _get_data_port(self, session: Any = None) -> Any:
+        if self._data_port is not None:
+            return self._data_port
+        from monika.domain.ports import get_default_pattern_similarity_repository
+
+        return get_default_pattern_similarity_repository(settings=self.settings, session=session)
 
     async def verify_top_matches(
         self,
@@ -189,88 +197,47 @@ HISTORICAL MATCH ATTRIBUTES:
             )
 
     async def _get_chronicle_text(self, session: Any, match_dt: datetime) -> str:
-        """Pulls recorded chronicle headlines near match date."""
+        """Pull recorded chronicle headlines near match date via PatternSimilarityDataPort."""
         try:
-            from sqlalchemy import desc, select
-            from monika.domain.models_resolver import resolve_model
-
-            MarketChronicle = resolve_model("MarketChronicle")
-            if not MarketChronicle:
+            port = self._get_data_port(session=session)
+            if port is None:
                 return ""
-
-            window_start = match_dt - timedelta(days=10)
-            window_end = match_dt + timedelta(days=10)
-
-            stmt = (
-                select(MarketChronicle)
-                .where(MarketChronicle.event_date.between(window_start, window_end))
-                .order_by(desc(MarketChronicle.severity))
-                .limit(2)
+            rows = await port.get_market_chronicles(
+                start_date=match_dt - timedelta(days=10),
+                end_date=match_dt + timedelta(days=10),
+                limit=2,
+                session=session,
             )
-
-            res = await session.execute(stmt)
-            rows = res.scalars().all()
             if rows:
-                return " | ".join(f"[{r.category}] {r.headline}" for r in rows)
+                return " | ".join(f"[{r['category']}] {r['headline']}" for r in rows)
         except Exception:
             pass
         return ""
 
     async def _search_and_cache_chronicle(self, session: Any, symbol: str, match_dt: datetime) -> str:
-        """On-demand web search fallback with self-caching to MarketChronicle."""
+        """On-demand web search fallback with self-caching via PatternSimilarityDataPort."""
         try:
-            import importlib
-
-            search_service = None
-            try:
-                mod = importlib.import_module("monika.infrastructure.data_ingestion.sources.web_search")
-                get_svc = getattr(mod, "get_web_search_service", None)
-                if get_svc:
-                    search_service = get_svc(self.settings)
-            except Exception:
-                pass
-            if not search_service:
+            port = self._get_data_port(session=session)
+            if port is None:
                 return ""
 
             query = f"{symbol} major financial news market drivers {match_dt.strftime('%B %Y')}"
-
-            search_res = await asyncio.wait_for(
-                search_service.search(query=query, topic="finance", max_results=2),
-                timeout=8.0,
-            )
-            if not search_res:
+            items = await port.search_web_finance(query=query, max_results=2, settings=self.settings)
+            if not items:
                 return ""
 
-            items = (
-                search_res.get("results", [])
-                if isinstance(search_res, dict)
-                else (search_res if isinstance(search_res, list) else [])
-            )
             titles = [str(r.get("title", "")) for r in items if isinstance(r, dict) and r.get("title")]
             joined = " | ".join(titles)
-
             if joined:
-                # Save permanently so this date is never queried again
-                from monika.domain.models_resolver import resolve_model
-
-                MarketChronicle = resolve_model("MarketChronicle")
-                if MarketChronicle:
-                    entry = MarketChronicle(
-                        event_date=match_dt,
-                        category="policy_change",
-                        headline=f"Historical Archive ({match_dt.strftime('%Y-%m')}): {joined[:250]}",
-                        narrative=f"Auto-curated for pattern similarity context on {symbol}: {joined}",
-                        currencies_affected=symbol[:3],
-                        severity="medium",
-                        is_ongoing=False,
-                        created_at=datetime.now(timezone.utc),
-                    )
-                    try:
-                        session.add(entry)
-                        if hasattr(session, "commit") and not getattr(session, "is_readonly", False):
-                            await session.commit()
-                    except Exception as commit_err:
-                        logger.debug(f"Could not persist MarketChronicle cache: {commit_err}")
+                await port.cache_market_chronicle(
+                    event_date=match_dt,
+                    category="policy_change",
+                    headline=f"Historical Archive ({match_dt.strftime('%Y-%m')}): {joined[:250]}",
+                    narrative=f"Auto-curated for pattern similarity context on {symbol}: {joined}",
+                    currencies_affected=symbol[:3],
+                    severity="medium",
+                    session=session,
+                )
                 return joined
         except Exception as e:
             logger.debug(f"Web search chronicle fallback skipped: {e}")
