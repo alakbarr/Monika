@@ -503,6 +503,7 @@ def isolate_disk_kill_switch_flag(monkeypatch, tmp_path_factory, request):
     import os
     import monika.application.agent.estop as estop_mod
     import monika.core.paths as core_paths
+    import monika.core.security.estop as core_estop_mod
 
     clean_data_dir = tmp_path_factory.mktemp("isolated_data")
     monkeypatch.setattr(core_paths, "DATA_DIR", clean_data_dir)
@@ -515,8 +516,14 @@ def isolate_disk_kill_switch_flag(monkeypatch, tmp_path_factory, request):
             return Path(current_monika_home) / "ESTOP"
         return clean_data_dir / "ESTOP"
 
+    monkeypatch.setattr(core_estop_mod, "get_estop_file_path", _isolated_estop_file)
     monkeypatch.setattr(estop_mod, "get_estop_file_path", _isolated_estop_file)
     if "test_p0_safety_and_invariants" not in request.node.nodeid:
+        monkeypatch.setattr(
+            core_estop_mod,
+            "get_estop_candidate_paths",
+            lambda: [_isolated_estop_file()],
+        )
         monkeypatch.setattr(
             estop_mod,
             "get_estop_candidate_paths",

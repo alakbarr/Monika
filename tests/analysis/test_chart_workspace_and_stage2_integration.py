@@ -392,9 +392,11 @@ async def test_user_preference_repository_global_and_symbol_override() -> None:
     try:
         repo = SqlAlchemyUserPreferenceRepository(session)
 
-        # 1. Initial bundle with no saved preferences
+        # 1. Initial bundle with no saved preferences returns raw metadata without application coupling;
+        # application callers normalize it via normalize_chart_workspace_config().
         bundle = await repo.get_chart_workspace_bundle()
-        assert bundle["global"]["preset_id"] == "smc_institutional"
+        assert bundle["global"] == {"scope": "global", "symbol": ""}
+        assert normalize_chart_workspace_config(bundle["global"])["preset_id"] == "smc_institutional"
         assert bundle["symbols"] == {}
 
         # 2. Save global preference

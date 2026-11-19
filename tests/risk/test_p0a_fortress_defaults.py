@@ -105,6 +105,7 @@ async def test_paired_executor_rejects_missing_sl_and_never_rounds_up_below_min(
         ]
     )
     session = create_mock_async_session()
+    session.execute.return_value.scalar.return_value = True
     primary = SimpleNamespace(
         id=1, symbol="XAUUSD", decision="buy", entry_zone={"price": 2000.0}, stop_loss=1990.0, take_profit=2020.0
     )

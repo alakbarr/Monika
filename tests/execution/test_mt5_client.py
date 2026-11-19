@@ -219,10 +219,10 @@ class TestMT5Client:
     @pytest.mark.asyncio
     async def test_get_latest_tick(self, client):
         mock_tick = MagicMock(bid=2000.5, ask=2001.0, last=2000.75, spread=50, time=1704067200)
-        with patch("monika.infrastructure.brokers.mt5_client._get_last_tick", return_value=mock_tick):
-            res = await client.get_latest_tick("XAUUSD")
-            assert res.bid == 2000.5
-            assert res.spread == 50
+        client._run.return_value = mock_tick
+        res = await client.get_latest_tick("XAUUSD")
+        assert res.bid == 2000.5
+        assert res.spread == 50
 
     @pytest.mark.asyncio
     async def test_run_without_timeout_returns_coro_result(self):

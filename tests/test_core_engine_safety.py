@@ -308,6 +308,7 @@ class TestDeterministicTriggerEngine:
         session = create_mock_async_session()
         session.add = MagicMock()
         mock_result = MagicMock()
+        mock_result.scalar.return_value = True
         mock_result.scalar_one_or_none.return_value = None
         mock_result.scalars.return_value.all.return_value = []
         session.execute = AsyncMock(return_value=mock_result)
@@ -501,6 +502,7 @@ class TestDeterministicTriggerEngine:
         session.flush = AsyncMock()
         session.commit = AsyncMock()
         mock_result = MagicMock()
+        mock_result.scalar.return_value = True
         mock_result.scalar_one_or_none.return_value = True
         mock_result.scalars.return_value.all.return_value = []
         session.execute = AsyncMock(return_value=mock_result)

@@ -113,6 +113,7 @@ class TestExecutionService:
         session = create_mock_async_session()
         session.add = MagicMock()
         mock_result = MagicMock()
+        mock_result.scalar.return_value = True
         mock_result.scalar_one_or_none.return_value = None
         mock_result.scalars.return_value.first.return_value = None
         mock_result.scalars.return_value.all.return_value = []
@@ -175,6 +176,7 @@ class TestExecutionService:
         session = create_mock_async_session()
         session.add = MagicMock()
         mock_result = MagicMock()
+        mock_result.scalar.return_value = True
         mock_result.scalar_one_or_none.return_value = None
         mock_result.scalars.return_value.first.return_value = None
         mock_result.scalars.return_value.all.return_value = []
@@ -379,6 +381,7 @@ class TestExecutionService:
 
         def mock_execute(*args, **kwargs):
             m = MagicMock()
+            m.scalar.return_value = True
             m.scalar_one_or_none.return_value = None
             m.scalars.return_value.all.return_value = []
             return m
@@ -431,6 +434,7 @@ class TestExecutionService:
 
         def mock_execute(*args, **kwargs):
             m = MagicMock()
+            m.scalar.return_value = True
             m.scalar_one_or_none.return_value = None
             m.scalars.return_value.all.return_value = []
             return m
