@@ -32,6 +32,7 @@ class IdempotencyRecord:
     direction: str
     state: IdempotencyState
     ticket: Optional[int] = None
+    nonce: Optional[str] = None
     created_at: float = field(default_factory=time.time)
     expires_at: float = 0.0
     error: Optional[str] = None
@@ -93,9 +94,11 @@ class IdempotencyGuard:
         direction: str,
         ttl_seconds: float = DEFAULT_TTL_SECONDS,
         metadata: Optional[Dict[str, Any]] = None,
+        require_durable: bool = True,
     ) -> Tuple[bool, Optional[str]]:
         """
         Attempts to acquire execution exclusivity for a given idempotency key.
+        Fails closed when DB persistence fails unless ``require_durable=False``.
         Returns:
             (acquired: bool, rejection_reason: Optional[str])
         """
@@ -113,6 +116,8 @@ class IdempotencyGuard:
 
             sym_clean = symbol.strip().upper()
             dir_clean = direction.strip().upper()
+            raw_nonce = (metadata or {}).get("nonce")
+            nonce_val = str(raw_nonce).strip() if raw_nonce is not None and str(raw_nonce).strip() else None
             now_dt = datetime.fromtimestamp(now, tz=timezone.utc)
             exp_dt = datetime.fromtimestamp(now + ttl_seconds, tz=timezone.utc)
             payload_hash = hashlib.sha256(
@@ -161,6 +166,7 @@ class IdempotencyGuard:
                                 direction=db_row.action,
                                 state=IdempotencyState(db_row.status),
                                 ticket=db_row.ticket,
+                                nonce=getattr(db_row, "nonce", None) or nonce_val,
                                 created_at=db_created.timestamp(),
                                 expires_at=db_exp.timestamp(),
                                 metadata=metadata or {},
@@ -172,6 +178,8 @@ class IdempotencyGuard:
                         db_row.action = dir_clean
                         db_row.status = IdempotencyState.IN_FLIGHT.value
                         db_row.ticket = None
+                        if hasattr(db_row, "nonce"):
+                            db_row.nonce = nonce_val
                         db_row.payload_hash = payload_hash
                         db_row.created_at = now_dt
                         db_row.expires_at = exp_dt
@@ -183,6 +191,7 @@ class IdempotencyGuard:
                                 action=dir_clean,
                                 status=IdempotencyState.IN_FLIGHT.value,
                                 ticket=None,
+                                nonce=nonce_val,
                                 payload_hash=payload_hash,
                                 created_at=now_dt,
                                 expires_at=exp_dt,
@@ -194,7 +203,10 @@ class IdempotencyGuard:
                         await session.rollback()
                         return False, f"Order {key} concurrent database lock conflict"
             except Exception as db_err:
-                logger.debug(f"DB lock acquisition for idempotency key {key} skipped (non-DB/test mode): {db_err}")
+                if require_durable:
+                    logger.error(f"DB lock acquisition failed-closed for idempotency key {key}: {db_err}")
+                    return False, f"DB_UNAVAILABLE: {db_err}"
+                logger.debug(f"DB lock acquisition skipped (require_durable=False) for {key}: {db_err}")
 
             # Acquire exclusivity in memory
             self._records[key] = IdempotencyRecord(
@@ -202,6 +214,7 @@ class IdempotencyGuard:
                 symbol=sym_clean,
                 direction=dir_clean,
                 state=IdempotencyState.IN_FLIGHT,
+                nonce=nonce_val,
                 created_at=now,
                 expires_at=now + ttl_seconds,
                 metadata=metadata or {},
@@ -269,7 +282,11 @@ class IdempotencyGuard:
                         )
                     await session.commit()
             except Exception as db_err:
-                logger.debug(f"DB persist for idempotency key {key} non-fatal: {db_err}")
+                rec.metadata["needs_reconcile"] = True
+                logger.critical(
+                    f"CRITICAL: DB persist failed for completed idempotency key={key} ticket=#{ticket}; "
+                    f"marked needs_reconcile=True: {db_err}"
+                )
 
     async def mark_failed(self, key: str, error: str) -> None:
         """Marks in-flight order as failed."""
@@ -322,46 +339,115 @@ class IdempotencyGuard:
         pending_orders: Optional[List[Dict[str, Any]]] = None,
     ) -> int:
         """
-        Reconciles in-flight keys against live broker positions and pending orders.
-        If a position or order matches key metadata or symbol+ticket, marks key COMPLETED.
+        Reconciles DB-loaded & in-memory IN_FLIGHT keys against live broker positions and pending orders.
+        Matches by ticket metadata, exact correlation nonce (m:<nonce>), or bounded position timestamp.
         """
         now = time.time()
         reconciled_count = 0
         async with self._lock:
+            # Hydrate IN_FLIGHT keys from durable DB store across process restarts
+            try:
+                from sqlalchemy import select
+                from monika.infrastructure.database.db import get_session
+                from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
+
+                async with get_session() as session:
+                    rows = (
+                        (
+                            await session.execute(
+                                select(IdempotencyInFlight).where(
+                                    IdempotencyInFlight.status == IdempotencyState.IN_FLIGHT.value
+                                )
+                            )
+                        )
+                        .scalars()
+                        .all()
+                    )
+                    for row in rows:
+                        if row.idempotency_key not in self._records:
+                            c_ts = row.created_at.timestamp() if row.created_at else now
+                            e_ts = row.expires_at.timestamp() if row.expires_at else (now + self.DEFAULT_TTL_SECONDS)
+                            self._records[row.idempotency_key] = IdempotencyRecord(
+                                key=row.idempotency_key,
+                                symbol=row.symbol,
+                                direction=row.action,
+                                state=IdempotencyState.IN_FLIGHT,
+                                ticket=row.ticket,
+                                nonce=getattr(row, "nonce", None),
+                                created_at=c_ts,
+                                expires_at=e_ts,
+                            )
+            except Exception as load_err:
+                logger.debug(f"[Reconcile] Durable IN_FLIGHT boot hydration note: {load_err}")
+
             active_tickets = {int(p["ticket"]) for p in (open_positions or []) if "ticket" in p and p["ticket"]}
             if pending_orders:
                 for o in pending_orders:
                     if "ticket" in o and o["ticket"]:
                         active_tickets.add(int(o["ticket"]))
 
+            all_broker_items = list(open_positions or ()) + list(pending_orders or ())
+            matched_records: list[IdempotencyRecord] = []
+
             for key, rec in list(self._records.items()):
                 if rec.state == IdempotencyState.IN_FLIGHT:
-                    # Check if ticket was matched in broker active tickets
                     t = rec.metadata.get("ticket") or rec.ticket
-                    matched_ticket = None
-                    if t and t in active_tickets:
-                        matched_ticket = t
-                    elif not t:
-                        # Match by symbol, direction and recent timestamp window (<= 120s)
-                        sym_target = rec.symbol.upper()
-                        dir_target = rec.direction.upper()
-                        for p in open_positions or []:
-                            p_sym = str(p.get("symbol", "")).upper()
-                            p_dir = str(
-                                p.get("direction")
-                                or ("BUY" if p.get("type") == 0 else "SELL" if p.get("type") == 1 else "")
-                            ).upper()
-                            if p_sym == sym_target and p_dir == dir_target:
-                                p_ts = float(p.get("time", p.get("time_setup", 0)))
-                                if abs(p_ts - rec.created_at) <= 120.0 or abs(now - rec.created_at) <= 120.0:
-                                    matched_ticket = int(p.get("ticket", 0))
-                                    break
+                    matched_ticket: Optional[int] = None
+                    if t and int(t) in active_tickets:
+                        matched_ticket = int(t)
+                    else:
+                        rec_nonce = str(rec.nonce or rec.metadata.get("nonce") or "").strip()
+                        if len(rec_nonce) >= 8:
+                            marker = f"m:{rec_nonce}"
+                            for item in all_broker_items:
+                                cmt = str(item.get("comment", "") or "")
+                                if marker in cmt or rec_nonce in cmt:
+                                    cand_t = item.get("ticket")
+                                    if cand_t:
+                                        matched_ticket = int(cand_t)
+                                        break
+                        if not matched_ticket and not rec_nonce:
+                            sym_target = rec.symbol.upper()
+                            dir_target = rec.direction.upper()
+                            for p in open_positions or []:
+                                p_sym = str(p.get("symbol", "")).upper()
+                                p_dir = str(
+                                    p.get("direction")
+                                    or ("BUY" if p.get("type") == 0 else "SELL" if p.get("type") == 1 else "")
+                                ).upper()
+                                if p_sym == sym_target and p_dir == dir_target:
+                                    p_ts = float(p.get("time", p.get("time_setup", 0)) or 0.0)
+                                    if p_ts > 0.0 and abs(p_ts - rec.created_at) <= 120.0:
+                                        cand_t = p.get("ticket")
+                                        if cand_t:
+                                            matched_ticket = int(cand_t)
+                                            break
                     if matched_ticket:
                         rec.state = IdempotencyState.COMPLETED
                         rec.ticket = matched_ticket
                         rec.expires_at = now + self.COMPLETION_COOLDOWN_SECONDS
+                        matched_records.append(rec)
                         reconciled_count += 1
                         logger.info(f"[Reconcile] In-flight key={key} matched live broker ticket=#{matched_ticket}")
+
+            if matched_records:
+                try:
+                    from monika.infrastructure.database.db import get_session
+                    from monika.infrastructure.database.domain_models.system import IdempotencyInFlight
+
+                    exp_dt = datetime.fromtimestamp(now + self.COMPLETION_COOLDOWN_SECONDS, tz=timezone.utc)
+                    async with get_session() as session:
+                        for rec in matched_records:
+                            db_row = await session.get(IdempotencyInFlight, rec.key)
+                            if db_row is not None:
+                                db_row.status = IdempotencyState.COMPLETED.value
+                                db_row.ticket = rec.ticket
+                                db_row.expires_at = exp_dt
+                        await session.commit()
+                except Exception as persist_err:
+                    for rec in matched_records:
+                        rec.metadata["needs_reconcile"] = True
+                    logger.critical(f"CRITICAL: Failed persisting reconciled idempotency records to DB: {persist_err}")
 
         return reconciled_count
 

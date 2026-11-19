@@ -156,10 +156,21 @@ class MT5MarketDataMixin(MT5MixinBase):
         if not await self.ensure_connected():
             return []
 
+        broker_offset = (
+            await self.get_broker_utc_offset_seconds() if hasattr(self, "get_broker_utc_offset_seconds") else 0
+        )
         if hasattr(self, "_run"):
-            return await self._run(_copy_ticks_range, symbol, date_from, date_to, flags, priority=PRIORITY_STANDARD)
+            return await self._run(
+                _copy_ticks_range,
+                symbol,
+                date_from,
+                date_to,
+                flags,
+                broker_offset,
+                priority=PRIORITY_STANDARD,
+            )
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, _copy_ticks_range, symbol, date_from, date_to, flags)
+        return await loop.run_in_executor(None, _copy_ticks_range, symbol, date_from, date_to, flags, broker_offset)
 
     async def get_broker_utc_offset_seconds(self) -> int:
         """
@@ -181,9 +192,15 @@ class MT5MarketDataMixin(MT5MixinBase):
             self._broker_utc_offset_seconds = fresh_cached
             return fresh_cached
 
-        offset = await asyncio.to_thread(BrokerTimeResolver.resolve_offset_seconds, self.settings)
+        if hasattr(self, "_run"):
+            raw_offset = await self._run(
+                BrokerTimeResolver.resolve_offset_seconds, self.settings, priority=PRIORITY_STANDARD
+            )
+        else:
+            raw_offset = await asyncio.to_thread(BrokerTimeResolver.resolve_offset_seconds, self.settings)
+        offset = int(raw_offset)
         self._broker_utc_offset_seconds = offset
-        return self._broker_utc_offset_seconds
+        return offset
 
     async def get_ohlcv(
         self,
@@ -623,10 +640,18 @@ class MT5MarketDataMixin(MT5MixinBase):
                     "error": f"Unknown instrument specification: {clean_sym}",
                 }
             contract = spec.contract_size
-            cur_price = price or (
-                2650.0 if "XAU" in clean_sym else (100.0 if is_equity_cfd_symbol(clean_sym) else 1.1000)
-            )
-            notional = float(lot) * contract * float(cur_price)
+            if price is None or float(price) <= 0.0:
+                logger.warning(f"[{clean_sym}] Margin calculation failed-closed: live price unavailable")
+                return {
+                    "symbol": clean_sym,
+                    "lot_size": lot,
+                    "action": action.upper(),
+                    "price": price,
+                    "required_margin_usd": None,
+                    "currency": "USD",
+                    "error": f"Live price unavailable for margin calculation on {clean_sym}",
+                }
+            notional = float(lot) * contract * float(price)
             if is_equity_cfd_symbol(clean_sym):
                 margin = round(notional * 0.20, 2)
             else:

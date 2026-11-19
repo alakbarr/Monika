@@ -85,14 +85,16 @@ class MT5ExecutionMixin(MT5MixinBase):
                     comment=comment,
                 )
                 marker = f"m:{pending_act.nonce[:16]}"
-                if marker not in broker_comment:
-                    max_prefix = max(0, 31 - len(marker) - 1)
-                    prefix = broker_comment[:max_prefix].strip()
-                    broker_comment = f"{prefix} {marker}".strip() if prefix else marker
+                raw_comment = (comment or "").replace(marker, "").strip()
+                max_tail = max(0, 31 - len(marker) - 1)
+                broker_comment = (
+                    f"{marker} {raw_comment[:max_tail]}".strip() if raw_comment and max_tail > 0 else marker
+                )
             except Exception as e:
                 logger.error(f"Failed writing Phase 1 pending action marker: {e}")
 
         broker_offset = await self._safe_broker_offset()
+        expected_marker = f"m:{pending_act.nonce[:16]}" if pending_act and getattr(pending_act, "nonce", "") else ""
         try:
             result = await self._run(
                 _place_order,
@@ -115,73 +117,104 @@ class MT5ExecutionMixin(MT5MixinBase):
             logger.warning(
                 f"MT5 place_order timed out after 3.0s for {symbol}. Performing in-flight order reconciliation..."
             )
-            # Reconcile: Periksa apakah posisi sebenarnya sudah terbentuk di MT5 dalam beberapa detik terakhir
+            # Reconcile: check exact m:<16-hex> nonce first across open positions and pending orders
             try:
                 await asyncio.sleep(0.5)
                 open_positions = await self.get_open_positions(symbol)
+                active_orders = await self.get_orders(symbol)
                 now_ts = time.time()
                 expected_type = "buy" if direction == "buy" else "sell"
-                for op in open_positions:
-                    pos_type = str(
-                        op.get("direction")
-                        or ("buy" if op.get("type") == 0 else "sell" if op.get("type") == 1 else op.get("type", ""))
-                    ).lower()
-                    raw_time = op.get("time", 0)
-                    pos_ts = raw_time.timestamp() if isinstance(raw_time, datetime) else float(raw_time or 0.0)
-                    # Cek kesesuaian tipe, volume mendekati, dan timestamp dalam 15 detik terakhir
-                    if (
-                        pos_type == expected_type
-                        and abs(float(op.get("volume", 0.0)) - float(volume)) < 0.001
-                        and 0.0 <= (now_ts - pos_ts) < 15.0
-                    ):
+
+                def _nonce_matches(item: dict[str, Any]) -> bool:
+                    return bool(expected_marker) and expected_marker in str(item.get("comment", "") or "")
+
+                for items, is_pos in ((open_positions, True), (active_orders, False)):
+                    for item in items:
+                        if not _nonce_matches(item):
+                            continue
                         logger.critical(
-                            f"MT5 in-flight reconciliation SUCCESS: Found open position ticket={op.get('ticket')} for {symbol}"
+                            f"MT5 in-flight nonce reconciliation SUCCESS: Found {'position' if is_pos else 'order'} "
+                            f"ticket={item.get('ticket')} ({expected_marker}) for {symbol}"
                         )
                         if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
                             self.pending_action_manager.commit_action(
-                                pending_act.client_order_id, broker_ticket=op.get("ticket")
+                                pending_act.client_order_id, broker_ticket=item.get("ticket")
                             )
                         return {
                             "success": True,
-                            "ticket": op.get("ticket"),
-                            "price": op.get("price_open") or op.get("open_price"),
-                            "sl": op.get("sl"),
-                            "tp": op.get("tp"),
+                            "ticket": item.get("ticket"),
+                            "price": item.get("price_open") or item.get("open_price"),
+                            "sl": item.get("sl"),
+                            "tp": item.get("tp"),
                             "retcode": 10009,
                             "recovered_from_timeout": True,
                         }
 
-                # Also inspect active pending orders (limit/stop) if position was not directly filled
-                active_orders = await self.get_orders(symbol)
-                for ord_item in active_orders:
-                    ord_type = str(ord_item.get("direction", "")).lower()
-                    raw_time = ord_item.get("time", 0)
-                    ord_ts = raw_time.timestamp() if isinstance(raw_time, datetime) else float(raw_time or 0.0)
-                    if (
-                        ord_type == expected_type
-                        and abs(float(ord_item.get("volume", 0.0)) - float(volume)) < 0.001
-                        and 0.0 <= (now_ts - ord_ts) < 15.0
-                    ):
-                        logger.critical(
-                            f"MT5 in-flight reconciliation SUCCESS: Found active pending order ticket={ord_item.get('ticket')} for {symbol}"
-                        )
-                        if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                            self.pending_action_manager.commit_action(
-                                pending_act.client_order_id, broker_ticket=ord_item.get("ticket")
+                if not expected_marker:
+                    for op in open_positions:
+                        pos_type = str(
+                            op.get("direction")
+                            or ("buy" if op.get("type") == 0 else "sell" if op.get("type") == 1 else op.get("type", ""))
+                        ).lower()
+                        raw_time = op.get("time", 0)
+                        pos_ts = raw_time.timestamp() if isinstance(raw_time, datetime) else float(raw_time or 0.0)
+                        if (
+                            pos_type == expected_type
+                            and abs(float(op.get("volume", 0.0)) - float(volume)) < 0.001
+                            and 0.0 <= (now_ts - pos_ts) < 15.0
+                        ):
+                            logger.critical(
+                                f"MT5 in-flight reconciliation SUCCESS: Found open position ticket={op.get('ticket')} for {symbol}"
                             )
-                        return {
-                            "success": True,
-                            "ticket": ord_item.get("ticket"),
-                            "price": ord_item.get("price_open"),
-                            "sl": ord_item.get("sl"),
-                            "tp": ord_item.get("tp"),
-                            "retcode": 10009,
-                            "recovered_from_timeout": True,
-                        }
+                            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                                self.pending_action_manager.commit_action(
+                                    pending_act.client_order_id, broker_ticket=op.get("ticket")
+                                )
+                            return {
+                                "success": True,
+                                "ticket": op.get("ticket"),
+                                "price": op.get("price_open") or op.get("open_price"),
+                                "sl": op.get("sl"),
+                                "tp": op.get("tp"),
+                                "retcode": 10009,
+                                "recovered_from_timeout": True,
+                            }
+
+                    for ord_item in active_orders:
+                        ord_type = str(ord_item.get("direction", "")).lower()
+                        raw_time = ord_item.get("time", 0)
+                        ord_ts = raw_time.timestamp() if isinstance(raw_time, datetime) else float(raw_time or 0.0)
+                        if (
+                            ord_type == expected_type
+                            and abs(float(ord_item.get("volume", 0.0)) - float(volume)) < 0.001
+                            and 0.0 <= (now_ts - ord_ts) < 15.0
+                        ):
+                            logger.critical(
+                                f"MT5 in-flight reconciliation SUCCESS: Found active pending order ticket={ord_item.get('ticket')} for {symbol}"
+                            )
+                            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                                self.pending_action_manager.commit_action(
+                                    pending_act.client_order_id, broker_ticket=ord_item.get("ticket")
+                                )
+                            return {
+                                "success": True,
+                                "ticket": ord_item.get("ticket"),
+                                "price": ord_item.get("price_open"),
+                                "sl": ord_item.get("sl"),
+                                "tp": ord_item.get("tp"),
+                                "retcode": 10009,
+                                "recovered_from_timeout": True,
+                            }
             except Exception as rec_err:
                 logger.error(f"In-flight reconciliation error for {symbol}: {rec_err}")
+            if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
+                self.pending_action_manager.mark_ambiguous(
+                    pending_act.client_order_id,
+                    f"MT5 order placement timed out for {symbol} and in-flight state unconfirmed",
+                )
             return {
                 "success": False,
+                "status": "AMBIGUOUS_RECONCILE_REQUIRED",
                 "error": f"MT5 order placement timed out for {symbol} (in-flight not detected)",
                 "retcode": -999,
             }
@@ -203,9 +236,15 @@ class MT5ExecutionMixin(MT5MixinBase):
             )
         else:
             if pending_act and hasattr(self, "pending_action_manager") and self.pending_action_manager:
-                self.pending_action_manager.fail_action(
-                    pending_act.client_order_id, error_message=str(result.get("error"))
-                )
+                if result.get("status") == "AMBIGUOUS_RECONCILE_REQUIRED":
+                    self.pending_action_manager.mark_ambiguous(
+                        pending_act.client_order_id,
+                        str(result.get("error") or "Ambiguous broker order_send result"),
+                    )
+                else:
+                    self.pending_action_manager.fail_action(
+                        pending_act.client_order_id, error_message=str(result.get("error"))
+                    )
             logger.error(
                 f"Order failed: {direction.upper()} {volume} {symbol} | "
                 f"error={result.get('error')} retcode={result.get('retcode')}"
@@ -594,12 +633,30 @@ class MT5ExecutionMixin(MT5MixinBase):
                                 )
                             )
                             pt_record.exit_reason = reason_str
-                            if pt_record.exit_price and pt_record.entry_price and pt_record.entry_price > 0:
-                                if pt_record.direction == "buy":
-                                    pnl_ratio = (pt_record.exit_price - pt_record.entry_price) / pt_record.entry_price
-                                else:
-                                    pnl_ratio = (pt_record.entry_price - pt_record.exit_price) / pt_record.entry_price
-                                pt_record.pnl_pct = round(pnl_ratio * 100.0, 4)
+                            from monika.domain.risk.position_math import compute_risk_anchored_pnl_pct
+
+                            risk_anchor_sl = (
+                                pt_record.initial_stop_loss
+                                if pt_record.initial_stop_loss is not None
+                                else pt_record.stop_loss
+                            )
+                            risk_anchor_pct = (
+                                pt_record.initial_risk_pct
+                                if pt_record.initial_risk_pct is not None
+                                else pt_record.risk_pct
+                            )
+                            computed_pnl = compute_risk_anchored_pnl_pct(
+                                pt_record.direction,
+                                pt_record.entry_price,
+                                pt_record.exit_price,
+                                risk_anchor_sl,
+                                risk_anchor_pct,
+                            )
+                            if computed_pnl is not None:
+                                pt_record.pnl_pct = computed_pnl
+                                pt_record.accounting_status = "ok"
+                            else:
+                                pt_record.accounting_status = "invalid_initial_stop"
                             op_at = pt_record.opened_at
                             cl_at = pt_record.closed_at
                             if op_at is not None and cl_at is not None:

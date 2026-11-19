@@ -115,3 +115,100 @@ def compute_proposal_risk_metrics(
     d_risk_usd = d_lots * d_sl_pips * d_pip_val
     d_risk_pct = (d_risk_usd / d_equity) * Decimal("100")
     return float(d_sl_dist), float(d_sl_pips), float(d_risk_usd), float(d_risk_pct)
+
+
+def quantize_volume_down(
+    raw: float,
+    step: float = 0.01,
+    min_vol: float = 0.01,
+    max_vol: float = 100.0,
+) -> float:
+    """
+    Quantize order volume strictly DOWN to broker step, clamp to max_vol, and fail closed
+    (ValueError) on NaN/Inf, non-positive values, or results below min_vol.
+    """
+    for label, val in (("raw", raw), ("step", step), ("min_vol", min_vol), ("max_vol", max_vol)):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            raise ValueError(f"Non-finite volume parameter {label}={val!r}")
+    if step <= 0.0 or min_vol <= 0.0 or max_vol < min_vol:
+        raise ValueError(f"Invalid broker volume bounds: step={step}, min={min_vol}, max={max_vol}")
+    if raw <= 0.0:
+        raise ValueError(f"Order volume must be positive, got {raw}")
+
+    d_raw = Decimal(str(raw))
+    d_step = Decimal(str(step)).normalize()
+    d_min = Decimal(str(min_vol))
+    d_max = Decimal(str(max_vol))
+
+    d_steps = (d_raw / d_step).to_integral_value(rounding=ROUND_FLOOR)
+    d_floored = d_steps * d_step
+    if d_floored > d_max:
+        d_max_steps = (d_max / d_step).to_integral_value(rounding=ROUND_FLOOR)
+        d_floored = d_max_steps * d_step
+
+    step_exp = d_step.as_tuple().exponent
+    decimals = abs(int(step_exp)) if isinstance(step_exp, int) and step_exp < 0 else 0
+    quant = Decimal(10) ** -decimals
+    d_quantized = d_floored.quantize(quant, rounding=ROUND_FLOOR)
+    if d_quantized <= 0 or d_quantized < d_min:
+        raise ValueError(
+            f"Quantized volume {float(d_quantized)} below minimum volume {min_vol} (raw={raw}, step={step})"
+        )
+    return float(d_quantized)
+
+
+def quantize_price(price: float, tick_size: float = 0.0, digits: int = 5) -> float:
+    """Snap a finite positive price to broker tick_size and decimal digits (fail closed)."""
+    if (
+        isinstance(price, bool)
+        or not isinstance(price, (int, float))
+        or not math.isfinite(float(price))
+        or price <= 0.0
+    ):
+        raise ValueError(f"Price must be finite and positive, got {price!r}")
+    if (
+        isinstance(tick_size, bool)
+        or not isinstance(tick_size, (int, float))
+        or not math.isfinite(float(tick_size))
+        or tick_size < 0.0
+    ):
+        raise ValueError(f"tick_size must be finite and non-negative, got {tick_size!r}")
+
+    eff_digits = max(0, int(digits))
+    quant = Decimal(10) ** -eff_digits
+    d_price = Decimal(str(price))
+    if tick_size > 0.0:
+        d_tick = Decimal(str(tick_size))
+        snapped = (d_price / d_tick).to_integral_value(rounding=ROUND_HALF_UP) * d_tick
+        return float(snapped.quantize(quant, rounding=ROUND_HALF_UP))
+    return float(d_price.quantize(quant, rounding=ROUND_HALF_UP))
+
+
+def compute_risk_anchored_pnl_pct(
+    direction: str,
+    entry_price: float | None,
+    exit_price: float | None,
+    initial_stop_loss: float | None,
+    initial_risk_pct: float | None,
+) -> float | None:
+    """Compute realized account PnL% anchored strictly to entry-time stop distance and risk%."""
+    sl_dist = validated_stop_distance(direction, entry_price, initial_stop_loss)
+    if sl_dist is None or exit_price is None or initial_risk_pct is None or entry_price is None:
+        return None
+    try:
+        ex = float(exit_price)
+        en = float(entry_price)
+        rp = float(initial_risk_pct)
+    except TypeError, ValueError:
+        return None
+    if not (math.isfinite(ex) and math.isfinite(en) and math.isfinite(rp)) or ex <= 0.0 or rp <= 0.0:
+        return None
+
+    normalized = try_normalize_direction(direction)
+    if normalized == "buy":
+        move = ex - en
+    elif normalized == "sell":
+        move = en - ex
+    else:
+        return None
+    return round((move / sl_dist) * rp, 4)

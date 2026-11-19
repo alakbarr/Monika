@@ -3,12 +3,19 @@ Synchronous MT5 order and position manipulation primitives.
 """
 
 import math
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from monika.domain.market.instrument_identity import canonical_symbol
+from monika.domain.risk.evaluators.execution_checks import DEFAULT_SYMBOL_MAX_SPREAD_POINTS
+from monika.domain.risk.position_math import quantize_price, quantize_volume_down
+
 from .constants import _resolve_broker_symbol, logger
 from .primitives import _calculate_dom_vwap, format_mt5_error
+
+_NONCE_RE = re.compile(r"m:[0-9a-fA-F]{8,16}")
 
 
 def _place_order(
@@ -22,6 +29,7 @@ def _place_order(
     order_type: str,
     max_spread_multiplier: Optional[float] = None,
     broker_utc_offset_seconds: int = 0,
+    max_spread_points: Optional[float] = None,
 ) -> dict[str, Any]:
     """
     Execute a trade request on MT5.
@@ -42,32 +50,39 @@ def _place_order(
             "retcode": -1,
         }
 
-    # Strict volume floor quantization to prevent broker volume rejection
-    raw_step = getattr(info, "volume_step", 0.01)
-    step = float(raw_step) if isinstance(raw_step, (int, float)) and raw_step > 0 else 0.01
-    raw_min = getattr(info, "volume_min", 0.01)
-    min_vol = float(raw_min) if isinstance(raw_min, (int, float)) and raw_min > 0 else 0.01
-    raw_max = getattr(info, "volume_max", 100.0)
-    max_vol = float(raw_max) if isinstance(raw_max, (int, float)) and raw_max > 0 else 100.0
-    steps = math.floor((float(volume) / step) + 1e-9)
-    floored_vol = steps * step
-    if steps <= 0 or floored_vol < min_vol:
+    # Strict volume floor quantization via canonical Decimal helper
+    def _num(val: Any, default: float) -> float:
+        return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) and val > 0 else default
+
+    step = _num(getattr(info, "volume_step", 0.01), 0.01)
+    min_vol = _num(getattr(info, "volume_min", 0.01), 0.01)
+    max_vol = _num(getattr(info, "volume_max", 100.0), 100.0)
+    try:
+        final_volume = quantize_volume_down(float(volume), step=step, min_vol=min_vol, max_vol=max_vol)
+    except ValueError as vol_err:
         return {
             "success": False,
             "ticket": None,
             "price": None,
-            "error": f"Volume {volume} (quantized {floored_vol:.4f}) below minimum volume {min_vol} (step {step}) for {resolved_symbol}",
+            "error": str(vol_err),
             "retcode": -1,
         }
-    quantized_vol = min(max_vol, floored_vol)
-    vol_decimals = 2 if step >= 0.01 else (3 if step >= 0.001 else 0)
-    final_volume = round(quantized_vol, vol_decimals)
 
-    # Normalize SL/TP to tick size to prevent 'Invalid Stops' rejection
+    # Normalize SL/TP/price to tick size to prevent 'Invalid Stops' rejection
+    tick_size = (
+        float(getattr(info, "trade_tick_size", 0.0) or 0.0)
+        if isinstance(getattr(info, "trade_tick_size", 0.0), (int, float))
+        and not isinstance(getattr(info, "trade_tick_size", 0.0), bool)
+        else 0.0
+    )
+    digits = (
+        int(getattr(info, "digits", 5))
+        if isinstance(getattr(info, "digits", 5), int) and not isinstance(getattr(info, "digits", 5), bool)
+        else 5
+    )
+
     def _normalize(val: float) -> float:
-        if not info.trade_tick_size:
-            return round(val, info.digits)
-        return round(round(val / info.trade_tick_size) * info.trade_tick_size, info.digits)
+        return quantize_price(float(val), tick_size=tick_size, digits=digits)
 
     # 1. Market Spread Safety Check
     tick = mt5.symbol_info_tick(resolved_symbol)
@@ -79,6 +94,53 @@ def _place_order(
             "error": f"Cannot get tick for spread check on {resolved_symbol}",
             "retcode": -1,
         }
+    bid_q = getattr(tick, "bid", None)
+    ask_q = getattr(tick, "ask", None)
+    try:
+        bid_val = float(bid_q) if bid_q is not None else 0.0
+        ask_val = float(ask_q) if ask_q is not None else 0.0
+    except TypeError, ValueError:
+        bid_val = 0.0
+        ask_val = 0.0
+    if not (math.isfinite(bid_val) and math.isfinite(ask_val)) or bid_val <= 0.0 or ask_val <= 0.0 or ask_val < bid_val:
+        return {
+            "success": False,
+            "ticket": None,
+            "price": None,
+            "error": f"Invalid quote for {resolved_symbol}: bid={bid_q!r}, ask={ask_q!r}",
+            "retcode": -1,
+        }
+    order_type_upper_pre = (order_type or "market").upper()
+    is_market_order = order_type_upper_pre not in ("BUY_LIMIT", "LIMIT", "SELL_LIMIT", "BUY_STOP", "STOP", "SELL_STOP")
+    if is_market_order:
+        raw_point = getattr(info, "point", None)
+        sym_canon = canonical_symbol(symbol)
+        point = (
+            float(raw_point)
+            if isinstance(raw_point, (int, float)) and not isinstance(raw_point, bool) and raw_point > 0
+            else (0.01 if "JPY" in sym_canon else 0.00001)
+        )
+        spread_pts = (ask_val - bid_val) / point
+        spread_limit = (
+            float(max_spread_points)
+            if max_spread_points is not None
+            else DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(sym_canon, DEFAULT_SYMBOL_MAX_SPREAD_POINTS.get(symbol, 100.0))
+        )
+        if max_spread_multiplier is not None and max_spread_multiplier > 0 and max_spread_points is None:
+            # Permit ECN zero-spread (ask == bid -> spread_pts == 0.0) while blocking spikes above limit
+            spread_limit = (
+                max(spread_limit, 10.0 * float(max_spread_multiplier))
+                if sym_canon not in DEFAULT_SYMBOL_MAX_SPREAD_POINTS
+                else spread_limit
+            )
+        if spread_pts > spread_limit:
+            return {
+                "success": False,
+                "ticket": None,
+                "price": None,
+                "error": f"Spread spike rejected on {resolved_symbol}: {spread_pts:.1f} pts > limit {spread_limit:.1f} pts",
+                "retcode": -1,
+            }
 
     # Level 2 DOM Ladder Walk Check for large lot orders (Subsystem 5)
     if float(final_volume) >= 1.0:
@@ -156,6 +218,16 @@ def _place_order(
     else:
         fill_type = mt5.ORDER_FILLING_RETURN
 
+    # Ensure m:<nonce> stays at byte 0 of comment[:31]
+    nonce_match = _NONCE_RE.search(comment or "")
+    if nonce_match:
+        marker = nonce_match.group(0)
+        rest = (comment or "").replace(marker, "").strip()
+        rem = max(0, 31 - len(marker) - 1)
+        safe_comment = f"{marker} {rest[:rem]}".strip() if rest and rem > 0 else marker
+    else:
+        safe_comment = (comment or "")[:31]
+
     req_price = _normalize(float(order_price)) if action == mt5.TRADE_ACTION_PENDING else float(order_price)
     request = {
         "action": action,
@@ -165,7 +237,7 @@ def _place_order(
         "price": req_price,
         "sl": _normalize(sl) if sl else 0.0,
         "tp": _normalize(tp) if tp else 0.0,
-        "comment": comment[:31],
+        "comment": safe_comment[:31],
         "type_time": mt5.ORDER_TIME_GTC,
         "type_filling": fill_type,
         "magic": 20250101,  # EA magic number to identify AI-placed orders
@@ -196,31 +268,23 @@ def _place_order(
         last_err = mt5.last_error()
         logger.error(
             f"[{resolved_symbol}] order_send returned None: {last_err}. "
-            "Performing reconciliation check for unconfirmed broker state..."
+            "Performing nonce-verified reconciliation check for unconfirmed broker state..."
         )
         try:
             positions = mt5.positions_get(symbol=resolved_symbol)
             orders = mt5.orders_get(symbol=resolved_symbol)
             candidates = list(positions or ()) + list(orders or ())
-            if candidates:
-                magic_num = request.get("magic", 20250101)
-                matching = [c for c in candidates if getattr(c, "magic", None) == magic_num]
-                if matching:
-                    latest_c = max(
-                        matching, key=lambda c: getattr(c, "time_msc", getattr(c, "time", getattr(c, "time_setup", 0)))
-                    )
-                    now_ts = time.time()
-                    c_ts = float(getattr(latest_c, "time", getattr(latest_c, "time_setup", 0)) or 0.0) - float(
-                        broker_utc_offset_seconds or 0
-                    )
-                    if 0.0 <= (now_ts - c_ts) <= 5.0:
+            if candidates and nonce_match:
+                expected_nonce = nonce_match.group(0)
+                for cand in candidates:
+                    if expected_nonce in str(getattr(cand, "comment", "") or ""):
                         logger.warning(
-                            f"[{resolved_symbol}] Reconciled open position/order ticket {latest_c.ticket} after order_send returned None"
+                            f"[{resolved_symbol}] Reconciled ticket {cand.ticket} via exact nonce {expected_nonce} after order_send returned None"
                         )
                         return {
                             "success": True,
-                            "ticket": latest_c.ticket,
-                            "price": getattr(latest_c, "price_open", getattr(latest_c, "price_current", None)),
+                            "ticket": cand.ticket,
+                            "price": getattr(cand, "price_open", getattr(cand, "price_current", None)),
                             "error": None,
                             "retcode": 10009,
                         }
@@ -229,6 +293,7 @@ def _place_order(
 
         return {
             "success": False,
+            "status": "AMBIGUOUS_RECONCILE_REQUIRED",
             "ticket": None,
             "price": None,
             "error": f"order_send returned None: {last_err}",
@@ -368,7 +433,7 @@ def _close_position(
         close_type = getattr(mt5, "ORDER_TYPE_BUY", 0)
         close_price = ask_price
 
-    # Query supported fill mode and snap partial close volume to volume_step/volume_min
+    # Query supported fill mode and snap partial close volume via canonical quantizer
     info = mt5.symbol_info(current.symbol)
     if volume is not None:
         raw_step = getattr(info, "volume_step", 0.01) if info else 0.01
@@ -389,11 +454,12 @@ def _close_position(
             if isinstance(raw_curr_vol, (int, float)) and not isinstance(raw_curr_vol, bool) and raw_curr_vol > 0
             else float(close_volume)
         )
-        snapped = math.floor((float(close_volume) / step) + 1e-9) * step
-        vol_decimals = 2 if step >= 0.01 else (3 if step >= 0.001 else 0)
-        snapped = round(min(curr_vol, snapped), vol_decimals)
-        remaining = round(curr_vol - snapped, vol_decimals)
-        if snapped < vol_min or (0.0 < remaining < vol_min):
+        try:
+            snapped = quantize_volume_down(float(close_volume), step=step, min_vol=vol_min, max_vol=curr_vol)
+        except ValueError as vol_err:
+            return {"success": False, "price": None, "profit": None, "error": str(vol_err), "retcode": -1}
+        remaining = round(curr_vol - snapped, 8)
+        if 0.0 < remaining < vol_min - 1e-9:
             return {
                 "success": False,
                 "price": None,
@@ -406,6 +472,8 @@ def _close_position(
             }
         close_volume = snapped
     filling_mode = info.filling_mode if info else 0
+    if not isinstance(filling_mode, int) or isinstance(filling_mode, bool):
+        filling_mode = 0
     if filling_mode & 1:  # ORDER_FILLING_FOK
         fill_type = getattr(mt5, "ORDER_FILLING_FOK", 0)
     elif filling_mode & 2:  # ORDER_FILLING_IOC
@@ -427,29 +495,19 @@ def _close_position(
         "magic": 20250101,
     }
 
+    # AGENTS.md §5.5: Single close submission, zero automatic retries.
     result = mt5.order_send(request)
     if result is None:
-        return {"success": False, "price": None, "profit": None, "error": str(mt5.last_error()), "retcode": -1}
+        return {
+            "success": False,
+            "status": "AMBIGUOUS_RECONCILE_REQUIRED",
+            "price": None,
+            "profit": None,
+            "error": str(mt5.last_error()),
+            "retcode": -1,
+        }
 
     res_retcode = getattr(result, "retcode", -1)
-    max_retries = 2
-    for retry_idx in range(max_retries):
-        if res_retcode in (10004, 10015, 10021):
-            logger.warning(
-                f"_close_position received requote/price-change retcode {res_retcode} for ticket {ticket_id}. "
-                f"Retrying ({retry_idx + 1}/{max_retries}) with updated tick price..."
-            )
-            time.sleep(0.1)
-            t_retry = mt5.symbol_info_tick(current.symbol)
-            if t_retry:
-                new_price = t_retry.bid if close_type == getattr(mt5, "ORDER_TYPE_SELL", 1) else t_retry.ask
-                request["price"] = float(new_price)
-            result = mt5.order_send(request)
-            if result is None:
-                break
-            res_retcode = getattr(result, "retcode", -1)
-        else:
-            break
 
     done_code = getattr(mt5, "TRADE_RETCODE_DONE", 10009)
     partial_code = getattr(mt5, "TRADE_RETCODE_DONE_PARTIAL", 10010)

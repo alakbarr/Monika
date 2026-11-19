@@ -20,8 +20,10 @@ kode di dalam proyek (seperti `mt5_client.py`, `position_synchronizer.py`, `self
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
+import socket
 import sys
 import types
 from typing import Any, Dict, Optional, Tuple
@@ -306,21 +308,48 @@ class MT5BridgeProxy:
         self.host = host or os.getenv("MT5_LINUX_HOST", "127.0.0.1")
         self.port = int(port or os.getenv("MT5_LINUX_PORT", "18812"))
         self._bridge_client: Optional[Any] = None
+        self._rpyc_conn: Optional[Any] = None
         self._is_connected: bool = False
         self._last_error: Tuple[int, str] = (1, "Success")
         self.__version__ = "5.0.45-linux-bridge"
         self.__author__ = "Monika MT5 Linux Bridge Adapter"
+
+    @staticmethod
+    def _validate_rpc_host(host: str) -> None:
+        """Fail closed on non-loopback RPC hosts unless MT5_RPYC_ALLOW_REMOTE=true."""
+        h = (host or "").strip()
+        if h.lower() == "localhost":
+            return
+        try:
+            if ipaddress.ip_address(h).is_loopback:
+                return
+        except ValueError:
+            pass
+        if os.getenv("MT5_RPYC_ALLOW_REMOTE", "").strip().lower() in ("1", "true", "yes"):
+            return
+        raise ConnectionError(
+            f"Refusing insecure non-loopback MT5 RPC bridge host {h!r}. "
+            "Set MT5_RPYC_ALLOW_REMOTE=true only inside an isolated private network."
+        )
 
     def _ensure_client(self) -> Any:
         """Membuat instance jembatan RPyC / pymt5linux / mt5linux jika belum tersedia."""
         if self._bridge_client is not None:
             return self._bridge_client
 
-        # 1. Direct RPyC classic client (universal, zero external quirks)
+        # Security gate BEFORE all 3 backend connection attempts (never swallowed)
+        self._validate_rpc_host(self.host)
+
+        # 1. Direct RPyC classic client (universal, explicit socket connect timeout)
         try:
             import rpyc
 
-            conn = rpyc.classic.connect(self.host, self.port)
+            if hasattr(rpyc, "SocketStream") and hasattr(rpyc.classic, "connect_stream"):
+                sock = socket.create_connection((self.host, self.port), timeout=10.0)
+                conn = rpyc.classic.connect_stream(rpyc.SocketStream(sock))
+            else:
+                conn = rpyc.classic.connect(self.host, self.port)
+            self._rpyc_conn = conn
             self._bridge_client = conn.modules.MetaTrader5
             logger.info(f"[MT5Bridge] Connected via direct RPyC MetaTrader5 proxy -> {self.host}:{self.port}")
             return self._bridge_client
@@ -397,12 +426,19 @@ class MT5BridgeProxy:
             return False
 
     def shutdown(self) -> None:
-        """Memutuskan koneksi MT5 RPC."""
+        """Memutuskan koneksi MT5 RPC dan menutup socket stream RPyC."""
         if self._bridge_client:
             try:
                 self._bridge_client.shutdown()
             except Exception as e:
                 logger.debug(f"[MT5Bridge] Shutdown exception (ignored): {e}")
+        if self._rpyc_conn is not None:
+            try:
+                self._rpyc_conn.close()
+            except Exception as e:
+                logger.debug(f"[MT5Bridge] RPyC connection close exception (ignored): {e}")
+        self._rpyc_conn = None
+        self._bridge_client = None
         self._is_connected = False
 
     def last_error(self) -> Tuple[int, str]:

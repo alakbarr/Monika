@@ -3811,6 +3811,9 @@
   - `round_lots_down(raw: float, step: float) -> float`: Round volume DOWN cleanly to broker step increment (never rounds up).
   - `validated_stop_distance(direction: str, entry_price: float | None, stop_loss: float | None) -> float | None`: Return the entry-to-stop distance on the loss side, or ``None`` when invalid.
   - `compute_proposal_risk_metrics() -> tuple[float, float, float, float] | None`: Deterministically compute (sl_dist_price, sl_pips, risk_amount_usd, risk_pct) using Decimal.
+  - `quantize_volume_down(raw: float, step: float, min_vol: float, ...) -> float`: Quantize order volume strictly DOWN to broker step, clamp to max_vol, and fail closed
+  - `quantize_price(price: float, tick_size: float, digits: int) -> float`: Snap a finite positive price to broker tick_size and decimal digits (fail closed).
+  - `compute_risk_anchored_pnl_pct(direction: str, entry_price: float | None, exit_price: float | None, ...) -> float | None`: Compute realized account PnL% anchored strictly to entry-time stop distance and risk%.
 
 #### `position_sizing.py` - *Position Sizing Engine — Perhitungan lot berbasis risiko persentase (fixed-fractional).*
 - **Path**: [`src/monika/domain/risk/position_sizing.py`](src/monika/domain/risk/position_sizing.py)
@@ -11013,7 +11016,7 @@
     - `async mark_completed(key: str, ticket: int, metadata: Optional[Dict[str, Any]]) -> None` - *Marks in-flight order as executed with assigned broker ticket.*
     - `async mark_failed(key: str, error: str) -> None` - *Marks in-flight order as failed.*
     - `async release_lock(key: str) -> None` - *Explicitly releases lock (e.g. if order was rejected by RiskGate before sending).*
-    - `async reconcile_with_broker(open_positions: List[Dict[str, Any]], pending_orders: Optional[List[Dict[str, Any]]]) -> int` - *Reconciles in-flight keys against live broker positions and pending orders.*
+    - `async reconcile_with_broker(open_positions: List[Dict[str, Any]], pending_orders: Optional[List[Dict[str, Any]]]) -> int` - *Reconciles DB-loaded & in-memory IN_FLIGHT keys against live broker positions and pending orders.*
     - `get_instance() -> 'IdempotencyGuard'`
     - `reset() -> None`
 - **Top-Level Functions**:
@@ -11029,7 +11032,7 @@
     - `__init__(host: Optional[str], port: Optional[int])`
     - `initialize(path: Optional[str]) -> bool` - *Inisialisasi koneksi ke MetaTrader 5 melalui RPC bridge.*
     - `login(login: int, password: str, server: str) -> bool` - *Otentikasi ke broker MT5 melalui RPC bridge.*
-    - `shutdown() -> None` - *Memutuskan koneksi MT5 RPC.*
+    - `shutdown() -> None` - *Memutuskan koneksi MT5 RPC dan menutup socket stream RPyC.*
     - `last_error() -> Tuple[int, str]` - *Mengembalikan kode error terakhir.*
     - `account_info() -> Optional[Any]`
     - `terminal_info() -> Optional[Any]`
@@ -12368,6 +12371,18 @@
 
 #### `__init__.py` - *Monika Database Repositories.*
 - **Path**: [`src/monika/infrastructure/database/repositories/__init__.py`](src/monika/infrastructure/database/repositories/__init__.py)
+
+#### `_risk_base.py` - *Shared internal base helpers for RiskRepository mixins.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_risk_base.py`](src/monika/infrastructure/database/repositories/_risk_base.py)
+
+#### `_risk_exposure_mixin.py` - *Exposure and active position/order queries mixin for SqlAlchemyRiskRepository.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_risk_exposure_mixin.py`](src/monika/infrastructure/database/repositories/_risk_exposure_mixin.py)
+
+#### `_risk_market_context_mixin.py` - *Market context (OHLCV, VIX, DXY, yields, calendar, VPIN, SL history) mixin for SqlAlchemyRiskRepository.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_risk_market_context_mixin.py`](src/monika/infrastructure/database/repositories/_risk_market_context_mixin.py)
+
+#### `_risk_state_mixin.py` - *Daily RiskState, pause/kill config, and drawdown snapshot mixin for SqlAlchemyRiskRepository.*
+- **Path**: [`src/monika/infrastructure/database/repositories/_risk_state_mixin.py`](src/monika/infrastructure/database/repositories/_risk_state_mixin.py)
 
 #### `activity_log_repository.py` - *Activity Log Repository.*
 - **Path**: [`src/monika/infrastructure/database/repositories/activity_log_repository.py`](src/monika/infrastructure/database/repositories/activity_log_repository.py)

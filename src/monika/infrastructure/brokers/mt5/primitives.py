@@ -176,17 +176,32 @@ def _get_last_tick(symbol: str) -> Any:
     return mt5.symbol_info_tick(resolved)
 
 
-def _copy_ticks_range(symbol: str, date_from: datetime, date_to: datetime, flags: int = 1) -> list[dict[str, Any]]:
+def _copy_ticks_range(
+    symbol: str,
+    date_from: datetime,
+    date_to: datetime,
+    flags: int = 1,
+    broker_utc_offset_seconds: int = 0,
+) -> list[dict[str, Any]]:
     import MetaTrader5 as _mt5
     import pandas as pd
 
-    ticks = _mt5.copy_ticks_range(symbol, date_from, date_to, flags)
+    mt5: Any = _mt5
+    resolved = _resolve_and_select(mt5, symbol)
+    from datetime import timedelta, timezone as _tz
+
+    def _to_broker_naive(dt: datetime) -> datetime:
+        dt_utc = dt.astimezone(_tz.utc) if dt.tzinfo is not None else dt.replace(tzinfo=_tz.utc)
+        return (dt_utc + timedelta(seconds=int(broker_utc_offset_seconds))).replace(tzinfo=None)
+
+    ticks = mt5.copy_ticks_range(resolved, _to_broker_naive(date_from), _to_broker_naive(date_to), flags)
     if ticks is None or len(ticks) == 0:
         return []
 
     df = pd.DataFrame(ticks)
     if "time" in df.columns:
-        df["time"] = pd.to_datetime(df["time"], unit="s", utc=True).dt.strftime("%Y-%m-%d %H:%M:%S")
+        utc_series = pd.Series(pd.to_datetime(df["time"] - int(broker_utc_offset_seconds), unit="s", utc=True))
+        df["time"] = utc_series.dt.strftime("%Y-%m-%d %H:%M:%S")
     return df.to_dict(orient="records")
 
 
@@ -216,9 +231,9 @@ def _calculate_dom_vwap(symbol: str, direction: str, volume: float) -> dict[str,
             item_price = float(getattr(item, "price", 0.0))
             item_vol = float(getattr(item, "volume_dbl", getattr(item, "volume", 0.0)))
 
-        if is_buy and item_type == 2:  # BOOK_TYPE_SELL (Asks)
+        if is_buy and item_type == 1:  # BOOK_TYPE_SELL = 1 (Asks walked for BUY)
             ladder.append((item_price, item_vol))
-        elif not is_buy and item_type == 1:  # BOOK_TYPE_BUY (Bids)
+        elif not is_buy and item_type == 2:  # BOOK_TYPE_BUY = 2 (Bids walked for SELL)
             ladder.append((item_price, item_vol))
 
     if not ladder:

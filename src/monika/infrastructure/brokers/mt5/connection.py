@@ -91,6 +91,7 @@ class MT5ConnectionMixin(MT5MixinBase):
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="MT5Worker")
         self._priority_queue: Optional[asyncio.PriorityQueue[Any]] = None
         self._worker_task: Optional[asyncio.Task[None]] = None
+        self._background_tasks: set[asyncio.Task[Any]] = set()
         self._queue_counter: int = 0
         # Sub-second micro-batch tick poller state (MEDIUM-5)
         self._tick_poller_thread: Optional[Any] = None
@@ -210,11 +211,13 @@ class MT5ConnectionMixin(MT5MixinBase):
             logger.warning("MT5 Failover SUCCESSFUL: Operating on secondary terminal gateway.")
             if self.notifier is not None:
                 try:
-                    asyncio.create_task(
+                    t = asyncio.create_task(
                         self.notifier.send_warning(
                             "[DARURAT] <b>MT5 FAILOVER</b>: System switched to secondary MT5 gateway."
                         )
                     )
+                    self._background_tasks.add(t)
+                    t.add_done_callback(self._background_tasks.discard)
                 except Exception:
                     pass
         else:
@@ -231,9 +234,11 @@ class MT5ConnectionMixin(MT5MixinBase):
             logger.info("MT5 Fallback SUCCESSFUL: Restored primary gateway connection.")
             if self.notifier is not None:
                 try:
-                    asyncio.create_task(
+                    t = asyncio.create_task(
                         self.notifier.send_info("[INFO] <b>MT5 RESTORED</b>: System returned to primary MT5 gateway.")
                     )
+                    self._background_tasks.add(t)
+                    t.add_done_callback(self._background_tasks.discard)
                 except Exception:
                     pass
         else:
@@ -271,6 +276,10 @@ class MT5ConnectionMixin(MT5MixinBase):
                     await self._worker_task
                 except asyncio.CancelledError, Exception:
                     pass
+            for bg_task in list(getattr(self, "_background_tasks", ())):
+                if not bg_task.done():
+                    bg_task.cancel()
+            getattr(self, "_background_tasks", set()).clear()
             if queue is not None:
                 while not queue.empty():
                     try:

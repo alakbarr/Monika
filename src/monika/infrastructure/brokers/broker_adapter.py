@@ -29,30 +29,41 @@ from monika.infrastructure.database.models import Order, OrderStatus
 logger = logging.getLogger("TradingAgent.BrokerAdapter")
 
 
-def _get_pip_size(symbol: str) -> float:
-    """Determine pip size based on canonical instrument spec (equity/index/commodity/FX aware)."""
-    try:
-        from monika.domain.risk.position_sizing import get_instrument_spec
+def _get_pip_size(symbol: str, symbol_info: Any = None) -> float:
+    """Determine pip size from broker symbol_info first, then canonical instrument spec (fail closed)."""
+    if symbol_info is not None:
+        raw_point = getattr(symbol_info, "point", None)
+        raw_digits = getattr(symbol_info, "digits", None)
+        if isinstance(raw_point, (int, float)) and not isinstance(raw_point, bool) and raw_point > 0:
+            if isinstance(raw_digits, int) and not isinstance(raw_digits, bool) and raw_digits in (3, 5):
+                return float(raw_point) * 10.0
+            return float(raw_point)
 
-        spec = get_instrument_spec(symbol)
-        if spec is None:
-            raise ValueError(f"Unknown instrument spec for {symbol!r}")
-        return float(spec.pip_size)
-    except Exception:
-        return 0.0001
+    from monika.domain.market.instrument_identity import strip_broker_affixes
+    from monika.domain.risk.position_sizing import get_instrument_spec
+
+    clean = strip_broker_affixes(symbol)
+    spec = get_instrument_spec(symbol) or get_instrument_spec(clean)
+    if spec is None:
+        raise ValueError(f"Unknown instrument spec for pip size lookup: {symbol!r}")
+    return float(spec.pip_size)
 
 
-def _get_contract_size(symbol: str) -> float:
-    """Determine standard contract lot size from canonical instrument spec."""
-    try:
-        from monika.domain.risk.position_sizing import get_instrument_spec
+def _get_contract_size(symbol: str, symbol_info: Any = None) -> float:
+    """Determine contract lot size from broker symbol_info first, then canonical spec (fail closed)."""
+    if symbol_info is not None:
+        raw_cs = getattr(symbol_info, "trade_contract_size", None)
+        if isinstance(raw_cs, (int, float)) and not isinstance(raw_cs, bool) and raw_cs > 0:
+            return float(raw_cs)
 
-        spec = get_instrument_spec(symbol)
-        if spec is None:
-            raise ValueError(f"Unknown instrument spec for {symbol!r}")
-        return float(spec.contract_size)
-    except Exception:
-        return 100000.0
+    from monika.domain.market.instrument_identity import strip_broker_affixes
+    from monika.domain.risk.position_sizing import get_instrument_spec
+
+    clean = strip_broker_affixes(symbol)
+    spec = get_instrument_spec(symbol) or get_instrument_spec(clean)
+    if spec is None:
+        raise ValueError(f"Unknown instrument spec for contract size lookup: {symbol!r}")
+    return float(spec.contract_size)
 
 
 # ==============================================================================
@@ -485,7 +496,8 @@ class MT5LiveAdapter(BrokerAdapter):
             except Exception as e:
                 logger.error(f"[MT5LiveAdapter] cancel_order failed for {client_order_id}: {e}")
                 return False
-        return True
+        logger.error(f"[MT5LiveAdapter] cancel_order unsupported by active mt5 client for {client_order_id}")
+        return False
 
     async def get_orders(self, symbol: Optional[str] = None) -> List[dict]:
         if self.dry_run:
@@ -613,13 +625,13 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         self.pending_orders.clear()
         self.pending_order_kwargs.clear()
         self.current_prices.clear()
+        self._next_ticket = 100001
 
     def _effective_leverage(self, symbol: str) -> float:
         """Apply conservative 1:5 CFD leverage for US Equities while preserving account leverage for FX/Metals."""
         from monika.domain.market.instrument_identity import is_equity_cfd_symbol
 
         return min(self.leverage, 5.0) if is_equity_cfd_symbol(symbol) else self.leverage
-        self._next_ticket = 100001
 
     def set_tick(
         self,
@@ -733,8 +745,11 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         if required_margin > free_margin:
             err_msg = f"Margin call: required margin ${required_margin:.2f} exceeds free margin ${free_margin:.2f}"
             logger.warning(f"[SimulatedBrokerAdapter] Order {order.client_order_id} rejected: {err_msg}")
+            if hasattr(order, "status"):
+                order.status = OrderStatus.REJECTED
             return {
                 "success": False,
+                "status": "rejected",
                 "ticket": None,
                 "price": None,
                 "executed_volume": 0.0,
@@ -828,7 +843,10 @@ class SimulatedBrokerAdapter(BrokerAdapter):
                 kw = self.pending_order_kwargs.get(client_id, {})
                 fill_res = self._fill_order_internal(pending_order, tick, **kw)
                 filled_results.append(fill_res)
-                if fill_res.get("status") == "partially_filled":
+                if not fill_res.get("success", False):
+                    pending_order.status = OrderStatus.REJECTED
+                    to_remove.append(client_id)
+                elif fill_res.get("status") == "partially_filled":
                     pending_order.filled_volume = (pending_order.filled_volume or 0.0) + fill_res.get(
                         "executed_volume", 0.0
                     )
@@ -836,6 +854,7 @@ class SimulatedBrokerAdapter(BrokerAdapter):
                         to_remove.append(client_id)
                 else:
                     pending_order.filled_volume = pending_order.requested_volume
+                    pending_order.status = OrderStatus.FILLED
                     to_remove.append(client_id)
 
         for cid in to_remove:
@@ -1056,8 +1075,15 @@ class SimulatedBrokerAdapter(BrokerAdapter):
         if vol_to_close >= pos["volume"]:
             del self.positions[ticket]
         else:
-            pos["volume"] = round(pos["volume"] - vol_to_close, 2)
-            pos["margin"] = (pos["volume"] * contract_size * pos["open_price"]) / self._effective_leverage(symbol)
+            from monika.domain.risk.position_math import quantize_volume_down
+
+            rem_raw = float(pos["volume"]) - float(vol_to_close)
+            try:
+                pos["volume"] = quantize_volume_down(rem_raw, step=0.01, min_vol=0.01, max_vol=float(pos["volume"]))
+            except ValueError:
+                del self.positions[ticket]
+            else:
+                pos["margin"] = (pos["volume"] * contract_size * pos["open_price"]) / self._effective_leverage(symbol)
 
         logger.info(
             f"[SimulatedBrokerAdapter] CLOSED #{ticket}: {symbol} {vol_to_close} lots @ {exit_price} "
@@ -1114,20 +1140,25 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
         self.timeout = timeout
         self._connected = False
 
+    async def _get_session(self) -> Any:
+        from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+        return await HttpClientFactory.get_instance().get_session()
+
     async def ensure_connected(self) -> bool:
         """Verify connectivity to remote gateway."""
         try:
             import aiohttp
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f"{self.gateway_url}/health",
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    self._connected = resp.status == 200
-                    return self._connected
+            session = await self._get_session()
+            async with session.get(
+                f"{self.gateway_url}/health",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                self._connected = resp.status == 200
+                return self._connected
         except Exception as e:
             logger.debug(f"[MT5RemoteGatewayAdapter] Connection check note: {e}")
             self._connected = False
@@ -1141,16 +1172,16 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
             safe_sym = urllib.parse.quote(symbol, safe="")
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f"{self.gateway_url}/tick/{safe_sym}",
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        if isinstance(data, dict):
-                            return data
+            session = await self._get_session()
+            async with session.get(
+                f"{self.gateway_url}/tick/{safe_sym}",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    if isinstance(data, dict):
+                        return data
         except Exception as e:
             logger.warning(f"[MT5RemoteGatewayAdapter] get_tick failed for {symbol}: {e}")
         return {
@@ -1194,33 +1225,36 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
                 "client_order_id": order.client_order_id,
                 "comment": str(comment),
             }
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    f"{self.gateway_url}/orders",
-                    json=payload,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    if resp.status == 200:
-                        return await resp.json()
-                    err_text = await resp.text()
-                    return {"success": False, "error": f"Gateway error {resp.status}: {err_text}"}
+            session = await self._get_session()
+            async with session.post(
+                f"{self.gateway_url}/orders",
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                if resp.status == 200:
+                    return await resp.json()
+                err_text = await resp.text()
+                return {"success": False, "error": f"Gateway error {resp.status}: {err_text}"}
         except Exception as e:
             logger.error(f"[MT5RemoteGatewayAdapter] submit_order failed: {e}")
             return {"success": False, "error": str(e)}
 
     async def cancel_order(self, client_order_id: str) -> bool:
         try:
+            import urllib.parse
+
             import aiohttp
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
-            async with aiohttp.ClientSession() as session:
-                async with session.delete(
-                    f"{self.gateway_url}/orders/{client_order_id}",
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    return resp.status == 200
+            safe_cid = urllib.parse.quote(str(client_order_id), safe="")
+            session = await self._get_session()
+            async with session.delete(
+                f"{self.gateway_url}/orders/{safe_cid}",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                return resp.status == 200
         except Exception as e:
             logger.warning(f"[MT5RemoteGatewayAdapter] cancel_order failed for {client_order_id}: {e}")
             return False
@@ -1231,23 +1265,23 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
             payload = {"lots": lots} if lots else {}
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    f"{self.gateway_url}/positions/{ticket}/close",
-                    json=payload,
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    if resp.status == 200:
-                        return await resp.json()
-                    err_text = await resp.text()
-                    return {
-                        "success": False,
-                        "ticket": ticket,
-                        "price": 0.0,
-                        "pnl": 0.0,
-                        "error": f"Gateway error {resp.status}: {err_text}",
-                    }
+            session = await self._get_session()
+            async with session.post(
+                f"{self.gateway_url}/positions/{ticket}/close",
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                if resp.status == 200:
+                    return await resp.json()
+                err_text = await resp.text()
+                return {
+                    "success": False,
+                    "ticket": ticket,
+                    "price": 0.0,
+                    "pnl": 0.0,
+                    "error": f"Gateway error {resp.status}: {err_text}",
+                }
         except Exception as e:
             logger.error(f"[MT5RemoteGatewayAdapter] close_position failed for {ticket}: {e}")
             return {"success": False, "ticket": ticket, "price": 0.0, "pnl": 0.0, "error": str(e)}
@@ -1258,15 +1292,15 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
             params = {"symbol": symbol} if symbol else {}
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f"{self.gateway_url}/orders",
-                    headers=headers,
-                    params=params,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    if resp.status == 200:
-                        return await resp.json()
+            session = await self._get_session()
+            async with session.get(
+                f"{self.gateway_url}/orders",
+                headers=headers,
+                params=params,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                if resp.status == 200:
+                    return await resp.json()
         except Exception as e:
             logger.warning(f"[MT5RemoteGatewayAdapter] get_orders failed: {e}")
         return []
@@ -1276,14 +1310,14 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
             import aiohttp
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f"{self.gateway_url}/positions",
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    if resp.status == 200:
-                        return await resp.json()
+            session = await self._get_session()
+            async with session.get(
+                f"{self.gateway_url}/positions",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                if resp.status == 200:
+                    return await resp.json()
         except Exception as e:
             logger.warning(f"[MT5RemoteGatewayAdapter] get_positions failed: {e}")
         return []
@@ -1299,17 +1333,24 @@ class MT5RemoteGatewayAdapter(BrokerAdapter):
             import aiohttp
 
             headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f"{self.gateway_url}/account",
-                    headers=headers,
-                    timeout=aiohttp.ClientTimeout(total=self.timeout),
-                ) as resp:
-                    if resp.status == 200:
-                        return await resp.json()
+            session = await self._get_session()
+            async with session.get(
+                f"{self.gateway_url}/account",
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=self.timeout),
+            ) as resp:
+                if resp.status == 200:
+                    return await resp.json()
         except Exception as e:
             logger.warning(f"[MT5RemoteGatewayAdapter] get_account_info failed: {e}")
-        return {"balance": 0.0, "equity": 0.0, "margin": 0.0, "free_margin": 0.0, "leverage": 100.0}
+        return {
+            "balance": 0.0,
+            "equity": 0.0,
+            "margin": 0.0,
+            "free_margin": 0.0,
+            "leverage": 0.0,
+            "error": "Gateway unavailable",
+        }
 
 
 def create_broker_adapter_from_settings(settings: Optional[dict[str, Any]]) -> Optional[BrokerAdapter]:

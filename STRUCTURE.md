@@ -1628,6 +1628,10 @@ Monika/
 │       │   │   │   └── script.py.mako
 │       │   │   ├── repositories/
 │       │   │   │   ├── __init__.py
+│       │   │   │   ├── _risk_base.py
+│       │   │   │   ├── _risk_exposure_mixin.py
+│       │   │   │   ├── _risk_market_context_mixin.py
+│       │   │   │   ├── _risk_state_mixin.py
 │       │   │   │   ├── activity_log_repository.py
 │       │   │   │   ├── asset_analysis_repository.py
 │       │   │   │   ├── harness_experience_repository.py
@@ -3345,4 +3349,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 313 | **Total Tracked Files**: 3002
+**Total Tracked Directories**: 313 | **Total Tracked Files**: 3006

@@ -26,7 +26,7 @@ from monika.core.primitives.constants import MARKET_OUTCOME_EXIT_REASONS
 from monika.core.risk.trailing_math import R_TRAILING_MODES, compute_r_ratchet_stop, parse_trailing_override
 from monika.domain.market.currency_utils import get_symbol_currencies
 from monika.domain.market.instrument_identity import is_equity_cfd_symbol, symbol_query_aliases
-from monika.domain.risk.position_math import validated_stop_distance
+from monika.domain.risk.position_math import compute_risk_anchored_pnl_pct, validated_stop_distance
 from monika.domain.risk.position_sizing import get_instrument_spec
 
 
@@ -747,14 +747,14 @@ class PaperTracker:
                 close_utc = open_utc
             holding_hours = max(0.01, (close_utc - open_utc).total_seconds() / 3600.0)
 
-            pnl_pct: float | None = None
-            if sl_distance is not None and risk_pct is not None and trade.entry_price is not None:
-                move = (
-                    float(exit_px) - float(trade.entry_price)
-                    if trade.direction == "buy"
-                    else float(trade.entry_price) - float(exit_px)
-                )
-                pnl_pct = (move / sl_distance) * float(risk_pct)
+            pnl_pct = compute_risk_anchored_pnl_pct(
+                trade.direction,
+                trade.entry_price,
+                exit_px,
+                init_sl,
+                risk_pct,
+            )
+            if pnl_pct is not None:
                 trade.accounting_status = "ok"
             else:
                 trade.accounting_status = "invalid_initial_stop"
