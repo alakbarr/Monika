@@ -425,7 +425,7 @@ def _load_library_unlocked() -> Optional[ctypes.CDLL]:
         ]
         lib.monika_supertrend_f64.restype = ctypes.c_int32
 
-        # 25. monika_find_order_blocks_f64
+        # 25. monika_find_order_blocks_f64 & monika_find_order_blocks_causal_f64
         lib.monika_find_order_blocks_f64.argtypes = [
             f64_p,
             f64_p,
@@ -441,6 +441,22 @@ def _load_library_unlocked() -> Optional[ctypes.CDLL]:
             ctypes.POINTER(ctypes.c_ssize_t),
         ]
         lib.monika_find_order_blocks_f64.restype = ctypes.c_ssize_t
+
+        lib.monika_find_order_blocks_causal_f64.argtypes = [
+            f64_p,
+            f64_p,
+            f64_p,
+            f64_p,
+            ctypes.c_size_t,
+            f64_p,
+            usize_p,
+            u8_p,
+            f64_p,
+            f64_p,
+            usize_p,
+            ctypes.POINTER(ctypes.c_ssize_t),
+        ]
+        lib.monika_find_order_blocks_causal_f64.restype = ctypes.c_ssize_t
 
         # 26. monika_find_sr_zones_f64
         lib.monika_find_sr_zones_f64.argtypes = [
@@ -1217,7 +1233,7 @@ def rsi_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]:
     lib = _load_library()
     if lib is None:
         return None
-    if arr.ndim != 1 or period < 1 or len(arr) < period:
+    if arr.ndim != 1 or period < 1 or len(arr) < period + 1:
         return None
 
     inp_arr = np.ascontiguousarray(arr, dtype=np.float64)
@@ -1237,7 +1253,7 @@ def rsi_f64(arr: np.ndarray, period: int) -> Optional[np.ndarray]:
 def atr_f64(highs: np.ndarray, lows: np.ndarray, closes: np.ndarray, period: int) -> Optional[np.ndarray]:
     """
     Average True Range (ATR) using compiled Rust kernel.
-    Returns 1D np.ndarray with leading 0.0s, or None if unavailable.
+    Returns 1D np.ndarray with leading NaNs during warmup, or None if unavailable.
     """
     lib = _load_library()
     if lib is None:
@@ -1603,16 +1619,28 @@ def find_order_blocks_f64(
     highs: np.ndarray | Sequence[float],
     lows: np.ndarray | Sequence[float],
     closes: np.ndarray | Sequence[float],
-    atr: float,
+    atr: float | np.ndarray | Sequence[float],
 ) -> Optional[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     """
     Detects Order Blocks via native Rust C-ABI (monika_core_rs) with 100% NumPy fallback.
+    Accepts either a per-bar causal ATR array (recommended, zero look-ahead) or a scalar float.
     Returns: (indices, directions, price_high, price_low, confirmed_indices, mitigated_indices)
     where directions: 1 = bullish, 2 = bearish.
     """
     n = len(closes)
-    if n < 10 or len(opens) != n or len(highs) != n or len(lows) != n or atr <= 0.0:
+    if n < 10 or len(opens) != n or len(highs) != n or len(lows) != n:
         return None
+
+    is_scalar_atr = isinstance(atr, (int, float, np.floating, np.integer))
+    if is_scalar_atr:
+        scalar_val = float(atr)
+        if not math.isfinite(scalar_val) or scalar_val <= 0.0:
+            return None
+        atr_arr = np.full(n, scalar_val, dtype=np.float64)
+    else:
+        atr_arr = np.ascontiguousarray(atr, dtype=np.float64)
+        if len(atr_arr) != n:
+            return None
 
     o_arr = np.ascontiguousarray(opens, dtype=np.float64)
     h_arr = np.ascontiguousarray(highs, dtype=np.float64)
@@ -1628,20 +1656,36 @@ def find_order_blocks_f64(
         out_confirmed = np.empty(n, dtype=np.uintp)
         out_mitigated = np.empty(n, dtype=np.intp)
 
-        count = lib.monika_find_order_blocks_f64(
-            o_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            h_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            l_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            c_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            ctypes.c_size_t(n),
-            ctypes.c_double(atr),
-            out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
-            out_directions.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
-            out_p_high.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            out_p_low.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
-            out_confirmed.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
-            out_mitigated.ctypes.data_as(ctypes.POINTER(ctypes.c_ssize_t)),
-        )
+        if hasattr(lib, "monika_find_order_blocks_causal_f64"):
+            count = lib.monika_find_order_blocks_causal_f64(
+                o_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                h_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                l_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                c_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                ctypes.c_size_t(n),
+                atr_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
+                out_directions.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+                out_p_high.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                out_p_low.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                out_confirmed.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
+                out_mitigated.ctypes.data_as(ctypes.POINTER(ctypes.c_ssize_t)),
+            )
+        else:
+            count = lib.monika_find_order_blocks_f64(
+                o_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                h_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                l_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                c_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                ctypes.c_size_t(n),
+                ctypes.c_double(float(atr_arr[-1])),
+                out_indices.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
+                out_directions.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+                out_p_high.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                out_p_low.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+                out_confirmed.ctypes.data_as(ctypes.POINTER(ctypes.c_size_t)),
+                out_mitigated.ctypes.data_as(ctypes.POINTER(ctypes.c_ssize_t)),
+            )
         if count >= 0:
             c = int(count)
             return (
@@ -1653,7 +1697,7 @@ def find_order_blocks_f64(
                 out_mitigated[:c],
             )
 
-    # Pure NumPy fallback
+    # Pure NumPy fallback matching causal Rust kernel
     indices_list = []
     directions_list = []
     p_high_list = []
@@ -1662,6 +1706,9 @@ def find_order_blocks_f64(
     mitigated_list = []
 
     for i in range(2, n - 5):
+        atr_i = float(atr_arr[i])
+        if not math.isfinite(atr_i) or atr_i <= 0.0:
+            continue
         c_open = o_arr[i]
         c_close = c_arr[i]
         c_high = h_arr[i]
@@ -1673,7 +1720,7 @@ def find_order_blocks_f64(
             impulse_high = np.max(h_arr[i + 1 : impulse_end + 1])
             impulse_move = impulse_high - c_high
 
-            if impulse_move > max(body_size * 2.0, atr * 1.5):
+            if impulse_move > max(body_size * 2.0, atr_i * 1.5):
                 confirm_idx = min(i + 10, n - 1)
                 post_impulse_low = np.min(l_arr[i + 1 : confirm_idx + 1])
                 if post_impulse_low > c_low:
@@ -1693,7 +1740,7 @@ def find_order_blocks_f64(
             impulse_low = np.min(l_arr[i + 1 : impulse_end + 1])
             impulse_move = c_low - impulse_low
 
-            if impulse_move > max(body_size * 2.0, atr * 1.5):
+            if impulse_move > max(body_size * 2.0, atr_i * 1.5):
                 confirm_idx = min(i + 10, n - 1)
                 post_impulse_high = np.max(h_arr[i + 1 : confirm_idx + 1])
                 if post_impulse_high < c_high:
@@ -1881,15 +1928,9 @@ def detect_structure_breaks_f64(
         if typ == 1:
             if last_high is not None and price > last_high:
                 start_i = last_high_idx
-                end_i = min(idx, n_closes)
+                end_i = min(idx + 1, n_closes)
                 hits = np.flatnonzero(c_arr[start_i:end_i] > last_high)
-                break_idx = None
-                if len(hits) > 0:
-                    break_idx = start_i + int(hits[0])
-                else:
-                    hits_fallback = np.flatnonzero(c_arr[start_i:] > last_high)
-                    if len(hits_fallback) > 0:
-                        break_idx = start_i + int(hits_fallback[0])
+                break_idx = (start_i + int(hits[0])) if len(hits) > 0 else None
 
                 if break_idx is not None and break_idx < n_closes:
                     b_type = 2 if current_trend == 2 else 1
@@ -1905,15 +1946,9 @@ def detect_structure_breaks_f64(
         else:
             if last_low is not None and price < last_low:
                 start_i = last_low_idx
-                end_i = min(idx, n_closes)
+                end_i = min(idx + 1, n_closes)
                 hits = np.flatnonzero(c_arr[start_i:end_i] < last_low)
-                break_idx = None
-                if len(hits) > 0:
-                    break_idx = start_i + int(hits[0])
-                else:
-                    hits_fallback = np.flatnonzero(c_arr[start_i:] < last_low)
-                    if len(hits_fallback) > 0:
-                        break_idx = start_i + int(hits_fallback[0])
+                break_idx = (start_i + int(hits[0])) if len(hits) > 0 else None
 
                 if break_idx is not None and break_idx < n_closes:
                     b_type = 2 if current_trend == 1 else 1

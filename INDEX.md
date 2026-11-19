@@ -1482,10 +1482,10 @@
 #### `__init__.py` - *Technical Indicators & Quantitative Alpha Zoo Tiering Architecture.*
 - **Path**: [`src/monika/domain/indicators/__init__.py`](src/monika/domain/indicators/__init__.py)
 
-#### `candlestick_patterns.py` - *Algorithmic Candlestick Pattern Detection Engine.*
+#### `candlestick_patterns.py` - *Algorithmic Candlestick Pattern Detection Engine with causal trailing trend context.*
 - **Path**: [`src/monika/domain/indicators/candlestick_patterns.py`](src/monika/domain/indicators/candlestick_patterns.py)
 - **Top-Level Functions**:
-  - `detect_candlestick_patterns(candles: Any, lookback: int) -> Dict[str, Any]`: Analyzes candlestick sequence to detect classical price action patterns.
+  - `detect_candlestick_patterns(candles: Any, lookback: int) -> Dict[str, Any]`: Analyze candlestick sequence to detect classical price action patterns
 
 #### `chart_patterns.py` - *Geometric and Classical Chart Pattern Detection Engine.*
 - **Path**: [`src/monika/domain/indicators/chart_patterns.py`](src/monika/domain/indicators/chart_patterns.py)
@@ -1496,22 +1496,22 @@
   - `detect_harmonic_patterns(pivots: List[Dict[str, Any]], tolerance: float) -> List[Dict[str, Any]]`: Detects 5-point XABCD Harmonic Patterns (Gartley, Bat, Butterfly, Crab).
   - `scan_all_chart_patterns(df: pd.DataFrame, order: int) -> Dict[str, Any]`: Comprehensive chart pattern scanner over a given OHLCV DataFrame.
 
-#### `classic.py` - *Pure Mathematical and Statistical Indicator Functions.*
+#### `classic.py` - *Pure Mathematical and Statistical Indicator Functions (Domain SSOT Facade).*
 - **Path**: [`src/monika/domain/indicators/classic.py`](src/monika/domain/indicators/classic.py)
 - **Top-Level Functions**:
   - `compute_yang_zhang_volatility(df: pd.DataFrame, window: int) -> pd.Series`: Yang-Zhang (2000) historical volatility estimator.
-  - `compute_lag1_autocorrelation(close: pd.Series, window: int) -> pd.Series`: Menghitung lag-1 return autocorrelation rolling window.
-  - `compute_moving_averages(close: pd.Series, sma_periods: tuple[int, ...], ema_periods: tuple[int, ...]) -> dict[str, pd.Series]`: Computes SMAs and EMAs for specified periods with native Rust acceleration and Polars fallback.
-  - `compute_rsi(close: pd.Series, period: int) -> pd.Series`: Computes RSI (Relative Strength Index) with native Rust acceleration and Polars fallback.
-  - `compute_stochastic(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series]`: Computes Stochastic %K and %D with native Rust acceleration and Polars fallback.
-  - `compute_macd(close: pd.Series, fast: int, slow: int, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes MACD line, signal line, and histogram with native Rust acceleration and Polars fallback.
-  - `compute_bollinger_bands(close: pd.Series, period: int, std_dev: float) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]`: Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth with native Rust acceleration and Polars fallback.
-  - `compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes Average True Range with native Rust acceleration and Polars fallback.
+  - `compute_lag1_autocorrelation(close: pd.Series, window: int) -> pd.Series`: Lag-1 return autocorrelation rolling window.
+  - `compute_moving_averages(close: pd.Series, sma_periods: tuple[int, ...], ema_periods: tuple[int, ...]) -> dict[str, pd.Series]`: Computes SMAs and canonical SMA-seeded EMAs via Rust C-ABI with Polars fallback.
+  - `compute_rsi(close: pd.Series, period: int) -> pd.Series`: Computes canonical Wilder SMA-seeded RSI via Rust C-ABI with Polars fallback.
+  - `compute_stochastic(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series]`: Computes Stochastic %K and %D with Rust acceleration and Polars fallback.
+  - `compute_macd(close: pd.Series, fast: int, slow: int, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes MACD line, signal line, and histogram with Rust acceleration and Polars fallback.
+  - `compute_bollinger_bands(close: pd.Series, period: int, std_dev: float) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series, pd.Series]`: Computes Bollinger Bands: upper, middle, lower, pct_b, bandwidth.
+  - `compute_atr(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> pd.Series`: Computes canonical Wilder ATR with Rust acceleration and Polars fallback.
   - `compute_adx(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> tuple[pd.Series, pd.Series, pd.Series]`: Computes ADX, +DI, and -DI using compiled Rust kernel or vectorized Polars engine.
-  - `compute_pivot_points(high: float, low: float, close: float, ...) -> dict[str, Any]`: Menghitung Classical / Camarilla / Fibonacci / Woodie Pivot Points dari satu bar D1/W1.
-  - `compute_ichimoku(df: pd.DataFrame, tenkan_period: int, kijun_period: int, ...) -> dict[str, Any]`: Menghitung komponen Ichimoku Kinko Hyo:
+  - `compute_pivot_points(high: float, low: float, close: float, ...) -> dict[str, Any]`: Computes Classical / Camarilla / Fibonacci / Woodie Pivot Points from one bar.
+  - `compute_ichimoku(df: pd.DataFrame, tenkan_period: int, kijun_period: int, ...) -> dict[str, Any]`: Computes causal Ichimoku Kinko Hyo components (zero negative-shift look-ahead):
   - `detect_rsi_divergence(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, Any]`: Detect regular bullish and bearish RSI divergences:
-  - `detect_macd_divergence(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, Any]`: Detect regular and hidden MACD divergences (Line and Histogram):
+  - `detect_macd_divergence(high: pd.Series, low: pd.Series, close: pd.Series, ...) -> dict[str, Any]`: Detect regular and hidden MACD divergences (Line and Histogram).
 
 #### `factor_primitives.py` - *Factor Primitives & Vectorized Numerical Foundation.*
 - **Path**: [`src/monika/domain/indicators/factor_primitives.py`](src/monika/domain/indicators/factor_primitives.py)
@@ -1647,18 +1647,18 @@
 - **Top-Level Functions**:
   - `async fetch_latest_order_flow(session: Any, symbol: str) -> OrderFlowSnapshot`: Ambil snapshot order flow terbaru.
 
-#### `polars_indicators.py` - *High-Performance Polars-Native Indicator Calculations.*
+#### `polars_indicators.py` - *High-Performance Polars-Native Indicator Calculations (SSOT Numerical Fallbacks).*
 - **Path**: [`src/monika/domain/indicators/polars_indicators.py`](src/monika/domain/indicators/polars_indicators.py)
 - **Top-Level Functions**:
   - `compute_sma_polars(close: pl.Series, period: int) -> pl.Series`: Computes Simple Moving Average (SMA) via native Rust C-ABI with Polars fallback.
-  - `compute_ema_polars(close: pl.Series, period: int) -> pl.Series`: Computes Exponential Moving Average (EMA) via native Rust C-ABI with Polars fallback.
-  - `compute_rsi_polars(close: pl.Series, period: int) -> pl.Series`: Computes Relative Strength Index (RSI) using Wilder's smoothing.
-  - `compute_stochastic_polars(high: Union[pl.DataFrame, pl.Series], low: Optional[Union[pl.Series, np.ndarray]], close: Optional[Union[pl.Series, np.ndarray]], ...) -> pl.DataFrame`: Computes Stochastic Oscillator %K and %D.
-  - `compute_atr_polars(high: Union[pl.DataFrame, pl.Series], low: Optional[Union[pl.Series, np.ndarray]], close: Optional[Union[pl.Series, np.ndarray]], ...) -> pl.Series`: Computes Average True Range (ATR) with Wilder's exponential smoothing.
+  - `compute_ema_polars(close: pl.Series, period: int) -> pl.Series`: Computes canonical SMA-seeded EMA via native Rust C-ABI with exact fallback.
+  - `compute_rsi_polars(close: pl.Series, period: int) -> pl.Series`: Computes canonical Wilder SMA-seeded Relative Strength Index (RSI).
+  - `compute_stochastic_polars(high: Union[pl.DataFrame, pl.Series], low: Optional[Union[pl.Series, np.ndarray]], close: Optional[Union[pl.Series, np.ndarray]], ...) -> pl.DataFrame`: Computes Stochastic Oscillator %K and %D with flat-range 50.0 parity.
+  - `compute_atr_polars(high: Union[pl.DataFrame, pl.Series], low: Optional[Union[pl.Series, np.ndarray]], close: Optional[Union[pl.Series, np.ndarray]], ...) -> pl.Series`: Computes canonical Average True Range (ATR) with Wilder smoothing and NaN warmup.
   - `compute_bollinger_bands_polars(close: pl.Series, period: int, num_std: float) -> pl.DataFrame`: Computes Bollinger Bands: middle, upper, lower, pct_b, and bandwidth.
   - `compute_yang_zhang_polars(df: pl.DataFrame, window: int) -> pl.Series`: Computes Yang-Zhang historical volatility estimator.
-  - `compute_macd_polars(close: pl.Series, fast: int, slow: int, ...) -> pl.DataFrame`: Computes Moving Average Convergence Divergence (MACD).
-  - `compute_adx_polars(high: Union[pl.DataFrame, pl.Series], low: Optional[Union[pl.Series, np.ndarray]], close: Optional[Union[pl.Series, np.ndarray]], ...) -> pl.DataFrame`: Computes Average Directional Index (ADX), +DI, and -DI with 100% Wilder parity.
+  - `compute_macd_polars(close: pl.Series, fast: int, slow: int, ...) -> pl.DataFrame`: Computes MACD using canonical SMA-seeded EMAs matching Rust C-ABI.
+  - `compute_adx_polars(high: Union[pl.DataFrame, pl.Series], low: Optional[Union[pl.Series, np.ndarray]], close: Optional[Union[pl.Series, np.ndarray]], ...) -> pl.DataFrame`: Computes Average Directional Index (ADX), +DI, and -DI with canonical Wilder
 
 #### `regime_detector.py` - *Schmitt-Trigger Regime Detector: Stateful hysteresis-based market regime classification.*
 - **Path**: [`src/monika/domain/indicators/regime_detector.py`](src/monika/domain/indicators/regime_detector.py)
@@ -1668,53 +1668,20 @@
     - `__init__(enter_fused: float, exit_fused: float, correlation_window: int, ...)`
     - `state() -> RegimeState`
     - `last_density() -> float`
-    - `compute_edge_density(returns_matrix: pd.DataFrame) -> float` - *Compute proportion of unique asset pairs exceeding correlation threshold.*
-    - `update(returns_matrix: pd.DataFrame) -> RegimeState` - *Update regime state from returns matrix via Schmitt trigger.*
+    - `last_updated_at() -> Optional[datetime]`
+    - `is_stale(now: Optional[datetime], max_age_seconds: float) -> bool` - *Return True when regime detector has no recent valid observation.*
+    - `compute_edge_density(returns_matrix: pd.DataFrame) -> float` - *Compute proportion of unique asset pairs with directional positive*
+    - `update(returns_matrix: pd.DataFrame, as_of: Optional[datetime]) -> RegimeState` - *Update regime state from returns matrix via Schmitt trigger.*
     - `get_instance() -> 'SchmittRegimeDetector'`
     - `reset() -> None`
 - **Top-Level Functions**:
   - `get_schmitt_regime_detector() -> SchmittRegimeDetector`
 
-#### `smc_advanced.py` - *Advanced Deterministic Smart Money Concepts (SMC) & ICT Primitives Suite.*
+#### `smc_advanced.py` - *Advanced Deterministic Smart Money Concepts (SMC) & ICT Primitives (Facade).*
 - **Path**: [`src/monika/domain/indicators/smc_advanced.py`](src/monika/domain/indicators/smc_advanced.py)
-- **Classes**:
-  - `class InducementResult`: Outcome of Inducement (IDM) detection.
-  - `class BreakerBlockResult`: Detected Breaker Block or Mitigation Block (failed order block with flipped polarity).
-  - `class InvertedFVGResult`: Detected Inverted Fair Value Gap (IFVG).
-  - `class JudasSwingResult`: Outcome of London Open (08:00 UTC) Judas Swing trap detection.
-  - `class EqualPoolResult`: Engineered Liquidity Pool formed by Equal Highs (EQH) or Equal Lows (EQL).
-- **Top-Level Functions**:
-  - `detect_inducement(df: pd.DataFrame, swings: List[Dict[str, Any]], trend: str) -> InducementResult`: Identifies the first minor internal pullback swing (Inducement / IDM).
-  - `detect_breaker_blocks(df: pd.DataFrame, order_blocks: List[Any], swings: Optional[List[Dict[str, Any]]]) -> List[BreakerBlockResult]`: Identifies Order Blocks that were violated with strong displacement and have flipped polarity.
-  - `detect_inverted_fvg(df: pd.DataFrame, fvg_zones: List[Any]) -> List[InvertedFVGResult]`: Identifies Inverted Fair Value Gaps (IFVG).
-  - `detect_judas_swing(df_m15: pd.DataFrame, asian_high: float, asian_low: float, ...) -> JudasSwingResult`: Detects false London Open expansion strictly during 08:00 - 09:30 UTC designed to hunt retail stops.
-  - `detect_equal_highs_lows(data: Union[pd.DataFrame, List[Dict[str, Any]]], atr: float, tolerance_ratio: float, ...) -> List[EqualPoolResult]`: Clusters swing points or candles that have near-identical price levels (Equal Highs EQH / Equal Lows EQL).
-  - `compute_ob_fvg_confluence() -> Any`: Computes precise spatial geometric overlap between Order Blocks and Fair Value Gaps.
-  - `find_wick_to_wick_fvg(df: pd.DataFrame, min_atr: float, symbol: Optional[str]) -> List[Dict[str, Any]]`: Detects Implied / Wick-to-Wick Fair Value Gaps where candle wicks leave unmitigated gaps.
-  - `detect_smt_divergence(asset1_df: pd.DataFrame, asset2_df: pd.DataFrame, asset1_name: str, ...) -> Dict[str, Any]`: Detects Smart Money Technique (SMT) Divergence between correlated or inversely correlated pairs.
 
-#### `structure.py` - *Market Structure Pure Domain Calculator: Swing Points, S/R Zones, Liquidity Zones, FVG.*
+#### `structure.py` - *Market Structure Pure Domain Calculator (Facade).*
 - **Path**: [`src/monika/domain/indicators/structure.py`](src/monika/domain/indicators/structure.py)
-- **Classes**:
-  - `class FVGData`
-  - `class OrderBlockData`
-  - `class LiquidityZoneData`
-  - `class StructureBreakData`
-  - `class MarketStructureAnalyzer`: Pure Domain Market Structure Detector for OHLCV data.
-    - `__init__(session: Any, settings: Optional[dict])` - *Args:*
-    - `analyze_dataframe(df: pd.DataFrame, symbol: str, timeframe: str) -> dict[str, Any]` - *Pure in-memory analysis of OHLCV DataFrame.*
-    - `async analyze(symbol: str, timeframe: str) -> dict[str, int]` - *Contract stub for analyzing structure. Overridden by MarketStructureService.*
-    - `async analyze_all(symbols: list[str], timeframes: list[str]) -> dict[str, dict[str, int]]` - *Contract stub for batch structure analysis. Overridden by MarketStructureService.*
-    - `async get_structure_snapshot(symbol: str, timeframe: str) -> dict[str, Any]` - *Contract stub for snapshot retrieval. Overridden by MarketStructureService.*
-- **Top-Level Functions**:
-  - `get_fvg_max_distance(symbol: str) -> float`: Mengembalikan jarak toleransi maksimal FVG berdasarkan kelas aset.
-  - `find_swings(df: pd.DataFrame, swing_window: int) -> tuple[pd.DataFrame, pd.DataFrame]`: Detect swing high/low points using a symmetric fractal window (n-candle comparison).
-  - `find_sr_zones(swing_highs: pd.DataFrame, swing_lows: pd.DataFrame, df: pd.DataFrame, ...) -> list[dict[str, Any]]`: Mengelompokkan swing points berdekatan menjadi S/R zones berdasarkan toleransi harga dan recency.
-  - `find_liquidity_zones(swing_highs: pd.DataFrame, swing_lows: pd.DataFrame, symbol: str, ...) -> list[LiquidityZoneData]`: Mengidentifikasi pool likuiditas (swing points yang belum disapu harga) dengan dynamic ATR buffer.
-  - `check_fvg_filled(ohlcv: pd.DataFrame, start_idx: int, gap_high: float, ...) -> Optional[datetime]`: Mengecek apakah FVG sudah terisi (50% mitigated) oleh pergerakan candle sesudahnya.
-  - `find_fvg(df: pd.DataFrame, symbol: str, timeframe: str, ...) -> list[FVGData]`: Detect Fair Value Gaps (FVG) from 3-candle imbalance patterns.
-  - `find_order_blocks(df: pd.DataFrame, symbol: str, timeframe: str, ...) -> list[OrderBlockData]`: Detect order blocks using ATR impulse qualification and 50% penetration mitigation.
-  - `detect_structure_breaks(df: pd.DataFrame, swing_highs: pd.DataFrame, swing_lows: pd.DataFrame, ...) -> list[StructureBreakData]`: Detects BOS (Break of Structure) and CHoCH (Change of Character) with candle close confirmation.
 
 #### `technical.py` - *Kalkulator Indikator Teknikal Murni (Pure Domain Indicators) & Facade.*
 - **Path**: [`src/monika/domain/indicators/technical.py`](src/monika/domain/indicators/technical.py)
@@ -9688,11 +9655,11 @@
 #### `offline_signal_engine.py`
 - **Path**: [`src/monika/application/backtest/offline_signal_engine.py`](src/monika/application/backtest/offline_signal_engine.py)
 - **Classes**:
-  - `class OfflineSignalEngine`: Vectorized version of structure.py and confluence_calculator.py
+  - `class OfflineSignalEngine`: Vectorized offline signal engine delegating 100% of indicator math
     - `__init__(settings: Dict[str, Any])`
-    - `generate_signals(df: Union[pd.DataFrame, pl.DataFrame]) -> Union[pd.DataFrame, pl.DataFrame]` - *Generates buy/sell signals based on technical confluence.*
+    - `generate_signals(df: Union[pd.DataFrame, pl.DataFrame]) -> Union[pd.DataFrame, pl.DataFrame]` - *Generates buy/sell signals based on canonical SSOT technical confluence.*
     - `generate_signals_polars(df: Union[pd.DataFrame, pl.DataFrame]) -> pl.DataFrame` - *Dedicated Polars entrypoint guaranteed to return a Polars DataFrame.*
-    - `calculate_stops_and_targets(df: pd.DataFrame, risk_reward_ratio: float) -> pd.DataFrame` - *Calculates Stop Loss and Take Profit levels for generated signals using ATR.*
+    - `calculate_stops_and_targets(df: pd.DataFrame, risk_reward_ratio: float) -> pd.DataFrame` - *Calculates Stop Loss and Take Profit levels using bar Open and prior-bar ATR (shifted by 1).*
 
 #### `outcome_evaluator.py` - *OutcomeEvaluator: High-fidelity trade outcome evaluation against historical OHLCV data.*
 - **Path**: [`src/monika/application/backtest/outcome_evaluator.py`](src/monika/application/backtest/outcome_evaluator.py)

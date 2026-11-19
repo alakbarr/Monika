@@ -33,6 +33,9 @@ def find_swing_pivots(highs: np.ndarray, lows: np.ndarray, order: int = 5) -> Li
 
     fast_pivots = find_swing_pivots_f64(highs, lows, order)
     if fast_pivots is not None:
+        for p in fast_pivots:
+            p.setdefault("confirmed_index", int(p["index"]) + order)
+            p.setdefault("confirmation_lag_bars", order)
         return fast_pivots
 
     n = len(highs)
@@ -42,12 +45,28 @@ def find_swing_pivots(highs: np.ndarray, lows: np.ndarray, order: int = 5) -> Li
         if all(highs[i] >= highs[i - k] for k in range(1, order + 1)) and all(
             highs[i] >= highs[i + k] for k in range(1, order + 1)
         ):
-            pivots.append({"index": i, "type": "high", "price": float(highs[i])})
+            pivots.append(
+                {
+                    "index": i,
+                    "type": "high",
+                    "price": float(highs[i]),
+                    "confirmed_index": i + order,
+                    "confirmation_lag_bars": order,
+                }
+            )
         # Trough
         elif all(lows[i] <= lows[i - k] for k in range(1, order + 1)) and all(
             lows[i] <= lows[i + k] for k in range(1, order + 1)
         ):
-            pivots.append({"index": i, "type": "low", "price": float(lows[i])})
+            pivots.append(
+                {
+                    "index": i,
+                    "type": "low",
+                    "price": float(lows[i]),
+                    "confirmed_index": i + order,
+                    "confirmation_lag_bars": order,
+                }
+            )
 
     # Deduplicate consecutive same-type pivots
     if not pivots:

@@ -251,21 +251,13 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
             if let Some(lh) = last_high {
                 if price > lh {
                     let start_i = last_high_idx;
-                    let end_i = s_idx.min(len);
+                    let end_i = (s_idx + 1).min(len);
                     let mut break_idx: Option<usize> = None;
 
                     for c in start_i..end_i {
                         if closes[c] > lh {
                             break_idx = Some(c);
                             break;
-                        }
-                    }
-                    if break_idx.is_none() {
-                        for c in start_i..len {
-                            if closes[c] > lh {
-                                break_idx = Some(c);
-                                break;
-                            }
                         }
                     }
 
@@ -288,21 +280,13 @@ pub extern "C" fn monika_detect_structure_breaks_f64(
             if let Some(ll) = last_low {
                 if price < ll {
                     let start_i = last_low_idx;
-                    let end_i = s_idx.min(len);
+                    let end_i = (s_idx + 1).min(len);
                     let mut break_idx: Option<usize> = None;
 
                     for c in start_i..end_i {
                         if closes[c] < ll {
                             break_idx = Some(c);
                             break;
-                        }
-                    }
-                    if break_idx.is_none() {
-                        for c in start_i..len {
-                            if closes[c] < ll {
-                                break_idx = Some(c);
-                                break;
-                            }
                         }
                     }
 

@@ -3,7 +3,7 @@
 # ==============================================================================
 
 """
-Algorithmic Candlestick Pattern Detection Engine.
+Algorithmic Candlestick Pattern Detection Engine with causal trailing trend context.
 Identifies high-probability reversal and continuation price action formations:
 - Pin Bar / Hammer / Inverted Hammer / Shooting Star
 - Bullish & Bearish Engulfing
@@ -11,20 +11,30 @@ Identifies high-probability reversal and continuation price action formations:
 - Morning Star & Evening Star
 """
 
-import math
-from typing import Any, Dict, List, Optional
+from __future__ import annotations
+
+from typing import Any, Dict, List
+
+
+def _trailing_trend_context(candles: List[Dict[str, Any]], idx: int, window: int = 5) -> str:
+    """Compute causal trailing trend direction over the prior `window` bars strictly before `idx`."""
+    start = max(0, idx - window)
+    if idx - start < 2:
+        return "neutral"
+    closes = [candles[k]["close"] for k in range(start, idx)]
+    net_move = closes[-1] - closes[0]
+    avg_range = sum(max(1e-9, candles[k]["high"] - candles[k]["low"]) for k in range(start, idx)) / len(closes)
+    if net_move < -0.5 * avg_range:
+        return "downtrend"
+    if net_move > 0.5 * avg_range:
+        return "uptrend"
+    return "ranging"
 
 
 def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, Any]:
     """
-    Analyzes candlestick sequence to detect classical price action patterns.
-
-    Args:
-        candles: List of dicts or DataFrame with keys: 'open', 'high', 'low', 'close', 'time'/'timestamp'
-        lookback: Number of recent candles to evaluate for patterns (default: 5)
-
-    Returns:
-        Dict containing detected patterns, latest pattern summary, and bullish/bearish score.
+    Analyze candlestick sequence to detect classical price action patterns
+    with causal trailing trend context calibration.
     """
     if candles is None or len(candles) < 2:
         return {
@@ -35,7 +45,6 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
             "bearish_patterns_count": 0,
         }
 
-    # Convert DataFrame to list of dicts if needed
     candle_list: List[Any]
     if hasattr(candles, "to_dict") and callable(getattr(candles, "to_dict", None)):
         raw_records = getattr(candles, "to_dict")(orient="records")
@@ -77,9 +86,10 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
         cur = formatted_candles[i]
         prev = formatted_candles[i - 1]
         prev2 = formatted_candles[i - 2] if i >= 2 else None
+        trend_ctx = _trailing_trend_context(formatted_candles, i)
 
         c_open, c_high, c_low, c_close = cur["open"], cur["high"], cur["low"], cur["close"]
-        p_open, p_high, p_low, p_close = prev["open"], prev["high"], prev["low"], prev["close"]
+        p_open, p_close = prev["open"], prev["close"]
 
         total_range = c_high - c_low
         if total_range <= 1e-7:
@@ -92,17 +102,20 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
         lower_shadow = body_bottom - c_low
         is_bullish = c_close >= c_open
 
-        # 1. Doji Detection (Body <= 10% of total range)
+        # 1. Doji Detection
         if body_size <= total_range * 0.10:
             doji_type = "Standard Doji"
             if upper_shadow <= total_range * 0.10 and lower_shadow >= total_range * 0.70:
                 doji_type = "Dragonfly Doji (Bullish Rejection)"
                 bias = "bullish"
+                conf = 0.80 if trend_ctx == "downtrend" else 0.65
             elif lower_shadow <= total_range * 0.10 and upper_shadow >= total_range * 0.70:
                 doji_type = "Gravestone Doji (Bearish Rejection)"
                 bias = "bearish"
+                conf = 0.80 if trend_ctx == "uptrend" else 0.65
             else:
                 bias = "neutral"
+                conf = 0.70
 
             patterns.append(
                 {
@@ -110,34 +123,37 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
                     "candle_time": cur["time"],
                     "pattern": doji_type,
                     "bias": bias,
-                    "confidence": 0.75,
-                    "description": f"{doji_type} detected with body {body_size / total_range:.1%} of candle range.",
+                    "trend_context": trend_ctx,
+                    "confidence": conf,
+                    "description": f"{doji_type} detected ({trend_ctx}) with body {body_size / total_range:.1%} of range.",
                 }
             )
 
-        # 2. Pin Bar / Hammer / Shooting Star Detection
-        # Bullish Pin Bar / Hammer (lower shadow >= 60%, upper shadow <= 20%)
+        # 2. Pin Bar / Hammer / Shooting Star Detection (contextual confidence)
         if lower_shadow >= total_range * 0.60 and upper_shadow <= total_range * 0.20:
+            conf = 0.85 if trend_ctx == "downtrend" else (0.75 if trend_ctx == "neutral" else 0.65)
             patterns.append(
                 {
                     "index": i,
                     "candle_time": cur["time"],
                     "pattern": "Bullish Pin Bar / Hammer",
                     "bias": "bullish",
-                    "confidence": 0.85,
-                    "description": f"Long lower rejection wick ({lower_shadow / total_range:.1%}) indicating strong demand absorption.",
+                    "trend_context": trend_ctx,
+                    "confidence": conf,
+                    "description": f"Long lower rejection wick ({lower_shadow / total_range:.1%}) in {trend_ctx} context.",
                 }
             )
-        # Bearish Pin Bar / Shooting Star (upper shadow >= 60%, lower shadow <= 20%)
         elif upper_shadow >= total_range * 0.60 and lower_shadow <= total_range * 0.20:
+            conf = 0.85 if trend_ctx == "uptrend" else (0.75 if trend_ctx == "neutral" else 0.65)
             patterns.append(
                 {
                     "index": i,
                     "candle_time": cur["time"],
                     "pattern": "Bearish Pin Bar / Shooting Star",
                     "bias": "bearish",
-                    "confidence": 0.85,
-                    "description": f"Long upper rejection wick ({upper_shadow / total_range:.1%}) indicating heavy supply overhang.",
+                    "trend_context": trend_ctx,
+                    "confidence": conf,
+                    "description": f"Long upper rejection wick ({upper_shadow / total_range:.1%}) in {trend_ctx} context.",
                 }
             )
 
@@ -147,7 +163,6 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
         p_body_size = p_body_top - p_body_bottom
         p_is_bullish = p_close >= p_open
 
-        # Bullish Engulfing: previous was red, current is green and engulfs previous body
         if not p_is_bullish and is_bullish:
             if c_close > p_body_top and c_open <= p_body_bottom and body_size > p_body_size * 1.1:
                 patterns.append(
@@ -156,12 +171,12 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
                         "candle_time": cur["time"],
                         "pattern": "Bullish Engulfing",
                         "bias": "bullish",
-                        "confidence": 0.88,
+                        "trend_context": trend_ctx,
+                        "confidence": 0.90 if trend_ctx == "downtrend" else 0.80,
                         "description": "Bullish candle body completely engulfs the prior bearish candle body.",
                     }
                 )
 
-        # Bearish Engulfing: previous was green, current is red and engulfs previous body
         if p_is_bullish and not is_bullish:
             if c_open >= p_body_top and c_close < p_body_bottom and body_size > p_body_size * 1.1:
                 patterns.append(
@@ -170,7 +185,8 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
                         "candle_time": cur["time"],
                         "pattern": "Bearish Engulfing",
                         "bias": "bearish",
-                        "confidence": 0.88,
+                        "trend_context": trend_ctx,
+                        "confidence": 0.90 if trend_ctx == "uptrend" else 0.80,
                         "description": "Bearish candle body completely engulfs the prior bullish candle body.",
                     }
                 )
@@ -182,7 +198,6 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
             p2_is_bear = p2_close < p2_open
             p2_is_bull = p2_close > p2_open
 
-            # Morning Star: 1=large bear, 2=small body (indecision), 3=large bull closing > 50% into bar 1
             if p2_is_bear and p_body_size < p2_body * 0.4 and is_bullish and c_close > (p2_open + p2_close) / 2:
                 patterns.append(
                     {
@@ -190,12 +205,12 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
                         "candle_time": cur["time"],
                         "pattern": "Morning Star",
                         "bias": "bullish",
+                        "trend_context": trend_ctx,
                         "confidence": 0.90,
                         "description": "3-candle bullish reversal: Bearish plunge -> Indecision base -> Strong Bullish recovery.",
                     }
                 )
 
-            # Evening Star: 1=large bull, 2=small body, 3=large bear closing > 50% into bar 1
             if p2_is_bull and p_body_size < p2_body * 0.4 and not is_bullish and c_close < (p2_open + p2_close) / 2:
                 patterns.append(
                     {
@@ -203,6 +218,7 @@ def detect_candlestick_patterns(candles: Any, lookback: int = 5) -> Dict[str, An
                         "candle_time": cur["time"],
                         "pattern": "Evening Star",
                         "bias": "bearish",
+                        "trend_context": trend_ctx,
                         "confidence": 0.90,
                         "description": "3-candle bearish reversal: Bullish rally -> Indecision peak -> Strong Bearish breakdown.",
                     }
