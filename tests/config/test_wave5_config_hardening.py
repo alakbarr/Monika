@@ -21,7 +21,8 @@ def test_example_yaml_passes_strict_extra_forbid_and_lacks_dead_keys():
     raw_example = yaml.safe_load(Path("config/settings.example.yaml").read_text(encoding="utf-8"))
     assert "notification_events" not in raw_example["telegram"]
     assert "broker" not in raw_example["execution"]
-    assert "ibkr" not in raw_example["execution"]
+    assert raw_example["execution"]["ibkr"]["port"] == 7497
+    assert raw_example["execution"]["ibkr"]["allow_live_ports"] is False
     assert "enable_legacy_turn6_tool_stubbing" not in raw_example["harness"]
     assert "enable_prefetch_distillation" not in raw_example["harness"]
     assert "groq:groq-compound-mini" not in raw_example["benchmark"]["tiers"]["small_free_local"]["models"]
@@ -78,7 +79,7 @@ def test_migrate_config_strips_dead_keys_and_is_idempotent():
         "_config_version": 2,
         "token_budget": {"monthly_limit_usd": 120.0, "daily_limit_usd": 8.0},
         "learning_loop": {"auto_promote_playbooks": True},
-        "execution": {"broker": "mt5", "ibkr": {"enabled": False}, "adapter_type": "live"},
+        "execution": {"broker": "mt5", "ibkr": {"enabled": False, "port": 7497}, "adapter_type": "live"},
         "telegram": {"enabled": False, "notification_events": ["order_executed"]},
         "harness": {"enable_legacy_turn6_tool_stubbing": False, "enable_prefetch_distillation": False},
         "trading": {"risk": {"max_drawdown_pct": 4.5}},
@@ -89,7 +90,7 @@ def test_migrate_config_strips_dead_keys_and_is_idempotent():
     assert "token_budget" not in migrated
     assert "learning_loop" not in migrated
     assert "broker" not in migrated["execution"]
-    assert "ibkr" not in migrated["execution"]
+    assert migrated["execution"]["ibkr"]["port"] == 7497
     assert "notification_events" not in migrated["telegram"]
     assert "enable_legacy_turn6_tool_stubbing" not in migrated["harness"]
     assert "enable_prefetch_distillation" not in migrated["harness"]
