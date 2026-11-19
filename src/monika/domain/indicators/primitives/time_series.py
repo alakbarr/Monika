@@ -128,7 +128,11 @@ def ts_scale(df: Any, n: int, a: float = 1.0) -> Any:
         raise ValueError(f"ts_scale window must be >= 1, got {n}")
     df_f = _as_float(df) if isinstance(df, (pd.DataFrame, pd.Series)) else pd.Series(df, dtype=np.float64)
     abs_sum = df_f.abs().rolling(window=n, min_periods=n).sum()
-    res = (df_f * a) / abs_sum.where(abs_sum > 0)
+    if isinstance(abs_sum, (pd.Series, pd.DataFrame)):
+        denom = abs_sum.where(abs_sum > 0)
+    else:
+        denom = pd.Series(abs_sum, index=df_f.index, dtype=np.float64).where(abs_sum > 0)
+    res = (df_f * a) / denom
     return res.replace([np.inf, -np.inf], np.nan)
 
 

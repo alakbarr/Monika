@@ -77,5 +77,5 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     cap = make_one(close)
     num = rolling_sum(returns, 10)
     denom = rolling_sum(rolling_sum(returns, 2), 3)
-    out = 0.0 - (rank(safe_div(num, denom)) * rank(returns * cap))
+    out = -(rank(safe_div(num, denom)) * rank(returns * cap))
     return out

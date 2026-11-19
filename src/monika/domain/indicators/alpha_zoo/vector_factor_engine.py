@@ -202,8 +202,10 @@ class VectorFactorEngine:
                 if len(recent_window) < 3:
                     return None
 
-                mean_val = float(recent_window.mean())
-                std_val = float(recent_window.std(ddof=1))
+                mean_raw = recent_window.mean()
+                std_raw = recent_window.std(ddof=1)
+                mean_val = float(mean_raw.iloc[0]) if isinstance(mean_raw, pd.Series) else float(mean_raw)
+                std_val = float(std_raw.iloc[0]) if isinstance(std_raw, pd.Series) else float(std_raw)
                 if not np.isfinite(std_val) or std_val <= 1e-12:
                     return None
 
