@@ -17,11 +17,13 @@ class TestHeartbeatManager:
         return str(tmp_path)
 
     def test_init(self, mock_path):
+        assert HEARTBEAT_INTERVAL_SECONDS == 15
+        assert EA_STALE_THRESHOLD_SECONDS == 240
         manager = HeartbeatManager(mock_path)
         assert manager.common_path == Path(mock_path)
         assert manager.heartbeat_file == Path(mock_path) / "ai_agent_heartbeat.txt"
-        assert manager.legacy_heartbeat_file == Path(mock_path) / "claude_agent_heartbeat.txt"
         assert manager.ea_heartbeat_file == Path(mock_path) / "ea_heartbeat.txt"
+        assert not hasattr(manager, "legacy_heartbeat_file")
         assert not manager._running
 
     def test_write_heartbeat(self, mock_path):
@@ -30,6 +32,7 @@ class TestHeartbeatManager:
             manager._write_heartbeat()
 
         assert manager.heartbeat_file.exists()
+        assert not (Path(mock_path) / "claude_agent_heartbeat.txt").exists()
         assert manager.heartbeat_file.read_text(encoding="utf-8") == "1234567890"
 
     def test_write_heartbeat_error(self, mock_path):

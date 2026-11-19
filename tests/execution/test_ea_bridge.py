@@ -13,13 +13,15 @@ class TestHeartbeatManager:
 
     @pytest.mark.asyncio
     async def test_heartbeat_write_and_timeout(self, tmp_path):
+        assert HEARTBEAT_INTERVAL_SECONDS == 15
         writer = HeartbeatManager(mt5_common_path=str(tmp_path))
 
-        # Test write manually
+        # Test write manually — canonical ai_agent_heartbeat.txt only (no legacy claude_agent_heartbeat.txt)
         writer._write_heartbeat()
 
-        hb_file = tmp_path / "claude_agent_heartbeat.txt"
+        hb_file = tmp_path / "ai_agent_heartbeat.txt"
         assert os.path.exists(hb_file)
+        assert not (tmp_path / "claude_agent_heartbeat.txt").exists()
         with open(hb_file, "r", encoding="utf-8") as f:
             content = f.read().strip()
 
