@@ -857,6 +857,11 @@ Monika/
 │       │   │   │   ├── context_scorer.py
 │       │   │   │   ├── context_verifier.py
 │       │   │   │   └── engine.py
+│       │   │   ├── workspace_chart/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── evaluator.py
+│       │   │   │   ├── presets.py
+│       │   │   │   └── serializer.py
 │       │   │   ├── __init__.py
 │       │   │   ├── market_data_service.py
 │       │   │   ├── market_intel_service.py
@@ -1485,6 +1490,7 @@ Monika/
 │       │   │   ├── idempotency_guard.py
 │       │   │   ├── mt5_client.py
 │       │   │   ├── mt5_compat.py
+│       │   │   ├── mt5_order_flow_adapter.py
 │       │   │   └── rate_throttler.py
 │       │   ├── browser/
 │       │   │   ├── __init__.py
@@ -2033,6 +2039,8 @@ Monika/
 │   │   │       ├── VuMeter.tsx
 │   │   │       ├── WeekendGapBanner.tsx
 │   │   │       └── WindowFrame.tsx
+│   │   ├── data/
+│   │   │   └── workspace_presets.json
 │   │   ├── hooks/
 │   │   │   ├── useAgentChatWs.ts
 │   │   │   ├── usePolling.ts
@@ -2611,9 +2619,13 @@ Monika/
 │   ├── indicators/
 │   │   ├── __init__.py
 │   │   ├── test_advanced_volatility.py
+│   │   ├── test_alpha_catalog_integrity.py
+│   │   ├── test_backend_frontend_parity.py
+│   │   ├── test_causality_no_lookahead.py
 │   │   ├── test_factor_primitives.py
 │   │   ├── test_factor_primitives_polars.py
 │   │   ├── test_factor_primitives_rust_parity.py
+│   │   ├── test_indicators_hypothesis.py
 │   │   ├── test_micro_alpha_zoo.py
 │   │   ├── test_microstructure.py
 │   │   ├── test_pattern_similarity.py
@@ -2624,7 +2636,8 @@ Monika/
 │   │   ├── test_regime_detector.py
 │   │   ├── test_structure.py
 │   │   ├── test_technical.py
-│   │   └── test_timesfm_engine.py
+│   │   ├── test_timesfm_engine.py
+│   │   └── test_workspace_chart_service.py
 │   ├── interfaces/
 │   │   └── test_design_token_drift.py
 │   ├── llm/
@@ -3298,7 +3311,8 @@ Monika/
 │   ├── MACRO_REALITY.md
 │   ├── plugin_catalog.yaml
 │   ├── settings.example.yaml
-│   └── TRADING_SOUL.md
+│   ├── TRADING_SOUL.md
+│   └── workspace_presets.json
 ├── alembic.ini
 ├── CHANGELOG.md
 ├── CODE_OF_CONDUCT.md
@@ -3324,4 +3338,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 311 | **Total Tracked Files**: 2983
+**Total Tracked Directories**: 313 | **Total Tracked Files**: 2995

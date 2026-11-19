@@ -115,6 +115,7 @@
 - [`src/monika/application/scheduler`](#folder-srcmonikaapplicationscheduler)
 - [`src/monika/application/services`](#folder-srcmonikaapplicationservices)
 - [`src/monika/application/services/pattern_similarity`](#folder-srcmonikaapplicationservicespatternsimilarity)
+- [`src/monika/application/services/workspace_chart`](#folder-srcmonikaapplicationservicesworkspacechart)
 - [`src/monika/application/skills`](#folder-srcmonikaapplicationskills)
 - [`src/monika/application/validation`](#folder-srcmonikaapplicationvalidation)
 - [`src/monika/infrastructure`](#folder-srcmonikainfrastructure)
@@ -1481,7 +1482,7 @@
 
 ### Folder: `src/monika/domain/indicators` <a id="folder-srcmonikadomainindicators"></a>
 
-#### `__init__.py` - *Technical Indicators & Quantitative Alpha Zoo Tiering Architecture.*
+#### `__init__.py` - *Quantitative Indicators, Causal SMC, Microstructure & Alpha Zoo Domain Architecture.*
 - **Path**: [`src/monika/domain/indicators/__init__.py`](src/monika/domain/indicators/__init__.py)
 
 #### `candlestick_patterns.py` - *Algorithmic Candlestick Pattern Detection Engine with causal trailing trend context.*
@@ -10625,6 +10626,27 @@
     - `async screen(symbol: str, timeframes: Optional[List[str]], llm_client: Optional[Any]) -> MultiTimeframeScreeningResult` - *Executes end-to-end multi-timeframe pattern similarity screening for a symbol.*
     - `async compare_specific_date(symbol: str, target_date_str: str, timeframe: str, ...) -> str` - *Compare current market pattern against an exact historical date window.*
 
+### Folder: `src/monika/application/services/workspace_chart` <a id="folder-srcmonikaapplicationservicesworkspacechart"></a>
+
+#### `__init__.py` - *Chart workspace presets, normalization, serialization, and evaluation.*
+- **Path**: [`src/monika/application/services/workspace_chart/__init__.py`](src/monika/application/services/workspace_chart/__init__.py)
+
+#### `evaluator.py` - *Chart workspace overlay and oscillator evaluator delegating 100% of math to SSOT classic.py.*
+- **Path**: [`src/monika/application/services/workspace_chart/evaluator.py`](src/monika/application/services/workspace_chart/evaluator.py)
+- **Top-Level Functions**:
+  - `evaluate_workspace_indicators(df: pd.DataFrame, workspace_config: Optional[dict[str, Any]], max_bars: int) -> dict[str, Any]`: Evaluate active workspace overlays and oscillators using SSOT indicators.
+
+#### `presets.py` - *Chart workspace preset loader and parameter normalizer backed by config/workspace_presets.json.*
+- **Path**: [`src/monika/application/services/workspace_chart/presets.py`](src/monika/application/services/workspace_chart/presets.py)
+- **Top-Level Functions**:
+  - `normalize_chart_workspace_config(raw: Optional[dict[str, Any]]) -> dict[str, Any]`: Deep-merge raw chart workspace configuration against canonical JSON presets with strict bounds clamping.
+
+#### `serializer.py` - *Timestamp extraction, Lightweight-Charts JSON serialization, and confluence summary.*
+- **Path**: [`src/monika/application/services/workspace_chart/serializer.py`](src/monika/application/services/workspace_chart/serializer.py)
+- **Top-Level Functions**:
+  - `pack_series(s: pd.Series, n_total: int, slice_start: int, ...) -> list[dict[str, Any]]`: Serialize finite tail values of an indicator Series into chart time-value points.
+  - `summarize_overall(summary_dict: dict[str, dict[str, Any]]) -> dict[str, Any]`: Compute directional alignment ratio and confluence adjustment from workspace indicator summary.
+
 ### Folder: `src/monika/application/skills` <a id="folder-srcmonikaapplicationskills"></a>
 
 #### `__init__.py`
@@ -11048,6 +11070,14 @@
   - `is_mt5linux_available() -> bool`: Mengecek apakah paket RPC bridge (rpyc, pymt5linux, atau mt5linux) tersedia.
   - `get_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Mengembalikan instance atau modul MetaTrader5 yang tepat sesuai lingkungan runtime:
   - `ensure_mt5_module(host: Optional[str], port: Optional[int]) -> Any`: Memastikan modul `MetaTrader5` terdaftar di `sys.modules`.
+
+#### `mt5_order_flow_adapter.py` - *Infrastructure adapter fetching MetaTrader 5 Level-2 DOM depth with timeouts.*
+- **Path**: [`src/monika/infrastructure/brokers/mt5_order_flow_adapter.py`](src/monika/infrastructure/brokers/mt5_order_flow_adapter.py)
+- **Classes**:
+  - `class Mt5OrderFlowAdapter`: Queries broker L2 Depth-of-Market asynchronously with strict timeouts.
+    - `__init__(mt5_client: Any, timeout_seconds: float) -> None`
+    - `async check_dom_support(symbol: str) -> bool` - *Subscribe and check if broker exposes DOM Level-2 book for symbol.*
+    - `async fetch_dom_books(symbol: str) -> Optional[Sequence[Any]]` - *Fetch current L2 DOM entries for symbol with strict timeout, returning None on unavailability.*
 
 #### `rate_throttler.py` - *Order Rate Throttler (Leaky-Bucket / Sliding-Window Limiter).*
 - **Path**: [`src/monika/infrastructure/brokers/rate_throttler.py`](src/monika/infrastructure/brokers/rate_throttler.py)

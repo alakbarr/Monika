@@ -1,10 +1,20 @@
 """
-Technical Indicators & Quantitative Alpha Zoo Tiering Architecture.
+Quantitative Indicators, Causal SMC, Microstructure & Alpha Zoo Domain Architecture.
 
-Provides:
-- Core Technical Indicators: ATR, Bollinger Bands, RSI, MACD, Donchian, Supertrend, SMC.
-- Active Runtime Tier: `MicroAlphaZoo` (20 curated, vectorized, fast alpha formulations
-  optimized for sub-millisecond execution per bar).
-- Research & Backtest Tier: `indicators.alpha_zoo` (Kakushadze 101 Formulaic Alphas and 900+
-  exhaustive cross-sectional / time-series alpha factor catalog).
+Pure mathematical domain boundary (zero I/O, zero DB/broker/network imports;
+enforced by ImportLinter Contract 7):
+- Classic & Polars SSOT (`classic.py`, `polars_indicators.py`): Canonical SMA/EMA,
+  Wilder ATR/RSI/ADX, Bollinger/Keltner/Donchian, Supertrend, causal Ichimoku,
+  VWAP, OBV, CVD, Yang-Zhang volatility, and candlestick/chart pattern math.
+- Causal SMC (`smc/`): Modular Fair Value Gaps, causal per-bar ATR Order Blocks,
+  fractals/swings with explicit `confirmed_at` lag, BOS/CHoCH, and liquidity sweeps.
+- Microstructure & Regime (`microstructure.py`, `order_flow.py`, `regime_detector.py`):
+  Fail-closed Rust C-ABI / NumPy VPIN, Kyle's Lambda, Roll Spread, Amihud,
+  L2 DOM OBI, Lee-Ready tick CVD, and hysteresis-based SchmittRegimeDetector.
+- Pattern Similarity (`pattern_similarity/`): Pure geometric normalization, DTW/cosine
+  scanning, and direction-aware MFE/MAE outcome analytics (application orchestration
+  lives in `application/services/pattern_similarity/`).
+- Primitives & Alpha Zoo (`primitives/`, `alpha_zoo/`): Fail-closed cross-sectional
+  and causal time-series primitives plus 272 curated, zero-lookahead formulas across
+  `worldquant_101`, `microsoft_qlib_158`, `academic`, and `microstructure`.
 """

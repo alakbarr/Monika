@@ -19,7 +19,7 @@ While Pandas is ubiquitous, it introduces critical bottlenecks in large-scale qu
 **The Solution**: Adopt **Polars** (`polars>=1.20.0`) strategically where it delivers maximum ROI:
 - **Primary Focus**: Backtest data ingestion, multi-asset market matrix alignment, and vectorized offline signal evaluation.
 - **Conservative Live Path**: Live streaming buffers (`CandleRingBuffer`) continue using contiguous structured NumPy arrays (`CANDLE_DTYPE`) for zero-allocation sub-microsecond tick handling, offering an optional lightweight Polars view without touching the critical live execution loop.
-- **Fail-Closed Dual-Engine Factor Foundation**: `factor_primitives.py` provides mathematical equivalence across both NumPy/Pandas and Polars expressions without bifurcating the underlying 474 Alpha Zoo formulas.
+- **Fail-Closed Dual-Engine Factor Foundation**: `domain/indicators/primitives/` (`factor_primitives.py` facade) provides mathematical equivalence across both NumPy/Pandas and Polars expressions across the 272 active curated Alpha Zoo formulas while enforcing strict `CrossSectionRequiredError` isolation against accidental `axis=0` time-series leakage.
 
 ---
 
@@ -235,7 +235,7 @@ Add `load_series_polars` to `CanonicalPriceLoader`:
 - Native Parquet loading via `pl.scan_parquet()` for offline replay.
 
 #### `src/monika/application/backtest/offline_signal_engine.py`
-Implement native Polars indicator calculations with mandatory look-ahead prevention (`.shift(1)`):
+Implement native Polars indicator calculations with mandatory look-ahead prevention (`.shift(1)`), delegating directly to the canonical SSOT indicator primitives in `src/monika/domain/indicators/polars_indicators.py` (parity-matched to `monika_core_rs` SMA-seeded EMA and Wilder smoothing):
 - `calculate_atr_pl(lf: pl.LazyFrame, period: int = 14) -> pl.LazyFrame`
 - `calculate_ema_pl(lf: pl.LazyFrame, period: int) -> pl.LazyFrame`
 - `calculate_rsi_pl(lf: pl.LazyFrame, period: int = 14) -> pl.LazyFrame`
