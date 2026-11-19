@@ -163,24 +163,41 @@ class CandleRingBuffer:
     def append_bulk(self, rows: Sequence[Any]) -> int:
         """
         Bulk appends chronological OHLCV rows.
-        Assumes rows sorted ascending by timestamp.
+        Normalizes and chronologically orders rows ascending by timestamp,
+        skipping bars older than latest_timestamp for idempotent re-seeding.
         """
+        parsed_rows = []
+        for r in rows:
+            ts = getattr(r, "canonical_timestamp", None) or getattr(r, "timestamp", None)
+            if ts is None and isinstance(r, dict):
+                ts = r.get("canonical_timestamp") or r.get("timestamp") or r.get("time")
+            if ts is None:
+                continue
+
+            try:
+                ts_sec = self._normalize_timestamp(ts)
+            except Exception:
+                continue
+
+            o = float(getattr(r, "open", 0.0) if hasattr(r, "open") else r.get("open", 0.0))
+            h = float(getattr(r, "high", 0.0) if hasattr(r, "high") else r.get("high", 0.0))
+            l = float(getattr(r, "low", 0.0) if hasattr(r, "low") else r.get("low", 0.0))
+            c = float(getattr(r, "close", 0.0) if hasattr(r, "close") else r.get("close", 0.0))
+            v = float(getattr(r, "volume", 0.0) if hasattr(r, "volume") else r.get("volume", 0.0))
+
+            parsed_rows.append((ts_sec, o, h, l, c, v))
+
+        # Sort chronologically ascending
+        parsed_rows.sort(key=lambda x: x[0])
+
         count = 0
         with self._lock:
-            for r in rows:
-                ts = getattr(r, "canonical_timestamp", None) or getattr(r, "timestamp", None)
-                if ts is None and isinstance(r, dict):
-                    ts = r.get("canonical_timestamp") or r.get("timestamp") or r.get("time")
-                if ts is None:
+            for ts_sec, o, h, l, c, v in parsed_rows:
+                last_ts = self.latest_timestamp
+                if last_ts is not None and ts_sec < last_ts:
+                    # Skip historical bar already present in the ring buffer
                     continue
-
-                o = float(getattr(r, "open", 0.0) if hasattr(r, "open") else r.get("open", 0.0))
-                h = float(getattr(r, "high", 0.0) if hasattr(r, "high") else r.get("high", 0.0))
-                l = float(getattr(r, "low", 0.0) if hasattr(r, "low") else r.get("low", 0.0))
-                c = float(getattr(r, "close", 0.0) if hasattr(r, "close") else r.get("close", 0.0))
-                v = float(getattr(r, "volume", 0.0) if hasattr(r, "volume") else r.get("volume", 0.0))
-
-                self.append_or_update(ts, o, h, l, c, v)
+                self.append_or_update(ts_sec, o, h, l, c, v)
                 count += 1
         return count
 
