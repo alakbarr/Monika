@@ -2507,6 +2507,7 @@ Monika/
 │   │   ├── test_numeric_dual_write.py
 │   │   ├── test_phase4_memory_and_cleanup.py
 │   │   ├── test_repositories.py
+│   │   ├── test_risk_and_repository_hardening.py
 │   │   ├── test_safe_bulk_upsert.py
 │   │   ├── test_schema_completeness_and_migrations.py
 │   │   ├── test_session_fts_and_rewind.py
@@ -3344,4 +3345,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 313 | **Total Tracked Files**: 3001
+**Total Tracked Directories**: 313 | **Total Tracked Files**: 3002
