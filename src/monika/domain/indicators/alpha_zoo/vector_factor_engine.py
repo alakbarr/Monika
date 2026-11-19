@@ -1,31 +1,31 @@
 # ==============================================================================
 # File: indicators/alpha_zoo/vector_factor_engine.py
-# Monika Enterprise Vectorized Alpha Factor Engine
+# Pure Domain Vectorized Alpha Factor Evaluation Engine
 # ==============================================================================
 
 """
-Vectorized Alpha Factor Engine.
+Pure Domain Vectorized Alpha Factor Engine.
 
-High-performance in-memory batch execution engine that evaluates institutional
-alpha factors from the alpha catalog (data/alpha_catalog/factors.json) on asset OHLCV
-data, producing regime-aware z-score signals and composite alpha scores.
+Evaluates strictly causal, 1D-compatible alpha factors on single-asset OHLCV
+bars using ``FactorRegistry`` with strict NaN/warmup enforcement. Preserves
+separation between directional alpha signals and unsigned volatility regime
+signals, and contains zero filesystem JSON or database I/O.
 """
 
 from __future__ import annotations
 
 import concurrent.futures
-import json
 import logging
 import os
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.alpha_zoo.meta import AlphaCategory
+from monika.domain.indicators.alpha_zoo.meta import AlphaCategory, AlphaMeta
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 
 logger = logging.getLogger("TradingAgent.Indicators.VectorFactorEngine")
@@ -40,7 +40,7 @@ class FactorSignal:
     category: str
     raw_value: float
     z_score: float
-    signal: float  # Normalized to [-1.0, 1.0]
+    signal: float  # Directional signal in [-1.0, 1.0], or unsigned magnitude in [0, 1] for volatility factors
     direction: str  # "positive_bullish", "positive_bearish", "neutral_volatility"
     formula_latex: str = ""
     description: str = ""
@@ -52,14 +52,15 @@ class VectorFactorResult:
 
     symbol: str
     regime: str
-    composite_alpha_score: float  # Weighted consensus in [-1.0, 1.0]
+    composite_alpha_score: float  # Calibrated directional consensus in [-1.0, 1.0]
     factor_count: int
     top_factors: List[FactorSignal] = field(default_factory=list)
+    volatility_regime_score: float = 0.0  # Separate unsigned volatility intensity in [0.0, 1.0]
     calculated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def to_prompt_context(self) -> str:
-        """Format quantitative alpha findings into a clean prompt injection block."""
-        if not self.top_factors:
+        """Format balanced, non-biased quantitative telemetry for LLM reasoning."""
+        if not self.top_factors and self.factor_count == 0:
             return f"Quantitative Alpha Consensus for {self.symbol}: Insufficient data for factor evaluation."
 
         sentiment = (
@@ -69,28 +70,26 @@ class VectorFactorResult:
         )
         lines = [
             f"--- [QUANTITATIVE ALPHA FACTOR ENGINE: {self.symbol}] ---",
-            f"Market Regime: {self.regime.upper()} | Composite Alpha Score: {self.composite_alpha_score:+.3f} ({sentiment})",
-            "Top Evaluated Institutional Factors:",
+            (
+                f"Market Regime: {self.regime.upper()} | Directional Consensus: "
+                f"{self.composite_alpha_score:+.3f} ({sentiment}) | Volatility Intensity: {self.volatility_regime_score:.3f}"
+            ),
+            f"Evaluated Causal 1D Factors ({self.factor_count} active; showing top {len(self.top_factors)} by |z|):",
         ]
         for f in self.top_factors:
-            sig_str = f"{f.signal:+.2f}"
+            sig_str = f"{f.signal:+.2f}" if f.direction != "neutral_volatility" else f"{f.signal:.2f} [vol]"
             lines.append(f"  * {f.name} ({f.category}): z-score={f.z_score:+.2f}, signal={sig_str} | {f.description}")
-        if sentiment in ("BULLISH", "BUY"):
-            lines.append("-> CONFLUENCE BONUS [QUANT_STRATEGY_EDGE]: QUALIFIED (+1 for BUY / Long setups)")
-        elif sentiment in ("BEARISH", "SELL"):
-            lines.append("-> CONFLUENCE BONUS [QUANT_STRATEGY_EDGE]: QUALIFIED (+1 for SELL / Short setups)")
-        else:
-            lines.append("-> CONFLUENCE BONUS [QUANT_STRATEGY_EDGE]: UNQUALIFIED (0 points - Composite alpha neutral)")
+        lines.append(
+            f"Statistical Calibration: Directional mean across {self.factor_count} valid causal factors = "
+            f"{self.composite_alpha_score:+.3f} (no directional bonus applied)."
+        )
         lines.append("-------------------------------------------------------------")
         return "\n".join(lines)
 
 
 class VectorFactorEngine:
-    """
-    In-memory batch execution engine for quantitative alpha factors.
-    """
+    """In-memory batch execution engine for strictly causal 1D alpha factors."""
 
-    # Regime to category mapping
     REGIME_CATEGORY_MAP: Dict[str, List[AlphaCategory]] = {
         "trending": ["momentum", "trend", "structural"],
         "trend": ["momentum", "trend", "structural"],
@@ -101,56 +100,37 @@ class VectorFactorEngine:
         "breakout": ["momentum", "volatility", "structural"],
     }
 
+    _LOCK = threading.Lock()
     _instance: Optional[VectorFactorEngine] = None
 
-    def __init__(self, catalog_path: Optional[Path | str] = None) -> None:
-        if catalog_path is None:
-            from monika.core.paths import DATA_DIR
-
-            self.catalog_path = DATA_DIR / "alpha_catalog" / "factors.json"
-        else:
-            self.catalog_path = Path(catalog_path)
-
-        self._catalog: Dict[str, Any] = {}
+    def __init__(self, catalog: Optional[Dict[str, Any]] = None) -> None:
+        self._catalog: Dict[str, Any] = dict(catalog) if catalog else {}
         self._executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
-        self._load_catalog()
 
     @classmethod
     def get_instance(cls) -> VectorFactorEngine:
-        """Singleton accessor."""
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        """Thread-safe singleton accessor."""
+        with cls._LOCK:
+            if cls._instance is None:
+                cls._instance = cls()
+            return cls._instance
 
     @classmethod
     def reset(cls) -> None:
-        if cls._instance is not None and cls._instance._executor is not None:
-            cls._instance._executor.shutdown(wait=False)
-        cls._instance = None
+        with cls._LOCK:
+            if cls._instance is not None and cls._instance._executor is not None:
+                cls._instance._executor.shutdown(wait=False)
+            cls._instance = None
 
-    def _load_catalog(self) -> None:
-        """Load factor metadata catalog from JSON file."""
-        if self.catalog_path.exists():
-            try:
-                data = json.loads(self.catalog_path.read_text(encoding="utf-8"))
-                self._catalog = data.get("factors", {})
-                logger.info(f"Loaded {len(self._catalog)} alpha factors from {self.catalog_path}")
-            except Exception as e:
-                logger.warning(f"Failed to read alpha factor catalog from {self.catalog_path}: {e}")
-                self._catalog = {}
-        else:
-            logger.info("Alpha factor catalog file not found; falling back to registered in-memory factors.")
-            self._catalog = {}
-
-    def get_available_factors(self, category: Optional[str] = None) -> List[str]:
-        """Return factor IDs filtered by category."""
-        if self._catalog:
-            factors = []
-            for fid, meta in self._catalog.items():
-                if category is None or meta.get("category") == category:
-                    factors.append(fid)
-            return sorted(factors)
-        return [m.name for m in FactorRegistry.list_factors(category=category)]
+    def get_available_factors(
+        self,
+        category: Optional[str] = None,
+        *,
+        include_cross_sectional: bool = False,
+    ) -> List[str]:
+        """Return registered factor IDs filtered by category and cross-sectional compatibility."""
+        cs_filter = None if include_cross_sectional else False
+        return [m.name for m in FactorRegistry.list_factors(category=category, requires_cross_section=cs_filter)]
 
     def evaluate(
         self,
@@ -160,19 +140,7 @@ class VectorFactorEngine:
         top_k: int = 5,
         lookback_window: int = 30,
     ) -> VectorFactorResult:
-        """
-        Evaluate relevant alpha factors on the provided OHLCV DataFrame.
-
-        Args:
-            df: OHLCV DataFrame with lowercase column names (open, high, low, close, volume).
-            symbol: Financial asset symbol (e.g. EURUSD, XAUUSD).
-            regime: Current market regime ("trending", "ranging", "volatile", "breakout").
-            top_k: Number of highest-conviction factors to return.
-            lookback_window: Rolling window length for z-score normalization.
-
-        Returns:
-            VectorFactorResult with ranked factor signals and composite score.
-        """
+        """Evaluate strictly causal 1D alpha factors on a single-asset OHLCV DataFrame."""
         if df.empty or len(df) < 10:
             return VectorFactorResult(
                 symbol=symbol,
@@ -180,55 +148,66 @@ class VectorFactorEngine:
                 composite_alpha_score=0.0,
                 factor_count=0,
                 top_factors=[],
+                volatility_regime_score=0.0,
             )
 
-        # Standardize column names without full deep copy when already lowercase
         cols_lower = [str(c).lower() for c in df.columns]
-        if cols_lower == list(df.columns):
-            df_eval = df
-        else:
-            df_eval = df.rename(columns=dict(zip(df.columns, cols_lower)))
+        df_eval = df.copy() if cols_lower != list(df.columns) else df.copy(deep=False)
+        if cols_lower != list(df.columns):
+            df_eval.columns = cols_lower
 
-        # Precompute amount and vwap once per batch if volume and close exist (only if missing)
         if "amount" not in df_eval.columns and "volume" in df_eval.columns and "close" in df_eval.columns:
-            if df_eval is df:
-                df_eval = df.copy()
             df_eval["amount"] = df_eval["close"] * df_eval["volume"]
-        if "vwap" not in df_eval.columns and "amount" in df_eval.columns and "volume" in df_eval.columns:
-            if df_eval is df:
-                df_eval = df.copy()
-            safe_vol = df_eval["volume"].replace(0, np.nan)
-            df_eval["vwap"] = df_eval["amount"] / safe_vol
+        if (
+            "vwap" not in df_eval.columns
+            and "high" in df_eval.columns
+            and "low" in df_eval.columns
+            and "close" in df_eval.columns
+        ):
+            df_eval["vwap"] = (df_eval["high"] + df_eval["low"] + df_eval["close"]) / 3.0
 
-        # Determine target categories based on market regime
-        target_cats = self.REGIME_CATEGORY_MAP.get(regime.lower(), ["momentum", "volatility", "mean_reversion"])
+        # Ensure registry manifest is loaded once before dispatching workers
+        FactorRegistry.ensure_zoo_loaded()
 
-        # Collect candidate factor names registered in FactorRegistry
-        registered_metas = FactorRegistry.list_factors()
+        # Only evaluate 1D causal factors for single-asset panels (zero axis=0 look-ahead)
+        registered_metas = FactorRegistry.list_factors(requires_cross_section=False)
+        target_cats = set(self.REGIME_CATEGORY_MAP.get(regime.lower(), ["momentum", "volatility", "mean_reversion"]))
         candidate_metas = [m for m in registered_metas if m.category in target_cats]
-
-        # If not enough in target categories, expand to all registered
         if len(candidate_metas) < top_k:
             candidate_metas = registered_metas
 
-        def _eval_single(meta) -> Optional[FactorSignal]:
+        base_panel = {c: pd.DataFrame({"asset": df_eval[c]}) for c in df_eval.columns}
+
+        def _eval_single(meta: AlphaMeta) -> Optional[FactorSignal]:
+            if len(df_eval) < meta.min_warmup_bars:
+                return None
             if not all(col in df_eval.columns for col in meta.columns_required):
                 return None
             try:
-                series = FactorRegistry.compute(meta.name, df_eval, strict_masking=False)
-                clean_series = series.dropna()
-                if len(clean_series) < 3:
+                series = FactorRegistry.compute(
+                    meta.name,
+                    df_eval,
+                    strict_masking=True,
+                    precomputed_panel=base_panel,
+                )
+                if series.empty:
+                    return None
+                latest_raw = series.iloc[-1]
+                # Fail closed on stale/NaN latest bar: never carry over older bars
+                if pd.isna(latest_raw) or not np.isfinite(float(latest_raw)):
+                    return None
+                latest_val = float(latest_raw)
+
+                recent_window = series.tail(lookback_window).dropna()
+                if len(recent_window) < 3:
                     return None
 
-                latest_val = float(np.asarray(clean_series.iloc[-1]).item())
-                recent_window = clean_series.tail(lookback_window)
-                mean_val = float(np.asarray(recent_window.mean()).item())
-                std_val = float(np.asarray(recent_window.std()).item())
+                mean_val = float(recent_window.mean())
+                std_val = float(recent_window.std(ddof=1))
+                if not np.isfinite(std_val) or std_val <= 1e-12:
+                    return None
 
-                if std_val > 1e-8:
-                    z_score = float(np.clip((latest_val - mean_val) / std_val, -3.0, 3.0))
-                else:
-                    z_score = 0.0
+                z_score = float(np.clip((latest_val - mean_val) / std_val, -3.0, 3.0))
 
                 if meta.direction == "positive_bearish":
                     signal = float(-np.tanh(z_score / 1.5))
@@ -248,8 +227,8 @@ class VectorFactorEngine:
                     formula_latex=meta.formula_latex,
                     description=meta.description,
                 )
-            except Exception as e:
-                logger.debug("Factor %s evaluation failed: %s", meta.name, e)
+            except Exception as exc:
+                logger.debug("Factor %s evaluation failed: %s", meta.name, exc)
                 return None
 
         max_workers = min(os.cpu_count() or 4, 8)
@@ -266,22 +245,32 @@ class VectorFactorEngine:
         else:
             factor_signals = [sig for sig in (_eval_single(m) for m in candidate_metas) if sig is not None]
 
-        # Sort factors by absolute conviction |signal|
-        factor_signals.sort(key=lambda s: abs(s.signal), reverse=True)
-        top_factors = factor_signals[:top_k]
+        # Separate directional signals from unsigned volatility signals
+        directional_signals = [s for s in factor_signals if s.direction != "neutral_volatility"]
+        vol_signals = [s for s in factor_signals if s.direction == "neutral_volatility"]
 
-        # Composite score: mean signal across top factors
-        if top_factors:
-            composite_score = float(np.clip(np.mean([f.signal for f in top_factors]), -1.0, 1.0))
+        # Equal-weighted cluster consensus by theme category across ALL valid directional factors (no top-k bias)
+        if directional_signals:
+            by_cat: Dict[str, List[float]] = {}
+            for s in directional_signals:
+                by_cat.setdefault(s.category, []).append(s.signal)
+            cat_means = [float(np.mean(vals)) for vals in by_cat.values()]
+            composite_score = float(np.clip(np.mean(cat_means), -1.0, 1.0))
         else:
             composite_score = 0.0
+
+        vol_intensity = float(np.clip(np.mean([s.signal for s in vol_signals]), 0.0, 1.0)) if vol_signals else 0.0
+
+        factor_signals.sort(key=lambda s: abs(s.signal), reverse=True)
+        top_factors = factor_signals[:top_k]
 
         return VectorFactorResult(
             symbol=symbol,
             regime=regime,
             composite_alpha_score=composite_score,
-            factor_count=len(top_factors),
+            factor_count=len(factor_signals),
             top_factors=top_factors,
+            volatility_regime_score=vol_intensity,
         )
 
 

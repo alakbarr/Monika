@@ -197,9 +197,11 @@ async def test_cmd_alpha_unknown_factor_resilience():
     ctx.args = ["EURUSD", "non_existent_factor_xyz"]
 
     with (
-        patch("monika.domain.indicators.micro_alpha_zoo.MicroAlphaZoo.compute_factor") as mock_compute,
+        patch("monika.domain.indicators.alpha_zoo.registry.FactorRegistry.get") as mock_get,
+        patch("monika.domain.indicators.alpha_zoo.registry.FactorRegistry.compute") as mock_compute,
         patch("monika.infrastructure.database.db.get_session") as mock_db,
     ):
+        mock_get.side_effect = KeyError("Alpha factor not found")
         mock_compute.side_effect = KeyError("Alpha factor not found")
         sess_mock = AsyncMock()
         mock_db.return_value.__aenter__.return_value = sess_mock

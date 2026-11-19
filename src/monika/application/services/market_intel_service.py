@@ -19,11 +19,8 @@ import pandas as pd
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.domain.indicators.alpha_zoo.vector_factor_engine import (
-    VectorFactorEngine,
-    VectorFactorResult,
-    get_vector_factor_engine,
-)
+from monika.application.services.vector_factor_service import VectorFactorService
+from monika.domain.indicators.alpha_zoo.vector_factor_engine import VectorFactorResult
 from monika.infrastructure.database.models import EconomicCalendar, PriceOHLCV
 
 logger = logging.getLogger("Monika.Application.MarketIntelService")
@@ -67,8 +64,7 @@ class MarketIntelService:
         Evaluate quantitative alpha factor library on asset OHLCV bars using
         vectorized in-memory engine. Returns top factors and prompt context.
         """
-        engine = get_vector_factor_engine()
-        return engine.evaluate(df=df, symbol=symbol, regime=regime, top_k=top_k)
+        return VectorFactorService.evaluate_sync(df=df, symbol=symbol, regime=regime, top_k=top_k)
 
     @classmethod
     async def get_recent_candles(

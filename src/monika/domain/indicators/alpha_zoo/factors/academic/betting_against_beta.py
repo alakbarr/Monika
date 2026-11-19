@@ -21,7 +21,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.factor_primitives import ts_cov, ts_std
+from monika.domain.indicators.factor_primitives import cross_sectional_zscore, ts_cov, ts_std
 
 __alpha_meta__ = {
     "id": "academic_bab",
@@ -42,21 +42,9 @@ __alpha_meta__ = {
         "z-scored so low-beta names rank highest, matching the long leg of the "
         "original long-short construction."
     ),
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
-
-
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std. Supports single-asset time-series (axis=0) when shape[1] == 1."""
-    if df.shape[1] == 1:
-        mean = df.mean(axis=0, skipna=True)
-        std = df.std(axis=0, ddof=1, skipna=True)
-        res = df.sub(mean, axis=1).div(std.where(std > 0), axis=1)
-        return res.replace([np.inf, -np.inf], np.nan)
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
@@ -81,4 +69,4 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     beta = cov.div(market_var.where(market_var > 0))
     beta = beta.replace([np.inf, -np.inf], np.nan)
 
-    return _cross_sectional_zscore(-beta)
+    return cross_sectional_zscore(-beta)

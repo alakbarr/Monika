@@ -44,6 +44,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 235,
     "notes": "Very long lookback (>= ~100 bars); produces NaN warmup on short panels which may trigger the >95% NaN registry guard.",
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
 
 

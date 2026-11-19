@@ -16,7 +16,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.factor_primitives import delta, safe_div, ts_std
+from monika.domain.indicators.factor_primitives import cross_sectional_zscore, delta, safe_div, ts_std
 
 __alpha_meta__ = {
     "id": "academic_rmw",
@@ -35,21 +35,9 @@ __alpha_meta__ = {
         "as a low-vol-quality proxy, then cross-sectional z-score per date for "
         "long-short ranking. Top z-scores = lower vol (quality / robust)."
     ),
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
-
-
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std. Supports single-asset time-series (axis=0) when shape[1] == 1."""
-    if df.shape[1] == 1:
-        mean = df.mean(axis=0, skipna=True)
-        std = df.std(axis=0, ddof=1, skipna=True)
-        res = df.sub(mean, axis=1).div(std.where(std > 0), axis=1)
-        return res.replace([np.inf, -np.inf], np.nan)
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
@@ -57,4 +45,4 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     close = panel["close"]
     ret_1d = safe_div(delta(close, 1), close.shift(1))
     vol_60 = ts_std(ret_1d, 60)
-    return _cross_sectional_zscore(-vol_60)
+    return cross_sectional_zscore(-vol_60)

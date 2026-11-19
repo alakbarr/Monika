@@ -18,6 +18,8 @@ __alpha_meta__ = {
     "frequency": ["1d"],
     "decay_horizon": 5,
     "min_warmup_bars": 5,
+    "direction": "neutral_volatility",
+    "requires_cross_section": False,
 }
 
 

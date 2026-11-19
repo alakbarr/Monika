@@ -16,7 +16,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.factor_primitives import safe_div, ts_mean
+from monika.domain.indicators.factor_primitives import cross_sectional_zscore, safe_div, ts_mean
 
 __alpha_meta__ = {
     "id": "academic_illiq",
@@ -35,21 +35,9 @@ __alpha_meta__ = {
         "least liquid names, which carry the illiquidity premium. Uses a 1-day "
         "return (one extra warmup bar over the 21-day average window)."
     ),
+    "direction": "neutral_volatility",
+    "requires_cross_section": True,
 }
-
-
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std. Supports single-asset time-series (axis=0) when shape[1] == 1."""
-    if df.shape[1] == 1:
-        mean = df.mean(axis=0, skipna=True)
-        std = df.std(axis=0, ddof=1, skipna=True)
-        res = df.sub(mean, axis=1).div(std.where(std > 0), axis=1)
-        return res.replace([np.inf, -np.inf], np.nan)
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
@@ -59,4 +47,4 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     daily_ret = safe_div(close - close.shift(1), close.shift(1))
     dollar_volume = close * volume
     illiq = safe_div(daily_ret.abs(), dollar_volume)
-    return _cross_sectional_zscore(ts_mean(illiq, 21))
+    return cross_sectional_zscore(ts_mean(illiq, 21))

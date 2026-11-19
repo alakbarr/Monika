@@ -60,12 +60,14 @@ def test_vector_factor_engine_evaluation(sample_ohlcv_df):
         assert -3.0 <= f.z_score <= 3.0
         assert f.direction in ("positive_bullish", "positive_bearish", "neutral_volatility")
 
-    # Verify prompt context formatting
+    # Verify unbiased statistical prompt context & volatility separation
+    assert 0.0 <= result.volatility_regime_score <= 1.0
     prompt_str = result.to_prompt_context()
     assert "EURUSD" in prompt_str
     assert "TRENDING" in prompt_str
-    assert "Composite Alpha Score" in prompt_str
-    assert "CONFLUENCE BONUS [QUANT_STRATEGY_EDGE]" in prompt_str
+    assert "Directional Consensus" in prompt_str
+    assert "Statistical Calibration" in prompt_str
+    assert "CONFLUENCE BONUS" not in prompt_str
 
 
 def test_vector_factor_engine_regime_filtering(sample_ohlcv_df):

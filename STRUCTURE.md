@@ -1061,9 +1061,6 @@ Monika/
 │       │   │   └── models.py
 │       │   ├── indicators/
 │       │   │   ├── alpha_zoo/
-│       │   │   │   ├── catalog/
-│       │   │   │   │   ├── factors.json
-│       │   │   │   │   └── synthesized_strategies.json
 │       │   │   │   ├── factors/
 │       │   │   │   │   ├── academic/
 │       │   │   │   │   │   ├── __init__.py
@@ -1080,205 +1077,6 @@ Monika/
 │       │   │   │   │   │   ├── robust_minus_weak_profitability.py
 │       │   │   │   │   │   ├── short_term_reversal.py
 │       │   │   │   │   │   └── small_minus_big_size.py
-│       │   │   │   │   ├── fundamental/
-│       │   │   │   │   │   ├── __init__.py
-│       │   │   │   │   │   ├── asset_growth.py
-│       │   │   │   │   │   ├── earnings_yield.py
-│       │   │   │   │   │   ├── gross_profitability.py
-│       │   │   │   │   │   └── return_on_equity.py
-│       │   │   │   │   ├── guotai_junan_191/
-│       │   │   │   │   │   ├── __init__.py
-│       │   │   │   │   │   ├── gtja_alpha_001.py
-│       │   │   │   │   │   ├── gtja_alpha_002.py
-│       │   │   │   │   │   ├── gtja_alpha_003.py
-│       │   │   │   │   │   ├── gtja_alpha_004.py
-│       │   │   │   │   │   ├── gtja_alpha_005.py
-│       │   │   │   │   │   ├── gtja_alpha_006.py
-│       │   │   │   │   │   ├── gtja_alpha_007.py
-│       │   │   │   │   │   ├── gtja_alpha_008.py
-│       │   │   │   │   │   ├── gtja_alpha_009.py
-│       │   │   │   │   │   ├── gtja_alpha_010.py
-│       │   │   │   │   │   ├── gtja_alpha_011.py
-│       │   │   │   │   │   ├── gtja_alpha_012.py
-│       │   │   │   │   │   ├── gtja_alpha_013.py
-│       │   │   │   │   │   ├── gtja_alpha_014.py
-│       │   │   │   │   │   ├── gtja_alpha_015.py
-│       │   │   │   │   │   ├── gtja_alpha_016.py
-│       │   │   │   │   │   ├── gtja_alpha_017.py
-│       │   │   │   │   │   ├── gtja_alpha_018.py
-│       │   │   │   │   │   ├── gtja_alpha_019.py
-│       │   │   │   │   │   ├── gtja_alpha_020.py
-│       │   │   │   │   │   ├── gtja_alpha_021.py
-│       │   │   │   │   │   ├── gtja_alpha_022.py
-│       │   │   │   │   │   ├── gtja_alpha_023.py
-│       │   │   │   │   │   ├── gtja_alpha_024.py
-│       │   │   │   │   │   ├── gtja_alpha_025.py
-│       │   │   │   │   │   ├── gtja_alpha_026.py
-│       │   │   │   │   │   ├── gtja_alpha_027.py
-│       │   │   │   │   │   ├── gtja_alpha_028.py
-│       │   │   │   │   │   ├── gtja_alpha_029.py
-│       │   │   │   │   │   ├── gtja_alpha_030.py
-│       │   │   │   │   │   ├── gtja_alpha_031.py
-│       │   │   │   │   │   ├── gtja_alpha_032.py
-│       │   │   │   │   │   ├── gtja_alpha_033.py
-│       │   │   │   │   │   ├── gtja_alpha_034.py
-│       │   │   │   │   │   ├── gtja_alpha_035.py
-│       │   │   │   │   │   ├── gtja_alpha_036.py
-│       │   │   │   │   │   ├── gtja_alpha_037.py
-│       │   │   │   │   │   ├── gtja_alpha_038.py
-│       │   │   │   │   │   ├── gtja_alpha_039.py
-│       │   │   │   │   │   ├── gtja_alpha_040.py
-│       │   │   │   │   │   ├── gtja_alpha_041.py
-│       │   │   │   │   │   ├── gtja_alpha_042.py
-│       │   │   │   │   │   ├── gtja_alpha_043.py
-│       │   │   │   │   │   ├── gtja_alpha_044.py
-│       │   │   │   │   │   ├── gtja_alpha_045.py
-│       │   │   │   │   │   ├── gtja_alpha_046.py
-│       │   │   │   │   │   ├── gtja_alpha_047.py
-│       │   │   │   │   │   ├── gtja_alpha_048.py
-│       │   │   │   │   │   ├── gtja_alpha_049.py
-│       │   │   │   │   │   ├── gtja_alpha_050.py
-│       │   │   │   │   │   ├── gtja_alpha_051.py
-│       │   │   │   │   │   ├── gtja_alpha_052.py
-│       │   │   │   │   │   ├── gtja_alpha_053.py
-│       │   │   │   │   │   ├── gtja_alpha_054.py
-│       │   │   │   │   │   ├── gtja_alpha_055.py
-│       │   │   │   │   │   ├── gtja_alpha_056.py
-│       │   │   │   │   │   ├── gtja_alpha_057.py
-│       │   │   │   │   │   ├── gtja_alpha_058.py
-│       │   │   │   │   │   ├── gtja_alpha_059.py
-│       │   │   │   │   │   ├── gtja_alpha_060.py
-│       │   │   │   │   │   ├── gtja_alpha_061.py
-│       │   │   │   │   │   ├── gtja_alpha_062.py
-│       │   │   │   │   │   ├── gtja_alpha_063.py
-│       │   │   │   │   │   ├── gtja_alpha_064.py
-│       │   │   │   │   │   ├── gtja_alpha_065.py
-│       │   │   │   │   │   ├── gtja_alpha_066.py
-│       │   │   │   │   │   ├── gtja_alpha_067.py
-│       │   │   │   │   │   ├── gtja_alpha_068.py
-│       │   │   │   │   │   ├── gtja_alpha_069.py
-│       │   │   │   │   │   ├── gtja_alpha_070.py
-│       │   │   │   │   │   ├── gtja_alpha_071.py
-│       │   │   │   │   │   ├── gtja_alpha_072.py
-│       │   │   │   │   │   ├── gtja_alpha_073.py
-│       │   │   │   │   │   ├── gtja_alpha_074.py
-│       │   │   │   │   │   ├── gtja_alpha_075.py
-│       │   │   │   │   │   ├── gtja_alpha_076.py
-│       │   │   │   │   │   ├── gtja_alpha_077.py
-│       │   │   │   │   │   ├── gtja_alpha_078.py
-│       │   │   │   │   │   ├── gtja_alpha_079.py
-│       │   │   │   │   │   ├── gtja_alpha_080.py
-│       │   │   │   │   │   ├── gtja_alpha_081.py
-│       │   │   │   │   │   ├── gtja_alpha_082.py
-│       │   │   │   │   │   ├── gtja_alpha_083.py
-│       │   │   │   │   │   ├── gtja_alpha_084.py
-│       │   │   │   │   │   ├── gtja_alpha_085.py
-│       │   │   │   │   │   ├── gtja_alpha_086.py
-│       │   │   │   │   │   ├── gtja_alpha_087.py
-│       │   │   │   │   │   ├── gtja_alpha_088.py
-│       │   │   │   │   │   ├── gtja_alpha_089.py
-│       │   │   │   │   │   ├── gtja_alpha_090.py
-│       │   │   │   │   │   ├── gtja_alpha_091.py
-│       │   │   │   │   │   ├── gtja_alpha_092.py
-│       │   │   │   │   │   ├── gtja_alpha_093.py
-│       │   │   │   │   │   ├── gtja_alpha_094.py
-│       │   │   │   │   │   ├── gtja_alpha_095.py
-│       │   │   │   │   │   ├── gtja_alpha_096.py
-│       │   │   │   │   │   ├── gtja_alpha_097.py
-│       │   │   │   │   │   ├── gtja_alpha_098.py
-│       │   │   │   │   │   ├── gtja_alpha_099.py
-│       │   │   │   │   │   ├── gtja_alpha_100.py
-│       │   │   │   │   │   ├── gtja_alpha_101.py
-│       │   │   │   │   │   ├── gtja_alpha_102.py
-│       │   │   │   │   │   ├── gtja_alpha_103.py
-│       │   │   │   │   │   ├── gtja_alpha_104.py
-│       │   │   │   │   │   ├── gtja_alpha_105.py
-│       │   │   │   │   │   ├── gtja_alpha_106.py
-│       │   │   │   │   │   ├── gtja_alpha_107.py
-│       │   │   │   │   │   ├── gtja_alpha_108.py
-│       │   │   │   │   │   ├── gtja_alpha_109.py
-│       │   │   │   │   │   ├── gtja_alpha_110.py
-│       │   │   │   │   │   ├── gtja_alpha_111.py
-│       │   │   │   │   │   ├── gtja_alpha_112.py
-│       │   │   │   │   │   ├── gtja_alpha_113.py
-│       │   │   │   │   │   ├── gtja_alpha_114.py
-│       │   │   │   │   │   ├── gtja_alpha_115.py
-│       │   │   │   │   │   ├── gtja_alpha_116.py
-│       │   │   │   │   │   ├── gtja_alpha_117.py
-│       │   │   │   │   │   ├── gtja_alpha_118.py
-│       │   │   │   │   │   ├── gtja_alpha_119.py
-│       │   │   │   │   │   ├── gtja_alpha_120.py
-│       │   │   │   │   │   ├── gtja_alpha_121.py
-│       │   │   │   │   │   ├── gtja_alpha_122.py
-│       │   │   │   │   │   ├── gtja_alpha_123.py
-│       │   │   │   │   │   ├── gtja_alpha_124.py
-│       │   │   │   │   │   ├── gtja_alpha_125.py
-│       │   │   │   │   │   ├── gtja_alpha_126.py
-│       │   │   │   │   │   ├── gtja_alpha_127.py
-│       │   │   │   │   │   ├── gtja_alpha_128.py
-│       │   │   │   │   │   ├── gtja_alpha_129.py
-│       │   │   │   │   │   ├── gtja_alpha_130.py
-│       │   │   │   │   │   ├── gtja_alpha_131.py
-│       │   │   │   │   │   ├── gtja_alpha_132.py
-│       │   │   │   │   │   ├── gtja_alpha_133.py
-│       │   │   │   │   │   ├── gtja_alpha_134.py
-│       │   │   │   │   │   ├── gtja_alpha_135.py
-│       │   │   │   │   │   ├── gtja_alpha_136.py
-│       │   │   │   │   │   ├── gtja_alpha_137.py
-│       │   │   │   │   │   ├── gtja_alpha_138.py
-│       │   │   │   │   │   ├── gtja_alpha_139.py
-│       │   │   │   │   │   ├── gtja_alpha_140.py
-│       │   │   │   │   │   ├── gtja_alpha_141.py
-│       │   │   │   │   │   ├── gtja_alpha_142.py
-│       │   │   │   │   │   ├── gtja_alpha_143.py
-│       │   │   │   │   │   ├── gtja_alpha_144.py
-│       │   │   │   │   │   ├── gtja_alpha_145.py
-│       │   │   │   │   │   ├── gtja_alpha_146.py
-│       │   │   │   │   │   ├── gtja_alpha_147.py
-│       │   │   │   │   │   ├── gtja_alpha_148.py
-│       │   │   │   │   │   ├── gtja_alpha_149.py
-│       │   │   │   │   │   ├── gtja_alpha_150.py
-│       │   │   │   │   │   ├── gtja_alpha_151.py
-│       │   │   │   │   │   ├── gtja_alpha_152.py
-│       │   │   │   │   │   ├── gtja_alpha_153.py
-│       │   │   │   │   │   ├── gtja_alpha_154.py
-│       │   │   │   │   │   ├── gtja_alpha_155.py
-│       │   │   │   │   │   ├── gtja_alpha_156.py
-│       │   │   │   │   │   ├── gtja_alpha_157.py
-│       │   │   │   │   │   ├── gtja_alpha_158.py
-│       │   │   │   │   │   ├── gtja_alpha_159.py
-│       │   │   │   │   │   ├── gtja_alpha_160.py
-│       │   │   │   │   │   ├── gtja_alpha_161.py
-│       │   │   │   │   │   ├── gtja_alpha_162.py
-│       │   │   │   │   │   ├── gtja_alpha_163.py
-│       │   │   │   │   │   ├── gtja_alpha_164.py
-│       │   │   │   │   │   ├── gtja_alpha_165.py
-│       │   │   │   │   │   ├── gtja_alpha_166.py
-│       │   │   │   │   │   ├── gtja_alpha_167.py
-│       │   │   │   │   │   ├── gtja_alpha_168.py
-│       │   │   │   │   │   ├── gtja_alpha_169.py
-│       │   │   │   │   │   ├── gtja_alpha_170.py
-│       │   │   │   │   │   ├── gtja_alpha_171.py
-│       │   │   │   │   │   ├── gtja_alpha_172.py
-│       │   │   │   │   │   ├── gtja_alpha_173.py
-│       │   │   │   │   │   ├── gtja_alpha_174.py
-│       │   │   │   │   │   ├── gtja_alpha_175.py
-│       │   │   │   │   │   ├── gtja_alpha_176.py
-│       │   │   │   │   │   ├── gtja_alpha_177.py
-│       │   │   │   │   │   ├── gtja_alpha_178.py
-│       │   │   │   │   │   ├── gtja_alpha_179.py
-│       │   │   │   │   │   ├── gtja_alpha_180.py
-│       │   │   │   │   │   ├── gtja_alpha_181.py
-│       │   │   │   │   │   ├── gtja_alpha_182.py
-│       │   │   │   │   │   ├── gtja_alpha_183.py
-│       │   │   │   │   │   ├── gtja_alpha_184.py
-│       │   │   │   │   │   ├── gtja_alpha_185.py
-│       │   │   │   │   │   ├── gtja_alpha_186.py
-│       │   │   │   │   │   ├── gtja_alpha_187.py
-│       │   │   │   │   │   ├── gtja_alpha_188.py
-│       │   │   │   │   │   ├── gtja_alpha_189.py
-│       │   │   │   │   │   ├── gtja_alpha_190.py
-│       │   │   │   │   │   └── gtja_alpha_191.py
 │       │   │   │   │   ├── microsoft_qlib_158/
 │       │   │   │   │   │   ├── __init__.py
 │       │   │   │   │   │   ├── candlestick_body_magnitude.py
@@ -1546,12 +1344,7 @@ Monika/
 │       │   │   │   │   │   └── wq_alpha_101.py
 │       │   │   │   │   └── __init__.py
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── academic_factors.py
-│       │   │   │   ├── alpha101.py
-│       │   │   │   ├── fundamental_factors.py
 │       │   │   │   ├── meta.py
-│       │   │   │   ├── microstructure_factors.py
-│       │   │   │   ├── qlib158.py
 │       │   │   │   ├── registry.py
 │       │   │   │   └── vector_factor_engine.py
 │       │   │   ├── pattern_similarity/
@@ -1564,12 +1357,19 @@ Monika/
 │       │   │   │   ├── normalizer.py
 │       │   │   │   ├── outcome_analyzer.py
 │       │   │   │   └── scanner.py
+│       │   │   ├── smc/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── advanced.py
+│       │   │   │   ├── fvg.py
+│       │   │   │   ├── models.py
+│       │   │   │   ├── order_blocks.py
+│       │   │   │   ├── structure_breaks.py
+│       │   │   │   └── swings.py
 │       │   │   ├── __init__.py
 │       │   │   ├── candlestick_patterns.py
 │       │   │   ├── chart_patterns.py
 │       │   │   ├── classic.py
 │       │   │   ├── factor_primitives.py
-│       │   │   ├── micro_alpha_zoo.py
 │       │   │   ├── microstructure.py
 │       │   │   ├── order_flow.py
 │       │   │   ├── polars_indicators.py
@@ -3390,7 +3190,8 @@ Monika/
 │   │   └── OVERVIEW.md
 │   ├── audits/
 │   │   ├── FASE_1_AUDIT_REPORT.md
-│   │   └── FASE_2_AUDIT_REPORT.md
+│   │   ├── FASE_2_AUDIT_REPORT.md
+│   │   └── FASE_3_AUDIT_REPORT.md
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
 │   │   ├── antigravity_bridge_acp_hardening.md
@@ -3512,4 +3313,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 309 | **Total Tracked Files**: 3173
+**Total Tracked Directories**: 307 | **Total Tracked Files**: 2976

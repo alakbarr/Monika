@@ -2,6 +2,7 @@ import pytest
 import numpy as np
 import pandas as pd
 from monika.domain.indicators.factor_primitives import (
+    CrossSectionRequiredError,
     safe_div,
     rank,
     zscore,
@@ -9,6 +10,8 @@ from monika.domain.indicators.factor_primitives import (
     delta,
     signed_power,
     ts_rank,
+    ts_zscore,
+    ts_scale,
     ts_corr,
     ts_cov,
     ts_mean,
@@ -99,3 +102,26 @@ def test_zscore_and_scale():
 
     sc = scale(df, a=1.0)
     assert sc.iloc[0].abs().sum() == pytest.approx(1.0)
+
+
+def test_cross_sectional_ops_reject_1d_no_lookahead():
+    s = pd.Series([1.0, 2.0, 3.0, 4.0, 5.0])
+    single_col = pd.DataFrame({"EURUSD": s})
+    for op in (rank, zscore, scale):
+        with pytest.raises(CrossSectionRequiredError):
+            op(s)
+        with pytest.raises(CrossSectionRequiredError):
+            op(single_col)
+
+
+def test_ts_zscore_and_ts_scale_are_causal():
+    s = pd.Series([10.0, 12.0, 11.0, 13.0, 15.0, 14.0])
+    tz = ts_zscore(s, 3)
+    ts_s = ts_scale(s, 3, a=1.0)
+    assert tz.iloc[:2].isna().all()
+    assert ts_s.iloc[:2].isna().all()
+    # Perturbing future bar index 5 must never affect bar 3
+    s_mod = s.copy()
+    s_mod.iloc[5] = 9999.0
+    np.testing.assert_allclose(ts_zscore(s_mod, 3).iloc[:5], tz.iloc[:5], equal_nan=True)
+    np.testing.assert_allclose(ts_scale(s_mod, 3, a=1.0).iloc[:5], ts_s.iloc[:5], equal_nan=True)

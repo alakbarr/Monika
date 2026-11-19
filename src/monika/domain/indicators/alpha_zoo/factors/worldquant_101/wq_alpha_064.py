@@ -45,6 +45,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 136,
     "notes": "",
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
 
 
@@ -70,7 +72,7 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     b = ((high + low) / 2.0) * 0.178404 + vwap * (1.0 - 0.178404)
     lhs = rank(ts_corr(rolling_sum(a, 13), rolling_sum(adv120, 13), 17))
     rhs = rank(delta(b, 4))
-    out = (lhs < rhs).astype(float) * -1.0
+    out = (lhs < rhs).astype(float).where(lhs.notna() & rhs.notna()) * -1.0
     # Reach of each input through the nested windows; a gap inside it is not a verdict (#1463).
     # volume: adv120 + sum 13 + corr 17; open/low: sum 13 + corr 17; high/vwap: delta 4.
     return out.where(observed_over((volume, 148), (open_, 29), (low, 29), (high, 5), (vwap, 5)))

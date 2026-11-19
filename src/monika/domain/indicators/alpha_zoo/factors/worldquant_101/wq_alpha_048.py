@@ -44,6 +44,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 251,
     "notes": "Industry neutralization implemented via per-row sector group demean (panel['sector'] required). When sector tag is absent the registry rejects via SkipAlpha; the compute() also has a degraded global demean fallback. This is a partial approximation of the paper's IndClass.industry/subindustry/sector neutralization.",
+    "direction": "positive_bullish",
+    "requires_cross_section": False,
 }
 
 
@@ -102,7 +104,7 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     rolling_sum = _rolling_sum
     delay = _delay
     ind_neutralize = _ind_neutralize
-    num = (ts_corr(delta(close, 1), delta(delay(close, 1), 1), 250) * delta(close, 1)) / close
+    num = safe_div(ts_corr(delta(close, 1), delta(delay(close, 1), 1), 250) * delta(close, 1), close)
     num = ind_neutralize(num, panel)
     denom = rolling_sum(safe_div(delta(close, 1), delay(close, 1)).pow(2), 250)
     out = safe_div(num, denom)

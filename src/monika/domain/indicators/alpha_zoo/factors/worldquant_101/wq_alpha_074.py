@@ -45,6 +45,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 60,
     "notes": "",
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
 
 
@@ -68,7 +70,7 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     lhs = rank(ts_corr(close, rolling_sum(adv30, 37), 15))
     mix = high * 0.0261661 + vwap * (1.0 - 0.0261661)
     rhs = rank(ts_corr(rank(mix), rank(volume), 11))
-    out = (lhs < rhs).astype(float) * -1.0
+    out = (lhs < rhs).astype(float).where(lhs.notna() & rhs.notna()) * -1.0
     # A NaN comparison is False, not NaN, so lhs/rhs's warmup NaN falls
     # through to a fabricated finite value instead of propagating NaN.
     # Mask on the inputs' reach, not the operands' NaN: a constant window's

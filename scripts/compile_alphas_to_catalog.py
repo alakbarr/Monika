@@ -77,6 +77,8 @@ def extract_alpha_factor(file_path: Path) -> Optional[Dict[str, Any]]:
     factor_id = meta_dict.get("id") or file_path.stem
     family = file_path.parent.name
     category = map_category(meta_dict.get("theme"))
+    direction = str(meta_dict.get("direction") or "positive_bullish")
+    requires_xs = bool(meta_dict.get("requires_cross_section", False))
 
     return {
         "id": factor_id,
@@ -90,9 +92,10 @@ def extract_alpha_factor(file_path: Path) -> Optional[Dict[str, Any]]:
         "lookback": int(meta_dict.get("min_warmup_bars", 5) or 5),
         "min_warmup_bars": int(meta_dict.get("min_warmup_bars", 5) or 5),
         "decay_horizon": int(meta_dict.get("decay_horizon", 5) or 5),
-        "direction": "positive_bullish",
+        "direction": direction,
+        "requires_cross_section": requires_xs,
         "formula_latex": meta_dict.get("formula_latex", ""),
-        "description": meta_dict.get("notes", f"{factor_id} quantitative alpha factor"),
+        "description": meta_dict.get("description") or meta_dict.get("notes", f"{factor_id} quantitative alpha factor"),
         "code": compute_src,
     }
 
@@ -201,12 +204,19 @@ def compile_catalogs() -> None:
     }
     strategies_out.write_text(json.dumps(strategies_payload, indent=2), encoding="utf-8")
     logger.info(f"Saved {len(strategies)} synthesized strategies to {strategies_out}")
-    domain_cat = (
-        ROOT_DIR / "src" / "monika" / "domain" / "indicators" / "alpha_zoo" / "catalog" / "synthesized_strategies.json"
+    app_cat = (
+        ROOT_DIR
+        / "src"
+        / "monika"
+        / "application"
+        / "analysis"
+        / "strategies"
+        / "catalog"
+        / "synthesized_strategies.json"
     )
-    if domain_cat.parent.exists():
-        domain_cat.write_text(json.dumps(strategies_payload, indent=2), encoding="utf-8")
-        logger.info(f"Synced synthesized strategies to {domain_cat}")
+    app_cat.parent.mkdir(parents=True, exist_ok=True)
+    app_cat.write_text(json.dumps(strategies_payload, indent=2), encoding="utf-8")
+    logger.info(f"Synced synthesized strategies to {app_cat}")
 
 
 if __name__ == "__main__":

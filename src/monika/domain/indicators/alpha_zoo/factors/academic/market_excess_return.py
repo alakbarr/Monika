@@ -15,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.factor_primitives import delta, safe_div
+from monika.domain.indicators.factor_primitives import cross_sectional_zscore, delta, safe_div
 
 __alpha_meta__ = {
     "id": "academic_mkt_rf",
@@ -33,24 +33,13 @@ __alpha_meta__ = {
         "use a 21-day per-stock total return and cross-sectional z-score per date "
         "for long-short ranking. Top z-scores = strong recent winners; bottom = losers."
     ),
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
-
-
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std; zero/NaN std rows -> NaN."""
-    if isinstance(df, pd.Series) or (hasattr(df, "shape") and len(df.shape) > 1 and df.shape[1] <= 1):
-        return df
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    # std.where(std > 0) turns 0 / NaN std rows into NaN, which propagates
-    # through div to NaN — no silent inf.
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     """Return 21-day return cross-sectional z-score per stock."""
     close = panel["close"]
     ret = safe_div(delta(close, 21), close.shift(21))
-    return _cross_sectional_zscore(ret)
+    return cross_sectional_zscore(ret, allow_single_asset_passthrough=True)

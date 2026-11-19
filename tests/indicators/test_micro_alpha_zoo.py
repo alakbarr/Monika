@@ -1,19 +1,19 @@
 # ==============================================================================
 # File: tests/indicators/test_micro_alpha_zoo.py
-# Monika Micro-Alpha Factor Zoo Test Suite
+# Monika Curated 1D FactorRegistry Execution Tests (Consolidated from MicroAlphaZoo)
 # ==============================================================================
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from monika.domain.indicators.micro_alpha_zoo import MicroAlphaZoo
+from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 
 
 @pytest.fixture
 def sample_ohlcv():
     np.random.seed(42)
-    n = 50
+    n = 80
     close = 100.0 + np.cumsum(np.random.randn(n) * 0.5)
     high = close + np.random.uniform(0.1, 1.0, n)
     low = close - np.random.uniform(0.1, 1.0, n)
@@ -31,37 +31,35 @@ def sample_ohlcv():
     )
 
 
-def test_registry_has_20_factors():
-    factors = MicroAlphaZoo.list_factors()
-    assert len(factors) == 20
-    names = [f.name for f in factors]
-    assert "alpha_001" in names
-    assert "alpha_002" in names
-    assert "alpha_028" in names
-    assert "alpha_amihud_illiquidity" in names
-    assert "alpha_decay_trend_strength" in names
+def test_registry_lists_curated_1d_causal_factors():
+    factors = FactorRegistry.list_factors(requires_cross_section=False)
+    assert len(factors) >= 150
+    names = {f.name for f in factors}
+    assert "qlib158_kmid" in names
+    assert "qlib158_wvma60" in names
+    assert "alpha101_101" in names
+    assert "microstructure_range_dispersion" in names
+    assert "microstructure_volume_weighted_momentum" in names
 
 
-def test_individual_factor_computations(sample_ohlcv):
-    a1 = MicroAlphaZoo.compute_factor("alpha_001", sample_ohlcv)
-    assert len(a1) == len(sample_ohlcv)
-    assert np.isnan(a1.iloc[0])  # Warmup should be NaN
+def test_individual_factor_computations_with_warmup_enforcement(sample_ohlcv):
+    a101 = FactorRegistry.compute("alpha101_101", sample_ohlcv)
+    assert len(a101) == len(sample_ohlcv)
 
-    a28 = MicroAlphaZoo.compute_factor("alpha_028", sample_ohlcv)
-    assert len(a28) == len(sample_ohlcv)
+    kmid = FactorRegistry.compute("qlib158_kmid", sample_ohlcv)
+    assert len(kmid) == len(sample_ohlcv)
 
-    eff = MicroAlphaZoo.compute_factor("alpha_range_efficiency", sample_ohlcv)
-    # Range efficiency is in [0, 1]
-    valid_eff = eff.dropna()
-    assert (valid_eff >= 0.0).all() and (valid_eff <= 1.0001).all()
+    rsv = FactorRegistry.compute("qlib158_rsv20", sample_ohlcv)
+    assert np.isnan(rsv.iloc[0])  # Warmup strictly masked to NaN
 
-    decay = MicroAlphaZoo.compute_factor("alpha_decay_trend_strength", sample_ohlcv)
-    assert len(decay) == len(sample_ohlcv)
-    assert np.isnan(decay.iloc[0])
+    vwm = FactorRegistry.compute("microstructure_volume_weighted_momentum", sample_ohlcv)
+    assert len(vwm) == len(sample_ohlcv)
+    assert np.isnan(vwm.iloc[0])
 
 
-def test_compute_all_factors(sample_ohlcv):
-    all_df = MicroAlphaZoo.compute_all_factors(sample_ohlcv)
+def test_compute_all_1d_factors_zero_inf(sample_ohlcv):
+    all_df = FactorRegistry.compute_all(sample_ohlcv, include_cross_sectional=False)
     assert isinstance(all_df, pd.DataFrame)
     assert len(all_df) == len(sample_ohlcv)
-    assert all_df.shape[1] >= 20
+    assert all_df.shape[1] >= 150
+    assert not np.isinf(all_df.to_numpy(dtype=np.float64)).any()

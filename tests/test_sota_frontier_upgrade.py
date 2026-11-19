@@ -16,8 +16,7 @@ import pandas as pd
 # 1. Alpha Zoo & Quant Library
 import monika.domain.indicators.alpha_zoo
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
-from monika.domain.indicators.alpha_zoo.qlib158 import qlib_kmid, qlib_klen
-from monika.domain.indicators.alpha_zoo.alpha101 import wq_alpha_001, wq_alpha_006, wq_alpha_012, wq_alpha_101
+from monika.domain.indicators.factor_primitives import CrossSectionRequiredError
 from monika.application.analysis.calculators.factor_ic import (
     calculate_spearman_rank_ic,
     evaluate_factor_predictive_power,
@@ -107,14 +106,17 @@ class TestSotaQuantLibrary:
         wvma = FactorRegistry.compute("qlib_wvma_60", df)
         assert len(wvma) == len(df)
 
-        kmid = qlib_kmid(df)
+        kmid = FactorRegistry.compute("qlib158_kmid", df)
         assert len(kmid) == len(df)
 
-        a001 = wq_alpha_001(df)
-        assert len(a001) == len(df)
+        a012 = FactorRegistry.compute("alpha101_012", df)
+        assert len(a012) == len(df)
 
-        a101 = wq_alpha_101(df)
+        a101 = FactorRegistry.compute("alpha101_101", df)
         assert len(a101) == len(df)
+
+        with pytest.raises((CrossSectionRequiredError, Exception)):
+            FactorRegistry.compute("alpha101_001", df)
 
     def test_factor_ic_evaluation(self):
         df = _make_dummy_ohlcv(80)

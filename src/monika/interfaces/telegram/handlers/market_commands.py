@@ -416,12 +416,12 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         await update.message.chat.send_action(ChatAction.TYPING)
 
         try:
-            from monika.domain.indicators.micro_alpha_zoo import MicroAlphaZoo
+            from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 
-            factors = MicroAlphaZoo.list_factors()
+            factors = FactorRegistry.list_factors(requires_cross_section=False)
             if not factors:
                 await update.message.reply_text(
-                    "[ INFO ] Belum ada faktor terdaftar di MicroAlphaZoo.", parse_mode=ParseMode.HTML
+                    "[ INFO ] Belum ada faktor kausal 1D terdaftar di FactorRegistry.", parse_mode=ParseMode.HTML
                 )
                 return
 
@@ -429,17 +429,19 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
             for f in factors:
                 by_cat.setdefault(f.category, []).append(f)
 
-            lines = ["🧬 <b>MONIKA ALPHA FACTOR ZOO (20 Formulasi Kuantitatif)</b>\n"]
+            lines = [f"🧬 <b>MONIKA ALPHA FACTOR REGISTRY ({len(factors)} Faktor Kausal 1D)</b>\n"]
             for cat, flist in by_cat.items():
                 lines.append(f"<b>📂 {cat.upper()} ({len(flist)} Faktor):</b>")
-                for f in flist:
+                for f in flist[:8]:
                     lines.append(
-                        f"• <code>{f.name}</code> (Lookback: {f.lookback}b, {f.direction})\n  <i>{html.escape(f.description)}</i>"
+                        f"• <code>{f.name}</code> (Warmup: {f.min_warmup_bars}b, {f.direction})\n  <i>{html.escape(f.description[:120])}</i>"
                     )
+                if len(flist) > 8:
+                    lines.append(f"  <i>...dan {len(flist) - 8} faktor lainnya</i>")
                 lines.append("")
 
             lines.append(
-                "<b>Inspeksi Real-Time:</b>\n• <code>/alpha &lt;symbol&gt; &lt;factor_name&gt;</code> (Contoh: <code>/alpha XAUUSD alpha_001</code>)"
+                "<b>Inspeksi Real-Time:</b>\n• <code>/alpha &lt;symbol&gt; &lt;factor_name&gt;</code> (Contoh: <code>/alpha XAUUSD qlib158_kmid</code>)"
             )
             full_text = "\n".join(lines)
             for chunk in self._chunk_text(full_text, max_len=4000, is_html=True):
@@ -459,7 +461,7 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         args = ctx.args or []
         if len(args) < 2:
             await update.message.reply_text(
-                "Penggunaan: <code>/alpha &lt;symbol&gt; &lt;factor_name&gt;</code>\nContoh: <code>/alpha XAUUSD alpha_001</code>",
+                "Penggunaan: <code>/alpha &lt;symbol&gt; &lt;factor_name&gt;</code>\nContoh: <code>/alpha XAUUSD qlib158_kmid</code>",
                 parse_mode=ParseMode.HTML,
             )
             return
@@ -468,7 +470,8 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
         factor_name = args[1].strip().lower()
         tf = args[2].strip().upper() if len(args) > 2 else "H1"
 
-        from monika.domain.indicators.micro_alpha_zoo import MicroAlphaZoo
+        import math
+        from monika.domain.indicators.alpha_zoo.registry import FactorRegistry
 
         try:
             import pandas as pd
@@ -506,36 +509,48 @@ class TelegramMarketCommandsMixin(_TelegramBotMixinBase):
                         "high": float(r.high),
                         "low": float(r.low),
                         "close": float(r.close),
-                        "volume": float(r.volume or 0),
+                        "volume": float(r.volume or 0.0),
                     }
                     for r in rows
                 ]
             )
 
-            score_series = MicroAlphaZoo.compute_factor(factor_name, df)
-            latest_val = float(score_series.iloc[-1]) if not score_series.empty else 0.0
+            _, meta = FactorRegistry.get(factor_name)
+            score_series = FactorRegistry.compute(factor_name, df, strict_masking=True)
+            raw_last = float(score_series.iloc[-1]) if not score_series.empty else float("nan")
 
-            meta = next((m for m in MicroAlphaZoo.list_factors() if m.name == factor_name), None)
-            desc = meta.description if meta else "Custom Alpha Factor"
-            cat = meta.category if meta else "general"
-
-            bias = "BULLISH" if latest_val > 0 else ("BEARISH" if latest_val < 0 else "NEUTRAL")
-            color_dot = "🟢" if latest_val > 0 else ("🔴" if latest_val < 0 else "⚪")
+            if not math.isfinite(raw_last):
+                bias = "INSUFFICIENT DATA / WARMUP"
+                color_dot = "⚪"
+                val_str = "N/A"
+            else:
+                val_str = f"{raw_last:+.4f}"
+                if meta.direction == "neutral_volatility":
+                    bias = "VOLATILITY / REGIME"
+                    color_dot = "🟡"
+                elif meta.direction == "positive_bearish":
+                    bias = "BEARISH" if raw_last > 0 else ("BULLISH" if raw_last < 0 else "NEUTRAL")
+                    color_dot = "🔴" if raw_last > 0 else ("🟢" if raw_last < 0 else "⚪")
+                else:
+                    bias = "BULLISH" if raw_last > 0 else ("BEARISH" if raw_last < 0 else "NEUTRAL")
+                    color_dot = "🟢" if raw_last > 0 else ("🔴" if raw_last < 0 else "⚪")
 
             resp = (
                 f"🧬 <b>Alpha Factor Evaluation: {factor_name.upper()}</b>\n\n"
                 f"• Simbol: <code>{sym}</code>\n"
-                f"• Kategori: <code>{cat}</code>\n"
-                f"• Nilai Z-Score / Raw: <code>{latest_val:+.4f}</code>\n"
+                f"• Kategori: <code>{meta.category}</code>\n"
+                f"• Nilai Raw (Causal): <code>{val_str}</code>\n"
                 f"• Implikasi: {color_dot} <b>{bias}</b>\n\n"
-                f"<i>{html.escape(desc)}</i>"
+                f"<i>{html.escape(meta.description)}</i>"
             )
             await update.message.reply_text(resp, parse_mode=ParseMode.HTML)
         except KeyError:
-            available = ", ".join(f"<code>{m.name}</code>" for m in MicroAlphaZoo.list_factors())
+            available = ", ".join(
+                f"<code>{m.name}</code>" for m in FactorRegistry.list_factors(requires_cross_section=False)[:20]
+            )
             await update.message.reply_text(
-                f"[ERROR] Faktor <code>{factor_name}</code> tidak ditemukan di MicroAlphaZoo.\n\n"
-                f"Faktor yang tersedia:\n{available}",
+                f"[ERROR] Faktor <code>{factor_name}</code> tidak ditemukan di FactorRegistry.\n\n"
+                f"Contoh faktor tersedia:\n{available}",
                 parse_mode=ParseMode.HTML,
             )
         except Exception as exc:

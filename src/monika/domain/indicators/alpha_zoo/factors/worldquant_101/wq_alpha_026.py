@@ -44,6 +44,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 13,
     "notes": "",
+    "direction": "positive_bullish",
+    "requires_cross_section": False,
 }
 
 

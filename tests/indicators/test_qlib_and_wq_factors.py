@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from monika.domain.indicators.alpha_zoo.qlib158 import _calc_resi_rsqr
+from monika.domain.indicators.factor_primitives import _calc_resi_rsqr
 from monika.domain.indicators.alpha_zoo.factors.worldquant_101.wq_alpha_002 import compute as compute_alpha_002
 
 

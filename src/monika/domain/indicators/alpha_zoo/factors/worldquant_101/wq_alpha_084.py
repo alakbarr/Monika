@@ -44,6 +44,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 35,
     "notes": "SignedPower with a delta(close,5) exponent can produce non-finite values when the exponent is large; non-finite outputs are clipped to NaN to satisfy the registry's no-inf invariant.",
+    "direction": "positive_bullish",
+    "requires_cross_section": False,
 }
 
 

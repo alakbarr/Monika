@@ -25,6 +25,7 @@ __alpha_meta__ = {
     "decay_horizon": 15,
     "direction": "positive_bearish",
     "description": "Ang et al. Idiosyncratic Volatility: Assets with high idiosyncratic volatility underperform.",
+    "requires_cross_section": False,
 }
 
 

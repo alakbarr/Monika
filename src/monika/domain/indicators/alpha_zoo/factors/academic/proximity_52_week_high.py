@@ -16,7 +16,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.factor_primitives import safe_div, ts_max
+from monika.domain.indicators.factor_primitives import cross_sectional_zscore, safe_div, ts_max
 
 __alpha_meta__ = {
     "id": "academic_high52w",
@@ -35,25 +35,13 @@ __alpha_meta__ = {
         "Canonical 252d window; declared decay_horizon=60 due to registry schema cap "
         "(le=60); real signal horizon spans months."
     ),
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
-
-
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std. Supports single-asset time-series (axis=0) when shape[1] == 1."""
-    if df.shape[1] == 1:
-        mean = df.mean(axis=0, skipna=True)
-        std = df.std(axis=0, ddof=1, skipna=True)
-        res = df.sub(mean, axis=1).div(std.where(std > 0), axis=1)
-        return res.replace([np.inf, -np.inf], np.nan)
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     """Return close-to-252d-high ratio cross-sectional z-score per stock."""
     close = panel["close"]
     ratio = safe_div(close, ts_max(close, 252))
-    return _cross_sectional_zscore(ratio)
+    return cross_sectional_zscore(ratio)

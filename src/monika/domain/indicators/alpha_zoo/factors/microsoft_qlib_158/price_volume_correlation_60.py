@@ -18,6 +18,8 @@ __alpha_meta__ = {
     "frequency": ["1d"],
     "decay_horizon": 60,
     "min_warmup_bars": 60,
+    "direction": "positive_bullish",
+    "requires_cross_section": False,
 }
 
 

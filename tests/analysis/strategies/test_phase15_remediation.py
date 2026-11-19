@@ -333,7 +333,7 @@ async def test_pretrade_gate_fail_closed_on_missing_adx():
 
 def test_synthesized_strategies_catalog_applicable_symbols():
     """Verify synthesized_strategies.json contains populated applicable_symbols."""
-    catalog_path = Path("src/monika/domain/indicators/alpha_zoo/catalog/synthesized_strategies.json")
+    catalog_path = Path("src/monika/application/analysis/strategies/catalog/synthesized_strategies.json")
     assert catalog_path.exists(), "Synthesized catalog file must exist"
 
     with open(catalog_path, encoding="utf-8") as f:

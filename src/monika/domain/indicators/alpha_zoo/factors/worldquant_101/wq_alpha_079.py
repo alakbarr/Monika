@@ -45,6 +45,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 172,
     "notes": "Industry neutralization implemented via per-row sector group demean (panel['sector'] required). When sector tag is absent the registry rejects via SkipAlpha; the compute() also has a degraded global demean fallback. This is a partial approximation of the paper's IndClass.industry/subindustry/sector neutralization.",
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
 
 
@@ -95,7 +97,7 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     mix = close * 0.60733 + open_ * (1.0 - 0.60733)
     lhs = rank(delta(ind_neutralize(mix, panel), 1))
     rhs = rank(ts_corr(ts_rank(vwap, 4), ts_rank(adv150, 9), 15))
-    out = (lhs < rhs).astype(float)
+    out = (lhs < rhs).astype(float).where(lhs.notna() & rhs.notna())
     # Reach of each input through the nested windows; a gap inside it is not a verdict (#1463).
     # volume: adv150 + ts_rank 9 + corr 15; vwap: ts_rank 4 + corr 15; close/open: delta 1.
     return out.where(observed_over((volume, 172), (vwap, 18), (close, 2), (open_, 2)))

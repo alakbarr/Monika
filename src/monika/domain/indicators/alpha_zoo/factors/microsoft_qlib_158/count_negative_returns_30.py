@@ -18,6 +18,8 @@ __alpha_meta__ = {
     "decay_horizon": 30,
     "min_warmup_bars": 30,
     "notes": "A missing close leaves window+1 rolling rows NaN; on sparse panels this can trigger the >95% NaN registry guard (from ~10% missing bars).",
+    "direction": "positive_bearish",
+    "requires_cross_section": False,
 }
 
 

@@ -978,11 +978,11 @@ class ContextBuilderMixin:
         except Exception as e:
             logger.debug(f"[{symbol}] Quant edge signals context injection failed (non-fatal): {e}")
 
-        # H6: Institutional Vector Alpha Factor Engine
+        # H6: Institutional Vector Alpha Factor Engine (offloaded off event loop)
         try:
             import pandas as pd
 
-            from monika.domain.indicators.alpha_zoo.vector_factor_engine import VectorFactorEngine
+            from monika.application.services.vector_factor_service import VectorFactorService
             from monika.domain.market.market_data_bus import MarketDataBus
             from monika.infrastructure.database.models import PriceOHLCV
 
@@ -1011,16 +1011,20 @@ class ContextBuilderMixin:
                                 "high": float(r.high),
                                 "low": float(r.low),
                                 "close": float(r.close),
-                                "volume": float(r.volume or 1.0),
+                                "volume": float(r.volume or 0.0),
                             }
                             for r in sorted_rows
                         ]
                     )
 
             if df_bars is not None and len(df_bars) >= 15:
-                vfe = VectorFactorEngine.get_instance()
-                vf_res = vfe.evaluate(df_bars, symbol=symbol, regime=quant_regime or "trending", top_k=5)
-                if vf_res.factor_count > 0:
+                vf_res = await VectorFactorService.evaluate_async(
+                    df_bars,
+                    symbol=symbol,
+                    regime=quant_regime or "trending",
+                    top_k=5,
+                )
+                if vf_res is not None and vf_res.factor_count > 0:
                     context_blocks.append(("INSTITUTIONAL ALPHA FACTOR SIGNALS", vf_res.to_prompt_context()))
         except Exception as e:
             logger.debug(f"[{symbol}] Vector factor engine injection failed (non-fatal): {e}")

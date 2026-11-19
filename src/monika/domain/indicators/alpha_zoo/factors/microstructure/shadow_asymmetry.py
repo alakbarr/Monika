@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from monika.domain.indicators.factor_primitives import safe_div
+from monika.domain.indicators.factor_primitives import safe_div, ts_mean
 
 __alpha_meta__ = {
     "id": "microstructure_shadow_asymmetry",
@@ -16,18 +16,19 @@ __alpha_meta__ = {
     "nickname": "Candlestick Shadow Asymmetry Reversal",
     "category": "mean_reversion",
     "theme": ["mean_reversion"],
-    "formula_latex": r"\frac{\text{LowerShadow} - \text{UpperShadow}}{\text{High} - \text{Low}}",
+    "formula_latex": r"\frac{\text{LowerShadow} - \text{UpperShadow}}{\text{High} - \Low}",
     "columns_required": ["open", "high", "low", "close"],
     "lookback": 5,
     "min_warmup_bars": 5,
     "decay_horizon": 2,
     "direction": "positive_bullish",
-    "description": "Calculates rejection shadow asymmetry: Long lower wicks indicate institutional absorption and support.",
+    "requires_cross_section": False,
+    "description": "Calculates rejection shadow asymmetry: long lower wicks indicate absorption and support.",
 }
 
 
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
-    """Compute Shadow Asymmetry."""
+    """Compute Shadow Asymmetry with strict 5-bar warmup."""
     op = panel["open"]
     hi = panel["high"]
     lo = panel["low"]
@@ -41,4 +42,4 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     lower_shadow = body_low - lo
 
     asymmetry = safe_div(lower_shadow - upper_shadow, candle_range)
-    return asymmetry.rolling(5, min_periods=1).mean()
+    return ts_mean(asymmetry, 5)

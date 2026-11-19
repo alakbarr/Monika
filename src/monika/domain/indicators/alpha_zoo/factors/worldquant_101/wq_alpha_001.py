@@ -44,6 +44,8 @@ __alpha_meta__ = {
     "decay_horizon": 5,
     "min_warmup_bars": 25,
     "notes": "",
+    "direction": "positive_bullish",
+    "requires_cross_section": True,
 }
 
 
@@ -53,7 +55,7 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
 
     returns = close.pct_change(fill_method=None)
     # Helper aliases (local closures keep the file standalone & purity-safe).
-    cond = (returns < 0).astype(float)
+    cond = (returns < 0).astype(float).where(returns.notna())
     x = ts_std(returns, 20) * cond + close * (1.0 - cond)
     out = rank(ts_argmax(signed_power(x, 2.0), 5)) - 0.5
     return out

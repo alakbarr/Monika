@@ -34,6 +34,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from monika.domain.indicators.factor_primitives import cross_sectional_zscore
+
 __alpha_meta__ = {
     "id": "academic_corr_rewire",
     "nickname": "correlation-rewiring stability score",
@@ -63,6 +65,8 @@ __alpha_meta__ = {
         "in-window coverage, else NaN; observed entries are demeaned and "
         "missing entries contribute zero to the correlation cross-products."
     ),
+    "direction": "neutral_volatility",
+    "requires_cross_section": True,
 }
 
 
@@ -140,20 +144,6 @@ def _rewiring_scores(
     return scores
 
 
-def _cross_sectional_zscore(df: pd.DataFrame) -> pd.DataFrame:
-    """Per-row z-score: (x - row_mean) / row_std. Supports single-asset time-series (axis=0) when shape[1] == 1."""
-    if df.shape[1] == 1:
-        mean = df.mean(axis=0, skipna=True)
-        std = df.std(axis=0, ddof=1, skipna=True)
-        res = df.sub(mean, axis=1).div(std.where(std > 0), axis=1)
-        return res.replace([np.inf, -np.inf], np.nan)
-    mean = df.mean(axis=1, skipna=True)
-    std = df.std(axis=1, ddof=1, skipna=True)
-    centered = df.sub(mean, axis=0)
-    result = centered.div(std.where(std > 0), axis=0)
-    return result.replace([np.inf, -np.inf], np.nan)
-
-
 def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
     """Return the cross-sectional z-scored negative correlation-rewiring score.
 
@@ -182,4 +172,4 @@ def compute(panel: dict | pd.DataFrame) -> pd.DataFrame | pd.Series:
         min_peers=2,
     )
     rewiring = pd.DataFrame(scores, index=close.index, columns=close.columns)
-    return _cross_sectional_zscore(-rewiring)
+    return cross_sectional_zscore(-rewiring)

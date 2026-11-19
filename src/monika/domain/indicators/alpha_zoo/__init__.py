@@ -6,23 +6,19 @@
 """
 Monika Quantitative Alpha Zoo Package.
 
-Exports the enterprise factor registry, schema metadata, and automatically registers
-quantitative factors for MetaTrader 5 markets.
+Exports the thread-safe lazy FactorRegistry, schema metadata, and pure domain
+VectorFactorEngine (zero eager module bloat or Domain filesystem I/O).
 """
 
-import monika.domain.indicators.alpha_zoo.academic_factors  # noqa: F401
-import monika.domain.indicators.alpha_zoo.alpha101  # noqa: F401
-import monika.domain.indicators.alpha_zoo.fundamental_factors  # noqa: F401
-import monika.domain.indicators.alpha_zoo.microstructure_factors  # noqa: F401
+from __future__ import annotations
 
-# Auto-register standard formulations
-import monika.domain.indicators.alpha_zoo.qlib158  # noqa: F401
 from monika.domain.indicators.alpha_zoo.meta import AlphaCategory, AlphaDirection, AlphaMeta
 from monika.domain.indicators.alpha_zoo.registry import FactorRegistry, RegistryError, load_alpha_meta_from_py
 from monika.domain.indicators.alpha_zoo.vector_factor_engine import (
     FactorSignal,
     VectorFactorEngine,
     VectorFactorResult,
+    get_vector_factor_engine,
 )
 
 __all__ = [
@@ -30,9 +26,10 @@ __all__ = [
     "AlphaDirection",
     "AlphaMeta",
     "FactorRegistry",
+    "FactorSignal",
     "RegistryError",
-    "load_alpha_meta_from_py",
     "VectorFactorEngine",
     "VectorFactorResult",
-    "FactorSignal",
+    "get_vector_factor_engine",
+    "load_alpha_meta_from_py",
 ]

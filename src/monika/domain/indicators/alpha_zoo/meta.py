@@ -54,6 +54,10 @@ class AlphaMeta(BaseModel):
     direction: AlphaDirection = Field(
         default="positive_bullish", description="Directionality of positive factor values"
     )
+    requires_cross_section: bool = Field(
+        default=False,
+        description="True when factor uses cross-sectional operators (rank/zscore/scale/industry_neutralize) requiring >=2 assets.",
+    )
     formula_latex: str = Field(default="", description="LaTeX formulation of the quantitative mathematical model")
     description: str = Field(default="", description="Human-readable description of factor mechanism")
 
