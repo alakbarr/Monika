@@ -34,6 +34,7 @@
 - [`src/monika/domain/indicators/alpha_zoo/factors/microstructure`](#folder-srcmonikadomainindicatorsalphazoofactorsmicrostructure)
 - [`src/monika/domain/indicators/alpha_zoo/factors/worldquant_101`](#folder-srcmonikadomainindicatorsalphazoofactorsworldquant101)
 - [`src/monika/domain/indicators/pattern_similarity`](#folder-srcmonikadomainindicatorspatternsimilarity)
+- [`src/monika/domain/indicators/primitives`](#folder-srcmonikadomainindicatorsprimitives)
 - [`src/monika/domain/indicators/smc`](#folder-srcmonikadomainindicatorssmc)
 - [`src/monika/domain/macro`](#folder-srcmonikadomainmacro)
 - [`src/monika/domain/market`](#folder-srcmonikadomainmarket)
@@ -122,6 +123,7 @@
 - [`src/monika/infrastructure/brokers/ea_bridge`](#folder-srcmonikainfrastructurebrokerseabridge)
 - [`src/monika/infrastructure/brokers/mt5`](#folder-srcmonikainfrastructurebrokersmt5)
 - [`src/monika/infrastructure/browser`](#folder-srcmonikainfrastructurebrowser)
+- [`src/monika/infrastructure/catalogs`](#folder-srcmonikainfrastructurecatalogs)
 - [`src/monika/infrastructure/credentials`](#folder-srcmonikainfrastructurecredentials)
 - [`src/monika/infrastructure/data_ingestion`](#folder-srcmonikainfrastructuredataingestion)
 - [`src/monika/infrastructure/data_ingestion/scrapers`](#folder-srcmonikainfrastructuredataingestionscrapers)
@@ -3031,40 +3033,8 @@
 
 ### Folder: `src/monika/domain/indicators/pattern_similarity` <a id="folder-srcmonikadomainindicatorspatternsimilarity"></a>
 
-#### `__init__.py` - *Context-Aware Historical Chart Pattern Similarity Screening Engine.*
+#### `__init__.py` - *Pure Domain Pattern Similarity Math Engine.*
 - **Path**: [`src/monika/domain/indicators/pattern_similarity/__init__.py`](src/monika/domain/indicators/pattern_similarity/__init__.py)
-
-#### `context_scorer.py` - *4-Tier Resilient Market Context Scorer.*
-- **Path**: [`src/monika/domain/indicators/pattern_similarity/context_scorer.py`](src/monika/domain/indicators/pattern_similarity/context_scorer.py)
-- **Classes**:
-  - `class ContextScorer`: Evaluates how closely the macro environment of historical pattern matches
-    - `__init__(session: Any, settings: Optional[dict], data_port: Optional[Any])`
-    - `async score_matches(matches: List[PatternMatch], symbol: str, timeframe: str, ...) -> None` - *Calculates context similarity scores for a list of pattern matches.*
-    - `async annotate_top_matches(matches: List[PatternMatch], limit: int) -> List[ContextAnnotation]` - *Tier 2: Annotate top matches with historical narrative via PatternSimilarityDataPort.*
-
-#### `context_verifier.py` - *Dual-Engine LLM Context Verifier.*
-- **Path**: [`src/monika/domain/indicators/pattern_similarity/context_verifier.py`](src/monika/domain/indicators/pattern_similarity/context_verifier.py)
-- **Classes**:
-  - `class PatternContextVerifier`: Verifies macro context comparability for top historical chart pattern matches.
-    - `__init__(settings: Optional[dict], data_port: Optional[Any])`
-    - `async verify_top_matches(symbol: str, result: MultiTimeframeScreeningResult, current_context: MarketContext, ...) -> List[ContextVerdict]` - *Runs parallel LLM verification on top historical matches.*
-
-#### `engine.py` - *Main Pattern Similarity Screening Engine.*
-- **Path**: [`src/monika/domain/indicators/pattern_similarity/engine.py`](src/monika/domain/indicators/pattern_similarity/engine.py)
-- **Classes**:
-  - `class PatternSimilarityEngine`: Context-aware, multi-timeframe historical chart pattern similarity engine.
-    - `__init__(session: Any, settings: Optional[dict], data_port: Optional[Any])`
-    - `async screen(symbol: str, timeframes: Optional[List[str]], llm_client: Optional[Any]) -> MultiTimeframeScreeningResult` - *Executes end-to-end multi-timeframe pattern similarity screening for a symbol.*
-    - `async compare_specific_date(symbol: str, target_date_str: str, timeframe: str, ...) -> str` - *Compare current market pattern against an exact historical date window (Q044).*
-
-#### `feature_extractor.py` - *Structural feature extraction from OHLCV bars for enhanced pattern characterization.*
-- **Path**: [`src/monika/domain/indicators/pattern_similarity/feature_extractor.py`](src/monika/domain/indicators/pattern_similarity/feature_extractor.py)
-- **Classes**:
-  - `class FeatureVector`: Extracted structural features characterizing a candlestick segment.
-    - `to_array() -> np.ndarray`
-  - `class FeatureExtractor`: Extracts structural features from (N, 6) TOHLCV arrays.
-    - `extract(bars: np.ndarray) -> FeatureVector` - *Extracts structural features.*
-    - `compute_feature_similarity(f1: FeatureVector, f2: FeatureVector) -> float` - *Computes cosine similarity between two feature vectors.*
 
 #### `models.py` - *Data models and dataclasses for multi-timeframe pattern similarity screening.*
 - **Path**: [`src/monika/domain/indicators/pattern_similarity/models.py`](src/monika/domain/indicators/pattern_similarity/models.py)
@@ -3100,7 +3070,7 @@
 - **Classes**:
   - `class OutcomeAnalyzer`: Evaluates what occurred after each matched historical chart pattern.
     - `analyze_outcomes(matches: List[PatternMatch], historical_bars: np.ndarray, timeframe: str, ...) -> List[PatternOutcome]` - *Calculates forward outcomes for all matches.*
-    - `compute_context_weighted_statistics(outcomes: List[PatternOutcome], min_matches: int, significance_threshold: float) -> OutcomeStatistics` - *Aggregates outcomes into statistics using composite weights.*
+    - `compute_context_weighted_statistics(outcomes: List[PatternOutcome], min_matches: int, significance_threshold: float) -> OutcomeStatistics` - *Aggregates outcomes into statistics using composite weights:*
 
 #### `scanner.py` - *High-performance vectorized pattern similarity scanning using pure NumPy.*
 - **Path**: [`src/monika/domain/indicators/pattern_similarity/scanner.py`](src/monika/domain/indicators/pattern_similarity/scanner.py)
@@ -3108,6 +3078,107 @@
   - `class SimilarityScanner`: Vectorized pattern similarity scanning engine.
     - `find_similar_patterns(current_bars: np.ndarray, historical_bars: np.ndarray, window_size: int, ...) -> List[PatternMatch]` - *Scans entire historical array for segments matching current_bars.*
     - `compute_dtw_distance(series_a: np.ndarray, series_b: np.ndarray, sakoe_chiba_radius: int) -> float` - *Computes Dynamic Time Warping (DTW) distance with Sakoe-Chiba constraint band.*
+
+### Folder: `src/monika/domain/indicators/primitives` <a id="folder-srcmonikadomainindicatorsprimitives"></a>
+
+#### `__init__.py` - *Canonical quantitative factor primitives organized by math, cross-section, and time-series.*
+- **Path**: [`src/monika/domain/indicators/primitives/__init__.py`](src/monika/domain/indicators/primitives/__init__.py)
+
+#### `cross_sectional.py` - *Cross-sectional rank, z-score, scaling, and industry neutralization.*
+- **Path**: [`src/monika/domain/indicators/primitives/cross_sectional.py`](src/monika/domain/indicators/primitives/cross_sectional.py)
+- **Classes**:
+  - `class CrossSectionRequiredError(ValueError)`: Raised when a cross-sectional operator is invoked on single-asset/1D data.
+- **Top-Level Functions**:
+  - `rank(df: pd.DataFrame) -> pd.DataFrame`
+  - `rank(df: Any) -> Any`
+  - `rank(df: Any) -> Any`: Percentile rank strictly across assets per timestamp (axis=1). Warmup/NaN preserved.
+  - `zscore(df: pd.DataFrame) -> pd.DataFrame`
+  - `zscore(df: Any) -> Any`
+  - `zscore(df: Any) -> Any`: Cross-sectional z-score per timestamp (axis=1, ddof=1). Zero std -> NaN.
+  - `scale(df: pd.DataFrame, a: float) -> pd.DataFrame`
+  - `scale(df: Any, a: float) -> Any`
+  - `scale(df: Any, a: float) -> Any`: Cross-sectional L1 normalization per timestamp (axis=1) so sum(|x|) == a.
+  - `cross_sectional_zscore(df: pd.DataFrame | pd.Series) -> Any`: Per-row cross-sectional z-score with optional safe passthrough for single-asset mode (never axis=0).
+  - `industry_neutralize(x: pd.DataFrame | pd.Series, panel: Any) -> pd.DataFrame | pd.Series`: Industry/sector neutralize cross-sectionally per row; single-asset returns x unchanged (no axis=0 leakage).
+
+#### `math_ops.py` - *Core safe arithmetic, lagging, and causal observation-reach primitives.*
+- **Path**: [`src/monika/domain/indicators/primitives/math_ops.py`](src/monika/domain/indicators/primitives/math_ops.py)
+- **Classes**:
+  - `class Market(str, Enum)`: Market identifier used by vwap for market-specific conventions.
+- **Top-Level Functions**:
+  - `vwap(panel: Any, market: Any) -> pd.DataFrame | pd.Series`: Market-aware VWAP-equivalent reference price (OHLC/4 typical proxy when VWAP absent).
+  - `safe_div(a: pd.Series, b: pd.Series | float | int, eps: float) -> pd.Series`
+  - `safe_div(a: float | int, b: pd.Series, eps: float) -> pd.Series`
+  - `safe_div(a: pd.DataFrame, b: pd.DataFrame | pd.Series | float | int, eps: float) -> pd.DataFrame`
+  - `safe_div(a: float | int | pd.Series, b: pd.DataFrame, eps: float) -> pd.DataFrame`
+  - `safe_div(a: float | int, b: float | int, eps: float) -> float`
+  - `safe_div(a: Any, b: Any, eps: float) -> Any`
+  - `safe_div(a: Any, b: Any, eps: float) -> Any`: Division with zero/NaN guards returning NaN instead of +/-inf or silent 0.
+  - `delta(df: pd.Series, d: int) -> pd.Series`
+  - `delta(df: pd.DataFrame, d: int) -> pd.DataFrame`
+  - `delta(df: Any, d: int) -> Any`
+  - `delta(df: Any, d: int) -> Any`: Difference at lag d: df - df.shift(d). Strictly requires d >= 1.
+  - `signed_power(df: pd.Series, p: float) -> pd.Series`
+  - `signed_power(df: pd.DataFrame, p: float) -> pd.DataFrame`
+  - `signed_power(df: Any, p: float) -> Any`
+  - `signed_power(df: Any, p: float) -> Any`: Computes sign(df) * |df|**p preserving sign without complex numbers.
+  - `observed_over() -> pd.DataFrame | pd.Series`: Mask indicating cells where every input has complete observations over its lookback reach.
+
+#### `time_series.py` - *Strictly causal rolling time-series factor operators.*
+- **Path**: [`src/monika/domain/indicators/primitives/time_series.py`](src/monika/domain/indicators/primitives/time_series.py)
+- **Top-Level Functions**:
+  - `ts_rank(df: pd.Series, n: int) -> pd.Series`
+  - `ts_rank(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_rank(df: Any, n: int) -> Any`
+  - `ts_rank(df: Any, n: int) -> Any`: Rolling causal time-series percentile rank in [0, 1] over n bars; warmup -> NaN.
+  - `ts_zscore(df: pd.Series, n: int) -> pd.Series`
+  - `ts_zscore(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_zscore(df: Any, n: int) -> Any`
+  - `ts_zscore(df: Any, n: int) -> Any`: Strictly causal rolling time-series z-score over n bars (ddof=1). Zero std/warmup -> NaN.
+  - `ts_scale(df: pd.Series, n: int, a: float) -> pd.Series`
+  - `ts_scale(df: pd.DataFrame, n: int, a: float) -> pd.DataFrame`
+  - `ts_scale(df: Any, n: int, a: float) -> Any`
+  - `ts_scale(df: Any, n: int, a: float) -> Any`: Strictly causal rolling L1 normalization over n bars so sum(|window|) scales x to a.
+  - `ts_corr(x: pd.Series, y: pd.Series, n: int) -> pd.Series`
+  - `ts_corr(x: pd.DataFrame, y: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_corr(x: Any, y: Any, n: int) -> Any`
+  - `ts_corr(x: Any, y: Any, n: int) -> Any`: Rolling Pearson correlation with min_periods=n; constant windows -> NaN.
+  - `ts_cov(x: pd.Series, y: pd.Series, n: int) -> pd.Series`
+  - `ts_cov(x: pd.DataFrame, y: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_cov(x: Any, y: Any, n: int) -> Any`
+  - `ts_cov(x: Any, y: Any, n: int) -> Any`: Rolling sample covariance with min_periods=n.
+  - `ts_mean(df: pd.Series, n: int) -> pd.Series`
+  - `ts_mean(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_mean(df: Any, n: int) -> Any`
+  - `ts_mean(df: Any, n: int) -> Any`: Rolling arithmetic mean with strict warmup -> NaN.
+  - `ts_sum(df: pd.Series, n: int) -> pd.Series`
+  - `ts_sum(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_sum(df: Any, n: int) -> Any`
+  - `ts_sum(df: Any, n: int) -> Any`: Rolling sum with strict warmup -> NaN.
+  - `ts_std(df: pd.Series, n: int) -> pd.Series`
+  - `ts_std(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_std(df: Any, n: int) -> Any`
+  - `ts_std(df: Any, n: int) -> Any`: Rolling sample standard deviation (ddof=1) with warmup -> NaN.
+  - `ts_max(df: pd.Series, n: int) -> pd.Series`
+  - `ts_max(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_max(df: Any, n: int) -> Any`
+  - `ts_max(df: Any, n: int) -> Any`: Rolling maximum with warmup -> NaN.
+  - `ts_min(df: pd.Series, n: int) -> pd.Series`
+  - `ts_min(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_min(df: Any, n: int) -> Any`
+  - `ts_min(df: Any, n: int) -> Any`: Rolling minimum with warmup -> NaN.
+  - `ts_argmax(df: pd.Series, n: int) -> pd.Series`
+  - `ts_argmax(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_argmax(df: Any, n: int) -> Any`
+  - `ts_argmax(df: Any, n: int) -> Any`: Rolling argmax returning 0-based index into the n-bar window; warmup/NaN -> NaN.
+  - `ts_argmin(df: pd.Series, n: int) -> pd.Series`
+  - `ts_argmin(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `ts_argmin(df: Any, n: int) -> Any`
+  - `ts_argmin(df: Any, n: int) -> Any`: Rolling argmin returning 0-based index into the n-bar window; warmup/NaN -> NaN.
+  - `decay_linear(df: pd.Series, n: int) -> pd.Series`
+  - `decay_linear(df: pd.DataFrame, n: int) -> pd.DataFrame`
+  - `decay_linear(df: Any, n: int) -> Any`
+  - `decay_linear(df: Any, n: int) -> Any`: Linear decay-weighted moving average (weights n, n-1, ..., 1 normalized); warmup/NaN -> NaN.
 
 ### Folder: `src/monika/domain/indicators/smc` <a id="folder-srcmonikadomainindicatorssmc"></a>
 
@@ -10528,6 +10599,14 @@
     - `async pause_trading(session: Union[AsyncSession, UnitOfWorkPort], reason: str, actor: str) -> Dict[str, Any]` - *Pause system trading proposals and persist state.*
     - `async resume_trading(session: Union[AsyncSession, UnitOfWorkPort], actor: str) -> Dict[str, Any]` - *Resume system trading operations and lift pause flags.*
 
+#### `vector_factor_service.py` - *Application orchestration service for VectorFactorEngine (hydrates catalog + async thread offloading).*
+- **Path**: [`src/monika/application/services/vector_factor_service.py`](src/monika/application/services/vector_factor_service.py)
+- **Classes**:
+  - `class VectorFactorService`: Application service coordinating AlphaCatalogLoader hydration and non-blocking evaluation.
+    - `ensure_hydrated() -> VectorFactorEngine` - *Hydrate FactorRegistry from JSON catalog once and return the VectorFactorEngine singleton.*
+    - `evaluate_sync(df: pd.DataFrame, symbol: str, regime: str, ...) -> VectorFactorResult` - *Synchronous evaluation entry point after catalog hydration.*
+    - `async evaluate_async(df: pd.DataFrame, symbol: str, regime: str, ...) -> Optional[VectorFactorResult]` - *Run factor evaluation on a worker thread with timeout to keep the async event loop unblocked.*
+
 ### Folder: `src/monika/application/skills` <a id="folder-srcmonikaapplicationskills"></a>
 
 #### `__init__.py`
@@ -11146,6 +11225,18 @@
     - `async stop() -> None`
 - **Top-Level Functions**:
   - `async resolve_and_validate_host(host: str, port: int, allowed_ports: Optional[Set[int]]) -> Tuple[str, int]`: Resolve `host` asynchronously and return the first safe non-private IP address.
+
+### Folder: `src/monika/infrastructure/catalogs` <a id="folder-srcmonikainfrastructurecatalogs"></a>
+
+#### `__init__.py` - *Infrastructure loaders for serialized factor and strategy catalogs.*
+- **Path**: [`src/monika/infrastructure/catalogs/__init__.py`](src/monika/infrastructure/catalogs/__init__.py)
+
+#### `alpha_catalog_loader.py` - *Loads serialized alpha factor metadata from data/alpha_catalog/factors.json.*
+- **Path**: [`src/monika/infrastructure/catalogs/alpha_catalog_loader.py`](src/monika/infrastructure/catalogs/alpha_catalog_loader.py)
+- **Classes**:
+  - `class AlphaCatalogLoader`: Infrastructure adapter for reading compiled JSON alpha catalogs.
+    - `load_catalog_dict(catalog_path: Optional[Path | str]) -> dict[str, Any]` - *Read and return the ``factors`` dictionary from JSON catalog, or {} if missing.*
+    - `hydrate_factor_registry(catalog_path: Optional[Path | str]) -> int` - *Load JSON factor metadata and populate FactorRegistry's lazy manifest.*
 
 ### Folder: `src/monika/infrastructure/credentials` <a id="folder-srcmonikainfrastructurecredentials"></a>
 

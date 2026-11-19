@@ -1,29 +1,46 @@
 # ==============================================================================
-# File: indicators/pattern_similarity/context_scorer.py
+# File: application/services/pattern_similarity/context_scorer.py
 # ==============================================================================
 
 """
-4-Tier Resilient Market Context Scorer.
-Evaluates historical macroeconomic and market regime compatibility even during cold start.
-Pure NumPy and SQLAlchemy queries with zero external package dependencies.
+4-Tier Resilient Market Context Scorer (Application Layer).
+
+Evaluates historical macroeconomic and market regime compatibility using
+PatternSimilarityDataPort with SSOT Yang-Zhang Volatility & Wilder ATR proxies.
 """
 
+from __future__ import annotations
+
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+import pandas as pd
 
-from .models import ContextAnnotation, MarketContext, PatternMatch
+from monika.domain.indicators.classic import compute_atr, compute_yang_zhang_volatility
+from monika.domain.indicators.pattern_similarity.models import (
+    ContextAnnotation,
+    MarketContext,
+    PatternMatch,
+)
 
 logger = logging.getLogger("TradingAgent.PatternContext")
 
+_TF_BARS_PER_YEAR: Dict[str, int] = {
+    "M5": 252 * 288,
+    "M15": 252 * 96,
+    "M30": 252 * 48,
+    "H1": 252 * 24,
+    "H4": 252 * 6,
+    "D1": 252,
+    "W1": 52,
+}
+
 
 class ContextScorer:
-    """
-    Evaluates how closely the macro environment of historical pattern matches
-    aligns with current conditions.
-    """
+    """Evaluates how closely historical pattern macro context aligns with current conditions."""
 
     BASE_WEIGHTS = {
         "volatility_similarity": 0.25,
@@ -43,7 +60,7 @@ class ContextScorer:
         self.session = session
         self.settings = settings or {}
         self._data_port = data_port
-        self._current_context: Optional[MarketContext] = None
+        self._current_context_cache: Dict[Tuple[str, str, float], MarketContext] = {}
 
     def _get_data_port(self) -> Any:
         if self._data_port is not None:
@@ -52,6 +69,18 @@ class ContextScorer:
 
         return get_default_pattern_similarity_repository(settings=self.settings, session=self.session)
 
+    def get_cached_context(self, symbol: str, timeframe: str, latest_ts: float = 0.0) -> Optional[MarketContext]:
+        """Retrieve cached current MarketContext keyed by (symbol, timeframe, latest_ts)."""
+        if (symbol, timeframe, latest_ts) in self._current_context_cache:
+            return self._current_context_cache[(symbol, timeframe, latest_ts)]
+        for (sym, tf, _), ctx in reversed(list(self._current_context_cache.items())):
+            if sym == symbol and tf == timeframe:
+                return ctx
+        for (sym, _, _), ctx in reversed(list(self._current_context_cache.items())):
+            if sym == symbol:
+                return ctx
+        return None
+
     async def score_matches(
         self,
         matches: List[PatternMatch],
@@ -59,32 +88,43 @@ class ContextScorer:
         timeframe: str,
         historical_bars: np.ndarray,
     ) -> None:
-        """
-        Calculates context similarity scores for a list of pattern matches.
-        Mutates PatternMatch objects in-place.
-        """
-        if not matches:
+        """Compute context similarity scores & metadata attributes for matches in-place."""
+        if not matches or len(historical_bars) == 0:
             return
 
-        if self._current_context is None:
-            self._current_context = await self._fetch_or_compute_context(
+        latest_ts = float(historical_bars[-1, 0]) if len(historical_bars) > 0 else 0.0
+        cache_key = (symbol, timeframe, latest_ts)
+        curr_ctx = self._current_context_cache.get(cache_key)
+        if curr_ctx is None:
+            curr_slice = historical_bars[-60:] if len(historical_bars) >= 60 else historical_bars
+            curr_ctx = await self._fetch_or_compute_context(
                 symbol=symbol,
+                timeframe=timeframe,
                 match_date=None,
-                bars_slice=historical_bars[-60:] if len(historical_bars) >= 60 else historical_bars,
+                bars_slice=curr_slice,
             )
+            self._current_context_cache[cache_key] = curr_ctx
 
         for match in matches:
             match_date = datetime.fromtimestamp(match.end_time, tz=timezone.utc)
-            # Slice historical bars up to the match endpoint for OHLCV proxies
             slice_start = max(0, match.start_index - 30)
             bars_slice = historical_bars[slice_start : match.end_index]
 
-            hist_ctx = await self._fetch_or_compute_context(symbol=symbol, match_date=match_date, bars_slice=bars_slice)
+            hist_ctx = await self._fetch_or_compute_context(
+                symbol=symbol,
+                timeframe=timeframe,
+                match_date=match_date,
+                bars_slice=bars_slice,
+            )
 
-            sim_score, coverage_ratio = self._compute_adaptive_similarity(self._current_context, hist_ctx)
+            sim_score, coverage_ratio = self._compute_adaptive_similarity(curr_ctx, hist_ctx)
 
             match.context_score = float(sim_score)
             match.context_coverage = float(coverage_ratio)
+            match.vix_level = float(hist_ctx.vix_level) if math.isfinite(hist_ctx.vix_level) else None
+            match.vix_category = hist_ctx.vix_category
+            match.dxy_trend = hist_ctx.dxy_trend
+            match.asset_trend = hist_ctx.asset_trend
             match.context_label = (
                 "HIGH"
                 if sim_score >= 0.70 and coverage_ratio >= 0.60
@@ -98,29 +138,25 @@ class ContextScorer:
     async def _fetch_or_compute_context(
         self,
         symbol: str,
-        match_date: Optional[datetime],
-        bars_slice: Optional[np.ndarray],
+        timeframe: str = "D1",
+        match_date: Optional[datetime] = None,
+        bars_slice: Optional[np.ndarray] = None,
     ) -> MarketContext:
-        """Tier 1 DB query with Tier 2 OHLCV proxy fallback."""
+        """Tier 1 DB query with Tier 2 SSOT OHLCV proxy fallback."""
         data_sources: Dict[str, str] = {}
 
-        # 1. Volatility (VIX from DB or Yang-Zhang Realized Volatility Proxy)
-        vix_val, vix_src = await self._get_vix_or_proxy(match_date, bars_slice)
+        vix_val, vix_src = await self._get_vix_or_proxy(match_date, bars_slice, timeframe=timeframe)
         data_sources["vix"] = vix_src
 
-        # 2. USD Strength / DXY Trend (DXY from DB or Multi-Pair USD Proxy)
         dxy_trend, dxy_src = await self._get_dxy_trend_or_proxy(match_date)
         data_sources["dxy"] = dxy_src
 
-        # 3. Market Regime (ADX + ATR from OHLCV)
         regime = self._compute_regime_from_bars(bars_slice)
         data_sources["regime"] = "ohlcv"
 
-        # 4. Central Bank Interest Rate Cycle
         rate_cycle, rate_src = await self._get_rate_cycle(match_date)
         data_sources["rate_cycle"] = rate_src
 
-        # 5. Asset Trend vs Long-Term Moving Average (from OHLCV)
         asset_trend = self._compute_trend_from_bars(bars_slice)
         data_sources["asset_trend"] = "ohlcv"
 
@@ -135,9 +171,12 @@ class ContextScorer:
         )
 
     async def _get_vix_or_proxy(
-        self, match_date: Optional[datetime], bars_slice: Optional[np.ndarray]
+        self,
+        match_date: Optional[datetime],
+        bars_slice: Optional[np.ndarray],
+        timeframe: str = "D1",
     ) -> Tuple[float, str]:
-        """Fetch VIX via PatternSimilarityDataPort or fall back to Yang-Zhang Realized Volatility."""
+        """Fetch VIX via PatternSimilarityDataPort or fall back to annualized Yang-Zhang Realized Volatility."""
         try:
             port = self._get_data_port()
             if port is not None:
@@ -146,18 +185,17 @@ class ContextScorer:
                     vix_close, vix_dt = vix_res
                     if match_date is None or abs((match_date - vix_dt).days) <= 14:
                         return float(vix_close), "db"
-        except Exception as e:
-            logger.debug(f"VIX DB lookup error: {e}")
+        except Exception as exc:
+            logger.debug("VIX DB lookup error: %s", exc)
 
-        # Fallback to Yang-Zhang Realized Volatility from OHLCV
         if bars_slice is not None and len(bars_slice) >= 10:
-            proxy_val = self._compute_yang_zhang_proxy(bars_slice)
+            proxy_val = self._compute_yang_zhang_proxy(bars_slice, timeframe=timeframe)
             return float(proxy_val), "ohlcv_proxy"
 
-        return 20.0, "default"
+        return float("nan"), "missing"
 
     async def _get_dxy_trend_or_proxy(self, match_date: Optional[datetime]) -> Tuple[str, str]:
-        """Fetch DXY trend via PatternSimilarityDataPort or fall back to compute_usd_strength_proxy."""
+        """Fetch DXY trend via PatternSimilarityDataPort or fall back to USD basket proxy."""
         try:
             port = self._get_data_port()
             if port is not None:
@@ -170,10 +208,9 @@ class ContextScorer:
                         pct = (diff / prices[0]) * 100.0 if prices[0] > 0 else 0.0
                         trend = "bullish" if pct > 0.5 else ("bearish" if pct < -0.5 else "flat")
                         return trend, "db"
-        except Exception as e:
-            logger.debug(f"DXY DB lookup error: {e}")
+        except Exception as exc:
+            logger.debug("DXY DB lookup error: %s", exc)
 
-        # Fallback: compute USD strength proxy from Forex basket
         try:
             from monika.domain.market.usd_strength_proxy import compute_usd_strength_proxy
 
@@ -205,117 +242,101 @@ class ContextScorer:
                     return "pause", "db"
         except Exception:
             pass
-
         return "unknown", "missing"
 
     def _compute_regime_from_bars(self, bars: Optional[np.ndarray]) -> str:
-        """Computes market regime directly from OHLCV bars using trend & range."""
-        if bars is None or len(bars) < 14:
+        """Classify OHLCV bar regime using SSOT Wilder ATR displacement efficiency ratio."""
+        if bars is None or len(bars) < 15:
             return "trend"
 
-        closes = bars[:, 4]
-        highs = bars[:, 2]
-        lows = bars[:, 3]
+        highs = pd.Series(bars[:, 2], dtype=np.float64)
+        lows = pd.Series(bars[:, 3], dtype=np.float64)
+        closes = pd.Series(bars[:, 4], dtype=np.float64)
+        atr_series = compute_atr(highs, lows, closes, period=min(14, len(bars) - 1)).dropna()
+        if atr_series.empty or atr_series.iloc[-1] <= 0.0:
+            return "trend"
 
-        # ATR computation
-        tr = np.maximum(
-            highs[1:] - lows[1:], np.maximum(np.abs(highs[1:] - closes[:-1]), np.abs(lows[1:] - closes[:-1]))
-        )
-        atr = np.mean(tr[-14:]) if len(tr) >= 14 else np.mean(tr)
-
-        # Net displacement over 14 bars
-        displacement = abs(closes[-1] - closes[-14]) if len(closes) >= 14 else abs(closes[-1] - closes[0])
-        efficiency_ratio = displacement / (atr * 14.0 + 1e-8)
+        atr = float(atr_series.iloc[-1])
+        displacement = abs(float(closes.iloc[-1]) - float(closes.iloc[-14]))
+        efficiency_ratio = displacement / (atr * 14.0 + 1e-12)
 
         if efficiency_ratio > 0.45:
             return "trend"
-        elif efficiency_ratio < 0.20:
+        if efficiency_ratio < 0.20:
             return "range"
-        else:
-            return "volatile_chop"
+        return "volatile_chop"
 
     def _compute_trend_from_bars(self, bars: Optional[np.ndarray]) -> str:
-        """Determines price position relative to exponential moving average."""
+        """Determines price position relative to EMA."""
         if bars is None or len(bars) < 20:
             return "neutral"
 
         closes = bars[:, 4]
-        # Fast EMA proxy over available bars
         period = min(50, len(closes))
         alpha = 2.0 / (period + 1.0)
-        ema = closes[0]
+        ema = float(closes[0])
         for c in closes[1:]:
-            ema = alpha * c + (1.0 - alpha) * ema
+            ema = alpha * float(c) + (1.0 - alpha) * ema
 
         if closes[-1] > ema * 1.002:
             return "above_ema"
-        elif closes[-1] < ema * 0.998:
+        if closes[-1] < ema * 0.998:
             return "below_ema"
         return "neutral"
 
-    def _compute_yang_zhang_proxy(self, bars: np.ndarray) -> float:
-        """
-        Computes Yang-Zhang Realized Volatility as an annualized percentage VIX proxy.
-        Formula: Yang, D., & Zhang, Q. (2000). Drift-Independent Volatility Estimation.
-        """
+    def _compute_yang_zhang_proxy(self, bars: np.ndarray, timeframe: str = "D1") -> float:
+        """Compute SSOT Yang-Zhang Realized Volatility annualized percentage by timeframe."""
         if len(bars) < 10:
-            return 20.0
+            return float("nan")
 
-        opens = bars[:, 1]
-        highs = bars[:, 2]
-        lows = bars[:, 3]
-        closes = bars[:, 4]
+        df_bars = pd.DataFrame(
+            {
+                "open": bars[:, 1].astype(np.float64),
+                "high": bars[:, 2].astype(np.float64),
+                "low": bars[:, 3].astype(np.float64),
+                "close": bars[:, 4].astype(np.float64),
+            }
+        )
 
-        log_co = np.log(np.maximum(opens[1:] / np.maximum(closes[:-1], 1e-8), 1e-8))
-        log_oc = np.log(np.maximum(closes[1:] / np.maximum(opens[1:], 1e-8), 1e-8))
-        log_ho = np.log(np.maximum(highs[1:] / np.maximum(opens[1:], 1e-8), 1e-8))
-        log_lo = np.log(np.maximum(lows[1:] / np.maximum(opens[1:], 1e-8), 1e-8))
+        window = min(20, len(bars) - 1)
+        bars_per_year = _TF_BARS_PER_YEAR.get(timeframe.upper(), 252)
+        yz_series = compute_yang_zhang_volatility(df_bars, window=window).dropna()
 
-        rs = log_ho * (log_ho - log_oc) + log_lo * (log_lo - log_oc)
-        n = len(log_co)
-        k = 0.34 / (1.34 + (n + 1.0) / (n - 1.0)) if n > 1 else 0.5
-
-        sigma_o = float(np.var(log_co, ddof=1)) if n > 1 else 0.0001
-        sigma_c = float(np.var(log_oc, ddof=1)) if n > 1 else 0.0001
-        sigma_rs = float(np.mean(rs))
-
-        var_yz = max(1e-8, sigma_o + k * sigma_c + (1.0 - k) * sigma_rs)
-        annualized = np.sqrt(var_yz) * np.sqrt(252) * 100.0
-        return float(np.clip(annualized, 8.0, 75.0))
+        if yz_series.empty or not math.isfinite(float(yz_series.iloc[-1])):
+            return float("nan")
+        annualized_pct = float(yz_series.iloc[-1]) * math.sqrt(bars_per_year) * 100.0
+        return float(np.clip(annualized_pct, 8.0, 75.0))
 
     def _categorize_vix(self, vix: float) -> str:
+        if not math.isfinite(vix):
+            return "unknown"
         if vix < self.VIX_THRESHOLDS["low"]:
             return "low"
-        elif vix < self.VIX_THRESHOLDS["normal"]:
+        if vix < self.VIX_THRESHOLDS["normal"]:
             return "normal"
-        elif vix < self.VIX_THRESHOLDS["elevated"]:
+        if vix < self.VIX_THRESHOLDS["elevated"]:
             return "elevated"
         return "crisis"
 
     def _compute_adaptive_similarity(self, current: MarketContext, historical: MarketContext) -> Tuple[float, float]:
-        """
-        Tier 3: Dynamic Adaptive Weight Re-normalization.
-        Only active/available dimensions contribute; total active weight scales to 1.0.
-        """
+        """Tier 3: Dynamic adaptive weight re-normalization across available context dimensions."""
         active_weights: Dict[str, float] = {}
         sub_scores: Dict[str, float] = {}
 
-        # 1. Volatility
-        sub_scores["volatility_similarity"] = (
-            1.0
-            if current.vix_category == historical.vix_category
-            else 0.5
-            if abs(current.vix_level - historical.vix_level) <= 8.0
-            else 0.0
-        )
-        active_weights["volatility_similarity"] = self.BASE_WEIGHTS["volatility_similarity"]
+        if math.isfinite(current.vix_level) and math.isfinite(historical.vix_level):
+            sub_scores["volatility_similarity"] = (
+                1.0
+                if current.vix_category == historical.vix_category
+                else 0.5
+                if abs(current.vix_level - historical.vix_level) <= 8.0
+                else 0.0
+            )
+            active_weights["volatility_similarity"] = self.BASE_WEIGHTS["volatility_similarity"]
 
-        # 2. USD Trend
         if historical.dxy_trend != "unknown" and current.dxy_trend != "unknown":
             sub_scores["usd_trend_similarity"] = 1.0 if current.dxy_trend == historical.dxy_trend else 0.0
             active_weights["usd_trend_similarity"] = self.BASE_WEIGHTS["usd_trend_similarity"]
 
-        # 3. Market Regime
         sub_scores["regime_similarity"] = (
             1.0
             if current.market_regime == historical.market_regime
@@ -325,16 +346,13 @@ class ContextScorer:
         )
         active_weights["regime_similarity"] = self.BASE_WEIGHTS["regime_similarity"]
 
-        # 4. Rate Cycle
         if historical.rate_cycle != "unknown" and current.rate_cycle != "unknown":
             sub_scores["rate_cycle_similarity"] = 1.0 if current.rate_cycle == historical.rate_cycle else 0.0
             active_weights["rate_cycle_similarity"] = self.BASE_WEIGHTS["rate_cycle_similarity"]
 
-        # 5. Asset Trend
         sub_scores["asset_trend_similarity"] = 1.0 if current.asset_trend == historical.asset_trend else 0.0
         active_weights["asset_trend_similarity"] = self.BASE_WEIGHTS["asset_trend_similarity"]
 
-        # Normalization
         tot_active = sum(active_weights.values())
         tot_base = sum(self.BASE_WEIGHTS.values())
         coverage = float(tot_active / tot_base) if tot_base > 0 else 1.0
@@ -348,16 +366,14 @@ class ContextScorer:
         return float(weighted_score), coverage
 
     def _regimes_compatible(self, r1: str, r2: str) -> bool:
-        """Determines if two regimes are directionally compatible."""
         if r1 == r2:
             return True
-        compatible_pairs = [
+        return (r1, r2) in {
             ("trend", "volatile_chop"),
             ("volatile_chop", "trend"),
             ("range", "squeeze"),
             ("squeeze", "range"),
-        ]
-        return (r1, r2) in compatible_pairs
+        }
 
     async def annotate_top_matches(self, matches: List[PatternMatch], limit: int = 5) -> List[ContextAnnotation]:
         """Tier 2: Annotate top matches with historical narrative via PatternSimilarityDataPort."""
@@ -370,10 +386,11 @@ class ContextScorer:
 
         for match in top_slice:
             match_dt = datetime.fromtimestamp(match.end_time, tz=timezone.utc)
-            start_window = match_dt - timedelta(days=7)
-            end_window = match_dt + timedelta(days=7)
             chronicles = await port.get_market_chronicles(
-                start_date=start_window, end_date=end_window, limit=3, session=self.session
+                start_date=match_dt - timedelta(days=7),
+                end_date=match_dt + timedelta(days=7),
+                limit=3,
+                session=self.session,
             )
             annotations.append(
                 ContextAnnotation(
@@ -383,5 +400,4 @@ class ContextScorer:
                     context_score=match.context_score,
                 )
             )
-
         return annotations

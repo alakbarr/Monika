@@ -69,7 +69,7 @@ async def test_pattern_context_verifier_routes_to_role_client_with_executor_fall
             "monika.infrastructure.providers.llm_factory.get_client_for_task",
             return_value=dedicated_client,
         ),
-        patch("monika.domain.indicators.pattern_similarity.PatternSimilarityEngine") as mock_engine_cls,
+        patch("monika.application.services.pattern_similarity.PatternSimilarityEngine") as mock_engine_cls,
     ):
         mock_engine = mock_engine_cls.return_value
         mock_engine.screen = AsyncMock(return_value=fake_screen_res)

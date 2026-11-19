@@ -1,43 +1,41 @@
 # ==============================================================================
-# File: indicators/pattern_similarity/engine.py
+# File: application/services/pattern_similarity/engine.py
 # ==============================================================================
 
 """
-Main Pattern Similarity Screening Engine.
-Orchestrates multi-timeframe scanning, resilient context scoring, cross-symbol matching,
-forward outcome analysis, and multi-timeframe consensus aggregation.
+Main Pattern Similarity Screening Engine (Application Layer).
+
+Orchestrates multi-timeframe scanning, resilient context scoring, cross-symbol
+matching & outcome weighting, and LLM verdict weight calibration.
 """
 
+from __future__ import annotations
+
 import asyncio
-import json
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .context_scorer import ContextScorer
-from .context_verifier import PatternContextVerifier
-from .feature_extractor import FeatureExtractor
-from .models import (
-    MarketContext,
+from monika.domain.indicators.pattern_similarity.models import (
     MultiTimeframeScreeningResult,
     PatternMatch,
+    PatternOutcome,
     SingleTimeframeResult,
 )
-from .normalizer import PriceNormalizer
-from .outcome_analyzer import OutcomeAnalyzer
-from .scanner import SimilarityScanner
+from monika.domain.indicators.pattern_similarity.normalizer import PriceNormalizer
+from monika.domain.indicators.pattern_similarity.outcome_analyzer import OutcomeAnalyzer
+from monika.domain.indicators.pattern_similarity.scanner import SimilarityScanner
+
+from .context_scorer import ContextScorer
+from .context_verifier import PatternContextVerifier
 
 logger = logging.getLogger("TradingAgent.PatternSimilarityEngine")
 
 
 class PatternSimilarityEngine:
-    """
-    Context-aware, multi-timeframe historical chart pattern similarity engine.
-    Finds historical patterns similar to current, scores macro context, and computes
-    a probabilistic outcome forecast.
-    """
+    """Context-aware, multi-timeframe historical chart pattern similarity engine."""
 
     DEFAULT_WINDOW_SIZES = {"D1": 40, "H4": 30, "H1": 24}
     DEFAULT_LOOKBACK_YEARS = {"D1": 4.0, "H4": 3.0, "H1": 1.5}
@@ -49,13 +47,11 @@ class PatternSimilarityEngine:
         self._data_port = data_port
 
         self.normalizer = PriceNormalizer()
-        self.feature_extractor = FeatureExtractor()
         self.scanner = SimilarityScanner()
         self.context_scorer = ContextScorer(session, self.settings, data_port=data_port)
         self.outcome_analyzer = OutcomeAnalyzer()
         self.context_verifier = PatternContextVerifier(self.settings, data_port=data_port)
 
-        # Config extraction
         ps_cfg = self.settings.get("pattern_similarity", {})
         self.enabled = ps_cfg.get("enabled", True)
         self.top_k = ps_cfg.get("top_k", 20)
@@ -81,30 +77,28 @@ class PatternSimilarityEngine:
         timeframes: Optional[List[str]] = None,
         llm_client: Optional[Any] = None,
     ) -> MultiTimeframeScreeningResult:
-        """
-        Executes end-to-end multi-timeframe pattern similarity screening for a symbol.
-        """
+        """Executes end-to-end multi-timeframe pattern similarity screening for a symbol."""
         if not self.enabled:
             return MultiTimeframeScreeningResult.empty(symbol)
 
         tfs = timeframes or ["D1", "H4", "H1"]
         per_tf_results: Dict[str, SingleTimeframeResult] = {}
+        per_tf_outcomes: Dict[str, List[PatternOutcome]] = {}
+        current_bars_by_tf: Dict[str, Optional[np.ndarray]] = {}
 
-        # 1. Screen each timeframe independently
         for tf in tfs:
-            tf_res = await self._screen_single_tf(symbol, tf)
+            tf_res, tf_outcomes, cur_bars = await self._screen_single_tf(symbol, tf)
             per_tf_results[tf] = tf_res
+            per_tf_outcomes[tf] = tf_outcomes
+            current_bars_by_tf[tf] = cur_bars
 
-        # 2. Add cross-symbol bonus matches if primary has few matches
         if self.cross_symbol_enabled:
-            await self._add_cross_symbol_matches(symbol, per_tf_results)
+            await self._add_cross_symbol_matches(symbol, per_tf_results, per_tf_outcomes, current_bars_by_tf)
 
-        # 3. Aggregate multi-timeframe consensus
         aggregated = self._aggregate_multi_tf(symbol, per_tf_results)
 
-        # 4. Optional LLM context verification for top matches
         if self.llm_context_verify and aggregated.has_significant_results():
-            await self._verify_contexts_with_llm(symbol, aggregated, llm_client)
+            await self._verify_contexts_with_llm(symbol, aggregated, per_tf_outcomes, llm_client)
 
         return aggregated
 
@@ -115,10 +109,7 @@ class PatternSimilarityEngine:
         timeframe: str = "D1",
         window_size: int = 30,
     ) -> str:
-        """Compare current market pattern against an exact historical date window (Q044)."""
-        from datetime import timezone
-
-        import numpy as np
+        """Compare current market pattern against an exact historical date window."""
         from dateutil import parser
 
         port = self._get_data_port()
@@ -147,15 +138,15 @@ class PatternSimilarityEngine:
         cur_closes = np.array([float(b["close"]) for b in cur_bars])
         hist_closes = np.array([float(b["close"]) for b in hist_bars])
 
-        cur_norm = (cur_closes - np.mean(cur_closes)) / (np.std(cur_closes) + 1e-8)
-        hist_norm = (hist_closes - np.mean(hist_closes)) / (np.std(hist_closes) + 1e-8)
+        cur_norm = PriceNormalizer.z_normalize(cur_closes)
+        hist_norm = PriceNormalizer.z_normalize(hist_closes)
 
-        corr = float(np.corrcoef(cur_norm, hist_norm)[0, 1])
+        corr = float(np.corrcoef(cur_norm, hist_norm)[0, 1]) if np.std(cur_norm) > 0 and np.std(hist_norm) > 0 else 0.0
         eucl_dist = float(np.linalg.norm(cur_norm - hist_norm))
         similarity_score = max(0.0, 1.0 - (eucl_dist / (np.sqrt(len(cur_norm)) * 2)))
 
-        cur_ret = ((cur_closes[-1] - cur_closes[0]) / cur_closes[0]) * 100.0
-        hist_ret = ((hist_closes[-1] - hist_closes[0]) / hist_closes[0]) * 100.0
+        cur_ret = ((cur_closes[-1] - cur_closes[0]) / max(abs(cur_closes[0]), 1e-12)) * 100.0
+        hist_ret = ((hist_closes[-1] - hist_closes[0]) / max(abs(hist_closes[0]), 1e-12)) * 100.0
 
         return (
             f"=== Pattern Comparison: {symbol} ({timeframe}) ===\n"
@@ -167,22 +158,21 @@ class PatternSimilarityEngine:
             f"Interpretation: {'High Structural Match' if corr > 0.7 else ('Moderate Resemblance' if corr > 0.4 else 'Low / Divergent Structure')}"
         )
 
-    async def _screen_single_tf(self, symbol: str, timeframe: str) -> SingleTimeframeResult:
-        """Screens a single timeframe for similar patterns."""
+    async def _screen_single_tf(
+        self, symbol: str, timeframe: str
+    ) -> Tuple[SingleTimeframeResult, List[PatternOutcome], Optional[np.ndarray]]:
+        """Screen a single timeframe and return result, full outcomes, and cached current_bars."""
         w_size = int(self.window_sizes.get(timeframe, self.DEFAULT_WINDOW_SIZES.get(timeframe, 30)))
         lb_years = float(self.lookback_years.get(timeframe, self.DEFAULT_LOOKBACK_YEARS.get(timeframe, 2.0)))
 
-        # Fetch recent current bars
         current_bars = await self._fetch_recent_bars(symbol, timeframe, w_size)
         if current_bars is None or len(current_bars) < w_size:
-            return SingleTimeframeResult.empty(timeframe)
+            return SingleTimeframeResult.empty(timeframe), [], current_bars
 
-        # Fetch historical bar archive
         historical_bars = await self._fetch_historical_bars(symbol, timeframe, lb_years)
         if historical_bars is None or len(historical_bars) < w_size * 2:
-            return SingleTimeframeResult.empty(timeframe)
+            return SingleTimeframeResult.empty(timeframe), [], current_bars
 
-        # Run vectorized pattern matching in thread pool (CPU bound)
         matches = await asyncio.to_thread(
             self.scanner.find_similar_patterns,
             current_bars,
@@ -192,11 +182,9 @@ class PatternSimilarityEngine:
             self.min_similarity,
             "euclidean",
         )
-
         if not matches:
-            return SingleTimeframeResult.empty(timeframe)
+            return SingleTimeframeResult.empty(timeframe), [], current_bars
 
-        # Resilient context scoring
         await self.context_scorer.score_matches(
             matches=matches,
             symbol=symbol,
@@ -204,47 +192,60 @@ class PatternSimilarityEngine:
             historical_bars=historical_bars,
         )
 
-        # Analyze forward outcomes
         outcomes = self.outcome_analyzer.analyze_outcomes(
             matches=matches,
             historical_bars=historical_bars,
             timeframe=timeframe,
         )
-
-        # Aggregate context-weighted statistics
         stats = self.outcome_analyzer.compute_context_weighted_statistics(
             outcomes=outcomes,
             min_matches=self.min_matches,
             significance_threshold=0.10,
         )
 
-        avg_sim = float(np.mean([m.similarity for m in matches])) if matches else 0.0
+        avg_sim = float(np.mean([m.similarity for m in matches]))
         sorted_outcomes = sorted(outcomes, key=lambda o: o.match.similarity, reverse=True)[:5] if outcomes else []
 
-        return SingleTimeframeResult(
-            timeframe=timeframe,
-            statistics=stats,
-            top_matches=sorted(matches, key=lambda m: m.similarity, reverse=True)[:5],
-            top_outcomes=sorted_outcomes,
-            avg_similarity=avg_sim,
+        return (
+            SingleTimeframeResult(
+                timeframe=timeframe,
+                statistics=stats,
+                top_matches=sorted(matches, key=lambda m: m.similarity, reverse=True)[:5],
+                top_outcomes=sorted_outcomes,
+                avg_similarity=avg_sim,
+            ),
+            outcomes,
+            current_bars,
         )
 
-    async def _add_cross_symbol_matches(self, primary_symbol: str, per_tf: Dict[str, SingleTimeframeResult]) -> None:
-        """Injects cross-symbol matches with 0.5x weight when same-symbol has few matches."""
+    async def _add_cross_symbol_matches(
+        self,
+        primary_symbol: str,
+        per_tf: Dict[str, SingleTimeframeResult],
+        per_tf_outcomes: Dict[str, List[PatternOutcome]],
+        current_bars_by_tf: Dict[str, Optional[np.ndarray]],
+    ) -> None:
+        """Score & merge cross-symbol matches only for timeframes below min_matches."""
         universe = self.settings.get("trading", {}).get("asset_universe", [])
         other_symbols = [s for s in universe if s != primary_symbol][: self.cross_symbol_max_symbols]
+        if not other_symbols:
+            return
 
         for tf, res in per_tf.items():
-            if res.match_count >= self.top_k:
+            if res.match_count >= self.min_matches:
                 continue
 
-            needed = self.top_k - res.match_count
+            current_bars = current_bars_by_tf.get(tf)
             w_size = int(self.window_sizes.get(tf, 30))
-            lb_years = float(self.lookback_years.get(tf, 2.0))
-
-            current_bars = await self._fetch_recent_bars(primary_symbol, tf, w_size)
             if current_bars is None or len(current_bars) < w_size:
                 continue
+            lb_years = float(self.lookback_years.get(tf, 2.0))
+            needed = max(0, self.top_k - res.match_count)
+            if needed == 0:
+                continue
+
+            tf_outcomes = per_tf_outcomes.setdefault(tf, [])
+            added_any = False
 
             for other_sym in other_symbols:
                 other_hist = await self._fetch_historical_bars(other_sym, tf, lb_years)
@@ -257,15 +258,38 @@ class PatternSimilarityEngine:
                     other_hist,
                     w_size,
                     min(4, needed),
-                    self.min_similarity + 0.05,  # Higher threshold for cross-symbol
+                    self.min_similarity + 0.05,
                 )
+                if not cross_matches:
+                    continue
 
                 for m in cross_matches:
                     m.is_cross_symbol = True
                     m.source_symbol = other_sym
                     m.weight = self.cross_symbol_weight
 
+                await self.context_scorer.score_matches(
+                    matches=cross_matches,
+                    symbol=other_sym,
+                    timeframe=tf,
+                    historical_bars=other_hist,
+                )
+                cross_outcomes = self.outcome_analyzer.analyze_outcomes(
+                    matches=cross_matches,
+                    historical_bars=other_hist,
+                    timeframe=tf,
+                )
                 res.add_cross_symbol_matches(cross_matches)
+                tf_outcomes.extend(cross_outcomes)
+                added_any = True
+
+            if added_any and tf_outcomes:
+                res.statistics = self.outcome_analyzer.compute_context_weighted_statistics(
+                    outcomes=tf_outcomes,
+                    min_matches=self.min_matches,
+                    significance_threshold=0.10,
+                )
+                res.top_outcomes = sorted(tf_outcomes, key=lambda o: o.match.similarity, reverse=True)[:5]
 
     def _aggregate_multi_tf(
         self, symbol: str, per_tf: Dict[str, SingleTimeframeResult]
@@ -280,7 +304,6 @@ class PatternSimilarityEngine:
         for tf, res in per_tf.items():
             if not res.statistics.is_significant:
                 continue
-
             w = self.TF_WEIGHTS.get(tf, 0.25)
             weighted_bull += w * res.statistics.bullish_pct
             weighted_bear += w * res.statistics.bearish_pct
@@ -330,13 +353,14 @@ class PatternSimilarityEngine:
         self,
         symbol: str,
         result: MultiTimeframeScreeningResult,
+        per_tf_outcomes: Dict[str, List[PatternOutcome]],
         llm_client: Optional[Any],
     ) -> None:
-        """Invokes LLM context verifier on top matches."""
+        """Invoke LLM verifier on top matches and feed adjustment_factor back into weighted statistics."""
         if not llm_client:
             return
-
-        curr_ctx = self.context_scorer._current_context
+        top_tf = result.significant_timeframes[0] if result.significant_timeframes else "D1"
+        curr_ctx = self.context_scorer.get_cached_context(symbol=symbol, timeframe=top_tf)
         if not curr_ctx:
             return
 
@@ -351,9 +375,30 @@ class PatternSimilarityEngine:
             limit=3,
         )
         result.context_verdicts = verdicts
+        if not verdicts:
+            return
+
+        # Apply adjustment_factor weights back into matched PatternMatch objects and refresh stats
+        for v in verdicts:
+            v.match.weight = float(max(0.05, min(1.0, v.match.weight * v.adjustment_factor)))
+
+        for tf, tf_outcomes in per_tf_outcomes.items():
+            if tf in result.per_timeframe and tf_outcomes:
+                result.per_timeframe[tf].statistics = self.outcome_analyzer.compute_context_weighted_statistics(
+                    outcomes=tf_outcomes,
+                    min_matches=self.min_matches,
+                    significance_threshold=0.10,
+                )
+
+        refreshed = self._aggregate_multi_tf(symbol, result.per_timeframe)
+        result.overall_bias = refreshed.overall_bias
+        result.confidence = refreshed.confidence
+        result.consensus_bullish_pct = refreshed.consensus_bullish_pct
+        result.consensus_bearish_pct = refreshed.consensus_bearish_pct
+        result.has_timeframe_conflict = refreshed.has_timeframe_conflict
+        result.significant_timeframes = refreshed.significant_timeframes
 
     async def _fetch_recent_bars(self, symbol: str, timeframe: str, count: int) -> Optional[np.ndarray]:
-        """Fetch recent closed bars via PatternSimilarityDataPort."""
         port = self._get_data_port()
         if port is None:
             return None
@@ -374,7 +419,6 @@ class PatternSimilarityEngine:
         return np.array(data, dtype=float)
 
     async def _fetch_historical_bars(self, symbol: str, timeframe: str, lookback_years: float) -> Optional[np.ndarray]:
-        """Fetch historical price bars up to lookback_years via PatternSimilarityDataPort."""
         port = self._get_data_port()
         if port is None:
             return None

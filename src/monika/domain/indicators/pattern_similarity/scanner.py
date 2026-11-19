@@ -58,6 +58,7 @@ class SimilarityScanner:
         # Matches engine.py invariant: identical = 1.0, orthogonal = ~0.293, inverted = 0.0
         norm_dist = np.sqrt(np.sum(diff**2, axis=1)) / (2.0 * np.sqrt(window_size))
         similarities = np.clip(1.0 - norm_dist, 0.0, 1.0)
+        similarities = np.where(np.isfinite(similarities), similarities, 0.0)
 
         # -------------------------------------------------------------
         # Filters:
@@ -104,13 +105,15 @@ class SimilarityScanner:
         historical_bars: np.ndarray,
     ) -> List[PatternMatch]:
         """Greedily extracts the best non-overlapping pattern matches."""
-        sims = similarities.copy()
+        sims = np.where(np.isfinite(similarities), similarities, 0.0)
         matches: List[PatternMatch] = []
 
         while len(matches) < top_k:
+            if not np.any(sims >= 0.01):
+                break
             best_idx = int(np.argmax(sims))
             best_sim = float(sims[best_idx])
-            if best_sim < 0.01:
+            if not np.isfinite(best_sim) or best_sim < 0.01:
                 break
 
             match = PatternMatch(

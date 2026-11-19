@@ -560,8 +560,8 @@ async def test_conservative_and_aggressive_risk_llm_jev_mapping():
 @pytest.mark.asyncio
 async def test_context_verifier_jev_mapping():
     """Verify that PatternContextVerifier correctly processes Jev System One responses."""
-    from monika.domain.indicators.pattern_similarity.context_verifier import PatternContextVerifier, ContextVerdict
-    from monika.domain.indicators.pattern_similarity.models import PatternMatch, MarketContext
+    from monika.application.services.pattern_similarity.context_verifier import PatternContextVerifier
+    from monika.domain.indicators.pattern_similarity.models import ContextVerdict, MarketContext, PatternMatch
     from datetime import datetime, timezone
 
     verifier = PatternContextVerifier()

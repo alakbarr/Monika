@@ -22,11 +22,10 @@ from monika.domain.indicators.pattern_similarity.models import (
     PatternOutcome,
 )
 from monika.domain.indicators.pattern_similarity.normalizer import PriceNormalizer
-from monika.domain.indicators.pattern_similarity.feature_extractor import FeatureExtractor
 from monika.domain.indicators.pattern_similarity.scanner import SimilarityScanner
 from monika.domain.indicators.pattern_similarity.outcome_analyzer import OutcomeAnalyzer
-from monika.domain.indicators.pattern_similarity.context_scorer import ContextScorer
-from monika.domain.indicators.pattern_similarity.engine import PatternSimilarityEngine
+from monika.application.services.pattern_similarity.context_scorer import ContextScorer
+from monika.application.services.pattern_similarity.engine import PatternSimilarityEngine
 
 
 def generate_synthetic_ohlcv(
@@ -148,25 +147,47 @@ class TestSimilarityScanner:
 
 
 # ==============================================================================
-# 3. FeatureExtractor Tests
+# 3. Scanner NaN Resilience & Bearish Outcome Symmetry Tests
 # ==============================================================================
 
 
-class TestFeatureExtractor:
-    def test_feature_vector_extraction(self):
-        extractor = FeatureExtractor()
-        bars = generate_synthetic_ohlcv(n_bars=40, seed=789)
-        fv = extractor.extract(bars)
+class TestScannerAndOutcomeSymmetry:
+    def test_scanner_handles_nan_windows_without_false_argmax_match(self):
+        scanner = SimilarityScanner()
+        bars = generate_synthetic_ohlcv(n_bars=120, seed=101)
+        bars[20:45, 4] = np.nan
+        matches = scanner.find_similar_patterns(
+            current_bars=bars[-20:],
+            historical_bars=bars,
+            window_size=20,
+            top_k=5,
+            min_similarity=0.5,
+        )
+        for m in matches:
+            assert math.isfinite(m.similarity)
+            assert not (m.start_index <= 44 and m.end_index > 20)
 
-        assert isinstance(fv.trend_slope, float)
-        assert isinstance(fv.volatility_ratio, float)
-        assert 0.0 <= fv.range_position <= 1.0
-        assert 0.0 <= fv.body_ratio_mean <= 1.0
-        assert fv.swing_count >= 0
-
-        # Cosine similarity with self must be 1.0
-        sim = extractor.compute_feature_similarity(fv, fv)
-        assert np.isclose(sim, 1.0, atol=1e-5)
+    def test_outcome_analyzer_bearish_mfe_is_positive_favorable_excursion(self):
+        analyzer = OutcomeAnalyzer()
+        bars = generate_synthetic_ohlcv(n_bars=120, base_price=100.0, volatility=0.5, seed=7)
+        # Create strong downward trajectory starting at bar 40
+        bars[40:50, 1] = 100.0
+        bars[40:50, 2] = 101.0
+        bars[40:50, 3] = 90.0
+        bars[40:50, 4] = 92.0
+        match = PatternMatch(
+            start_index=20,
+            end_index=40,
+            similarity=0.9,
+            start_time=float(bars[20, 0]),
+            end_time=float(bars[39, 0]),
+        )
+        outcomes = analyzer.analyze_outcomes([match], bars, timeframe="H4")
+        assert len(outcomes) == 1
+        o = outcomes[0]
+        assert o.direction == "bearish"
+        assert o.mfe_atr > 0.0
+        assert o.mae_atr <= 0.0
 
 
 # ==============================================================================

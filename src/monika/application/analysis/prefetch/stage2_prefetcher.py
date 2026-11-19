@@ -1093,7 +1093,7 @@ Calling blocked tools wastes tokens on duplicate data and reduces analysis time 
             try:
                 ps_cfg = self.settings.get("pattern_similarity", {})
                 if ps_cfg.get("enabled", True) and ps_cfg.get("inject_to_prefetch", True):
-                    from monika.domain.indicators.pattern_similarity import PatternSimilarityEngine
+                    from monika.application.services.pattern_similarity import PatternSimilarityEngine
                     from monika.infrastructure.database.models import PatternScreeningCache
                     from monika.infrastructure.providers.llm_factory import resolve_task_client_or_fallback
 

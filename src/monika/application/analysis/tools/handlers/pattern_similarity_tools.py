@@ -50,7 +50,7 @@ class ScanPatternSimilarityHandler(ToolHandler):
             timeframes = [t.strip() for t in timeframes.split(",")]
 
         try:
-            from monika.domain.indicators.pattern_similarity import PatternSimilarityEngine
+            from monika.application.services.pattern_similarity import PatternSimilarityEngine
             from monika.infrastructure.providers.llm_factory import resolve_task_client_or_fallback
 
             settings = getattr(executor, "settings", {}) or {}

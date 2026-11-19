@@ -1,21 +1,28 @@
 # ==============================================================================
-# File: indicators/pattern_similarity/context_verifier.py
+# File: application/services/pattern_similarity/context_verifier.py
 # ==============================================================================
 
 """
-Dual-Engine LLM Context Verifier.
-Verifies macroeconomic context relevance for top pattern matches using:
-1. LLM Pre-Trained Historical Macro Memory (zero web query cost, instant).
-2. WebSearchService on-demand fallback with automatic MarketChronicle persistence.
+Dual-Engine LLM Context Verifier (Application Layer).
+
+Verifies macroeconomic context relevance concurrently via ``asyncio.TaskGroup``
+and ``PatternSimilarityDataPort`` without fabricating VIX scores.
 """
 
+from __future__ import annotations
+
 import asyncio
-import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 
-from .models import ContextVerdict, MarketContext, MultiTimeframeScreeningResult, PatternMatch
+from monika.domain.indicators.pattern_similarity.models import (
+    ContextVerdict,
+    MarketContext,
+    MultiTimeframeScreeningResult,
+    PatternMatch,
+)
 
 logger = logging.getLogger("TradingAgent.PatternContextVerifier")
 
@@ -30,7 +37,6 @@ VERDICT_JSON_SCHEMA = {
     },
     "required": ["relevance", "is_macro_driver_similar", "adjustment_factor", "verdict_reason"],
 }
-
 
 PATTERN_VERIFIER_SYSTEM_PROMPT = """You are Monika's Principal Macroeconomic Historian.
 Evaluate whether the macroeconomic drivers during a historical chart pattern match are truly comparable to the current market environment.
@@ -56,7 +62,7 @@ class PatternContextVerifier:
 HISTORICAL MATCH ATTRIBUTES:
 - Symbol: {symbol}
 - Pattern Shape Similarity: {similarity:.1%}
-- Historical Volatility Level: {hist_vix:.1f} ({hist_vix_cat})
+- Historical Volatility Level: {hist_vix} ({hist_vix_cat})
 - Historical USD Trend: {hist_dxy_trend}
 - Historical Asset Position: {hist_asset_trend}
 - Recorded Chronicle Context: {recorded_chronicle}
@@ -88,29 +94,34 @@ HISTORICAL MATCH ATTRIBUTES:
         web_search_enabled: bool = True,
         limit: int = 3,
     ) -> List[ContextVerdict]:
-        """Runs parallel LLM verification on top historical matches."""
+        """Run bounded concurrent LLM verification on top historical matches via asyncio.TaskGroup."""
         top_candidates = result.get_top_matches_across_timeframes(limit=limit)
         if not top_candidates or not llm_client:
             return []
 
-        valid_verdicts: List[ContextVerdict] = []
-        for match, tf in top_candidates:
-            try:
-                v = await self._verify_single_match(
-                    match=match,
-                    timeframe=tf,
-                    symbol=symbol,
-                    current_context=current_context,
-                    session=session,
-                    llm_client=llm_client,
-                    web_search_enabled=web_search_enabled,
-                )
-                if isinstance(v, ContextVerdict):
-                    valid_verdicts.append(v)
-            except Exception as v_err:
-                logger.debug(f"LLM context verification item failed: {v_err}")
+        sem = asyncio.Semaphore(3)
+        ordered_verdicts: List[Optional[ContextVerdict]] = [None] * len(top_candidates)
 
-        return valid_verdicts
+        async def _run_item(idx: int, match: PatternMatch, tf: str) -> None:
+            async with sem:
+                try:
+                    ordered_verdicts[idx] = await self._verify_single_match(
+                        match=match,
+                        timeframe=tf,
+                        symbol=symbol,
+                        current_context=current_context,
+                        session=session,
+                        llm_client=llm_client,
+                        web_search_enabled=web_search_enabled,
+                    )
+                except Exception as v_err:
+                    logger.debug("LLM context verification item %s failed: %s", idx, v_err)
+
+        async with asyncio.TaskGroup() as tg:
+            for idx, (match, tf) in enumerate(top_candidates):
+                tg.create_task(_run_item(idx, match, tf))
+
+        return [v for v in ordered_verdicts if isinstance(v, ContextVerdict)]
 
     async def _verify_single_match(
         self,
@@ -122,16 +133,18 @@ HISTORICAL MATCH ATTRIBUTES:
         llm_client: Any,
         web_search_enabled: bool,
     ) -> ContextVerdict:
-        """Verifies a single match via prompt injection."""
+        """Verifies a single historical match via grounded telemetry + LLM macro judgement."""
         match_dt = datetime.fromtimestamp(match.end_time, tz=timezone.utc)
         match_date_str = match_dt.strftime("%B %Y (%Y-%m-%d)")
 
-        # 1. Check existing MarketChronicle
         chronicle_text = await self._get_chronicle_text(session, match_dt)
-
-        # 2. Web search fallback if chronicle empty and enabled
         if not chronicle_text and web_search_enabled:
             chronicle_text = await self._search_and_cache_chronicle(session, symbol, match_dt)
+
+        hist_vix_str = (
+            f"{match.vix_level:.1f}" if match.vix_level is not None and math.isfinite(match.vix_level) else "Unrecorded"
+        )
+        hist_vix_cat = match.vix_category if match.vix_category != "unknown" else match.context_label
 
         prompt = self.PROMPT_TEMPLATE.format(
             current_date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
@@ -139,10 +152,10 @@ HISTORICAL MATCH ATTRIBUTES:
             match_date_str=match_date_str,
             symbol=symbol,
             similarity=match.similarity,
-            hist_vix=match.context_score * 30.0,
-            hist_vix_cat=match.context_label,
-            hist_dxy_trend=getattr(match, "dxy_trend", "Historical / Unrecorded (See Chronicle)"),
-            hist_asset_trend=getattr(match, "asset_trend", "Historical / Unrecorded"),
+            hist_vix=hist_vix_str,
+            hist_vix_cat=hist_vix_cat,
+            hist_dxy_trend=match.dxy_trend if match.dxy_trend != "unknown" else "Unrecorded (See Chronicle)",
+            hist_asset_trend=match.asset_trend if match.asset_trend != "unknown" else "Unrecorded",
             recorded_chronicle=chronicle_text or "None recorded",
         )
 
@@ -151,22 +164,18 @@ HISTORICAL MATCH ATTRIBUTES:
 
             jev_q = build_pattern_context_questions(symbol=symbol, match_date_str=match_date_str)
 
-            resp = await asyncio.wait_for(
-                llm_client.classify_json(
+            async with asyncio.timeout(12.0):
+                resp = await llm_client.classify_json(
                     prompt=prompt,
                     system_prompt=PATTERN_VERIFIER_SYSTEM_PROMPT,
                     schema=VERDICT_JSON_SCHEMA,
                     jev_questions=jev_q,
-                ),
-                timeout=12.0,
-            )
+                )
 
             if not resp or not isinstance(resp, dict):
                 raise ValueError("Empty or invalid response from context verifier")
 
-            relevance = resp.get("relevance", "medium")
-
-            # Handle Jev System One response mappings
+            relevance = str(resp.get("relevance", "medium"))
             if "adjustment_level" in resp or "_jev_model" in resp:
                 lvl = str(resp.get("adjustment_level", "standard_weight")).lower()
                 weight_map = {"full_weight": 1.0, "standard_weight": 0.8, "reduced_weight": 0.5, "minimal_weight": 0.2}
@@ -177,7 +186,7 @@ HISTORICAL MATCH ATTRIBUTES:
                 )
             else:
                 adj = float(resp.get("adjustment_factor", 0.8))
-                reason = resp.get("verdict_reason", "Verified against historical macro memory.")
+                reason = str(resp.get("verdict_reason", "Verified against historical macro memory."))
                 if resp.get("historical_context_summary"):
                     reason = f"{resp['historical_context_summary']} — {reason}"
 
@@ -187,8 +196,8 @@ HISTORICAL MATCH ATTRIBUTES:
                 reason=reason,
                 adjustment_factor=max(0.1, min(1.0, adj)),
             )
-        except Exception as e:
-            logger.debug(f"LLM classify_json failed for match {match_date_str}: {e}")
+        except Exception as exc:
+            logger.debug("LLM classify_json failed for match %s: %s", match_date_str, exc)
             return ContextVerdict(
                 match=match,
                 relevance="medium",
@@ -239,6 +248,6 @@ HISTORICAL MATCH ATTRIBUTES:
                     session=session,
                 )
                 return joined
-        except Exception as e:
-            logger.debug(f"Web search chronicle fallback skipped: {e}")
+        except Exception as exc:
+            logger.debug("Web search chronicle fallback skipped: %s", exc)
         return ""

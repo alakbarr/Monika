@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from monika.domain.execution.broker_plugin import InstrumentSpec
-from monika.domain.indicators.pattern_similarity.context_verifier import PatternContextVerifier
+from monika.application.services.pattern_similarity.context_verifier import PatternContextVerifier
 from monika.infrastructure.storage.crypto_audit_ledger import CryptoAuditLedger, LedgerCorruptionError
 from monika.domain.risk.portfolio_optimizer import PortfolioOptimizer
 

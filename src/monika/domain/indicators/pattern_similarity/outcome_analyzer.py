@@ -4,14 +4,19 @@
 
 """
 Forward price trajectory and outcome analyzer for historical pattern matches.
-Computes forward returns, MFE, MAE, directional bias, and binomial significance.
-Pure Python and NumPy implementation. Zero external statistical package dependencies.
+Computes forward returns, direction-aware MFE/MAE, directional bias, and
+two-sided binomial significance using SSOT ATR normalization.
 """
 
+from __future__ import annotations
+
 import math
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 import numpy as np
+import pandas as pd
+
+from monika.domain.indicators.classic import compute_atr
 
 from .models import OutcomeStatistics, PatternMatch, PatternOutcome
 
@@ -19,7 +24,6 @@ from .models import OutcomeStatistics, PatternMatch, PatternOutcome
 class OutcomeAnalyzer:
     """Evaluates what occurred after each matched historical chart pattern."""
 
-    # Forward horizon mapping in bars per timeframe
     FORWARD_HORIZONS = {
         "D1": {"1d": 1, "2d": 2, "5d": 5, "10d": 10},
         "H4": {"4h": 1, "8h": 2, "1d": 6, "2d": 12, "5d": 30},
@@ -35,7 +39,7 @@ class OutcomeAnalyzer:
     ) -> List[PatternOutcome]:
         """
         Calculates forward outcomes for all matches.
-        historical_bars: shape (N, 6) with columns [timestamp, O, H, L, C, V]
+        historical_bars: shape (N, 6) with columns [timestamp, O, H, L, C, V].
         """
         horizons = self.FORWARD_HORIZONS.get(timeframe, self.FORWARD_HORIZONS["H4"])
         max_horizon_bars = max(horizons.values())
@@ -44,39 +48,27 @@ class OutcomeAnalyzer:
 
         for match in matches:
             end_idx = match.end_index
-
-            # Skip match if there are insufficient forward bars to evaluate outcome
-            if end_idx + max_horizon_bars >= n_bars:
+            if end_idx + max_horizon_bars >= n_bars or end_idx <= 0 or end_idx >= n_bars:
                 continue
 
-            entry_price = float(historical_bars[end_idx, 1])  # Open of bar after pattern
-            if entry_price <= 1e-8:
+            entry_price = float(historical_bars[end_idx, 1])
+            if not math.isfinite(entry_price) or entry_price <= 1e-8:
                 continue
 
-            # Compute local ATR for normalization
-            atr_slice = historical_bars[max(0, end_idx - atr_period) : end_idx]
-            atr = self._compute_atr(atr_slice)
-            if atr <= 1e-8:
+            lookback_start = max(0, end_idx - max(atr_period * 3, atr_period + 2))
+            atr_slice = historical_bars[lookback_start:end_idx]
+            atr = self._compute_atr(atr_slice, period=atr_period)
+            if not math.isfinite(atr) or atr <= 1e-8:
                 continue
 
-            # Forward returns at each designated horizon
             forward_returns: Dict[str, float] = {}
             for h_label, h_bars in horizons.items():
                 target_idx = end_idx + h_bars
                 if target_idx < n_bars:
                     future_close = float(historical_bars[target_idx, 4])
-                    ret_atr = (future_close - entry_price) / atr
-                    forward_returns[h_label] = float(ret_atr)
+                    if math.isfinite(future_close):
+                        forward_returns[h_label] = float((future_close - entry_price) / atr)
 
-            # Max Favorable Excursion (MFE) & Max Adverse Excursion (MAE)
-            forward_slice = historical_bars[end_idx : end_idx + max_horizon_bars]
-            highs = forward_slice[:, 2].astype(float)
-            lows = forward_slice[:, 3].astype(float)
-
-            mfe = float((np.max(highs) - entry_price) / atr)
-            mae = float((np.min(lows) - entry_price) / atr)
-
-            # Directional classification based on primary 1-day (or equivalent) forward move
             ret_1d = forward_returns.get("1d", forward_returns.get("5d", 0.0))
             if ret_1d >= 0.25:
                 direction = "bullish"
@@ -84,6 +76,20 @@ class OutcomeAnalyzer:
                 direction = "bearish"
             else:
                 direction = "neutral"
+
+            forward_slice = historical_bars[end_idx : end_idx + max_horizon_bars]
+            highs = forward_slice[:, 2].astype(float)
+            lows = forward_slice[:, 3].astype(float)
+            if not (np.all(np.isfinite(highs)) and np.all(np.isfinite(lows))):
+                continue
+
+            # Direction-aware MFE (>= 0 favorable excursion) & MAE (<= 0 adverse excursion)
+            if direction == "bearish":
+                mfe = float(max(0.0, (entry_price - float(np.min(lows))) / atr))
+                mae = float(min(0.0, (entry_price - float(np.max(highs))) / atr))
+            else:
+                mfe = float(max(0.0, (float(np.max(highs)) - entry_price) / atr))
+                mae = float(min(0.0, (float(np.min(lows)) - entry_price) / atr))
 
             outcomes.append(
                 PatternOutcome(
@@ -106,8 +112,8 @@ class OutcomeAnalyzer:
         significance_threshold: float = 0.10,
     ) -> OutcomeStatistics:
         """
-        Aggregates outcomes into statistics using composite weights.
-        Composite weight = similarity * context_score * coverage_penalty * cross_symbol_weight.
+        Aggregates outcomes into statistics using composite weights:
+        similarity * context_score * coverage_penalty * cross_symbol_weight.
         """
         n = len(outcomes)
         if n < min_matches:
@@ -117,31 +123,31 @@ class OutcomeAnalyzer:
                 reason="insufficient_matches",
             )
 
-        weights = []
-        directions_arr = []
-        returns_1d = []
-        mfes = []
-        maes = []
+        weights_list: List[float] = []
+        directions_list: List[int] = []
+        returns_1d_list: List[float] = []
+        mfes_list: List[float] = []
+        maes_list: List[float] = []
 
         for o in outcomes:
             m = o.match
             cov_penalty = 1.0 if m.context_coverage >= 0.50 else 0.50
             w = max(0.01, m.similarity * m.context_score * cov_penalty * m.weight)
-            weights.append(w)
+            weights_list.append(w)
 
             dir_code = 1 if o.direction == "bullish" else (-1 if o.direction == "bearish" else 0)
-            directions_arr.append(dir_code)
-            returns_1d.append(o.forward_returns.get("1d", 0.0))
-            mfes.append(o.mfe_atr)
-            maes.append(abs(o.mae_atr))
+            directions_list.append(dir_code)
+            returns_1d_list.append(o.forward_returns.get("1d", 0.0))
+            mfes_list.append(o.mfe_atr)
+            maes_list.append(abs(o.mae_atr))
 
-        weights = np.array(weights, dtype=float)
+        weights = np.array(weights_list, dtype=float)
         weights /= np.sum(weights) + 1e-10
 
-        directions_arr = np.array(directions_arr)
-        returns_1d = np.array(returns_1d, dtype=float)
-        mfes = np.array(mfes, dtype=float)
-        maes = np.array(maes, dtype=float)
+        directions_arr = np.array(directions_list)
+        returns_1d = np.array(returns_1d_list, dtype=float)
+        mfes = np.array(mfes_list, dtype=float)
+        maes = np.array(maes_list, dtype=float)
 
         weighted_bull = float(np.sum(weights[directions_arr > 0]))
         weighted_bear = float(np.sum(weights[directions_arr < 0]))
@@ -151,19 +157,17 @@ class OutcomeAnalyzer:
         weighted_mfe = float(np.sum(weights * mfes))
         weighted_mae = float(np.sum(weights * maes))
 
-        # Pure Python Binomial Test on raw non-neutral directional counts
         bull_raw = int(np.sum(directions_arr > 0))
         bear_raw = int(np.sum(directions_arr < 0))
         dominant_count = max(bull_raw, bear_raw)
         total_directional = bull_raw + bear_raw
 
         if total_directional >= 4:
-            p_val = self._binomial_test(dominant_count, total_directional, p=0.5)
+            p_val = self._binomial_test(dominant_count, total_directional, p=0.5, two_sided=True)
         else:
             p_val = 1.0
 
         is_sig = (p_val <= significance_threshold) and (max(weighted_bull, weighted_bear) >= 0.60)
-
         if weighted_bull >= 0.60 and is_sig:
             bias = "bullish"
         elif weighted_bear >= 0.60 and is_sig:
@@ -171,11 +175,9 @@ class OutcomeAnalyzer:
         else:
             bias = "neutral"
 
-        # R-Multiple win rates
         win_1r = float(np.mean(mfes >= 1.0))
         win_2r = float(np.mean(mfes >= 2.0))
         win_3r = float(np.mean(mfes >= 3.0))
-
         implied_rr = float(weighted_mfe / (weighted_mae + 1e-6))
 
         return OutcomeStatistics(
@@ -198,40 +200,41 @@ class OutcomeAnalyzer:
         )
 
     @staticmethod
-    def _compute_atr(bars: np.ndarray) -> float:
-        """Computes true range average over a slice of bars."""
+    def _compute_atr(bars: np.ndarray, period: int = 14) -> float:
+        """Compute canonical Wilder ATR over a bar slice; fails closed (0.0) on insufficient/non-finite data."""
         if len(bars) < 2:
-            return 1.0
-        highs = bars[:, 2].astype(float)
-        lows = bars[:, 3].astype(float)
-        closes = bars[:, 4].astype(float)
-
-        tr = np.maximum(
-            highs[1:] - lows[1:], np.maximum(np.abs(highs[1:] - closes[:-1]), np.abs(lows[1:] - closes[:-1]))
-        )
-        return float(np.mean(tr)) if len(tr) > 0 else 1.0
+            return 0.0
+        highs = pd.Series(bars[:, 2], dtype=np.float64)
+        lows = pd.Series(bars[:, 3], dtype=np.float64)
+        closes = pd.Series(bars[:, 4], dtype=np.float64)
+        eff_period = min(period, len(bars) - 1)
+        if eff_period < 1:
+            return 0.0
+        atr_series = compute_atr(highs, lows, closes, period=eff_period)
+        valid = atr_series.dropna()
+        if valid.empty:
+            return 0.0
+        val = float(valid.iloc[-1])
+        return val if math.isfinite(val) and val > 0.0 else 0.0
 
     @staticmethod
-    def _binomial_test(k: int, n: int, p: float = 0.5) -> float:
+    def _binomial_test(k: int, n: int, p: float = 0.5, *, two_sided: bool = False) -> float:
         """
-        Pure Python one-sided Binomial Test: P(X >= k) under H0: p=0.5.
-        Exact combinatoric computation for n <= 30; normal approximation for n > 30.
+        Exact combinatoric Binomial Test under H0: p=0.5 (normal approx for n > 30).
+        Defaults to one-sided P(X >= k); set ``two_sided=True`` for two-tailed p-value.
         """
-        if k > n or n == 0:
-            return 1.0
-        if k <= 0:
+        if k > n or n == 0 or k <= 0:
             return 1.0
 
         if n <= 30:
-            # Exact sum of binomial probabilities
-            p_val = sum(math.comb(n, i) * (p**i) * ((1.0 - p) ** (n - i)) for i in range(k, n + 1))
-            return float(min(1.0, max(0.0, p_val)))
+            one_sided = sum(math.comb(n, i) * (p**i) * ((1.0 - p) ** (n - i)) for i in range(k, n + 1))
         else:
-            # Normal approximation with continuity correction
             mu = n * p
             sigma = math.sqrt(n * p * (1.0 - p))
             if sigma < 1e-8:
                 return 1.0
             z = (k - 0.5 - mu) / sigma
-            # Complementary error function approximation for standard normal tail: 0.5 * erfc(z / sqrt(2))
-            return float(0.5 * math.erfc(z / math.sqrt(2.0)))
+            one_sided = 0.5 * math.erfc(z / math.sqrt(2.0))
+
+        p_val = 2.0 * one_sided if two_sided else one_sided
+        return float(min(1.0, max(0.0, p_val)))

@@ -25,6 +25,10 @@ class PatternMatch:
     context_score: float = 0.5  # 0.0 - 1.0 (macro context match)
     context_coverage: float = 1.0  # Proportion of context dimensions available (0.0-1.0)
     context_label: str = "UNKNOWN"  # HIGH, MEDIUM, LOW, UNVERIFIED
+    vix_level: Optional[float] = None
+    vix_category: str = "unknown"
+    dxy_trend: str = "unknown"
+    asset_trend: str = "unknown"
     # Cross-symbol metrics
     is_cross_symbol: bool = False
     source_symbol: str = ""

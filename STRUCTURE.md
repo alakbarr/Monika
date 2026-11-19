@@ -282,6 +282,8 @@ Monika/
 │       │   │   │   ├── per_asset_stage.py
 │       │   │   │   └── preflight_gate.py
 │       │   │   ├── strategies/
+│       │   │   │   ├── catalog/
+│       │   │   │   │   └── synthesized_strategies.json
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── asia_brk_metals.py
 │       │   │   │   ├── asian_range_fade.py
@@ -859,7 +861,8 @@ Monika/
 │       │   │   ├── portfolio_service.py
 │       │   │   ├── system_status_service.py
 │       │   │   ├── technical_indicator_service.py
-│       │   │   └── trading_service.py
+│       │   │   ├── trading_service.py
+│       │   │   └── vector_factor_service.py
 │       │   ├── skills/
 │       │   │   ├── __init__.py
 │       │   │   ├── continuous_learning.py
@@ -1349,14 +1352,15 @@ Monika/
 │       │   │   │   └── vector_factor_engine.py
 │       │   │   ├── pattern_similarity/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── context_scorer.py
-│       │   │   │   ├── context_verifier.py
-│       │   │   │   ├── engine.py
-│       │   │   │   ├── feature_extractor.py
 │       │   │   │   ├── models.py
 │       │   │   │   ├── normalizer.py
 │       │   │   │   ├── outcome_analyzer.py
 │       │   │   │   └── scanner.py
+│       │   │   ├── primitives/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── cross_sectional.py
+│       │   │   │   ├── math_ops.py
+│       │   │   │   └── time_series.py
 │       │   │   ├── smc/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── advanced.py
@@ -1482,6 +1486,9 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── playwright_controller.py
 │       │   │   └── ssrf_proxy.py
+│       │   ├── catalogs/
+│       │   │   ├── __init__.py
+│       │   │   └── alpha_catalog_loader.py
 │       │   ├── credentials/
 │       │   │   ├── __init__.py
 │       │   │   ├── credential_pool.py
@@ -3313,4 +3320,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 307 | **Total Tracked Files**: 2976
+**Total Tracked Directories**: 310 | **Total Tracked Files**: 2980
