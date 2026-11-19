@@ -39,7 +39,7 @@ from monika.domain.risk.portfolio_optimizer import (
     DEFAULT_GROUP_MAP,
     DEFAULT_GROUP_CAPS,
 )
-from monika.domain.risk.crypto_audit_ledger import CryptoAuditLedger, LedgerTamperedError
+from monika.infrastructure.storage.crypto_audit_ledger import CryptoAuditLedger, LedgerTamperedError
 from monika.domain.risk.position_sizing import PositionSizer, DEFAULT_INSTRUMENTS
 from monika.domain.risk.portfolio_correlation_gate import _get_usd_directional_delta, GROUP_POSITION_LIMITS
 

@@ -468,7 +468,7 @@ def verify_module_6_governance_and_ledger() -> Dict[str, Any]:
     print("=" * 70)
 
     from monika.application.governance.run_manifest import RunManifestGenerator
-    from monika.domain.risk.crypto_audit_ledger import CryptographicAuditLedger
+    from monika.infrastructure.storage.crypto_audit_ledger import CryptographicAuditLedger
 
     # 6.1 Content-Addressed Run Manifest
     manifest = RunManifestGenerator.generate(

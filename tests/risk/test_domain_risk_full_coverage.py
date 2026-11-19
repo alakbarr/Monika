@@ -351,7 +351,11 @@ async def test_correlation_matrix_and_portfolio_correlation_gate_full_coverage()
 
 @pytest.mark.asyncio
 async def test_crypto_audit_ledger_and_execution_simulator_full_coverage(tmp_path: Path) -> None:
-    from monika.domain.risk.crypto_audit_ledger import CryptoAuditLedger, LedgerCorruptionError
+    from monika.infrastructure.storage.crypto_audit_ledger import (
+        CryptoAuditLedger,
+        LedgerCorruptionError,
+        LedgerLockError,
+    )
     from monika.domain.risk.execution_simulator import ExecutionSimulator
 
     # 1. CryptoAuditLedger branches
@@ -376,7 +380,8 @@ async def test_crypto_audit_ledger_and_execution_simulator_full_coverage(tmp_pat
     setattr(fake_msvcrt, "locking", MagicMock(side_effect=OSError("lock err")))
 
     with patch.dict(sys.modules, {"msvcrt": fake_msvcrt}), patch.object(sys, "platform", "win32"):
-        ledger_new.append("TEST_ACT_2", {"a": 2})
+        with pytest.raises(LedgerLockError):
+            ledger_new.append("TEST_ACT_2", {"a": 2})
 
     # Also test msvcrt unlock raising OSError
     call_cnt = 0
@@ -473,7 +478,7 @@ async def test_crypto_audit_ledger_and_execution_simulator_full_coverage(tmp_pat
 
 @pytest.mark.asyncio
 async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Path) -> None:
-    from monika.domain.risk.pending_action import (
+    from monika.infrastructure.storage.pending_action import (
         PendingAction,
         PendingActionManager,
         PendingActionStatus,
@@ -486,7 +491,7 @@ async def test_pending_action_and_portfolio_optimizer_full_coverage(tmp_path: Pa
 
     # 1. PendingAction & PendingActionManager branches
     pa = PendingAction.from_dict({"client_order_id": "c1", "status": "NOT_A_VALID_STATUS"})
-    assert pa.status == PendingActionStatus.UNCONFIRMED_DISPATCH
+    assert pa.status == PendingActionStatus.AMBIGUOUS_RECONCILE_REQUIRED
 
     store_dir = tmp_path / "pending_actions"
     store = PendingActionManager(base_dir=store_dir)
@@ -2385,7 +2390,7 @@ async def test_domain_risk_remaining_143_lines_coverage(tmp_path: Path) -> None:
     import pandas as pd
 
     from monika.domain.risk.approval_hub import ApprovalHub, get_approval_hub
-    from monika.domain.risk.crypto_audit_ledger import (
+    from monika.infrastructure.storage.crypto_audit_ledger import (
         GENESIS_PREV_HASH,
         CryptoAuditLedger,
         LedgerCorruptionError,

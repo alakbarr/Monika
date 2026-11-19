@@ -255,11 +255,10 @@ def test_infrastructure_layer_identity_and_parity():
 
     assert shim_ba.SimulatedBrokerAdapter is canon_ba.SimulatedBrokerAdapter
 
-    import monika.infrastructure.brokers.approval_transport as shim_at
     import monika.domain.risk.approval_transport as canon_at
 
-    assert shim_at.ApprovalTransport is canon_at.ApprovalTransport
-    assert shim_at.ApprovalRequestPayload is canon_at.ApprovalRequestPayload
+    assert hasattr(canon_at, "ApprovalTransport")
+    assert hasattr(canon_at, "ApprovalRequestPayload")
 
     # 3. LLM Providers identity
     import monika.infrastructure.providers.provider_registry as shim_pr

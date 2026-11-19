@@ -125,13 +125,14 @@ async def test_position_synchronizer_ea_heartbeat_guard():
 async def test_order_emulator_watermark_trailing():
     """Group 3: EX-14 - Trailing stop uses high_watermark (BUY) and low_watermark (SELL)."""
     emulator = ClientOrderEmulator(
+        on_sl_adjustment=AsyncMock(return_value={"success": True}),
         settings={
             "trailing_stop": {
                 "breakeven_atr_multiple": 1.0,
                 "trail_atr_multiple": 1.5,
                 "min_trail_step_atr": 0.2,
             }
-        }
+        },
     )
 
     buy_pos = TrackedPosition(

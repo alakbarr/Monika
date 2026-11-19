@@ -444,9 +444,14 @@ async def test_db15_risk_gate_no_duplicate_pair_group():
 
     # 2. DB positions test with pair_group_id
     mock_session = create_mock_async_session()
-    # Mock no pending order, no conflict outside pair group, and 1 existing leg inside group
-    res_pending = MagicMock()
-    res_pending.scalar_one_or_none.return_value = None
+    res_open_count = MagicMock()
+    res_open_count.scalar_one_or_none.return_value = 1
+
+    res_pending_count = MagicMock()
+    res_pending_count.scalar_one_or_none.return_value = 0
+
+    res_pending_rows = MagicMock()
+    res_pending_rows.all.return_value = []
 
     res_conflict = MagicMock()
     res_conflict.scalar_one_or_none.return_value = None  # No outside position
@@ -454,7 +459,19 @@ async def test_db15_risk_gate_no_duplicate_pair_group():
     res_group_count = MagicMock()
     res_group_count.scalar_one_or_none.return_value = 1  # 1 leg already exists in group
 
-    mock_session.execute = AsyncMock(side_effect=[res_pending, res_conflict, res_group_count])
+    res_existing_rows = MagicMock()
+    res_existing_rows.all.return_value = []
+
+    mock_session.execute = AsyncMock(
+        side_effect=[
+            res_open_count,
+            res_pending_count,
+            res_pending_rows,
+            res_conflict,
+            res_group_count,
+            res_existing_rows,
+        ]
+    )
 
     ok, msg = await gate._check_no_duplicate(mock_session, symbol="XAUUSD", pair_group_id="tranche_123")
     assert ok is True

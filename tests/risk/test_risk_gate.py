@@ -393,7 +393,8 @@ class TestRiskGate:
         with patch("monika.infrastructure.brokers.mt5_client.get_mt5_client") as mock_gmc:
             mock_gmc.return_value = None
             state = await get_current_risk_state(mock_session, settings)
-            assert state["current_drawdown_pct"] == 0.8
+            assert state["current_drawdown_usd"] == 0.8
+            assert state["current_drawdown_pct"] == 0.01
             assert state["is_trading_paused"] is False
             assert state["open_positions_count"] == 2
             assert state["status"] == "normal"

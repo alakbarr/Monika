@@ -26,7 +26,7 @@ from monika.interfaces.gateway.webhook_ingress import (
     WebhookSignatureVerifier,
 )
 from monika.interfaces.gateway.acp_server import AcpServer
-from monika.infrastructure.brokers.approval_transport import (
+from monika.domain.risk.approval_transport import (
     ApprovalDecisionPayload,
     ApprovalRequestPayload,
     ApprovalTransport,

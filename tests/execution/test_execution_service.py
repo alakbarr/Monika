@@ -595,5 +595,9 @@ class TestExecutionService:
 
         assert res["success"] is True
         assert svc.effect_gate.is_aborted is False
-        svc.gate.resume_trading.assert_awaited_once_with(mock_session)
+        svc.gate.resume_trading.assert_awaited_once_with(
+            mock_session,
+            allow_clear_emergency=True,
+            clear_disk_flag=True,
+        )
         assert cfg_kill.value == "false"

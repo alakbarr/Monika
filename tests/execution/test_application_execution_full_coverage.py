@@ -1739,7 +1739,9 @@ async def test_analysis_executor_preflight_submission_full_coverage() -> None:
 
         # 3c. Symbol open position already exists pre-MT5 recheck
         r_sym_open = await svc._submit_and_record_order(
-            _FakeSession(scalar_vals=[None, 999]), _make_analysis(id=3003), ctx
+            _FakeSession(scalar_vals=[None], rows_list=[[], [(999, None, "buy", "llm")]]),
+            _make_analysis(id=3003),
+            ctx,
         )
         assert r_sym_open.executed is False
 
