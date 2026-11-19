@@ -494,11 +494,6 @@ def test_agent_and_graph_layer_identity_and_parity():
 
     assert shim_sqcp.SqliteCheckpointSaver is canon_sqcp.SqliteCheckpointSaver
 
-    import monika.infrastructure.graph.checkpointers.dual_checkpointer as shim_dcp
-    import monika.infrastructure.graph.checkpointers.dual_checkpointer as canon_dcp
-
-    assert shim_dcp.DualCheckpointSaver is canon_dcp.DualCheckpointSaver
-
 
 def test_analysis_core_framework_identity_and_parity():
     """Verify PR-6b analysis core framework shims preserve exact object identity and runtime contracts."""
