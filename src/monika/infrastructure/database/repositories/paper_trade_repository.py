@@ -61,6 +61,8 @@ class SqlAlchemyPaperTradeRepository(PaperTradeRepositoryPort):
             entry_price=entry_price,
             stop_loss=stop_loss,
             take_profit=take_profit,
+            initial_stop_loss=stop_loss,
+            initial_risk_pct=risk_pct,
             risk_pct=risk_pct,
             analysis_id=analysis_id,
             stated_entry_price=stated_entry_price or entry_price,

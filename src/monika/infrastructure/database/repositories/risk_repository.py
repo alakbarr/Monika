@@ -192,11 +192,16 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 positions_list.append(_pos_dict(p, paper_flag=bool(getattr(p, "is_paper", False))))
             return positions_list
         if is_paper:
+            seen_analysis_keys: set[tuple[str, int]] = set()
             p_res = await session.execute(select(PaperTradeRecord).where(PaperTradeRecord.status == "open"))
             for p in p_res.scalars().all():
+                aid = getattr(p, "analysis_id", None)
+                if aid is not None:
+                    seen_analysis_keys.add((str(p.symbol or "").upper(), int(aid)))
                 positions_list.append(
                     {
                         "id": p.id,
+                        "analysis_id": aid,
                         "symbol": p.symbol,
                         "direction": p.direction,
                         "volume": getattr(p, "requested_lot", None),
@@ -219,6 +224,9 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 oid = getattr(p, "order_id", None)
                 if oid is not None:
                     seen_order_ids.add(oid)
+                pos_aid = getattr(p, "analysis_id", None)
+                if pos_aid is not None and (str(p.symbol or "").upper(), int(pos_aid)) in seen_analysis_keys:
+                    continue
                 positions_list.append(_pos_dict(p, paper_flag=True))
         else:
             pos_res = await session.execute(
@@ -714,11 +722,9 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
             "date": getattr(st, "date", None),
             "daily_pnl": float(getattr(st, "daily_pnl", 0.0) or 0.0),
             "current_drawdown": float(getattr(st, "current_drawdown", 0.0) or 0.0),
+            "starting_equity": getattr(st, "starting_equity", None),
             "trading_paused": getattr(st, "trading_paused", False),
-            "circuit_breaker_active": getattr(st, "circuit_breaker_active", False),
-            "daily_drawdown_pct": getattr(st, "daily_drawdown_pct", 0.0),
-            "active_positions_count": getattr(st, "active_positions_count", 0),
-            "loss_streak_count": getattr(st, "loss_streak_count", 0),
+            "daily_drawdown_pct": getattr(st, "daily_drawdown_pct", None),
             "reason": getattr(st, "reason", None),
             "unpause_at": getattr(st, "unpause_at", None),
         }
@@ -762,15 +768,11 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
         await self._run_write(session, lambda s: self._set_sys_config(s, key, value))
 
     async def _set_sys_config(self, session: AsyncSession, key: str, value: Any) -> None:
-        stmt = select(SystemConfig).where(SystemConfig.key == key)
-        res = await session.execute(stmt)
-        cfg = res.scalar_one_or_none()
-        if cfg:
-            cfg.value = value
-            cfg.updated_at = clock.now()
-        else:
-            cfg = SystemConfig(key=key, value=value, updated_at=clock.now())
-            session.add(cfg)
+        await SystemConfig.upsert(
+            session,
+            key=key,
+            value=str(value) if value is not None else None,
+        )
         await session.flush()
 
     async def get_conflicting_order(
@@ -1130,7 +1132,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 state.trading_paused = False
                 state.reason = None
                 state.unpause_at = None
-            target_keys = clear_keys or ("manual_trading_paused", "kill_switch", "trading_paused", "system_paused")
+            target_keys = clear_keys or ("manual_trading_paused", "trading_paused", "system_paused")
             cfgs = (
                 (await session.execute(select(SystemConfig).where(SystemConfig.key.in_(target_keys)))).scalars().all()
             )
@@ -1249,7 +1251,7 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
         return await self._run_read(session, lambda s: self._query_macro_regime_inputs(s, eod_cutoff))
 
     async def _query_macro_regime_inputs(self, session: AsyncSession, eod_cutoff: datetime) -> Dict[str, Any]:
-        dxy_val = 100.0
+        dxy_val: Optional[float] = None
         dxy_row = (
             await session.execute(
                 select(DXYData).where(DXYData.date <= eod_cutoff).order_by(DXYData.date.desc()).limit(1)
@@ -1565,29 +1567,71 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
                 "accounting_status": t.accounting_status,
             }
 
+        open_symbols = {p.symbol for p in open_papers if getattr(p, "symbol", None)}
+        latest_prices_by_sym: Dict[str, float] = {}
+        if open_symbols:
+            latest_ts_subq = (
+                select(
+                    PriceOHLCV.symbol.label("sym"),
+                    PriceOHLCV.timeframe.label("tf"),
+                    func.max(PriceOHLCV.timestamp).label("max_ts"),
+                )
+                .where(
+                    PriceOHLCV.symbol.in_(open_symbols),
+                    PriceOHLCV.timeframe.in_(("M15", "H1", "H4", "D1")),
+                    PriceOHLCV.timestamp <= now,
+                )
+                .group_by(PriceOHLCV.symbol, PriceOHLCV.timeframe)
+                .subquery()
+            )
+            price_rows = (
+                await session.execute(
+                    select(PriceOHLCV.symbol, PriceOHLCV.timeframe, PriceOHLCV.close).join(
+                        latest_ts_subq,
+                        (PriceOHLCV.symbol == latest_ts_subq.c.sym)
+                        & (PriceOHLCV.timeframe == latest_ts_subq.c.tf)
+                        & (PriceOHLCV.timestamp == latest_ts_subq.c.max_ts),
+                    )
+                )
+            ).all()
+            sym_tf_map: Dict[Tuple[str, str], float] = {}
+            for row in price_rows:
+                try:
+                    sym, tf, close_val = row
+                except TypeError, ValueError:
+                    continue
+                if isinstance(sym, str) and isinstance(tf, str) and close_val is not None:
+                    sym_tf_map[(sym, tf)] = float(close_val)
+            for sym in open_symbols:
+                for tf_cand in ("M15", "H1", "H4", "D1"):
+                    if (sym, tf_cand) in sym_tf_map:
+                        latest_prices_by_sym[sym] = sym_tf_map[(sym, tf_cand)]
+                        break
+
+        missing_aids = {
+            int(p.analysis_id) for p in open_papers if p.initial_stop_loss is None and p.analysis_id is not None
+        }
+        analysis_sl_by_id: Dict[int, float] = {}
+        if missing_aids:
+            sl_rows = (
+                await session.execute(
+                    select(AssetAnalysis.id, AssetAnalysis.stop_loss).where(AssetAnalysis.id.in_(missing_aids))
+                )
+            ).all()
+            for row in sl_rows:
+                try:
+                    aid, sl_val = row
+                except TypeError, ValueError:
+                    continue
+                if isinstance(aid, int) and sl_val is not None:
+                    analysis_sl_by_id[aid] = float(sl_val)
+
         open_serialized: List[Dict[str, Any]] = []
         for paper in open_papers:
-            last_price: Optional[float] = None
-            for tf_cand in ("M15", "H1", "H4", "D1"):
-                row_close = (
-                    await session.execute(
-                        select(PriceOHLCV.close)
-                        .where(PriceOHLCV.symbol == paper.symbol)
-                        .where(PriceOHLCV.timeframe == tf_cand)
-                        .where(PriceOHLCV.timestamp <= now)
-                        .order_by(PriceOHLCV.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-                if row_close is not None:
-                    last_price = float(row_close)
-                    break
-
+            last_price = latest_prices_by_sym.get(paper.symbol)
             anchor = paper.initial_stop_loss
-            if anchor is None and paper.analysis_id:
-                anchor = (
-                    await session.execute(select(AssetAnalysis.stop_loss).where(AssetAnalysis.id == paper.analysis_id))
-                ).scalar_one_or_none()
+            if anchor is None and paper.analysis_id is not None:
+                anchor = analysis_sl_by_id.get(int(paper.analysis_id))
 
             open_serialized.append(
                 {
@@ -1911,22 +1955,30 @@ class SqlAlchemyRiskRepository(RiskRepositoryPort):
         if state.daily_pnl < float(state.current_drawdown or 0.0):
             state.current_drawdown = state.daily_pnl
 
-        drawdown_pct = (
-            (abs(state.current_drawdown) / equity * 100.0)
-            if (equity is not None and equity > 0 and state.current_drawdown < 0)
-            else 0.0
-        )
         newly_paused = False
-        if drawdown_pct >= max_daily_drawdown_pct and not state.trading_paused:
-            state.trading_paused = True
-            state.reason = f"Auto-paused: daily drawdown {drawdown_pct:.2f}% >= limit {max_daily_drawdown_pct}%"
-            newly_paused = True
+        drawdown_pct: Optional[float]
+        if equity is None or not math.isfinite(equity) or equity <= 0:
+            drawdown_pct = None
+            if not state.trading_paused:
+                state.trading_paused = True
+                state.reason = "Auto-paused: missing/non-positive equity (fail-closed)"
+                newly_paused = True
+        else:
+            if getattr(state, "starting_equity", None) is None:
+                state.starting_equity = float(equity)
+            drawdown_pct = (
+                (abs(float(state.current_drawdown)) / float(equity) * 100.0) if state.current_drawdown < 0 else 0.0
+            )
+            if drawdown_pct >= max_daily_drawdown_pct and not state.trading_paused:
+                state.trading_paused = True
+                state.reason = f"Auto-paused: daily drawdown {drawdown_pct:.2f}% >= limit {max_daily_drawdown_pct}%"
+                newly_paused = True
 
         await session.flush()
         return {
             "daily_pnl": float(state.daily_pnl),
             "current_drawdown": float(state.current_drawdown),
-            "drawdown_pct": float(drawdown_pct),
+            "drawdown_pct": drawdown_pct,
             "newly_paused": newly_paused,
             "reason": state.reason,
         }

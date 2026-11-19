@@ -16,7 +16,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, TypeVar
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
@@ -163,10 +163,15 @@ class SqlAlchemyPatternSimilarityRepository(PatternSimilarityDataPort):
         end_date: datetime,
         limit: int,
     ) -> List[Dict[str, Any]]:
+        severity_rank = case(
+            {"critical": 4, "high": 3, "medium": 2, "low": 1},
+            value=func.lower(MarketChronicle.severity),
+            else_=0,
+        )
         stmt = (
             select(MarketChronicle)
             .where(MarketChronicle.event_date.between(start_date, end_date))
-            .order_by(desc(MarketChronicle.severity))
+            .order_by(desc(severity_rank), desc(MarketChronicle.event_date))
             .limit(limit)
         )
         rows = (await session.execute(stmt)).scalars().all()
@@ -272,8 +277,10 @@ class SqlAlchemyPatternSimilarityRepository(PatternSimilarityDataPort):
                 PriceOHLCV.symbol == symbol,
                 PriceOHLCV.timeframe == timeframe,
             )
+            if until is not None:
+                stmt_max = stmt_max.where(PriceOHLCV.timestamp <= until)
             max_ts_val = (await session.execute(stmt_max)).scalar()
-            ref_time = max_ts_val if max_ts_val else clock.now()
+            ref_time = max_ts_val if max_ts_val else (until if until is not None else clock.now())
             eff_since = ref_time - timedelta(days=int(lookback_years * 365))
 
         stmt = select(PriceOHLCV).where(PriceOHLCV.symbol == symbol, PriceOHLCV.timeframe == timeframe)

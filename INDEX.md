@@ -12131,6 +12131,14 @@
   - `class EconomicCalendar(Base)`: Kalender ekonomi (rilis data makro).
   - `class NewsClassificationOutcome(Base)`: Hasil verifikasi dan evaluasi klasifikasi dampak berita terhadap price action.
 
+#### `numeric_sync.py` - *Authoritative Bidirectional Numeric Dual-Write Engine (42 Columns / 8 Tables).*
+- **Path**: [`src/monika/infrastructure/database/domain_models/numeric_sync.py`](src/monika/infrastructure/database/domain_models/numeric_sync.py)
+- **Top-Level Functions**:
+  - `to_safe_decimal(val: Any, precision: int, scale: int, ...) -> Optional[Decimal]`: Convert a scalar value to a quantized ``Decimal(precision, scale)`` safely.
+  - `register_numeric_sync_listener() -> None`: Idempotently attach the before_flush dual-write listener to SQLAlchemy Session.
+  - `enrich_numeric_mirror_dict(model: type, row: dict[str, Any]) -> dict[str, Any]`: Return a shallow copy of ``row`` with mirrored ``*_num`` / float columns populated
+  - `mirrored_update_columns(model: type, cols: list[str]) -> list[str]`: Extend explicit upsert update column list with any mirrored float/*_num peers.
+
 #### `system.py` - *System, session lineage, telemetry, scheduler, and operational state models.*
 - **Path**: [`src/monika/infrastructure/database/domain_models/system.py`](src/monika/infrastructure/database/domain_models/system.py)
 - **Classes**:
@@ -12343,6 +12351,12 @@
 - **Top-Level Functions**:
   - `upgrade() -> None`: Add multi-strategy attribution columns and rebuild scoped active unique indexes.
   - `downgrade() -> None`: Revert scoped unique indexes and drop strategy attribution columns.
+
+#### `0023_harden_schema_parity_and_64bit_tickets.py` - *harden_schema_parity_and_64bit_tickets*
+- **Path**: [`src/monika/infrastructure/database/migrations/versions/0023_harden_schema_parity_and_64bit_tickets.py`](src/monika/infrastructure/database/migrations/versions/0023_harden_schema_parity_and_64bit_tickets.py)
+- **Top-Level Functions**:
+  - `upgrade() -> None`: Apply 64-bit ticket widening, NUMERIC anti-overflow expansion, safety cols, and drift fixes.
+  - `downgrade() -> None`: Revert 0023 schema hardening safely (with 32-bit ticket overflow guard).
 
 #### `c83c5e451412_sync_schema_indexes_types_and_.py` - *sync_schema_indexes_types_and_constraints*
 - **Path**: [`src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py`](src/monika/infrastructure/database/migrations/versions/c83c5e451412_sync_schema_indexes_types_and_.py)

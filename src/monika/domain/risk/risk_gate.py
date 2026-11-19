@@ -1269,9 +1269,11 @@ class RiskGate(
 
         if session is not None and hasattr(session, "commit"):
             await session.commit()
+        raw_dd_pct = res.get("drawdown_pct")
+        dd_pct_str = f"{float(raw_dd_pct):.2f}%" if raw_dd_pct is not None else "UNKNOWN (fail-closed)"
         logger.info(
             f"RiskState updated: daily_pnl=${float(res.get('daily_pnl', 0.0)):.2f}, "
-            f"drawdown=${float(res.get('current_drawdown', 0.0)):.2f} ({float(res.get('drawdown_pct', 0.0)):.2f}%), "
+            f"drawdown=${float(res.get('current_drawdown', 0.0)):.2f} ({dd_pct_str}), "
             f"paused={bool(res.get('newly_paused', False))}"
         )
 

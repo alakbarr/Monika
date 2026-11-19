@@ -254,7 +254,9 @@ class PositionRepository(PositionRepositoryPort):
         limit: int = 50,
     ) -> Sequence[OrderEntity]:
         """Fetch pending or in-flight orders as domain entities."""
-        stmt = select(Order).where(Order.status.in_(["pending_submit", "intent_committed", "submitted", "accepted"]))
+        stmt = select(Order).where(
+            Order.status.in_(["pending_submit", "intent_committed", "submitted", "accepted", "partially_filled"])
+        )
         if symbol:
             stmt = stmt.where(Order.symbol == symbol.upper())
         stmt = stmt.order_by(Order.created_at.desc()).limit(limit)
@@ -365,6 +367,11 @@ class PositionRepository(PositionRepositoryPort):
 
     async def get_recent_order_executed_analysis_ids(self, limit: int = 500) -> Sequence[int]:
         """Fetch recent executed asset analysis IDs from orders."""
-        stmt = select(Order.analysis_id).where(Order.analysis_id.isnot(None)).order_by(Order.id.desc()).limit(limit)
+        stmt = (
+            select(Order.analysis_id)
+            .where(Order.analysis_id.isnot(None))
+            .order_by(Order.created_at.desc())
+            .limit(limit)
+        )
         res = await self.session.execute(stmt)
         return [int(aid) for aid in res.scalars().all() if aid is not None]

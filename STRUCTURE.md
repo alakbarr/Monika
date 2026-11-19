@@ -1592,6 +1592,7 @@ Monika/
 │       │   │   │   ├── market.py
 │       │   │   │   ├── memory.py
 │       │   │   │   ├── news.py
+│       │   │   │   ├── numeric_sync.py
 │       │   │   │   ├── system.py
 │       │   │   │   └── trading.py
 │       │   │   ├── migrations/
@@ -1618,6 +1619,7 @@ Monika/
 │       │   │   │   │   ├── 0020_add_session_stream_index.py
 │       │   │   │   │   ├── 0021_add_harness_experience_records.py
 │       │   │   │   │   ├── 0022_add_strategy_attribution_and_slot_scope.py
+│       │   │   │   │   ├── 0023_harden_schema_parity_and_64bit_tickets.py
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   └── c83c5e451412_sync_schema_indexes_types_and_.py
 │       │   │   │   ├── __init__.py
@@ -2502,12 +2504,14 @@ Monika/
 │   │   ├── test_hybrid_state.py
 │   │   ├── test_migration_0010_downgrade.py
 │   │   ├── test_models.py
+│   │   ├── test_numeric_dual_write.py
 │   │   ├── test_phase4_memory_and_cleanup.py
 │   │   ├── test_repositories.py
 │   │   ├── test_safe_bulk_upsert.py
 │   │   ├── test_schema_completeness_and_migrations.py
 │   │   ├── test_session_fts_and_rewind.py
 │   │   ├── test_sqlite_concurrency_fix.py
+│   │   ├── test_sqlite_engines_and_ops.py
 │   │   ├── test_unified_state_and_compression.py
 │   │   └── test_user_market_intel.py
 │   ├── deploy/
@@ -3340,4 +3344,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 313 | **Total Tracked Files**: 2997
+**Total Tracked Directories**: 313 | **Total Tracked Files**: 3001

@@ -347,23 +347,6 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
         try:
             eff_now = as_of or clock.now()
             eod_cutoff = clock.get_eod_cutoff(eff_now)
-            repo = self._resolve_risk_provider(session)
-            if repo is None:
-                return False, "macro_regime_check_failed: RiskDataProvider unavailable"
-            macro_inputs = await repo.get_macro_regime_inputs(eod_cutoff=eod_cutoff, session=session)
-            dxy_val = float(macro_inputs.get("dxy_val", 100.0))
-            real_yield_val = macro_inputs.get("real_yield_val")
-            nominal_yield_val = macro_inputs.get("nominal_yield_val")
-
-            dr_pos = getattr(proposal, "dealing_range_pos", None) or (
-                proposal.get("dealing_range_pos") if isinstance(proposal, dict) else None
-            )
-            tech_bias = getattr(proposal, "technical_bias", None) or (
-                proposal.get("technical_bias") if isinstance(proposal, dict) else None
-            )
-            conf_score = getattr(proposal, "confluence_score", None) or (
-                proposal.get("confluence_score") if isinstance(proposal, dict) else None
-            )
             _raw_pmeta = getattr(proposal, "metadata", None)
             p_meta: dict[str, Any] = _raw_pmeta if isinstance(_raw_pmeta, dict) else {}
             _raw_ptmeta = getattr(proposal, "_trade_meta", None)
@@ -388,10 +371,30 @@ class RiskMarketChecksMixin(_RiskGateMixinBase):
                     "london_gold_breakout",
                 )
             )
+            if macro_gate_exempt:
+                return True, f"Macro gate exempt for strategy {p_strat or 'exempt'}"
+
+            repo = self._resolve_risk_provider(session)
+            if repo is None:
+                return False, "macro_regime_check_failed: RiskDataProvider unavailable"
+            macro_inputs = await repo.get_macro_regime_inputs(eod_cutoff=eod_cutoff, session=session)
+            raw_dxy = macro_inputs.get("dxy_val")
+            dxy_val = float(raw_dxy) if raw_dxy is not None else float("nan")
+            real_yield_val = macro_inputs.get("real_yield_val")
+            nominal_yield_val = macro_inputs.get("nominal_yield_val")
+
+            dr_pos = getattr(proposal, "dealing_range_pos", None) or (
+                proposal.get("dealing_range_pos") if isinstance(proposal, dict) else None
+            )
+            tech_bias = getattr(proposal, "technical_bias", None) or (
+                proposal.get("technical_bias") if isinstance(proposal, dict) else None
+            )
+            conf_score = getattr(proposal, "confluence_score", None) or (
+                proposal.get("confluence_score") if isinstance(proposal, dict) else None
+            )
             macro_override = bool(
                 getattr(proposal, "macro_catalyst_override", False)
                 or (proposal.get("macro_catalyst_override") if isinstance(proposal, dict) else False)
-                or macro_gate_exempt
             )
 
             return RegimeClassifier.is_trade_allowed(

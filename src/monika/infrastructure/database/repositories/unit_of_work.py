@@ -31,7 +31,6 @@ from monika.domain.ports.repository import (
 from monika.domain.ports.unit_of_work import UnitOfWorkPort
 from monika.infrastructure.database.db import (
     _get_write_lock,
-    engine,
     get_engine,
     get_read_session,
     get_session,
@@ -166,7 +165,7 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
             if self._read_only:
                 self._session_ctx = get_read_session()
             else:
-                eng = engine if engine is not None else get_engine()
+                eng = get_engine()
                 dialect_name = getattr(getattr(eng, "dialect", None), "name", "").lower()
                 if "sqlite" in dialect_name:
                     lock = _get_write_lock()
@@ -197,7 +196,7 @@ class SqlAlchemyUnitOfWork(UnitOfWorkPort):
     ) -> None:
         """Exit transactional context manager with auto-rollback on exception and mutex release."""
         try:
-            if exc_type is not None:
+            if exc_type is not None and self._is_external_session:
                 await self.rollback()
         finally:
             self._positions = None

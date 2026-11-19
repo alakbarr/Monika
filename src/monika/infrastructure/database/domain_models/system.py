@@ -187,7 +187,7 @@ class SystemConfig(Base):
         from sqlalchemy import select
 
         bind = getattr(session, "bind", None) or (session.get_bind() if hasattr(session, "get_bind") else None)
-        dialect_name = getattr(getattr(bind, "dialect", None), "name", None) or "postgresql"
+        dialect_name = getattr(getattr(bind, "dialect", None), "name", None) or ""
         now = _utcnow()
         if dialect_name == "postgresql":
             from sqlalchemy.dialects.postgresql import insert as pg_insert
