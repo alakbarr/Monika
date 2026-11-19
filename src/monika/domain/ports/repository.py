@@ -286,6 +286,7 @@ class RiskRepositoryPort(RiskDataProviderProtocol, Protocol):
     async def get_open_exposure_positions(
         self,
         is_paper: Optional[bool] = None,
+        exclude_order_id: Optional[Any] = None,
         session: Any | None = None,
     ) -> list[dict[str, Any]]:
         """Return open exposure records combining Position, PaperTradeRecord, and in-flight Orders."""
@@ -493,6 +494,22 @@ class RiskRepositoryPort(RiskDataProviderProtocol, Protocol):
         session: Any | None = None,
     ) -> Optional[dict[str, Any]]:
         """Consume and delete one-shot risk_override from SystemConfig if present."""
+        ...
+
+    async def get_latest_vix_record(
+        self,
+        as_of: Optional[datetime] = None,
+        session: Any | None = None,
+    ) -> Optional[dict[str, Any]]:
+        """Return latest VIX close and timestamp on or before as_of."""
+        ...
+
+    async def count_open_positions(
+        self,
+        is_paper: Optional[bool] = None,
+        session: Any | None = None,
+    ) -> int:
+        """Count currently open Position rows optionally scoped by is_paper."""
         ...
 
 
