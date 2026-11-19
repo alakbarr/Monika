@@ -475,6 +475,7 @@ async def _check_trading_riskgate_e2e() -> AuditResult:
         free_margin=9500.0,
         spread_pips=1.2,
         confluence_score=16.0,
+        timestamp=market_open_ts,
     )
 
     try:
