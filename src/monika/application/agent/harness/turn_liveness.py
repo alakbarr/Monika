@@ -17,6 +17,8 @@ import logging
 import time
 from typing import Any, Callable, Optional
 
+_real_asyncio_sleep = asyncio.sleep
+
 logger = logging.getLogger("TradingAgent.Agent.Harness.TurnLiveness")
 
 
@@ -121,7 +123,7 @@ class TurnLivenessWatchdog:
             try:
                 t_before_mono = time.monotonic()
                 t_before_wall = time.time()
-                await asyncio.sleep(self.check_interval_seconds)
+                await _real_asyncio_sleep(self.check_interval_seconds)
                 now_mono = time.monotonic()
                 now_wall = time.time()
 

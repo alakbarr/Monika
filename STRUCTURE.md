@@ -43,14 +43,17 @@ Monika/
 │       │   │   │   ├── structured_output.py
 │       │   │   │   ├── subagent_coordinator.py
 │       │   │   │   ├── symbol_segment_planner.py
+│       │   │   │   ├── tool_batch_executor.py
 │       │   │   │   ├── tool_batch_planner.py
 │       │   │   │   ├── tool_repair.py
 │       │   │   │   ├── tool_scheduler.py
 │       │   │   │   ├── trade_stop_gates.py
+│       │   │   │   ├── turn_budget.py
 │       │   │   │   ├── turn_deliverables.py
 │       │   │   │   ├── turn_failure_diagnostics.py
 │       │   │   │   ├── turn_journal.py
 │       │   │   │   ├── turn_liveness.py
+│       │   │   │   ├── turn_state.py
 │       │   │   │   ├── turn_stop_auditor.py
 │       │   │   │   ├── turn_tool_pipeline.py
 │       │   │   │   ├── unified_agent_loop.py
@@ -3407,4 +3410,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3055
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3058

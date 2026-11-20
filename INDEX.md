@@ -4741,6 +4741,20 @@
     - `extract_symbol(tool_call: Dict[str, Any]) -> str` - *Extracts normalized uppercase asset symbol from tool call arguments, or 'GLOBAL'.*
     - `plan_segments(tool_calls: List[Dict[str, Any]]) -> List[Tuple[str, List[Dict[str, Any]]]]` - *Partitions tool calls into execution segments: ('parallel', [...]) or ('sequential', [...]).*
 
+#### `tool_batch_executor.py` - *Tool Batch Executor & Persist-Before-Execute Barrier.*
+- **Path**: [`src/monika/application/agent/harness/tool_batch_executor.py`](src/monika/application/agent/harness/tool_batch_executor.py)
+- **Classes**:
+  - `class ToolCallSpec`: Normalized tool call specification.
+  - `class ToolRoundVerdict`: Result of a single tool-calling round.
+  - `class PersistBeforeExecuteBarrier`: Invariant guard ensuring database/session persistence completes before tool execution.
+    - `async persist_or_abort(persist_callback: Optional[Callable[[List[Dict[str, Any]]], Awaitable[bool]]], calls: List[ToolCallSpec], metadata: Optional[Dict[str, Any]]) -> Tuple[bool, Optional[str]]`
+  - `class EStopGuardCheck`: Checks emergency stop state before tool execution.
+    - `is_active() -> Tuple[bool, Optional[str]]`
+  - `class TurnToolRoundCoordinator`: Coordinates tool execution with strict persistence-before-execution guarantees.
+    - `__init__(persist_callback: Optional[Callable[[List[Dict[str, Any]]], Awaitable[bool]]], valid_tool_names: Optional[set[str]])`
+    - `normalize_tool_calls(raw_tool_calls: List[Any]) -> Tuple[List[ToolCallSpec], List[ToolCallSpec]]` - *Normalizes, parses JSON, and partitions tool calls into (valid_calls, invalid_calls).*
+    - `async execute_tool_round(raw_tool_calls: List[Any], tool_executor_fn: Callable[[str, Dict[str, Any]], Awaitable[Any]], assistant_turn_metadata: Optional[Dict[str, Any]]) -> ToolRoundVerdict` - *Executes one tool-calling round adhering to Persist-Before-Execute invariant.*
+
 #### `tool_batch_planner.py`
 - **Path**: [`src/monika/application/agent/harness/tool_batch_planner.py`](src/monika/application/agent/harness/tool_batch_planner.py)
 - **Classes**:
@@ -4785,6 +4799,27 @@
   - `class TradeStopVerdict`
   - `class TradeStopGate`: Evaluates whether an agent's conclusion meets verification evidence criteria.
     - `evaluate(text_content: str, ledger: VerificationEvidenceLedger, stage_name: str, ...) -> TradeStopVerdict`
+
+#### `turn_budget.py` - *Turn Budget Enforcer & Wall-Clock Budget Wrap-Up Controller.*
+- **Path**: [`src/monika/application/agent/harness/turn_budget.py`](src/monika/application/agent/harness/turn_budget.py)
+- **Classes**:
+  - `class WallClockBudgetManager`: Tracks turn elapsed time and generates wrap-up notices to ensure timely response.
+    - `__init__(budget_seconds: float, wrapup_ratio: float)`
+    - `reset(budget_seconds: Optional[float]) -> None` - *Reset timer for a new turn.*
+    - `elapsed_seconds() -> float`
+    - `remaining_seconds() -> float`
+    - `is_expired() -> bool`
+    - `should_inject_wrapup() -> bool` - *True if budget >= wrapup_ratio (80%) and wrapup hasn't been injected yet.*
+    - `mark_wrapup_injected() -> None` - *Mark wrapup as delivered so it is not duplicated.*
+    - `get_wrapup_notice() -> str`
+  - `class TurnPreflightGate`: Validates model capabilities, token pressure, and context floors before API calls.
+    - `validate_context_floor(context_window: int, estimated_required_tokens: int) -> Tuple[bool, str]` - *Validates whether the model's context window meets the minimal required floor.*
+    - `calculate_token_pressure(estimated_prompt_tokens: int, context_window: int) -> float` - *Returns token pressure ratio (0.0 - 1.0).*
+    - `compression_warrants_another_pass(tokens_before_compression: int, tokens_after_compression: int, min_reduction_ratio: float) -> bool` - *Detects insufficient compression progress to prevent infinite compression loops.*
+  - `class TurnBudgetEnforcer`: Enforces multi-turn cost ceilings ($ USD), wall-clock ceilings, and parallel tool caps.
+    - `__init__(max_turn_cost_usd: Optional[float | Decimal], max_turn_wall_clock_seconds: Optional[float], max_parallel_tool_calls: int) -> None`
+    - `check_cost_ceiling(current_cost_usd: float | Decimal, is_free_tier: bool) -> Tuple[bool, str]` - *Return (True, '') if under budget; (False, reason) if exceeded.*
+    - `check_time_ceiling(elapsed_seconds: float) -> Tuple[bool, str]` - *Return (True, '') if under wall-clock budget; (False, reason) if exceeded.*
 
 #### `turn_deliverables.py` - *Turn Deliverables & Git Working Tree Diff Tracker.*
 - **Path**: [`src/monika/application/agent/harness/turn_deliverables.py`](src/monika/application/agent/harness/turn_deliverables.py)
@@ -4849,6 +4884,22 @@
     - `record_activity(step_name: str, chunk_len: int) -> None` - *Updates activity timestamp and generation counter to postpone hang triggers.*
     - `start() -> None` - *Starts background liveness inspection.*
     - `stop() -> None` - *Stops the liveness monitor.*
+
+#### `turn_state.py` - *Turn State & Phase Machine.*
+- **Path**: [`src/monika/application/agent/harness/turn_state.py`](src/monika/application/agent/harness/turn_state.py)
+- **Classes**:
+  - `class TurnVerdict(str, enum.Enum)`: Execution directives returned by each phase step.
+  - `class TurnPhase(str, enum.Enum)`: Canonical sequence of turn execution phases.
+  - `class IterationBudget`: Manages turn iteration quota with child inheritance and programmatic refunds.
+    - `can_proceed() -> bool` - *Returns True if budget has remaining iterations.*
+    - `consume() -> int` - *Consumes one iteration unit and increments counter.*
+    - `refund(count: int) -> None` - *Refunds iteration quota (e.g. when tool call was purely internal code execution*
+    - `derive_child(max_child_iterations: Optional[int]) -> 'IterationBudget'` - *Derives an isolated sub-budget for a child or delegated subagent.*
+  - `class TurnState`: Carries mutable context and telemetry across all turn phases.
+  - `class TurnPhaseMachine`: Orchestrates the lifecycle of a single or multi-turn agent interaction
+    - `__init__(budget: Optional[IterationBudget], prepare_handler: Optional[PhaseHandler], assemble_handler: Optional[PhaseHandler], ...)`
+    - `async run_turn_async(state: TurnState) -> TurnState` - *Asynchronously executes iterations through the phase machine until a termination*
+    - `run_turn(state: TurnState) -> TurnState` - *Synchronous execution entrypoint.*
 
 #### `turn_stop_auditor.py` - *File: src/monika/application/agent/harness/turn_stop_auditor.py*
 - **Path**: [`src/monika/application/agent/harness/turn_stop_auditor.py`](src/monika/application/agent/harness/turn_stop_auditor.py)

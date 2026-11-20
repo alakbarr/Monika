@@ -146,21 +146,30 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             if not opt_res.valid:
                 errors.append(opt_res.rejection_reason or "BracketOptimizer rejected invalid SL/TP geometry.")
             elif opt_res.adjusted:
-                logger.info(
-                    f"[{symbol}] BracketOptimizer aligned levels: {opt_res.adjustments} "
-                    f"(SL: {sl_price} -> {opt_res.stop_loss}, TP: {tp_price} -> {opt_res.take_profit})"
-                )
-                sl_price = opt_res.stop_loss
-                tp_price = opt_res.take_profit
-                inp["stop_loss"] = sl_price
-                inp["take_profit"] = tp_price
-                sl_dist = abs(entry_price - sl_price)
-                tp_dist = abs(tp_price - entry_price)
-                rationale += (
-                    "\n\n[SYSTEM AUTO-ALIGNMENT (BracketOptimizer): "
-                    + "; ".join(opt_res.adjustments)
-                    + f" (SL={sl_price}, TP={tp_price}, R:R={opt_res.rr_ratio:.2f})]"
-                )
+                sl_dev = abs(opt_res.stop_loss - float(sl_price or 0.0))
+                tp_dev = abs(opt_res.take_profit - float(tp_price or 0.0))
+                max_dev = (0.25 * atr_val) if (atr_val and atr_val > 0) else 0.0
+                if atr_val and atr_val > 0 and sl_dev <= max_dev and tp_dev <= max_dev:
+                    logger.info(
+                        f"[{symbol}] BracketOptimizer aligned levels within <=0.25 ATR: {opt_res.adjustments} "
+                        f"(SL: {sl_price} -> {opt_res.stop_loss}, TP: {tp_price} -> {opt_res.take_profit})"
+                    )
+                    sl_price = opt_res.stop_loss
+                    tp_price = opt_res.take_profit
+                    inp["stop_loss"] = sl_price
+                    inp["take_profit"] = tp_price
+                    sl_dist = abs(entry_price - sl_price)
+                    tp_dist = abs(tp_price - entry_price)
+                    rationale += (
+                        "\n\n[SYSTEM AUTO-ALIGNMENT (BracketOptimizer <=0.25 ATR): "
+                        + "; ".join(opt_res.adjustments)
+                        + f" (SL={sl_price}, TP={tp_price}, R:R={opt_res.rr_ratio:.2f})]"
+                    )
+                else:
+                    errors.append(
+                        f"Broken SL/TP geometry: deviation (SL {sl_dev:.5f}, TP {tp_dev:.5f}) exceeds 0.25 ATR ({max_dev:.5f}). "
+                        f"Model must correct coordinates: {'; '.join(opt_res.adjustments)}"
+                    )
         except Exception as opt_err:
             logger.warning(f"[{symbol}] BracketOptimizer preflight fail-closed: {opt_err}")
             errors.append(f"Bracket alignment failed: {opt_err}")

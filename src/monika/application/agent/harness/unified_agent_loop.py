@@ -56,12 +56,15 @@ from monika.core.security.tool_classification import (
 
 from monika.application.agent.harness.fs_observation_policy import ObservedStateGate
 from monika.application.agent.harness.message_repair import repair_message_history
+from monika.application.agent.harness.path_policy import PathPolicy
 from monika.application.agent.harness.physical_deliverable_gate import (
     PhysicalDeliverableGate,
     is_substantive_verification_command,
 )
 from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_tool_calls
 from monika.application.agent.harness.repetition_guard import detect_text_repetition
+from monika.application.agent.harness.response_normalizer import ResponseNormalizer
+from monika.application.agent.harness.tool_safety_policy import ToolSafetyPolicy
 from monika.application.agent.harness.session_surface import (
     SessionSurface,
     deep_freeze_message,
@@ -657,33 +660,7 @@ class UnifiedAgentLoop:
     @staticmethod
     def _parse_raw_arguments(raw_args: Any) -> Dict[str, Any]:
         """Parse raw tool arguments, attempting safe repair before failing closed."""
-        if isinstance(raw_args, dict):
-            return raw_args
-        if raw_args is None:
-            return {}
-        if isinstance(raw_args, str):
-            stripped = raw_args.strip()
-            if not stripped:
-                return {}
-            try:
-                parsed = json.loads(stripped)
-                if isinstance(parsed, dict):
-                    return parsed
-                return {
-                    "__raw_args__": raw_args,
-                    "__parse_error__": f"Expected JSON object arguments, got {type(parsed).__name__}",
-                }
-            except Exception as parse_err:
-                from monika.application.agent.harness.tool_repair import repair_tool_arguments
-
-                repaired = repair_tool_arguments(raw_args)
-                if isinstance(repaired, dict) and repaired:
-                    return repaired
-                return {"__raw_args__": raw_args, "__parse_error__": str(parse_err)}
-        try:
-            return dict(raw_args)
-        except Exception as conv_err:
-            return {"__raw_args__": str(raw_args), "__parse_error__": str(conv_err)}
+        return ResponseNormalizer.parse_raw_arguments(raw_args)
 
     def _adapt_surface_and_tools_for_client(
         self,
@@ -1465,35 +1442,7 @@ class UnifiedAgentLoop:
 
     @staticmethod
     def _extract_target_paths(tool_name: str, arguments: Any) -> List[str]:
-        """Extract filesystem path arguments for safety validation and deliverable tracking."""
-        if not isinstance(arguments, dict):
-            return []
-        if tool_name == "apply_file_patch":
-            patch_text = str(arguments.get("patch_text") or "")
-            if not patch_text.strip():
-                return []
-            try:
-                from monika.application.analysis.tools.file_patch_engine import V4APatchParser
-
-                extracted: List[str] = []
-                for op in V4APatchParser.parse(patch_text):
-                    if op.path:
-                        extracted.append(str(op.path))
-                    if op.new_path:
-                        extracted.append(str(op.new_path))
-                return extracted
-            except Exception:
-                return []
-        raw_path = (
-            arguments.get("path")
-            or arguments.get("Path")
-            or arguments.get("file_path")
-            or arguments.get("filepath")
-            or arguments.get("target_file")
-            or arguments.get("filename")
-            or arguments.get("file")
-        )
-        return [str(raw_path).strip()] if raw_path and str(raw_path).strip() else []
+        return PathPolicy.extract_target_paths(tool_name, arguments)
 
     @staticmethod
     def _is_scoped_deliverable_write_allowed(
@@ -1501,55 +1450,7 @@ class UnifiedAgentLoop:
         arguments: Dict[str, Any],
         guard_context: Mapping[str, Any],
     ) -> bool:
-        """Allow deliverable writes under reports/, deliverables/, or data/reports/ when not running in cron."""
-        if (
-            bool(guard_context.get("autonomous_cron"))
-            or bool(guard_context.get("is_cron"))
-            or "cron" in str(guard_context.get("trigger_source") or "").strip().lower()
-            or "cron" in str(guard_context.get("stage_name") or "").strip().lower()
-        ):
-            return False
-
-        target_paths = UnifiedAgentLoop._extract_target_paths(tool_name, arguments)
-        if not target_paths:
-            return False
-
-        from monika.core.security.terminal_guard import _resolve_repo_root
-
-        env_root = os.environ.get("MONIKA_WRITE_SAFE_ROOT")
-        candidate_roots = (
-            [Path(env_root).resolve()] if env_root else [Path.cwd().resolve(), _resolve_repo_root().resolve()]
-        )
-        seen_roots: List[Path] = []
-        for root in candidate_roots:
-            if root not in seen_roots:
-                seen_roots.append(root)
-
-        for raw_tp in target_paths:
-            try:
-                resolved_str = assert_safe_write_path(raw_tp)
-            except SecurityViolationError:
-                return False
-            resolved = Path(resolved_str).resolve()
-            matched_deliverable = False
-            for base_root in seen_roots:
-                try:
-                    rel = resolved.relative_to(base_root)
-                except ValueError:
-                    continue
-                parts = rel.parts
-                if not parts or any(part.startswith(".") for part in parts):
-                    continue
-                first = parts[0].lower()
-                if first in ("reports", "deliverables") and len(parts) >= 2:
-                    matched_deliverable = True
-                    break
-                if len(parts) >= 3 and first == "data" and parts[1].lower() == "reports":
-                    matched_deliverable = True
-                    break
-            if not matched_deliverable:
-                return False
-        return True
+        return PathPolicy.is_scoped_deliverable_write_allowed(tool_name, arguments, guard_context)
 
     async def _check_safety_fortress(
         self,
@@ -1736,317 +1637,34 @@ class UnifiedAgentLoop:
                         error_code="SECURITY_PATH_VIOLATION",
                     )
 
-        if effective_require_approval is False:
-            return None
-
-        action_type: Optional[str] = None
-        action_desc = ""
-        if tool_name == "terminal":
-            cmd = str((arguments or {}).get("command", "")).strip()
-            if not is_safe_read_only_terminal(cmd):
-                action_type = "execute_terminal_command"
-                action_desc = f"Execute mutating terminal command: {cmd}"
-        elif tool_name == "computer_use":
-            gui_action = str((arguments or {}).get("action", "")).lower().strip()
-            if gui_action != "screenshot":
-                action_type = "desktop_gui_action"
-                action_desc = f"Desktop GUI action '{gui_action}'"
-        elif is_mutating_mcp_tool(tool_name):
-            action_type = "mcp_write"
-            action_desc = f"MCP write tool '{tool_name}'"
-        elif (
-            effective_require_approval is True
-            or (
-                effective_require_approval is None
-                and self.domain_profile == "chat"
-                and not (tool_name in FILE_WRITE_TOOLS and scoped_deliverable_allowed)
-            )
-            or (
-                tool_name == "exit_plan_mode"
-                and (
-                    effective_guard_ctx.get("interactive_chat") is True
-                    or effective_guard_ctx.get("gateway_api") is True
-                    or effective_guard_ctx.get("require_operator_approval") is True
-                    or effective_approval_cb is not None
-                )
-            )
-        ):
-            if tool_name in FILE_WRITE_TOOLS:
-                action_type = "file_write"
-                action_desc = f"File write tool '{tool_name}'"
-            elif tool_name == "exit_plan_mode":
-                action_type = "exit_plan_mode"
-                action_desc = "Exit Plan Mode and enable workspace mutations"
-            elif tool_name in MUTATING_ACTIONS_MAP:
-                action_type = MUTATING_ACTIONS_MAP[tool_name]
-                action_desc = f"Mutating tool '{tool_name}' ({action_type})"
-
-        if action_type is None:
-            return None
-
         surface_msgs = (
-            self._active_surface.to_model_messages() if getattr(self, "_active_surface", None) is not None else []
+            self._active_surface.derive_messages(include_system=True)
+            if getattr(self, "_active_surface", None) is not None
+            else []
         )
-        filtered_review = build_filtered_review_history(
-            messages=surface_msgs,
-            pending_tool_name=tool_name,
-            pending_args=arguments or {},
+        return await ToolSafetyPolicy.evaluate_gate(
+            call_id=call_id,
+            tool_name=tool_name,
+            arguments=arguments or {},
+            session_id=session_id,
+            domain_profile=self.domain_profile,
+            require_approval=effective_require_approval,
+            approval_callback=effective_approval_cb,
+            guard_context=effective_guard_ctx,
+            scoped_deliverable_allowed=scoped_deliverable_allowed,
+            surface_messages=surface_msgs,
         )
-        details = {
-            "tool_name": tool_name,
-            "args": arguments or {},
-            "session_id": session_id,
-            "filtered_review_history": filtered_review,
-        }
-        approved = False
-        if effective_approval_cb is not None:
-            try:
-                cb_res = effective_approval_cb(action_type, action_desc, details)
-                if inspect.isawaitable(cb_res):
-                    cb_res = await cb_res
-                if isinstance(cb_res, bool):
-                    approved = cb_res
-                elif cb_res == ApprovalOutcome.ALLOWED_ONCE:
-                    approved = True
-                elif isinstance(cb_res, str):
-                    approved = cb_res.strip().lower() in ("allow", "allowed", "allowed-once", "approved", "yes", "true")
-            except Exception as cb_err:
-                logger.warning(f"[SafetyFortress] Approval callback error for '{tool_name}' (failing closed): {cb_err}")
-                approved = False
-        else:
-            outcome = await get_user_approval_service().request_approval(
-                action_type=action_type,
-                description=action_desc,
-                details=details,
-            )
-            approved = outcome == ApprovalOutcome.ALLOWED_ONCE
-
-        if not approved:
-            return ToolCallOutcome(
-                call_id=call_id,
-                name=tool_name,
-                content=json.dumps(
-                    {
-                        "status": "blocked_by_safety_fortress",
-                        "action_type": action_type,
-                        "error": f"Tool '{tool_name}' requires operator authorization and was denied/unavailable.",
-                    }
-                ),
-                is_error=True,
-                error_code="APPROVAL_REQUIRED",
-            )
-        return None
 
     @staticmethod
     def _safe_int(val: Any) -> int:
-        if isinstance(val, (int, float)) and not isinstance(val, bool):
-            return int(val)
-        return 0
+        return ResponseNormalizer.safe_int(val)
 
     @staticmethod
     def _normalize_llm_response(
         response: Any,
     ) -> Tuple[List[Dict[str, Any]], str, Optional[str], int, int, int, int]:
-        """
-        Extract text, tool calls, stop reason, and token usage from provider response.
-        """
-        tool_calls: List[Dict[str, Any]] = []
-        final_text = ""
-        stop_reason: Optional[str] = None
-        input_tokens = 0
-        output_tokens = 0
-        thinking_tokens = 0
-        cached_tokens = 0
-
-        def _attach_thought_sig(call_dict: Dict[str, Any], src: Any) -> Dict[str, Any]:
-            ts = (
-                src.get("thoughtSignature") or src.get("thought_signature")
-                if isinstance(src, dict)
-                else getattr(src, "thoughtSignature", None) or getattr(src, "thought_signature", None)
-            )
-            if isinstance(ts, str) and ts:
-                call_dict["thoughtSignature"] = ts
-            return call_dict
-
-        def _extract_tool_calls(raw_calls: Any) -> None:
-            for tc in raw_calls or []:
-                call_id = (
-                    getattr(tc, "id", None)
-                    or (tc.get("id") if isinstance(tc, dict) else None)
-                    or f"call_{len(tool_calls)}"
-                )
-                fn = getattr(tc, "function", None) if not isinstance(tc, dict) else tc.get("function")
-                if fn is not None:
-                    raw_name = getattr(fn, "name", "") if not isinstance(fn, dict) else fn.get("name", "")
-                    name = repair_tool_name(str(raw_name))
-                    raw_args = getattr(fn, "arguments", {}) if not isinstance(fn, dict) else fn.get("arguments", {})
-                    args = UnifiedAgentLoop._parse_raw_arguments(raw_args)
-                else:
-                    raw_name = getattr(tc, "name", "") if not isinstance(tc, dict) else tc.get("name", "")
-                    name = repair_tool_name(str(raw_name))
-                    raw_args = (
-                        getattr(tc, "arguments", getattr(tc, "input", {}))
-                        if not isinstance(tc, dict)
-                        else tc.get("arguments", tc.get("input", {}))
-                    )
-                    args = UnifiedAgentLoop._parse_raw_arguments(raw_args)
-                tool_calls.append(_attach_thought_sig({"id": str(call_id), "name": str(name), "input": args}, tc))
-
-        # Handle dict response (e.g. scripted/eval clients)
-        if isinstance(response, dict):
-            content = response.get("content")
-            if isinstance(content, list):
-                for block in content:
-                    if isinstance(block, dict):
-                        b_type = block.get("type", "")
-                        if b_type == "text":
-                            final_text += str(block.get("text", ""))
-                        elif b_type in ("tool_use", "tool_call"):
-                            raw_block_args = block.get("input", block.get("arguments", {}))
-                            tool_calls.append(
-                                _attach_thought_sig(
-                                    {
-                                        "id": block.get("id", f"call_{len(tool_calls)}"),
-                                        "name": repair_tool_name(str(block.get("name", ""))),
-                                        "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
-                                    },
-                                    block,
-                                )
-                            )
-            elif isinstance(content, str):
-                final_text = content
-            if response.get("tool_calls"):
-                _extract_tool_calls(response.get("tool_calls"))
-            u = response.get("usage")
-            if isinstance(u, dict):
-                input_tokens = UnifiedAgentLoop._safe_int(u.get("input_tokens", u.get("prompt_tokens", 0)))
-                output_tokens = UnifiedAgentLoop._safe_int(u.get("output_tokens", u.get("completion_tokens", 0)))
-                thinking_tokens = UnifiedAgentLoop._safe_int(u.get("thinking_tokens", 0))
-                cached_tokens = UnifiedAgentLoop._safe_int(u.get("cache_read_input_tokens", u.get("cached_tokens", 0)))
-            sr = response.get("stop_reason", response.get("finish_reason"))
-            stop_reason = str(sr) if sr is not None else None
-            return (tool_calls, final_text, stop_reason, input_tokens, output_tokens, thinking_tokens, cached_tokens)
-
-        # Handle OpenAI ChatCompletion response objects (choices[0].message)
-        if hasattr(response, "choices") and not isinstance(getattr(response, "content", None), (str, list)):
-            choices = response.choices
-            if not choices:
-                raise ValueError("LLM response choices list is empty or None")
-            choice = choices[0]
-            msg = getattr(choice, "message", None)
-            if msg is None:
-                raise ValueError("LLM response choice missing message")
-            msg_content = getattr(msg, "content", None)
-            if isinstance(msg_content, str):
-                final_text = msg_content
-            msg_tcs = getattr(msg, "tool_calls", None)
-            if msg_tcs and isinstance(msg_tcs, (list, tuple)):
-                _extract_tool_calls(msg_tcs)
-            fr = getattr(choice, "finish_reason", None)
-            if fr is not None and isinstance(fr, str):
-                stop_reason = fr
-            if hasattr(response, "usage") and response.usage:
-                u = response.usage
-                input_tokens = UnifiedAgentLoop._safe_int(getattr(u, "input_tokens", getattr(u, "prompt_tokens", 0)))
-                output_tokens = UnifiedAgentLoop._safe_int(
-                    getattr(u, "output_tokens", getattr(u, "completion_tokens", 0))
-                )
-                thinking_tokens = UnifiedAgentLoop._safe_int(
-                    getattr(u, "thinking_tokens", 0)
-                    or getattr(getattr(u, "completion_tokens_details", None), "reasoning_tokens", 0)
-                )
-                cached_tokens = UnifiedAgentLoop._safe_int(
-                    getattr(u, "cache_read_input_tokens", 0)
-                    or getattr(u, "cached_tokens", 0)
-                    or getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0)
-                )
-            return (
-                tool_calls,
-                final_text,
-                stop_reason,
-                input_tokens,
-                output_tokens,
-                thinking_tokens,
-                cached_tokens,
-            )
-
-        # Handle MockResponse / Anthropic response objects
-        if hasattr(response, "content"):
-            content = response.content
-            if isinstance(content, list):
-                for block in content:
-                    if hasattr(block, "type"):
-                        if block.type == "text" and hasattr(block, "text"):
-                            final_text += block.text
-                        elif block.type == "tool_use":
-                            raw_block_args = getattr(block, "input", getattr(block, "arguments", {}))
-                            call_dict = _attach_thought_sig(
-                                {
-                                    "id": getattr(block, "id", f"call_{len(tool_calls)}"),
-                                    "name": repair_tool_name(str(getattr(block, "name", ""))),
-                                    "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
-                                },
-                                block,
-                            )
-                            tool_calls.append(call_dict)
-                    elif isinstance(block, dict):
-                        b_type = block.get("type", "")
-                        if b_type == "text":
-                            final_text += block.get("text", "")
-                        elif b_type in ("tool_use", "tool_call"):
-                            raw_block_args = block.get("input", block.get("arguments", {}))
-                            call_dict = _attach_thought_sig(
-                                {
-                                    "id": block.get("id", f"call_{len(tool_calls)}"),
-                                    "name": repair_tool_name(str(block.get("name", ""))),
-                                    "input": UnifiedAgentLoop._parse_raw_arguments(raw_block_args),
-                                },
-                                block,
-                            )
-                            tool_calls.append(call_dict)
-            elif isinstance(content, str):
-                final_text = content
-
-        if hasattr(response, "tool_calls") and isinstance(response.tool_calls, (list, tuple)) and response.tool_calls:
-            _extract_tool_calls(response.tool_calls)
-
-        if hasattr(response, "usage") and response.usage:
-            u = response.usage
-            if isinstance(u, dict):
-                input_tokens = UnifiedAgentLoop._safe_int(
-                    u.get("input_tokens", u.get("prompt_tokens", u.get("prompt_token_count", 0)))
-                )
-                output_tokens = UnifiedAgentLoop._safe_int(
-                    u.get("output_tokens", u.get("completion_tokens", u.get("candidates_token_count", 0)))
-                )
-                thinking_tokens = UnifiedAgentLoop._safe_int(u.get("thinking_tokens", u.get("thoughts_token_count", 0)))
-                cached_tokens = UnifiedAgentLoop._safe_int(
-                    u.get("cache_read_input_tokens", u.get("cached_tokens", u.get("cached_content_token_count", 0)))
-                )
-            else:
-                input_tokens = UnifiedAgentLoop._safe_int(getattr(u, "input_tokens", getattr(u, "prompt_tokens", 0)))
-                output_tokens = UnifiedAgentLoop._safe_int(
-                    getattr(u, "output_tokens", getattr(u, "completion_tokens", 0))
-                )
-                thinking_tokens = UnifiedAgentLoop._safe_int(getattr(u, "thinking_tokens", 0))
-                cached_tokens = UnifiedAgentLoop._safe_int(
-                    getattr(u, "cache_read_input_tokens", 0)
-                    or getattr(u, "cached_tokens", 0)
-                    or getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0)
-                )
-
-        if hasattr(response, "stop_reason") and response.stop_reason is not None:
-            stop_reason = str(response.stop_reason)
-
-        return (
-            tool_calls,
-            final_text,
-            stop_reason,
-            input_tokens,
-            output_tokens,
-            thinking_tokens,
-            cached_tokens,
-        )
+        """Extract text, tool calls, stop reason, and token usage from provider response."""
+        return ResponseNormalizer.normalize_llm_response(response)
 
     async def _execute_tool_with_financial_shield(
         self,
