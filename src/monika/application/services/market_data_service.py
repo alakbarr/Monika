@@ -213,7 +213,7 @@ class MarketDataService:
                 return df
 
             loop = asyncio.get_running_loop()
-            df = await loop.run_in_executor(None, _fetch_yf)
+            df = await asyncio.wait_for(loop.run_in_executor(None, _fetch_yf), timeout=15.0)
 
             if df is not None and not df.empty:
                 if as_of is not None:
@@ -224,8 +224,11 @@ class MarketDataService:
                         elif getattr(df.index, "tz", None) is None and eff_cutoff.tz is not None:
                             eff_cutoff = eff_cutoff.tz_localize(None)
                         df = df[df.index <= eff_cutoff]
-                    except Exception:
-                        pass
+                    except Exception as cutoff_err:
+                        logger.warning(
+                            f"[MarketDataService] Failed to apply as_of={as_of} cutoff for {sym}: {cutoff_err}"
+                        )
+                        return []
                 df = df.tail(count)
                 bars = []
                 for row in df.itertuples():

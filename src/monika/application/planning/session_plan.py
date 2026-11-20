@@ -60,7 +60,10 @@ class SessionPlan:
             "added_at": datetime.now(timezone.utc).isoformat(),
         }
         with self._lock:
-            self._state["tasks"].append(entry)
+            tasks = self._state["tasks"]
+            if len(tasks) >= 50:
+                del tasks[: len(tasks) - 49]
+            tasks.append(entry)
             self._state["updated_at"] = datetime.now(timezone.utc).isoformat()
         logger.info(f"[SessionPlan] Added task to session={self.session_id}: {entry['task']}")
         return entry

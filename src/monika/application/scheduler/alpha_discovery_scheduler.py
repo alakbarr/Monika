@@ -627,6 +627,22 @@ class AlphaDiscoveryScheduler:
                     logger.warning(f"[AlphaDiscovery] Cannot find proposal {proposal_id} to promote.")
                     return False
 
+                if (
+                    target_prop.is_overfit
+                    or target_prop.total_oos_trades < 10
+                    or target_prop.overall_wfe < 0.4
+                    or target_prop.aggregate_oos_sharpe <= 0
+                ):
+                    logger.warning(
+                        "[AlphaDiscovery] Rejected promotion of %s: overfit=%s oos_trades=%s wfe=%.3f oos_sharpe=%.3f",
+                        proposal_id,
+                        target_prop.is_overfit,
+                        target_prop.total_oos_trades,
+                        target_prop.overall_wfe,
+                        target_prop.aggregate_oos_sharpe,
+                    )
+                    return False
+
                 target_prop.status = "PAPER_ACTIVE"
                 await self._persist_proposal(target_prop)
                 logger.debug(f"[AlphaDiscovery] Promoted proposal {proposal_id} to PAPER_ACTIVE and hot-reloaded.")

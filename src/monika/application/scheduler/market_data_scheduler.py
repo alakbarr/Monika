@@ -178,7 +178,6 @@ class MarketDataScheduler:
 
                     # 2. Compute Technical Indicators (M15, H1, H4, D1) for Tier-1
                     try:
-                        await sess.rollback()
                         from monika.infrastructure.database.safe_ops import _safe_expunge_all
 
                         await _safe_expunge_all(sess)
@@ -191,7 +190,6 @@ class MarketDataScheduler:
 
                     # 3. Analyze Market Structure (Swings, SR, FVG) for Tier-1 only
                     try:
-                        await sess.rollback()
                         from monika.infrastructure.database.safe_ops import _safe_expunge_all
 
                         await _safe_expunge_all(sess)

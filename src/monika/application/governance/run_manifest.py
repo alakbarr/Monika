@@ -127,7 +127,6 @@ class RunManifestGenerator:
         os_str = f"{platform.system()} {platform.release()} ({platform.machine()})"
 
         payload = {
-            "timestamp_utc": now_utc,
             "git_commit_hash": git_hash,
             "python_version": platform.python_version(),
             "os_platform": os_str,

@@ -118,7 +118,7 @@ class ActiveCalendarPoller:
                         await session.execute(
                             select(EconomicCalendar)
                             .where(EconomicCalendar.event_time == event_time)
-                            .where(EconomicCalendar.impact == "high")
+                            .where(func.lower(EconomicCalendar.impact) == "high")
                         )
                     )
                     .scalars()

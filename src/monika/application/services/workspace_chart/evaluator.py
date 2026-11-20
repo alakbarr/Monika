@@ -48,7 +48,11 @@ def _last_and_prev(s: pd.Series) -> tuple[Optional[float], Optional[float]]:
     if s is None or len(s) == 0 or pd.isna(s.iloc[-1]):
         return None, None
     val = float(s.iloc[-1])
+    if not np.isfinite(val):
+        return None, None
     prev = float(s.iloc[-2]) if len(s) >= 2 and pd.notna(s.iloc[-2]) else val
+    if not np.isfinite(prev):
+        prev = val
     return val, prev
 
 

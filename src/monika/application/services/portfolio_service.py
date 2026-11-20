@@ -82,43 +82,51 @@ class PortfolioService:
         is_paper: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Aggregate total exposure, gross lots, net lots, and by-symbol breakdown."""
+        from decimal import Decimal
+
         positions = await PortfolioService.get_open_positions(session, is_paper=is_paper)
+        q2 = Decimal("0.01")
         by_symbol: Dict[str, Dict[str, Any]] = {}
-        total_long_lots = 0.0
-        total_short_lots = 0.0
-        total_unrealized_pnl = 0.0
+        total_long_lots = Decimal("0")
+        total_short_lots = Decimal("0")
+        total_unrealized_pnl = Decimal("0")
 
         for p in positions:
             sym = p.symbol or "UNKNOWN"
-            vol = float(p.volume or 0.0)
-            pnl = float(p.pnl or 0.0)
+            vol = Decimal(str(p.volume if p.volume is not None else 0))
+            pnl = Decimal(str(p.pnl if p.pnl is not None else 0))
             total_unrealized_pnl += pnl
             side = (getattr(p, "direction", None) or getattr(p, "side", "") or "").lower()
             if sym not in by_symbol:
                 by_symbol[sym] = {
-                    "long_lots": 0.0,
-                    "short_lots": 0.0,
-                    "net_lots": 0.0,
-                    "unrealized_pnl": 0.0,
+                    "long_lots": Decimal("0"),
+                    "short_lots": Decimal("0"),
+                    "net_lots": Decimal("0"),
+                    "unrealized_pnl": Decimal("0"),
                     "count": 0,
                 }
             by_symbol[sym]["count"] += 1
-            by_symbol[sym]["unrealized_pnl"] = round(by_symbol[sym]["unrealized_pnl"] + pnl, 2)
+            by_symbol[sym]["unrealized_pnl"] += pnl
             if side in ("buy", "long"):
-                by_symbol[sym]["long_lots"] = round(by_symbol[sym]["long_lots"] + vol, 2)
+                by_symbol[sym]["long_lots"] += vol
                 total_long_lots += vol
             else:
-                by_symbol[sym]["short_lots"] = round(by_symbol[sym]["short_lots"] + vol, 2)
+                by_symbol[sym]["short_lots"] += vol
                 total_short_lots += vol
-            by_symbol[sym]["net_lots"] = round(by_symbol[sym]["long_lots"] - by_symbol[sym]["short_lots"], 2)
+
+        for data in by_symbol.values():
+            data["net_lots"] = float((data["long_lots"] - data["short_lots"]).quantize(q2))
+            data["long_lots"] = float(data["long_lots"].quantize(q2))
+            data["short_lots"] = float(data["short_lots"].quantize(q2))
+            data["unrealized_pnl"] = float(data["unrealized_pnl"].quantize(q2))
 
         # Calculate Net Currency Exposure (e.g. USD, EUR, GBP, XAU)
         from monika.domain.market.instrument_identity import resolve_instrument_identity
 
-        by_currency: Dict[str, Dict[str, float]] = {}
+        by_currency_dec: Dict[str, Dict[str, Decimal]] = {}
         for p in positions:
             sym = p.symbol or "UNKNOWN"
-            vol = float(p.volume or 0.0)
+            vol = Decimal(str(p.volume if p.volume is not None else 0))
             side = (getattr(p, "direction", None) or getattr(p, "side", "") or "").lower()
             is_long = side in ("buy", "long")
 
@@ -127,26 +135,35 @@ class PortfolioService:
             quote = ident.quote_currency or "USD"
 
             for c_curr in (base, quote):
-                if c_curr not in by_currency:
-                    by_currency[c_curr] = {"long_lots": 0.0, "short_lots": 0.0, "net_lots": 0.0}
+                if c_curr not in by_currency_dec:
+                    by_currency_dec[c_curr] = {
+                        "long_lots": Decimal("0"),
+                        "short_lots": Decimal("0"),
+                        "net_lots": Decimal("0"),
+                    }
 
             if is_long:
-                by_currency[base]["long_lots"] = round(by_currency[base]["long_lots"] + vol, 2)
-                by_currency[quote]["short_lots"] = round(by_currency[quote]["short_lots"] + vol, 2)
+                by_currency_dec[base]["long_lots"] += vol
+                by_currency_dec[quote]["short_lots"] += vol
             else:
-                by_currency[base]["short_lots"] = round(by_currency[base]["short_lots"] + vol, 2)
-                by_currency[quote]["long_lots"] = round(by_currency[quote]["long_lots"] + vol, 2)
+                by_currency_dec[base]["short_lots"] += vol
+                by_currency_dec[quote]["long_lots"] += vol
 
-        for c_curr, data in by_currency.items():
-            data["net_lots"] = round(data["long_lots"] - data["short_lots"], 2)
+        by_currency: Dict[str, Dict[str, float]] = {}
+        for c_curr, data in by_currency_dec.items():
+            by_currency[c_curr] = {
+                "long_lots": float(data["long_lots"].quantize(q2)),
+                "short_lots": float(data["short_lots"].quantize(q2)),
+                "net_lots": float((data["long_lots"] - data["short_lots"]).quantize(q2)),
+            }
 
         return {
             "open_positions_count": len(positions),
-            "total_gross_lots": round(total_long_lots + total_short_lots, 2),
-            "total_net_lots": round(total_long_lots - total_short_lots, 2),
-            "total_long_lots": round(total_long_lots, 2),
-            "total_short_lots": round(total_short_lots, 2),
-            "total_unrealized_pnl": round(total_unrealized_pnl, 2),
+            "total_gross_lots": float((total_long_lots + total_short_lots).quantize(q2)),
+            "total_net_lots": float((total_long_lots - total_short_lots).quantize(q2)),
+            "total_long_lots": float(total_long_lots.quantize(q2)),
+            "total_short_lots": float(total_short_lots.quantize(q2)),
+            "total_unrealized_pnl": float(total_unrealized_pnl.quantize(q2)),
             "by_symbol": by_symbol,
             "by_currency": by_currency,
         }

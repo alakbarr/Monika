@@ -183,14 +183,12 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
             if not computable_periods:
                 return 0
 
-            original_periods = self.ma_periods
-            self.ma_periods = computable_periods
+            import copy
 
-            try:
-                indicators = await asyncio.to_thread(self._compute_all, df)
-                saved = await self._save(symbol, timeframe, indicators)
-            finally:
-                self.ma_periods = original_periods
+            local_calc = copy.copy(self)
+            local_calc.ma_periods = computable_periods
+            indicators = await asyncio.to_thread(local_calc._compute_all, df)
+            saved = await self._save(symbol, timeframe, indicators)
         else:
             indicators = await asyncio.to_thread(self._compute_all, df)
             saved = await self._save(symbol, timeframe, indicators)
