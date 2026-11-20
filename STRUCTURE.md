@@ -1495,6 +1495,11 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   └── alpha_catalog_loader.py
 │       │   ├── credentials/
+│       │   │   ├── taxonomy/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── classifier.py
+│       │   │   │   ├── models.py
+│       │   │   │   └── reasons.py
 │       │   │   ├── __init__.py
 │       │   │   ├── credential_pool.py
 │       │   │   └── error_taxonomy.py
@@ -1654,6 +1659,13 @@ Monika/
 │       │   │   │   └── sqlite_checkpointer.py
 │       │   │   └── __init__.py
 │       │   ├── llm/
+│       │   │   ├── compaction/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── engine.py
+│       │   │   │   ├── pruning.py
+│       │   │   │   ├── spill.py
+│       │   │   │   ├── state_anchors.py
+│       │   │   │   └── summary.py
 │       │   │   ├── rate_limiting/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── claude_rate_limiter.py
@@ -1685,7 +1697,11 @@ Monika/
 │       │   │   └── tool_condenser.py
 │       │   ├── lsp/
 │       │   │   ├── __init__.py
-│       │   │   └── lsp_service.py
+│       │   │   ├── ast_fallback.py
+│       │   │   ├── client_process.py
+│       │   │   ├── coordinator.py
+│       │   │   ├── lsp_service.py
+│       │   │   └── models.py
 │       │   ├── mcp/
 │       │   │   ├── servers/
 │       │   │   │   ├── __init__.py
@@ -1702,6 +1718,13 @@ Monika/
 │       │   │   ├── protocol.py
 │       │   │   └── server.py
 │       │   ├── ml/
+│       │   │   ├── timesfm/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── engine.py
+│       │   │   │   ├── in_process.py
+│       │   │   │   ├── quantiles.py
+│       │   │   │   ├── repository.py
+│       │   │   │   └── sidecar.py
 │       │   │   ├── __init__.py
 │       │   │   └── timesfm_engine.py
 │       │   ├── network/
@@ -1711,12 +1734,68 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   └── telegram_notifier.py
 │       │   ├── providers/
+│       │   │   ├── anthropic/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── client.py
+│       │   │   │   ├── message_builder.py
+│       │   │   │   └── transport.py
+│       │   │   ├── base/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── call_prep.py
+│       │   │   │   ├── client.py
+│       │   │   │   ├── json_parsing.py
+│       │   │   │   ├── mock_models.py
+│       │   │   │   ├── telemetry.py
+│       │   │   │   └── token_flush.py
+│       │   │   ├── capability_resolution/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── context_limits.py
+│       │   │   │   ├── headroom.py
+│       │   │   │   └── lookup.py
+│       │   │   ├── factory/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── factory.py
+│       │   │   │   └── provider_resolver.py
+│       │   │   ├── failover/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── cooldown_state.py
+│       │   │   │   ├── payload_adapter.py
+│       │   │   │   ├── slot_runner.py
+│       │   │   │   ├── slot_selector.py
+│       │   │   │   └── wrapper.py
+│       │   │   ├── gemini/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── auth_cooldown.py
+│       │   │   │   ├── client.py
+│       │   │   │   ├── request_builder.py
+│       │   │   │   ├── tool_transport.py
+│       │   │   │   └── transport.py
+│       │   │   ├── openai/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── client.py
+│       │   │   │   ├── completion_flow.py
+│       │   │   │   ├── reasoning.py
+│       │   │   │   ├── stream_recovery.py
+│       │   │   │   └── structured.py
+│       │   │   ├── opencode/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── alt_transports.py
+│       │   │   │   ├── client.py
+│       │   │   │   ├── models.py
+│       │   │   │   ├── openai_transports.py
+│       │   │   │   └── wire_formatters.py
+│       │   │   ├── openrouter/
+│       │   │   │   ├── __init__.py
+│       │   │   │   ├── aliases.py
+│       │   │   │   ├── client.py
+│       │   │   │   └── routing.py
 │       │   │   ├── __init__.py
 │       │   │   ├── anthropic_provider.py
 │       │   │   ├── antigravity_provider.py
 │       │   │   ├── backend_identity.py
 │       │   │   ├── base_provider.py
 │       │   │   ├── capabilities.py
+│       │   │   ├── capabilities_catalog.json
 │       │   │   ├── capabilities_catalog.py
 │       │   │   ├── circuit_breaker.py
 │       │   │   ├── claude_agent_provider.py
@@ -2692,10 +2771,9 @@ Monika/
 │   │   ├── test_opencode_provider.py
 │   │   ├── test_role_fallback_chain.py
 │   │   ├── test_token_resolution_and_headroom.py
+│   │   ├── test_tool_schema_normalizer.py
 │   │   ├── test_universal_provider.py
 │   │   └── test_zai_provider.py
-│   ├── providers/
-│   │   └── test_tool_schema_normalizer.py
 │   ├── risk/
 │   │   ├── __init__.py
 │   │   ├── test_approval_hub.py
@@ -3325,4 +3403,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 312 | **Total Tracked Files**: 2983
+**Total Tracked Directories**: 323 | **Total Tracked Files**: 3050

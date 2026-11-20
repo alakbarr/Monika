@@ -450,10 +450,6 @@ class DockerTerminalBackend(BaseTerminalBackend):
         if not eff_session:
             raise RuntimeError("Persistent session container required for Docker read_file.")
         safe_path = _normalize_container_path(path)
-        res = await self.aexecute(
-            f'head -c {MAX_DOCKER_OUTPUT_BYTES} -- "$1"',
-            session_id=eff_session,
-        )
         # Use positional script arg safely instead of interpolating path
         res = await self.aexecute(
             'sh -c \'head -c "$2" -- "$1"\' _ ' + self._shell_single_quote(safe_path) + f" {MAX_DOCKER_OUTPUT_BYTES}",
