@@ -350,7 +350,6 @@ class SystemDoctor:
             from monika.infrastructure.auth import (
                 check_antigravity_bridge_health,
                 find_agy_binary,
-                get_claude_credentials_path,
                 get_codex_cli_auth_path,
                 get_oauth_tokens,
                 probe_agy_cli_auth_status,
@@ -404,7 +403,8 @@ class SystemDoctor:
                         timeout=2.0,
                         stdin=subprocess.DEVNULL,
                     )
-                    if ver.returncode == 0 and Path(get_claude_credentials_path()).exists():
+                    claude_creds_path = Path.home() / ".claude" / ".credentials.json"
+                    if ver.returncode == 0 and claude_creds_path.exists():
                         self._record(
                             "Credentials",
                             "CLAUDE_AGENT_CLI",
