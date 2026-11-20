@@ -52,28 +52,24 @@ for _fence_key, _fence_val in _initial_host_env.items():
     if os.environ.get(_fence_key) != _fence_val:
         os.environ[_fence_key] = _fence_val
 
-# ---------------------------------------------------------------------------
-# Bootstrap application runtime hardening
-# ---------------------------------------------------------------------------
-from monika.application.bootstrap import bootstrap_runtime
+_PROCESS_RUNTIME_INITIALIZED = False
 
-bootstrap_runtime()
 
-# ---------------------------------------------------------------------------
-# Bootstrap logging immediately
-# ---------------------------------------------------------------------------
-from monika.core.telemetry.activity_logger import setup_logging
+def init_process_runtime(*, log_level: Optional[int] = None) -> None:
+    """Explicitly initialize process runtime hardening and logging (never on import)."""
+    global _PROCESS_RUNTIME_INITIALIZED
+    if _PROCESS_RUNTIME_INITIALIZED:
+        return
+    from monika.application.bootstrap import bootstrap_runtime
+    from monika.core.paths import get_logs_dir
+    from monika.core.telemetry.activity_logger import setup_logging
 
-from monika.core.paths import get_logs_dir
+    bootstrap_runtime()
+    eff_level = log_level if log_level is not None else logging.INFO
+    setup_logging(log_dir=str(get_logs_dir()), level=eff_level)
+    _PROCESS_RUNTIME_INITIALIZED = True
 
-_is_cli_inspection = "monika.interfaces.cli" in sys.modules and ("run" not in sys.argv and "--help" not in sys.argv)
-_default_log_level = logging.WARNING if _is_cli_inspection else logging.INFO
-setup_logging(log_dir=str(get_logs_dir()), level=_default_log_level)
-if _is_cli_inspection:
-    logging.getLogger().setLevel(logging.WARNING)
-    logging.getLogger("TradingAgent").setLevel(logging.WARNING)
-    logging.getLogger("monika").setLevel(logging.WARNING)
-    logging.getLogger("monika.infrastructure.database.db").setLevel(logging.WARNING)
+
 logger = logging.getLogger("TradingAgent.Main")
 
 # ---------------------------------------------------------------------------
@@ -147,33 +143,10 @@ __all__ = [
     "CORE_TRADING_TASKS",
     "LONG_RETRY_ERRORS",
     "PERMANENT_ERRORS",
+    "init_process_runtime",
     "TaskDefinition",
     "TaskRegistry",
 ]
-
-
-class _ApplicationMainFacadeModule(types.ModuleType):
-    """Module proxy forwarding attribute mutations to submodules for transparent monkeypatching."""
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        super().__setattr__(name, value)
-        for submodule in (
-            _orchestrator_pkg,
-            _agent_mod,
-            _builder_mod,
-            _recovery_mod,
-            _monitors_mod,
-            _lifecycle_mod,
-            _entrypoints_mod,
-        ):
-            if hasattr(submodule, name):
-                setattr(submodule, name, value)
-
-
-_current_mod = sys.modules[__name__]
-_proxy_mod = _ApplicationMainFacadeModule(__name__, __doc__)
-_proxy_mod.__dict__.update(_current_mod.__dict__)
-sys.modules[__name__] = _proxy_mod
 
 if __name__ == "__main__":
     main()

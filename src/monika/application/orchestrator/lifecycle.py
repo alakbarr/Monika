@@ -340,11 +340,11 @@ class AgentLifecycleMixin:
             tasks_list.append(t)
             return t
 
-        # Generate Content-Addressed Run Manifest for institutional auditability & reproducibility
+        # Generate Content-Addressed Run Manifest off the event loop
         try:
             from monika.application.governance.run_manifest import RunManifestGenerator
 
-            self.run_manifest = RunManifestGenerator.generate(settings=self.settings)
+            self.run_manifest = await asyncio.to_thread(RunManifestGenerator.generate, settings=self.settings)
             logger.info(
                 f"[Governance] Generated RunManifest fingerprint: {self.run_manifest.manifest_id[:16]} "
                 f"(git: {self.run_manifest.git_commit_hash or 'unknown'}, "
@@ -356,7 +356,7 @@ class AgentLifecycleMixin:
 
         if hasattr(self, "guardian_supervisor") and self.guardian_supervisor:
             try:
-                self.guardian_supervisor.start()
+                await asyncio.to_thread(self.guardian_supervisor.start)
             except Exception as e:
                 logger.warning(f"GuardianSupervisor start note: {e}")
 
@@ -587,6 +587,9 @@ class AgentLifecycleMixin:
             (getattr(self, "execution_service", None), "ExecutionService"),
             (getattr(self, "mt5_health_checker", None), "MT5HealthChecker"),
             (getattr(self, "config_manager", None), "ConfigManager"),
+            (getattr(self, "risk_parameter_reloader", None), "RiskParameterReloader"),
+            (getattr(self, "flash_crash_detector", None), "FlashCrashDetector"),
+            (getattr(self, "notifier", None), "AgentNotifier"),
         ]:
             try:
                 if comp:
@@ -603,7 +606,7 @@ class AgentLifecycleMixin:
                         if inspect.iscoroutinefunction(stop_fn):
                             await stop_fn()
                         else:
-                            res = stop_fn()
+                            res = await asyncio.to_thread(stop_fn)
                             if inspect.isawaitable(res):
                                 await res
                     logger.info(f"  [OK] {name} stopped")
@@ -665,10 +668,10 @@ class AgentLifecycleMixin:
         except Exception as e:
             logger.warning(f"  [WARN] MT5 disconnect error or timeout: {e}")
 
-        # Stop Multi-Process Guardian Supervisor
+        # Stop Multi-Process Guardian Supervisor off the event loop
         if hasattr(self, "guardian_supervisor") and self.guardian_supervisor:
             try:
-                self.guardian_supervisor.stop()
+                await asyncio.to_thread(self.guardian_supervisor.stop)
                 logger.info("  [OK] GuardianSupervisor stopped")
             except Exception as e:
                 logger.warning(f"  [WARN] GuardianSupervisor stop failed: {e}")

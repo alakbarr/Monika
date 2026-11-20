@@ -96,6 +96,9 @@ class TaskPlugin(TradingPlugin, ABC):
                 logger.error(f"TaskPlugin [{self.metadata.id}] step execution failed: {e}", exc_info=True)
 
             if self.trigger_type == TriggerType.INTERVAL:
+                from datetime import timedelta
+
+                self.health.next_run = datetime.now(timezone.utc) + timedelta(seconds=self.interval_seconds)
                 try:
                     await asyncio.wait_for(self._task_stop_event.wait(), timeout=self.interval_seconds)
                 except asyncio.TimeoutError:
@@ -216,6 +219,7 @@ class LegacySchedulerWrapper(TaskPlugin):
                 if asyncio.iscoroutine(res):
                     await res
 
+            setattr(_start_runner, "owner", self)
             # Register native target.start directly with TaskRegistry
             task_registry.register(
                 name=self.metadata.name,

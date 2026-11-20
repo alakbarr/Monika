@@ -47,6 +47,8 @@ source_modules =
     monika.interfaces.cli
 forbidden_modules =
     monika.interfaces.telegram
+ignore_imports =
+    monika.interfaces.runtime_wiring -> monika.interfaces.telegram.bot
 
 [importlinter:contract:6]
 name = Domain Layer External Isolation

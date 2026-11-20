@@ -356,23 +356,23 @@ class AgentBuilderMixin:
             recovery_event=self._recovery_complete,
         )
 
-        # Telegram Bot (Presentation Interface)
+        # Telegram Bot (Presentation Interface injected via InterfacePort / ServiceContainer)
         bot_instance = self.container.get("telegram_bot") if self.container else None
         if bot_instance is not None:
             self.telegram_bot = bot_instance
         else:
-            try:
-                import importlib
-
-                tg_mod = importlib.import_module("monika.interfaces.telegram.bot")
-                TelegramBotCls = getattr(tg_mod, "TelegramBot")
-                self.telegram_bot = TelegramBotCls(
-                    settings=self.settings,
-                    execution_service=self.execution_service,
-                    cycle_scheduler=self.cycle_scheduler,
-                )
-            except Exception as tg_err:
-                logger.debug(f"TelegramBot interface resolution note: {tg_err}")
+            bot_factory = self.container.get("telegram_bot_factory") if self.container else None
+            if callable(bot_factory):
+                try:
+                    self.telegram_bot = bot_factory(
+                        settings=self.settings,
+                        execution_service=self.execution_service,
+                        cycle_scheduler=self.cycle_scheduler,
+                    )
+                except Exception as tg_err:
+                    logger.warning(f"TelegramBot factory error: {tg_err}")
+                    self.telegram_bot = None
+            else:
                 self.telegram_bot = None
 
         if self.telegram_bot is not None:

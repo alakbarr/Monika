@@ -65,8 +65,10 @@ class AgentRecoveryMixin:
         """
         logger.warning(f"Fallback consent requested: {prompt_text}")
 
-        # Event for CLI prompt synchronization
-        cli_event = asyncio.Event()
+        # Thread-safe Event for CLI prompt synchronization
+        import threading
+
+        cli_event = threading.Event()
         cli_result = {"approved": False, "always": False}
 
         def cli_prompt():
@@ -117,12 +119,17 @@ class AgentRecoveryMixin:
                 except Exception:
                     pass
 
+            import select
+
             while not cli_event.is_set():
                 try:
+                    ready, _, _ = select.select([sys.stdin], [], [], 0.25)
+                    if not ready:
+                        continue
                     ans = sys.stdin.readline()
                     if not ans:  # EOF
                         while not cli_event.is_set():
-                            time.sleep(1)
+                            time.sleep(0.25)
                         return
                     ans = ans.strip()
                     if ans == "1":
@@ -166,22 +173,24 @@ class AgentRecoveryMixin:
 
             tg_task = asyncio.create_task(dummy_tg())
 
-        # Wait for first respondent with 5 minute timeout (300s)
-        done, pending = await asyncio.wait(
-            [cli_task, tg_task, asyncio.create_task(self.shutdown_event.wait())],
-            return_when=asyncio.FIRST_COMPLETED,
-            timeout=300.0,
-        )
-
-        # Cancel remaining pending tasks
-        for task in pending:
-            task.cancel()
+        # Wait for first respondent with 5 minute timeout (300s), guaranteeing zero leaked threads/tasks
+        shutdown_wait_task = asyncio.create_task(self.shutdown_event.wait())
+        pending: set[asyncio.Task[Any]] = set()
+        try:
+            done, pending = await asyncio.wait(
+                [cli_task, tg_task, shutdown_wait_task],
+                return_when=asyncio.FIRST_COMPLETED,
+                timeout=300.0,
+            )
+        finally:
+            cli_event.set()
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
 
         if self.shutdown_event.is_set():
             return False
-
-        # Set event to complete cli_prompt if still active
-        cli_event.set()
 
         if not done:
             # Timeout reached

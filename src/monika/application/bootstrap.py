@@ -177,8 +177,14 @@ def race_dual_stack_socket(
                 pass
 
 
+_HAPPY_EYEBALLS_INSTALLED = False
+
+
 def _install_happy_eyeballs() -> None:
-    """Install RFC 8305 Dual-Stack Socket Connection Racer into socket.create_connection."""
+    """Install RFC 8305 Dual-Stack Socket Connection Racer into socket.create_connection (idempotent)."""
+    global _HAPPY_EYEBALLS_INSTALLED
+    if _HAPPY_EYEBALLS_INSTALLED:
+        return
     orig_create_connection = socket.create_connection
 
     def happy_eyeballs_create_connection(
@@ -202,11 +208,13 @@ def _install_happy_eyeballs() -> None:
 
         try:
             return race_dual_stack_socket(addr_info, effective_timeout=effective_timeout, source_address=source_address)
+        except OSError:
+            raise
         except Exception:
-            # Fallback to standard creation if racer raises an unexpected error
             return orig_create_connection(address, timeout, source_address, *args, **kwargs)
 
     socket.create_connection = happy_eyeballs_create_connection
+    _HAPPY_EYEBALLS_INSTALLED = True
 
 
 def _install_console_guards() -> None:
@@ -325,10 +333,12 @@ def build_application_container(
 
     container.register_factory("unit_of_work", lambda c: SqlAlchemyUnitOfWork())
 
+    from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
     from monika.infrastructure.brokers.mt5_client import MT5Client
 
     container.register_factory("mt5_client", lambda c: MT5Client(settings=c.get("settings", {})))
-    container.register("dry_run", False)
+    initial_dry_run = bool((overrides or {}).get("dry_run", resolve_paper_trading_enabled(cfg)))
+    container.register("dry_run", initial_dry_run)
 
     from monika.infrastructure.brokers.broker_adapter import create_broker_adapter_from_settings
 
@@ -400,18 +410,18 @@ def build_application_container(
     PlaybookRegistry.register_default_repository_factory(lambda: PlaybookCatalogRepository())
     PlaybookRegistry.set_repository(PlaybookCatalogRepository())
 
-    # Canonical application services
+    # Canonical application services (registered as instance factories, never raw classes)
     from monika.application.services.market_data_service import MarketDataService
     from monika.application.services.market_intel_service import MarketIntelService
     from monika.application.services.portfolio_service import PortfolioService
     from monika.application.services.system_status_service import SystemStatusService
     from monika.application.services.trading_service import TradingService
 
-    container.register("portfolio_service", PortfolioService)
-    container.register("trading_service", TradingService)
-    container.register("market_data_service", MarketDataService)
-    container.register("system_status_service", SystemStatusService)
-    container.register("market_intel_service", MarketIntelService)
+    container.register_factory("portfolio_service", lambda c: PortfolioService())
+    container.register_factory("trading_service", lambda c: TradingService())
+    container.register_factory("market_data_service", lambda c: MarketDataService())
+    container.register_factory("system_status_service", lambda c: SystemStatusService())
+    container.register_factory("market_intel_service", lambda c: MarketIntelService())
 
     # Execution service
     from monika.application.execution.execution_service import ExecutionService
@@ -555,7 +565,8 @@ def ensure_infra_ports_registered(settings: dict | None = None) -> None:
             )
         )
     except Exception as e:
-        logger.warning(f"Error wiring domain infra/MCP ports at bootstrap: {e}")
+        logger.critical(f"Fatal error wiring domain infra/MCP ports at bootstrap (fail-closed): {e}")
+        raise
 
 
 def ensure_risk_ports_registered(settings: dict | None = None) -> None:

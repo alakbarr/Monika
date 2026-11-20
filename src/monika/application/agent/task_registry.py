@@ -38,6 +38,8 @@ CORE_TRADING_TASKS: Set[str] = {
     "MarketDataScheduler",
     "NewsWatcher",
     "TriggerChecker",
+    "ConfigManagerWatcher",
+    "_recovery_task",
 }
 
 from monika.core.paths import get_data_dir
@@ -372,6 +374,7 @@ class TaskRegistry:
         self.shutdown_event = shutdown_event
         self._tasks: Dict[str, TaskDefinition] = {}
         self._active_tasks: Dict[str, asyncio.Task] = {}
+        self._health: Dict[str, Dict[str, Any]] = {}
         TaskRegistry._instance = self
 
     @classmethod
@@ -409,6 +412,14 @@ class TaskRegistry:
             max_delay=max_delay,
         )
         self._tasks[defn.name] = defn
+        self._health[defn.name] = {
+            "health_status": "healthy",
+            "last_run": None,
+            "next_run": None,
+            "error_count": 0,
+            "last_error": None,
+            "execution_count": 0,
+        }
         return defn
 
     register_task = register
@@ -420,10 +431,38 @@ class TaskRegistry:
         return [t for t in self._tasks.values() if t.is_core]
 
     def create_asyncio_task(self, defn: TaskDefinition) -> asyncio.Task:
+        health_rec = self._health.setdefault(
+            defn.name,
+            {
+                "health_status": "healthy",
+                "last_run": None,
+                "next_run": None,
+                "error_count": 0,
+                "last_error": None,
+                "execution_count": 0,
+            },
+        )
+
+        async def _monitored_runner():
+            health_rec["last_run"] = datetime.now(timezone.utc).isoformat()
+            try:
+                res = await defn.runner()
+                health_rec["execution_count"] += 1
+                health_rec["health_status"] = "healthy"
+                return res
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                health_rec["error_count"] += 1
+                health_rec["last_error"] = str(exc)
+                health_rec["health_status"] = "degraded" if health_rec["error_count"] < 5 else "failed"
+                raise
+
+        setattr(_monitored_runner, "owner", _extract_task_owner(defn.runner))
         task = asyncio.create_task(
             _run_with_restart(
                 defn.name,
-                defn.runner,
+                _monitored_runner,
                 self.shutdown_event,
                 is_finite=defn.is_finite,
                 max_restarts=defn.max_restarts,
@@ -436,7 +475,7 @@ class TaskRegistry:
         return task
 
     def get_task_status_table(self) -> List[Dict[str, Any]]:
-        """Returns live execution status table of all registered background tasks."""
+        """Returns live execution status table and TaskHealth metrics of all registered tasks."""
         rows = []
         for name, defn in self._tasks.items():
             t_handle = self._active_tasks.get(name)
@@ -451,6 +490,25 @@ class TaskRegistry:
                 else:
                     is_alive = True
                     state_str = "RUNNING"
+
+            owner = _extract_task_owner(defn.runner)
+            owner_health = owner.get_health() if owner is not None and hasattr(owner, "get_health") else None
+            rec = self._health.get(name, {})
+            if owner_health is not None:
+                h_status = getattr(owner_health.status, "value", str(owner_health.status))
+                last_run = owner_health.last_run.isoformat() if owner_health.last_run else rec.get("last_run")
+                next_run = owner_health.next_run.isoformat() if owner_health.next_run else rec.get("next_run")
+                err_count = owner_health.error_count
+                last_err = owner_health.last_error
+                exec_count = owner_health.execution_count
+            else:
+                h_status = rec.get("health_status", "healthy")
+                last_run = rec.get("last_run")
+                next_run = rec.get("next_run")
+                err_count = rec.get("error_count", 0)
+                last_err = rec.get("last_error")
+                exec_count = rec.get("execution_count", 0)
+
             rows.append(
                 {
                     "name": name,
@@ -459,6 +517,12 @@ class TaskRegistry:
                     "is_alive": is_alive,
                     "status": state_str,
                     "max_restarts": defn.max_restarts,
+                    "health_status": h_status,
+                    "last_run": last_run,
+                    "next_run": next_run,
+                    "error_count": err_count,
+                    "last_error": last_err,
+                    "execution_count": exec_count,
                 }
             )
         return rows

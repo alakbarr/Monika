@@ -228,47 +228,12 @@ class AgentMonitorsMixin:
                 pass
 
     async def _run_dashboard(self) -> None:
-        """Run the FastAPI dashboard server as an asyncio task with bind-retry resilience."""
+        """Run the FastAPI dashboard server via injected DashboardServerPort (no interface import)."""
         dashboard_runner = self.container.get("dashboard_runner") if self.container else None
-        if dashboard_runner:
+        if callable(dashboard_runner):
             await dashboard_runner(self)
             return
-
-        try:
-            import importlib
-
-            dash_api = importlib.import_module("monika.interfaces.dashboard.api")
-            set_dashboard_dependencies = getattr(dash_api, "set_dashboard_dependencies")
-            run_dashboard_async = getattr(dash_api, "run_dashboard_async")
-        except Exception as imp_err:
-            logger.debug(f"Dashboard interface resolution note: {imp_err}")
-            return
-
-        rg = getattr(self.execution_service, "risk_gate", None)
-        reloader = getattr(self, "risk_parameter_reloader", None)
-        set_dashboard_dependencies(
-            cycle_scheduler=self.cycle_scheduler,
-            execution_service=self.execution_service,
-            mt5_client=self.mt5_client,
-            settings=self.settings,
-            agent=self,
-            risk_gate=rg,
-            risk_parameter_reloader=reloader,
-        )
-        host = os.getenv("DASHBOARD_HOST", "127.0.0.1")
-        port = int(os.getenv("DASHBOARD_PORT", 8000))
-        logger.info(f"Dashboard API starting on http://{host}:{port}")
-        while not self.shutdown_event.is_set():
-            try:
-                await run_dashboard_async(port=port, shutdown_event=self.shutdown_event)
-                if self.shutdown_event.is_set():
-                    break
-                await asyncio.sleep(2)
-            except (Exception, SystemExit) as e:
-                if self.shutdown_event.is_set():
-                    break
-                logger.warning(f"Dashboard API server error on port {port}: {e}. Retrying in 5s...")
-                await asyncio.sleep(5)
+        logger.debug("Dashboard runner not registered in ServiceContainer; skipping dashboard server.")
 
     async def _run_position_sync_loop(self) -> None:
         """

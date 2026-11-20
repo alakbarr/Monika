@@ -660,9 +660,13 @@ async def _acli_run(args: Any) -> None:
     # 3. Init DB & Health Checks
     from monika.application.agent.monitors.startup_watchdog import global_startup_watchdog
     from monika.application.bootstrap import bootstrap_application
+    from monika.interfaces.runtime_wiring import build_interface_overrides
 
     global_startup_watchdog.report_progress("container_bootstrap", lease_seconds=60.0)
-    container = bootstrap_application(settings=settings)
+    container = bootstrap_application(
+        settings=settings,
+        overrides=build_interface_overrides(is_dry_run=is_dry_run),
+    )
 
     global_startup_watchdog.report_progress("database_initialization", lease_seconds=60.0)
     logger.info("Initializing database...")
