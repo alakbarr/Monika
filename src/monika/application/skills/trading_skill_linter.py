@@ -181,8 +181,6 @@ class TradingSkillLinter:
             if issues:
                 rel_key = str(md_file.relative_to(dir_path)).replace("\\", "/")
                 results[rel_key] = issues
-                if md_file.name != "SKILL.md":
-                    results[md_file.name] = issues
 
         return results
 

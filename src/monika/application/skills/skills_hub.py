@@ -463,6 +463,22 @@ class SkillsHub:
                 report,
             )
 
+        from monika.application.skills.trading_skill_linter import TradingSkillLinter
+
+        lint_issues = TradingSkillLinter().lint_directory(src)
+        lint_errors = [
+            f"{fpath}: {iss.message}"
+            for fpath, issues in lint_issues.items()
+            for iss in issues
+            if iss.severity == "ERROR"
+        ]
+        if enforce_security and lint_errors:
+            return (
+                False,
+                f"Skill Quality Linter Rejected '{skill_name}': {'; '.join(lint_errors[:3])}",
+                report,
+            )
+
         from monika.core.paths import get_skills_dir
 
         target_base = get_skills_dir() / category.lower() / skill_name

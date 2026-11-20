@@ -42,7 +42,32 @@ def parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], s
     cron_parts = raw.split()
     if len(cron_parts) == 5:
         pattern = r"^[\d*\/,-]+$"
-        if all(re.match(pattern, part) for part in cron_parts):
+        bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))
+        valid_tokens = all(re.match(pattern, part) for part in cron_parts)
+        if valid_tokens:
+            for part, (lo, hi) in zip(cron_parts, bounds):
+                for seg in part.split(","):
+                    if "/" in seg:
+                        sub, step_s = seg.split("/", 1)
+                        if not step_s.isdigit() or int(step_s) < 1:
+                            valid_tokens = False
+                            break
+                        seg_base = sub
+                    else:
+                        seg_base = seg
+                    if seg_base == "*":
+                        continue
+                    if "-" in seg_base:
+                        a_s, b_s = seg_base.split("-", 1)
+                        if not (a_s.isdigit() and b_s.isdigit()) or not (lo <= int(a_s) <= int(b_s) <= hi):
+                            valid_tokens = False
+                            break
+                    elif not seg_base.isdigit() or not (lo <= int(seg_base) <= hi):
+                        valid_tokens = False
+                        break
+                if not valid_tokens:
+                    break
+        if valid_tokens:
             return " ".join(cron_parts), None, f"Custom Cron: {' '.join(cron_parts)}"
 
     # 2. Market session presets
@@ -77,16 +102,16 @@ def parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], s
         "sun": 0,
     }
 
-    # Detect timezone offset
+    # Detect timezone offset (word-boundary regex prevents matching 'with' as 'wit')
     tz_offset_hours = 0
     tz_name = "UTC"
-    if "wib" in raw:
+    if re.search(r"\bwib\b", raw):
         tz_offset_hours = 7
         tz_name = "WIB"
-    elif "wita" in raw:
+    elif re.search(r"\bwita\b", raw):
         tz_offset_hours = 8
         tz_name = "WITA"
-    elif "wit" in raw:
+    elif re.search(r"\bwit\b", raw):
         tz_offset_hours = 9
         tz_name = "WIT"
 

@@ -122,16 +122,37 @@ def _extract_pkg_name_and_version(spec_clean: str) -> Tuple[str, str]:
     return name, ver
 
 
+def _load_catalog_allowlist() -> Dict[str, Dict[str, Any]]:
+    """Load official plugin_catalog.yaml allowlist if present."""
+    import yaml
+    from monika.core.paths import get_repo_root
+
+    for candidate in (
+        get_repo_root() / "config" / "plugin_catalog.yaml",
+        Path(__file__).resolve().parent.parent / "plugin_catalog.yaml",
+    ):
+        if candidate.is_file():
+            try:
+                data = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
+                plugins = data.get("plugins") if isinstance(data, dict) else {}
+                if isinstance(plugins, dict):
+                    return {str(k).lower(): v for k, v in plugins.items() if isinstance(v, dict)}
+            except Exception as exc:
+                logger.warning(f"[Harness.Installer] Failed loading plugin catalog {candidate}: {exc}")
+    return {}
+
+
 def validate_package_spec(
     spec: str,
     *,
     release_date: Any = None,
     expected_sha256: Optional[str] = None,
     package_bytes: Optional[bytes] = None,
+    require_catalog: bool = False,
 ) -> Tuple[bool, str]:
     """
     Validate that a package specification string is safe for execution via pip.
-    Guards against command injection, kill_list packages, typosquatting, hash mismatch, and 14-day quarantine.
+    Guards against arbitrary Git/wheel RCE, kill_list packages, typosquatting, hash mismatch, and quarantine.
     """
     if not spec or not isinstance(spec, str):
         return False, "Package specification cannot be empty."
@@ -151,20 +172,30 @@ def validate_package_spec(
     if revoked:
         return False, revoke_reason
 
-    # Match against allowed patterns
-    is_allowed_format = bool(
-        _SAFE_PACKAGE_RE.match(spec_clean)
-        or _SAFE_GIT_URL_RE.match(spec_clean)
-        or _SAFE_WHEEL_PATH_RE.match(spec_clean)
-    )
+    # Disallow arbitrary Git URLs and arbitrary local wheels unless catalog-pinned with SHA-256
+    is_git_or_wheel = bool(_SAFE_GIT_URL_RE.match(spec_clean) or _SAFE_WHEEL_PATH_RE.match(spec_clean))
+    if is_git_or_wheel and not expected_sha256:
+        return False, (
+            f"Refusing arbitrary Git/wheel package '{spec_clean}' without catalog pin and expected_sha256 (fail-closed)."
+        )
+
+    is_allowed_format = bool(_SAFE_PACKAGE_RE.match(spec_clean) or is_git_or_wheel)
     if not is_allowed_format:
         return False, (
             f"Invalid package specification: '{spec_clean}'. "
-            "Allowed formats: standard package name (e.g. monika-plugin-deepseek), "
-            "GitHub/GitLab HTTPS URL, or local .whl file."
+            "Allowed formats: standard package name (e.g. monika-plugin-deepseek) or catalog-pinned package."
         )
 
     pkg_name, pkg_ver = _extract_pkg_name_and_version(spec_clean)
+    catalog = _load_catalog_allowlist()
+    if require_catalog:
+        entry = catalog.get(pkg_name.lower())
+        if not entry:
+            return False, f"Package '{pkg_name}' is not in the official plugin_catalog.yaml allowlist."
+        expected_sha256 = expected_sha256 or entry.get("sha256")
+        if not expected_sha256:
+            return False, f"Catalog entry for '{pkg_name}' lacks mandatory sha256 pin."
+
     resolved_bytes = package_bytes
     if resolved_bytes is None and expected_sha256 and _SAFE_WHEEL_PATH_RE.match(spec_clean):
         whl_path = Path(spec_clean)
@@ -184,11 +215,21 @@ def validate_package_spec(
     return True, ""
 
 
-def run_pip_install(spec: str, timeout_sec: int = 180) -> Tuple[bool, str]:
+def run_pip_install(
+    spec: str,
+    timeout_sec: int = 180,
+    *,
+    expected_sha256: Optional[str] = None,
+) -> Tuple[bool, str]:
     """
     Execute pip install for the given package specification inside Monika's virtualenv.
+    Enforces catalog allowlist + SHA-256 verification.
     """
-    is_valid, err_msg = validate_package_spec(spec)
+    is_valid, err_msg = validate_package_spec(
+        spec,
+        expected_sha256=expected_sha256,
+        require_catalog=True,
+    )
     if not is_valid:
         return False, err_msg
 

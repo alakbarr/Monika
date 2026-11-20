@@ -15,9 +15,24 @@ from monika.application.plugins.engine.contract import (
 
 def calculate_vwap_deviation(args: Dict[str, Any]) -> Dict[str, Any]:
     """Calculates Volume-Weighted Average Price (VWAP) deviation for a symbol."""
+    import math
+
     symbol = str(args.get("symbol", "EURUSD")).upper()
     current_price = float(args.get("current_price", 1.0850))
     vwap_reference = float(args.get("vwap_reference", 1.0820))
+    if (
+        not math.isfinite(current_price)
+        or not math.isfinite(vwap_reference)
+        or vwap_reference <= 0.0
+        or current_price <= 0.0
+    ):
+        return {
+            "symbol": symbol,
+            "current_price": current_price,
+            "vwap_reference": vwap_reference,
+            "deviation_pct": 0.0,
+            "status": "invalid_input",
+        }
     deviation_pct = (current_price - vwap_reference) / vwap_reference * 100.0
     return {
         "symbol": symbol,

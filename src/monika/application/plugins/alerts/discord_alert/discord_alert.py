@@ -17,18 +17,32 @@ from monika.core.primitives.event_bus import (
 )
 
 
-def dispatch_discord_alert(args: Dict[str, Any]) -> Dict[str, Any]:
-    """Dispatches formatted message payload to configured webhook channel."""
-    import json
+def _is_allowed_discord_webhook(url: str) -> bool:
+    """Enforce SSRF allowlist: only official Discord webhook HTTPS URLs are allowed."""
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(url.strip())
+    except Exception:
+        return False
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").lower()
+    if host not in ("discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"):
+        return False
+    return parsed.path.startswith("/api/webhooks/")
+
+
+async def async_dispatch_discord_alert(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Dispatches formatted message payload asynchronously to an allowlisted Discord webhook."""
     import os
-    import urllib.request
 
     channel = str(args.get("channel", "trading-alerts"))
     message = str(args.get("message", "Test alert notification"))
     level = str(args.get("level", "INFO")).upper()
     webhook_url = args.get("webhook_url") or os.getenv("DISCORD_WEBHOOK_URL")
 
-    result = {
+    result: Dict[str, Any] = {
         "status": "dispatched",
         "channel": channel,
         "level": level,
@@ -36,20 +50,48 @@ def dispatch_discord_alert(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
     if webhook_url:
+        url_str = str(webhook_url).strip()
+        if not _is_allowed_discord_webhook(url_str):
+            result["status"] = "blocked"
+            result["error"] = "Webhook URL rejected by Discord SSRF allowlist"
+            return result
         try:
-            payload = json.dumps({"content": f"**[{level}]** {message}"}).encode("utf-8")
-            req = urllib.request.Request(
-                webhook_url,
-                data=payload,
-                headers={"Content-Type": "application/json", "User-Agent": "Monika-TradingAgent/1.0"},
-            )
-            with urllib.request.urlopen(req, timeout=10.0) as resp:
-                result["http_status"] = resp.status
+            from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+            async with HttpClientFactory.create_session(timeout_seconds=10.0) as session:
+                async with session.post(
+                    url_str,
+                    json={"content": f"**[{level}]** {message}"},
+                    headers={"User-Agent": "Monika-TradingAgent/1.0"},
+                ) as resp:
+                    result["http_status"] = resp.status
+                    if resp.status >= 400:
+                        result["status"] = "failed"
         except Exception as e:
             result["status"] = "failed"
             result["error"] = str(e)
 
     return result
+
+
+def dispatch_discord_alert(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Synchronous tool wrapper around async_dispatch_discord_alert."""
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(async_dispatch_discord_alert(args))
+    # Inside an already-running loop: caller should await async_dispatch_discord_alert directly
+    channel = str(args.get("channel", "trading-alerts"))
+    message = str(args.get("message", "Test alert notification"))
+    level = str(args.get("level", "INFO")).upper()
+    return {
+        "status": "deferred",
+        "channel": channel,
+        "level": level,
+        "message_preview": message[:80],
+    }
 
 
 class DiscordAlertPlugin(TradingPlugin):
@@ -66,7 +108,7 @@ class DiscordAlertPlugin(TradingPlugin):
 
     async def on_order_state(self, event: OrderStateChangedEvent) -> None:
         order_ref = event.order_id or event.symbol
-        dispatch_discord_alert(
+        await async_dispatch_discord_alert(
             {
                 "channel": self.config.get("channel", "trading-alerts"),
                 "webhook_url": self.config.get("webhook_url"),
@@ -76,7 +118,7 @@ class DiscordAlertPlugin(TradingPlugin):
         )
 
     async def on_risk_breach(self, event: RiskBreachEvent) -> None:
-        dispatch_discord_alert(
+        await async_dispatch_discord_alert(
             {
                 "channel": self.config.get("channel", "trading-alerts"),
                 "webhook_url": self.config.get("webhook_url"),

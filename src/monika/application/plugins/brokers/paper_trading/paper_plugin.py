@@ -115,26 +115,33 @@ class PaperTradingBrokerPlugin(BrokerPlugin):
         sym = getattr(order, "symbol", "EURUSD").upper()
         direction = getattr(order, "direction", "buy").lower()
 
-        # Handle both 'lots' and 'volume' cleanly, including MagicMock in tests
         lots_val = getattr(order, "lots", None)
-        if lots_val is None or type(lots_val).__name__ == "MagicMock":
-            lots_val = getattr(order, "volume", 0.1)
-        lots = float(lots_val) if lots_val is not None and type(lots_val).__name__ != "MagicMock" else 0.1
+        if lots_val is None:
+            lots_val = getattr(order, "volume", None)
+        if lots_val is None:
+            lots_val = getattr(order, "requested_volume", None)
+        if lots_val is None or float(lots_val) <= 0.0:
+            return {"success": False, "ticket": None, "error": "Invalid non-positive lot size (fail-closed)"}
+        lots = float(lots_val)
 
         price_val = getattr(order, "entry_price", None)
-        if price_val is None or type(price_val).__name__ == "MagicMock":
-            price_val = getattr(order, "price", 1.1000)
-        entry_price = float(price_val) if price_val is not None and type(price_val).__name__ != "MagicMock" else 1.1000
+        if price_val is None:
+            price_val = getattr(order, "price", None)
+        if price_val is None:
+            price_val = getattr(order, "requested_price", None)
+        if price_val is None or float(price_val) <= 0.0:
+            return {"success": False, "ticket": None, "error": "Invalid non-positive entry price (fail-closed)"}
+        entry_price = float(price_val)
 
         sl_val = getattr(order, "stop_loss", None)
-        if sl_val is None or type(sl_val).__name__ == "MagicMock":
+        if sl_val is None:
             sl_val = getattr(order, "sl", None)
-        sl = float(sl_val) if sl_val is not None and type(sl_val).__name__ != "MagicMock" else None
+        sl = float(sl_val) if isinstance(sl_val, (int, float)) and float(sl_val) > 0.0 else None
 
         tp_val = getattr(order, "take_profit", None)
-        if tp_val is None or type(tp_val).__name__ == "MagicMock":
+        if tp_val is None:
             tp_val = getattr(order, "tp", None)
-        tp = float(tp_val) if tp_val is not None and type(tp_val).__name__ != "MagicMock" else None
+        tp = float(tp_val) if isinstance(tp_val, (int, float)) and float(tp_val) > 0.0 else None
 
         pos = PositionData(
             ticket=ticket,

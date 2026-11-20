@@ -79,6 +79,11 @@ class SkillManager:
         target_dir = self.base_dir / clean_cat / clean_name
         target_file = target_dir / "SKILL.md"
 
+        if (
+            clean_name in SkillCurator.PROTECTED_SKILLS or name.strip().lower() in SkillCurator.PROTECTED_SKILLS
+        ) and overwrite:
+            return False, f"Skill '{clean_name}' is protected and cannot be overwritten."
+
         if target_file.exists() and not overwrite:
             return False, f"Skill '{clean_name}' already exists at {target_file}. Set overwrite=True to replace."
 
@@ -113,6 +118,12 @@ class SkillManager:
                 violations = "; ".join(f"{f.rule}: {f.message}" for f in report.findings[:3])
                 return False, f"Security Gate Rejected skill '{clean_name}' (Score: {report.score}/100): {violations}"
 
+            from monika.application.skills.trading_skill_linter import TradingSkillLinter
+
+            is_lint_ok, lint_errors = TradingSkillLinter().is_valid_skill(full_content, filename="SKILL.md")
+            if not is_lint_ok:
+                return False, f"Skill Quality Linter Rejected '{clean_name}': {'; '.join(lint_errors[:3])}"
+
         # Deploy to final target
         target_dir.mkdir(parents=True, exist_ok=True)
         with open(target_file, "w", encoding="utf-8") as f:
@@ -133,6 +144,9 @@ class SkillManager:
         """
         Edits an existing skill in-place with exact or fuzzy line replacement.
         """
+        if name.strip().lower() in SkillCurator.PROTECTED_SKILLS:
+            return False, f"Skill '{name}' is protected and cannot be edited."
+
         hub = self._get_hub()
         meta = hub.get_skill(name)
         if not meta:
@@ -181,6 +195,12 @@ class SkillManager:
                     False,
                     f"Security Gate Rejected edits for skill '{name}' (Score: {report.score}/100): {violations}",
                 )
+
+            from monika.application.skills.trading_skill_linter import TradingSkillLinter
+
+            is_lint_ok, lint_errors = TradingSkillLinter().is_valid_skill(updated, filename=file_path.name)
+            if not is_lint_ok:
+                return False, f"Skill Quality Linter Rejected edits for '{name}': {'; '.join(lint_errors[:3])}"
 
         with open(file_path, "w", encoding="utf-8") as f:
             f.write(updated)

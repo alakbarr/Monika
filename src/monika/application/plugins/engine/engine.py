@@ -651,18 +651,42 @@ class PluginEngine:
                         required_packages=req_pkgs,
                     )
 
+                    from pathlib import Path
+                    from monika.application.plugins.engine.installer import SupplyChainQuarantine
+                    from monika.application.plugins.manifest import PluginManifest
+
+                    manifest_payload = dict(raw)
+                    manifest_payload.setdefault("name", name)
+                    manifest_payload.setdefault("id", pid)
+                    PluginManifest(**manifest_payload)
+
+                    root_resolved = Path(root).resolve()
                     entrypoint = raw.get("entrypoint")
                     mod = None
                     target = None
 
                     if entrypoint and ":" in entrypoint:
-                        mod_part, cls_part = entrypoint.split(":")
+                        mod_part, cls_part = entrypoint.split(":", 1)
                         mod_file = os.path.join(root, *mod_part.split(".")) + ".py"
                         if not os.path.isfile(mod_file):
                             mod_file = os.path.join(root, f"{mod_part}.py")
 
                         if os.path.isfile(mod_file):
-                            spec = importlib.util.spec_from_file_location(f"plugin_{pid}", mod_file)
+                            mod_resolved = Path(mod_file).resolve()
+                            if not mod_resolved.is_relative_to(root_resolved):
+                                raise ValueError(
+                                    f"Plugin '{pid}' entrypoint '{mod_file}' escapes plugin directory '{root}'"
+                                )
+                            if not is_core:
+                                q_verdict = SupplyChainQuarantine().evaluate_package(
+                                    pid,
+                                    version,
+                                    package_bytes=mod_resolved.read_bytes(),
+                                    expected_sha256=raw.get("sha256"),
+                                )
+                                if not q_verdict.allowed:
+                                    raise ValueError(f"Plugin '{pid}' quarantine blocked: {q_verdict.reason}")
+                            spec = importlib.util.spec_from_file_location(f"plugin_{pid}", str(mod_resolved))
                             if spec and spec.loader:
                                 mod = importlib.util.module_from_spec(spec)
                                 sys.modules[f"plugin_{pid}"] = mod
@@ -677,7 +701,19 @@ class PluginEngine:
                             else (named_file if os.path.isfile(named_file) else None)
                         )
                         if mod_file:
-                            spec = importlib.util.spec_from_file_location(f"plugin_{pid}", mod_file)
+                            mod_resolved = Path(mod_file).resolve()
+                            if not mod_resolved.is_relative_to(root_resolved):
+                                raise ValueError(f"Plugin '{pid}' path '{mod_file}' escapes plugin directory")
+                            if not is_core:
+                                q_verdict = SupplyChainQuarantine().evaluate_package(
+                                    pid,
+                                    version,
+                                    package_bytes=mod_resolved.read_bytes(),
+                                    expected_sha256=raw.get("sha256"),
+                                )
+                                if not q_verdict.allowed:
+                                    raise ValueError(f"Plugin '{pid}' quarantine blocked: {q_verdict.reason}")
+                            spec = importlib.util.spec_from_file_location(f"plugin_{pid}", str(mod_resolved))
                             if spec and spec.loader:
                                 mod = importlib.util.module_from_spec(spec)
                                 sys.modules[f"plugin_{pid}"] = mod

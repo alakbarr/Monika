@@ -39,13 +39,44 @@ FORBIDDEN_CALLS: Set[str] = {
     "exec",
     "compile",
     "__import__",
+    "getattr",
+    "setattr",
+    "delattr",
+    "globals",
+    "locals",
+    "vars",
+    "open",
+    "input",
+    "breakpoint",
 }
 
 FORBIDDEN_ATTRIBUTES: Set[str] = {
     "__subclasses__",
     "__bases__",
     "__globals__",
+    "__builtins__",
+    "__class__",
+    "__mro__",
+    "__dict__",
+    "__code__",
+    "__closure__",
 }
+
+FORBIDDEN_MODULES: Set[str] = {
+    "subprocess",
+    "ctypes",
+    "socket",
+    "importlib",
+    "pty",
+    "commands",
+    "shutil",
+    "multiprocessing",
+}
+
+SENSITIVE_FILE_PATTERNS = re.compile(
+    r"(?:\.env(?:\.|$)|\.pem$|\.key$|credentials.*\.json$|id_rsa)",
+    re.IGNORECASE,
+)
 
 SENSITIVE_ENV_PATTERNS = re.compile(
     r"(PRIVATE_KEY|PASSWORD|API_SECRET|DATABASE_URL|MT5_PASSWORD)",
@@ -155,6 +186,48 @@ class SkillASTVisitor(ast.NodeVisitor):
                 )
         self.generic_visit(node)
 
+    def visit_Import(self, node: ast.Import):
+        for alias in node.names:
+            root = alias.name.split(".")[0].strip()
+            if root in FORBIDDEN_MODULES:
+                self.findings.append(
+                    AuditFinding(
+                        severity="HIGH",
+                        file_path=self.file_path,
+                        line_number=node.lineno,
+                        rule="FORBIDDEN_IMPORT",
+                        message=f"Disallowed security-sensitive module import '{alias.name}'.",
+                    )
+                )
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom):
+        root = (node.module or "").split(".")[0].strip()
+        if root in FORBIDDEN_MODULES:
+            self.findings.append(
+                AuditFinding(
+                    severity="HIGH",
+                    file_path=self.file_path,
+                    line_number=node.lineno,
+                    rule="FORBIDDEN_IMPORT",
+                    message=f"Disallowed security-sensitive module import '{node.module}'.",
+                )
+            )
+        self.generic_visit(node)
+
+    def visit_Constant(self, node: ast.Constant):
+        if isinstance(node.value, str) and SENSITIVE_FILE_PATTERNS.search(node.value.strip()):
+            self.findings.append(
+                AuditFinding(
+                    severity="HIGH",
+                    file_path=self.file_path,
+                    line_number=node.lineno,
+                    rule="SENSITIVE_FILE_ACCESS",
+                    message=f"Disallowed reference to sensitive credential/env path '{node.value[:60]}'.",
+                )
+            )
+        self.generic_visit(node)
+
     def visit_Attribute(self, node: ast.Attribute):
         # Check attribute access like obj.__subclasses__()
         if node.attr in FORBIDDEN_ATTRIBUTES:
@@ -241,13 +314,25 @@ class SkillsGuard:
             except Exception:
                 pass
 
-        # 3. Audit Markdown files for forbidden inline shell execution (!`...`)
+        # 3. Audit Markdown files for forbidden inline shell execution (!`...`) and prompt injection
+        from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
         inline_shell_pattern = re.compile(r"!`([^`]+)`")
         for md_file in p.glob("**/*.md"):
             try:
-                with open(md_file, "r", encoding="utf-8", errors="replace") as f:
-                    lines = f.readlines()
-                for line_no, line in enumerate(lines, start=1):
+                content = md_file.read_text(encoding="utf-8", errors="replace")
+                scan_res = PromptInjectionScanner.scan(content)
+                if getattr(scan_res, "is_threat", False) or getattr(scan_res, "score", 0.0) >= 0.70:
+                    findings.append(
+                        AuditFinding(
+                            severity="HIGH",
+                            file_path=str(md_file),
+                            line_number=1,
+                            rule="PROMPT_INJECTION",
+                            message=f"Prompt injection threat detected in skill markdown (score={getattr(scan_res, 'score', 1.0):.2f}).",
+                        )
+                    )
+                for line_no, line in enumerate(content.splitlines(), start=1):
                     if inline_shell_pattern.search(line):
                         findings.append(
                             AuditFinding(

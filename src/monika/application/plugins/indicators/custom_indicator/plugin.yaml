@@ -13,6 +13,6 @@ hooks:
 tools:
   - name: calculate_vwap_deviation
     description: Calculates Volume-Weighted Average Price deviation for a symbol
-    entrypoint: "custom_indicator:calculate_vwap_deviation"
+    handler: "custom_indicator:calculate_vwap_deviation"
     category: indicator
 config: {}

@@ -211,9 +211,12 @@ class UnifiedCronEngine:
         db_path: str = DEFAULT_CRON_DB,
         tick_interval_seconds: float = 15.0,
         loop: Optional[asyncio.AbstractEventLoop] = None,
+        settings: Optional[Dict[str, Any]] = None,
     ):
         self.db_path = db_path
         self.tick_interval_seconds = tick_interval_seconds
+        self.settings: Dict[str, Any] = settings if isinstance(settings, dict) else {}
+        self._allow_shell_execution: bool = bool((self.settings.get("cron") or {}).get("allow_shell_execution", False))
         self._lock = threading.Lock()
         self._loop: Optional[asyncio.AbstractEventLoop] = loop
         self._is_running = False
@@ -222,6 +225,7 @@ class UnifiedCronEngine:
         self._dispatch_executor: Optional[concurrent.futures.ThreadPoolExecutor] = None
         self._execution_callbacks: List[Callable[[UnifiedCronJob], None]] = []
         self._running_jobs: Dict[str, float] = {}
+        self._running_procs: Dict[str, subprocess.Popen[str]] = {}
         self._channel_dispatcher: Optional[Callable[[UnifiedCronJob, str], None]] = None
         self._wake_event = threading.Event()
         self._init_db()
@@ -398,7 +402,21 @@ class UnifiedCronEngine:
         except ImportError:
             pass
 
-        # Validate destructive patterns
+        # Validate destructive patterns + TerminalGuard hardline blocklist
+        from monika.core.security.terminal_guard import is_hardline_blocked_command
+
+        if (monitor_script or no_agent) and not self._allow_shell_execution:
+            raise PermissionError(
+                "Shell execution in cron jobs is disabled by default (cron.allow_shell_execution=false)."
+            )
+        if workdir is not None and not os.path.isdir(workdir):
+            raise ValueError(f"Invalid cron workdir '{workdir}': directory does not exist.")
+        for label, candidate in (("prompt", prompt), ("monitor_script", monitor_script or "")):
+            if candidate:
+                blocked, reason = is_hardline_blocked_command(candidate)
+                if blocked:
+                    logger.error(f"[UnifiedCronEngine] Job '{job_id}' rejected by TerminalGuard ({label}): {reason}")
+                    raise ValueError(f"prohibited destructive pattern detected in {label}: {reason}")
         for pat in _ANTI_SUICIDE_PATTERNS:
             if pat.search(prompt):
                 logger.error(f"[UnifiedCronEngine] Job '{job_id}' rejected: prompt matches destructive pattern.")
@@ -688,18 +706,42 @@ class UnifiedCronEngine:
         """
         Evaluates zero-cost monitor output hashing, then triggers execution callbacks.
         """
+        from monika.core.security.terminal_guard import is_hardline_blocked_command
+
         # 1. Zero-Cost Token Suppression check
         if job.monitor_script:
+            if not self._allow_shell_execution:
+                logger.error(
+                    f"[UnifiedCronEngine] Refused monitor_script for '{job.job_id}': cron.allow_shell_execution=false"
+                )
+                self._release_pending_slot(
+                    job.job_id, exit_code=-1, output="Blocked: cron.allow_shell_execution is false"
+                )
+                return
+            blocked, reason = is_hardline_blocked_command(job.monitor_script)
+            if blocked:
+                logger.error(f"[UnifiedCronEngine] TerminalGuard blocked monitor_script '{job.job_id}': {reason}")
+                self._release_pending_slot(job.job_id, exit_code=-1, output=f"Blocked by TerminalGuard: {reason}")
+                return
             try:
                 shell = ["powershell.exe", "-NoProfile", "-Command"] if sys.platform == "win32" else ["/bin/bash", "-c"]
-                res = subprocess.run(
+                proc = subprocess.Popen(
                     shell + [job.monitor_script],
                     cwd=job.workdir or os.getcwd(),
-                    capture_output=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
                     text=True,
-                    timeout=30,
                 )
-                current_hash = hashlib.sha256(res.stdout.encode()).hexdigest()
+                self._running_procs[job.job_id] = proc
+                try:
+                    stdout_val, _ = proc.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.communicate()
+                    raise
+                finally:
+                    self._running_procs.pop(job.job_id, None)
+                current_hash = hashlib.sha256((stdout_val or "").encode()).hexdigest()
 
                 if job.last_monitor_hash and current_hash == job.last_monitor_hash:
                     logger.info(
@@ -879,16 +921,39 @@ class UnifiedCronEngine:
                     exit_code = 1
                     execution_output = f"[ERROR]: {agent_err}"
             elif job.no_agent and job.prompt:
-                shell = ["powershell.exe", "-NoProfile", "-Command"] if sys.platform == "win32" else ["/bin/bash", "-c"]
-                res = subprocess.run(
-                    shell + [job.prompt],
-                    cwd=job.workdir or os.getcwd(),
-                    capture_output=True,
-                    text=True,
-                    timeout=job.timeout_seconds,
-                )
-                exit_code = res.returncode
-                execution_output = res.stdout if exit_code == 0 else f"{res.stdout}\n[ERROR]: {res.stderr}"
+                if not self._allow_shell_execution:
+                    exit_code = -1
+                    execution_output = "[BLOCKED]: cron.allow_shell_execution is false"
+                else:
+                    blocked, reason = is_hardline_blocked_command(job.prompt)
+                    if blocked:
+                        exit_code = -1
+                        execution_output = f"[BLOCKED by TerminalGuard]: {reason}"
+                    else:
+                        shell = (
+                            ["powershell.exe", "-NoProfile", "-Command"]
+                            if sys.platform == "win32"
+                            else ["/bin/bash", "-c"]
+                        )
+                        proc = subprocess.Popen(
+                            shell + [job.prompt],
+                            cwd=job.workdir or os.getcwd(),
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            text=True,
+                        )
+                        self._running_procs[job.job_id] = proc
+                        try:
+                            stdout_val, stderr_val = proc.communicate(timeout=job.timeout_seconds)
+                            exit_code = int(proc.returncode or 0)
+                            execution_output = stdout_val if exit_code == 0 else f"{stdout_val}\n[ERROR]: {stderr_val}"
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.communicate()
+                            exit_code = -1
+                            execution_output = f"[TIMEOUT]: Job exceeded {job.timeout_seconds}s"
+                        finally:
+                            self._running_procs.pop(job.job_id, None)
 
             if not execution_output and getattr(job, "last_output", None):
                 execution_output = str(job.last_output)
@@ -908,8 +973,10 @@ class UnifiedCronEngine:
                     payload=execution_output,
                 )
                 try:
+                    delivered = False
                     if self._channel_dispatcher:
                         self._channel_dispatcher(job, execution_output)
+                        delivered = True
                     elif job.target_delivery == "telegram":
                         from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
@@ -930,7 +997,13 @@ class UnifiedCronEngine:
                                     loop.run_until_complete(notifier.send(msg))
                             except RuntimeError:
                                 asyncio.run(notifier.send(msg))
-                    self.mark_outbox_sent(del_id)
+                        delivered = True
+                    if delivered:
+                        self.mark_outbox_sent(del_id)
+                    else:
+                        self.mark_outbox_failed(
+                            del_id, f"No channel dispatcher configured for target_delivery='{job.target_delivery}'"
+                        )
                 except Exception as dist_exc:
                     logger.warning(f"[UnifiedCronEngine] Result dispatch error: {dist_exc}")
                     self.mark_outbox_failed(del_id, str(dist_exc))
@@ -1271,6 +1344,14 @@ class UnifiedCronEngine:
                         "Evicting and recording timeout."
                     )
                     self._running_jobs.pop(job_id, None)
+                    proc = self._running_procs.pop(job_id, None)
+                    if proc is not None and proc.poll() is None:
+                        try:
+                            proc.kill()
+                        except Exception as kill_err:
+                            logger.error(
+                                f"[UnifiedCronWatchdog] Failed killing hung process for '{job_id}': {kill_err}"
+                            )
 
             if hung_jobs:
                 try:

@@ -4,7 +4,7 @@ category: data_source
 version: 1.0.0
 description: Reference external news scraper plugin for market data feeds
 author: Monika Core Team
-enabled: true
+enabled: false
 entrypoint: "example_scraper:ExampleScraperPlugin"
 dependencies: []
 hooks:
@@ -13,6 +13,6 @@ hooks:
 tools:
   - name: fetch_external_wire_feed
     description: Fetches financial wire feed news from external source
-    entrypoint: "example_scraper:fetch_external_wire_feed"
+    handler: "example_scraper:fetch_external_wire_feed"
     category: news
 config: {}

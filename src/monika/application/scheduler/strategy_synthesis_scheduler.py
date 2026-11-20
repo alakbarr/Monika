@@ -251,6 +251,7 @@ class StrategySynthesisScheduler:
             "breakpoint",
             "globals",
             "locals",
+            "vars",
             "getattr",
             "setattr",
             "delattr",
@@ -267,11 +268,13 @@ class StrategySynthesisScheduler:
         real_import = builtins.__import__
 
         def safe_import(name, globals=None, locals=None, fromlist=(), level=0):
-            root = name.split(".")[0].strip()
-            if root and root not in self.ALLOWED_MODULE_ROOTS:
-                raise ImportError(f"Import of '{name}' is restricted in synthesized strategies.")
+            from monika.application.scheduler.synthesis_validator import ALLOWED_EXACT_MODULES
+
             if name == "analysis" or name.startswith("analysis."):
-                name = "monika.application." + name
+                raise ImportError(f"Legacy unprefixed import '{name}' is restricted.")
+            root = name.split(".")[0].strip()
+            if name not in ALLOWED_EXACT_MODULES and (not root or root not in self.ALLOWED_MODULE_ROOTS):
+                raise ImportError(f"Import of '{name}' is restricted in synthesized strategies.")
             return real_import(name, globals, locals, fromlist, level)
 
         safe_builtins["__import__"] = safe_import

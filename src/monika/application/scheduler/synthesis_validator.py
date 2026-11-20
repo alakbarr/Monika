@@ -30,9 +30,6 @@ ALLOWED_MODULE_ROOTS = {
     "datetime",
     "typing",
     "dataclasses",
-    "monika",
-    "analysis",
-    "sqlalchemy",
     "logging",
     "decimal",
     "collections",
@@ -41,6 +38,14 @@ ALLOWED_MODULE_ROOTS = {
     "functools",
     "uuid",
     "re",
+}
+
+ALLOWED_EXACT_MODULES = {
+    "monika.application.analysis.strategies.base_strategy",
+    "monika.application.analysis.strategies.edge_strategy",
+    "monika.domain.entities",
+    "sqlalchemy.ext.asyncio",
+    "sqlalchemy",
 }
 
 ALLOWED_DUNDER_ATTRS = {"__init__"}
@@ -55,6 +60,7 @@ DISALLOWED_CALL_NAMES = {
     "breakpoint",
     "globals",
     "locals",
+    "vars",
     "setattr",
     "delattr",
     "__import__",
@@ -70,6 +76,13 @@ DISALLOWED_CALL_ATTRS = {
     "fork",
     "read",
     "write",
+    "read_text",
+    "write_text",
+    "read_pickle",
+    "to_pickle",
+    "query",
+    "format",
+    "format_map",
     "unlink",
     "rmdir",
     "mkdir",
@@ -178,14 +191,21 @@ def validate_code_safety_detailed(code_str: str) -> tuple[bool, str]:
                 logger.warning(f"[StrategySynthesis] {msg}")
                 return False, msg
 
-        # Enforce module import allowlist
+        # Enforce strict module import allowlist (no wildcard monika/analysis/sqlalchemy roots)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            mod_name = getattr(node, "module", "") or ""
+            mod_name = (getattr(node, "module", "") or "").strip()
             names = [a.name for a in getattr(node, "names", [])] or [mod_name]
             for n in names:
-                target_root = (mod_name or n).split(".")[0].strip()
+                full_mod = mod_name or n
+                target_root = full_mod.split(".")[0].strip()
+                if full_mod == "sqlalchemy" and n not in ("select", "AsyncSession"):
+                    msg = f"Security check failed: sqlalchemy symbol '{n}' not in allowlist"
+                    logger.warning(f"[StrategySynthesis] {msg}")
+                    return False, msg
+                if full_mod in ALLOWED_EXACT_MODULES:
+                    continue
                 if target_root and target_root not in ALLOWED_MODULE_ROOTS:
-                    msg = f"Security check failed: module '{target_root}' not in allowlist"
+                    msg = f"Security check failed: module '{full_mod}' not in allowlist"
                     logger.warning(f"[StrategySynthesis] {msg}")
                     return False, msg
 
@@ -342,10 +362,12 @@ def lint_check_code(code_str: str) -> tuple[bool, str]:
     # 2. Ruff check if ruff binary is available in venv or PATH
     ruff_bin = shutil.which("ruff")
     if not ruff_bin:
+        from monika.core.paths import get_repo_root
+
+        repo_root = get_repo_root()
         candidate_paths = [
-            Path(__file__).resolve().parent.parent / "venv" / "Scripts" / "ruff.exe",
-            Path(__file__).resolve().parent.parent / "venv" / "bin" / "ruff",
-            Path(__file__).resolve().parent.parent.parent / "venv" / "Scripts" / "ruff.exe",
+            repo_root / "venv" / "Scripts" / "ruff.exe",
+            repo_root / "venv" / "bin" / "ruff",
         ]
         for cp in candidate_paths:
             if cp.exists():
@@ -673,8 +695,8 @@ def repair_unclosed_try_blocks(code_str: str) -> str:
         ):
             t_indent, t_indent_str = try_stack.pop()
             inner_indent = t_indent_str + "    "
-            new_lines.append(f"{t_indent_str}except Exception:")
-            new_lines.append(f"{inner_indent}pass")
+            new_lines.append(f"{t_indent_str}except Exception as exc:")
+            new_lines.append(f"{inner_indent}raise RuntimeError(f'Unclosed try block aborted: {{exc}}') from exc")
 
         if stripped.startswith("try:") or stripped == "try":
             try_stack.append((indent, indent_str))
