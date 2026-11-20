@@ -11,7 +11,8 @@ from monika.infrastructure.mcp.protocol import (
     METHOD_NOT_FOUND,
 )
 from monika.infrastructure.mcp.server import MonikaMcpServer
-from monika.infrastructure.mcp.client import McpClientManager, McpServerProcess, McpBridgeHandler
+from monika.infrastructure.mcp.client import McpClientManager, McpServerProcess
+from monika.application.analysis.tools.mcp_bridge import McpBridgeHandler
 from monika.application.analysis.tools.registry import default_tool_registry
 
 

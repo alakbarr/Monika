@@ -10,9 +10,13 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from monika.application.analysis.tools.tool_guardrails import ToolGuardrailController
-from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.security.tool_classification import is_external_mcp_safe
+from monika.domain.ports.mcp import (
+    McpGuardrailPort,
+    McpToolRegistryPort,
+    get_mcp_tool_guardrail_factory,
+    get_mcp_tool_registry,
+)
 from monika.infrastructure.mcp.protocol import (
     INVALID_PARAMS,
     INVALID_REQUEST,
@@ -30,17 +34,41 @@ logger = logging.getLogger("TradingAgent.MCP.Dispatcher")
 class MonikaMcpDispatcher:
     """Unified fail-closed MCP Server Dispatcher enforcing capability allowlisting."""
 
-    def __init__(self, settings: Optional[Dict[str, Any]] = None, name: str = "monika-agent", version: str = "1.1.0"):
+    def __init__(
+        self,
+        settings: Optional[Dict[str, Any]] = None,
+        name: str = "monika-agent",
+        version: str = "1.1.0",
+        *,
+        tool_registry: Optional[McpToolRegistryPort] = None,
+        guardrails: Optional[McpGuardrailPort] = None,
+    ):
         self.settings = settings or {}
         self.name = name
         self.version = version
         self._quant_server = MonikaMcpServer(settings=self.settings)
-        self._guardrails = ToolGuardrailController(settings=self.settings)
+        self._injected_tool_registry = tool_registry
+        if guardrails is not None:
+            self._guardrails: Optional[McpGuardrailPort] = guardrails
+        else:
+            factory = get_mcp_tool_guardrail_factory()
+            self._guardrails = factory(self.settings) if factory is not None else None
         self._allow_developer_tools = bool(
             (self.settings.get("mcp", {}) if isinstance(self.settings, dict) else {}).get(
                 "allow_developer_tools", False
             )
         )
+
+    def _get_tool_registry(self) -> Optional[McpToolRegistryPort]:
+        return self._injected_tool_registry or get_mcp_tool_registry()
+
+    def _get_guardrails(self) -> Optional[McpGuardrailPort]:
+        if self._guardrails is not None:
+            return self._guardrails
+        factory = get_mcp_tool_guardrail_factory()
+        if factory is not None:
+            self._guardrails = factory(self.settings)
+        return self._guardrails
 
     def _is_quant_tool_exposed(self, q_tool: Dict[str, Any]) -> bool:
         name = str(q_tool.get("name") or "")
@@ -69,22 +97,24 @@ class MonikaMcpDispatcher:
             if self._is_quant_tool_exposed(q_tool):
                 combined_tools[q_tool["name"]] = q_tool
 
-        for t in unified_tool_registry.list_tools(only_available=True):
-            if not self._is_tool_exposed(t):
-                continue
-            if hasattr(t, "get_parameters_schema"):
-                try:
-                    schema = t.get_parameters_schema()
-                except Exception:
+        registry = self._get_tool_registry()
+        if registry is not None:
+            for t in registry.list_tools(only_available=True):
+                if not self._is_tool_exposed(t):
+                    continue
+                if hasattr(t, "get_parameters_schema"):
+                    try:
+                        schema = t.get_parameters_schema()
+                    except Exception:
+                        schema = {"type": "object", "properties": {}}
+                else:
                     schema = {"type": "object", "properties": {}}
-            else:
-                schema = {"type": "object", "properties": {}}
 
-            combined_tools[t.name] = {
-                "name": t.name,
-                "description": t.description or f"Monika tool {t.name}",
-                "inputSchema": schema,
-            }
+                combined_tools[t.name] = {
+                    "name": t.name,
+                    "description": t.description or f"Monika tool {t.name}",
+                    "inputSchema": schema,
+                }
 
         return list(combined_tools.values())
 
@@ -131,12 +161,16 @@ class MonikaMcpDispatcher:
             if not isinstance(tool_args, dict):
                 return make_error_response(req_id, INVALID_PARAMS, "Tool arguments must be an object")
 
+            guardrails = self._get_guardrails()
+            if guardrails is None:
+                return make_error_response(req_id, INVALID_PARAMS, f"Guardrail port unavailable for '{tool_name}'")
+
             # 1. Check built-in quant tools (still gated through the allowlist)
             quant_tools = {t["name"]: t for t in self._quant_server.get_tool_definitions()}
             if tool_name in quant_tools:
                 if not self._is_quant_tool_exposed(quant_tools[tool_name]):
                     return make_error_response(req_id, INVALID_PARAMS, f"Tool '{tool_name}' is restricted")
-                verdict = self._guardrails.validate_tool_call(
+                verdict = guardrails.validate_tool_call(
                     tool_name,
                     tool_args,
                     context={"is_admin": False, "source": "mcp_dispatcher"},
@@ -148,12 +182,13 @@ class MonikaMcpDispatcher:
                         f"Guardrail blocked '{tool_name}': {verdict.reason}",
                     )
                 res = await self._quant_server.handle_request(request)
-                self._guardrails.record_tool_call(tool_name, tool_args)
+                guardrails.record_tool_call(tool_name, tool_args)
                 return res
 
             # 2. Check UnifiedToolRegistry tools under strict capability allowlist
-            t_def = unified_tool_registry.get_tool(tool_name)
-            if not t_def:
+            registry = self._get_tool_registry()
+            t_def = registry.get_tool(tool_name) if registry is not None else None
+            if not t_def or registry is None:
                 return make_error_response(req_id, INVALID_PARAMS, f"Tool '{tool_name}' not found or restricted")
             if not self._is_tool_exposed(t_def):
                 return make_error_response(
@@ -163,7 +198,7 @@ class MonikaMcpDispatcher:
                 )
 
             try:
-                verdict = self._guardrails.validate_tool_call(
+                verdict = guardrails.validate_tool_call(
                     tool_name,
                     tool_args,
                     context={"is_admin": False, "source": "mcp_dispatcher"},
@@ -174,12 +209,12 @@ class MonikaMcpDispatcher:
                         INVALID_PARAMS,
                         f"Guardrail blocked '{tool_name}': {verdict.reason}",
                     )
-                result = await unified_tool_registry.execute_tool(
+                result = await registry.execute_tool(
                     tool_name,
                     tool_args,
                     context={"is_admin": False, "source": "mcp_dispatcher"},
                 )
-                self._guardrails.record_tool_call(tool_name, tool_args)
+                guardrails.record_tool_call(tool_name, tool_args)
 
                 return make_result_response(
                     req_id,

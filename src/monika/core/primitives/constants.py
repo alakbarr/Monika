@@ -30,3 +30,17 @@ ANALYSIS_TIMEFRAMES = ["H1", "H4", "D1"]
 
 H4_DATA_MAX_AGE_HOURS = 8.0
 D1_DATA_MAX_AGE_HOURS = 32.0
+
+COMPOSITE_BUNDLE_TOOLS: frozenset[str] = frozenset(
+    {
+        "get_macro_rates",
+        "get_macro_sentiment",
+        "get_macro_events",
+        "get_crypto_context",
+        "get_portfolio_state",
+        "get_market_context",
+        "get_technical_analysis",
+        "get_price_data",
+        "get_institutional_data",
+    }
+)

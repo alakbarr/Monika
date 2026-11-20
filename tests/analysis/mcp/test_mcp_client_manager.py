@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from monika.infrastructure.mcp.client import (
     McpClientManager,
     MCPClientManager,
-    McpBridgeHandler,
     McpServerProcess,
 )
+from monika.application.analysis.tools.mcp_bridge import McpBridgeHandler
 from monika.application.analysis.tools.registry import default_tool_registry
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.application.plugins.engine.context import PluginContext

@@ -33,6 +33,9 @@ class McpDispatcherRuntime:
     @classmethod
     def get(cls) -> MonikaMcpDispatcher:
         if cls._dispatcher is None:
+            from monika.application.bootstrap import ensure_infra_ports_registered
+
+            ensure_infra_ports_registered()
             cls._dispatcher = MonikaMcpDispatcher()
         return cls._dispatcher
 

@@ -89,7 +89,7 @@ COMPOSITE_BUNDLE_SUBTOOLS_MAP: dict[str, tuple[str, ...]] = {
     ),
 }
 
-COMPOSITE_BUNDLE_TOOLS: frozenset[str] = frozenset(COMPOSITE_BUNDLE_SUBTOOLS_MAP.keys())
+from monika.core.primitives.constants import COMPOSITE_BUNDLE_TOOLS
 
 
 _BUNDLE_KEY_TO_TOOL: Dict[str, str] = {

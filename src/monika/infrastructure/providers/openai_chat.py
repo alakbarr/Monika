@@ -361,10 +361,14 @@ class OpenAIChatMixin(BaseLLMClient):
         if not isinstance(raw_content, str) or not raw_content.strip():
             return response
 
-        from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_tool_calls
+        from monika.domain.ports.llm_hooks import get_pseudo_tool_parser
+
+        parser_fn = get_pseudo_tool_parser()
+        if parser_fn is None:
+            return response
 
         avail_names = {n for n in (self._extract_tool_name(t) for t in capacity_tools) if n}
-        pseudo_calls = extract_pseudo_tool_calls(raw_content, available_tool_names=avail_names or None)
+        pseudo_calls = parser_fn(raw_content, avail_names or None, None)
         if not pseudo_calls:
             return response
 

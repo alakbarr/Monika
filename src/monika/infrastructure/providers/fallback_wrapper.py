@@ -556,30 +556,28 @@ class FallbackClientWrapper(BaseLLMClient):
 
     async def _emit_plugin_hook(self, hook_name: str, **payload: Any) -> None:
         try:
-            import importlib
+            from monika.domain.ports.llm_hooks import get_llm_plugin_hook_emitter
 
-            engine = importlib.import_module("monika.application.plugins.engine.engine").get_plugin_engine()
-            if engine:
-                await engine.emit_hook(hook_name, **payload)
+            emitter = get_llm_plugin_hook_emitter()
+            if emitter is not None:
+                await emitter(hook_name, **payload)
         except Exception as h_err:
             logger.debug(f"[LLMDispatch] {hook_name} notice: {h_err}")
 
     def _apply_prompt_sections(self, model: str, safe_kwargs: dict[str, Any]) -> None:
         try:
-            import importlib
+            from monika.domain.ports.llm_hooks import get_prompt_section_formatter
 
-            psr = importlib.import_module(
-                "monika.application.analysis.prompt.prompt_section_registry"
-            ).get_prompt_section_registry()
+            formatter = get_prompt_section_formatter()
+            if formatter is None:
+                return
             ctx_info = {"task_role": self.task_role, "model": model}
 
             def _format_system_prompt(sys_val: Any) -> Any:
                 if isinstance(sys_val, str):
-                    return psr.format_full_prompt(sys_val, ctx_info)
+                    return formatter(sys_val, ctx_info)
                 if isinstance(sys_val, (list, tuple)):
-                    return type(sys_val)(
-                        psr.format_full_prompt(s, ctx_info) if isinstance(s, str) else s for s in sys_val
-                    )
+                    return type(sys_val)(formatter(s, ctx_info) if isinstance(s, str) else s for s in sys_val)
                 return sys_val
 
             if "system" in safe_kwargs:

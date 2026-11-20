@@ -32,11 +32,12 @@ forbidden_modules =
     monika.interfaces
 
 [importlinter:contract:4]
-name = Infrastructure Layer Boundary
+name = Infrastructure Layer Boundary Full Enforcement
 type = forbidden
 source_modules =
     monika.infrastructure
 forbidden_modules =
+    monika.application
     monika.interfaces
 
 [importlinter:contract:5]
@@ -75,34 +76,14 @@ forbidden_modules =
     monika.core.primitives.jev_primitives
 
 [importlinter:contract:8]
-name = Phase 4 Infrastructure No Application Dependency
+name = Infrastructure Must Never Import unittest
 type = forbidden
 source_modules =
-    monika.infrastructure.database
-    monika.infrastructure.brokers
-    monika.infrastructure.graph
-    monika.infrastructure.storage
-    monika.infrastructure.network
-    monika.infrastructure.notifications
-    monika.infrastructure.catalogs
-forbidden_modules =
-    monika.application
-
-[importlinter:contract:9]
-name = Phase 4 Infrastructure No unittest.mock in Production
-type = forbidden
-source_modules =
-    monika.infrastructure.database
-    monika.infrastructure.brokers
-    monika.infrastructure.graph
-    monika.infrastructure.storage
-    monika.infrastructure.network
-    monika.infrastructure.notifications
-    monika.infrastructure.catalogs
+    monika.infrastructure
 forbidden_modules =
     unittest
 
-[importlinter:contract:10]
+[importlinter:contract:9]
 name = Database No Direct Notifier Coupling
 type = forbidden
 source_modules =

@@ -713,6 +713,8 @@
     - `unregister(target: CompactionTarget) -> None` - *Unregister a compaction target.*
     - `compact_all(tier: int) -> int` - *Trigger compaction across all registered targets for specified tier.*
 - **Top-Level Functions**:
+  - `infer_compression_profile(messages: Optional[List[Dict[str, object]]]) -> str`: Infer whether message history belongs to 'trading' or 'general_coding_research'.
+  - `normalize_compression_profile(domain_profile: Optional[str], messages: Optional[List[Dict[str, object]]]) -> str`: Normalize runtime domain_profile onto canonical 'trading' or 'general_coding_research'.
   - `get_compaction_registry() -> CompactionRegistry`: Singleton getter for CompactionRegistry.
 
 #### `constants.py`
@@ -4012,7 +4014,8 @@
   - `race_dual_stack_socket(addr_info: List[Tuple[Any, ...]], effective_timeout: float, source_address: Optional[Tuple[str, int]]) -> socket.socket`: True non-blocking RFC 8305 Happy Eyeballs socket connection racer.
   - `bootstrap_runtime() -> None`: One-shot idempotent runtime bootstrapper.
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
-  - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk ports with application and infrastructure providers idempotently.
+  - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
+  - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
   - `resolve_shared_risk_gate(settings: Optional[dict[str, Any]], mt5_client: Any) -> Any`: Resolve the singleton RiskGate from ServiceContainer, wiring shared ports lazily if needed.
   - `bootstrap_application(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Unified one-shot application composition root.
   - `async preseed_market_state(container: Any) -> None`: Pre-seeds OHLCV bars and technical indicators on startup for all universe symbols.
@@ -4454,8 +4457,6 @@
     - `__init__(max_tool_output_chars: int, preserve_recent_turns: int, summarize_intermediate_threshold: int)`
     - `compress_trajectory(messages: List[Dict[str, Any]], target_max_messages: Optional[int]) -> List[Dict[str, Any]]` - *Compress transcript while preserving head anchors and atomic recent turns.*
 - **Top-Level Functions**:
-  - `infer_compression_profile(messages: Optional[List[dict]]) -> str`: Infer whether message history belongs to 'trading' or 'general_coding_research'.
-  - `normalize_compression_profile(domain_profile: Optional[str], messages: Optional[List[dict]]) -> str`: Normalize runtime domain_profile onto canonical 'trading' or 'general_coding_research'.
   - `safe_unicode_slice(text: str, max_chars: int) -> str`: Slices string by Unicode code points without corrupting multi-byte characters
   - `safe_unicode_tail(text: str, max_chars: int) -> str`: Slices string tail by Unicode code points without corrupting multi-byte characters
   - `prune_tool_result_content(text: str, threshold_chars: int, head_chars: int, ...) -> str`: Deterministic head/tail code-point-safe pruning for individual oversized tool outputs.
@@ -5719,6 +5720,11 @@
     - `get_anchors() -> Dict[str, Any]`
     - `render_anchor_block() -> str` - *Renders an authoritative, unalterable XML context block containing numeric anchors.*
     - `clear() -> None`
+
+#### `memory_compressor.py` - *Canonical Application Use-Case: Agent Activity Log Memory Compression.*
+- **Path**: [`src/monika/application/analysis/memory/memory_compressor.py`](src/monika/application/analysis/memory/memory_compressor.py)
+- **Top-Level Functions**:
+  - `async compress_agent_memory(session: AsyncSession, settings: Optional[dict]) -> None`: Compress ActivityLog entries older than 7 days in bounded chunks.
 
 #### `memory_lifecycle_gc.py` - *Memory Lifecycle Garbage Collector & Compaction Engine.*
 - **Path**: [`src/monika/application/analysis/memory/memory_lifecycle_gc.py`](src/monika/application/analysis/memory/memory_lifecycle_gc.py)
@@ -12920,11 +12926,8 @@
     - `async list_tools() -> List[Dict[str, Any]]` - *Fetches available tools from the MCP server.*
     - `async call_tool(tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]` - *Calls an MCP tool on this server.*
     - `async stop() -> None` - *Cleanly terminates the server process or HTTP/SSE session.*
-  - `class McpBridgeHandler(ToolHandler)`: Dynamic ToolHandler that routes execution to an active MCP server.
-    - `__init__(server: McpServerProcess, remote_tool_name: str, local_tool_name: str)`
-    - `async execute(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
   - `class McpClientManager`: Manages connections to all configured external MCP servers with disk schema caching.
-    - `__init__(settings: Optional[Dict[str, Any]])`
+    - `__init__(settings: Optional[Dict[str, Any]], bridge_registrar: Optional[McpToolRegistrarFn])`
     - `get_instance(settings: Optional[Dict[str, Any]]) -> McpClientManager` - *Get or initialize singleton instance of McpClientManager.*
     - `reset_instance() -> None` - *Reset singleton and terminate any live subprocess handles synchronously.*
     - `async call_tool(server_name: str, tool_name: str, arguments: Dict[str, Any], ...) -> Dict[str, Any]` - *Calls an MCP tool on a specific server with lazy auto-start and structured response.*

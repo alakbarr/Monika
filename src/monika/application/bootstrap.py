@@ -468,8 +468,99 @@ def _on_bar_closed_snapshot(event: Any) -> None:
     )
 
 
+def ensure_infra_ports_registered(settings: dict | None = None) -> None:
+    """Wire domain ports for infrastructure/llm, providers, and mcp idempotently."""
+    try:
+        from monika.application.agent.harness.context_compressor import ContextCompressor
+        from monika.application.agent.harness.pseudo_tool_parser import extract_pseudo_tool_calls
+        from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
+        from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+        from monika.application.analysis.tools.mcp_bridge import register_bridged_mcp_tools
+        from monika.application.analysis.tools.tool_guardrails import ToolGuardrailController
+        from monika.application.analysis.tools.unified_registry import unified_tool_registry
+        from monika.domain.ports import (
+            QuantIntelHandlers,
+            register_context_fact_extractor,
+            register_llm_plugin_hook_emitter,
+            register_mcp_bridge_registrar,
+            register_mcp_quant_intel_handlers,
+            register_mcp_tool_guardrail_factory,
+            register_mcp_tool_registry,
+            register_prompt_role_compiler,
+            register_prompt_section_formatter,
+            register_pseudo_tool_parser,
+        )
+        from monika.infrastructure.providers.base_provider import BaseLLMClient
+
+        BaseLLMClient.register_agent_harness_factory(UnifiedAgentLoop)
+        register_pseudo_tool_parser(extract_pseudo_tool_calls)
+
+        async def _emit_llm_plugin_hook(hook_name: str, **payload: Any) -> None:
+            from monika.application.plugins.engine.engine import get_plugin_engine
+
+            engine = get_plugin_engine()
+            if engine:
+                await engine.emit_hook(hook_name, **payload)
+
+        def _format_prompt_sections(sys_text: str, ctx_info: dict[str, Any]) -> str:
+            from monika.application.analysis.prompt.prompt_section_registry import get_prompt_section_registry
+
+            return get_prompt_section_registry().format_full_prompt(sys_text, ctx_info)
+
+        def _extract_context_facts(msgs: list[dict[str, Any]], profile: str) -> list[str]:
+            return ContextCompressor(domain_profile=profile)._extract_deterministic_facts(msgs, domain_profile=profile)
+
+        register_llm_plugin_hook_emitter(_emit_llm_plugin_hook)
+        register_prompt_section_formatter(_format_prompt_sections)
+        register_context_fact_extractor(_extract_context_facts)
+        register_prompt_role_compiler(PromptCompiler.compile_role_system_prompt)
+
+        register_mcp_bridge_registrar(register_bridged_mcp_tools)
+        register_mcp_tool_registry(unified_tool_registry)
+        register_mcp_tool_guardrail_factory(lambda s=None: ToolGuardrailController(settings=s or {}))
+
+        async def _mcp_get_macro_regime(cfg: dict[str, Any]) -> dict[str, Any]:
+            from monika.application.analysis.memory.layered_memory import LayeredMemoryManager
+            from monika.infrastructure.database.db import get_session
+
+            async with get_session() as session:
+                mgr = LayeredMemoryManager(cfg)
+                regime = await mgr._detect_regime(session)
+                core_mem = await mgr.get_core_memory(session)
+                return {"regime": regime, "core_summary": core_mem}
+
+        async def _mcp_get_economic_calendar(safe_args: dict[str, Any]) -> Any:
+            from monika.application.analysis.tools.handlers.macro_tools import handle_get_economic_calendar
+            from monika.infrastructure.database.db import get_session
+
+            async with get_session() as session:
+                return await handle_get_economic_calendar(safe_args, session=session)
+
+        async def _mcp_list_playbooks() -> Any:
+            from monika.application.analysis.tools.handlers.skills_tools import handle_skills_list
+
+            return await handle_skills_list()
+
+        async def _mcp_get_playbook(name: str) -> Any:
+            from monika.application.analysis.tools.handlers.skills_tools import handle_skill_view
+
+            return await handle_skill_view({"skill_name": name})
+
+        register_mcp_quant_intel_handlers(
+            QuantIntelHandlers(
+                get_macro_regime=_mcp_get_macro_regime,
+                get_economic_calendar=_mcp_get_economic_calendar,
+                list_playbooks=_mcp_list_playbooks,
+                get_playbook=_mcp_get_playbook,
+            )
+        )
+    except Exception as e:
+        logger.warning(f"Error wiring domain infra/MCP ports at bootstrap: {e}")
+
+
 def ensure_risk_ports_registered(settings: dict | None = None) -> None:
-    """Wire domain risk ports with application and infrastructure providers idempotently."""
+    """Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently."""
+    ensure_infra_ports_registered(settings)
     try:
         from monika.domain.ports import (
             register_adaptive_risk_policy_factory,

@@ -956,9 +956,9 @@ class BaseLLMClient(LlmPort, ABC):
         """
         factory = self._agent_harness_factory
         if factory is None:
-            import importlib
-
-            factory = importlib.import_module("monika.application.agent.harness.unified_agent_loop").UnifiedAgentLoop
+            raise RuntimeError(
+                "Agent harness factory not registered; call application bootstrap or BaseLLMClient.register_agent_harness_factory()."
+            )
         task_role = kwargs.pop("task_role", None) or getattr(self, "task_role", None) or getattr(self, "role", None)
         domain_profile = kwargs.pop("domain_profile", None) or "trading"
         harness = self._build_harness_instance(
@@ -994,9 +994,9 @@ class BaseLLMClient(LlmPort, ABC):
         """Continue agent from existing messages via AgentHarness."""
         factory = self._agent_harness_factory
         if factory is None:
-            import importlib
-
-            factory = importlib.import_module("monika.application.agent.harness.unified_agent_loop").UnifiedAgentLoop
+            raise RuntimeError(
+                "Agent harness factory not registered; call application bootstrap or BaseLLMClient.register_agent_harness_factory()."
+            )
         task_role = kwargs.pop("task_role", None) or getattr(self, "task_role", None) or getattr(self, "role", None)
         domain_profile = kwargs.pop("domain_profile", None) or "trading"
         harness = self._build_harness_instance(

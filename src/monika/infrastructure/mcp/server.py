@@ -11,6 +11,7 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
+from monika.domain.ports.mcp import QuantIntelHandlers, get_mcp_quant_intel_handlers
 from monika.infrastructure.mcp.protocol import (
     INVALID_PARAMS,
     INVALID_REQUEST,
@@ -209,34 +210,31 @@ class MonikaMcpServer:
             return {"count": len(positions_data), "positions": positions_data}
 
         elif tool_name == "monika_get_macro_regime":
-            from monika.application.analysis.memory.layered_memory import LayeredMemoryManager
-            from monika.infrastructure.database.db import get_session
-
-            async with get_session() as session:
-                mgr = LayeredMemoryManager(self.settings)
-                regime = await mgr._detect_regime(session)
-                core_mem = await mgr.get_core_memory(session)
-                return {"regime": regime, "core_summary": core_mem}
+            handlers = get_mcp_quant_intel_handlers()
+            if handlers is None or handlers.get_macro_regime is None:
+                raise RuntimeError("QuantIntel macro regime handler port is not registered")
+            return await handlers.get_macro_regime(self.settings)
 
         elif tool_name == "monika_get_economic_calendar":
-            from monika.application.analysis.tools.handlers.macro_tools import handle_get_economic_calendar
-            from monika.infrastructure.database.db import get_session
-
+            handlers = get_mcp_quant_intel_handlers()
+            if handlers is None or handlers.get_economic_calendar is None:
+                raise RuntimeError("QuantIntel economic calendar handler port is not registered")
             safe_args = dict(arguments)
             if "hours_ahead" in safe_args and safe_args["hours_ahead"] is not None:
                 safe_args["hours_ahead"] = max(1, min(int(safe_args["hours_ahead"]), 168))
-            async with get_session() as session:
-                return await handle_get_economic_calendar(safe_args, session=session)
+            return await handlers.get_economic_calendar(safe_args)
 
         elif tool_name == "monika_list_playbooks":
-            from monika.application.analysis.tools.handlers.skills_tools import handle_skills_list
-
-            return await handle_skills_list()
+            handlers = get_mcp_quant_intel_handlers()
+            if handlers is None or handlers.list_playbooks is None:
+                raise RuntimeError("QuantIntel list playbooks handler port is not registered")
+            return await handlers.list_playbooks()
 
         elif tool_name == "monika_get_playbook":
-            from monika.application.analysis.tools.handlers.skills_tools import handle_skill_view
-
-            return await handle_skill_view({"skill_name": str(arguments.get("name", "") or "")})
+            handlers = get_mcp_quant_intel_handlers()
+            if handlers is None or handlers.get_playbook is None:
+                raise RuntimeError("QuantIntel get playbook handler port is not registered")
+            return await handlers.get_playbook(str(arguments.get("name", "") or ""))
 
         elif tool_name == "monika_search_session_memory":
             from monika.infrastructure.database.fts5_cjk import Fts5SessionSearch

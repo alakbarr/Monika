@@ -345,7 +345,7 @@ def resolve_turn_thinking_budget(
         return 4096
 
     called = set(called_tools or [])
-    from monika.application.analysis.tools.composite_tools import COMPOSITE_BUNDLE_TOOLS
+    from monika.core.primitives.constants import COMPOSITE_BUNDLE_TOOLS
 
     has_gathered_data = bool(called & COMPOSITE_BUNDLE_TOOLS) or len(called) >= 2
 

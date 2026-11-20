@@ -28,14 +28,6 @@ from monika.infrastructure.providers.base_provider import BaseLLMClient, MockRes
 logger = logging.getLogger("TradingAgent.AnthropicProvider")
 
 
-def __getattr__(name: str) -> Any:
-    if name == "ToolExecutor":
-        import importlib
-
-        return importlib.import_module("monika.application.analysis.tools.tool_executor").ToolExecutor
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def _build_system_blocks(system_prompt, cache_ttl: Optional[str] = None) -> list[dict]:
     """
     Menerima system_prompt sebagai:

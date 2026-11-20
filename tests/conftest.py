@@ -97,6 +97,10 @@ if _isolated_example_cfg.is_file():
 os.environ.setdefault("MONIKA_CONFIG_DIR", str(_isolated_cfg_root))
 atexit.register(shutil.rmtree, _isolated_cfg_root, ignore_errors=True)
 
+from monika.application.bootstrap import ensure_infra_ports_registered
+
+ensure_infra_ports_registered()
+
 import _thread
 import threading
 import faulthandler

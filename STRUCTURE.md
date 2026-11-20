@@ -191,6 +191,7 @@ Monika/
 │       │   │   │   ├── layered_memory.py
 │       │   │   │   ├── lesson_consolidator.py
 │       │   │   │   ├── mechanical_anchor_index.py
+│       │   │   │   ├── memory_compressor.py
 │       │   │   │   ├── memory_lifecycle_gc.py
 │       │   │   │   ├── negative_constraint_generator.py
 │       │   │   │   ├── outcome_linker.py
@@ -2657,6 +2658,7 @@ Monika/
 │   │   ├── test_adaptive_context_engine.py
 │   │   ├── test_background_review_async.py
 │   │   ├── test_learning_loop_and_ledger.py
+│   │   ├── test_memory_compressor.py
 │   │   └── test_trajectory_exporter.py
 │   ├── notifications/
 │   │   └── test_notifications_hardening.py
@@ -3320,4 +3322,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 312 | **Total Tracked Files**: 2978
+**Total Tracked Directories**: 312 | **Total Tracked Files**: 2980

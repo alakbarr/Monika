@@ -225,6 +225,60 @@ def test_domain_risk_financial_math_hygiene():
     assert not violations, "Financial math hygiene violations in monika.domain.risk:\n" + "\n".join(violations)
 
 
+def test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts():
+    """Enforce zero importlib outer-layer smuggling, unittest.mock checks, split-brain shims, or runtime files in Fase 5 infra."""
+    infra_root = _SRC_ROOT / "infrastructure"
+    assert infra_root.is_dir(), f"Missing infrastructure directory: {infra_root}"
+
+    fase5_subpackages = (
+        "providers",
+        "llm",
+        "api",
+        "auth",
+        "credentials",
+        "data_ingestion",
+        "mcp",
+        "sandboxes",
+        "browser",
+        "lsp",
+        "ml",
+    )
+    violations: list[str] = []
+
+    for py_file in sorted(infra_root.rglob("*.py")):
+        rel = py_file.relative_to(infra_root).as_posix()
+        src_text = py_file.read_text(encoding="utf-8")
+        tree = ast.parse(src_text, filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                is_import_module = isinstance(func, ast.Attribute) and func.attr == "import_module"
+                is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
+                if (is_import_module or is_dunder_import) and node.args:
+                    arg0 = node.args[0]
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        if arg0.value.startswith(("monika.application", "monika.interfaces")):
+                            violations.append(f"{rel}:{node.lineno} dynamic outer import '{arg0.value}'")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if "unittest.mock" in node.value:
+                    violations.append(f"{rel}:{node.lineno} mock-detection string {node.value!r}")
+
+        top_pkg = rel.split("/", 1)[0]
+        if top_pkg in fase5_subpackages:
+            if "sys.modules[__name__]" in src_text:
+                violations.append(f"{rel}: forbidden sys.modules[__name__] split-brain assignment")
+            if "__path__" in src_text and "__path__ =" in src_text:
+                violations.append(f"{rel}: forbidden __path__ hijacking")
+
+    runtime_data_dir = infra_root / "data_ingestion" / "data"
+    if runtime_data_dir.exists():
+        leaked = [p.relative_to(infra_root).as_posix() for p in runtime_data_dir.rglob("*") if p.is_file()]
+        if leaked:
+            violations.append(f"Runtime artifact files leaked inside src/ tree: {leaked}")
+
+    assert not violations, "Infrastructure hygiene/layer smuggling violations:\n" + "\n".join(violations)
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     checks = (
@@ -233,6 +287,7 @@ def _run_ast_guards() -> int:
         test_domain_has_no_persistence_network_or_disk_io,
         test_domain_has_no_mock_detection,
         test_domain_risk_financial_math_hygiene,
+        test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts,
     )
     failed = 0
     for check in checks:

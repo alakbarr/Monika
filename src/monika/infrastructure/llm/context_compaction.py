@@ -434,21 +434,22 @@ class ContextCompactionEngine:
         domain_profile: Optional[str] = None,
         messages: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
-        from monika.application.agent.harness.context_compressor import normalize_compression_profile
+        from monika.core.primitives.compaction import normalize_compression_profile
 
         effective = domain_profile if domain_profile is not None else self.domain_profile
         return normalize_compression_profile(effective, messages=messages)
 
     @staticmethod
     def _extract_domain_anchors(trimmed_msgs: List[Dict[str, Any]], resolved_profile: str) -> List[str]:
-        """Delegate coding/research anchor extraction cleanly to canonical ContextCompressor."""
+        """Delegate coding/research anchor extraction via registered Domain Port hook."""
         if resolved_profile != "general_coding_research":
             return []
-        from monika.application.agent.harness.context_compressor import ContextCompressor
+        from monika.domain.ports.llm_hooks import get_context_fact_extractor
 
-        return ContextCompressor(domain_profile=resolved_profile)._extract_deterministic_facts(
-            trimmed_msgs, domain_profile=resolved_profile
-        )
+        extractor = get_context_fact_extractor()
+        if extractor is None:
+            return []
+        return extractor(trimmed_msgs, resolved_profile)
 
     # =========================================================================
     # LAYER 1: Micro-Pruning (0 cost, rule-based)
@@ -1277,17 +1278,21 @@ class ContextCompactionEngine:
                         if resolved_profile == "general_coding_research"
                         else COMPACTION_SYSTEM_PROMPT
                     )
-                    from monika.application.analysis.prompt.prompt_compiler import PromptCompiler
+                    from monika.domain.ports.llm_hooks import get_prompt_role_compiler
 
                     comp_domain = "coding" if resolved_profile == "general_coding_research" else "trading"
-                    compaction_sys = PromptCompiler.compile_role_system_prompt(
-                        base_compaction_prompt,
-                        task_role="context_compaction",
-                        client=client,
-                        settings=cfg,
-                        domain_profile=comp_domain,
-                        force_anchor_for_capable=True,
-                    )
+                    compiler = get_prompt_role_compiler()
+                    if compiler is not None:
+                        compaction_sys = compiler(
+                            base_compaction_prompt,
+                            task_role="context_compaction",
+                            client=client,
+                            settings=cfg,
+                            domain_profile=comp_domain,
+                            force_anchor_for_capable=True,
+                        )
+                    else:
+                        compaction_sys = base_compaction_prompt
                     effective_system_prompt = system_prompt if system_prompt is not None else compaction_sys
 
                     turns_text = "\n\n".join(

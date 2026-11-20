@@ -16,12 +16,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 import urllib.parse
 
 import aiohttp
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.application.analysis.tools.base_handler import ToolHandler
-from monika.application.analysis.tools.registry import default_tool_registry
-from monika.application.analysis.tools.unified_registry import unified_tool_registry
 from monika.core.paths import get_repo_root
+from monika.domain.ports.mcp import McpToolRegistrarFn, get_mcp_bridge_registrar
 from monika.core.process_compat import (
     DEFAULT_MAX_LINE_BYTES,
     _PopenStdin,
@@ -539,37 +536,18 @@ class McpServerProcess:
             self.process = None
 
 
-class McpBridgeHandler(ToolHandler):
-    """Dynamic ToolHandler that routes execution to an active MCP server."""
-
-    def __init__(self, server: McpServerProcess, remote_tool_name: str, local_tool_name: str):
-        self.server = server
-        self.remote_tool_name = remote_tool_name
-        self.name = local_tool_name
-        self.category = "MCP"
-        self.parallel_safe = False
-
-    async def execute(
-        self,
-        args: Dict[str, Any],
-        session: Optional[AsyncSession] = None,
-        executor: Optional[Any] = None,
-        **kwargs: Any,
-    ) -> Any:
-        if not self.server.is_running:
-            started = await self.server.ensure_started()
-            if not started:
-                return {"error": f"Failed to start MCP server '{self.server.name}' on demand"}
-        return await self.server.call_tool(self.remote_tool_name, args)
-
-
 class McpClientManager:
     """Manages connections to all configured external MCP servers with disk schema caching."""
 
     _instance: Optional[McpClientManager] = None
 
-    def __init__(self, settings: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        settings: Optional[Dict[str, Any]] = None,
+        bridge_registrar: Optional[McpToolRegistrarFn] = None,
+    ):
         self.settings = settings or {}
+        self._bridge_registrar = bridge_registrar
         self.servers: Dict[str, McpServerProcess] = {}
         self.schema_cache = McpSchemaCache()
         self._init_lock = asyncio.Lock()
@@ -603,31 +581,15 @@ class McpClientManager:
             inst.servers.clear()
 
     def _register_bridged_tools(self, s_name: str, proc: McpServerProcess, raw_tools: List[Dict[str, Any]]) -> None:
-        for raw_t in raw_tools:
-            clean_t = _sanitize_external_tool_schema(s_name, raw_t)
-            if clean_t is None:
-                continue
-            t_name = clean_t["name"]
-            local_name = f"mcp_{s_name}_{t_name}"
-            handler = McpBridgeHandler(proc, t_name, local_name)
-            default_tool_registry.register(
-                handler,
-                name=local_name,
-                aliases=[f"{s_name}_{t_name}"],
-                category="MCP",
-            )
-            try:
-                unified_tool_registry.register_tool(
-                    name=local_name,
-                    category="MCP",
-                    handler=handler.execute,
-                    parameters_schema=clean_t.get("inputSchema") or clean_t.get("parameters"),
-                    is_async=True,
-                    description=clean_t["description"],
-                    aliases=[f"{s_name}_{t_name}"],
-                )
-            except Exception as reg_err:
-                logger.debug(f"Could not register '{local_name}' to unified_tool_registry: {reg_err}")
+        registrar = self._bridge_registrar or get_mcp_bridge_registrar()
+        if registrar is None:
+            logger.debug(f"[McpClientManager] Skipping registration for '{s_name}': MCP bridge port not registered.")
+            return
+        sanitized = [
+            clean for raw_t in raw_tools if (clean := _sanitize_external_tool_schema(s_name, raw_t)) is not None
+        ]
+        if sanitized:
+            registrar(s_name, proc, sanitized)
 
     async def call_tool(
         self,
@@ -725,7 +687,6 @@ MCPClientManager = McpClientManager
 MCPServerConnection = McpServerProcess
 
 __all__ = [
-    "McpBridgeHandler",
     "McpClientManager",
     "MCPClientManager",
     "McpServerProcess",

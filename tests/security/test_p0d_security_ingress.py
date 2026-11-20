@@ -178,7 +178,7 @@ async def test_mcp_dispatcher_blocks_admin_only_tools() -> None:
     dispatcher = MonikaMcpDispatcher()
     dummy_tool = SimpleNamespace(input_model=None, handler=lambda **_: "should_not_run", is_async=False)
     with patch(
-        "monika.infrastructure.mcp.dispatcher.unified_tool_registry.get_tool",
+        "monika.application.analysis.tools.unified_registry.unified_tool_registry.get_tool",
         return_value=dummy_tool,
     ):
         resp = await dispatcher.handle_request(
