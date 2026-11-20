@@ -14,7 +14,33 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from monika.core.security.log_redactor import redact_sensitive_text
+
 logger = logging.getLogger("TradingAgent.TradeTrajectoryLogger")
+
+MAX_TRAJECTORY_LOG_BYTES = 50 * 1024 * 1024  # 50 MB
+MAX_BACKUPS = 3
+
+
+def _sanitize_trajectory_payload(val: Any, max_chars: int = 4000) -> Any:
+    """Recursively redact secrets and bound large string outputs in trajectory records."""
+    if isinstance(val, str):
+        redacted = redact_sensitive_text(val)
+        if len(redacted) > max_chars:
+            return redacted[:max_chars] + "... [truncated]"
+        return redacted
+    if isinstance(val, dict):
+        return {str(k): _sanitize_trajectory_payload(v, max_chars=max_chars) for k, v in val.items()}
+    if isinstance(val, list):
+        bounded_list = val[:100]
+        return [_sanitize_trajectory_payload(item, max_chars=max_chars) for item in bounded_list]
+    if isinstance(val, (int, float, bool)) or val is None:
+        return val
+    # Fallback for complex objects
+    str_val = redact_sensitive_text(str(val))
+    if len(str_val) > max_chars:
+        return str_val[:max_chars] + "... [truncated]"
+    return str_val
 
 
 @contextmanager
@@ -56,7 +82,14 @@ def file_lock(f):
 class TradeTrajectoryLogger:
     """Records trade trajectories into persistent JSONL logs for GEPA evolutionary learning."""
 
-    def __init__(self, log_path: Optional[str] = None):
+    def __init__(
+        self,
+        log_path: Optional[str] = None,
+        max_bytes: int = MAX_TRAJECTORY_LOG_BYTES,
+        backup_count: int = MAX_BACKUPS,
+    ):
+        self.max_bytes = max_bytes
+        self.backup_count = backup_count
         if log_path:
             self.log_path = Path(log_path)
         else:
@@ -65,6 +98,27 @@ class TradeTrajectoryLogger:
             base_dir = get_logs_dir()
             base_dir.mkdir(parents=True, exist_ok=True)
             self.log_path = base_dir / "trade_trajectories.jsonl"
+
+    def _rotate_if_needed(self) -> None:
+        """Rotates log file if size exceeds max_bytes threshold."""
+        try:
+            if not self.log_path.exists():
+                return
+            if self.log_path.stat().st_size < self.max_bytes:
+                return
+            for i in range(self.backup_count - 1, 0, -1):
+                src = self.log_path.with_name(f"{self.log_path.name}.{i}")
+                dst = self.log_path.with_name(f"{self.log_path.name}.{i + 1}")
+                if src.exists():
+                    if dst.exists():
+                        dst.unlink()
+                    src.rename(dst)
+            target = self.log_path.with_name(f"{self.log_path.name}.1")
+            if target.exists():
+                target.unlink()
+            self.log_path.rename(target)
+        except Exception as e:
+            logger.warning(f"Failed to rotate trade trajectory log: {e}")
 
     def log_trajectory(
         self,
@@ -81,21 +135,23 @@ class TradeTrajectoryLogger:
         reflection_tags: Optional[List[str]] = None,
         ticket: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Appends a complete trade decision record to the JSONL log file with atomic lock."""
+        """Appends a complete sanitized trade decision record to the JSONL log file with atomic lock."""
+        self._rotate_if_needed()
+
         record: Dict[str, Any] = {
             "symbol": symbol.upper(),
             "decision": decision.upper(),
             "ticket": ticket,
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "fundamental_brief": fundamental_brief or {},
-            "specialist_outputs": specialist_outputs or {},
-            "debate_verdict": debate_verdict or {},
-            "risk_decision": risk_decision or {},
-            "execution_details": execution_details or {},
+            "fundamental_brief": _sanitize_trajectory_payload(fundamental_brief or {}),
+            "specialist_outputs": _sanitize_trajectory_payload(specialist_outputs or {}),
+            "debate_verdict": _sanitize_trajectory_payload(debate_verdict or {}),
+            "risk_decision": _sanitize_trajectory_payload(risk_decision or {}),
+            "execution_details": _sanitize_trajectory_payload(execution_details or {}),
             "pnl_pct": pnl_pct,
             "mae_points": mae_points,
             "mfe_points": mfe_points,
-            "reflection_tags": reflection_tags or [],
+            "reflection_tags": _sanitize_trajectory_payload(reflection_tags or []),
         }
 
         try:

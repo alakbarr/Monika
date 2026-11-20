@@ -9083,8 +9083,8 @@
 - **Path**: [`src/monika/application/benchmark/trade_trajectory_logger.py`](src/monika/application/benchmark/trade_trajectory_logger.py)
 - **Classes**:
   - `class TradeTrajectoryLogger`: Records trade trajectories into persistent JSONL logs for GEPA evolutionary learning.
-    - `__init__(log_path: Optional[str])`
-    - `log_trajectory(symbol: str, decision: str, fundamental_brief: Optional[Dict[str, Any]], ...) -> Dict[str, Any]` - *Appends a complete trade decision record to the JSONL log file with atomic lock.*
+    - `__init__(log_path: Optional[str], max_bytes: int, backup_count: int)`
+    - `log_trajectory(symbol: str, decision: str, fundamental_brief: Optional[Dict[str, Any]], ...) -> Dict[str, Any]` - *Appends a complete sanitized trade decision record to the JSONL log file with atomic lock.*
     - `update_trajectory_outcome(ticket: Optional[int], symbol: Optional[str], pnl_pct: Optional[float], ...) -> bool` - *Updates trade outcome metrics (PnL, MAE, MFE) for an existing trajectory upon closure.*
     - `load_recent_trajectories(limit: int) -> List[Dict[str, Any]]` - *Loads most recent N trade trajectories for reflection.*
 - **Top-Level Functions**:
@@ -10005,6 +10005,34 @@
 - **Top-Level Functions**:
   - `topological_sort_plugins(plugins: List[TradingPlugin]) -> List[TradingPlugin]`: Sort a list of TradingPlugin instances topologically based on their dependencies.
   - `get_plugin_engine() -> Optional['PluginEngine']`: Retrieve active global PluginEngine instance.
+
+#### `hooks.py` - *Unified Hook Dispatcher & Lifecycle Hooks for Monika Trading Engine.*
+- **Path**: [`src/monika/application/plugins/engine/hooks.py`](src/monika/application/plugins/engine/hooks.py)
+- **Classes**:
+  - `class PluginHook`: Standard lifecycle hook identifiers.
+  - `class BasePlugin`: Abstract base class for modular plugins.
+    - `__init__(config: Optional[Dict[str, Any]])`
+    - `setup(manager: 'HookDispatcher') -> None` - *Register hooks and tools with HookDispatcher.*
+    - `teardown(manager: 'HookDispatcher') -> None` - *Cleanup hooks and tools registered by this plugin.*
+  - `class HookDispatcher`: Manages dynamic extensions, custom tools, and lifecycle hooks with strict isolation.
+    - `__init__()`
+    - `registered_tools() -> List[str]` - *Return list of tool names registered through this dispatcher.*
+    - `get_handlers(event: str) -> List[Callable]` - *Return all registered callbacks for an event.*
+    - `register_hook(event: str, handler: Callable) -> Callable[[], bool]` - *Register a sync or async callback for a specific lifecycle event.*
+    - `unregister_hook(event: str, handler: Callable) -> bool` - *Unregister a previously registered hook.*
+    - `async emit(event: str, timeout_seconds: float) -> List[Any]` - *Emit a lifecycle event to all registered hooks.*
+    - `async emit_waterfall(event: str, payload: Any, timeout_seconds: float) -> Tuple[bool, Any]` - *Waterfall interceptor middleware for critical lifecycle events (e.g. PRE_ORDER, PRE_RISK_GATE).*
+    - `async apply_filter(event: str, payload: Any) -> Any` - *Execute filter pipeline for an event.*
+    - `register_tool(name: str, category: str, input_model: Any, ...) -> Callable[[], bool]` - *Dynamically register a custom tool into UnifiedToolRegistry.*
+    - `unregister_tool(name: str) -> bool` - *Unregister a previously registered custom tool.*
+    - `list_registered_tools() -> List[str]` - *Return list of tool names registered through this dispatcher.*
+    - `async execute_tool(tool_name: str) -> Any` - *Execute a registered custom or unified tool.*
+    - `clear() -> None` - *Clear all registered hooks and custom tools.*
+    - `get_instance() -> 'HookDispatcher'`
+    - `reset() -> None`
+- **Top-Level Functions**:
+  - `get_hook_dispatcher() -> HookDispatcher`: Returns the singleton instance of HookDispatcher.
+  - `get_plugin_manager() -> HookDispatcher`: Backward compatibility alias for get_hook_dispatcher().
 
 #### `installer.py` - *Plugin Installer and Lifecycle Management Service for Monika Trading Harness.*
 - **Path**: [`src/monika/application/plugins/engine/installer.py`](src/monika/application/plugins/engine/installer.py)

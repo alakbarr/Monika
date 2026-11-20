@@ -790,6 +790,7 @@ Monika/
 │       │   │   │   ├── context.py
 │       │   │   │   ├── contract.py
 │       │   │   │   ├── engine.py
+│       │   │   │   ├── hooks.py
 │       │   │   │   ├── installer.py
 │       │   │   │   └── lifecycle.py
 │       │   │   ├── indicators/
@@ -3403,4 +3404,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3051
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3052

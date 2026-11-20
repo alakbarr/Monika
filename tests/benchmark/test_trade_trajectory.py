@@ -64,3 +64,41 @@ def test_trade_trajectory_logger():
     finally:
         if os.path.exists(temp_log):
             os.remove(temp_log)
+
+
+def test_trade_trajectory_sanitization_and_rotation():
+    with tempfile.NamedTemporaryFile(suffix=".jsonl", delete=False) as tf:
+        temp_log = tf.name
+
+    try:
+        # Set max_bytes small (200 bytes) to force rotation after 1 entry
+        logger = TradeTrajectoryLogger(log_path=temp_log, max_bytes=200, backup_count=2)
+
+        # Log payload with simulated secret and large string
+        logger.log_trajectory(
+            symbol="EURUSD",
+            decision="BUY",
+            fundamental_brief={"api_key": "Bearer sk-1234567890abcdef1234567890abcdef", "long_text": "x" * 5000},
+        )
+
+        records = logger.load_recent_trajectories(limit=10)
+        assert len(records) == 1
+        # Check truncation
+        assert len(records[0]["fundamental_brief"]["long_text"]) <= 4020
+        assert "... [truncated]" in records[0]["fundamental_brief"]["long_text"]
+
+        # Log second trajectory to trigger rotation
+        logger.log_trajectory(
+            symbol="GBPUSD",
+            decision="SELL",
+        )
+
+        # The rotated file should exist (.1)
+        backup_path = f"{temp_log}.1"
+        assert os.path.exists(backup_path)
+    finally:
+        if os.path.exists(temp_log):
+            os.remove(temp_log)
+        backup_path = f"{temp_log}.1"
+        if os.path.exists(backup_path):
+            os.remove(backup_path)
