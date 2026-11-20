@@ -52,12 +52,9 @@ def truncate_and_spill_output(
     # Persist full output to disk
     spill_dir: Path
     if not cache_dir:
-        try:
-            from monika.core.paths import get_repo_root
+        from monika.core.paths import get_data_dir
 
-            spill_dir = get_repo_root() / "data" / "cache" / "spillover"
-        except Exception:
-            spill_dir = Path("data") / "cache" / "spillover"
+        spill_dir = get_data_dir() / "cache" / "spillover"
     else:
         spill_dir = Path(cache_dir)
 

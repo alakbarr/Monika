@@ -162,19 +162,14 @@ class PlaybookCurator:
             rule = enforce_declarative_memory_rule(c["representative_lesson"])
             declarative_rules.append(f"- {rule}")
 
-        # Ensure we have at least 3 substantive declarative rules
-        if len(declarative_rules) < 3:
-            declarative_rules.append(
-                f"- Empirical observation: Momentum confluence on H4 confirms directional edge for {clean_sym}."
-            )
-            declarative_rules.append(
-                f"- Historical precedent: Avoiding high-impact news releases within 30 minutes protects trailing profit."
-            )
+        if not declarative_rules:
+            logger.info(f"[{clean_sym}] No empirical declarative rules extracted; skipping playbook fabrication.")
+            return None
 
         rules_body = "\n".join(declarative_rules)
 
-        # 4. Construct candidate playbook markdown with strict frontmatter and sections
-        frontmatter = (
+        # 4. Construct candidate playbook markdown with strict frontmatter and semantic body
+        semantic_frontmatter = (
             f"---\n"
             f"symbol: {clean_sym}\n"
             f"regime: TRENDING\n"
@@ -182,9 +177,8 @@ class PlaybookCurator:
             f"min_rr: 1.5\n"
             f"win_rate: {win_rate:.2f}\n"
             f"sample_size: {total_count}\n"
-            f"curated_at: {now.isoformat()}\n"
-            f"---\n"
         )
+        frontmatter = f"{semantic_frontmatter}curated_at: {now.isoformat()}\n---\n"
 
         body = (
             f"# {clean_sym} Crystallized Tactical Strategy Playbook\n\n"
@@ -196,6 +190,7 @@ class PlaybookCurator:
             f"- Risk management: Maximum risk per trade capped by Portfolio Guardian at 1.5% NAV.\n"
         )
 
+        semantic_content = f"{semantic_frontmatter}---\n{body}"
         full_content = frontmatter + body
 
         # 5. Lint the generated playbook
@@ -213,7 +208,7 @@ class PlaybookCurator:
             action = "update" if playbook_path.exists() else "create"
             blob_hash = self.ledger.record_mutation(
                 playbook_name=playbook_filename,
-                content=full_content,
+                content=semantic_content,
                 action=action,
                 reason=f"Curated from {win_count}/{total_count} winning trades (WR={win_rate:.1%})",
                 author="playbook_curator",

@@ -40,7 +40,10 @@ CORE_TRADING_TASKS: Set[str] = {
     "TriggerChecker",
 }
 
-CLEAN_SHUTDOWN_FLAG = os.path.join("data", "clean_shutdown.flag")
+from monika.core.paths import get_data_dir
+
+_DEFAULT_CLEAN_SHUTDOWN_FLAG = str(get_data_dir() / "clean_shutdown.flag")
+CLEAN_SHUTDOWN_FLAG = _DEFAULT_CLEAN_SHUTDOWN_FLAG
 
 
 class EmergencyExitCoordinator:
@@ -79,19 +82,19 @@ def set_emergency_exit_code(code: Optional[int]) -> None:
 
 
 def mark_clean_shutdown():
-    """Write clean shutdown flag file so start scripts know to terminate cleanly."""
-    target_paths = [
-        CLEAN_SHUTDOWN_FLAG,
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "clean_shutdown.flag"),
-    ]
-    for flag_file in set(target_paths):
-        try:
-            os.makedirs(os.path.dirname(flag_file), exist_ok=True)
-            with open(flag_file, "w", encoding="utf-8") as f:
-                f.write(datetime.now(timezone.utc).isoformat())
-            logger.info(f"Clean shutdown flag written: {flag_file}")
-        except Exception as e:
-            logger.warning(f"Failed to write clean shutdown flag to {flag_file}: {e}")
+    """Write clean shutdown flag file to canonical data_dir so start scripts know to terminate cleanly."""
+    flag_file = (
+        CLEAN_SHUTDOWN_FLAG
+        if CLEAN_SHUTDOWN_FLAG != _DEFAULT_CLEAN_SHUTDOWN_FLAG
+        else str(get_data_dir() / "clean_shutdown.flag")
+    )
+    try:
+        os.makedirs(os.path.dirname(flag_file), exist_ok=True)
+        with open(flag_file, "w", encoding="utf-8") as f:
+            f.write(datetime.now(timezone.utc).isoformat())
+        logger.info(f"Clean shutdown flag written: {flag_file}")
+    except Exception as e:
+        logger.warning(f"Failed to write clean shutdown flag to {flag_file}: {e}")
 
 
 async def _safe_notify_warning(msg: str) -> None:

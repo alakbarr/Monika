@@ -47,8 +47,9 @@ class ToolSpillStorage:
         if spill_dir:
             self.spill_dir = Path(spill_dir)
         else:
-            base_dir = Path(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-            self.spill_dir = base_dir / "data" / "tool_spill"
+            from monika.core.paths import get_data_dir
+
+            self.spill_dir = get_data_dir() / "cache" / "tool_spill"
         self.spill_dir.mkdir(parents=True, exist_ok=True)
 
     def maybe_spill(

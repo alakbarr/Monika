@@ -102,8 +102,10 @@ async def test_core_task_failure_triggers_emergency_shutdown():
 
 
 def test_mark_clean_shutdown_creates_flag(tmp_path):
-    """Verify that mark_clean_shutdown creates the clean shutdown flag file."""
-    flag_path = os.path.join("data", "clean_shutdown.flag")
+    """Verify that mark_clean_shutdown creates the clean shutdown flag file in canonical data_dir."""
+    from monika.core.paths import get_data_dir
+
+    flag_path = str(get_data_dir() / "clean_shutdown.flag")
     if os.path.exists(flag_path):
         os.remove(flag_path)
 

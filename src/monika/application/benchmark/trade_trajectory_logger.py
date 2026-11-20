@@ -60,7 +60,9 @@ class TradeTrajectoryLogger:
         if log_path:
             self.log_path = Path(log_path)
         else:
-            base_dir = Path(__file__).resolve().parent.parent / "logs"
+            from monika.core.paths import get_logs_dir
+
+            base_dir = get_logs_dir()
             base_dir.mkdir(parents=True, exist_ok=True)
             self.log_path = base_dir / "trade_trajectories.jsonl"
 

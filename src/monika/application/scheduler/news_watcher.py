@@ -170,10 +170,12 @@ class NewsWatcher:
         self._min_reanalysis_interval_minutes: int = 45  # min 45 min between reruns per symbol
 
         # FIX-4: Persistent state file untuk survive restart
+        from monika.core.paths import get_data_dir
+
         self._state_file: str = (
             settings.get("trading", {})
             .get("schedule", {})
-            .get("news_watcher_state_file", "data/news_watcher_state.json")
+            .get("news_watcher_state_file", str(get_data_dir() / "news_watcher_state.json"))
         )
         self._load_persistent_state()
 

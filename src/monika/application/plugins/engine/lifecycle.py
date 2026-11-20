@@ -231,7 +231,9 @@ def get_plugin_storage_dir(plugin_id: str, base_dir: Optional[Union[str, Path]] 
     if not clean_id:
         clean_id = "default_plugin"
 
-    root = Path(base_dir) if base_dir else Path("data/plugin-data")
+    from monika.core.paths import get_data_dir
+
+    root = Path(base_dir) if base_dir else (get_data_dir() / "plugin-data")
     target = (root / clean_id).resolve()
 
     # Safety boundary check

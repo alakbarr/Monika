@@ -27,11 +27,11 @@ import monika.core.primitives.clock as clock
 from monika.application.analysis.memory.playbook_ledger import PlaybookLedger, get_playbook_async_lock
 from monika.application.analysis.memory.playbook_linter import PlaybookLinter
 from monika.application.skills.loader import invalidate_cache
-from monika.core.paths import get_skills_dir
+from monika.core.paths import get_runtime_playbooks_dir
 
 logger = logging.getLogger("TradingAgent.SkillEvolution")
 
-PLAYBOOKS_DIR = get_skills_dir() / "trading" / "playbooks"
+PLAYBOOKS_DIR = get_runtime_playbooks_dir()
 
 
 class MicroPlaybookCompiler:

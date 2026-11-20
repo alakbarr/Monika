@@ -35,7 +35,9 @@ from monika.core.config.role_profiles import resolve_canonical_task_role
 
 logger = logging.getLogger("TradingAgent.Scheduler.UnifiedCronEngine")
 
-DEFAULT_CRON_DB = "data/universal_cron.db"
+from monika.core.paths import get_data_dir
+
+DEFAULT_CRON_DB = str(get_data_dir() / "universal_cron.db")
 DELIVERY_LEASE_SECONDS = 300.0
 
 CRON_JOB_COLUMNS = (

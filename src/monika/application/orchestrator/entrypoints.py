@@ -28,7 +28,9 @@ from monika.infrastructure.database.db import close_db, init_db
 
 logger = logging.getLogger("TradingAgent.Main")
 
-PID_FILE = os.path.join(os.getenv("LOG_DIR", "logs"), "trading_agent.pid")
+from monika.core.paths import get_logs_dir
+
+PID_FILE = os.path.join(os.getenv("LOG_DIR", str(get_logs_dir())), "trading_agent.pid")
 _EMERGENCY_EXIT_CODE: Optional[int] = None
 
 

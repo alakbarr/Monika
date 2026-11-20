@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from monika.core.paths import get_skills_dir
+from monika.core.paths import get_runtime_playbooks_dir
 
 # ==============================================================================
 # File: analysis/memory/skill_curator.py
@@ -38,7 +38,7 @@ class SkillCurator:
         if playbooks_dir:
             self.playbooks_dir = playbooks_dir
         else:
-            self.playbooks_dir = str(get_skills_dir() / "trading" / "playbooks")
+            self.playbooks_dir = str(get_runtime_playbooks_dir())
         self.archive_dir = os.path.join(self.playbooks_dir, "archive")
         os.makedirs(self.playbooks_dir, exist_ok=True)
         os.makedirs(self.archive_dir, exist_ok=True)
