@@ -76,3 +76,13 @@ def test_intraday_cache_expired():
 
     old_cache = now - timedelta(seconds=1200)  # 20 mins ago
     assert is_intraday_cache_expired(old_cache, ttl_seconds=900, now=now) is True
+
+
+def test_validate_ohlcv_missing_timestamp_raises_value_error():
+    now = datetime(2026, 9, 6, 12, 0, tzinfo=timezone.utc)
+    bars = [
+        {"timestamp": (now - timedelta(days=1)).isoformat(), "close": 1.0820},
+        {"close": 1.0850},  # Missing timestamp key
+    ]
+    with pytest.raises(ValueError, match="Missing bar timestamp"):
+        validate_ohlcv_freshness(bars, "EURUSD", reference_date=now)

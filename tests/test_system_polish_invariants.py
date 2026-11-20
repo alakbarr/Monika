@@ -112,12 +112,11 @@ def test_l5_pricing_catalog_routing():
     assert free_cost == 0.0
 
 
-def test_l6_bond_yields_fetcher_and_backward_compatible_shim():
-    """L-6: bond_yields_fetcher is the new module and bond_yields_yfinance re-exports it."""
-    from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import BondYieldFetcher as Fetcher1
-    from monika.infrastructure.data_ingestion.sources.bond_yields_yfinance import BondYieldFetcher as Fetcher2
+def test_l6_bond_yields_fetcher_canonical_module():
+    """L-6: bond_yields_fetcher exports BondYieldFetcher cleanly without legacy yfinance shim."""
+    from monika.infrastructure.data_ingestion.sources.bond_yields_fetcher import BondYieldFetcher
 
-    assert Fetcher1 is Fetcher2
+    assert BondYieldFetcher is not None
 
 
 def test_l7_credential_pool_name_disambiguation():

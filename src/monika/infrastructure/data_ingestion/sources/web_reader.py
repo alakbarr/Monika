@@ -14,18 +14,22 @@ import asyncio
 import logging
 import re
 from typing import Any, Dict, Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
+import uuid
 
 import aiohttp
 from bs4 import BeautifulSoup
 
 from monika.core.security.ssrf_guard import (
-    SSRFPinningResolver,
     SSRFViolationError,
     async_validate_request_url,
     is_ip_private_or_reserved,
-    validate_request_url,
 )
+from monika.infrastructure.browser.playwright_controller import (
+    PlaywrightUnavailableError,
+    get_playwright_browser_controller,
+)
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.WebReader")
 
@@ -123,96 +127,51 @@ class WebReader:
         self.browser_fallback = browser_fallback
         self.browser_timeout_seconds = browser_timeout_seconds
         self.allow_wayback_fallback = allow_wayback_fallback
-        self._active_scraper: Optional[Any] = None
-        self._active_browser_pid: Optional[int] = None
 
-    def _read_url_with_browser_sync(self, url: str) -> Optional[Dict[str, Any]]:
-        """Synchronously opens Chromium via BaseScraper, waits for load, and extracts HTML."""
-        try:
-            url = validate_request_url(url)
-        except SSRFViolationError as ssrf_err:
+    async def _read_url_with_browser(self, url: str) -> Optional[Dict[str, Any]]:
+        """Asynchronously renders page via hardened PlaywrightBrowserController and SSRF proxy."""
+        ssrf_err = await validate_url_ip(url)
+        if ssrf_err:
             logger.warning(f"WebReader browser SSRF blocked for {url}: {ssrf_err}")
             return None
-        except Exception as e:
-            logger.warning(f"WebReader browser DNS validation error for {url}: {e}")
-            return None
 
+        controller = get_playwright_browser_controller()
+        session_id = f"webreader_{uuid.uuid4().hex[:12]}"
         try:
-            from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
-
-            scraper = BaseScraper(headless=True, profile_name=None)
-            self._active_scraper = scraper
-            self._active_browser_pid = getattr(scraper, "browser_pid", None)
-        except Exception as e:
-            logger.warning(f"WebReader browser fallback unavailable (BaseScraper error): {e}")
+            async with asyncio.timeout(self.browser_timeout_seconds):
+                page = await controller.get_or_open_page(session_id, url=url)
+                if page is None:
+                    return None
+                if hasattr(page, "content"):
+                    html = await page.content()
+                else:
+                    snap = await controller.get_snapshot(session_id)
+                    html = (
+                        f"<html><title>{snap.title}</title><body><p>{snap.text_excerpt}</p></body></html>"
+                        if snap
+                        else ""
+                    )
+                if not html:
+                    return None
+                result = self._extract_content(url, html)
+                result["engine"] = "browser"
+                return result
+        except asyncio.CancelledError:
+            raise
+        except TimeoutError, asyncio.TimeoutError:
+            logger.warning(f"WebReader Playwright fallback timed out for {url}")
             return None
-
-        try:
-            logger.info(f"WebReader attempting headless browser fallback for: {url}")
-            success = scraper.navigate_with_fallback(url, disable_fallback=True, timeout=15)
-            if getattr(scraper, "browser_pid", None):
-                self._active_browser_pid = scraper.browser_pid
-
-            if not success or not scraper.page:
-                logger.warning(f"WebReader browser fallback failed to navigate: {url}")
-                return None
-
-            page_obj: Any = scraper.page
-            if hasattr(page_obj, "wait"):
-                page_obj.wait(2)
-
-            html = getattr(page_obj, "html", "") or ""
-            if not html:
-                return None
-
-            result = self._extract_content(url, html)
-            result["engine"] = "browser"
-            return result
-        except Exception as e:
-            logger.warning(f"WebReader browser fallback error for {url}: {e}")
+        except PlaywrightUnavailableError as pw_err:
+            logger.debug(f"WebReader Playwright unavailable for {url}: {pw_err}")
+            return None
+        except Exception as exc:
+            logger.warning(f"WebReader Playwright fallback error for {url}: {exc}")
             return None
         finally:
             try:
-                scraper.close()
-            except Exception:
-                pass
-            self._active_scraper = None
-            self._active_browser_pid = None
-
-    async def _read_url_with_browser(self, url: str) -> Optional[Dict[str, Any]]:
-        """Asynchronously executes browser fallback in a worker thread with a timeout."""
-        from monika.core.security.ssrf_guard import SSRFViolationError, async_validate_request_url
-
-        try:
-            await async_validate_request_url(url)
-        except SSRFViolationError as ssrf_err:
-            logger.warning(f"WebReader browser SSRF blocked for {url}: {ssrf_err}")
-            return None
-
-        self._active_scraper = None
-        self._active_browser_pid = None
-        try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(self._read_url_with_browser_sync, url),
-                timeout=self.browser_timeout_seconds,
-            )
-        except asyncio.TimeoutError:
-            logger.warning(f"WebReader browser fallback timed out for {url}")
-            active_pid = self._active_browser_pid
-            if active_pid is not None:
-                try:
-                    from monika.infrastructure.data_ingestion.scrapers.base_scraper import kill_process_tree
-
-                    kill_process_tree(active_pid)
-                except Exception as k_err:
-                    logger.debug(f"Failed to kill timed out browser process: {k_err}")
-            active_sc = self._active_scraper
-            if active_sc is not None:
-                try:
-                    active_sc.close()
-                except Exception:
-                    pass
-            return None
+                await controller.close_session(session_id)
+            except Exception as close_err:
+                logger.debug(f"WebReader Playwright close_session note: {close_err}")
 
     def _extract_pdf_content(self, url: str, raw_bytes: bytes) -> Optional[Dict[str, Any]]:
         """Extracts clean text from binary PDF payload using pypdf."""
@@ -241,23 +200,39 @@ class WebReader:
             return None
 
     async def _read_archive_fallback(self, url: str) -> Optional[Dict[str, Any]]:
-        """Attempts to fetch archived mirror from Wayback Machine if explicitly enabled."""
+        """Attempts to fetch archived mirror from Wayback Machine with bounded size & SSRF guard."""
         if not self.allow_wayback_fallback:
             return None
         try:
             wayback_url = f"https://web.archive.org/web/2/{url}"
+            ssrf_err = await validate_url_ip(wayback_url)
+            if ssrf_err:
+                logger.warning(f"WebReader archive SSRF blocked for {wayback_url}: {ssrf_err}")
+                return None
             logger.info(f"WebReader attempting archive fallback via Wayback Machine: {wayback_url}")
-            async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=10), headers=DEFAULT_HEADERS
-            ) as session:
-                async with session.get(wayback_url) as resp:
-                    if resp.status == 200:
-                        html = await resp.text(errors="replace")
-                        res = self._extract_content(url, html)
-                        if res.get("content") and len(res.get("content", "")) > 100:
-                            res["engine"] = "archive_fallback"
-                            res["title"] = f"[Archived] {res.get('title', '')}"
-                            return res
+            session = await HttpClientFactory.get_instance().get_public_session()
+            async with session.get(
+                wayback_url,
+                headers=DEFAULT_HEADERS,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as resp:
+                if resp.status == 200:
+                    chunks = []
+                    total_bytes = 0
+                    async for chunk in resp.content.iter_chunked(64 * 1024):
+                        total_bytes += len(chunk)
+                        if total_bytes > self.max_body_bytes:
+                            logger.warning(
+                                f"Wayback fallback exceeded {self.max_body_bytes} bytes cap for {wayback_url}"
+                            )
+                            return None
+                        chunks.append(chunk)
+                    html = b"".join(chunks).decode(resp.get_encoding() or "utf-8", errors="replace")
+                    res = self._extract_content(url, html)
+                    if res.get("content") and len(res.get("content", "")) > 100:
+                        res["engine"] = "archive_fallback"
+                        res["title"] = f"[Archived] {res.get('title', '')}"
+                        return res
         except Exception as e:
             logger.debug(f"Wayback fallback error for {url}: {e}")
         return None
@@ -295,111 +270,110 @@ class WebReader:
                         "engine": "http",
                     }
 
-                connector = aiohttp.TCPConnector(resolver=SSRFPinningResolver())
-                async with aiohttp.ClientSession(
-                    connector=connector,
-                    timeout=self.timeout,
+                session = await HttpClientFactory.get_instance().get_public_session()
+                async with session.get(
+                    current_url,
                     headers=DEFAULT_HEADERS,
-                ) as session:
-                    async with session.get(current_url, allow_redirects=False) as response:
-                        if response.status in (301, 302, 303, 307, 308):
-                            location = response.headers.get("Location")
-                            if not location:
-                                break
-                            current_url = urljoin(current_url, location)
-                            continue
+                    timeout=self.timeout,
+                    allow_redirects=False,
+                ) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location")
+                        if not location:
+                            break
+                        current_url = urljoin(current_url, location)
+                        continue
 
-                        if response.status != 200:
-                            http_err_res = {
+                    if response.status != 200:
+                        http_err_res = {
+                            "success": False,
+                            "url": clean_url,
+                            "status": response.status,
+                            "error": f"HTTP {response.status}: {response.reason}",
+                            "content": "",
+                            "title": "",
+                            "engine": "http",
+                        }
+                        if self.browser_fallback and is_challenge_or_empty(response.status, "", ""):
+                            browser_res = await self._read_url_with_browser(current_url)
+                            if browser_res and browser_res.get("success") and browser_res.get("content"):
+                                return browser_res
+                        return http_err_res
+
+                    chunks = []
+                    total_bytes = 0
+                    async for chunk in response.content.iter_chunked(64 * 1024):
+                        total_bytes += len(chunk)
+                        if total_bytes > self.max_body_bytes:
+                            logger.warning(
+                                f"WebReader response body exceeded {self.max_body_bytes} bytes limit for {current_url}"
+                            )
+                            return {
                                 "success": False,
                                 "url": clean_url,
-                                "status": response.status,
-                                "error": f"HTTP {response.status}: {response.reason}",
+                                "error": f"Response size exceeded {self.max_body_bytes} bytes limit",
                                 "content": "",
                                 "title": "",
                                 "engine": "http",
                             }
-                            if self.browser_fallback and is_challenge_or_empty(response.status, "", ""):
-                                browser_res = await self._read_url_with_browser(current_url)
-                                if browser_res and browser_res.get("success") and browser_res.get("content"):
-                                    return browser_res
-                            return http_err_res
+                        chunks.append(chunk)
 
-                        chunks = []
-                        total_bytes = 0
-                        async for chunk in response.content.iter_chunked(64 * 1024):
-                            total_bytes += len(chunk)
-                            if total_bytes > self.max_body_bytes:
-                                logger.warning(
-                                    f"WebReader response body exceeded {self.max_body_bytes} bytes limit for {current_url}"
-                                )
-                                return {
-                                    "success": False,
-                                    "url": clean_url,
-                                    "error": f"Response size exceeded {self.max_body_bytes} bytes limit",
-                                    "content": "",
-                                    "title": "",
-                                    "engine": "http",
-                                }
-                            chunks.append(chunk)
+                    raw_bytes = b"".join(chunks)
+                    content_type = str(response.headers.get("Content-Type", "")).lower()
 
-                        raw_bytes = b"".join(chunks)
-                        raw_ct = response.headers.get("Content-Type", "")
-                        content_type = str(raw_ct() if callable(raw_ct) else raw_ct).lower()
+                    # 1. PDF Document Extraction via pypdf
+                    if (
+                        "application/pdf" in content_type
+                        or clean_url.lower().endswith(".pdf")
+                        or raw_bytes.startswith(b"%PDF")
+                    ):
+                        pdf_res = self._extract_pdf_content(clean_url, raw_bytes)
+                        if pdf_res:
+                            return pdf_res
 
-                        # 1. PDF Document Extraction via pypdf
-                        if (
-                            "application/pdf" in content_type
-                            or clean_url.lower().endswith(".pdf")
-                            or raw_bytes.startswith(b"%PDF")
+                    # 2. Pre-BeautifulSoup binary/non-HTML MIME sniff guard
+                    if content_type:
+                        mime_main = content_type.split(";", 1)[0].strip()
+                        if mime_main.startswith(("image/", "audio/", "video/", "font/")) or mime_main in (
+                            "application/octet-stream",
+                            "application/zip",
+                            "application/x-gzip",
+                            "application/x-tar",
+                            "application/x-msdownload",
+                            "application/x-bzip2",
+                            "application/x-7z-compressed",
                         ):
-                            pdf_res = self._extract_pdf_content(clean_url, raw_bytes)
-                            if pdf_res:
-                                return pdf_res
+                            return {
+                                "success": False,
+                                "url": clean_url,
+                                "error": f"Unsupported binary content-type: {mime_main}",
+                                "content": "",
+                                "title": "",
+                                "engine": "http",
+                            }
 
-                        # 2. Pre-BeautifulSoup binary/non-HTML MIME sniff guard
-                        if content_type:
-                            mime_main = content_type.split(";", 1)[0].strip()
-                            if mime_main.startswith(("image/", "audio/", "video/", "font/")) or mime_main in (
-                                "application/octet-stream",
-                                "application/zip",
-                                "application/x-gzip",
-                                "application/x-tar",
-                                "application/x-msdownload",
-                                "application/x-bzip2",
-                                "application/x-7z-compressed",
-                            ):
-                                return {
-                                    "success": False,
-                                    "url": clean_url,
-                                    "error": f"Unsupported binary content-type: {mime_main}",
-                                    "content": "",
-                                    "title": "",
-                                    "engine": "http",
-                                }
+                    encoding = response.get_encoding() or "utf-8"
+                    try:
+                        html = raw_bytes.decode(encoding, errors="replace")
+                    except Exception:
+                        html = raw_bytes.decode("utf-8", errors="replace")
 
-                        encoding = response.get_encoding() or "utf-8"
-                        try:
-                            html = raw_bytes.decode(encoding, errors="replace")
-                        except Exception:
-                            html = raw_bytes.decode("utf-8", errors="replace")
-
-                        content_res = self._extract_content(clean_url, html)
-                        if self.browser_fallback and is_challenge_or_empty(
-                            response.status, content_res.get("content", ""), html
-                        ):
-                            logger.info(
-                                f"WebReader detected challenge or empty SPA in HTTP response for {clean_url}, trying browser fallback"
-                            )
-                            browser_res = await self._read_url_with_browser(current_url)
-                            if browser_res and browser_res.get("success") and browser_res.get("content"):
-                                return browser_res
-                            # Try Wayback archive fallback if explicitly enabled and browser also failed
-                            if self.allow_wayback_fallback:
-                                archive_res = await self._read_archive_fallback(clean_url)
-                                if archive_res and archive_res.get("success"):
-                                    return archive_res
-                        return content_res
+                    content_res = self._extract_content(clean_url, html)
+                    if self.browser_fallback and is_challenge_or_empty(
+                        response.status, content_res.get("content", ""), html
+                    ):
+                        logger.info(
+                            f"WebReader detected challenge or empty SPA in HTTP response for {clean_url}, trying browser fallback"
+                        )
+                        browser_res = await self._read_url_with_browser(current_url)
+                        if browser_res and browser_res.get("success") and browser_res.get("content"):
+                            return browser_res
+                        # Try Wayback archive fallback if explicitly enabled and browser also failed
+                        if self.allow_wayback_fallback:
+                            archive_res = await self._read_archive_fallback(clean_url)
+                            if archive_res and archive_res.get("success"):
+                                return archive_res
+                    return content_res
 
             return {
                 "success": False,

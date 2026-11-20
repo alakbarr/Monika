@@ -41,11 +41,14 @@ class FearGreedFetcher:
                     select(VIXData).where(VIXData.date <= eod_cutoff).order_by(VIXData.date.desc()).limit(1)
                 )
             ).scalar_one_or_none()
-            if vix_row and vix_row.close:
-                vix_val = float(vix_row.close)
-                val = int(max(10, min(90, 100 - (vix_val * 2.5))))
-            else:
-                val = 50
+            if not (vix_row and vix_row.close and float(vix_row.close) > 0):
+                logger.warning("Simulated Fear & Greed unavailable: missing VIXData row before eod_cutoff.")
+                return {
+                    "error": "No VIXData available for simulated Fear & Greed computation",
+                    "status": "unavailable",
+                }
+            vix_val = float(vix_row.close)
+            val = int(max(10, min(90, 100 - (vix_val * 2.5))))
 
             if val <= 25:
                 classification = "Extreme Fear"

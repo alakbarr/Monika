@@ -4,25 +4,31 @@
 
 """
 MyFxBook Community Outlook — Data posisi trader ritel untuk Forex & Metals.
-Menggunakan DrissionPage melalui BaseScraper.
+Menggunakan DrissionPage melalui BaseScraper dengan timeout process cleanup dan TTL cache 6h.
 """
 
+from __future__ import annotations
+
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Any
+import threading
+from typing import Any, Optional
 
 from bs4 import BeautifulSoup
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper, kill_process_tree
 from monika.infrastructure.database.models import SystemConfig
+from monika.infrastructure.database.safe_ops import safe_commit
 
 logger = logging.getLogger("TradingAgent.MyFxBookSentiment")
+
+_MAX_DB_CACHE_AGE_SECONDS = 6 * 3600
 
 SYMBOL_ALIASES = {
     "EURUSD": ["EURUSD", "EUR/USD"],
@@ -33,12 +39,41 @@ SYMBOL_ALIASES = {
 }
 
 
+def _is_cache_fresh(fetched_at_raw: Any, now_dt: datetime, max_age_sec: int = _MAX_DB_CACHE_AGE_SECONDS) -> bool:
+    if not isinstance(fetched_at_raw, str) or not fetched_at_raw.strip():
+        return False
+    try:
+        ts = datetime.fromisoformat(fetched_at_raw.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age = (now_dt - ts.astimezone(timezone.utc)).total_seconds()
+        return 0 <= age <= max_age_sec
+    except Exception:
+        return False
+
+
 class MyFxBookSentimentFetcher:
     def __init__(self, session: AsyncSession, headless=True):
         self.headless = headless
         self.session = session
         self.url = "https://www.myfxbook.com/community/outlook"
         self.symbols = list(SYMBOL_ALIASES.keys())
+        self._scraper_lock = threading.Lock()
+        self._active_scraper: Optional[BaseScraper] = None
+
+    def _cleanup_active_scraper(self) -> None:
+        with self._scraper_lock:
+            scraper = self._active_scraper
+            self._active_scraper = None
+        if scraper is None:
+            return
+        try:
+            pid = getattr(scraper, "browser_pid", None)
+            if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                kill_process_tree(pid)
+            scraper.close()
+        except Exception as err:
+            logger.debug(f"MyFxBook active scraper cleanup note: {err}")
 
     def _parse_html(self, html: str) -> dict:
         soup = BeautifulSoup(html, "html.parser")
@@ -73,13 +108,15 @@ class MyFxBookSentimentFetcher:
         return results
 
     def fetch_sync(self) -> dict:
-        result = {"error": "Failed to extract MyFxBook data"}
+        result: dict[str, Any] = {"error": "Failed to extract MyFxBook data"}
         ratios = {}
         scraper = None
 
         try:
             logger.info("Fetching MyFxBook Sentiment via DrissionPage BaseScraper...")
             scraper = BaseScraper(headless=self.headless, profile_name="myfxbook")
+            with self._scraper_lock:
+                self._active_scraper = scraper
             if not scraper or not scraper.page:
                 return {"error": "Failed to initialize scraper browser"}
 
@@ -87,7 +124,6 @@ class MyFxBookSentimentFetcher:
                 self.url, wait_selector="css:table.tooltip-bg, table.table-bordered, table", timeout=25
             )
             if success and scraper.page:
-                # Tunggu data dimuat
                 page_obj: Any = scraper.page
                 page_obj.wait(3)
                 html = page_obj.html
@@ -103,6 +139,9 @@ class MyFxBookSentimentFetcher:
             logger.warning(f"Error fetching MyFxBook Sentiment: {e}")
             result = {"error": str(e)}
         finally:
+            with self._scraper_lock:
+                if self._active_scraper is scraper:
+                    self._active_scraper = None
             if scraper:
                 scraper.close()
 
@@ -147,18 +186,18 @@ class MyFxBookSentimentFetcher:
                 "fetched_at": now_dt.isoformat(),
             }
 
-        # Jalankan proses scraping DrissionPage di thread terpisah dengan budget timeout lokal 30s
         try:
             async with asyncio.timeout(30.0):
                 result = await asyncio.to_thread(self.fetch_sync)
         except TimeoutError, asyncio.TimeoutError:
+            self._cleanup_active_scraper()
             logger.warning("MyFxBook sentiment scrape timed out (30s budget exceeded)")
             result = {"error": "Scrape timed out after 30s"}
+        except asyncio.CancelledError:
+            self._cleanup_active_scraper()
+            raise
 
-        # Simpan ke DB hanya jika session tersedia dan ada ratios valid
         if self.session and "ratios" in result and result["ratios"]:
-            from monika.infrastructure.database.safe_ops import safe_commit
-
             cfg_key = "myfxbook_sentiment_latest"
             existing = (
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
@@ -170,7 +209,6 @@ class MyFxBookSentimentFetcher:
                 self.session.add(SystemConfig(key=cfg_key, value=json.dumps(result)))
             await safe_commit(self.session, label="MyfxbookSentiment")
         elif self.session and ("error" in result or not result.get("ratios")):
-            # Fallback ke cache DB jika scraping gagal/timeout
             try:
                 cfg_key = "myfxbook_sentiment_latest"
                 cached = (
@@ -178,12 +216,15 @@ class MyFxBookSentimentFetcher:
                 ).scalar_one_or_none()
                 if cached and cached.value:
                     cached_data = json.loads(cached.value)
-                    if isinstance(cached_data, dict) and cached_data.get("ratios"):
+                    if (
+                        isinstance(cached_data, dict)
+                        and cached_data.get("ratios")
+                        and _is_cache_fresh(cached_data.get("fetched_at"), clock.now())
+                    ):
                         cached_data["fallback"] = True
-                        logger.info(
-                            "MyFxBook scrape failed/timed out, serving last known valid sentiment from DB cache."
-                        )
+                        logger.info("MyFxBook scrape failed/timed out, serving fresh (<6h) sentiment from DB cache.")
                         return cached_data
+                    logger.info("MyFxBook DB cache expired (>6h) or invalid; failing closed without stale sentiment.")
             except Exception as cache_err:
                 logger.debug(f"MyFxBook cache fallback check failed: {cache_err}")
 

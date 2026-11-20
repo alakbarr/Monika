@@ -16,22 +16,25 @@ chart API with fail-closed fallback to verified database BondYieldData:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
+import httpx
+
 from monika.core.primitives import clock
+from monika.core.security.ssrf_guard import validate_request_url
 from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 
 logger = logging.getLogger("TradingAgent.SovereignYieldSpreads")
 
 DEFAULT_TIMEOUT: int = 6
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+_MAX_CHART_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,14 +58,15 @@ class SovereignYieldSpreads:
 
     @classmethod
     def _fetch_yahoo_chart_sync(cls, ticker: str) -> Optional[Tuple[float, float]]:
-        """Returns (current_yield, previous_close_yield) via Yahoo Finance Chart API."""
+        """Returns (current_yield, previous_close_yield) via bounded SSRF-safe httpx."""
         encoded_ticker = urllib.parse.quote(ticker)
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_ticker}?interval=1d&range=5d"
-        req = urllib.request.Request(url, headers={"User-Agent": DEFAULT_USER_AGENT})
         try:
-            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
-                if resp.status == 200:
-                    payload = json.loads(resp.read().decode("utf-8"))
+            safe_url = validate_request_url(url)
+            with httpx.Client(timeout=float(DEFAULT_TIMEOUT), trust_env=False, follow_redirects=False) as client:
+                resp = client.get(safe_url, headers={"User-Agent": DEFAULT_USER_AGENT})
+                if resp.status_code == 200 and len(resp.content) <= _MAX_CHART_BYTES:
+                    payload = json.loads(resp.content.decode("utf-8"))
                     result = payload.get("chart", {}).get("result")
                     if result:
                         meta = result[0].get("meta", {})
@@ -70,19 +74,7 @@ class SovereignYieldSpreads:
                         prev_close = meta.get("chartPreviousClose", meta.get("previousClose", curr_price))
                         if curr_price is not None:
                             return float(curr_price), float(prev_close or curr_price)
-        except urllib.error.HTTPError as e:
-            try:
-                e.close()
-            except Exception:
-                pass
-            logger.debug(f"Failed fetching yield for {ticker}: {e}")
         except Exception as e:
-            close_fn = getattr(e, "close", None)
-            if callable(close_fn):
-                try:
-                    close_fn()
-                except Exception:
-                    pass
             logger.debug(f"Failed fetching yield for {ticker}: {e}")
         return None
 
@@ -208,131 +200,27 @@ class SovereignYieldSpreads:
     @classmethod
     def get_spreads_sync(cls) -> Dict[str, Any]:
         """
-        Synchronous fallback calculating macro yield spreads.
-        Fails closed if US 10Y data cannot be fetched.
+        Synchronous wrapper around get_spreads().
+        Fails closed if invoked inside an active asyncio event loop (never runs sync HTTP on event loop).
         """
         try:
-            import asyncio
-
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
             loop = None
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                pass
-            if loop is None:
-                return asyncio.run(cls.get_spreads())
-        except Exception:
-            pass
 
-        us_ticker = cls.YIELD_TICKERS.get("US_10Y")
-        us_data = cls._fetch_yahoo_chart_sync(us_ticker) if us_ticker else None
-        if not us_data:
+        if loop is not None and loop.is_running():
+            logger.error(
+                "SovereignYieldSpreads.get_spreads_sync() invoked inside an active event loop; failing closed."
+            )
             return {
                 "timestamp": clock.now().isoformat(),
                 "us_10y_yield": None,
                 "spreads": {},
                 "status": "error",
-                "error": "US 10Y yield data unavailable",
+                "error": "Synchronous get_spreads_sync() cannot run inside an active event loop; await get_spreads() instead.",
             }
 
-        de_ticker = cls.YIELD_TICKERS.get("GERMANY_10Y")
-        jp_ticker = cls.YIELD_TICKERS.get("JAPAN_10Y")
-        uk_ticker = cls.YIELD_TICKERS.get("UK_10Y")
-        au_ticker = cls.YIELD_TICKERS.get("AUSTRALIA_10Y")
-
-        de_data = cls._fetch_yahoo_chart_sync(de_ticker) if de_ticker else None
-        jp_data = cls._fetch_yahoo_chart_sync(jp_ticker) if jp_ticker else None
-        uk_data = cls._fetch_yahoo_chart_sync(uk_ticker) if uk_ticker else None
-        au_data = cls._fetch_yahoo_chart_sync(au_ticker) if au_ticker else None
-
-        us_yield, us_prev = us_data
-        spreads = {}
-
-        if de_data:
-            de_yield, de_prev = de_data
-            us_de_curr_bps = (us_yield - de_yield) * 100.0
-            us_de_prev_bps = (us_prev - de_prev) * 100.0
-            delta_us_de = us_de_curr_bps - us_de_prev_bps
-            eur_bias = (
-                "EURUSD_BEARISH"
-                if delta_us_de > 1.0
-                else ("EURUSD_BULLISH" if delta_us_de < -1.0 else "EURUSD_NEUTRAL")
-            )
-            eur_conviction = min(0.9, float(abs(delta_us_de) / 10.0 + 0.5))
-            spreads["EURUSD"] = {
-                "us_yield": round(us_yield, 3),
-                "foreign_yield": round(de_yield, 3),
-                "spread_bps": round(us_de_curr_bps, 1),
-                "delta_1d_bps": round(delta_us_de, 1),
-                "bias": eur_bias,
-                "conviction": round(eur_conviction, 2),
-            }
-
-        if jp_data:
-            jp_yield, jp_prev = jp_data
-            us_jp_curr_bps = (us_yield - jp_yield) * 100.0
-            us_jp_prev_bps = (us_prev - jp_prev) * 100.0
-            delta_us_jp = us_jp_curr_bps - us_jp_prev_bps
-            jpy_bias = (
-                "USDJPY_BULLISH"
-                if delta_us_jp > 1.0
-                else ("USDJPY_BEARISH" if delta_us_jp < -1.0 else "USDJPY_NEUTRAL")
-            )
-            jpy_conviction = min(0.9, float(abs(delta_us_jp) / 10.0 + 0.5))
-            spreads["USDJPY"] = {
-                "us_yield": round(us_yield, 3),
-                "foreign_yield": round(jp_yield, 3),
-                "spread_bps": round(us_jp_curr_bps, 1),
-                "delta_1d_bps": round(delta_us_jp, 1),
-                "bias": jpy_bias,
-                "conviction": round(jpy_conviction, 2),
-            }
-
-        if uk_data:
-            uk_yield, uk_prev = uk_data
-            us_uk_curr_bps = (us_yield - uk_yield) * 100.0
-            us_uk_prev_bps = (us_prev - uk_prev) * 100.0
-            delta_us_uk = us_uk_curr_bps - us_uk_prev_bps
-            gbp_bias = (
-                "GBPUSD_BEARISH"
-                if delta_us_uk > 1.0
-                else ("GBPUSD_BULLISH" if delta_us_uk < -1.0 else "GBPUSD_NEUTRAL")
-            )
-            gbp_conviction = min(0.9, float(abs(delta_us_uk) / 10.0 + 0.5))
-            spreads["GBPUSD"] = {
-                "us_yield": round(us_yield, 3),
-                "foreign_yield": round(uk_yield, 3),
-                "spread_bps": round(us_uk_curr_bps, 1),
-                "delta_1d_bps": round(delta_us_uk, 1),
-                "bias": gbp_bias,
-                "conviction": round(gbp_conviction, 2),
-            }
-
-        if au_data:
-            au_yield, au_prev = au_data
-            us_au_curr_bps = (us_yield - au_yield) * 100.0
-            us_au_prev_bps = (us_prev - au_prev) * 100.0
-            delta_us_au = us_au_curr_bps - us_au_prev_bps
-            aud_bias = (
-                "AUDUSD_BEARISH"
-                if delta_us_au > 1.0
-                else ("AUDUSD_BULLISH" if delta_us_au < -1.0 else "AUDUSD_NEUTRAL")
-            )
-            aud_conviction = min(0.9, float(abs(delta_us_au) / 10.0 + 0.5))
-            spreads["AUDUSD"] = {
-                "us_yield": round(us_yield, 3),
-                "foreign_yield": round(au_yield, 3),
-                "spread_bps": round(us_au_curr_bps, 1),
-                "delta_1d_bps": round(delta_us_au, 1),
-                "bias": aud_bias,
-                "conviction": round(aud_conviction, 2),
-            }
-
-        return {
-            "timestamp": clock.now().isoformat(),
-            "us_10y_yield": round(us_yield, 3),
-            "spreads": spreads,
-        }
+        return asyncio.run(cls.get_spreads())
 
     @classmethod
     async def get_spreads(cls, session: Optional[Any] = None) -> Dict[str, Any]:

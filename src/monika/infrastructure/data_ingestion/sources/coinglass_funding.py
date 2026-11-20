@@ -54,16 +54,42 @@ class CoinglassFundingFetcher:
             logger.debug(f"Bybit open interest fetch non-fatal: {bybit_oi_err}")
         return None
 
+    async def _fetch_mark_price_btc(self) -> Optional[float]:
+        """Fetch live BTCUSDT mark price to convert coin-denominated OI to USD."""
+        try:
+            prem = await fetch_with_retry(BINANCE_FUNDING_URL, params={"symbol": "BTCUSDT"}, timeout=10)
+            if isinstance(prem, dict) and prem.get("markPrice") is not None:
+                val = float(prem["markPrice"])
+                if val > 0:
+                    return val
+        except Exception as err:
+            logger.debug(f"Binance mark price fetch non-fatal: {err}")
+        try:
+            bybit = await fetch_with_retry(
+                BYBIT_TICKERS_URL, params={"category": "linear", "symbol": "BTCUSDT"}, timeout=10
+            )
+            if isinstance(bybit, dict):
+                items = bybit.get("result", {}).get("list", [])
+                if items and isinstance(items, list) and items[0].get("markPrice") is not None:
+                    val = float(items[0]["markPrice"])
+                    if val > 0:
+                        return val
+        except Exception as err:
+            logger.debug(f"Bybit mark price fetch non-fatal: {err}")
+        return None
+
     async def fetch_open_interest_btc(self) -> dict:
-        """Fetch BTC Open Interest data directly."""
+        """Fetch BTC Open Interest data directly (coins always accurate; USD requires mark price)."""
         try:
             oi_data = await fetch_with_retry(BINANCE_OI_URL, params={"symbol": "BTCUSDT"}, timeout=10)
             if oi_data and isinstance(oi_data, dict) and "openInterest" in oi_data:
-                oi_val = float(oi_data.get("openInterest", 0.0))
+                oi_coins = float(oi_data.get("openInterest", 0.0))
+                mark_price = await self._fetch_mark_price_btc()
+                oi_usd = round(oi_coins * mark_price, 2) if mark_price is not None else None
                 return {
                     "symbol": "BTCUSDT",
-                    "open_interest_usd": oi_val,
-                    "open_interest_coins": oi_val,
+                    "open_interest_usd": oi_usd,
+                    "open_interest_coins": oi_coins,
                     "status": "success",
                 }
         except Exception as oi_err:
@@ -72,9 +98,11 @@ class CoinglassFundingFetcher:
         # Fallback to Bybit linear open interest
         bybit_oi = await self._fetch_bybit_open_interest()
         if bybit_oi is not None:
+            mark_price = await self._fetch_mark_price_btc()
+            oi_usd = round(bybit_oi * mark_price, 2) if mark_price is not None else None
             return {
                 "symbol": "BTCUSDT",
-                "open_interest_usd": bybit_oi,
+                "open_interest_usd": oi_usd,
                 "open_interest_coins": bybit_oi,
                 "status": "success",
             }

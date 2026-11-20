@@ -22,15 +22,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
+
+import httpx
+
+from monika.core.security.ssrf_guard import validate_request_url
 
 logger = logging.getLogger("TradingAgent.GoldPhysicalRadar")
 
 DEFAULT_TIMEOUT = 6.0
 DEFAULT_USER_AGENT = "Monika-Quant-Agent/1.0 (institutional-research@monika-hedgefund.ai)"
+_MAX_RADAR_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,14 +58,13 @@ class GoldPhysicalRadar:
     def _fetch_gld_market_sync(cls) -> Optional[Tuple[float, float, float]]:
         """Fetches GLD price, previous close, and volume via Yahoo Finance Chart API."""
         url = "https://query1.finance.yahoo.com/v8/finance/chart/GLD?interval=1d&range=5d"
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
-        )
         try:
-            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as resp:
-                if resp.status == 200:
-                    data = json.loads(resp.read().decode("utf-8"))
+            safe_url = validate_request_url(url)
+            headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+            with httpx.Client(timeout=DEFAULT_TIMEOUT, trust_env=False, follow_redirects=False) as client:
+                resp = client.get(safe_url, headers=headers)
+                if resp.status_code == 200 and len(resp.content) <= _MAX_RADAR_BYTES:
+                    data = json.loads(resp.content.decode("utf-8"))
                     res = data.get("chart", {}).get("result")
                     if res:
                         meta = res[0].get("meta", {})

@@ -248,15 +248,19 @@ class TestInvestingCalendarScraper:
         scraper.close()
 
     def test_cleanup_profile_cache_bloat(self, tmp_path, monkeypatch):
-        mock_base = tmp_path / "data" / "sessions" / "browser_profile" / "test_bloated_profile"
+        from monika.infrastructure.data_ingestion.scrapers.profile_reaper import BrowserProfileReaper
+
+        profiles_root = tmp_path / "browser_profile"
+        mock_base = profiles_root / "test_bloated_profile"
         mock_cache = mock_base / "Default" / "Cache"
         mock_cache.mkdir(parents=True, exist_ok=True)
         # Create a dummy large file (> 100MB)
         large_file = mock_cache / "data_0"
-        large_file.write_bytes(b"0" * 105 * 1024 * 1024)
+        expected_bytes = 105 * 1024 * 1024
+        large_file.write_bytes(b"0" * expected_bytes)
 
-        monkeypatch.setattr("os.getcwd", lambda: str(tmp_path))
+        monkeypatch.setattr(BrowserProfileReaper, "get_profiles_dir", classmethod(lambda cls: profiles_root))
 
         cleaned = InvestingCalendarScraper.cleanup_profile_cache_bloat("test_bloated_profile")
-        assert cleaned > 100 * 1024 * 1024
+        assert cleaned == expected_bytes
         assert not mock_cache.exists()

@@ -59,3 +59,7 @@ class FedMeeting:
     current_rate_ref: Union[float, str]
     probabilities: List[FedProbability]
     most_likely: str
+
+
+class ScraperFetchError(RuntimeError):
+    """Raised when an upstream scraper fails to fetch or parse required data."""

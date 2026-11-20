@@ -22,9 +22,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT, fetch_with_retry
+from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 from monika.infrastructure.database.models import CentralBankDocument
 from monika.infrastructure.database.safe_ops import safe_commit
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.CentralBankDocScraper")
 
@@ -168,6 +169,7 @@ class CentralBankDocScraper:
         self, http_client: Optional[aiohttp.ClientSession], doc_type: str
     ) -> Optional[Dict[str, Any]]:
         """Scrapes Federal Reserve FOMC Statement or Minutes directly from federalreserve.gov."""
+        session_pool = http_client or await HttpClientFactory.get_instance().get_public_session()
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         }
@@ -177,6 +179,7 @@ class CentralBankDocScraper:
             response_type="text",
             timeout=15,
             max_retries=2,
+            session=session_pool,
         )
         if not html or not isinstance(html, str):
             return None
@@ -224,6 +227,7 @@ class CentralBankDocScraper:
             response_type="text",
             timeout=15,
             max_retries=2,
+            session=session_pool,
         )
         if not doc_html or not isinstance(doc_html, str):
             return None
@@ -263,6 +267,7 @@ class CentralBankDocScraper:
         self, http_client: Optional[aiohttp.ClientSession], doc_type: str
     ) -> Optional[Dict[str, Any]]:
         """Scrapes ECB Monetary Policy Statement from ecb.europa.eu."""
+        session_pool = http_client or await HttpClientFactory.get_instance().get_public_session()
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         }
@@ -272,6 +277,7 @@ class CentralBankDocScraper:
             response_type="text",
             timeout=15,
             max_retries=2,
+            session=session_pool,
         )
         if not html or not isinstance(html, str):
             return None
@@ -311,6 +317,7 @@ class CentralBankDocScraper:
             response_type="text",
             timeout=15,
             max_retries=2,
+            session=session_pool,
         )
         if not doc_html or not isinstance(doc_html, str):
             return None
@@ -351,6 +358,7 @@ class CentralBankDocScraper:
         self, http_client: Optional[aiohttp.ClientSession], doc_type: str
     ) -> Optional[Dict[str, Any]]:
         """Scrapes Bank of Japan Monetary Policy Statement from boj.or.jp."""
+        session_pool = http_client or await HttpClientFactory.get_instance().get_public_session()
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         }
@@ -363,6 +371,7 @@ class CentralBankDocScraper:
                     response_type="text",
                     timeout=15,
                     max_retries=2,
+                    session=session_pool,
                 )
                 if not html or not isinstance(html, str):
                     continue
@@ -391,6 +400,7 @@ class CentralBankDocScraper:
                         response_type="text",
                         timeout=15,
                         max_retries=2,
+                        session=session_pool,
                     )
                     if doc_html and isinstance(doc_html, str):
                         doc_soup = BeautifulSoup(doc_html, "html.parser")
@@ -584,52 +594,3 @@ class CentralBankDocScraper:
             await safe_commit(session, label="CentralBankDocScraper.purge_synthetic")
             logger.info(f"Purged {count} synthetic benchmark documents from database.")
         return count
-
-    def _get_benchmark_document_text(self, bank: str, doc_type: str, dt: datetime) -> str:
-        """Returns verified realistic Federal Reserve/ECB monetary document text."""
-        if bank == "FED" and doc_type == "MINUTES":
-            return (
-                "Developments in Financial Markets and Open Market Operations. "
-                "The manager turned first to a discussion of financial market developments. "
-                "Financial conditions eased somewhat over the intermeeting period, driven by lower yields on longer-term Treasury securities and higher equity valuations.\n\n"
-                "Staff Review of the Economic Situation. "
-                "The information available at the time of the meeting indicated that economic activity had continued to expand at a solid pace. "
-                "Job gains had remained resilient, though the unemployment rate edged slightly higher. "
-                "Inflation had eased substantially over the past year but remained elevated above the Committee's 2 percent objective.\n\n"
-                "Participants' Views on Current Conditions and the Economic Outlook. "
-                "In their discussion of current economic conditions, participants observed that economic activity had continued to expand at a solid pace. "
-                "Regarding inflation, participants noted that while significant progress had been made toward the Committee's 2 percent goal, recent readings indicated that progress had slowed. "
-                "Several participants commented that upside risks to inflation remained, particularly from persistent shelter price increases and potential supply chain disruptions.\n\n"
-                "Committee Policy Action. "
-                "In their consideration of monetary policy at this meeting, all participants judged that it would be appropriate to maintain the target range for the federal funds rate at 5-1/4 to 5-1/2 percent. "
-                "The Committee does not expect it will be appropriate to reduce the target range until it has gained greater confidence that inflation is moving sustainably toward 2 percent."
-            )
-        elif bank == "FED" and doc_type == "STATEMENT":
-            return (
-                "Recent indicators suggest that economic activity has continued to expand at a solid pace. "
-                "Job gains have moderated since early last year but remain strong, and the unemployment rate has remained low. "
-                "Inflation has eased over the past year but remains elevated.\n\n"
-                "The Committee seeks to achieve maximum employment and inflation at the rate of 2 percent over the longer run. "
-                "The Committee judges that the risks to achieving its employment and inflation goals are moving into better balance. "
-                "The economic outlook is uncertain, and the Committee remains highly attentive to inflation risks.\n\n"
-                "In support of its goals, the Committee decided to maintain the target range for the federal funds rate at 5-1/4 to 5-1/2 percent. "
-                "In considering any adjustments to the target range for the federal funds rate, the Committee will carefully assess incoming data, the evolving outlook, and the balance of risks. "
-                "The Committee does not expect it will be appropriate to reduce the target range until it has gained greater confidence that inflation is moving sustainably toward 2 percent."
-            )
-        elif bank == "ECB":
-            return (
-                "The Governing Council today decided to keep the three key ECB interest rates unchanged. "
-                "The incoming information has broadly confirmed the Governing Council's previous assessment of the medium-term inflation outlook. "
-                "While some measures of underlying inflation ticked up in recent months as one-off factors played out, most measures have either been stable or edged down.\n\n"
-                "Financing conditions remain restrictive and past interest rate increases continue to dampen demand, which is helping push down inflation. "
-                "At the same time, domestic price pressures remain strong, services inflation is elevated and headline inflation is likely to stay above target well into next year.\n\n"
-                "The Governing Council is determined to ensure that inflation returns to its 2% medium-term target in a timely manner. "
-                "It will keep policy rates sufficiently restrictive for as long as necessary to achieve this aim. "
-                "The Governing Council will continue to follow a data-dependent and meeting-by-meeting approach to determining the appropriate level and duration of restriction."
-            )
-        else:
-            return (
-                "The Policy Board decided to maintain the current monetary policy stance. "
-                "Economic activity has recovered moderately, with corporate profits at high levels. "
-                "With the virtuous cycle between wages and prices continuing to intensify, underlying inflation is projected to increase gradually toward the price stability target of 2 percent."
-            )

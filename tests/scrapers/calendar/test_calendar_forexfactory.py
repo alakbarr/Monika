@@ -68,11 +68,15 @@ class TestForexFactoryCalendarScraper:
     @patch(
         "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.ForexFactoryCalendarScraper._save_to_cache"
     )
-    @patch("monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.urllib.request.urlopen")
-    def test_fetch_feed_events_success(self, mock_urlopen, mock_save, mock_load, mock_init):
+    @patch(
+        "monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.validate_request_url",
+        side_effect=lambda u: u,
+    )
+    @patch("monika.infrastructure.data_ingestion.scrapers.calendar.calendar_forexfactory.httpx.Client")
+    def test_fetch_feed_events_success(self, mock_client_cls, mock_validate, mock_save, mock_load, mock_init):
         mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.read.return_value = b"""[
+        mock_resp.status_code = 200
+        mock_resp.content = b"""[
             {
                 "title": "Non-Farm Employment Change",
                 "country": "USD",
@@ -90,8 +94,9 @@ class TestForexFactoryCalendarScraper:
                 "previous": ""
             }
         ]"""
-        mock_resp.__enter__.return_value = mock_resp
-        mock_urlopen.return_value = mock_resp
+        mock_client = MagicMock()
+        mock_client.get.return_value = mock_resp
+        mock_client_cls.return_value.__enter__.return_value = mock_client
 
         scraper = ForexFactoryCalendarScraper()
         events = scraper.fetch_events(prefer_feed=True)

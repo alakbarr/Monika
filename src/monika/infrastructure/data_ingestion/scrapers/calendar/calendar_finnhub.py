@@ -7,39 +7,30 @@ Kalender Ekonomi Finnhub — sumber cadangan jika InvestingCalendarScraper gagal
 Menggunakan endpoint /calendar/economic gratis (tidak perlu scraping, batas 60 request/menit).
 Menghindari kegagalan tunggal dari Investing.com untuk memblokir trading saat berita berisiko tinggi.
 
-Penggunaan:
-    scraper = FinnhubCalendarScraper()
-    events = scraper.fetch_today_events()
-
 Env:
     FINNHUB_API_KEY — Wajib (dapatkan di finnhub.io).
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
 import os
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, List, Optional
 
 import aiohttp
+import httpx
 
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.core.security.ssrf_guard import validate_request_url
+from monika.infrastructure.data_ingestion.scrapers.models import CalendarEvent, ScraperFetchError
 from monika.infrastructure.llm.rate_limiting.http_retry import _CIRCUIT_BREAKER
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.FinnhubCalendar")
 
-try:
-    import requests
-
-    HAS_REQUESTS = True
-except ImportError:
-    requests = None
-    HAS_REQUESTS = False
-    logger.warning("requests not installed — FinnhubCalendarScraper unavailable")
-
-from monika.infrastructure.data_ingestion.scrapers.models import CalendarEvent
-
-# Pemetaan dampak Finnhub ke sistem 3 level kita
 _IMPACT_MAP = {
     "high": "High",
     "medium": "Medium",
@@ -77,45 +68,38 @@ class FinnhubCalendarScraper:
     """
 
     BASE_URL = "https://finnhub.io/api/v1/calendar/economic"
+    EARNINGS_URL = "https://finnhub.io/api/v1/calendar/earnings"
     _endpoint_403_detected: bool = False
     _endpoint_403_until: float = 0.0
 
     def __init__(self, api_key: str | None = None, days_ahead: int = 2):
-        if not api_key and not os.getenv("FINNHUB_API_KEY"):
-            try:
-                from dotenv import load_dotenv
-
-                load_dotenv()
-            except Exception:
-                pass
         self.api_key = api_key or os.getenv("FINNHUB_API_KEY", "")
         self.days_ahead = days_ahead
 
-    def fetch_today_events(self) -> List[CalendarEvent]:
-        """Mengambil berita ekonomi hari ini sampai days_ahead."""
-        if not HAS_REQUESTS or requests is None:
-            logger.error("requests library not installed — cannot use FinnhubCalendarScraper")
-            return []
+    @classmethod
+    def _in_403_cooldown(cls) -> bool:
+        if cls._endpoint_403_until > 0 and time.time() >= cls._endpoint_403_until:
+            cls._endpoint_403_detected = False
+            cls._endpoint_403_until = 0.0
+        return time.time() < cls._endpoint_403_until or (cls._endpoint_403_detected and cls._endpoint_403_until == 0.0)
 
+    @classmethod
+    def _record_403(cls) -> None:
+        cls._endpoint_403_detected = True
+        cls._endpoint_403_until = time.time() + 1800.0
+
+    def fetch_today_events(self) -> List[CalendarEvent]:
+        """Mengambil berita ekonomi hari ini sampai days_ahead secara sinkron."""
         if not self.api_key:
             logger.warning("FINNHUB_API_KEY not set — FinnhubCalendarScraper disabled")
             return []
 
-        # Auto-reset 403 status when cooldown expires
-        if FinnhubCalendarScraper._endpoint_403_until > 0 and time.time() >= FinnhubCalendarScraper._endpoint_403_until:
-            FinnhubCalendarScraper._endpoint_403_detected = False
-            FinnhubCalendarScraper._endpoint_403_until = 0.0
-
-        if time.time() < FinnhubCalendarScraper._endpoint_403_until or (
-            FinnhubCalendarScraper._endpoint_403_detected and FinnhubCalendarScraper._endpoint_403_until == 0.0
-        ):
+        if self._in_403_cooldown():
             logger.debug("Finnhub economic calendar in 403 cooldown — skipping request.")
             return []
 
         today = datetime.now(timezone.utc).date()
-        # Awal minggu ini (Senin)
         start_date = today - timedelta(days=today.weekday())
-        # Akhir minggu depan (Minggu)
         end = start_date + timedelta(days=13)
 
         domain = "finnhub.io"
@@ -123,47 +107,55 @@ class FinnhubCalendarScraper:
             logger.warning(f"Circuit breaker OPEN for {domain}, skipping Finnhub calendar fetch")
             return []
 
+        safe_url = validate_request_url(self.BASE_URL)
         data = None
+        last_error = "unknown error"
         max_retries = 3
-        for attempt in range(max_retries):
-            try:
-                resp = requests.get(
-                    self.BASE_URL,
-                    params={
-                        "from": start_date.isoformat(),
-                        "to": end.isoformat(),
-                        "token": self.api_key,
-                    },
-                    timeout=15,
-                )
-                if resp.status_code == 403:
-                    FinnhubCalendarScraper._endpoint_403_detected = True
-                    FinnhubCalendarScraper._endpoint_403_until = time.time() + 1800.0  # 30-min cooldown
-                    logger.info("Finnhub economic calendar returned 403 Forbidden — cooling down for 30m")
-                    return []
+        with httpx.Client(timeout=15.0, trust_env=False, follow_redirects=False) as client:
+            for attempt in range(max_retries):
+                try:
+                    resp = client.get(
+                        safe_url,
+                        params={
+                            "from": start_date.isoformat(),
+                            "to": end.isoformat(),
+                            "token": self.api_key,
+                        },
+                    )
+                    if resp.status_code == 403:
+                        self._record_403()
+                        logger.info("Finnhub economic calendar returned 403 Forbidden — cooling down for 30m")
+                        return []
 
-                if resp.status_code == 429:
-                    _CIRCUIT_BREAKER[domain] = time.time() + 60.0
-                    logger.warning(f"Finnhub rate limited (429), circuit breaker set for {domain}")
-                    time.sleep(2.0 * (attempt + 1))
-                    continue
+                    if resp.status_code == 429:
+                        _CIRCUIT_BREAKER[domain] = time.time() + 60.0
+                        last_error = "HTTP 429 rate limited"
+                        logger.warning(f"Finnhub rate limited (429), circuit breaker set for {domain}")
+                        time.sleep(2.0 * (attempt + 1))
+                        continue
 
-                if resp.status_code in (500, 502, 503, 504):
-                    logger.warning(f"Finnhub server error {resp.status_code}, retry {attempt + 1}/{max_retries}")
+                    if resp.status_code in (500, 502, 503, 504):
+                        last_error = f"HTTP {resp.status_code}"
+                        logger.warning(f"Finnhub server error {resp.status_code}, retry {attempt + 1}/{max_retries}")
+                        time.sleep(1.0 * (2**attempt))
+                        continue
+
+                    if resp.status_code >= 400:
+                        raise ScraperFetchError(f"Finnhub calendar returned HTTP {resp.status_code}")
+
+                    data = resp.json()
+                    break
+                except ScraperFetchError:
+                    raise
+                except Exception as e:
+                    last_error = str(e) or type(e).__name__
+                    logger.warning(f"Finnhub calendar fetch attempt {attempt + 1}/{max_retries} failed: {last_error}")
                     time.sleep(1.0 * (2**attempt))
-                    continue
-
-                resp.raise_for_status()
-                data = resp.json()
-                break
-            except Exception as e:
-                logger.warning(f"Finnhub calendar fetch attempt {attempt + 1}/{max_retries} failed: {e}")
-                time.sleep(1.0 * (2**attempt))
 
         if data is None:
             logger.error("Finnhub calendar fetch failed after all retries")
             _CIRCUIT_BREAKER[domain] = time.time() + 60.0
-            return []
+            raise ScraperFetchError(f"Finnhub calendar fetch failed after {max_retries} retries: {last_error}")
 
         events = self._parse_events(data.get("economicCalendar", []))
         logger.info(f"FinnhubCalendarScraper: fetched {len(events)} events ({today} to {end})")
@@ -172,8 +164,8 @@ class FinnhubCalendarScraper:
 
             record_feed_heartbeat("finnhub", metadata={"events_count": len(events)})
             record_feed_heartbeat("economic_calendar", metadata={"source": "finnhub", "events_count": len(events)})
-        except Exception:
-            pass
+        except Exception as hb_err:
+            logger.debug(f"Finnhub heartbeat note: {hb_err}")
         return events
 
     def _parse_events(self, events_raw: list) -> List[CalendarEvent]:
@@ -191,8 +183,10 @@ class FinnhubCalendarScraper:
                         return f"{s}{unit}"
                     return s
 
+                raw_name = str(item.get("event") or "Unknown Event").strip()
+                clean_name = PromptInjectionScanner.sanitize_or_block(raw_name, source="finnhub_calendar")
                 ev = CalendarEvent(
-                    event_name=item.get("event", "Unknown Event"),
+                    event_name=clean_name,
                     time=item.get("time", ""),
                     currency=COUNTRY_TO_CURRENCY.get(
                         (item.get("country") or "").upper(), (item.get("country") or "").upper() or "USD"
@@ -210,22 +204,12 @@ class FinnhubCalendarScraper:
         return events
 
     async def afetch_today_events(self) -> List[CalendarEvent]:
-        """
-        Mengambil berita ekonomi hari ini sampai days_ahead secara non-blocking (async).
-        Menggunakan aiohttp dan asyncio.sleep untuk mencegah blocking pada event loop (H-19).
-        """
+        """Mengambil berita ekonomi secara non-blocking menggunakan pooled SSRF-safe session."""
         if not self.api_key:
             logger.warning("FINNHUB_API_KEY not set — FinnhubCalendarScraper disabled")
             return []
 
-        # Auto-reset 403 status when cooldown expires
-        if FinnhubCalendarScraper._endpoint_403_until > 0 and time.time() >= FinnhubCalendarScraper._endpoint_403_until:
-            FinnhubCalendarScraper._endpoint_403_detected = False
-            FinnhubCalendarScraper._endpoint_403_until = 0.0
-
-        if time.time() < FinnhubCalendarScraper._endpoint_403_until or (
-            FinnhubCalendarScraper._endpoint_403_detected and FinnhubCalendarScraper._endpoint_403_until == 0.0
-        ):
+        if self._in_403_cooldown():
             logger.debug("Finnhub economic calendar in 403 cooldown — skipping request.")
             return []
 
@@ -239,13 +223,13 @@ class FinnhubCalendarScraper:
             return []
 
         data = None
+        last_error = "unknown error"
         max_retries = 3
         req_timeout = aiohttp.ClientTimeout(total=15)
-        from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
         for attempt in range(max_retries):
             try:
-                session = await HttpClientFactory.get_instance().get_session()
+                session = await HttpClientFactory.get_instance().get_public_session()
                 params = {
                     "from": start_date.isoformat(),
                     "to": end.isoformat(),
@@ -253,33 +237,40 @@ class FinnhubCalendarScraper:
                 }
                 async with session.get(self.BASE_URL, params=params, timeout=req_timeout) as resp:
                     if resp.status == 403:
-                        FinnhubCalendarScraper._endpoint_403_detected = True
-                        FinnhubCalendarScraper._endpoint_403_until = time.time() + 1800.0  # 30-min cooldown
+                        self._record_403()
                         logger.info("Finnhub economic calendar returned 403 Forbidden — cooling down for 30m")
                         return []
 
                     if resp.status == 429:
                         _CIRCUIT_BREAKER[domain] = time.time() + 60.0
+                        last_error = "HTTP 429 rate limited"
                         logger.warning(f"Finnhub rate limited (429), circuit breaker set for {domain}")
                         await asyncio.sleep(2.0 * (attempt + 1))
                         continue
 
                     if resp.status in (500, 502, 503, 504):
+                        last_error = f"HTTP {resp.status}"
                         logger.warning(f"Finnhub server error {resp.status}, retry {attempt + 1}/{max_retries}")
                         await asyncio.sleep(1.0 * (2**attempt))
                         continue
 
+                    if resp.status >= 400:
+                        raise ScraperFetchError(f"Finnhub async calendar returned HTTP {resp.status}")
+
                     resp.raise_for_status()
                     data = await resp.json()
                     break
+            except ScraperFetchError:
+                raise
             except Exception as e:
-                logger.warning(f"Finnhub async calendar fetch attempt {attempt + 1}/{max_retries} failed: {e}")
+                last_error = str(e) or type(e).__name__
+                logger.warning(f"Finnhub async calendar fetch attempt {attempt + 1}/{max_retries} failed: {last_error}")
                 await asyncio.sleep(1.0 * (2**attempt))
 
         if data is None:
             logger.error("Finnhub async calendar fetch failed after all retries")
             _CIRCUIT_BREAKER[domain] = time.time() + 60.0
-            return []
+            raise ScraperFetchError(f"Finnhub async calendar fetch failed after {max_retries} retries: {last_error}")
 
         events = self._parse_events(data.get("economicCalendar", []))
         logger.info(f"FinnhubCalendarScraper (async): fetched {len(events)} events ({today} to {end})")
@@ -288,11 +279,10 @@ class FinnhubCalendarScraper:
 
             record_feed_heartbeat("finnhub", metadata={"events_count": len(events)})
             record_feed_heartbeat("economic_calendar", metadata={"source": "finnhub", "events_count": len(events)})
-        except Exception:
-            pass
+        except Exception as hb_err:
+            logger.debug(f"Finnhub heartbeat note: {hb_err}")
         return events
 
-    # Uniform interface aliases matching InvestingCalendarScraper & ForexfactoryCalendarScraper
     fetch_events = fetch_today_events
     afetch_events = afetch_today_events
 
@@ -300,23 +290,21 @@ class FinnhubCalendarScraper:
         self, symbol: str | None = None, from_date: str | None = None, to_date: str | None = None
     ) -> List[dict]:
         """Fetch corporate earnings calendar from Finnhub."""
-        if not self.api_key or not HAS_REQUESTS or requests is None:
+        if not self.api_key:
             return []
-        url = "https://finnhub.io/api/v1/calendar/earnings"
+        safe_url = validate_request_url(self.EARNINGS_URL)
         today = datetime.now(timezone.utc).date()
         from_str = from_date or today.strftime("%Y-%m-%d")
         to_str = to_date or (today + timedelta(days=30)).strftime("%Y-%m-%d")
         params = {"from": from_str, "to": to_str, "token": self.api_key}
         if symbol:
             params["symbol"] = symbol.upper().strip()
-        try:
-            resp = requests.get(url, params=params, timeout=10)
-            if resp.status_code == 200:
-                data = resp.json()
-                return data.get("earningsCalendar", [])
-        except Exception as e:
-            logger.debug(f"Finnhub earnings fetch error: {e}")
-        return []
+        with httpx.Client(timeout=10.0, trust_env=False, follow_redirects=False) as client:
+            resp = client.get(safe_url, params=params)
+            if resp.status_code >= 400:
+                raise ScraperFetchError(f"Finnhub earnings calendar returned HTTP {resp.status_code}")
+            data = resp.json()
+            return data.get("earningsCalendar", [])
 
     async def afetch_earnings_calendar(
         self, symbol: str | None = None, from_date: str | None = None, to_date: str | None = None
@@ -324,19 +312,15 @@ class FinnhubCalendarScraper:
         """Async fetch corporate earnings calendar from Finnhub."""
         if not self.api_key:
             return []
-        url = "https://finnhub.io/api/v1/calendar/earnings"
         today = datetime.now(timezone.utc).date()
         from_str = from_date or today.strftime("%Y-%m-%d")
         to_str = to_date or (today + timedelta(days=30)).strftime("%Y-%m-%d")
         params = {"from": from_str, "to": to_str, "token": self.api_key}
         if symbol:
             params["symbol"] = symbol.upper().strip()
-        try:
-            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-                async with session.get(url, params=params) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return data.get("earningsCalendar", [])
-        except Exception as e:
-            logger.debug(f"Finnhub async earnings fetch error: {e}")
-        return []
+        session = await HttpClientFactory.get_instance().get_public_session()
+        async with session.get(self.EARNINGS_URL, params=params, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+            if resp.status >= 400:
+                raise ScraperFetchError(f"Finnhub async earnings calendar returned HTTP {resp.status}")
+            data = await resp.json()
+            return data.get("earningsCalendar", [])

@@ -1506,9 +1506,6 @@ Monika/
 │       │   │   ├── credential_pool.py
 │       │   │   └── error_taxonomy.py
 │       │   ├── data_ingestion/
-│       │   │   ├── data/
-│       │   │   │   └── sessions/
-│       │   │   │       └── twitter_quarantined.json
 │       │   │   ├── scrapers/
 │       │   │   │   ├── calendar/
 │       │   │   │   │   ├── __init__.py
@@ -1559,7 +1556,6 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── academic_search.py
 │       │   │   │   ├── bond_yields_fetcher.py
-│       │   │   │   ├── bond_yields_yfinance.py
 │       │   │   │   ├── bps_stats.py
 │       │   │   │   ├── brent_yfinance.py
 │       │   │   │   ├── central_bank_watch.py
@@ -3353,4 +3349,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 315 | **Total Tracked Files**: 3008
+**Total Tracked Directories**: 313 | **Total Tracked Files**: 3006

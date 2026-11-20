@@ -298,31 +298,31 @@ class GenericGovStatsFetcher:
         key_series = [c["series_id"] for c in components if c.get("series_id")][:4]
 
         try:
+            from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-            async with aiohttp.ClientSession(headers=headers) as http_client:
-                for s_id in key_series:
-                    if not s_id or s_id in ("REVISION_NET", "PCE_SUPERCORE"):
-                        continue
-                    url = (
-                        f"{FRED_API_BASE_URL}?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=3"
-                    )
-                    try:
-                        async with http_client.get(
-                            url, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=8)
-                        ) as resp:
-                            if resp.status == 200:
-                                data = await resp.json()
-                                obs = data.get("observations", [])
-                                if len(obs) >= 2:
-                                    v0 = float(obs[0]["value"])
-                                    v1 = float(obs[1]["value"])
-                                    results[s_id] = {
-                                        "latest_val": v0,
-                                        "prev_val": v1,
-                                        "latest_date": obs[0]["date"],
-                                    }
-                    except Exception:
-                        pass
+            http_client = await HttpClientFactory.get_instance().get_public_session()
+            for s_id in key_series:
+                if not s_id or s_id in ("REVISION_NET", "PCE_SUPERCORE"):
+                    continue
+                url = f"{FRED_API_BASE_URL}?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=3"
+                try:
+                    async with http_client.get(
+                        url, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=8)
+                    ) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            obs = data.get("observations", [])
+                            if len(obs) >= 2:
+                                v0 = float(obs[0]["value"])
+                                v1 = float(obs[1]["value"])
+                                results[s_id] = {
+                                    "latest_val": v0,
+                                    "prev_val": v1,
+                                    "latest_date": obs[0]["date"],
+                                }
+                except Exception as req_err:
+                    logger.debug(f"FRED decomposition fetch note for {s_id}: {req_err}")
         except Exception as e:
             logger.debug(f"FRED live decomposition query exception: {e}")
 

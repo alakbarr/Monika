@@ -187,7 +187,8 @@ class BankIndonesiaFetcher:
                     return float(hist["Close"].iloc[-1])
                 return None
 
-            yf_rate = await loop.run_in_executor(None, _get_yf)
+            async with asyncio.timeout(10.0):
+                yf_rate = await loop.run_in_executor(None, _get_yf)
             if yf_rate and yf_rate > 10000:
                 return {
                     "currency_pair": "USD/IDR",

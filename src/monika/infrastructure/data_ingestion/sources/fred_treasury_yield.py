@@ -22,7 +22,6 @@ Series yang digunakan (dari config/settings.yaml data_sources.fred.series):
 import asyncio
 import logging
 import os
-import sys
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -130,95 +129,84 @@ class FREDDataFetcher:
         """
         if not self.api_key:
             logger.error("FRED_API_KEY is not set. Skipping FRED data fetch.")
-            return {"treasury": 0, "interest_rates": 0}
+            return {"treasury": 0, "interest_rates": 0, "macro_metrics": 0}
 
         treasury_saved = 0
         rate_saved = 0
         macro_saved = 0
 
-        async with aiohttp.ClientSession(timeout=self.timeout) as http_client:
-            self._active_http_session = http_client
+        from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+        http_client = await HttpClientFactory.get_instance().get_public_session()
+        self._active_http_session = http_client
+        try:
+            active_series = {
+                lbl: s_id for lbl, s_id in self.series_map.items() if s_id not in ("BOERUKM", "IRSTCB01JPM156N")
+            }
+
+            sem = asyncio.Semaphore(6)
+
+            async def _preload(s_id: str, lim: int) -> tuple[str, list[dict]]:
+                async with sem:
+                    return s_id, await self._call_fred(s_id, limit=lim)
+
+            tasks = [
+                _preload(s_id, 1 if (s_id in INTEREST_RATE_SERIES or lbl.endswith("_rate")) else 10)
+                for lbl, s_id in active_series.items()
+            ]
             try:
-                # Concurrent pre-fetch with Keep-Alive connection pooling if not mocked by tests
-                mock_mod = sys.modules.get("unittest.mock")
-                mock_cls = getattr(mock_mod, "AsyncMock", None) if mock_mod else None
-                is_mocked = (mock_cls and isinstance(self._fetch_treasury_series, mock_cls)) or hasattr(
-                    self._fetch_treasury_series, "assert_awaited"
-                )
+                async with asyncio.timeout(25.0):
+                    results = await asyncio.gather(*tasks, return_exceptions=True)
+            except TimeoutError, asyncio.TimeoutError:
+                logger.warning("FRED prefetch timed out (25s budget); proceeding with available series.")
+                results = []
 
-                if not is_mocked:
-                    # Filter out known discontinued series to prevent wasted calls
-                    active_series = {
-                        lbl: s_id for lbl, s_id in self.series_map.items() if s_id not in ("BOERUKM", "IRSTCB01JPM156N")
-                    }
+            for res in results:
+                if isinstance(res, tuple):
+                    self._obs_cache.put(res[0], res[1])
+                elif isinstance(res, Exception):
+                    logger.warning(f"FRED concurrent prefetch note: {res}")
 
-                    sem = asyncio.Semaphore(6)
+            for label, series_id in self.series_map.items():
+                if series_id in DISCONTINUED_SERIES:
+                    continue
+                try:
+                    if series_id in MACRO_METRIC_SERIES or label.startswith("macro_") or label.startswith("liquidity_"):
+                        spec = MACRO_METRIC_SERIES.get(
+                            series_id,
+                            {"metric_type": label.upper(), "country": "US", "unit": "USD_BILLIONS"},
+                        )
+                        n = await self._fetch_macro_metric(series_id, spec)
+                        macro_saved += n
+                    elif (
+                        series_id in TENOR_SERIES
+                        or label.startswith("treasury_")
+                        or label.startswith("real_yield_")
+                        or label.startswith("inflation_expectation_")
+                    ):
+                        tenor = SERIES_TO_TENOR.get(series_id)
+                        if not tenor:
+                            tenor = label.split("_")[-1].upper()
+                        n = await self._fetch_treasury_series(series_id, tenor)
+                        treasury_saved += n
+                    elif series_id in INTEREST_RATE_SERIES or label.endswith("_rate"):
+                        bank = SERIES_TO_BANK.get(series_id)
+                        if not bank:
+                            bank = label.split("_")[0].upper()
+                        n = await self._fetch_interest_rate(series_id, bank)
+                        rate_saved += n
+                    else:
+                        logger.warning(f"Unknown FRED series: {series_id} ({label})")
 
-                    async def _preload(s_id: str, lim: int) -> tuple[str, list[dict]]:
-                        async with sem:
-                            return s_id, await self._call_fred(s_id, limit=lim)
-
-                    tasks = [
-                        _preload(s_id, 1 if (s_id in INTEREST_RATE_SERIES or lbl.endswith("_rate")) else 10)
-                        for lbl, s_id in active_series.items()
-                    ]
+                except Exception as e:
+                    logger.error(f"FRED fetch failed for {series_id}: {e}")
                     try:
-                        async with asyncio.timeout(25.0):
-                            results = await asyncio.gather(*tasks, return_exceptions=True)
-                    except TimeoutError, asyncio.TimeoutError:
-                        logger.warning("FRED prefetch timed out (25s budget); proceeding with available series.")
-                        results = []
-
-                    for res in results:
-                        if isinstance(res, tuple):
-                            self._obs_cache.put(res[0], res[1])
-                        elif isinstance(res, Exception):
-                            logger.warning(f"FRED concurrent prefetch note: {res}")
-
-                for label, series_id in self.series_map.items():
-                    if series_id in DISCONTINUED_SERIES:
-                        continue
-                    try:
-                        if (
-                            series_id in MACRO_METRIC_SERIES
-                            or label.startswith("macro_")
-                            or label.startswith("liquidity_")
-                        ):
-                            spec = MACRO_METRIC_SERIES.get(
-                                series_id,
-                                {"metric_type": label.upper(), "country": "US", "unit": "USD_BILLIONS"},
-                            )
-                            n = await self._fetch_macro_metric(series_id, spec)
-                            macro_saved += n
-                        elif (
-                            series_id in TENOR_SERIES
-                            or label.startswith("treasury_")
-                            or label.startswith("real_yield_")
-                            or label.startswith("inflation_expectation_")
-                        ):
-                            tenor = SERIES_TO_TENOR.get(series_id)
-                            if not tenor:
-                                tenor = label.split("_")[-1].upper()
-                            n = await self._fetch_treasury_series(series_id, tenor)
-                            treasury_saved += n
-                        elif series_id in INTEREST_RATE_SERIES or label.endswith("_rate"):
-                            bank = SERIES_TO_BANK.get(series_id)
-                            if not bank:
-                                bank = label.split("_")[0].upper()
-                            n = await self._fetch_interest_rate(series_id, bank)
-                            rate_saved += n
-                        else:
-                            logger.warning(f"Unknown FRED series: {series_id} ({label})")
-
-                    except Exception as e:
-                        logger.error(f"FRED fetch failed for {series_id}: {e}")
-                        try:
-                            await self.session.rollback()
-                        except Exception:
-                            pass
-            finally:
-                self._active_http_session = None
-                self._obs_cache.clear()
+                        await self.session.rollback()
+                    except Exception:
+                        pass
+        finally:
+            self._active_http_session = None
+            self._obs_cache.clear()
 
         logger.info(
             f"FRED fetch complete. Treasury: {treasury_saved} new, Interest rates: {rate_saved} new, Macro metrics: {macro_saved} new."
@@ -236,7 +224,7 @@ class FREDDataFetcher:
             )
         except Exception:
             pass
-        return {"treasury": treasury_saved, "interest_rates": rate_saved}
+        return {"treasury": treasury_saved, "interest_rates": rate_saved, "macro_metrics": macro_saved}
 
     # ------------------------------------------------------------------
     # Internal — Treasury Yields

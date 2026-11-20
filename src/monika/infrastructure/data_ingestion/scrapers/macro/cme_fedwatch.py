@@ -203,7 +203,7 @@ class FedWatchScraper(BaseScraper):
 
         return tables[0] if tables else None
 
-    def _get_fallback_policy_rate(self) -> float:
+    def _get_fallback_policy_rate(self) -> Optional[float]:
         """Fetch dynamic policy rate from DB (InterestRate/SystemConfig), config, or env."""
         import asyncio
 
@@ -287,8 +287,8 @@ class FedWatchScraper(BaseScraper):
             except ValueError:
                 pass
 
-        # 4. Default fallback (5.25% in decimal form)
-        return 0.0525
+        # 4. Fail closed: never fabricate a hardcoded 5.25% rate when upstream is unavailable
+        return None
 
     def fetch_probabilities(self) -> List[FedMeeting]:
         meetings = []
@@ -362,10 +362,15 @@ class FedWatchScraper(BaseScraper):
 
                             if current_rate is None:
                                 fallback_val = self._get_fallback_policy_rate()
-                                current_rate = _normalize_rate_pct(fallback_val)
-                                logger.warning(
-                                    f"[FedWatch] Target rate marker not found in table, using rate {current_rate:.2f}%"
-                                )
+                                if fallback_val is not None:
+                                    current_rate = _normalize_rate_pct(fallback_val)
+                                    logger.warning(
+                                        f"[FedWatch] Target rate marker not found in table, using rate {current_rate:.2f}%"
+                                    )
+                                else:
+                                    logger.warning(
+                                        "[FedWatch] Target rate marker not found and fallback policy rate unavailable; failing closed with action='UNKNOWN'."
+                                    )
 
                             for row in rows:
                                 cols = row.find_all(["th", "td"])
@@ -408,17 +413,20 @@ class FedWatchScraper(BaseScraper):
                                 else:
                                     continue
 
-                                diff = upper_bound - current_rate
-
-                                action = "N/A"
-                                if abs(diff) < 0.125:
-                                    action = "HOLD"
-                                elif diff < 0:
-                                    bps = int(round(abs(diff) * 100.0 / 25.0) * 25.0)
-                                    action = f"CUT {bps} bps"
+                                if current_rate is None:
+                                    action = "UNKNOWN"
                                 else:
-                                    bps = int(round(diff * 100.0 / 25.0) * 25.0)
-                                    action = f"HIKE {bps} bps"
+                                    diff = upper_bound - current_rate
+
+                                    action = "N/A"
+                                    if abs(diff) < 0.125:
+                                        action = "HOLD"
+                                    elif diff < 0:
+                                        bps = int(round(abs(diff) * 100.0 / 25.0) * 25.0)
+                                        action = f"CUT {bps} bps"
+                                    else:
+                                        bps = int(round(diff * 100.0 / 25.0) * 25.0)
+                                        action = f"HIKE {bps} bps"
 
                                 final_probs.append(
                                     FedProbability(
@@ -434,10 +442,13 @@ class FedWatchScraper(BaseScraper):
                             if final_probs:
                                 top = sorted(final_probs, key=lambda x: x.probability, reverse=True)[0]
                                 most_likely = f"{top.action} ({top.probability}%)"
+                                rate_ref: float | str = (
+                                    round(current_rate / 100.0, 2) if current_rate is not None else "UNKNOWN"
+                                )
                                 meetings.append(
                                     FedMeeting(
                                         meeting_date=meeting_date,
-                                        current_rate_ref=round(current_rate / 100.0, 2),
+                                        current_rate_ref=rate_ref,
                                         probabilities=final_probs,
                                         most_likely=most_likely,
                                     )

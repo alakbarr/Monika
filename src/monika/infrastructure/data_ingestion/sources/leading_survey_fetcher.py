@@ -77,47 +77,45 @@ class LeadingSurveyFetcher:
                 ]
                 headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
                 try:
-                    async with aiohttp.ClientSession(headers=headers) as http_client:
-                        for s_cfg in fred_surveys:
-                            url = f"{FRED_API_BASE_URL}?series_id={s_cfg['series_id']}&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
-                            try:
-                                async with http_client.get(
-                                    url, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=8)
-                                ) as resp:
-                                    if resp.status == 200:
-                                        data = await resp.json()
-                                        obs = data.get("observations", [])
-                                        if len(obs) >= 1 and obs[0].get("value"):
-                                            v_act = float(obs[0]["value"])
-                                            v_prev = (
-                                                float(obs[1]["value"])
-                                                if len(obs) >= 2 and obs[1].get("value")
-                                                else None
-                                            )
-                                            mom = round(v_act - v_prev, 2) if v_prev is not None else None
-                                            items_to_store.append(
-                                                {
-                                                    "report_type": s_cfg["report_type"],
-                                                    "country": "US",
-                                                    "currency": "USD",
-                                                    "component_name": s_cfg["component_name"],
-                                                    "category": s_cfg["category"],
-                                                    "weight_pct": 100.0
-                                                    if "Headline" in s_cfg["component_name"]
-                                                    else None,
-                                                    "value_actual": v_act,
-                                                    "value_forecast": None,
-                                                    "value_previous": v_prev,
-                                                    "mom_change": mom,
-                                                    "yoy_change": None,
-                                                    "contribution_bps": None,
-                                                    "is_noise": False,
-                                                    "unit": s_cfg["unit"],
-                                                    "source": "FRED_Live",
-                                                }
-                                            )
-                            except Exception as req_err:
-                                logger.debug(f"Failed to fetch FRED survey {s_cfg['series_id']}: {req_err}")
+                    from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+                    http_client = await HttpClientFactory.get_instance().get_public_session()
+                    for s_cfg in fred_surveys:
+                        url = f"{FRED_API_BASE_URL}?series_id={s_cfg['series_id']}&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
+                        try:
+                            async with http_client.get(
+                                url, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=8)
+                            ) as resp:
+                                if resp.status == 200:
+                                    data = await resp.json()
+                                    obs = data.get("observations", [])
+                                    if len(obs) >= 1 and obs[0].get("value"):
+                                        v_act = float(obs[0]["value"])
+                                        v_prev = (
+                                            float(obs[1]["value"]) if len(obs) >= 2 and obs[1].get("value") else None
+                                        )
+                                        mom = round(v_act - v_prev, 2) if v_prev is not None else None
+                                        items_to_store.append(
+                                            {
+                                                "report_type": s_cfg["report_type"],
+                                                "country": "US",
+                                                "currency": "USD",
+                                                "component_name": s_cfg["component_name"],
+                                                "category": s_cfg["category"],
+                                                "weight_pct": 100.0 if "Headline" in s_cfg["component_name"] else None,
+                                                "value_actual": v_act,
+                                                "value_forecast": None,
+                                                "value_previous": v_prev,
+                                                "mom_change": mom,
+                                                "yoy_change": None,
+                                                "contribution_bps": None,
+                                                "is_noise": False,
+                                                "unit": s_cfg["unit"],
+                                                "source": "FRED_Live",
+                                            }
+                                        )
+                        except Exception as req_err:
+                            logger.debug(f"Failed to fetch FRED survey {s_cfg['series_id']}: {req_err}")
                 except Exception as net_err:
                     logger.warning(f"Live FRED survey fetch connection error: {net_err}")
 

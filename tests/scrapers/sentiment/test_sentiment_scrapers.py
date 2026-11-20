@@ -121,6 +121,7 @@ async def test_fred_series_mapping():
         }
     }
     fetcher = FREDDataFetcher(session=mock_session, config=config, api_key="dummy_key")
+    fetcher._call_fred = AsyncMock(return_value=[])
     fetcher._fetch_treasury_series = AsyncMock(return_value=1)
 
     result = await fetcher.fetch_all()
@@ -249,7 +250,8 @@ async def test_coinglass_funding_bybit_open_interest_fallback():
     ):
         oi_res = await fetcher.fetch_open_interest_btc()
         assert oi_res["status"] == "success"
-        assert oi_res["open_interest_usd"] == 58142.32
+        assert oi_res["open_interest_coins"] == 58142.32
+        assert oi_res["open_interest_usd"] is None
 
 
 def test_fxssi_fetch_via_http_success():
@@ -280,12 +282,19 @@ def test_fxssi_fetch_via_http_success():
     </body></html>
     """
     mock_resp = MagicMock()
-    mock_resp.status = 200
-    mock_resp.read.return_value = sample_html.encode("utf-8")
-    mock_resp.__enter__.return_value = mock_resp
-    mock_resp.__exit__.return_value = None
+    mock_resp.status_code = 200
+    mock_resp.content = sample_html.encode("utf-8")
+    mock_client = MagicMock()
+    mock_client.get.return_value = mock_resp
 
-    with patch("urllib.request.urlopen", return_value=mock_resp):
+    with (
+        patch(
+            "monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.validate_request_url",
+            side_effect=lambda u: u,
+        ),
+        patch("monika.infrastructure.data_ingestion.scrapers.sentiment.fxssi_sentiment.httpx.Client") as mock_cls,
+    ):
+        mock_cls.return_value.__enter__.return_value = mock_client
         res = fetcher.fetch_sync()
         assert res.get("source") == "fxssi"
         assert "EURUSD" in res.get("ratios", {})

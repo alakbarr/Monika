@@ -400,10 +400,9 @@ class BaseScraper:
             options.set_browser_path(browser_bin)
 
         if self.profile_name:
-            import os
+            from monika.core.paths import DATA_DIR
 
-            base_dir = Path(os.getcwd())
-            profile_dir = base_dir / "data" / "sessions" / "browser_profile" / self.profile_name
+            profile_dir = DATA_DIR / "sessions" / "browser_profile" / self.profile_name
             self._cleanup_stale_profile_locks(profile_dir)
             profile_dir.mkdir(parents=True, exist_ok=True)
             options.set_user_data_path(str(profile_dir))

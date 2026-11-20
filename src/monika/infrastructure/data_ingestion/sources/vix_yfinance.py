@@ -19,7 +19,6 @@ import logging
 import math
 import os
 from datetime import date, datetime, timezone
-from inspect import isawaitable
 from typing import Any, Optional
 
 import numpy as np
@@ -40,13 +39,13 @@ CBOE_VIX_CSV_URL = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_
 def _extract_float(val: object) -> Optional[float]:
     if val is None:
         return None
-    if isinstance(val, (int, float)):
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
         f = float(val)
-        return None if math.isnan(f) else f
+        return f if (math.isfinite(f) and f > 0.0) else None
     if isinstance(val, str):
         try:
             f = float(val.strip())
-            return None if math.isnan(f) else f
+            return f if (math.isfinite(f) and f > 0.0) else None
         except ValueError:
             return None
     if isinstance(val, pd.Series):
@@ -61,7 +60,7 @@ def _extract_float(val: object) -> Optional[float]:
         return None
     try:
         f = float(str(val))
-        return None if math.isnan(f) else f
+        return f if (math.isfinite(f) and f > 0.0) else None
     except ValueError, TypeError:
         return None
 
@@ -353,28 +352,15 @@ class VIXFetcher:
         if candidates:
             all_dates = [c[0] for c in candidates]
             existing_res = await self.session.execute(select(VIXData.date).where(VIXData.date.in_(all_dates)))
-            existing_dates = set()
-            try:
-                if hasattr(existing_res, "scalars"):
-                    sc: Any = existing_res.scalars()
-                    if isawaitable(sc):
-                        sc = await sc
-                    if hasattr(sc, "all"):
-                        vals: Any = sc.all()
-                        if isawaitable(vals):
-                            vals = await vals
-                        if isinstance(vals, (list, tuple, set)):
-                            existing_dates = {
-                                d.astimezone(timezone.utc)
-                                if getattr(d, "tzinfo", None)
-                                else d.replace(tzinfo=timezone.utc)
-                                if isinstance(d, datetime)
-                                else d
-                                for d in vals
-                                if d is not None
-                            }
-            except Exception:
-                existing_dates = set()
+            existing_dates: set[datetime] = set()
+            if hasattr(existing_res, "scalars"):
+                vals = existing_res.scalars().all()
+                if isinstance(vals, (list, tuple, set)):
+                    existing_dates = {
+                        d.astimezone(timezone.utc) if getattr(d, "tzinfo", None) else d.replace(tzinfo=timezone.utc)
+                        for d in vals
+                        if isinstance(d, datetime)
+                    }
 
             for record_dt, close_val in candidates:
                 norm_dt = (
@@ -398,6 +384,9 @@ class VIXFetcher:
 
     async def _save_single(self, record_dt: datetime, close_val: float) -> int:
         """Menyimpan atau memperbarui satu record VIX real-time ke DB."""
+        if not math.isfinite(close_val) or close_val <= 0.0:
+            logger.warning(f"Rejecting non-positive/non-finite VIX value: {close_val}")
+            return 0
         from monika.infrastructure.database.safe_ops import safe_commit
 
         norm_dt = record_dt.astimezone(timezone.utc) if record_dt.tzinfo else record_dt.replace(tzinfo=timezone.utc)

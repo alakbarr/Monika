@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from bs4 import BeautifulSoup
 
+from monika.core.paths import DATA_DIR
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.infrastructure.data_ingestion.scrapers.base_scraper import (
     BaseScraper,
     ProfileLock,
@@ -24,13 +26,14 @@ from monika.infrastructure.data_ingestion.scrapers.base_scraper import (
     PROFILE_LOCK_TIMEOUT_SECONDS,
 )
 from monika.infrastructure.data_ingestion.scrapers.models import CalendarEvent
+from monika.infrastructure.data_ingestion.scrapers.profile_reaper import BrowserProfileReaper
 
 logger = logging.getLogger("TradingAgent.InvestingScraper")
 
 
 class InvestingCalendarScraper(BaseScraper):
     CACHE_TTL_SECONDS: float = 900.0  # 15 minutes TTL
-    CACHE_FILE: Path = Path(os.getcwd()) / "data" / "cache" / "investing_calendar.json"
+    CACHE_FILE: Path = DATA_DIR / "cache" / "investing_calendar.json"
     _SHARED_CACHE: Dict[Tuple[bool, str], Tuple[float, List[CalendarEvent]]] = {}
     _CACHE_LOCK = threading.Lock()
 
@@ -71,43 +74,7 @@ class InvestingCalendarScraper(BaseScraper):
         """
         if not profile_name:
             return 0
-        base_dir = Path(os.getcwd())
-        profile_dir = base_dir / "data" / "sessions" / "browser_profile" / profile_name
-        if not profile_dir.exists():
-            return 0
-
-        disposable_subdirs = [
-            profile_dir / "Default" / "Cache",
-            profile_dir / "Default" / "Code Cache",
-            profile_dir / "Default" / "GPUCache",
-            profile_dir / "Default" / "Service Worker" / "CacheStorage",
-            profile_dir / "GrShaderCache",
-            profile_dir / "ShaderCache",
-        ]
-
-        total_size = 0
-        for d in disposable_subdirs:
-            if d.exists():
-                for f in d.rglob("*"):
-                    if f.is_file():
-                        try:
-                            total_size += f.stat().st_size
-                        except Exception:
-                            pass
-
-        cleaned_bytes = 0
-        if total_size > 100 * 1024 * 1024:
-            for d in disposable_subdirs:
-                if d.exists():
-                    try:
-                        shutil.rmtree(d, ignore_errors=True)
-                        cleaned_bytes += total_size
-                    except Exception:
-                        pass
-            logger.info(
-                f"[InvestingCalendarScraper] Pruned {total_size / (1024 * 1024):.1f}MB of disposable browser cache from profile '{profile_name}'."
-            )
-        return cleaned_bytes
+        return BrowserProfileReaper.prune_profile_caches(max_cache_size_mb=100.0, profile_name=profile_name)
 
     def ensure_browser(self) -> Any:
         """Inisialisasi proses browser Chromium sesuai kebutuhan saat lazy_browser=True."""
@@ -629,6 +596,7 @@ class InvestingCalendarScraper(BaseScraper):
             raw_title = cells[3].get_text(separator=" ", strip=True)
             clean_title = re.split(r"Act:|Cons:|Prev\.:", raw_title)[0].strip()
             clean_title = _MONTH_RE.sub("", clean_title).strip()
+            clean_title = PromptInjectionScanner.sanitize_or_block(clean_title, source="investing_calendar")
 
             impact_html = str(cells[4]).lower()
             if "holiday" in impact_html or "holiday" in clean_title.lower():

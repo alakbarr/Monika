@@ -4,35 +4,58 @@
 
 """
 Badan Pusat Statistik (BPS) Indonesia Macro Data Source.
-Fetches:
-- Indonesian Headline & Core Inflation (YoY, MoM)
-- Indonesian GDP Growth Rate (YoY)
-- Trade Balance (Neraca Perdagangan Indonesia)
-- Foreign Exchange Reserves (Cadangan Devisa BI)
-Includes targeted web search retrieval when official portal APIs rotate keys.
+Fetches Indonesian macro indicators with strict official domain allowlisting
+when web search heuristics are used.
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Tuple
+from urllib.parse import urlparse
 
 logger = logging.getLogger("TradingAgent.DataSources.BPS")
+
+_OFFICIAL_BPS_DOMAINS: Tuple[str, ...] = (
+    "bps.go.id",
+    "bi.go.id",
+    "kemenkeu.go.id",
+    "kemendag.go.id",
+)
+
+
+def _is_official_domain(raw_url: Any) -> bool:
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return False
+    try:
+        parsed = urlparse(raw_url.strip())
+    except Exception:
+        return False
+    if parsed.scheme.lower() not in ("https", "http"):
+        return False
+    host = (parsed.hostname or "").strip().rstrip(".").lower()
+    if not host:
+        return False
+    return any(host == dom or host.endswith(f".{dom}") for dom in _OFFICIAL_BPS_DOMAINS)
 
 
 class BPSStatsFetcher:
     """Fetcher for Indonesian macro statistics (BPS & BI)."""
 
     async def fetch_indonesia_inflation(self) -> Dict[str, Any]:
-        """Fetch latest Indonesian Inflation rate (YoY, MoM)."""
+        """Fetch latest Indonesian Inflation rate (YoY, MoM) from official domains."""
         try:
             from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService
 
             ws = WebSearchService()
-            search_out = await ws.search("BPS inflasi indonesia tahunan yoy terkini persen", max_results=3)
+            search_out = await ws.search("site:bps.go.id OR site:bi.go.id inflasi indonesia yoy persen", max_results=5)
             results = search_out.get("results", []) if isinstance(search_out, dict) else []
             for r in results:
+                url = r.get("url")
+                if not _is_official_domain(url):
+                    continue
                 snippet = (r.get("content") or r.get("snippet", "")) + " " + r.get("title", "")
                 m = re.search(r"(\d+[\.,]\d+)\s*%", snippet)
                 if m:
@@ -42,11 +65,12 @@ class BPSStatsFetcher:
                             "country": "Indonesia",
                             "indicator": "CPI Inflation YoY",
                             "value_pct": val,
-                            "source": r.get("url"),
+                            "source": url,
                             "snippet": snippet[:150],
                             "status": "success",
                             "is_synthetic": False,
-                            "is_verified": True,
+                            "is_verified": False,
+                            "extraction_method": "web_search_regex",
                         }
         except Exception as e:
             logger.debug(f"BPS inflation fetch note: {e}")
@@ -58,18 +82,24 @@ class BPSStatsFetcher:
             "status": "unavailable",
             "is_synthetic": False,
             "is_verified": False,
-            "note": "Inflation data unavailable from primary and web sources",
+            "note": "Inflation data unavailable from official sources",
         }
 
     async def fetch_indonesia_trade_balance(self) -> Dict[str, Any]:
-        """Fetch latest Indonesian Trade Balance (surplus/deficit)."""
+        """Fetch latest Indonesian Trade Balance (surplus/deficit) from official domains."""
         try:
             from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService
 
             ws = WebSearchService()
-            search_out = await ws.search("BPS neraca perdagangan indonesia surplus miliar dolar terkini", max_results=3)
+            search_out = await ws.search(
+                "site:bps.go.id OR site:bi.go.id neraca perdagangan indonesia surplus miliar dolar",
+                max_results=5,
+            )
             results = search_out.get("results", []) if isinstance(search_out, dict) else []
             for r in results:
+                url = r.get("url")
+                if not _is_official_domain(url):
+                    continue
                 snippet = (r.get("content") or r.get("snippet", "")) + " " + r.get("title", "")
                 m = re.search(r"(\d+[\.,]\d+)\s*(?:miliar|billion)", snippet, re.IGNORECASE)
                 if m:
@@ -80,11 +110,12 @@ class BPSStatsFetcher:
                         "indicator": "Neraca Perdagangan (Trade Balance)",
                         "value_usd_billion": val if is_surplus else -val,
                         "surplus": is_surplus,
-                        "source": r.get("url"),
+                        "source": url,
                         "snippet": snippet[:150],
                         "status": "success",
                         "is_synthetic": False,
-                        "is_verified": True,
+                        "is_verified": False,
+                        "extraction_method": "web_search_regex",
                     }
         except Exception as e:
             logger.debug(f"BPS trade balance note: {e}")

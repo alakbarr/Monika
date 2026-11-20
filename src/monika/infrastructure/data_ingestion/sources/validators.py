@@ -88,7 +88,7 @@ def validate_ohlcv_freshness(
     for idx, bar in enumerate(data):
         raw_ts = bar.get("timestamp") or bar.get("time") or bar.get("date")
         if raw_ts is None:
-            continue
+            raise ValueError(f"Missing bar timestamp in '{symbol}' at index {idx}")
         bar_dt = _parse_timestamp(raw_ts)
 
         if require_monotonic and prev_dt is not None:

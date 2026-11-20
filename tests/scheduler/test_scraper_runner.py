@@ -99,9 +99,11 @@ class TestScraperRunner:
         mock_save_news.return_value = 5
 
         runner = ScraperRunner(settings)
-        runner._run_in_executor = AsyncMock(return_value=[{"title": "test"}])
-
-        with patch("asyncio.sleep", new_callable=AsyncMock):
+        with patch(
+            "monika.infrastructure.data_ingestion.scrapers.news.rss_bloomberg.BloombergRssScraper.afetch_news",
+            new_callable=AsyncMock,
+            return_value=[{"title": "test"}],
+        ):
             res = await runner._run_rss_scrapers()
 
         # Only bloomberg enabled → 1 scraper × 5 saved

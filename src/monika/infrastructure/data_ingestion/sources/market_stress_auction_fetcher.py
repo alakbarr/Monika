@@ -23,6 +23,7 @@ from monika.core.primitives import clock
 from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT
 from monika.infrastructure.database.models import MacroLiquidityCreditMetric
 from monika.infrastructure.database.safe_ops import safe_commit, safe_upsert
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.MarketStressAuctionFetcher")
 
@@ -73,47 +74,50 @@ class MarketStressAuctionFetcher:
         if h_yield is None or b_cover is None or ind_pct is None:
             try:
                 headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-                async with aiohttp.ClientSession(headers=headers) as http_client:
-                    async with http_client.get(
-                        TREASURY_DIRECT_API, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=12)
-                    ) as resp:
-                        if resp.status == 200:
-                            data = await resp.json(content_type=None)
-                            if isinstance(data, list):
-                                # Filter notes/bonds matching tenor
-                                candidates = [
-                                    d
-                                    for d in data
-                                    if d.get("securityType") in ("Note", "Bond", "TIPS")
-                                    and d.get("securityTerm") == target_term
-                                ]
-                                if candidates:
-                                    top = candidates[0]
-                                    if h_yield is None and top.get("highYield"):
-                                        try:
-                                            h_yield = float(top["highYield"])
-                                        except ValueError, TypeError:
-                                            pass
-                                    if b_cover is None and top.get("bidToCoverRatio"):
-                                        try:
-                                            b_cover = float(top["bidToCoverRatio"])
-                                        except ValueError, TypeError:
-                                            pass
-                                    if ind_pct is None:
-                                        total_acc = float(top.get("totalAccepted") or 0)
-                                        ind_acc = float(top.get("indirectBidderAccepted") or 0)
-                                        if total_acc > 0 and ind_acc > 0:
-                                            ind_pct = round((ind_acc / total_acc) * 100.0, 1)
-                                    if dt_record is None and top.get("issueDate"):
-                                        try:
-                                            dt_record = datetime.fromisoformat(top["issueDate"]).replace(
-                                                tzinfo=timezone.utc
-                                            )
-                                        except Exception:
-                                            pass
-                                    logger.info(
-                                        f"Live TreasuryDirect fetched for {tenor_clean} ({target_term}): Yield={h_yield}%, BTC={b_cover}, Indirect={ind_pct}%"
-                                    )
+                http_client = await HttpClientFactory.get_instance().get_public_session()
+                async with http_client.get(
+                    TREASURY_DIRECT_API,
+                    headers=headers,
+                    ssl=_DEFAULT_SSL_CONTEXT,
+                    timeout=aiohttp.ClientTimeout(total=12),
+                ) as resp:
+                    if resp.status == 200:
+                        data = await resp.json(content_type=None)
+                        if isinstance(data, list):
+                            # Filter notes/bonds matching tenor
+                            candidates = [
+                                d
+                                for d in data
+                                if d.get("securityType") in ("Note", "Bond", "TIPS")
+                                and d.get("securityTerm") == target_term
+                            ]
+                            if candidates:
+                                top = candidates[0]
+                                if h_yield is None and top.get("highYield"):
+                                    try:
+                                        h_yield = float(top["highYield"])
+                                    except ValueError, TypeError:
+                                        pass
+                                if b_cover is None and top.get("bidToCoverRatio"):
+                                    try:
+                                        b_cover = float(top["bidToCoverRatio"])
+                                    except ValueError, TypeError:
+                                        pass
+                                if ind_pct is None:
+                                    total_acc = float(top.get("totalAccepted") or 0)
+                                    ind_acc = float(top.get("indirectBidderAccepted") or 0)
+                                    if total_acc > 0 and ind_acc > 0:
+                                        ind_pct = round((ind_acc / total_acc) * 100.0, 1)
+                                if dt_record is None and top.get("issueDate"):
+                                    try:
+                                        dt_record = datetime.fromisoformat(top["issueDate"]).replace(
+                                            tzinfo=timezone.utc
+                                        )
+                                    except Exception:
+                                        pass
+                                logger.info(
+                                    f"Live TreasuryDirect fetched for {tenor_clean} ({target_term}): Yield={h_yield}%, BTC={b_cover}, Indirect={ind_pct}%"
+                                )
             except Exception as e:
                 err_msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
                 logger.warning(f"TreasuryDirect live fetch failed: {err_msg}")
@@ -208,36 +212,36 @@ class MarketStressAuctionFetcher:
         if (hy_oas is None or sofr is None) and api_key:
             try:
                 headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-                async with aiohttp.ClientSession(headers=headers) as http_client:
-                    if hy_oas is None:
-                        url_hy = f"https://api.stlouisfed.org/fred/series/observations?series_id=BAMLH0A0HYM2&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
-                        async with http_client.get(
-                            url_hy, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
-                        ) as resp:
-                            if resp.status == 200:
-                                data = await resp.json()
-                                obs = data.get("observations", [])
-                                if obs and obs[0].get("value"):
-                                    try:
-                                        hy_oas = round(float(obs[0]["value"]) * 100.0, 1)  # percent to bps
-                                        logger.info(f"Live FRED HY OAS fetched: {hy_oas} bps")
-                                    except ValueError, TypeError:
-                                        pass
+                http_client = await HttpClientFactory.get_instance().get_public_session()
+                if hy_oas is None:
+                    url_hy = f"https://api.stlouisfed.org/fred/series/observations?series_id=BAMLH0A0HYM2&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
+                    async with http_client.get(
+                        url_hy, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
+                    ) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            obs = data.get("observations", [])
+                            if obs and obs[0].get("value"):
+                                try:
+                                    hy_oas = round(float(obs[0]["value"]) * 100.0, 1)  # percent to bps
+                                    logger.info(f"Live FRED HY OAS fetched: {hy_oas} bps")
+                                except ValueError, TypeError:
+                                    pass
 
-                    if sofr is None:
-                        url_sofr = f"https://api.stlouisfed.org/fred/series/observations?series_id=SOFR&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
-                        async with http_client.get(
-                            url_sofr, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
-                        ) as resp:
-                            if resp.status == 200:
-                                data = await resp.json()
-                                obs = data.get("observations", [])
-                                if obs and obs[0].get("value"):
-                                    try:
-                                        sofr = round(float(obs[0]["value"]), 2)
-                                        logger.info(f"Live FRED SOFR fetched: {sofr}%")
-                                    except ValueError, TypeError:
-                                        pass
+                if sofr is None:
+                    url_sofr = f"https://api.stlouisfed.org/fred/series/observations?series_id=SOFR&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
+                    async with http_client.get(
+                        url_sofr, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
+                    ) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            obs = data.get("observations", [])
+                            if obs and obs[0].get("value"):
+                                try:
+                                    sofr = round(float(obs[0]["value"]), 2)
+                                    logger.info(f"Live FRED SOFR fetched: {sofr}%")
+                                except ValueError, TypeError:
+                                    pass
             except Exception as e:
                 logger.warning(f"FRED live credit fetch failed: {e}")
 

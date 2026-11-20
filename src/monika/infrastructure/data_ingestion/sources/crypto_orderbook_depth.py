@@ -18,15 +18,19 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+
+from monika.core.security.ssrf_guard import validate_request_url
 
 logger = logging.getLogger("TradingAgent.CryptoOrderbookDepth")
 
 DEFAULT_TIMEOUT = 5.0
 DEFAULT_USER_AGENT = "Monika-Quant-Agent/1.0 (Institutional Microstructure Engine)"
+_MAX_ORDERBOOK_BYTES = 2 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,14 +69,13 @@ class CryptoOrderbookDepth:
 
     @classmethod
     def _fetch_url_json(cls, url: str) -> Optional[dict]:
-        req = urllib.request.Request(
-            url,
-            headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"},
-        )
         try:
-            with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT) as response:
-                if response.status == 200:
-                    return json.loads(response.read().decode("utf-8"))
+            safe_url = validate_request_url(url)
+            headers = {"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"}
+            with httpx.Client(timeout=DEFAULT_TIMEOUT, trust_env=False, follow_redirects=False) as client:
+                response = client.get(safe_url, headers=headers)
+                if response.status_code == 200 and len(response.content) <= _MAX_ORDERBOOK_BYTES:
+                    return json.loads(response.content.decode("utf-8"))
         except Exception as e:
             logger.debug(f"Orderbook fetch failed for {url}: {e}")
         return None

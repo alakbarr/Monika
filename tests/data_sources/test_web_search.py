@@ -1,7 +1,9 @@
-import pytest
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
-from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService, get_web_search_service
+
+import pytest
+
+from monika.infrastructure.data_ingestion.sources.web_search import WebSearchService
 
 
 def _build_mock_session_and_resp(status=200, json_data=None, text_data=None):
@@ -11,15 +13,21 @@ def _build_mock_session_and_resp(status=200, json_data=None, text_data=None):
         mock_resp.json = AsyncMock(return_value=json_data)
     if text_data is not None:
         mock_resp.text = AsyncMock(return_value=text_data)
+
+        async def _iter_chunked(_size):
+            yield text_data.encode("utf-8")
+
+        mock_resp.content = MagicMock()
+        mock_resp.content.iter_chunked = _iter_chunked
     mock_resp.__aenter__ = AsyncMock(return_value=mock_resp)
     mock_resp.__aexit__ = AsyncMock(return_value=None)
 
     mock_session = MagicMock()
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=None)
     mock_session.post = MagicMock(return_value=mock_resp)
     mock_session.get = MagicMock(return_value=mock_resp)
-    return mock_session, mock_resp
+    mock_factory = MagicMock()
+    mock_factory.get_public_session = AsyncMock(return_value=mock_session)
+    return mock_factory, mock_session, mock_resp
 
 
 class TestWebSearchService:
@@ -61,6 +69,12 @@ class TestWebSearchService:
             assert svc._get_next_tavily_key() == "k3"
             assert svc._get_next_tavily_key() == "k1"
 
+    def test_cache_key_uses_sha256_prefix(self):
+        svc = WebSearchService(settings={})
+        key = svc._get_cache_key("Fed Rate", "finance", "day", 5)
+        assert len(key) == 16
+        assert key == svc._get_cache_key("fed rate", "finance", "day", 5)
+
     @pytest.mark.asyncio
     async def test_tavily_search_success(self):
         with patch.dict(os.environ, {"TAVILY_API_KEYS": "k1"}, clear=True):
@@ -77,9 +91,12 @@ class TestWebSearchService:
                 ]
             }
 
-            mock_session, _ = _build_mock_session_and_resp(status=200, json_data=mock_response_data)
+            mock_factory, _, _ = _build_mock_session_and_resp(status=200, json_data=mock_response_data)
 
-            with patch("aiohttp.ClientSession", return_value=mock_session):
+            with patch(
+                "monika.infrastructure.data_ingestion.sources.web_search.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ):
                 result = await svc.search("Federal Reserve rate decision", search_depth="fast", max_results=3)
 
             assert result["source"] == "tavily"
@@ -92,7 +109,6 @@ class TestWebSearchService:
         with patch.dict(os.environ, {"TAVILY_API_KEYS": "k1,k2"}, clear=True):
             svc = WebSearchService(settings={})
 
-            # Key 1 returns 429, Key 2 returns 200
             resp_429 = MagicMock()
             resp_429.status = 429
             resp_429.__aenter__ = AsyncMock(return_value=resp_429)
@@ -109,11 +125,14 @@ class TestWebSearchService:
             resp_200.__aexit__ = AsyncMock(return_value=None)
 
             mock_session = MagicMock()
-            mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-            mock_session.__aexit__ = AsyncMock(return_value=None)
             mock_session.post = MagicMock(side_effect=[resp_429, resp_200])
+            mock_factory = MagicMock()
+            mock_factory.get_public_session = AsyncMock(return_value=mock_session)
 
-            with patch("aiohttp.ClientSession", return_value=mock_session):
+            with patch(
+                "monika.infrastructure.data_ingestion.sources.web_search.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ):
                 result = await svc.search("inflation data", search_depth="fast")
 
             assert result["source"] == "tavily"
@@ -137,9 +156,12 @@ class TestWebSearchService:
                 }
             }
 
-            mock_session, _ = _build_mock_session_and_resp(status=200, json_data=mock_brave_data)
+            mock_factory, _, _ = _build_mock_session_and_resp(status=200, json_data=mock_brave_data)
 
-            with patch("aiohttp.ClientSession", return_value=mock_session):
+            with patch(
+                "monika.infrastructure.data_ingestion.sources.web_search.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ):
                 result = await svc.search("ECB rate decision")
 
             assert result["source"] == "brave"
@@ -164,9 +186,12 @@ class TestWebSearchService:
             </html>
             """
 
-            mock_session, _ = _build_mock_session_and_resp(status=200, text_data=sample_html)
+            mock_factory, _, _ = _build_mock_session_and_resp(status=200, text_data=sample_html)
 
-            with patch("aiohttp.ClientSession", return_value=mock_session):
+            with patch(
+                "monika.infrastructure.data_ingestion.sources.web_search.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ):
                 result = await svc.search("XAUUSD gold rally")
 
             assert result["source"] == "duckduckgo"
@@ -178,24 +203,24 @@ class TestWebSearchService:
         with patch.dict(os.environ, {"TAVILY_API_KEYS": "k1"}, clear=True):
             svc = WebSearchService(settings={})
 
-            mock_session, _ = _build_mock_session_and_resp(
+            mock_factory, mock_session, _ = _build_mock_session_and_resp(
                 status=200,
                 json_data={
                     "results": [{"title": "Cached Title", "url": "https://example.com", "content": "Cached Content"}]
                 },
             )
 
-            with patch("aiohttp.ClientSession", return_value=mock_session):
-                # Call 1
+            with patch(
+                "monika.infrastructure.data_ingestion.sources.web_search.HttpClientFactory.get_instance",
+                return_value=mock_factory,
+            ):
                 res1 = await svc.search("cache test query", search_depth="fast")
                 assert not res1.get("cached")
 
-                # Call 2 with identical query & depth
                 res2 = await svc.search("cache test query", search_depth="fast")
                 assert res2.get("cached") is True
                 assert res2["results"][0]["title"] == "Cached Title"
 
-                # mock_session.post should have been called only once due to TTL cache
                 assert mock_session.post.call_count == 1
 
     @pytest.mark.asyncio
@@ -212,12 +237,9 @@ class TestWebSearchService:
 
         assert list(svc._cache.keys()) == ["k1", "k2", "k3"]
 
-        # Access k1 so it moves to MRU
         async with svc._lock:
-            cached_at, cached_res = svc._cache["k1"]
             svc._cache.move_to_end("k1")
 
-        # Now insert k4, which should evict the LRU item ("k2")
         svc._put_cache("k4", (t0, {"q": 4}))
         assert "k2" not in svc._cache
         assert "k1" in svc._cache

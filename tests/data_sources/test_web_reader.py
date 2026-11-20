@@ -206,3 +206,62 @@ async def test_web_reader_browser_fallback_graceful_failure():
                 res = await reader.read_url("https://example.com/blocked")
                 assert res["success"] is False
                 assert "HTTP 403" in res["error"]
+
+
+@pytest.mark.asyncio
+async def test_web_reader_playwright_browser_closes_session_on_success_and_error():
+    """Verify _read_url_with_browser routes through PlaywrightBrowserController and always closes session."""
+    reader = WebReader(browser_timeout_seconds=5.0)
+    mock_page = MagicMock()
+    mock_page.content = AsyncMock(
+        return_value="<html><title>Market</title><body><p>US Treasury 10Y yields surged by 12bps after CPI print.</p></body></html>"
+    )
+
+    mock_controller = MagicMock()
+    mock_controller.get_or_open_page = AsyncMock(return_value=mock_page)
+    mock_controller.close_session = AsyncMock(return_value=True)
+
+    with (
+        patch("monika.infrastructure.data_ingestion.sources.web_reader.validate_url_ip", AsyncMock(return_value=None)),
+        patch(
+            "monika.infrastructure.data_ingestion.sources.web_reader.get_playwright_browser_controller",
+            return_value=mock_controller,
+        ),
+    ):
+        res = await reader._read_url_with_browser("https://example.com/rendered")
+        assert res is not None
+        assert res["success"] is True
+        assert res["engine"] == "browser"
+        assert "10Y yields" in res["content"]
+        mock_controller.close_session.assert_awaited_once()
+
+        mock_controller.close_session.reset_mock()
+        mock_page.content = AsyncMock(side_effect=RuntimeError("render crash"))
+        res_err = await reader._read_url_with_browser("https://example.com/crash")
+        assert res_err is None
+        mock_controller.close_session.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_web_reader_wayback_enforces_max_body_bytes():
+    """Verify _read_archive_fallback enforces max_body_bytes cap cleanly."""
+    reader = WebReader(max_body_bytes=512, allow_wayback_fallback=True)
+
+    async def mock_chunk_iter(*args, **kwargs):
+        yield b"X" * 1024
+
+    mock_response = MagicMock()
+    mock_response.status = 200
+    mock_response.content.iter_chunked = mock_chunk_iter
+    mock_response.get_encoding.return_value = "utf-8"
+
+    with (
+        patch("monika.infrastructure.data_ingestion.sources.web_reader.validate_url_ip", AsyncMock(return_value=None)),
+        patch("aiohttp.ClientSession.get") as mock_get,
+    ):
+        mock_ctx = AsyncMock()
+        mock_ctx.__aenter__.return_value = mock_response
+        mock_get.return_value = mock_ctx
+
+        res = await reader._read_archive_fallback("https://example.com/large")
+        assert res is None

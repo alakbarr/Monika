@@ -11416,13 +11416,14 @@
   - `class ScrapedTweet`
   - `class FedProbability`
   - `class FedMeeting`
+  - `class ScraperFetchError(RuntimeError)`: Raised when an upstream scraper fails to fetch or parse required data.
 
 #### `profile_reaper.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/profile_reaper.py`](src/monika/infrastructure/data_ingestion/scrapers/profile_reaper.py)
 - **Classes**:
   - `class BrowserProfileReaper`: Automated Browser Profile Cache Reaper & Disk Hygiene Sanitizer.
     - `get_profiles_dir() -> Path`
-    - `prune_profile_caches(max_cache_size_mb: float) -> int` - *Scans all profile directories and prunes disposable cache subdirectories*
+    - `prune_profile_caches(max_cache_size_mb: float, profile_name: Optional[str]) -> int` - *Scans browser profile directories and prunes disposable cache subdirectories*
     - `prune_stale_test_profiles(max_age_days: float) -> int` - *Purges test_*, debug_*, bench_*, and trace_* directories older than max_age_days.*
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/calendar` <a id="folder-srcmonikainfrastructuredataingestionscraperscalendar"></a>
@@ -11432,12 +11433,12 @@
 - **Classes**:
   - `class FinnhubCalendarScraper`: Mengambil data kalender ekonomi dari API Finnhub.
     - `__init__(api_key: str | None, days_ahead: int)`
-    - `fetch_today_events() -> List[CalendarEvent]` - *Mengambil berita ekonomi hari ini sampai days_ahead.*
-    - `async afetch_today_events() -> List[CalendarEvent]` - *Mengambil berita ekonomi hari ini sampai days_ahead secara non-blocking (async).*
+    - `fetch_today_events() -> List[CalendarEvent]` - *Mengambil berita ekonomi hari ini sampai days_ahead secara sinkron.*
+    - `async afetch_today_events() -> List[CalendarEvent]` - *Mengambil berita ekonomi secara non-blocking menggunakan pooled SSRF-safe session.*
     - `fetch_earnings_calendar(symbol: str | None, from_date: str | None, to_date: str | None) -> List[dict]` - *Fetch corporate earnings calendar from Finnhub.*
     - `async afetch_earnings_calendar(symbol: str | None, from_date: str | None, to_date: str | None) -> List[dict]` - *Async fetch corporate earnings calendar from Finnhub.*
 
-#### `calendar_forexfactory.py`
+#### `calendar_forexfactory.py` - *ForexFactory economic calendar and FairEconomy JSON feed scraper.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_forexfactory.py`](src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_forexfactory.py)
 - **Classes**:
   - `class ForexFactoryCalendarScraper(BaseScraper)`
@@ -11509,14 +11510,16 @@
 - **Classes**:
   - `class KitcoNewsScraper(BaseScraper)`
     - `__init__(headless, lazy)`
-    - `fetch_news(limit: int) -> List[ScrapedNews]`
+    - `fetch_news(limit: int, raise_on_error: bool) -> List[ScrapedNews]`
 
 #### `rss_base.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_base.py)
 - **Classes**:
-  - `class RssBaseScraper`: RSS scraper menggunakan feedparser — TIDAK memerlukan browser.
+  - `class RssBaseScraper`: RSS/Atom scraper with SSRF protection, XXE-disabled XML parsing, and async pooled fetching.
     - `__init__(source_name: str, feed_url: str, headless: bool, ...)`
-    - `fetch_news(limit: int, fetch_full_text: bool) -> List[ScrapedNews]` - *Fetch news dari RSS feed menggunakan feedparser (tidak perlu browser).*
+    - `parse_xml_bytes(body: bytes, limit: int) -> List[ScrapedNews]` - *Parse RSS 2.0 or Atom XML bytes strictly with entity resolution and network disabled.*
+    - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch RSS/Atom feed asynchronously via Zero-Trust HttpClientFactory pool and XXE-safe XMLParser.*
+    - `fetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]` - *Fetch news dari RSS feed secara sinkron dengan validasi SSRF.*
     - `close()` - *No-op: RSS scraper tidak membuka resource yang perlu di-close.*
 
 #### `rss_bloomberg.py`
@@ -11602,7 +11605,8 @@
 - **Classes**:
   - `class RbaRssScraper(RssBaseScraper)`
     - `__init__()`
-    - `fetch_news(limit: int, fetch_full_text: bool) -> List[ScrapedNews]`
+    - `async afetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]`
+    - `fetch_news(limit: int, fetch_full_text: bool, feed_url: Optional[str]) -> List[ScrapedNews]`
 
 #### `rss_reuters.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/rss_reuters.py`](src/monika/infrastructure/data_ingestion/scrapers/news/rss_reuters.py)
@@ -11621,7 +11625,7 @@
 - **Classes**:
   - `class TradingViewNewsScraper(BaseScraper)`
     - `__init__(headless, profile_name, watchlist_id: Optional[str], ...)`
-    - `fetch_news(limit: int, fetch_full_content: bool) -> List[ScrapedNews]`
+    - `fetch_news(limit: int, fetch_full_content: bool, raise_on_error: bool) -> List[ScrapedNews]`
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/sentiment` <a id="folder-srcmonikainfrastructuredataingestionscraperssentiment"></a>
 
@@ -11676,15 +11680,12 @@
     - `__init__(session: AsyncSession, fred_api_key: Optional[str])`
     - `async fetch(period: str, cache_ttl_sec: float) -> dict[str, int]` - *Mengambil yield obligasi untuk semua negara yang didukung (DE, UK, JP, AU, US) baik 2Y maupun 10Y.*
 
-#### `bond_yields_yfinance.py` - *Backward-compatible shim for data_sources.bond_yields_fetcher.*
-- **Path**: [`src/monika/infrastructure/data_ingestion/sources/bond_yields_yfinance.py`](src/monika/infrastructure/data_ingestion/sources/bond_yields_yfinance.py)
-
 #### `bps_stats.py` - *Badan Pusat Statistik (BPS) Indonesia Macro Data Source.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/bps_stats.py`](src/monika/infrastructure/data_ingestion/sources/bps_stats.py)
 - **Classes**:
   - `class BPSStatsFetcher`: Fetcher for Indonesian macro statistics (BPS & BI).
-    - `async fetch_indonesia_inflation() -> Dict[str, Any]` - *Fetch latest Indonesian Inflation rate (YoY, MoM).*
-    - `async fetch_indonesia_trade_balance() -> Dict[str, Any]` - *Fetch latest Indonesian Trade Balance (surplus/deficit).*
+    - `async fetch_indonesia_inflation() -> Dict[str, Any]` - *Fetch latest Indonesian Inflation rate (YoY, MoM) from official domains.*
+    - `async fetch_indonesia_trade_balance() -> Dict[str, Any]` - *Fetch latest Indonesian Trade Balance (surplus/deficit) from official domains.*
     - `async fetch_all_idr_macro() -> Dict[str, Any]` - *Consolidates BI Rate, JISDOR, Inflation, and Trade Balance.*
 
 #### `brent_yfinance.py`
@@ -11725,7 +11726,7 @@
     - `get_tripped_feeds() -> Dict[str, Dict[str, Any]]` - *Return all currently tripped feeds and reasons.*
     - `evaluate_all_feeds(auto_trip: bool, now: Optional[float]) -> Dict[str, Any]` - *Scan all registered feeds for staleness, auto-tripping circuit breakers if enabled.*
     - `get_health_report(now: Optional[float]) -> Dict[str, Any]` - *Comprehensive health report for observability dashboard & diagnostics.*
-    - `get_instance() -> 'DataFeedCircuitBreaker'`
+    - `get_instance() -> DataFeedCircuitBreaker`
     - `reset_instance() -> None`
 - **Top-Level Functions**:
   - `get_data_feed_circuit_breaker() -> DataFeedCircuitBreaker`: Return the global DataFeedCircuitBreaker singleton.
@@ -11736,7 +11737,7 @@
 - **Classes**:
   - `class CoinglassFundingFetcher`
     - `__init__(session: Optional[AsyncSession])`
-    - `async fetch_open_interest_btc() -> dict` - *Fetch BTC Open Interest data directly.*
+    - `async fetch_open_interest_btc() -> dict` - *Fetch BTC Open Interest data directly (coins always accurate; USD requires mark price).*
     - `async fetch() -> dict` - *Mengambil data funding rate & open interest BTC saat ini secara resilient dari bursa-bursa utama.*
 
 #### `crypto_orderbook_depth.py` - *Level-2 Orderbook Depth & Microstructure Liquidity Ladder for Crypto Assets.*
@@ -11821,7 +11822,7 @@
 - **Classes**:
   - `class YieldSpreadData`
   - `class SovereignYieldSpreads`: Calculates macro sovereign bond yield differentials for FX pairs.
-    - `get_spreads_sync() -> Dict[str, Any]` - *Synchronous fallback calculating macro yield spreads.*
+    - `get_spreads_sync() -> Dict[str, Any]` - *Synchronous wrapper around get_spreads().*
     - `async get_spreads(session: Optional[Any]) -> Dict[str, Any]` - *Asynchronously calculates macro yield spreads across core FX pairs.*
 
 #### `validators.py` - *Market Data & OHLCV Validation Engine.*
@@ -11838,7 +11839,7 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/vix_mt5.py`](src/monika/infrastructure/data_ingestion/sources/vix_mt5.py)
 - **Classes**:
   - `class MT5VIXFetcher`: Fetches real-time VIX CFD rates from active MetaTrader 5 broker terminal if available.
-    - `async fetch_vix() -> Optional[Tuple[float, datetime]]` - *Attempts to read live VIX rate from local MT5 connection.*
+    - `async fetch_vix() -> Optional[Tuple[float, datetime]]` - *Attempts to read live VIX rate from local MT5 connection in a worker thread*
 
 #### `vix_yfinance.py` - *Resilient Multi-Tier VIX Data Fetcher.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/sources/vix_yfinance.py`](src/monika/infrastructure/data_ingestion/sources/vix_yfinance.py)

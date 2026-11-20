@@ -27,8 +27,27 @@ import aiohttp
 from bs4 import BeautifulSoup
 
 import monika.core.primitives.clock as clock
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.WebSearch")
+
+_MAX_SEARCH_BODY_BYTES = 2 * 1024 * 1024
+
+
+async def _read_bounded_text(resp: aiohttp.ClientResponse, max_bytes: int = _MAX_SEARCH_BODY_BYTES) -> str:
+    content = getattr(resp, "content", None)
+    if content is not None and hasattr(content, "iter_chunked"):
+        buf = bytearray()
+        async for chunk in content.iter_chunked(65536):
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                raise ValueError(f"Search response exceeded {max_bytes} bytes cap")
+        return bytes(buf).decode("utf-8", errors="replace")
+    raw_text = await resp.text()
+    if len(raw_text.encode("utf-8", errors="replace")) > max_bytes:
+        raise ValueError(f"Search response exceeded {max_bytes} bytes cap")
+    return raw_text
 
 
 class SearchMemo:
@@ -161,7 +180,7 @@ class WebSearchService:
 
     def _get_cache_key(self, query: str, topic: str, time_range: str, max_results: int) -> str:
         raw = f"{query.strip().lower()}_{topic}_{time_range}_{max_results}"
-        return hashlib.md5(raw.encode("utf-8")).hexdigest()
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
     def _put_cache(self, key: str, val: tuple[datetime, dict]) -> None:
         self._cache[key] = val
@@ -295,49 +314,49 @@ class WebSearchService:
 
             try:
                 timeout = aiohttp.ClientTimeout(total=20)
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.post(endpoint, json=payload) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            results = []
-                            for item in data.get("results", []):
-                                results.append(
-                                    {
-                                        "title": item.get("title", ""),
-                                        "url": item.get("url", ""),
-                                        "content": item.get("content", ""),
-                                        "score": item.get("score"),
-                                        "published_date": item.get("published_date"),
-                                    }
-                                )
-                            # Rotate pointer forward on success for load-balancing
-                            async with self._lock:
-                                self._current_key_index = (key_idx + 1) % total_keys
+                session = await HttpClientFactory.get_instance().get_public_session()
+                async with session.post(endpoint, json=payload, timeout=timeout) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        results = []
+                        for item in data.get("results", []):
+                            results.append(
+                                {
+                                    "title": PromptInjectionScanner.sanitize_or_block(
+                                        str(item.get("title", "")), source="web_search_tavily"
+                                    ),
+                                    "url": item.get("url", ""),
+                                    "content": PromptInjectionScanner.sanitize_or_block(
+                                        str(item.get("content", "")), source="web_search_tavily"
+                                    ),
+                                    "score": item.get("score"),
+                                    "published_date": item.get("published_date"),
+                                }
+                            )
+                        async with self._lock:
+                            self._current_key_index = (key_idx + 1) % total_keys
 
-                            return {
-                                "query": query,
-                                "provider": "tavily",
-                                "source": "tavily",
-                                "answer": data.get("answer", ""),
-                                "results": results,
-                                "total_results": len(results),
-                            }
-                        elif resp.status in (429, 401, 403):
-                            logger.warning(
-                                f"[WebSearch] Tavily key idx={key_idx} failed (HTTP {resp.status}). "
-                                f"Rotating to next key..."
-                            )
-                            async with self._lock:
-                                self._current_key_index = (key_idx + 1) % total_keys
-                            continue
-                        else:
-                            text_err = await resp.text()
-                            logger.warning(
-                                f"[WebSearch] Tavily request failed with HTTP {resp.status}: {text_err[:100]}"
-                            )
-                            async with self._lock:
-                                self._current_key_index = (key_idx + 1) % total_keys
-                            continue
+                        return {
+                            "query": query,
+                            "provider": "tavily",
+                            "source": "tavily",
+                            "answer": data.get("answer", ""),
+                            "results": results,
+                            "total_results": len(results),
+                        }
+                    elif resp.status in (429, 401, 403):
+                        logger.warning(
+                            f"[WebSearch] Tavily key idx={key_idx} failed (HTTP {resp.status}). Rotating to next key..."
+                        )
+                        async with self._lock:
+                            self._current_key_index = (key_idx + 1) % total_keys
+                        continue
+                    else:
+                        text_err = await resp.text()
+                        logger.warning(f"[WebSearch] Tavily request failed with HTTP {resp.status}: {text_err[:100]}")
+                        async with self._lock:
+                            self._current_key_index = (key_idx + 1) % total_keys
+                        continue
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -366,33 +385,37 @@ class WebSearchService:
 
         try:
             timeout = aiohttp.ClientTimeout(total=15)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(endpoint, headers=headers, params=params) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        web_results = data.get("web", {}).get("results", [])
-                        results = []
-                        for item in web_results:
-                            results.append(
-                                {
-                                    "title": item.get("title", ""),
-                                    "url": item.get("url", ""),
-                                    "content": item.get("description", ""),
-                                    "score": None,
-                                    "published_date": item.get("page_age"),
-                                }
-                            )
-                        return {
-                            "query": query,
-                            "provider": "brave",
-                            "source": "brave",
-                            "answer": "",
-                            "results": results,
-                            "total_results": len(results),
-                        }
-                    else:
-                        logger.warning(f"[WebSearch] Brave Search returned HTTP {resp.status}")
-                        return None
+            session = await HttpClientFactory.get_instance().get_public_session()
+            async with session.get(endpoint, headers=headers, params=params, timeout=timeout) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    web_results = data.get("web", {}).get("results", [])
+                    results = []
+                    for item in web_results:
+                        results.append(
+                            {
+                                "title": PromptInjectionScanner.sanitize_or_block(
+                                    str(item.get("title", "")), source="web_search_brave"
+                                ),
+                                "url": item.get("url", ""),
+                                "content": PromptInjectionScanner.sanitize_or_block(
+                                    str(item.get("description", "")), source="web_search_brave"
+                                ),
+                                "score": None,
+                                "published_date": item.get("page_age"),
+                            }
+                        )
+                    return {
+                        "query": query,
+                        "provider": "brave",
+                        "source": "brave",
+                        "answer": "",
+                        "results": results,
+                        "total_results": len(results),
+                    }
+                else:
+                    logger.warning(f"[WebSearch] Brave Search returned HTTP {resp.status}")
+                    return None
         except Exception as e:
             logger.warning(f"[WebSearch] Brave Search request failed: {e}")
             return None
@@ -410,44 +433,45 @@ class WebSearchService:
 
         results = []
         try:
-            import re
-            from urllib.parse import unquote
-
-            from bs4 import BeautifulSoup
-
             timeout = aiohttp.ClientTimeout(total=15)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(endpoint, data=data_payload, headers=headers) as resp:
-                    if resp.status == 200:
-                        html_text = await resp.text()
-                        soup = BeautifulSoup(html_text, "html.parser")
-                        result_blocks = soup.find_all("div", class_="result")
+            session = await HttpClientFactory.get_instance().get_public_session()
+            async with session.post(endpoint, data=data_payload, headers=headers, timeout=timeout) as resp:
+                if resp.status == 200:
+                    html_text = await _read_bounded_text(resp, _MAX_SEARCH_BODY_BYTES)
+                    soup = BeautifulSoup(html_text, "html.parser")
+                    result_blocks = soup.find_all("div", class_="result")
 
-                        for block in result_blocks:
-                            if len(results) >= max_results:
-                                break
-                            title_elem = block.find("a", class_="result__a")
-                            snippet_elem = block.find("a", class_="result__snippet")
-                            if title_elem:
-                                title = title_elem.get_text(strip=True)
-                                raw_href = title_elem.get("href")
-                                raw_link = str(raw_href[0] if isinstance(raw_href, list) else (raw_href or ""))
-                                actual_url = raw_link
-                                if "uddg=" in raw_link:
-                                    match = re.search(r"uddg=([^&]+)", raw_link)
-                                    if match:
-                                        actual_url = unquote(match.group(1))
+                    for block in result_blocks:
+                        if len(results) >= max_results:
+                            break
+                        title_elem = block.find("a", class_="result__a")
+                        snippet_elem = block.find("a", class_="result__snippet")
+                        if title_elem:
+                            raw_title = title_elem.get_text(strip=True)
+                            raw_href = title_elem.get("href")
+                            raw_link = str(raw_href[0] if isinstance(raw_href, list) else (raw_href or ""))
+                            actual_url = raw_link
+                            if "uddg=" in raw_link:
+                                match = re.search(r"uddg=([^&]+)", raw_link)
+                                if match:
+                                    actual_url = unquote(match.group(1))
 
-                                snippet = snippet_elem.get_text(strip=True) if snippet_elem else ""
-                                results.append(
-                                    {
-                                        "title": title,
-                                        "url": actual_url,
-                                        "content": snippet,
-                                        "score": None,
-                                        "published_date": None,
-                                    }
-                                )
+                            raw_snippet = snippet_elem.get_text(strip=True) if snippet_elem else ""
+                            title = PromptInjectionScanner.sanitize_or_block(raw_title, source="web_search_ddg")
+                            snippet = (
+                                PromptInjectionScanner.sanitize_or_block(raw_snippet, source="web_search_ddg")
+                                if raw_snippet
+                                else ""
+                            )
+                            results.append(
+                                {
+                                    "title": title,
+                                    "url": actual_url,
+                                    "content": snippet,
+                                    "score": None,
+                                    "published_date": None,
+                                }
+                            )
         except Exception as e:
             logger.warning(f"[WebSearch] DuckDuckGo fallback scraping failed: {e}")
 

@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from bs4 import BeautifulSoup
 
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
 from monika.infrastructure.data_ingestion.scrapers.models import ScrapedTweet
 
@@ -141,7 +142,7 @@ class TwitterWatchScraper(BaseScraper):
             return None
 
     def _get_url_hash(self, url: str) -> str:
-        return hashlib.md5(url.encode("utf-8")).hexdigest()
+        return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
     @staticmethod
     def _is_login_wall(page_obj: Any) -> bool:
@@ -258,6 +259,8 @@ class TwitterWatchScraper(BaseScraper):
 
                     permalink = link_match.group(1)
                     full_url = permalink if permalink.startswith("http") else f"https://x.com{permalink}"
+                    if full_url in self.seen_urls:
+                        continue
 
                     try:
                         soup = BeautifulSoup(html, "lxml")
@@ -303,6 +306,7 @@ class TwitterWatchScraper(BaseScraper):
                     text_div = soup.select_one('div[data-testid="tweetText"]')
                     content = text_div.get_text(separator="\n", strip=True) if text_div else ""
                     if content:
+                        content = PromptInjectionScanner.sanitize_or_block(content, source="twitter_watch")
                         content = content.replace("[", "(").replace("]", ")")
 
                     media_urls: List[str] = []

@@ -2,13 +2,16 @@
 # File: scrapers/news/kitco_news.py
 # ==============================================================================
 
-import logging
-import time
+from __future__ import annotations
+
 from datetime import datetime, timedelta, timezone
+import logging
+import re
 from typing import Any, List
 
+from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
-from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews
+from monika.infrastructure.data_ingestion.scrapers.models import ScrapedNews, ScraperFetchError
 
 logger = logging.getLogger("TradingAgent.KitcoNewsScraper")
 
@@ -18,21 +21,24 @@ class KitcoNewsScraper(BaseScraper):
         super().__init__(headless, lazy=lazy)
         self.target_url = "https://www.kitco.com/news/category/commodities"
 
-    def fetch_news(self, limit: int = 30) -> List[ScrapedNews]:
-        news_list = []
+    def fetch_news(self, limit: int = 30, raise_on_error: bool = False) -> List[ScrapedNews]:
+        news_list: List[ScrapedNews] = []
         try:
             logger.info(f"Navigating to Kitco News: {self.target_url}")
             self.ensure_browser()
             success = self.navigate_with_fallback(self.target_url, 'css:a[href*="/news/article/"]')
             if not success or not self.page:
-                logger.warning("Failed to load Kitco news page or locate articles (anti-bot challenge or slow CDN).")
+                msg = "Failed to load Kitco news page or locate articles (anti-bot challenge or slow CDN)."
+                logger.warning(msg)
+                if raise_on_error:
+                    raise ScraperFetchError(msg)
                 return news_list
 
             page_obj: Any = self.page
             count = 0
             articles = page_obj.eles('css:a[href*="/news/article/"]')
 
-            seen_urls = set()
+            seen_urls: set[str] = set()
 
             for link in articles:
                 if getattr(self, "is_closed", False) or count >= limit:
@@ -52,11 +58,16 @@ class KitcoNewsScraper(BaseScraper):
                     seen_urls.add(full_url)
 
                     parts = [p.strip() for p in title.split("\n") if p.strip()]
-                    actual_title = parts[0] if parts else title
-                    summary = parts[1] if len(parts) > 1 else ""
+                    raw_title = parts[0] if parts else title
+                    raw_summary = parts[1] if len(parts) > 1 else ""
                     raw_time_str = parts[-1] if len(parts) > 2 else ""
 
-                    import re
+                    actual_title = PromptInjectionScanner.sanitize_or_block(raw_title.strip(), source="kitco_news")
+                    summary = (
+                        PromptInjectionScanner.sanitize_or_block(raw_summary, source="kitco_news")
+                        if raw_summary
+                        else ""
+                    )
 
                     now_utc = datetime.now(timezone.utc)
                     time_str = now_utc.isoformat()
@@ -87,7 +98,7 @@ class KitcoNewsScraper(BaseScraper):
 
                     news_list.append(
                         ScrapedNews(
-                            title=actual_title.strip(),
+                            title=actual_title,
                             url=full_url,
                             source="Kitco News",
                             timestamp=time_str,
@@ -98,8 +109,12 @@ class KitcoNewsScraper(BaseScraper):
                 except Exception as e:
                     logger.debug(f"Error parsing article: {e}")
 
+        except ScraperFetchError:
+            raise
         except Exception as e:
             logger.warning(f"Error fetching Kitco news: {e}")
+            if raise_on_error:
+                raise ScraperFetchError(f"Kitco news fetch failed: {e}") from e
 
         logger.info(f"Fetched {len(news_list)} news from Kitco.")
         return news_list

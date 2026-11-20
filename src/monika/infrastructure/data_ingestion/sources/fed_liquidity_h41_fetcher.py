@@ -60,35 +60,37 @@ class FedLiquidityH41Fetcher:
         # Live FRED Ingestion for H.4.1 Components
         if (walcl is None or tga is None or rrp is None) and api_key:
             try:
-                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-                async with aiohttp.ClientSession(headers=headers) as http_client:
-                    series_map = {
-                        "WALCL": FRED_SERIES_WALCL,
-                        "TGA": FRED_SERIES_TGA,
-                        "RRP": FRED_SERIES_RRP,
-                    }
-                    fetched_vals = {}
-                    for key, s_id in series_map.items():
-                        url = f"https://api.stlouisfed.org/fred/series/observations?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
-                        async with http_client.get(
-                            url, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
-                        ) as resp:
-                            if resp.status == 200:
-                                data = await resp.json()
-                                obs = data.get("observations", [])
-                                if obs and obs[0].get("value"):
-                                    try:
-                                        fetched_vals[key] = float(obs[0]["value"])
-                                    except ValueError, TypeError:
-                                        pass
+                from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
-                    if walcl is None and "WALCL" in fetched_vals:
-                        walcl = round(fetched_vals["WALCL"] / 1000.0, 2)  # Millions to Billions
-                    if tga is None and "TGA" in fetched_vals:
-                        tga = round(fetched_vals["TGA"] / 1000.0, 2)  # Millions to Billions
-                    if rrp is None and "RRP" in fetched_vals:
-                        rrp = round(fetched_vals["RRP"], 2)  # already Billions
-                    logger.info(f"Live FRED H.4.1 Balance Sheet fetched: WALCL=${walcl}B, TGA=${tga}B, RRP=${rrp}B")
+                headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+                http_client = await HttpClientFactory.get_instance().get_public_session()
+                series_map = {
+                    "WALCL": FRED_SERIES_WALCL,
+                    "TGA": FRED_SERIES_TGA,
+                    "RRP": FRED_SERIES_RRP,
+                }
+                fetched_vals = {}
+                for key, s_id in series_map.items():
+                    url = f"https://api.stlouisfed.org/fred/series/observations?series_id={s_id}&api_key={api_key}&file_type=json&sort_order=desc&limit=2"
+                    async with http_client.get(
+                        url, headers=headers, ssl=_DEFAULT_SSL_CONTEXT, timeout=aiohttp.ClientTimeout(total=10)
+                    ) as resp:
+                        if resp.status == 200:
+                            data = await resp.json()
+                            obs = data.get("observations", [])
+                            if obs and obs[0].get("value"):
+                                try:
+                                    fetched_vals[key] = float(obs[0]["value"])
+                                except ValueError, TypeError:
+                                    pass
+
+                if walcl is None and "WALCL" in fetched_vals:
+                    walcl = round(fetched_vals["WALCL"] / 1000.0, 2)  # Millions to Billions
+                if tga is None and "TGA" in fetched_vals:
+                    tga = round(fetched_vals["TGA"] / 1000.0, 2)  # Millions to Billions
+                if rrp is None and "RRP" in fetched_vals:
+                    rrp = round(fetched_vals["RRP"], 2)  # already Billions
+                logger.info(f"Live FRED H.4.1 Balance Sheet fetched: WALCL=${walcl}B, TGA=${tga}B, RRP=${rrp}B")
             except Exception as e:
                 logger.warning(f"FRED H.4.1 live fetch failed: {e}")
 

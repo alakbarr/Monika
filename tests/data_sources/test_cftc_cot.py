@@ -14,8 +14,13 @@ class TestCFTCCOTFetcher:
         assert res == 0
 
     @pytest.mark.asyncio
+    @patch(
+        "monika.infrastructure.data_ingestion.sources.cftc_cot.fetch_with_retry",
+        new_callable=AsyncMock,
+        return_value=[],
+    )
     @patch("monika.infrastructure.data_ingestion.sources.cftc_cot.asyncio.sleep", new_callable=AsyncMock)
-    async def test_fetch_all_routing_and_code_query(self, mock_sleep):
+    async def test_fetch_all_routing_and_code_query(self, mock_sleep, mock_retry):
         config = {
             "markets": {
                 "gold": "088691",  # commodity

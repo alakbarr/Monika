@@ -4,25 +4,35 @@
 
 """
 FXSSI Current Ratio — Data posisi trader ritel untuk aset seperti XTIUSD.
-Menggunakan DrissionPage melalui BaseScraper.
+Menggunakan bounded SSRF-safe httpx HTTP fetch dan fallback DrissionPage melalui BaseScraper.
 """
 
+from __future__ import annotations
+
 import asyncio
+from datetime import datetime, timezone
 import json
 import logging
 import re
-from datetime import datetime, timezone
-from typing import Any
+import threading
+import time
+from typing import Any, Optional
 
 from bs4 import BeautifulSoup
+import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.core.primitives import clock
-from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper
+from monika.core.security.ssrf_guard import validate_request_url
+from monika.infrastructure.data_ingestion.scrapers.base_scraper import BaseScraper, kill_process_tree
 from monika.infrastructure.database.models import SystemConfig
+from monika.infrastructure.database.safe_ops import safe_commit
 
 logger = logging.getLogger("TradingAgent.FXSSISentiment")
+
+_MAX_HTTP_BYTES = 2 * 1024 * 1024
+_MAX_DB_CACHE_AGE_SECONDS = 6 * 3600  # 6-hour strict TTL on cached sentiment fallback
 
 SYMBOL_ALIASES = {
     "EURUSD": ["EURUSD", "EUR/USD", "EUR / USD"],
@@ -35,18 +45,46 @@ SYMBOL_ALIASES = {
 }
 
 
+def _is_cache_fresh(fetched_at_raw: Any, now_dt: datetime, max_age_sec: int = _MAX_DB_CACHE_AGE_SECONDS) -> bool:
+    if not isinstance(fetched_at_raw, str) or not fetched_at_raw.strip():
+        return False
+    try:
+        ts = datetime.fromisoformat(fetched_at_raw.replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age = (now_dt - ts.astimezone(timezone.utc)).total_seconds()
+        return 0 <= age <= max_age_sec
+    except Exception:
+        return False
+
+
 class FXSSISentimentFetcher:
     def __init__(self, session: AsyncSession, headless=True):
         self.headless = headless
         self.session = session
         self.url = "https://fxssi.com/tools/current-ratio"
         self.symbols = list(SYMBOL_ALIASES.keys())
+        self._scraper_lock = threading.Lock()
+        self._active_scraper: Optional[BaseScraper] = None
+
+    def _cleanup_active_scraper(self) -> None:
+        with self._scraper_lock:
+            scraper = self._active_scraper
+            self._active_scraper = None
+        if scraper is None:
+            return
+        try:
+            pid = getattr(scraper, "browser_pid", None)
+            if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                kill_process_tree(pid)
+            scraper.close()
+        except Exception as err:
+            logger.debug(f"FXSSI active scraper cleanup note: {err}")
 
     def _parse_html(self, html: str) -> dict:
         soup = BeautifulSoup(html, "html.parser")
         results = {}
 
-        # 1. Parse dari elemen DOM kartu pair FXSSI (.cur-rat-cur-pair atau .sentiment-ratios)
         pair_cards = soup.select(".cur-rat-cur-pair, .cur-rat-pair, [data-filter]")
         for card in pair_cards:
             filter_attr = card.get("data-filter")
@@ -59,7 +97,6 @@ class FXSSISentimentFetcher:
                     break
 
             if matched_sym and matched_sym not in results:
-                # Cari baris Average atau broker bar
                 avg_broker = card.select_one(
                     ".broker-average, .cur-rat-broker[data-name='Average'], .average-line, .cur-rat-broker"
                 )
@@ -79,7 +116,6 @@ class FXSSISentimentFetcher:
                             "long_short_ratio": round(long_val / max(short_val, 0.1), 4),
                         }
 
-        # 2. Fallback text regex
         text = soup.get_text(separator=" ", strip=True)
         for standard_sym, aliases in SYMBOL_ALIASES.items():
             if standard_sym in results:
@@ -116,9 +152,8 @@ class FXSSISentimentFetcher:
         return results
 
     def _fetch_via_http(self) -> dict:
-        """Pengambilan cepat HTML SSR langsung via HTTP GET tanpa overhead browser."""
-        import urllib.request
-
+        """Pengambilan cepat HTML SSR langsung via bounded SSRF-safe httpx GET."""
+        safe_url = validate_request_url(self.url)
         headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -127,17 +162,16 @@ class FXSSISentimentFetcher:
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
         }
-        req = urllib.request.Request(self.url, headers=headers)
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            status = getattr(resp, "status", getattr(resp, "code", 200))
-            if status != 200:
-                raise RuntimeError(f"HTTP GET returned status {status}")
-            html_text = resp.read().decode("utf-8", errors="replace")
+        with httpx.Client(timeout=12.0, trust_env=False, follow_redirects=False) as client:
+            resp = client.get(safe_url, headers=headers)
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP GET returned status {resp.status_code}")
+            if len(resp.content) > _MAX_HTTP_BYTES:
+                raise RuntimeError(f"FXSSI HTTP body exceeded {_MAX_HTTP_BYTES} bytes")
+            html_text = resp.content.decode("utf-8", errors="replace")
             return self._parse_html(html_text)
 
     def fetch_sync(self) -> dict:
-        import time
-
         # 1. Coba jalur cepat HTTP langsung (SSR HTML)
         t0 = time.monotonic()
         try:
@@ -153,11 +187,13 @@ class FXSSISentimentFetcher:
         except Exception as http_err:
             logger.debug(f"Direct HTTP fetch for FXSSI unviable ({http_err}); falling back to browser.")
 
-        # 2. Fallback browser DrissionPage dengan mode eager & no_imgs
+        # 2. Fallback browser DrissionPage dengan tracked active ref agar timeout dapat kill process tree
         scraper = None
         try:
             logger.info("Fetching FXSSI Sentiment via browser fallback (load_mode=eager)...")
             scraper = BaseScraper(headless=self.headless, profile_name="fxssi", load_mode="eager", no_imgs=True)
+            with self._scraper_lock:
+                self._active_scraper = scraper
 
             scraper.navigate_with_fallback(
                 self.url,
@@ -181,14 +217,16 @@ class FXSSISentimentFetcher:
                     "ratios": ratios,
                     "fetched_at": clock.now().isoformat(),
                 }
-            else:
-                logger.warning("FXSSI Sentiment returned empty or failed to parse.")
-                return {"error": "FXSSI returned empty or failed to parse."}
+            logger.warning("FXSSI Sentiment returned empty or failed to parse.")
+            return {"error": "FXSSI returned empty or failed to parse."}
 
         except Exception as e:
             logger.warning(f"Error fetching FXSSI Sentiment: {e}")
             return {"error": str(e)}
         finally:
+            with self._scraper_lock:
+                if self._active_scraper is scraper:
+                    self._active_scraper = None
             if scraper is not None:
                 scraper.close()
 
@@ -231,35 +269,33 @@ class FXSSISentimentFetcher:
                 "fetched_at": now_dt.isoformat(),
             }
 
-        # Jalankan proses scraping DrissionPage di thread terpisah dengan budget timeout lokal 30s
         try:
             async with asyncio.timeout(30.0):
                 result = await asyncio.to_thread(self.fetch_sync)
         except TimeoutError, asyncio.TimeoutError:
+            self._cleanup_active_scraper()
             logger.warning("FXSSI sentiment scrape timed out (30s budget exceeded)")
             result = {"error": "Scrape timed out after 30s"}
+        except asyncio.CancelledError:
+            self._cleanup_active_scraper()
+            raise
 
-        # Simpan snapshot terbaru dan time-series history ke DB jika ratios valid
         if self.session and "ratios" in result and result.get("ratios"):
             cfg_key = "fxssi_sentiment_latest"
             hist_key = "fxssi_sentiment_history"
 
-            # Query both rows in read phase before mutating any session state to eliminate mid-query autoflush
             existing = (
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
             ).scalar_one_or_none()
-
             hist_row = (
                 await self.session.execute(select(SystemConfig).where(SystemConfig.key == hist_key))
             ).scalar_one_or_none()
 
-            # 1. Simpan snapshot terbaru
             if existing:
                 existing.value = json.dumps(result)
             else:
                 self.session.add(SystemConfig(key=cfg_key, value=json.dumps(result)))
 
-            # 2. Simpan atau append ke time-series history snapshot
             history_list = []
             if hist_row and hist_row.value:
                 try:
@@ -275,7 +311,6 @@ class FXSSISentimentFetcher:
                     "ratios": result["ratios"],
                 }
             )
-            # Retain up to 360 recent snapshots (approx 180-360 days)
             if len(history_list) > 360:
                 history_list = history_list[-360:]
 
@@ -284,9 +319,8 @@ class FXSSISentimentFetcher:
             else:
                 self.session.add(SystemConfig(key=hist_key, value=json.dumps(history_list)))
 
-            await self.session.commit()
+            await safe_commit(self.session, label="FxssiSentiment")
         elif self.session and ("error" in result or not result.get("ratios")):
-            # Fallback ke cache DB jika scraping gagal/timeout
             try:
                 cfg_key = "fxssi_sentiment_latest"
                 cached = (
@@ -294,10 +328,15 @@ class FXSSISentimentFetcher:
                 ).scalar_one_or_none()
                 if cached and cached.value:
                     cached_data = json.loads(cached.value)
-                    if isinstance(cached_data, dict) and cached_data.get("ratios"):
+                    if (
+                        isinstance(cached_data, dict)
+                        and cached_data.get("ratios")
+                        and _is_cache_fresh(cached_data.get("fetched_at"), clock.now())
+                    ):
                         cached_data["fallback"] = True
-                        logger.info("FXSSI scrape failed/timed out, serving last known valid sentiment from DB cache.")
+                        logger.info("FXSSI scrape failed/timed out, serving fresh (<6h) DB sentiment cache.")
                         return cached_data
+                    logger.info("FXSSI DB cache expired (>6h) or invalid; failing closed without stale sentiment.")
             except Exception as cache_err:
                 logger.debug(f"FXSSI cache fallback check failed: {cache_err}")
 

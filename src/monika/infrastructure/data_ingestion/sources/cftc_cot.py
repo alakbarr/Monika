@@ -15,7 +15,6 @@ Kode market dikonfigurasi di config/settings.yaml (data_sources.cftc_cot.markets
 
 import asyncio
 import logging
-import sys
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -72,76 +71,70 @@ class CFTCCOTFetcher:
             return 0
 
         total_saved = 0
-        async with aiohttp.ClientSession(timeout=self.timeout) as http_client:
-            self._active_http_session = http_client
+        from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+        http_client = await HttpClientFactory.get_instance().get_public_session()
+        self._active_http_session = http_client
+        try:
+            sem = asyncio.Semaphore(4)
+
+            async def _preload_cot(m_name: str, m_code: str) -> tuple[str, Any]:
+                url = DISAGGREGATED_URL if m_code in COMMODITY_CODES else FINANCIAL_URL
+                params = {
+                    "$where": f"cftc_contract_market_code='{m_code}'",
+                    "$order": "report_date_as_yyyy_mm_dd DESC",
+                    "$limit": "52",
+                }
+                async with sem:
+                    data = await fetch_with_retry(
+                        url,
+                        params=params,
+                        timeout=12,
+                        max_retries=2,
+                        base_delay=0.5,
+                        session=self._active_http_session,
+                    )
+                    return m_code, data
+
             try:
-                # Concurrent pre-fetch with Keep-Alive connection pooling if not mocked by tests
-                mock_mod = sys.modules.get("unittest.mock")
-                mock_cls = getattr(mock_mod, "AsyncMock", None) if mock_mod else None
-                is_mocked = (mock_cls and isinstance(self._fetch_and_save, mock_cls)) or hasattr(
-                    self._fetch_and_save, "assert_awaited"
-                )
+                async with asyncio.timeout(20.0):
+                    tasks = [_preload_cot(name, code) for name, code in self.markets.items()]
+                    results = await asyncio.gather(*tasks, return_exceptions=True)
+                    for res in results:
+                        if isinstance(res, tuple):
+                            self._cot_cache[res[0]] = res[1]
+                        elif isinstance(res, Exception):
+                            logger.warning(f"COT prefetch note: {res}")
+            except TimeoutError, asyncio.TimeoutError:
+                logger.warning("COT prefetch timed out (20s budget); proceeding with available data.")
 
-                if not is_mocked:
-                    sem = asyncio.Semaphore(4)
+            for market_name, market_code in self.markets.items():
+                try:
+                    # Pilih dataset endpoint berdasarkan tipe komoditas vs financial futures
+                    if market_code in COMMODITY_CODES:
+                        url = DISAGGREGATED_URL
+                    else:
+                        url = FINANCIAL_URL
 
-                    async def _preload_cot(m_name: str, m_code: str) -> tuple[str, Any]:
-                        url = DISAGGREGATED_URL if m_code in COMMODITY_CODES else FINANCIAL_URL
-                        params = {
-                            "$where": f"cftc_contract_market_code='{m_code}'",
-                            "$order": "report_date_as_yyyy_mm_dd DESC",
-                            "$limit": "52",
-                        }
-                        async with sem:
-                            data = await fetch_with_retry(
-                                url,
-                                params=params,
-                                timeout=12,
-                                max_retries=2,
-                                base_delay=0.5,
-                                session=self._active_http_session,
-                            )
-                            return m_code, data
+                    # Query kanonikal CFTC API menggunakan cftc_contract_market_code
+                    params = {
+                        "$where": f"cftc_contract_market_code='{market_code}'",
+                        "$order": "report_date_as_yyyy_mm_dd DESC",
+                        "$limit": "52",
+                    }
 
+                    saved = await self._fetch_and_save(url, params, market_name, market_code)
+                    total_saved += saved
+                except Exception as e:
+                    logger.error(f"COT fetch failed for {market_name} ({market_code}): {e}")
                     try:
-                        async with asyncio.timeout(20.0):
-                            tasks = [_preload_cot(name, code) for name, code in self.markets.items()]
-                            results = await asyncio.gather(*tasks, return_exceptions=True)
-                            for res in results:
-                                if isinstance(res, tuple):
-                                    self._cot_cache[res[0]] = res[1]
-                                elif isinstance(res, Exception):
-                                    logger.warning(f"COT prefetch note: {res}")
-                    except TimeoutError, asyncio.TimeoutError:
-                        logger.warning("COT prefetch timed out (20s budget); proceeding with available data.")
-
-                for market_name, market_code in self.markets.items():
-                    try:
-                        # Pilih dataset endpoint berdasarkan tipe komoditas vs financial futures
-                        if market_code in COMMODITY_CODES:
-                            url = DISAGGREGATED_URL
-                        else:
-                            url = FINANCIAL_URL
-
-                        # Query kanonikal CFTC API menggunakan cftc_contract_market_code
-                        params = {
-                            "$where": f"cftc_contract_market_code='{market_code}'",
-                            "$order": "report_date_as_yyyy_mm_dd DESC",
-                            "$limit": "52",
-                        }
-
-                        saved = await self._fetch_and_save(url, params, market_name, market_code)
-                        total_saved += saved
-                    except Exception as e:
-                        logger.error(f"COT fetch failed for {market_name} ({market_code}): {e}")
-                        try:
-                            await self.session.rollback()
-                        except Exception:
-                            pass
-                        continue
-            finally:
-                self._active_http_session = None
-                self._cot_cache.clear()
+                        await self.session.rollback()
+                    except Exception:
+                        pass
+                    continue
+        finally:
+            self._active_http_session = None
+            self._cot_cache.clear()
 
         logger.info(f"COT fetch complete. {total_saved} new records saved.")
         return total_saved

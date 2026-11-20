@@ -355,7 +355,7 @@ class ScraperRunner:
 
             scraper = self._register_scraper(TradingViewNewsScraper(headless=True))
             try:
-                return scraper.fetch_news(limit=15)
+                return scraper.fetch_news(limit=15, raise_on_error=True)
             finally:
                 self._unregister_scraper(scraper)
                 scraper.close()
@@ -375,7 +375,7 @@ class ScraperRunner:
 
             scraper = self._register_scraper(KitcoNewsScraper(headless=True))
             try:
-                return scraper.fetch_news(limit=15)
+                return scraper.fetch_news(limit=15, raise_on_error=True)
             finally:
                 self._unregister_scraper(scraper)
                 scraper.close()
@@ -489,53 +489,62 @@ class ScraperRunner:
             ("ft", FinancialTimesRssScraper, self.enabled_sources.get("rss_ft", {}).get("enabled", True)),
         ]
 
+        sem = asyncio.Semaphore(4)
+        db_lock = asyncio.Lock()
         total_saved = 0
-        for name, cls, enabled in rss_classes:
-            if not self._running:
-                break
-            if not enabled:
-                continue
-            rss_name = f"rss_{name}"
-            try:
 
-                def _fetch(klass=cls):
-                    scraper = self._register_scraper(klass())
-                    try:
-                        return scraper.fetch_news(limit=15)
-                    finally:
-                        self._unregister_scraper(scraper)
+        async def _run_one_rss(name: str, cls: type) -> None:
+            nonlocal total_saved
+            rss_name = f"rss_{name}"
+            async with sem:
+                if not self._running:
+                    return
+                scraper = self._register_scraper(cls())
+                try:
+                    if hasattr(scraper, "afetch_news"):
+                        news_items = await asyncio.wait_for(scraper.afetch_news(limit=15), timeout=30.0)
+                    else:
+                        news_items = await asyncio.wait_for(
+                            self._run_in_executor(scraper.fetch_news, 15),
+                            timeout=30.0,
+                        )
+                    async with db_lock:
+                        async with get_session() as session:
+                            n = await batch_save_news(session, news_items)
+                            total_saved += n
+                    logger.info(f"RSS {name}: {n} items saved")
+                    if news_items and rss_name in self._consecutive_failures:
+                        del self._consecutive_failures[rss_name]
+                except asyncio.CancelledError:
+                    raise
+                except asyncio.TimeoutError:
+                    self._consecutive_failures[rss_name] = self._consecutive_failures.get(rss_name, 0) + 1
+                    count = self._consecutive_failures[rss_name]
+                    logger.warning(f"RSS {name} timed out after 30s (consecutive: {count})")
+                except Exception as e:
+                    self._consecutive_failures[rss_name] = self._consecutive_failures.get(rss_name, 0) + 1
+                    count = self._consecutive_failures[rss_name]
+                    err_msg = str(e) if str(e) else type(e).__name__
+                    logger.error(f"RSS {name} failed (consecutive: {count}): {err_msg}")
+                    if count == self.failure_alert_threshold:
+                        try:
+                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+
+                            notifier = AgentNotifier()
+                            await notifier.send_warning(
+                                f"[PERINGATAN] <b>RSS Scraper Alert</b>\n"
+                                f"RSS <code>{name}</code> failed {count} times consecutively.\n"
+                                f"Error: {err_msg[:200]}"
+                            )
+                        except Exception as notify_err:
+                            logger.debug(f"RSS failure alert note: {notify_err}")
+                finally:
+                    self._unregister_scraper(scraper)
+                    if hasattr(scraper, "close"):
                         scraper.close()
 
-                # NEW: Timeout for RSS fetchers to prevent stalls
-                news_items = await asyncio.wait_for(self._run_in_executor(_fetch), timeout=30.0)
-                async with get_session() as session:
-                    n = await batch_save_news(session, news_items)
-                    total_saved += n
-                logger.info(f"RSS {name}: {n} items saved")
-                # Reset failure count only on actual data fetch
-                if news_items and rss_name in self._consecutive_failures:
-                    del self._consecutive_failures[rss_name]
-            except asyncio.TimeoutError:
-                self._consecutive_failures[rss_name] = self._consecutive_failures.get(rss_name, 0) + 1
-                count = self._consecutive_failures[rss_name]
-                logger.warning(f"RSS {name} timed out after 30s (consecutive: {count})")
-            except Exception as e:
-                self._consecutive_failures[rss_name] = self._consecutive_failures.get(rss_name, 0) + 1
-                count = self._consecutive_failures[rss_name]
-                err_msg = str(e) if str(e) else type(e).__name__
-                logger.error(f"RSS {name} failed (consecutive: {count}): {err_msg}")
-                if count == self.failure_alert_threshold:
-                    try:
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                        notifier = AgentNotifier()
-                        await notifier.send_warning(
-                            f"[PERINGATAN] <b>RSS Scraper Alert</b>\n"
-                            f"RSS <code>{name}</code> failed {count} times consecutively.\n"
-                            f"Error: {err_msg[:200]}"
-                        )
-                    except Exception:
-                        pass
-            await asyncio.sleep(2)
+        tasks = [_run_one_rss(name, cls) for name, cls, enabled in rss_classes if enabled]
+        if tasks and self._running:
+            await asyncio.gather(*tasks)
 
         return {"saved": total_saved}

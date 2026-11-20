@@ -119,3 +119,12 @@ def test_get_spreads_sync_delegation():
         res = SovereignYieldSpreads.get_spreads_sync()
         assert res["us_10y_yield"] == 4.50
         assert "EURUSD" in res["spreads"]
+
+
+@pytest.mark.asyncio
+async def test_get_spreads_sync_fails_closed_inside_active_loop():
+    """Verify calling sync wrapper inside an active event loop fails closed without blocking I/O."""
+    res = SovereignYieldSpreads.get_spreads_sync()
+    assert res["status"] == "error"
+    assert res["us_10y_yield"] is None
+    assert "active event loop" in res["error"]

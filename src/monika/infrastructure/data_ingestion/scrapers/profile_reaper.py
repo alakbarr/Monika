@@ -44,9 +44,13 @@ class BrowserProfileReaper:
         return p
 
     @classmethod
-    def prune_profile_caches(cls, max_cache_size_mb: float = 50.0) -> int:
+    def prune_profile_caches(
+        cls,
+        max_cache_size_mb: float = 50.0,
+        profile_name: Optional[str] = None,
+    ) -> int:
         """
-        Scans all profile directories and prunes disposable cache subdirectories
+        Scans browser profile directories and prunes disposable cache subdirectories
         if their cumulative size exceeds max_cache_size_mb.
 
         Returns:
@@ -59,40 +63,44 @@ class BrowserProfileReaper:
         total_freed_bytes = 0
         threshold_bytes = int(max_cache_size_mb * 1024 * 1024)
 
-        for profile in profiles_dir.iterdir():
-            if not profile.is_dir():
+        candidates = [profiles_dir / profile_name] if profile_name else list(profiles_dir.iterdir())
+        for profile in candidates:
+            if not profile.exists() or not profile.is_dir():
                 continue
 
-            # Calculate total disposable cache size in this profile
+            # Calculate per-subdirectory disposable cache sizes accurately (no double-counting)
             profile_cache_bytes = 0
-            paths_to_prune: list[Path] = []
+            paths_to_prune: list[tuple[Path, int]] = []
 
             for sub_parts in DISPOSABLE_CACHE_SUBDIRS:
                 target = profile
                 for part in sub_parts:
                     target = target / part
                 if target.exists() and target.is_dir():
-                    paths_to_prune.append(target)
+                    subdir_bytes = 0
                     for root, _, files in os.walk(str(target)):
                         for f in files:
                             try:
-                                profile_cache_bytes += os.path.getsize(os.path.join(root, f))
+                                subdir_bytes += os.path.getsize(os.path.join(root, f))
                             except OSError, PermissionError:
                                 pass
+                    paths_to_prune.append((target, subdir_bytes))
+                    profile_cache_bytes += subdir_bytes
 
             if profile_cache_bytes > threshold_bytes:
                 logger.info(
                     f"[ProfileReaper] Pruning {profile_cache_bytes / (1024 * 1024):.1f}MB from profile '{profile.name}'..."
                 )
-                for path in paths_to_prune:
+                for path, subdir_bytes in paths_to_prune:
                     try:
                         shutil.rmtree(str(path), ignore_errors=True)
-                        total_freed_bytes += profile_cache_bytes
+                        total_freed_bytes += subdir_bytes
                     except Exception as err:
                         logger.debug(f"[ProfileReaper] Error removing {path}: {err}")
 
-        # Also purge stale test/debug/bench directories older than 7 days
-        cls.prune_stale_test_profiles(max_age_days=7.0)
+        # Also purge stale test/debug/bench directories older than 7 days when scanning all profiles
+        if profile_name is None:
+            cls.prune_stale_test_profiles(max_age_days=7.0)
 
         if total_freed_bytes > 0:
             logger.info(f"[ProfileReaper] Total disk space reclaimed: {total_freed_bytes / (1024 * 1024):.1f} MB.")

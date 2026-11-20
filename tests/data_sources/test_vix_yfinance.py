@@ -321,3 +321,19 @@ class TestVIXFetcher:
             res = await fetcher._save(df)
 
             assert res == 0
+
+    @pytest.mark.asyncio
+    async def test_rejects_non_positive_or_non_finite_vix_values(self):
+        """Verify <= 0, NaN, and inf VIX values are rejected fail-closed."""
+        from monika.infrastructure.data_ingestion.sources.vix_yfinance import _extract_float
+
+        assert _extract_float(0.0) is None
+        assert _extract_float(-5.0) is None
+        assert _extract_float(float("nan")) is None
+        assert _extract_float(float("inf")) is None
+        assert _extract_float(18.5) == 18.5
+
+        fetcher = VIXFetcher(create_mock_async_session())
+        assert await fetcher._save_single(datetime(2026, 1, 1, tzinfo=timezone.utc), 0.0) == 0
+        assert await fetcher._save_single(datetime(2026, 1, 1, tzinfo=timezone.utc), -1.0) == 0
+        assert await fetcher._save_single(datetime(2026, 1, 1, tzinfo=timezone.utc), float("inf")) == 0

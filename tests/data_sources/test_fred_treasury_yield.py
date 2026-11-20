@@ -11,19 +11,20 @@ class TestFREDDataFetcher:
     async def test_fetch_all_no_key(self):
         fetcher = FREDDataFetcher(AsyncMock(), {}, api_key="")
         res = await fetcher.fetch_all()
-        assert res == {"treasury": 0, "interest_rates": 0}
+        assert res == {"treasury": 0, "interest_rates": 0, "macro_metrics": 0}
 
     @pytest.mark.asyncio
     async def test_fetch_all_success(self):
         config = {"series": {"2Y Treasury": "DGS2", "Fed Funds": "FEDFUNDS", "Unknown": "UNKNOWN"}}
         fetcher = FREDDataFetcher(AsyncMock(), config, api_key="test")
 
+        fetcher._call_fred = AsyncMock(return_value=[])
         fetcher._fetch_treasury_series = AsyncMock(return_value=2)
         fetcher._fetch_interest_rate = AsyncMock(return_value=1)
 
         res = await fetcher.fetch_all()
 
-        assert res == {"treasury": 2, "interest_rates": 1}
+        assert res == {"treasury": 2, "interest_rates": 1, "macro_metrics": 0}
         fetcher._fetch_treasury_series.assert_awaited_once_with("DGS2", "2Y")
         fetcher._fetch_interest_rate.assert_awaited_once_with("FEDFUNDS", "FED")
 
@@ -184,6 +185,7 @@ class TestFREDDataFetcher:
         }
         mock_session = create_mock_async_session()
         fetcher = FREDDataFetcher(mock_session, config, api_key="test")
+        fetcher._call_fred = AsyncMock(return_value=[])
         fetcher._fetch_treasury_series = AsyncMock(return_value=1)
         fetcher._fetch_interest_rate = AsyncMock(return_value=0)
 
