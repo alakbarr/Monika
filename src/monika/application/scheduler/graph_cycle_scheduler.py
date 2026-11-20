@@ -1245,7 +1245,7 @@ class GraphCycleScheduler(CycleScheduler):
 
                 # Emit POST_CYCLE plugin hook
                 try:
-                    from monika.application.plugins.manager.manager import PluginHook, get_plugin_manager
+                    from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 
                     await get_plugin_manager().emit(
                         PluginHook.POST_CYCLE,

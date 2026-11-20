@@ -658,7 +658,7 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
 
         register_suspended_symbols_provider(lambda settings=None: PaperTracker(settings))
 
-        from monika.application.plugins.manager.manager import PluginHook, get_plugin_manager
+        from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 
         async def _emit_hook(name: str, **kw: Any) -> None:
             hook_enum = getattr(PluginHook, name, None)

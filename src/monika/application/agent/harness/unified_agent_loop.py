@@ -86,7 +86,7 @@ from monika.application.agent.harness.turn_tool_pipeline import (
     emit_pre_tool_call_hook,
     record_observed_state_side_effect,
 )
-from monika.application.plugins.manager.manager import PluginHook, get_plugin_manager
+from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 from monika.application.analysis.tools.session_scope import (
     bind_tool_session_id,
     reset_tool_session_id,

@@ -12,9 +12,34 @@ import sys
 import time as _time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from enum import Enum
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Set
 
 logger = logging.getLogger("TradingAgent.TaskRegistry")
+
+
+class TriggerType(str, Enum):
+    INTERVAL = "interval"
+    CRON = "cron"
+    REACTIVE = "reactive"
+    MANUAL = "manual"
+
+
+class TaskHealthStatus(str, Enum):
+    HEALTHY = "healthy"
+    DEGRADED = "degraded"
+    FAILED = "failed"
+
+
+@dataclass
+class TaskHealth:
+    status: TaskHealthStatus = TaskHealthStatus.HEALTHY
+    last_run: Optional[datetime] = None
+    next_run: Optional[datetime] = None
+    error_count: int = 0
+    last_error: Optional[str] = None
+    execution_count: int = 0
+
 
 CORE_TRADING_TASKS: Set[str] = {
     "MT5Client",

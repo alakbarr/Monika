@@ -30,7 +30,13 @@ from monika.application.plugins.engine.contract import (
     PluginState,
     TradingPlugin,
 )
-from monika.application.plugins.manager.manager import PluginManager, get_plugin_manager
+from monika.application.plugins.engine.hooks import (
+    HookDispatcher,
+    PluginHook,
+    PluginManager,
+    get_hook_dispatcher,
+    get_plugin_manager,
+)
 from monika.core.primitives.event_bus import (
     BarClosedEvent,
     CircuitBreakerEvent,
@@ -202,6 +208,8 @@ class PluginEngine:
         self._cli_commands: Dict[str, Dict[str, Any]] = {}
         self._is_started = False
         PluginEngine._instance = self
+        if self.container and hasattr(self.container, "register"):
+            self.container.register("plugin_engine", self)
 
     @property
     def registry(self) -> Dict[str, TradingPlugin]:

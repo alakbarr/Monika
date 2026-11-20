@@ -41,7 +41,7 @@ from monika.application.agent.harness.tool_repair import (
 )
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
 from monika.application.agent.turn_phase_machine import TurnState
-from monika.application.plugins.manager.manager import PluginHook, get_plugin_manager
+from monika.application.plugins.engine.hooks import PluginHook, get_plugin_manager
 from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
 from monika.core.telemetry.tracing.spans import tool_span
 from monika.core.validation.tool_response_validator import ToolResponseValidator

@@ -4267,6 +4267,9 @@
 #### `task_registry.py` - *File: src/monika/application/agent/task_registry.py*
 - **Path**: [`src/monika/application/agent/task_registry.py`](src/monika/application/agent/task_registry.py)
 - **Classes**:
+  - `class TriggerType(str, Enum)`
+  - `class TaskHealthStatus(str, Enum)`
+  - `class TaskHealth`
   - `class EmergencyExitCoordinator`: Coordinates fail-closed emergency exit codes across daemon modules.
     - `get_code() -> Optional[int]`
     - `set_code(code: Optional[int]) -> None`
@@ -9950,6 +9953,7 @@
     - `spawn_task(coro: Any, name: Optional[str]) -> asyncio.Task` - *Spawn a supervised asyncio task tracked by the harness engine.*
     - `emit(event: str, payload: Optional[Dict[str, Any]]) -> int` - *Publish a plugin-scoped event into the harness dispatcher.*
     - `async call_mcp(server: str, tool: str, arguments: Optional[Dict[str, Any]], ...) -> Dict[str, Any]` - *Execute an MCP tool via Monika's MCP client with error and timeout boundaries.*
+    - `get_storage_dir() -> Any` - *Returns sandboxed storage directory for this plugin (data/plugin-data/<clean_id>/).*
     - `async teardown() -> None` - *Execute registered teardown disposers in LIFO order.*
 
 #### `contract.py` - *Universal Plugin Contract for Monika Trading Harness.*
@@ -10052,32 +10056,8 @@
 #### `__init__.py`
 - **Path**: [`src/monika/application/plugins/manager/__init__.py`](src/monika/application/plugins/manager/__init__.py)
 
-#### `manager.py` - *Lightweight Plugin & Extension Architecture.*
+#### `manager.py` - *Backward compatibility bridge for PluginManager.*
 - **Path**: [`src/monika/application/plugins/manager/manager.py`](src/monika/application/plugins/manager/manager.py)
-- **Classes**:
-  - `class PluginHook`
-  - `class BasePlugin`: Abstract base class for modular plugins.
-    - `__init__(config: Optional[Dict[str, Any]])`
-    - `setup(manager: 'PluginManager') -> None` - *Register hooks and tools with PluginManager.*
-    - `teardown(manager: 'PluginManager') -> None` - *Cleanup hooks and tools registered by this plugin.*
-  - `class PluginManager`: Manages dynamic extensions, custom tools, and lifecycle hooks.
-    - `__init__()`
-    - `registered_tools() -> List[str]` - *Return list of tool names registered through this manager.*
-    - `get_handlers(event: str) -> List[Callable]` - *Return all registered callbacks for an event.*
-    - `register_hook(event: str, handler: Callable) -> Callable[[], bool]` - *Register a sync or async callback for a specific lifecycle event.*
-    - `unregister_hook(event: str, handler: Callable) -> bool` - *Unregister a previously registered hook.*
-    - `async emit(event: str, timeout_seconds: float) -> List[Any]` - *Emit a lifecycle event to all registered hooks.*
-    - `async emit_waterfall(event: str, payload: Any, timeout_seconds: float) -> tuple[bool, Any]` - *Waterfall interceptor middleware for critical lifecycle events (e.g. PRE_ORDER, PRE_RISK_GATE).*
-    - `async apply_filter(event: str, payload: Any) -> Any` - *Execute filter pipeline for an event.*
-    - `register_tool(name: str, category: str, input_model: Any, ...) -> Callable[[], bool]` - *Dynamically register a custom tool into UnifiedToolRegistry.*
-    - `unregister_tool(name: str) -> bool` - *Unregister a previously registered custom tool.*
-    - `list_registered_tools() -> List[str]` - *Return list of tool names registered through this PluginManager.*
-    - `async execute_tool(tool_name: str) -> Any` - *Execute a registered custom or unified tool.*
-    - `clear() -> None` - *Clear all registered hooks and custom tools.*
-    - `get_instance() -> 'PluginManager'`
-    - `reset() -> None`
-- **Top-Level Functions**:
-  - `get_plugin_manager() -> PluginManager`: Returns the singleton instance of PluginManager.
 
 ### Folder: `src/monika/application/plugins/scrapers/example_scraper` <a id="folder-srcmonikaapplicationpluginsscrapersexamplescraper"></a>
 
@@ -10447,9 +10427,6 @@
 #### `task_plugin.py` - *Task and Scheduler Plugin Interfaces for Monika Trading Harness.*
 - **Path**: [`src/monika/application/scheduler/task_plugin.py`](src/monika/application/scheduler/task_plugin.py)
 - **Classes**:
-  - `class TriggerType(str, Enum)`
-  - `class TaskHealthStatus(str, Enum)`
-  - `class TaskHealth`
   - `class TaskPlugin(TradingPlugin, ABC)`: Base contract for all background schedulers and asynchronous daemon tasks.
     - `__init__(config: Optional[Dict[str, Any]])`
     - `async run_step(container: ServiceContainerProtocol) -> None` - *Execute a single step/cycle of the scheduled task.*

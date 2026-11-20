@@ -260,6 +260,15 @@ class PluginContext:
             self._logger.warning(f"call_mcp error for {server}/{tool}: {e}")
         return {"ok": False, "error": f"MCP tool {server}/{tool} unavailable."}
 
+    def get_storage_dir(self) -> Any:
+        """
+        Returns sandboxed storage directory for this plugin (data/plugin-data/<clean_id>/).
+        Prevents path traversal attacks.
+        """
+        from monika.application.plugins.engine.lifecycle import get_plugin_storage_dir
+
+        return get_plugin_storage_dir(self.plugin_id)
+
     async def teardown(self) -> None:
         """Execute registered teardown disposers in LIFO order."""
         for disposer in reversed(self._disposers):
