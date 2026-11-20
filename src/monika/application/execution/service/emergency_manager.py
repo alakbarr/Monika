@@ -653,8 +653,12 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         """
         effect_gate = getattr(self, "effect_gate", None)
         if effect_gate is not None:
-            if getattr(effect_gate, "needs_reconciliation", False) and hasattr(self, "reconcile_inflight_orders"):
-                rec_res = await self.reconcile_inflight_orders()
+            reconcile_fn = getattr(self, "reconcile_inflight_orders", None)
+            if getattr(effect_gate, "needs_reconciliation", False) and callable(reconcile_fn):
+                import inspect
+
+                rec_call = reconcile_fn()
+                rec_res = await rec_call if inspect.isawaitable(rec_call) else rec_call
                 if isinstance(rec_res, dict) and rec_res.get("error"):
                     return {
                         "success": False,

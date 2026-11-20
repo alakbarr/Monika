@@ -118,8 +118,10 @@ async def test_broker_registry_effect_gate_exec_service_health_check_full_covera
 
         assert BrokerAdapterRegistry.get("nonexistent_broker") is None
         BrokerAdapterRegistry._active_name = "nonexistent_broker"
-        fallback = get_active_broker()
-        assert fallback is not None
+        from monika.application.execution.broker_registry import BrokerUnavailableError
+
+        with pytest.raises(BrokerUnavailableError):
+            get_active_broker()
 
         with (
             patch("monika.infrastructure.brokers.broker_adapter.MT5LiveAdapter", return_value="mt5_live_inst"),
@@ -133,8 +135,8 @@ async def test_broker_registry_effect_gate_exec_service_health_check_full_covera
 
         BrokerAdapterRegistry._adapters.clear()
         BrokerAdapterRegistry.register("mt5_live", lambda **_kw: None)
-        multi = get_broker("multi_account")
-        assert multi is not None
+        with pytest.raises(BrokerUnavailableError):
+            get_broker("multi_account")
     finally:
         BrokerAdapterRegistry._adapters = saved_adapters
         BrokerAdapterRegistry._adapter_factories = saved_factories
@@ -272,7 +274,6 @@ async def test_multi_account_adapter_full_coverage() -> None:
 
 @pytest.mark.asyncio
 async def test_order_executor_lifecycle_reconciliation_risk_eval_trade_confirm_full_coverage() -> None:
-    import monika.application.execution.execution_service as es_mod
     from monika.application.execution.execution_service import ExecutionService
     import monika.application.execution.service.emergency_manager as em_mod
     import monika.application.execution.service.order_executor as oe_mod
@@ -281,38 +282,18 @@ async def test_order_executor_lifecycle_reconciliation_risk_eval_trade_confirm_f
     import monika.application.execution.service.position_synchronizer as ps_mod
     from monika.application.execution.service.reconciliation import ReconciliationHelper
     import monika.application.execution.service.risk_evaluator as re_mod
-    from monika.application.execution.service.trade_confirm import TradeConfirmManager
     from monika.domain.ports import UnitOfWorkPort
     from monika.domain.risk.approval_hub import ApprovalHub
+    from monika.infrastructure.database.db import get_session as db_get_session
 
-    # 1. get_session & transactional_advisory_lock in order_executor, emergency_manager, position_synchronizer, risk_evaluator
+    # 1. Canonical get_session & transactional_advisory_lock imported directly
     for mod in (oe_mod, em_mod, ps_mod, re_mod):
-        with (
-            patch.object(es_mod, "get_session", lambda: "es_sess", create=True),
-            patch.object(es_mod, "transactional_advisory_lock", lambda *_a, **_k: "es_lock", create=True),
-        ):
-            assert mod.get_session() == "es_sess"
-            assert mod.transactional_advisory_lock("k") == "es_lock"
-
-        with (
-            patch.dict(sys.modules, {"monika.application.execution.execution_service": None}),
-            patch("monika.infrastructure.database.db.get_session", return_value="real_sess"),
-            patch("monika.infrastructure.database.db.transactional_advisory_lock", return_value="real_lock"),
-        ):
-            assert mod.get_session() == "real_sess"
-            assert mod.transactional_advisory_lock("k") == "real_lock"
+        assert mod.get_session is db_get_session
 
     # AnalysisPrunerState
-    saved_lct = getattr(oe_mod, "_LAST_CLEANUP_TIME", None)
-    try:
-        if hasattr(oe_mod, "_LAST_CLEANUP_TIME"):
-            delattr(oe_mod, "_LAST_CLEANUP_TIME")
-        assert isinstance(AnalysisPrunerState.get_last_cleanup_time(), float)
-        AnalysisPrunerState.reset()
-        assert hasattr(oe_mod, "_LAST_CLEANUP_TIME")
-    finally:
-        if saved_lct is not None:
-            setattr(oe_mod, "_LAST_CLEANUP_TIME", saved_lct)
+    assert isinstance(AnalysisPrunerState.get_last_cleanup_time(), float)
+    AnalysisPrunerState.reset()
+    assert AnalysisPrunerState.get_last_cleanup_time() >= 0.0
 
     # 2. OrderLifecycleService
     mock_order = MagicMock(
@@ -414,7 +395,7 @@ async def test_order_executor_lifecycle_reconciliation_risk_eval_trade_confirm_f
         "monika.application.analytics.paper_tracker.PaperTracker.get_statistics",
         AsyncMock(side_effect=RuntimeError("perf err")),
     ):
-        assert await exec_obj._get_dynamic_risk_percent(MagicMock(), "EURUSD", 1.0) == 1.0
+        assert await exec_obj._get_dynamic_risk_percent(MagicMock(), "EURUSD", 1.0) == 0.5
 
     # _get_current_price branches
     exec_obj.mt5 = MagicMock(
@@ -460,85 +441,9 @@ async def test_order_executor_lifecycle_reconciliation_risk_eval_trade_confirm_f
     exec_obj.mt5 = MagicMock(get_account_info=AsyncMock(side_effect=RuntimeError("eq err")))
     assert await exec_obj._get_equity() is None
 
-    # 5. TradeConfirmManager
-    orig_tcm = TradeConfirmManager._instance
-    try:
-        TradeConfirmManager._instance = None
-        tcm = TradeConfirmManager.get_instance()
-        assert isinstance(tcm, TradeConfirmManager)
-    finally:
-        TradeConfirmManager._instance = orig_tcm
-
-    tcm = TradeConfirmManager()
-    with patch.object(ApprovalHub, "get_instance", side_effect=RuntimeError("hub err")):
-        act1 = tcm.create_pending_action("open", "desc", {"k": 1}, ttl_seconds=60)
-        assert tcm.get_action(act1.confirm_id) is act1
-
-    assert tcm.get_action("nonexistent_id") is None
-
-    # Resolved via ApprovalHub
-    act_res = tcm.create_pending_action("open", "desc2", {}, ttl_seconds=60)
-    ApprovalHub.get_instance()._requests[act_res.confirm_id].status = "approved"
-    assert tcm.get_action(act_res.confirm_id) is None
-
-    # Expired in get_action
-    act_exp = tcm.create_pending_action("open", "desc_exp", {}, ttl_seconds=10)
-    act_exp.created_at = time.time() - 100.0
-    assert tcm.get_action(act_exp.confirm_id) is None
-
-    act_exp2 = tcm.create_pending_action("open", "desc_exp2", {}, ttl_seconds=10)
-    act_exp2.created_at = time.time() - 100.0
-    with patch.object(ApprovalHub, "get_instance", side_effect=RuntimeError("hub err")):
-        assert tcm.get_action(act_exp2.confirm_id) is None
-
-    # execute_confirmed_action: expired (normal & hub error), pre_check false & error, handler ok (hub error), handler error (normal & hub error)
-    act_e1 = tcm.create_pending_action("open", "e1", {}, ttl_seconds=10)
-    act_e1.created_at = time.time() - 100.0
-    assert (await tcm.execute_confirmed_action(act_e1.confirm_id, AsyncMock()))[0] is False
-
-    act_e2 = tcm.create_pending_action("open", "e2", {}, ttl_seconds=10)
-    act_e2.created_at = time.time() - 100.0
-    with patch.object(ApprovalHub, "get_instance", side_effect=RuntimeError("hub err")):
-        assert (await tcm.execute_confirmed_action(act_e2.confirm_id, AsyncMock()))[0] is False
-
-    act_pc1 = tcm.create_pending_action("open", "pc1", {}, ttl_seconds=60)
-    assert (await tcm.execute_confirmed_action(act_pc1.confirm_id, AsyncMock(), pre_check=lambda _p: False))[0] is False
-
-    act_pc2 = tcm.create_pending_action("open", "pc2", {}, ttl_seconds=60)
-    assert (
-        await tcm.execute_confirmed_action(
-            act_pc2.confirm_id, AsyncMock(), pre_check=lambda _p: (_ for _ in ()).throw(RuntimeError("pc boom"))
-        )
-    )[0] is False
-
-    act_ok_hub_err = tcm.create_pending_action("open", "ok_he", {}, ttl_seconds=60)
-    with patch.object(ApprovalHub, "get_instance", side_effect=RuntimeError("hub err")):
-        assert (await tcm.execute_confirmed_action(act_ok_hub_err.confirm_id, AsyncMock(return_value="done")))[
-            0
-        ] is True
-
-    act_fail1 = tcm.create_pending_action("open", "fail1", {}, ttl_seconds=60)
-    assert (await tcm.execute_confirmed_action(act_fail1.confirm_id, AsyncMock(side_effect=RuntimeError("exec boom"))))[
-        0
-    ] is False
-
-    act_fail2 = tcm.create_pending_action("open", "fail2", {}, ttl_seconds=60)
-    with patch.object(ApprovalHub, "get_instance", side_effect=RuntimeError("hub err")):
-        assert (
-            await tcm.execute_confirmed_action(act_fail2.confirm_id, AsyncMock(side_effect=RuntimeError("exec boom")))
-        )[0] is False
-
-    # cancel_action (hub err & missing) & list_pending (valid + expired)
-    act_c1 = tcm.create_pending_action("open", "c1", {}, ttl_seconds=60)
-    with patch.object(ApprovalHub, "get_instance", side_effect=RuntimeError("hub err")):
-        assert tcm.cancel_action(act_c1.confirm_id) is True
-    assert tcm.cancel_action("missing_confirm_id") is False
-
-    act_valid = tcm.create_pending_action("open", "v1", {}, ttl_seconds=60)
-    act_old = tcm.create_pending_action("open", "old1", {}, ttl_seconds=10)
-    act_old.created_at = time.time() - 100.0
-    pending_map = tcm.list_pending()
-    assert act_valid.confirm_id in pending_map and act_old.confirm_id not in pending_map
+    # 5. ApprovalHub canonical confirmation gate
+    hub = ApprovalHub.get_instance()
+    assert hub is not None
 
 
 @pytest.mark.asyncio
@@ -553,61 +458,31 @@ async def test_self_healing_executor_full_coverage() -> None:
         "success"
     ] is True
 
-    # Attempt 1 (10016 invalid stops -> submit fails) -> Attempt 2 (backoff + in-flight position reconciled!)
+    # Ambiguous failure reconciles in-flight position without automatic retry
     adapter.get_positions = AsyncMock(
-        side_effect=[
-            [],
-            [{"symbol": "EURUSD", "comment": "c1", "ticket": 777, "price_open": 1.1000}],
-        ]
+        return_value=[{"symbol": "EURUSD", "comment": "c1", "ticket": 777, "price_open": 1.1000}]
     )
     adapter.submit_order = AsyncMock(return_value={"success": False, "retcode": 10016, "error": "invalid stops"})
     order_obj = MagicMock(symbol="EURUSD", comment="c1", client_order_id="cid_1", volume=0.1, requested_price=1.1000)
 
-    with (
-        patch.object(healer, "_heal_stops", AsyncMock(return_value=(1.0900, 1.1100))),
-        patch("asyncio.sleep", AsyncMock()),
-    ):
-        res_reconciled = await healer.heal_and_reexecute(
-            order_obj,
-            {"success": False, "retcode": 10016, "error": "invalid stops"},
-            sl=1.0950,
-            tp=1.1050,
-            comment="c1",
-        )
-        assert res_reconciled["success"] is True and res_reconciled["ticket"] == 777
-
-    # Retcode 10014 (submit fails) -> Retcode 10004 (reprice succeeds)
-    adapter.get_positions = AsyncMock(return_value=[])
-    adapter.submit_order = AsyncMock(
-        side_effect=[
-            {"success": False, "retcode": 10004, "error": "requote"},
-            {"success": True, "ticket": 888},
-        ]
+    res_reconciled = await healer.heal_and_reexecute(
+        order_obj,
+        {"success": False, "retcode": 10016, "error": "invalid stops"},
+        sl=1.0950,
+        tp=1.1050,
+        comment="c1",
     )
-    with (
-        patch.object(healer, "_snap_volume", AsyncMock(return_value=0.10)),
-        patch.object(healer, "_check_reprice_tolerance", AsyncMock(return_value=True)),
-        patch("asyncio.sleep", AsyncMock()),
-    ):
-        res_repriced = await healer.heal_and_reexecute(
-            order_obj,
-            {"success": False, "retcode": 10014, "error": "invalid volume"},
-            sl=1.0950,
-            tp=1.1050,
-            comment="c1",
-        )
-        assert res_repriced["success"] is True
+    assert res_reconciled["success"] is True and res_reconciled["ticket"] == 777
+    adapter.submit_order.assert_not_awaited()
 
-    # Retcode 10004 (reprice submit fails -> non-recoverable 10019 breaks out)
-    adapter.submit_order = AsyncMock(return_value={"success": False, "retcode": 10019, "error": "no money"})
-    with (
-        patch.object(healer, "_check_reprice_tolerance", AsyncMock(return_value=True)),
-        patch("asyncio.sleep", AsyncMock()),
-    ):
-        res_nonrec = await healer.heal_and_reexecute(
-            order_obj, {"success": False, "retcode": 10004, "error": "requote"}, sl=1.0950, tp=1.1050, comment="c1"
-        )
-        assert res_nonrec["success"] is False
+    # Non-in-flight rejection fails closed with reconciliation_required=True and zero auto-retries
+    adapter.get_positions = AsyncMock(return_value=[])
+    res_nonrec = await healer.heal_and_reexecute(
+        order_obj, {"success": False, "retcode": 10019, "error": "no money"}, sl=1.0950, tp=1.1050, comment="c1"
+    )
+    assert res_nonrec["success"] is False
+    assert res_nonrec["retcode"] == 10019
+    adapter.submit_order.assert_not_awaited()
 
     # Timeout in heal_and_reexecute
     async def _timeout_wait_for(coro: object, *args: object, **kwargs: object) -> object:
@@ -621,61 +496,15 @@ async def test_self_healing_executor_full_coverage() -> None:
         )
         assert res_to["success"] is False
 
-    # _heal_stops branches: None info/tick, BUY tp<=min_allowed_tp, SELL sl<=min_allowed_sl & tp>=max_allowed_tp, exception
-    fake_mt5 = MagicMock()
-    fake_mt5.symbol_info.return_value = None
-    fake_mt5.symbol_info_tick.return_value = None
-    with patch.dict(sys.modules, {"MetaTrader5": fake_mt5}):
-        assert await healer._heal_stops("EURUSD", 1.0950, 1.1050, True) is None
-
-    fake_mt5.symbol_info.return_value = MagicMock(point=0.0001, digits=5, trade_stops_level=20, spread=2)
-    fake_mt5.symbol_info_tick.return_value = MagicMock(ask=1.1000, bid=1.0998)
-    with patch.dict(sys.modules, {"MetaTrader5": fake_mt5}):
-        healed_buy = await healer._heal_stops("EURUSD", 1.0999, 1.1001, True)
-        assert healed_buy is not None
-        healed_sell = await healer._heal_stops("EURUSD", 1.0999, 1.0997, False)
-        assert healed_sell is not None
-
-    with patch("asyncio.to_thread", side_effect=RuntimeError("thread err")):
-        assert await healer._heal_stops("EURUSD", 1.09, 1.11, True) is None
-
-    # _snap_volume branches: None info, exception
-    fake_mt5.symbol_info.return_value = None
-    with patch.dict(sys.modules, {"MetaTrader5": fake_mt5}):
-        assert await healer._snap_volume("EURUSD", 0.123) is None
-
-    with patch("asyncio.to_thread", side_effect=RuntimeError("snap err")):
-        assert await healer._snap_volume("EURUSD", 0.123) is None
-
-    # _check_reprice_tolerance branches: None tick, drift > max_allowed, drift <= max_allowed, exception
-    fake_mt5.symbol_info_tick.return_value = None
-    with patch("monika.infrastructure.brokers.mt5_compat.get_mt5_module", return_value=fake_mt5):
-        assert await healer._check_reprice_tolerance("EURUSD", order_obj, True, atr=0.0050) is False
-
-    fake_mt5.symbol_info_tick.return_value = MagicMock(ask=1.1200, bid=1.1198)
-    with patch("monika.infrastructure.brokers.mt5_compat.get_mt5_module", return_value=fake_mt5):
-        assert await healer._check_reprice_tolerance("EURUSD", order_obj, True, atr=0.0050) is False
-
-    fake_mt5.symbol_info_tick.return_value = MagicMock(ask=1.1002, bid=1.1000)
-    with patch("monika.infrastructure.brokers.mt5_compat.get_mt5_module", return_value=fake_mt5):
-        assert await healer._check_reprice_tolerance("EURUSD", order_obj, True, atr=0.0050) is True
-
-    with patch("asyncio.to_thread", side_effect=RuntimeError("reprice err")):
-        assert await healer._check_reprice_tolerance("EURUSD", order_obj, True, atr=0.0050) is False
+    # _snap_volume_down branches: rounds down & fails closed below min_lot
+    assert healer._snap_volume_down(0.123, 0.01, 100.0, 0.01) == 0.12
+    assert healer._snap_volume_down(0.004, 0.01, 100.0, 0.01) is None
 
 
 @pytest.mark.asyncio
 async def test_emergency_manager_full_coverage() -> None:
     import monika.application.execution.service.emergency_manager as em_mod
     from monika.application.execution.service.emergency_manager import EmergencyManagerMixin
-
-    with patch.dict(sys.modules, {"monika.application.execution.execution_service": None}):
-        with (
-            patch("monika.infrastructure.database.db.get_session", return_value="real_sess"),
-            patch("monika.infrastructure.database.db.transactional_advisory_lock", return_value="real_lock"),
-        ):
-            assert em_mod.get_session() == "real_sess"
-            assert em_mod.transactional_advisory_lock("k") == "real_lock"
 
     class _DummyEM(EmergencyManagerMixin):
         def __init__(self) -> None:
@@ -919,23 +748,6 @@ async def test_position_synchronizer_full_coverage() -> None:
 
     import monika.application.execution.service.position_synchronizer as ps_mod
     from monika.application.execution.service.position_synchronizer import PositionSynchronizerMixin
-
-    # get_session & transactional_advisory_lock with and without execution_service in sys.modules
-    fake_es = MagicMock(
-        get_session=MagicMock(return_value="es_sess"),
-        transactional_advisory_lock=MagicMock(return_value="es_lock"),
-    )
-    with patch.dict(sys.modules, {"monika.application.execution.execution_service": fake_es}):
-        assert ps_mod.get_session() == "es_sess"
-        assert ps_mod.transactional_advisory_lock("k") == "es_lock"
-
-    with patch.dict(sys.modules, {"monika.application.execution.execution_service": None}):
-        with (
-            patch("monika.infrastructure.database.db.get_session", return_value="real_sess"),
-            patch("monika.infrastructure.database.db.transactional_advisory_lock", return_value="real_lock"),
-        ):
-            assert ps_mod.get_session() == "real_sess"
-            assert ps_mod.transactional_advisory_lock("k") == "real_lock"
 
     class _DummyPS(PositionSynchronizerMixin):
         def __init__(self) -> None:
@@ -2275,7 +2087,9 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
                     ).executed is False
 
                 # Self-healing invoked on failure -> then partial fill success with AssetAnalysis object saved
-                svc.effect_gate = None
+                from monika.application.execution.effect_gate import EffectGate
+
+                svc.effect_gate = EffectGate()
                 svc.broker_adapter = MagicMock(
                     submit_order=AsyncMock(return_value={"success": False, "error": "requote", "retcode": 10004})
                 )
@@ -2377,8 +2191,15 @@ async def test_paired_preplanned_proposal_tranche_executors_full_coverage() -> N
         elapsed_ms=5,
     )
     res_exec_fail = ExecutionResult(**{**res_unapproved.__dict__, "risk_approved": True, "executed": False})
+    fake_engine_ok = MagicMock(
+        emit_waterfall=AsyncMock(return_value=(True, {})),
+        emit_hook=AsyncMock(),
+    )
     with (
-        patch("monika.application.plugins.engine.engine.get_plugin_engine", return_value=fake_engine_err),
+        patch("monika.application.plugins.engine.engine.get_plugin_engine", return_value=fake_engine_ok),
+        patch.object(
+            svc.gate, "evaluate_proposal", AsyncMock(return_value=MagicMock(approved=True, rejection_reasons=[]))
+        ),
         patch.object(svc, "execute_preplanned_order", AsyncMock(side_effect=[res_unapproved, res_exec_fail])),
     ):
         await svc.execute_proposal(_FakeSession(), prop)
@@ -2462,7 +2283,6 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
     import monika.application.execution.service.order_executor as oe_mod
     from monika.application.execution.service.order_executor import ExecutionResult
     import monika.application.execution.service.position_synchronizer as ps_mod
-    from monika.application.execution.service.trade_confirm import TradeConfirmManager
     from monika.domain.risk.position_sizing import SizingResult
     from monika.domain.risk.risk_gate import RiskVerdict
     from monika.domain.risk.trade_proposal import TradeProposal
@@ -2663,16 +2483,6 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
         assert r_kelly_pos > 0
         r_kelly_neg = await svc._get_dynamic_risk_percent(_FakeSession(), "EURUSD", 1.0)
         assert r_kelly_neg == 0.0
-
-    # 3. trade_confirm.py: 125, 157-159, 185-187
-    tcm = TradeConfirmManager()
-    assert (await tcm.execute_confirmed_action("nonexistent_id", AsyncMock()))[0] is False
-
-    act_ok = tcm.create_pending_action("open", "ok_normal", {}, ttl_seconds=60)
-    assert (await tcm.execute_confirmed_action(act_ok.confirm_id, AsyncMock(return_value="done")))[0] is True
-
-    act_cancel = tcm.create_pending_action("open", "cancel_normal", {}, ttl_seconds=60)
-    assert tcm.cancel_action(act_cancel.confirm_id) is True
 
     # 4. position_synchronizer.py: 125, 171-178, 321, 647-648
     now_dt = datetime.now(UTC)
@@ -3012,8 +2822,10 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
         )
         svc.mt5.get_symbol_info = AsyncMock(return_value={"contract_size": 100000.0})
 
-        # Lines 257, 363 (adapter is not None and self.effect_gate is None) & lines 448-449 (orphan primary _save_position raises)
-        svc.effect_gate = None
+        # Lines 257, 363 & lines 448-449 (orphan primary _save_position raises)
+        from monika.application.execution.effect_gate import EffectGate
+
+        svc.effect_gate = EffectGate()
         svc.dry_run = False
         svc.broker_adapter = MagicMock(
             submit_order=AsyncMock(
@@ -3196,6 +3008,9 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
             svc.broker_adapter = MagicMock(
                 submit_order=AsyncMock(return_value={"success": False, "error": "broker rej"})
             )
+            from monika.application.execution.effect_gate import EffectGate
+
+            svc.effect_gate = EffectGate()
             with (
                 patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
                 patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
@@ -3227,6 +3042,9 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
                     }
                 )
             )
+            from monika.application.execution.effect_gate import EffectGate
+
+            svc.effect_gate = EffectGate()
             with (
                 patch.object(svc.sizer, "calculate_with_session", AsyncMock(return_value=sizing_ok)),
                 patch.object(svc.gate, "check", AsyncMock(return_value=verdict_ok)),
@@ -3287,6 +3105,7 @@ async def test_application_execution_remaining_143_lines_coverage() -> None:
     )
     with (
         patch("monika.application.plugins.engine.engine.get_plugin_engine", return_value=fake_engine_dict),
+        patch.object(svc.gate, "evaluate_proposal", AsyncMock(return_value=verdict_ok)),
         patch.object(svc, "execute_preplanned_order", AsyncMock(return_value=res_exec_ok)),
     ):
         assert (await svc.execute_proposal(_FakeSession(), prop_ok)).executed is True

@@ -9,7 +9,7 @@ import pytest
 
 from monika.application.skills.skills_guard import SkillsGuard
 from monika.application.skills.skills_hub import SkillsHub
-from monika.application.skills.continuous_learning import ContinuousLearner, handle_learn_skill, LearnSkillInput
+from monika.application.skills.skill_manager import SkillManager
 from monika.application.analysis.tools.domain.todo_tool import handle_manage_todo, TodoActionInput, TodoTracker
 from monika.application.analysis.tools.domain.cron_tool import handle_manage_cron, CronActionInput, CronRegistry
 
@@ -110,28 +110,28 @@ async def test_cron_tool_workflow():
 
 
 @pytest.mark.asyncio
-async def test_continuous_learner():
+async def test_continuous_learner(monkeypatch):
     with tempfile.TemporaryDirectory() as tmpdir:
-        # Temporarily redirect crystallized dir for isolated test
-        orig_cwd = os.getcwd()
-        try:
-            os.chdir(tmpdir)
-            ok, msg, path = ContinuousLearner.distill_and_crystallize(
-                skill_name="mt5_slippage_defense",
-                description="Handling broker requotes during high NFP volatility",
-                problem="Broker returns 10004 REQUOTE error on market order during news spike.",
-                solution="Switch to IOC (Immediate or Cancel) with 5 pips deviation tolerance or place pending stop order.",
-                category="crystallized",
-                base_dir=tmpdir,
-            )
-            assert ok is True
-            assert os.path.exists(path)
+        from monika.application.skills import skill_manager as sm_mod
 
-            with open(path, "r", encoding="utf-8") as f:
-                content = f.read()
+        monkeypatch.setattr(sm_mod, "get_runtime_skills_dir", lambda: sm_mod.Path(tmpdir))
+        mgr = SkillManager(base_dir=tmpdir, skills_hub=SkillsHub(search_directories=[tmpdir]))
+        ok, msg = mgr.create_crystallized_skill(
+            skill_name="mt5_slippage_defense",
+            description="Handling broker requotes during high NFP volatility",
+            problem_or_mistake="Broker returns 10004 REQUOTE error on market order during news spike.",
+            solution_procedure="Switch to IOC (Immediate or Cancel) with 5 pips deviation tolerance or place pending stop order.",
+        )
+        assert ok is True
+        mgr.hot_reload()
+        info = mgr.get_skill_info("mt5_slippage_defense")
+        assert info is not None
+        path = info["path"]
+        assert os.path.exists(path)
 
-            assert "mt5_slippage_defense" in content
-            assert "Broker returns 10004 REQUOTE" in content
-            assert "deviation tolerance" in content
-        finally:
-            os.chdir(orig_cwd)
+        with open(path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        assert "mt5_slippage_defense" in content
+        assert "Broker returns 10004 REQUOTE" in content
+        assert "deviation tolerance" in content

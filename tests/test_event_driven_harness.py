@@ -531,7 +531,8 @@ class TestSchedulerEventBusIntegration:
                 }
             }
         }
-        manager = TrailingStopManager(settings)
+        mock_cache = MagicMock(is_fresh=MagicMock(return_value=False), ensure_fresh=AsyncMock())
+        manager = TrailingStopManager(settings, state_cache=mock_cache)
 
         # Mock position and session
         mock_pos = MagicMock()
@@ -567,7 +568,8 @@ class TestSchedulerEventBusIntegration:
         """Verify PositionGuardian triggers liquidation if kill_switch is active when tick arrives."""
         settings = {"trading": {"position_guardian": {"enabled": True}}}
         mock_exec = AsyncMock()
-        guardian = PositionGuardian(settings, execution_service=mock_exec)
+        mock_cache = MagicMock(is_fresh=MagicMock(return_value=False), ensure_fresh=AsyncMock())
+        guardian = PositionGuardian(settings, execution_service=mock_exec, state_cache=mock_cache)
 
         mock_cfg = MagicMock()
         mock_cfg.value = "true"
@@ -590,7 +592,8 @@ class TestSchedulerEventBusIntegration:
         """Verify PositionGuardian debounces kill_switch across multiple ticks and re-arms on reset."""
         settings = {"trading": {"position_guardian": {"enabled": True}}}
         mock_exec = AsyncMock()
-        guardian = PositionGuardian(settings, execution_service=mock_exec)
+        mock_cache = MagicMock(is_fresh=MagicMock(return_value=False), ensure_fresh=AsyncMock())
+        guardian = PositionGuardian(settings, execution_service=mock_exec, state_cache=mock_cache)
 
         mock_cfg = MagicMock()
         mock_cfg.value = "true"
@@ -636,7 +639,8 @@ class TestSchedulerEventBusIntegration:
         """Verify check_and_protect only triggers kill_switch once until reset."""
         settings = {"trading": {"position_guardian": {"enabled": True}}}
         mock_exec = AsyncMock()
-        guardian = PositionGuardian(settings, execution_service=mock_exec)
+        mock_cache = MagicMock(is_fresh=MagicMock(return_value=False), ensure_fresh=AsyncMock())
+        guardian = PositionGuardian(settings, execution_service=mock_exec, state_cache=mock_cache)
 
         mock_cfg = MagicMock()
         mock_cfg.value = "true"
@@ -1090,6 +1094,7 @@ class TestEventDrivenHarnessEdgeCases:
         settings = {"trading": {"trailing_stop": {"enabled": True}}}
         mock_cache = MagicMock()
         mock_cache.is_fresh.return_value = False
+        mock_cache.ensure_fresh = AsyncMock()
         manager = TrailingStopManager(settings, state_cache=mock_cache)
         manager._check_position = AsyncMock(return_value=None)
 

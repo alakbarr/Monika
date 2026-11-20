@@ -131,7 +131,7 @@ def test_unified_cron_registration_and_at_most_once(temp_cron_db):
 
 
 def test_unified_cron_zero_cost_token_suppression(temp_cron_db):
-    engine = UnifiedCronEngine(db_path=temp_cron_db)
+    engine = UnifiedCronEngine(db_path=temp_cron_db, settings={"cron": {"allow_shell_execution": True}})
     executed_prompts = []
 
     engine.register_execution_callback(lambda j: executed_prompts.append(j.prompt))

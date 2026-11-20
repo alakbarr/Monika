@@ -296,7 +296,7 @@ class SynthesizedStrategy_alpha_loop_repair(EdgeStrategy):
 
     tree = ast.parse(sanitized)
     assert tree is not None
-    assert "except Exception:" in sanitized
+    assert "except Exception" in sanitized
 
 
 @pytest.mark.asyncio

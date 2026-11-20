@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 from tests.conftest import create_mock_async_session
 from monika.interfaces.dashboard.api import app, set_dashboard_dependencies
 from monika.interfaces.dashboard.rbac import Role
-from monika.application.execution.service.trade_confirm import TradeConfirmManager
 from monika.domain.risk.approval_hub import ApprovalHub
 from monika.interfaces.telegram.bot import TelegramBot
 
@@ -60,52 +59,34 @@ def test_backtest_rbac_protection(client):
 
 @pytest.mark.asyncio
 async def test_trade_confirm_approval_hub_synchronization():
-    """Verify bidirectional synchronization between TradeConfirmManager and ApprovalHub."""
+    """Verify ApprovalHub request creation, rejection, and one-shot approval."""
     hub = ApprovalHub.get_instance()
-    manager = TradeConfirmManager()
-
-    # Clear prior state
     hub._requests.clear()
-    manager._pending_actions.clear()
 
-    # 1. Create pending action in manager -> should register in ApprovalHub
-    action = manager.create_pending_action(
-        action_type="place_order",
-        description="Test buy 0.1 lots EURUSD",
-        payload={"symbol": "EURUSD", "volume": 0.1, "direction": "BUY"},
+    req = hub.create_request(
+        request_id="req_place_1",
+        action="PLACE_ORDER",
+        symbol="EURUSD",
+        details={"symbol": "EURUSD", "volume": 0.1, "direction": "BUY"},
         ttl_seconds=60.0,
-        channel_origin="telegram",
     )
-    cid = action.confirm_id
-    assert cid in hub._requests
-    hub_req = hub._requests[cid]
-    assert hub_req.status == "pending"
-    assert hub_req.symbol == "EURUSD"
-    assert hub_req.action == "PLACE_ORDER"
+    assert req.request_id in hub._requests
+    assert req.status == "pending"
 
-    # 2. Cancel action in manager -> should mark rejected in ApprovalHub
-    cancelled = manager.cancel_action(cid)
-    assert cancelled is True
-    assert hub_req.status == "rejected"
-    assert "Cancelled" in (hub_req.rejection_reason or "")
+    ok_rej, _ = await hub.reject(req.request_id, operator="user", reason="Cancelled")
+    assert ok_rej is True
+    assert req.status == "rejected"
 
-    # 3. Create another action and execute -> should mark approved in ApprovalHub
-    action2 = manager.create_pending_action(
-        action_type="close_position",
-        description="Close position 12345",
-        payload={"ticket": 12345, "symbol": "GBPUSD"},
+    req2 = hub.create_request(
+        request_id="req_close_2",
+        action="CLOSE_POSITION",
+        symbol="GBPUSD",
+        details={"ticket": 12345, "symbol": "GBPUSD"},
         ttl_seconds=60.0,
-        channel_origin="dashboard",
     )
-    cid2 = action2.confirm_id
-    assert cid2 in hub._requests
-
-    async def mock_handler(payload):
-        return {"ticket": payload["ticket"], "closed": True}
-
-    ok, msg, res = await manager.execute_confirmed_action(cid2, mock_handler)
-    assert ok is True
-    assert hub._requests[cid2].status == "approved"
+    ok_app, _ = await hub.approve(req2.request_id, operator="dashboard")
+    assert ok_app is True
+    assert req2.status == "approved"
 
 
 def test_telegram_dead_commands_registered():

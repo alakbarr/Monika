@@ -38,6 +38,8 @@ async def test_paper_trading_broker_plugin():
     order.symbol = "EURUSD"
     order.direction = "buy"
     order.volume = 0.5
+    order.requested_volume = 0.5
+    order.lots = 0.5
     order.entry_price = 1.0952
     order.sl = 1.0900
     order.tp = 1.1050

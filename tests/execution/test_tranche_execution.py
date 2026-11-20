@@ -111,11 +111,18 @@ async def test_tranche_order_success(base_analysis, mock_session):
 @pytest.mark.asyncio
 async def test_tranche_order_leg1_failure(base_analysis, mock_session):
     """Verify Leg 1 failure rejects order, halts, and does not submit Leg 2."""
-    settings = {"execution": {}}
+    settings = {"execution": {"max_spread_multiplier": {"EURUSD": 10.0}}}
     mock_adapter = AsyncMock()
     mock_adapter.submit_order = AsyncMock(return_value={"success": False, "error": "Insufficient margin"})
 
-    executor = DummyExecutor(settings, broker_adapter=mock_adapter)
+    async def _mock_admit(fn, **kw):
+        res = fn()
+        return await res if asyncio.iscoroutine(res) else res
+
+    mock_effect_gate = AsyncMock()
+    mock_effect_gate.admit = AsyncMock(side_effect=_mock_admit)
+
+    executor = DummyExecutor(settings, broker_adapter=mock_adapter, effect_gate=mock_effect_gate)
     executor.sizer.calculate_with_session = AsyncMock(return_value=make_mock_sizing(0.20))
     executor.gate.check = AsyncMock(return_value=MagicMock(approved=True))
 
@@ -130,7 +137,7 @@ async def test_tranche_order_leg1_failure(base_analysis, mock_session):
 @pytest.mark.asyncio
 async def test_tranche_order_leg2_failure_rollback_success(base_analysis, mock_session):
     """Verify Leg 2 failure triggers Leg 1 rollback close via broker adapter."""
-    settings = {"execution": {}}
+    settings = {"execution": {"max_spread_multiplier": {"EURUSD": 10.0}}}
     mock_adapter = AsyncMock()
     mock_adapter.submit_order = AsyncMock(
         side_effect=[
@@ -140,7 +147,14 @@ async def test_tranche_order_leg2_failure_rollback_success(base_analysis, mock_s
     )
     mock_adapter.close_position = AsyncMock(return_value={"success": True})
 
-    executor = DummyExecutor(settings, broker_adapter=mock_adapter)
+    async def _mock_admit(fn, **kw):
+        res = fn()
+        return await res if asyncio.iscoroutine(res) else res
+
+    mock_effect_gate = AsyncMock()
+    mock_effect_gate.admit = AsyncMock(side_effect=_mock_admit)
+
+    executor = DummyExecutor(settings, broker_adapter=mock_adapter, effect_gate=mock_effect_gate)
     executor.sizer.calculate_with_session = AsyncMock(return_value=make_mock_sizing(0.20))
     executor.gate.check = AsyncMock(return_value=MagicMock(approved=True))
 
@@ -155,7 +169,7 @@ async def test_tranche_order_leg2_failure_rollback_success(base_analysis, mock_s
 @pytest.mark.asyncio
 async def test_tranche_order_leg2_failure_rollback_failed_persists_orphan(base_analysis, mock_session):
     """Verify Leg 2 failure with failed Leg 1 rollback persists orphan record with status 'orphan_pending_close'."""
-    settings = {"execution": {}}
+    settings = {"execution": {"max_spread_multiplier": {"EURUSD": 10.0}}}
     mock_adapter = AsyncMock()
     mock_adapter.submit_order = AsyncMock(
         side_effect=[
@@ -165,13 +179,20 @@ async def test_tranche_order_leg2_failure_rollback_failed_persists_orphan(base_a
     )
     mock_adapter.close_position = AsyncMock(return_value={"success": False, "error": "Terminal disconnected"})
 
+    async def _mock_admit(fn, **kw):
+        res = fn()
+        return await res if asyncio.iscoroutine(res) else res
+
+    mock_effect_gate = AsyncMock()
+    mock_effect_gate.admit = AsyncMock(side_effect=_mock_admit)
+
     orphan_pos = MagicMock(spec=Position)
     orphan_pos.status = "open"
     mock_exec = MagicMock()
     mock_exec.scalar_one_or_none.return_value = orphan_pos
     mock_session.execute = AsyncMock(return_value=mock_exec)
 
-    executor = DummyExecutor(settings, broker_adapter=mock_adapter)
+    executor = DummyExecutor(settings, broker_adapter=mock_adapter, effect_gate=mock_effect_gate)
     executor.sizer.calculate_with_session = AsyncMock(return_value=make_mock_sizing(0.20))
     executor.gate.check = AsyncMock(return_value=MagicMock(approved=True))
 

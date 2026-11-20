@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from monika.application.scheduler.cron_nlp_parser import parse_natural_schedule
-from monika.application.scheduler.detached_cron_worker import DetachedCronWorker
+from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine
 
 
 # ==============================================================================
@@ -130,58 +130,36 @@ def test_unified_cron_deactivates_legacy_unparseable_due_job(tmp_path):
 async def test_detached_cron_worker_lifecycle_and_execution():
     with tempfile.TemporaryDirectory() as tmp_dir:
         db_path = Path(tmp_dir) / "test_deliveries.db"
-        worker = DetachedCronWorker(db_path)
+        engine = UnifiedCronEngine(db_path=str(db_path))
 
-        # Register a mock job handler
         execution_log = []
 
-        def mock_macro_digest(payload: dict) -> str:
-            msg = f"Generated macro brief for {payload.get('symbol', 'ALL')}"
-            execution_log.append(msg)
-            return msg
+        def mock_macro_digest(job) -> None:
+            execution_log.append(f"Generated macro brief for {job.job_id}")
 
-        worker.register_handler("macro_digest", mock_macro_digest)
+        engine.register_execution_callback(mock_macro_digest)
 
-        # 1. Add job
-        job_info = worker.add_job(
+        job = engine.register_job(
             job_id="job_macro_morning",
-            name="Morning Macro Briefing",
-            schedule_text="every 60 seconds",
-            handler_name="macro_digest",
-            payload={"symbol": "XAUUSD"},
-            target_platform="telegram",
-            target_channel="admin_chat",
+            schedule_expression="every 60 seconds",
+            prompt="Generate macro brief for XAUUSD",
+            target_delivery="telegram",
         )
-        assert job_info["job_id"] == "job_macro_morning"
+        assert job.job_id == "job_macro_morning"
 
-        # 2. List jobs
-        jobs = worker.list_jobs()
-        assert len(jobs) == 1
-        assert jobs[0]["name"] == "Morning Macro Briefing"
-        assert jobs[0]["handler_name"] == "macro_digest"
+        jobs = engine.list_jobs()
+        assert any(j.job_id == "job_macro_morning" for j in jobs)
 
-        # 3. Execute immediately
-        success, output = await worker.execute_job_now("job_macro_morning")
-        assert success
-        assert "Generated macro brief for XAUUSD" in output
-        assert len(execution_log) == 1
+        import sqlite3
+        import time
 
-        # Verify deliveries ledger record
-        conn = worker.get_connection()
-        cursor = conn.execute("SELECT * FROM job_deliveries WHERE job_id = 'job_macro_morning';")
-        deliveries = cursor.fetchall()
-        assert len(deliveries) == 1
-        assert deliveries[0]["status"] == "success"
-        assert "Generated macro brief" in deliveries[0]["output_text"]
+        conn = sqlite3.connect(str(db_path))
+        conn.execute("UPDATE cron_jobs SET next_run_at = ? WHERE job_id = 'job_macro_morning'", (time.time() - 10,))
+        conn.commit()
         conn.close()
 
-        # 4. Remove job
-        assert worker.remove_job("job_macro_morning")
-        assert len(worker.list_jobs()) == 0
+        engine._evaluate_due_jobs()
+        assert len(execution_log) == 1
 
-        # 5. Start and stop worker loop cleanly
-        await worker.start()
-        assert worker._running
-        await asyncio.sleep(0.05)
-        await worker.stop()
-        assert not worker._running
+        assert engine.unregister_job("job_macro_morning")
+        engine.close()

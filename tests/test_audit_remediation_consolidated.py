@@ -32,12 +32,12 @@ async def test_adhoc_scheduler_proxy_interface():
     from monika.application.agent.agent_loop import AdHocSchedulerProxy
 
     proxy = AdHocSchedulerProxy(settings={}, symbols=["EURUSD"], dry_run=True)
-    should_skip, reason = await proxy._should_skip_full_cycle()
-    assert should_skip is False
+    assert proxy.dry_run is True
+    assert proxy.asset_universe == ["EURUSD"]
     assert hasattr(proxy, "_stage1_consecutive_failures")
     assert hasattr(proxy, "_max_stage1_failures_before_alert")
-    stats = await proxy._get_symbol_paper_stats(None, "EURUSD")
-    assert isinstance(stats, dict)
+    assert proxy._risk_gate is not None
+    assert proxy._execution_service is not None
 
 
 def test_valid_order_transitions_submitted_to_expired():

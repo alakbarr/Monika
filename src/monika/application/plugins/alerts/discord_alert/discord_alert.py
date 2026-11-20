@@ -58,15 +58,15 @@ async def async_dispatch_discord_alert(args: Dict[str, Any]) -> Dict[str, Any]:
         try:
             from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
-            async with HttpClientFactory.create_session(timeout_seconds=10.0) as session:
-                async with session.post(
-                    url_str,
-                    json={"content": f"**[{level}]** {message}"},
-                    headers={"User-Agent": "Monika-TradingAgent/1.0"},
-                ) as resp:
-                    result["http_status"] = resp.status
-                    if resp.status >= 400:
-                        result["status"] = "failed"
+            session = await HttpClientFactory.get_instance().get_public_session()
+            async with session.post(
+                url_str,
+                json={"content": f"**[{level}]** {message}"},
+                headers={"User-Agent": "Monika-TradingAgent/1.0"},
+            ) as resp:
+                result["http_status"] = resp.status
+                if resp.status >= 400:
+                    result["status"] = "failed"
         except Exception as e:
             result["status"] = "failed"
             result["error"] = str(e)

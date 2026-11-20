@@ -353,20 +353,20 @@ async def test_cw5_graceful_shutdown_order():
 # 9. CW-6: Release Single Instance Lock
 # ------------------------------------------------------------------------------
 def test_cw6_pid_lock_release_helper(tmp_path):
-    import monika.application.main as main_mod
+    import monika.application.orchestrator.entrypoints as ep_mod
 
     test_lock_file = str(tmp_path / "trading_agent.pid")
     with open(test_lock_file, "w") as f:
         f.write(str(os.getpid()))
 
-    original_pid_file = main_mod.PID_FILE
+    original_pid_file = ep_mod.PID_FILE
     try:
-        main_mod.PID_FILE = test_lock_file
+        ep_mod.PID_FILE = test_lock_file
         assert os.path.exists(test_lock_file)
-        main_mod.release_single_instance_lock()
+        ep_mod.release_single_instance_lock()
         assert not os.path.exists(test_lock_file)
     finally:
-        main_mod.PID_FILE = original_pid_file
+        ep_mod.PID_FILE = original_pid_file
 
 
 # ------------------------------------------------------------------------------
@@ -490,7 +490,7 @@ def test_m8_prune_executed_analysis_ids_ttl_and_resilience():
     import monika.application.execution.service.order_executor as oe
 
     now = time.time()
-    oe._LAST_CLEANUP_TIME = 0.0  # Force cleanup check
+    oe.AnalysisPrunerState.set_last_cleanup_time(0.0)  # Force cleanup check
 
     _EXECUTED_ANALYSIS_IDS.clear()
     _EXECUTED_ANALYSIS_IDS[101] = now - 90000.0  # Expired (> 24h)

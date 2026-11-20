@@ -192,7 +192,9 @@ class TradingService:
         rr_ratio = (est_reward / est_risk) if est_risk > 0 else 0.0
         margin_est = (entry_price * volume * contract_size) / 100.0  # Standard 1:100 leverage estimate
 
-        token = cls.generate_preview_token(sym, act, volume, expires_at)
+        token = cls.generate_preview_token(
+            sym, act, volume, expires_at, price=entry_price, stop_loss=stop_loss, take_profit=take_profit
+        )
 
         return OrderPreviewResult(
             symbol=sym,
@@ -451,6 +453,14 @@ class TradingService:
                 )
             else:
                 # Live broker execution through broker_adapter with strict fail-closed assertions
+                if broker_adapter is None:
+                    return TradeExecutionResult(
+                        success=False,
+                        symbol=sym,
+                        action=act,
+                        volume=volume,
+                        error_message="Live broker adapter unavailable.",
+                    )
                 try:
                     live_res = await broker_adapter.place_order(
                         symbol=sym,

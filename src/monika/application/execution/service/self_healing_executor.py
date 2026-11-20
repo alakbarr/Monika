@@ -85,34 +85,38 @@ class MT5SelfHealingExecutor:
 
     async def _fetch_symbol_spec(self, symbol: str) -> Optional[Any]:
         """Fetch symbol specification via broker_adapter or mt5_client without blocking."""
+        import inspect
+
         getter = getattr(self.broker_adapter, "get_symbol_info", None)
         if callable(getter):
             res = getter(symbol)
-            if hasattr(res, "__await__"):
+            if inspect.isawaitable(res):
                 return await res
             return res
         if self.mt5_client is not None:
             client_getter = getattr(self.mt5_client, "get_symbol_info", None)
             if callable(client_getter):
                 res = client_getter(symbol)
-                if hasattr(res, "__await__"):
+                if inspect.isawaitable(res):
                     return await res
                 return res
         return None
 
     async def _fetch_tick(self, symbol: str) -> Optional[Any]:
         """Fetch latest tick via broker_adapter or mt5_client without blocking."""
+        import inspect
+
         getter = getattr(self.broker_adapter, "get_tick", None)
         if callable(getter):
             res = getter(symbol)
-            if hasattr(res, "__await__"):
+            if inspect.isawaitable(res):
                 return await res
             return res
         if self.mt5_client is not None:
             client_getter = getattr(self.mt5_client, "get_tick", None)
             if callable(client_getter):
                 res = client_getter(symbol)
-                if hasattr(res, "__await__"):
+                if inspect.isawaitable(res):
                     return await res
                 return res
         return None

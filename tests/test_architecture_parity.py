@@ -728,18 +728,17 @@ def test_pr7c_identity_and_parity():
 
     assert shim_bts.TASKS is canon_bts.TASKS
 
-    # 2. Plugins & Plugin Kernel
-    import monika.application.plugins.kernel as shim_pk
-    import monika.application.plugins.kernel as canon_pk
+    # 2. Plugins & Plugin Engine
+    import monika.application.plugins.engine as shim_pe
+    import monika.application.plugins.engine.engine as canon_pe
 
-    assert shim_pk.TradingPlugin is canon_pk.TradingPlugin
-    assert shim_pk.PluginEngine is canon_pk.PluginEngine
+    assert shim_pe.TradingPlugin is canon_pe.TradingPlugin
+    assert shim_pe.PluginEngine is canon_pe.PluginEngine
 
-    import monika.application.plugins.loader as shim_pl
-    import monika.application.plugins.loader as canon_pl
+    import monika.application.plugins.manifest as canon_pm
 
-    assert shim_pl.PluginLoader is canon_pl.PluginLoader
-    assert shim_pl.topological_sort_plugins is canon_pl.topological_sort_plugins
+    assert hasattr(canon_pm, "PluginManifest")
+    assert hasattr(canon_pm, "load_manifest_file")
 
     # 3. Entrypoints & Services
     import monika.application.bootstrap as shim_boot
@@ -823,11 +822,11 @@ def test_pr7d_identity_and_parity():
 
     assert shim_coco.compute_brief_price_divergence is canon_coco.compute_brief_price_divergence
 
-    # 11. Application Plugins Manager
-    import monika.application.plugins.manager.manager as shim_pm
-    import monika.application.plugins.manager.manager as canon_pm
+    # 11. Application Plugins Engine
+    import monika.application.plugins as shim_pm
+    import monika.application.plugins.engine.engine as canon_pm
 
-    assert shim_pm.PluginManager is canon_pm.PluginManager
+    assert shim_pm.PluginEngine is canon_pm.PluginEngine
 
     # 12. Application Scheduler
     import monika.application.scheduler.wall_clock as shim_wc

@@ -1,11 +1,11 @@
 """
-Unit tests for skill usage tracker and curator lifecycle transitions.
+Unit tests for skill usage tracker and SkillManager protected/archival lifecycle.
 """
 
-from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from monika.application.skills.usage_tracker import SkillUsageTracker
-from monika.application.skills.curator import SkillCurator
+from monika.application.skills.skill_manager import SkillManager
+from monika.application.skills.skills_hub import SkillsHub
 
 
 def test_usage_tracker(tmp_path: Path):
@@ -22,32 +22,25 @@ def test_usage_tracker(tmp_path: Path):
 
 
 def test_skill_curator_transitions(tmp_path: Path):
-    curator = SkillCurator(skills_dir=tmp_path, stale_days=14, archive_days=30)
+    (tmp_path / "trading" / "smc_ict_playbook").mkdir(parents=True)
+    (tmp_path / "trading" / "smc_ict_playbook" / "SKILL.md").write_text(
+        "---\nname: smc_ict_playbook\ndescription: SMC\n---\n# SMC\n", encoding="utf-8"
+    )
+    (tmp_path / "general" / "idle_strategy").mkdir(parents=True)
+    (tmp_path / "general" / "idle_strategy" / "SKILL.md").write_text(
+        "---\nname: idle_strategy\ndescription: Idle\n---\n# Idle\n", encoding="utf-8"
+    )
 
-    # 1. Protected skill -> should remain active even if very old
-    protected = tmp_path / "smc_ict_playbook.md"
-    protected.write_text("# SMC\n", encoding="utf-8")
-    old_time = datetime.now(timezone.utc) - timedelta(days=60)
-    SkillUsageTracker.save(protected, {"created_at": old_time.isoformat(), "last_used_at": old_time.isoformat()})
+    hub = SkillsHub(search_directories=[str(tmp_path)])
+    manager = SkillManager(base_dir=tmp_path, skills_hub=hub)
 
-    # 2. Stale skill (20 days idle) -> stale
-    stale = tmp_path / "stale_setup.md"
-    stale.write_text("# Stale\n", encoding="utf-8")
-    stale_time = datetime.now(timezone.utc) - timedelta(days=20)
-    SkillUsageTracker.save(stale, {"created_at": stale_time.isoformat(), "last_used_at": stale_time.isoformat()})
+    # 1. Protected skill -> refuses deletion/archival
+    ok_prot, _ = manager.delete_skill("smc_ict_playbook", force=False)
+    assert ok_prot is False
+    assert (tmp_path / "trading" / "smc_ict_playbook" / "SKILL.md").exists()
 
-    # 3. Idle skill (45 days idle) -> archived
-    idle = tmp_path / "idle_strategy.md"
-    idle.write_text("# Idle\n", encoding="utf-8")
-    idle_time = datetime.now(timezone.utc) - timedelta(days=45)
-    SkillUsageTracker.save(idle, {"created_at": idle_time.isoformat(), "last_used_at": idle_time.isoformat()})
-
-    report = curator.apply_lifecycle_transitions()
-
-    assert "smc_ict_playbook" in report["active"]
-    assert "stale_setup" in report["stale"]
-    assert "idle_strategy" in report["archived"]
-
-    # Verify idle skill was physically moved to .archive
-    assert not idle.exists()
-    assert (tmp_path / ".archive" / "idle_strategy.md").exists()
+    # 2. Non-protected skill -> archived cleanly to .archive
+    ok_arch, _ = manager.delete_skill("idle_strategy", archive_instead=True)
+    assert ok_arch is True
+    assert not (tmp_path / "general" / "idle_strategy").exists()
+    assert len(list((tmp_path / ".archive").glob("idle_strategy_*"))) == 1

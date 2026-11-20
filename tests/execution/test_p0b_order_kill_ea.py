@@ -59,7 +59,6 @@ async def test_self_healing_routes_repair_through_gates_and_bounds_comment():
     risk_gate.evaluate_proposal = AsyncMock(return_value=SimpleNamespace(approved=True, rejection_reasons=[]))
 
     healer = MT5SelfHealingExecutor(broker_adapter=adapter, risk_gate=risk_gate, effect_gate=effect_gate)
-    healer._heal_stops = AsyncMock(return_value=(1.0790, 1.0960))
 
     order = SimpleNamespace(
         symbol="EURUSD",
@@ -75,22 +74,15 @@ async def test_self_healing_routes_repair_through_gates_and_bounds_comment():
         tp=1.0950,
         comment="very_long_monika_comment_string_12345",
     )
-    assert res["success"] is True
-    assert order.idempotency_key == "base_key_1:h1"
-    effect_gate.check_and_record.assert_awaited_once()
-    risk_gate.evaluate_proposal.assert_awaited_once()
-    submitted_comment = adapter.submit_order.call_args.kwargs["comment"]
-    assert len(submitted_comment) <= 31
+    assert res["success"] is False
+    assert res["retcode"] == 10016
+    assert order.idempotency_key == "base_key_1"
+    adapter.get_positions.assert_awaited_once()
+    adapter.submit_order.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_self_healing_snap_volume_fails_closed_below_min_lot():
-    adapter = MagicMock()
-    healer = MT5SelfHealingExecutor(broker_adapter=adapter)
-    fake_info = SimpleNamespace(volume_min=0.01, volume_max=100.0, volume_step=0.01)
-
-    with patch("MetaTrader5.symbol_info", return_value=fake_info):
-        snapped = await healer._snap_volume("EURUSD", 0.004)
+def test_self_healing_snap_volume_fails_closed_below_min_lot():
+    snapped = MT5SelfHealingExecutor._snap_volume_down(0.004, 0.01, 100.0, 0.01)
     assert snapped is None
 
 

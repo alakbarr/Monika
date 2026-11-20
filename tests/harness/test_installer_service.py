@@ -22,14 +22,21 @@ def test_validate_package_spec_valid():
         "monika-plugin-telegram",
         "monika-plugin-deepseek==1.0.0",
         "monika_plugin_crypto>=2.1.0",
-        "https://github.com/monika-harness/plugin-example.git",
-        "git+https://github.com/monika-harness/plugin-example.git@main",
-        "dist/monika_plugin_test-1.0.0-py3-none-any.whl",
     ]
     for spec in valid_specs:
         is_valid, err = validate_package_spec(spec)
         assert is_valid is True, f"Expected '{spec}' to be valid, got error: {err}"
         assert err == ""
+
+    # Arbitrary Git URLs and wheels without catalog pin/SHA-256 must fail closed
+    for unpinned in (
+        "https://github.com/monika-harness/plugin-example.git",
+        "git+https://github.com/monika-harness/plugin-example.git@main",
+        "dist/monika_plugin_test-1.0.0-py3-none-any.whl",
+    ):
+        is_valid, err = validate_package_spec(unpinned)
+        assert is_valid is False
+        assert "fail-closed" in err
 
 
 def test_validate_package_spec_malicious_rejected():

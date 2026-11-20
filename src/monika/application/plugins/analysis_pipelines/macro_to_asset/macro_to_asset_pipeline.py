@@ -159,7 +159,17 @@ class MacroToAssetPipeline(AnalysisPipelinePlugin):
                 "errors": [],
                 "should_pause": False,
             }
-            final_state = await self.graph.ainvoke(state, config={"configurable": {"scheduler": ctx}})
+            from uuid import uuid4
+
+            final_state = await self.graph.ainvoke(
+                state,
+                config={
+                    "configurable": {
+                        "scheduler": ctx,
+                        "thread_id": f"macro_to_asset_{uuid4().hex[:8]}",
+                    }
+                },
+            )
             proposals.extend(self._extract_proposals(final_state))
 
         self._proposals_generated += len(proposals)

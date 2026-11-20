@@ -7,7 +7,7 @@ import os
 import tempfile
 import pytest
 from monika.application.skills.skills_hub import SkillsHub
-from monika.application.scheduler.universal_cron_scheduler import UniversalCronScheduler, CronJob
+from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine, CronJob
 from monika.interfaces.gateway.acp_server import AcpServer
 from monika.interfaces.gateway.omnichannel_router import (
     OmnichannelRouter,
@@ -49,7 +49,7 @@ def test_skills_hub():
 def test_universal_cron_scheduler():
     with tempfile.TemporaryDirectory() as td:
         db_path = os.path.join(td, "test_cron.db")
-        scheduler = UniversalCronScheduler(db_path=db_path)
+        scheduler = UnifiedCronEngine(db_path=db_path)
 
         # Test duration parser
         now = 100000.0

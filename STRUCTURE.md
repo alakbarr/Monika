@@ -686,7 +686,6 @@ Monika/
 │       │   │   │   │   ├── analysis_executor.py
 │       │   │   │   │   ├── analysis_preflight.py
 │       │   │   │   │   ├── analysis_submission.py
-│       │   │   │   │   ├── base.py
 │       │   │   │   │   ├── paired_executor.py
 │       │   │   │   │   ├── preplanned_executor.py
 │       │   │   │   │   ├── proposal_executor.py
@@ -694,14 +693,14 @@ Monika/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── base.py
 │       │   │   │   ├── emergency_manager.py
+│       │   │   │   ├── fortress_pipeline.py
 │       │   │   │   ├── multi_account_adapter.py
 │       │   │   │   ├── order_executor.py
 │       │   │   │   ├── order_lifecycle_service.py
 │       │   │   │   ├── position_synchronizer.py
 │       │   │   │   ├── reconciliation.py
 │       │   │   │   ├── risk_evaluator.py
-│       │   │   │   ├── self_healing_executor.py
-│       │   │   │   └── trade_confirm.py
+│       │   │   │   └── self_healing_executor.py
 │       │   │   ├── __init__.py
 │       │   │   ├── broker_registry.py
 │       │   │   ├── effect_gate.py
@@ -757,7 +756,8 @@ Monika/
 │       │   │   ├── entrypoints.py
 │       │   │   ├── lifecycle.py
 │       │   │   ├── monitors.py
-│       │   │   └── recovery.py
+│       │   │   ├── recovery.py
+│       │   │   └── runtime_services.py
 │       │   ├── planning/
 │       │   │   └── session_plan.py
 │       │   ├── plugins/
@@ -785,9 +785,6 @@ Monika/
 │       │   │   │       ├── paper_plugin.py
 │       │   │   │       └── plugin.yaml
 │       │   │   ├── engine/
-│       │   │   │   ├── adapters/
-│       │   │   │   │   ├── __init__.py
-│       │   │   │   │   └── functional_adapter.py
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── context.py
 │       │   │   │   ├── contract.py
@@ -801,7 +798,6 @@ Monika/
 │       │   │   │       └── plugin.yaml
 │       │   │   ├── manager/
 │       │   │   │   ├── __init__.py
-│       │   │   │   ├── extension_loader.py
 │       │   │   │   └── manager.py
 │       │   │   ├── scrapers/
 │       │   │   │   └── example_scraper/
@@ -809,8 +805,6 @@ Monika/
 │       │   │   │       ├── example_scraper.py
 │       │   │   │       └── plugin.yaml
 │       │   │   ├── __init__.py
-│       │   │   ├── kernel.py
-│       │   │   ├── loader.py
 │       │   │   └── manifest.py
 │       │   ├── protocol/
 │       │   │   ├── __init__.py
@@ -828,7 +822,6 @@ Monika/
 │       │   │   ├── alpha_discovery_scheduler.py
 │       │   │   ├── cron_nlp_parser.py
 │       │   │   ├── cycle_scheduler.py
-│       │   │   ├── detached_cron_worker.py
 │       │   │   ├── digest_slice_scheduler.py
 │       │   │   ├── edge_strategy_runner.py
 │       │   │   ├── flash_crash_detector.py
@@ -850,7 +843,6 @@ Monika/
 │       │   │   ├── trailing_stop_manager.py
 │       │   │   ├── trigger_checker.py
 │       │   │   ├── unified_cron_engine.py
-│       │   │   ├── universal_cron_scheduler.py
 │       │   │   └── wall_clock.py
 │       │   ├── services/
 │       │   │   ├── pattern_similarity/
@@ -876,8 +868,6 @@ Monika/
 │       │   │   └── vector_factor_service.py
 │       │   ├── skills/
 │       │   │   ├── __init__.py
-│       │   │   ├── continuous_learning.py
-│       │   │   ├── curator.py
 │       │   │   ├── instruction_loader.py
 │       │   │   ├── loader.py
 │       │   │   ├── skill_manager.py
@@ -1417,6 +1407,7 @@ Monika/
 │       │   │   ├── event_publisher.py
 │       │   │   ├── execution.py
 │       │   │   ├── harness_ports.py
+│       │   │   ├── interface_ports.py
 │       │   │   ├── llm.py
 │       │   │   ├── llm_hooks.py
 │       │   │   ├── market_data.py
@@ -1447,6 +1438,7 @@ Monika/
 │       │   │   ├── approval_transport.py
 │       │   │   ├── correlation_matrix.py
 │       │   │   ├── execution_simulator.py
+│       │   │   ├── mode_resolver.py
 │       │   │   ├── portfolio_correlation_gate.py
 │       │   │   ├── portfolio_optimizer.py
 │       │   │   ├── position_math.py
@@ -1994,7 +1986,8 @@ Monika/
 │       │   │   ├── topic_manager.py
 │       │   │   ├── voice_handler.py
 │       │   │   └── voice_safety_gate.py
-│       │   └── __init__.py
+│       │   ├── __init__.py
+│       │   └── runtime_wiring.py
 │       └── __init__.py
 │   ├── public/
 │   │   ├── favicon.svg
@@ -3408,4 +3401,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 323 | **Total Tracked Files**: 3055
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3049

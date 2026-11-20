@@ -192,8 +192,8 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
             sizing_hedge.recommended_lots = hedge_lots
             if orig_lots > 0:
                 scale_factor = hedge_lots / orig_lots
-                if hasattr(sizing_hedge, "risk_amount") and sizing_hedge.risk_amount is not None:
-                    sizing_hedge.risk_amount = float(sizing_hedge.risk_amount) * scale_factor
+                if hasattr(sizing_hedge, "risk_amount_usd") and sizing_hedge.risk_amount_usd is not None:
+                    sizing_hedge.risk_amount_usd = float(sizing_hedge.risk_amount_usd) * scale_factor
                 if hasattr(sizing_hedge, "risk_percent") and sizing_hedge.risk_percent is not None:
                     sizing_hedge.risk_percent = float(sizing_hedge.risk_percent) * scale_factor
 

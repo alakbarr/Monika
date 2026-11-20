@@ -7,14 +7,14 @@ import time
 import pytest
 from pathlib import Path
 
-from monika.application.scheduler.universal_cron_scheduler import UniversalCronScheduler, CronJob
+from monika.application.scheduler.unified_cron_engine import UnifiedCronEngine, CronJob
 from monika.application.analysis.tools.domain.cron_tool import handle_manage_cron, CronActionInput
 from monika.application.analysis.tools.unified_registry import unified_tool_registry
 
 
 def test_universal_cron_anti_suicide_protection(tmp_path):
     db_file = str(tmp_path / "cron_test.db")
-    scheduler = UniversalCronScheduler(db_path=db_file)
+    scheduler = UnifiedCronEngine(db_path=db_file)
 
     # 1. Reject destructive shell command
     with pytest.raises(ValueError, match="prohibited destructive pattern"):
@@ -35,7 +35,7 @@ def test_universal_cron_anti_suicide_protection(tmp_path):
 
 def test_universal_cron_schedule_and_at_most_once(tmp_path):
     db_file = str(tmp_path / "cron_test.db")
-    scheduler = UniversalCronScheduler(db_path=db_file)
+    scheduler = UnifiedCronEngine(db_path=db_file)
 
     # Register valid job
     job = scheduler.register_job(
@@ -79,7 +79,7 @@ def test_universal_cron_schedule_and_at_most_once(tmp_path):
 
 def test_universal_cron_inactivity_watchdog(tmp_path):
     db_file = str(tmp_path / "cron_test.db")
-    scheduler = UniversalCronScheduler(db_path=db_file)
+    scheduler = UnifiedCronEngine(db_path=db_file)
 
     # Simulate a job that started 700 seconds ago
     scheduler._running_jobs["hung_job_1"] = time.time() - 700.0

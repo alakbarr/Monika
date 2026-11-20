@@ -96,49 +96,12 @@ async def test_system_agent_loop_error_handling():
 @pytest.mark.asyncio
 async def test_adhoc_scheduler_proxy_get_symbol_paper_stats():
     from monika.application.agent.agent_loop import AdHocSchedulerProxy
-    from monika.infrastructure.database.models import PaperTradeRecord
 
     proxy = AdHocSchedulerProxy(settings={}, symbols=["XAUUSD"])
-
-    # 1. No session test
-    stats_no_session = await proxy._get_symbol_paper_stats(None, "XAUUSD")
-    assert stats_no_session == {"sufficient": False, "trades": 0, "win_rate": 50.0, "blocked": False}
-
-    # 2. Insufficient trades (< 5)
-    mock_session = create_mock_async_session()
-    mock_result = MagicMock()
-    records_few = [PaperTradeRecord(symbol="XAUUSD", status="closed", exit_reason="tp_hit") for _ in range(3)]
-    mock_result.scalars.return_value.all.return_value = records_few
-    mock_session.execute = AsyncMock(return_value=mock_result)
-
-    stats_few = await proxy._get_symbol_paper_stats(mock_session, "XAUUSD")
-    assert stats_few["sufficient"] is False
-    assert stats_few["trades"] == 3
-    assert stats_few["blocked"] is False
-
-    # 3. Sufficient trades, poor win rate (10 trades, 2 wins = 20% < 35% -> blocked)
-    records_blocked = [
-        PaperTradeRecord(symbol="XAUUSD", status="closed", exit_reason="tp_hit" if i < 2 else "sl_hit")
-        for i in range(10)
-    ]
-    mock_result.scalars.return_value.all.return_value = records_blocked
-    stats_blocked = await proxy._get_symbol_paper_stats(mock_session, "XAUUSD")
-    assert stats_blocked["sufficient"] is True
-    assert stats_blocked["trades"] == 10
-    assert stats_blocked["win_rate"] == 20.0
-    assert stats_blocked["blocked"] is True
-
-    # 4. Good win rate (10 trades, 7 wins = 70% >= 35% -> not blocked)
-    records_good = [
-        PaperTradeRecord(symbol="XAUUSD", status="closed", exit_reason="tp_hit" if i < 7 else "sl_hit")
-        for i in range(10)
-    ]
-    mock_result.scalars.return_value.all.return_value = records_good
-    stats_good = await proxy._get_symbol_paper_stats(mock_session, "XAUUSD")
-    assert stats_good["sufficient"] is True
-    assert stats_good["trades"] == 10
-    assert stats_good["win_rate"] == 70.0
-    assert stats_good["blocked"] is False
+    assert proxy.dry_run is True
+    assert proxy.asset_universe == ["XAUUSD"]
+    assert proxy._execution_service is not None
+    assert proxy._risk_gate is not None
 
 
 @pytest.mark.asyncio

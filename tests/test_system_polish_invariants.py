@@ -131,8 +131,8 @@ def test_l7_credential_pool_name_disambiguation():
 
 
 def test_l8_extension_loader_no_sys_path_mutation(tmp_path):
-    """L-8: Extension loader does not modify sys.path."""
-    from monika.application.plugins.manager.extension_loader import load_single_plugin
+    """L-8: Manifest loader does not modify sys.path."""
+    from monika.application.plugins.manifest import load_manifest_file
 
     plugin_dir = tmp_path / "test_plugin"
     plugin_dir.mkdir()
@@ -140,7 +140,7 @@ def test_l8_extension_loader_no_sys_path_mutation(tmp_path):
     manifest_file.write_text("name: test_p\nenabled: true\n", encoding="utf-8")
 
     initial_sys_path = list(sys.path)
-    load_single_plugin(str(plugin_dir))
+    load_manifest_file(str(manifest_file))
     assert sys.path == initial_sys_path
 
 

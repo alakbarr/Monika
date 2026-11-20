@@ -101,6 +101,8 @@ async def test_execute_proposal_duplicate_blocked():
         def __init__(self):
             self.idempotency_guard = IdempotencyGuard()
             self.settings = {}
+            self.gate = MagicMock()
+            self.gate.evaluate_proposal = AsyncMock(return_value=MagicMock(approved=True, rejection_reasons=[]))
 
     service = MockExecutionService()
     service.execute_preplanned_order = AsyncMock(

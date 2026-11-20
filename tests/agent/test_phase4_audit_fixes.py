@@ -15,43 +15,32 @@ from monika.application.analysis.recursive_harness.prober import ScenarioBasedPr
 from monika.application.analysis.recursive_harness.tree import HarnessTree
 from monika.application.analysis.tools.domain.computer_use_tool import ComputerUseInput, handle_computer_use
 from monika.application.benchmark.prompt_evolution import GEPAEvolutionRunner
-from monika.application.skills.curator import SkillCurator
+from monika.application.skills.skill_manager import PROTECTED_SKILLS, SkillManager
 from monika.application.skills.skills_hub import SkillsHub
 from monika.application.skills.unified_runtime import UnifiedSkillsRuntime
 from monika.application.skills.usage_tracker import SkillUsageTracker
 
 
 def test_curator_protects_all_16_general_skills_and_skips_playbooks_and_references(tmp_path: Path):
-    """All 16 skills/general/* skills are protected from idle archival, and playbooks/references are untouched."""
+    """All 16 skills/general/* skills are protected in SkillManager.PROTECTED_SKILLS."""
     general_dirs = sorted(p.parent.name for p in Path("skills/general").glob("**/SKILL.md"))
     assert len(general_dirs) == 16
 
-    curator = SkillCurator(skills_dir=tmp_path, stale_days=14, archive_days=30)
-    old_time = datetime.now(timezone.utc) - timedelta(days=60)
-
     for skill_name in general_dirs:
-        folder = tmp_path / "general" / skill_name
-        folder.mkdir(parents=True, exist_ok=True)
-        skill_md = folder / "SKILL.md"
-        skill_md.write_text(f"---\nname: {skill_name}\ndescription: test\n---\n# {skill_name}\n", encoding="utf-8")
-        SkillUsageTracker.save(skill_md, {"created_at": old_time.isoformat(), "last_used_at": old_time.isoformat()})
+        normalized = skill_name.replace("-", "_")
+        assert normalized in PROTECTED_SKILLS, f"General skill '{skill_name}' missing from PROTECTED_SKILLS!"
 
-    # Linked references & playbooks must NOT be archived by SkillCurator
-    ref_file = tmp_path / "trading" / "intent-resolution" / "references" / "intent_matrix.md"
-    ref_file.parent.mkdir(parents=True, exist_ok=True)
-    ref_file.write_text("# Ref\n", encoding="utf-8")
-    pb_file = tmp_path / "trading" / "playbooks" / "eurusd_trend_playbook.md"
-    pb_file.parent.mkdir(parents=True, exist_ok=True)
-    pb_file.write_text("# Playbook\n", encoding="utf-8")
+    test_skill = "code_optimization"
+    folder = tmp_path / "general" / test_skill
+    folder.mkdir(parents=True, exist_ok=True)
+    skill_md = folder / "SKILL.md"
+    skill_md.write_text(f"---\nname: {test_skill}\ndescription: test\n---\n# {test_skill}\n", encoding="utf-8")
 
-    report = curator.apply_lifecycle_transitions()
-    for skill_name in general_dirs:
-        assert skill_name in report["active"], f"General skill '{skill_name}' was not protected!"
-        assert (tmp_path / "general" / skill_name / "SKILL.md").exists()
-
-    assert ref_file.exists()
-    assert pb_file.exists()
-    assert not (tmp_path / ".archive").exists()
+    hub = SkillsHub(search_directories=[str(tmp_path)])
+    manager = SkillManager(base_dir=tmp_path, skills_hub=hub)
+    ok, _ = manager.delete_skill(test_skill, force=False)
+    assert ok is False
+    assert skill_md.exists()
 
 
 def test_240_micro_playbooks_indexed_without_tier1_prompt_bloat():

@@ -669,7 +669,7 @@ class TestMainOrchestrationIntegration:
             patch("monika.application.scheduler.digest_slice_scheduler.DigestSliceScheduler"),
             patch("monika.application.plugins.engine.engine.PluginEngine"),
             patch("monika.application.analysis.memory.background_review.BackgroundReviewEngine"),
-            patch("monika.application.scheduler.universal_cron_scheduler.UniversalCronScheduler"),
+            patch("monika.application.scheduler.unified_cron_engine.UnifiedCronEngine"),
             patch("monika.application.scheduler.alpha_discovery_scheduler.AlphaDiscoveryScheduler"),
             patch("monika.application.scheduler.strategy_synthesis_scheduler.StrategySynthesisScheduler"),
             patch("monika.application.scheduler.playbook_curator.PlaybookCurator"),

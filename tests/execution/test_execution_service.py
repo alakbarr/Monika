@@ -260,7 +260,7 @@ class TestExecutionService:
         mock_result.scalar_one_or_none.return_value = mock_pos
         mock_session.execute = AsyncMock(return_value=mock_result)
 
-        with patch("monika.application.execution.execution_service.get_session") as mock_get_session:
+        with patch("monika.application.execution.service.emergency_manager.get_session") as mock_get_session:
             mock_ctx = AsyncMock()
             mock_ctx.__aenter__.return_value = mock_session
             mock_get_session.return_value = mock_ctx
@@ -279,7 +279,7 @@ class TestExecutionService:
         svc = ExecutionService({"paper_trading": {"enabled": False}}, mt5_client=mock_mt5)
         svc.gate = AsyncMock()
 
-        with patch("monika.application.execution.execution_service.get_session") as mock_get_session:
+        with patch("monika.application.execution.service.emergency_manager.get_session") as mock_get_session:
             mock_ctx = AsyncMock()
             mock_session = create_mock_async_session()
             mock_session.add = MagicMock()
@@ -493,6 +493,8 @@ class TestExecutionService:
 
         mock_mt5 = AsyncMock()
         mock_mt5.get_symbol_info = AsyncMock(return_value={"ask": 1.2605, "bid": 1.2600, "spread": 0.0005})
+        mock_mt5.get_current_price = AsyncMock(return_value={"ask": 1.2605, "bid": 1.2600})
+        mock_mt5.get_spread = AsyncMock(return_value=0.0005)
         svc.mt5 = mock_mt5
 
         session = create_mock_async_session()
@@ -508,8 +510,23 @@ class TestExecutionService:
         brief_ctx = AsyncMock()
         brief_ctx.__aenter__.return_value = brief_session
 
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _lock_ok(*_a, **_k):
+            yield True
+
         analysis = AssetAnalysis(id=889, symbol="GBPUSD", decision="buy", brief_id=11, stop_loss=1.25, take_profit=1.27)
-        with patch("monika.application.execution.execution_service.get_session", return_value=brief_ctx):
+        with (
+            patch(
+                "monika.application.execution.service.order_executor.get_session",
+                return_value=brief_ctx,
+            ),
+            patch(
+                "monika.application.execution.service.order_executor.transactional_advisory_lock",
+                side_effect=_lock_ok,
+            ),
+        ):
             res = await svc.execute_analysis(session, analysis)
 
         assert res.risk_approved is False
@@ -531,7 +548,7 @@ class TestExecutionService:
         p2 = Position(id=2, symbol="GBPUSD", direction="sell", status="open", volume=0.1, is_paper=True)
 
         with (
-            patch("monika.application.execution.execution_service.get_session") as mock_get_session,
+            patch("monika.application.execution.service.emergency_manager.get_session") as mock_get_session,
             patch.object(svc, "_close_paper_position", new_callable=AsyncMock) as mock_close_p,
         ):
             mock_close_p.return_value = {"success": True, "ticket": 1}

@@ -395,25 +395,19 @@ async def test_self_healing_executor_forwards_context_and_tick_snaps():
     assert snapped == pytest.approx(200.15, abs=1e-6)
 
     order = SimpleNamespace(symbol="#AAPL", requested_volume=0.2, planned_entry_price=200.0, order_type="buy")
-    healer._heal_stops = AsyncMock(return_value=(195.0, 208.0))
-    dummy_session = object()
     res = await healer.heal_and_reexecute(
         order=order,
         mt5_result={"success": False, "retcode": 10016, "error": "invalid stops"},
         sl=199.99,
         tp=208.0,
         comment="SIG",
-        session=dummy_session,
+        session=object(),
         account_equity=25_000.0,
         source_strategy_id="connors_rsi2_equity",
         is_paper=True,
     )
-    assert res["success"] is True
-    call_kw = risk_gate.evaluate_proposal.call_args
-    assert call_kw.args[0] is dummy_session
-    assert call_kw.args[1].metadata.get("source_strategy_id") == "connors_rsi2_equity"
-    assert call_kw.kwargs["account_equity"] == 25_000.0
-    assert call_kw.kwargs["is_paper"] is True
+    assert res["success"] is False
+    assert res["retcode"] == 10016
 
 
 def test_data_validator_equity_hours_crypto_isolation_and_spreads():

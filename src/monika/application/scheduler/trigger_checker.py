@@ -311,7 +311,7 @@ class TriggerChecker:
                                 dec = analysis_res.get("decision", "").lower() if isinstance(analysis_res, dict) else ""
                                 if dec in ("buy", "sell") and analysis_res.get("analysis_id"):
                                     auto_exec = bool(
-                                        (self._settings or {}).get("trading", {}).get("auto_execute", False)
+                                        (self.settings or {}).get("trading", {}).get("auto_execute", False)
                                     )
                                     if auto_exec:
                                         try:

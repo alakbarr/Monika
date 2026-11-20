@@ -4,7 +4,7 @@ from monika.infrastructure.providers.provider_failover_classifier import (
     classify_error,
 )
 from monika.infrastructure.llm.rate_limiting.streaming import StreamWriterFence
-from monika.application.plugins.manager.manager import PluginHook
+from monika.application.plugins.manifest import SUPPORTED_HOOKS
 
 
 def test_overflow_variants():
@@ -53,9 +53,8 @@ def test_stream_writer_fence():
 
 
 def test_plugin_hook_on_llm_error():
-    """Verify ON_LLM_ERROR hook exists in PluginHook."""
-    assert hasattr(PluginHook, "ON_LLM_ERROR")
-    assert PluginHook.ON_LLM_ERROR == "on_llm_error"
+    """Verify on_llm_error hook exists in SUPPORTED_HOOKS."""
+    assert "on_llm_error" in SUPPORTED_HOOKS
 
 
 def test_provider_circuit_breaker():

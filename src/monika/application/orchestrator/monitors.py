@@ -229,9 +229,13 @@ class AgentMonitorsMixin:
 
     async def _run_dashboard(self) -> None:
         """Run the FastAPI dashboard server via injected DashboardServerPort (no interface import)."""
+        import inspect
+
         dashboard_runner = self.container.get("dashboard_runner") if self.container else None
         if callable(dashboard_runner):
-            await dashboard_runner(self)
+            res = dashboard_runner(self)
+            if inspect.isawaitable(res):
+                await res
             return
         logger.debug("Dashboard runner not registered in ServiceContainer; skipping dashboard server.")
 

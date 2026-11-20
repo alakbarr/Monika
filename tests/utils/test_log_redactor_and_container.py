@@ -9,7 +9,7 @@ import os
 from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.container import ServiceContainer
 from monika.infrastructure.llm.context_compaction import spill_tool_output
-from monika.application.plugins.manager.manager import PluginManager, PluginHook
+from monika.application.plugins.engine.engine import PluginEngine
 from monika.infrastructure.credentials.credential_pool import CredentialPool
 
 
@@ -73,8 +73,9 @@ def test_i6_tool_spillover():
 
 @pytest.mark.asyncio
 async def test_m1_plugin_manager_lifecycle_hooks():
-    """M1: PluginManager emits lifecycle hooks including PRE_ORDER, POST_ORDER, ON_STARTUP."""
-    mgr = PluginManager()
+    """M1: PluginEngine emits lifecycle hooks including pre_order, on_startup."""
+    engine = PluginEngine()
+    engine.hook_manager.clear()
     events_received = []
 
     def on_startup():
@@ -83,11 +84,11 @@ async def test_m1_plugin_manager_lifecycle_hooks():
     async def pre_order(**kwargs):
         events_received.append(f"pre_order:{kwargs.get('symbol')}")
 
-    mgr.register_hook(PluginHook.ON_STARTUP, on_startup)
-    mgr.register_hook(PluginHook.PRE_ORDER, pre_order)
+    engine.register_hook("on_startup", on_startup)
+    engine.register_hook("pre_order", pre_order)
 
-    await mgr.emit(PluginHook.ON_STARTUP)
-    await mgr.emit(PluginHook.PRE_ORDER, symbol="EURUSD")
+    await engine.emit_hook("on_startup")
+    await engine.emit_hook("pre_order", symbol="EURUSD")
 
     assert events_received == ["started", "pre_order:EURUSD"]
 

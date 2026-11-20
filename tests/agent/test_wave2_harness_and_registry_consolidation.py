@@ -19,7 +19,7 @@ from monika.application.agent.harness.turn_stop_auditor import TurnStopAuditor
 from monika.application.agent.harness.unified_agent_loop import UnifiedAgentLoop
 from monika.application.analysis.tools.executor import ToolExecutor
 from monika.application.bootstrap import ensure_risk_ports_registered
-from monika.application.plugins.manager.manager import PluginHook, get_plugin_manager
+from monika.application.plugins.engine.engine import PluginEngine, get_plugin_engine
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 
 
@@ -130,7 +130,7 @@ class _FakeToolExecutor:
 
 @pytest.mark.asyncio
 async def test_pre_llm_call_repair_and_pre_tool_call_abort() -> None:
-    plugin_mgr = get_plugin_manager()
+    plugin_mgr = get_plugin_engine() or PluginEngine()
     llm_hook_seen: List[Dict[str, Any]] = []
 
     def _on_pre_llm(stage_name: str, turn: int, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> None:
@@ -141,8 +141,8 @@ async def test_pre_llm_call_repair_and_pre_tool_call_abort() -> None:
             return {"abort": True, "reason": "Blocked by policy hook"}
         return None
 
-    disposer_llm = plugin_mgr.register_hook(PluginHook.PRE_LLM_CALL, _on_pre_llm)
-    disposer_tool = plugin_mgr.register_hook(PluginHook.PRE_TOOL_CALL, _on_pre_tool)
+    disposer_llm = plugin_mgr.register_hook("pre_llm_call", _on_pre_llm)
+    disposer_tool = plugin_mgr.register_hook("pre_tool_call", _on_pre_tool)
     try:
         client = _ScriptedLLMClient(
             outcomes=[

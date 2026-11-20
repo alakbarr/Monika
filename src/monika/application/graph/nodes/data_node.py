@@ -167,8 +167,12 @@ async def fetch_data_node(state: TradingState, config: Optional[RunnableConfig] 
         logger.warning(f"News processing failed (non-fatal): {e}")
 
     # Step 2: External API Refresh
+    import inspect
+
     logger.info("[DataNode 2/8] Refreshing API data sources...")
-    summary["data_refresh"] = await scheduler._refresh_data_sources()
+    refresh_fn = getattr(scheduler, "_refresh_data_sources", None)
+    refresh_call = refresh_fn() if callable(refresh_fn) else {}
+    summary["data_refresh"] = await refresh_call if inspect.isawaitable(refresh_call) else refresh_call
 
     # Resolve target symbols respecting weekend crypto mode
     target_symbols = list(state.get("weekend_symbols_override") or state.get("symbols") or scheduler.asset_universe)

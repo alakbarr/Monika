@@ -7,7 +7,7 @@ import pytest
 from pathlib import Path
 from monika.core.primitives.turn_marker import TurnMarker, TurnMarkerManager
 from monika.interfaces.telegram.fuzzy_router import FuzzyCommandRouter, TRADING_COMMAND_REGISTRY
-from monika.application.execution.service.trade_confirm import TradeConfirmManager, PendingTradeAction
+from monika.domain.risk.approval_hub import ApprovalHub
 
 
 def test_turn_marker_lifecycle(tmp_path):
@@ -70,26 +70,18 @@ def test_fuzzy_router_matching():
 
 @pytest.mark.asyncio
 async def test_trade_confirm_pop_before_execute():
-    manager = TradeConfirmManager()
-    action = manager.create_pending_action(
-        action_type="close_position", description="Close position 123456", payload={"ticket": 123456}, ttl_seconds=10.0
+    hub = ApprovalHub.get_instance()
+    hub._requests.clear()
+    req = hub.create_request(
+        request_id="req_close_1",
+        action="CLOSE_POSITION",
+        symbol="EURUSD",
+        details={"ticket": 123456},
+        ttl_seconds=10.0,
     )
-    confirm_id = action.confirm_id
-
-    executed_payloads = []
-
-    async def _mock_handler(payload):
-        executed_payloads.append(payload)
-        return "SUCCESS"
-
-    # First execution should succeed
-    success, msg, res = await manager.execute_confirmed_action(confirm_id, _mock_handler)
-    assert success is True
-    assert res == "SUCCESS"
-    assert len(executed_payloads) == 1
-
-    # Second execution of SAME confirm_id must fail (pop-before-execute guarantee)
-    success2, msg2, res2 = await manager.execute_confirmed_action(confirm_id, _mock_handler)
-    assert success2 is False
-    assert "tidak ditemukan" in msg2
-    assert len(executed_payloads) == 1
+    ok1, _ = await hub.approve(req.request_id, operator="test")
+    assert ok1 is True
+    assert req.status == "approved"
+    # Second resolution of same request_id must fail (one-shot guarantee)
+    ok2, _ = await hub.approve(req.request_id, operator="test")
+    assert ok2 is False

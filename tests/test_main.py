@@ -202,7 +202,7 @@ class TestMain:
         agent.edge_strategy_runner.start = AsyncMock(side_effect=block_until_shutdown)
 
         with (
-            patch("monika.application.main.close_db", new_callable=AsyncMock) as mock_close_db,
+            patch("monika.application.orchestrator.lifecycle.close_db", new_callable=AsyncMock) as mock_close_db,
             patch("monika.infrastructure.database.db.get_session") as mock_get_session,
         ):
             mock_session = create_mock_async_session()
@@ -279,7 +279,7 @@ class TestMain:
         asyncio.create_task(trigger_shutdown())
 
         with (
-            patch("monika.application.main.close_db", new_callable=AsyncMock) as mock_close_db,
+            patch("monika.application.orchestrator.lifecycle.close_db", new_callable=AsyncMock) as mock_close_db,
             patch("monika.infrastructure.database.db.get_session") as mock_get_session,
         ):
             mock_session = create_mock_async_session()
@@ -354,7 +354,7 @@ class TestMain:
         mock_ctx = self._make_recovery_mock_ctx(last_cycle=last_cycle, brief=brief)
 
         with (
-            patch("monika.application.main.datetime") as mock_dt,
+            patch("monika.application.orchestrator.recovery.datetime") as mock_dt,
             patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
         ):
             mock_dt.now.return_value = simulated_now
@@ -402,7 +402,7 @@ class TestMain:
         mock_ctx = self._make_recovery_mock_ctx(last_cycle=last_cycle, brief=brief)
 
         with (
-            patch("monika.application.main.datetime") as mock_dt,
+            patch("monika.application.orchestrator.recovery.datetime") as mock_dt,
             patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
         ):
             mock_dt.now.return_value = simulated_now
@@ -450,7 +450,7 @@ class TestMain:
         mock_ctx = self._make_recovery_mock_ctx(last_cycle=last_cycle, brief=brief)
 
         with (
-            patch("monika.application.main.datetime") as mock_dt,
+            patch("monika.application.orchestrator.recovery.datetime") as mock_dt,
             patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
         ):
             mock_dt.now.return_value = simulated_now
@@ -498,7 +498,7 @@ class TestMain:
         mock_ctx = self._make_recovery_mock_ctx(last_cycle=last_cycle, brief=brief)
 
         with (
-            patch("monika.application.main.datetime") as mock_dt,
+            patch("monika.application.orchestrator.recovery.datetime") as mock_dt,
             patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
         ):
             mock_dt.now.return_value = simulated_now
@@ -543,7 +543,7 @@ class TestMain:
         mock_ctx = self._make_recovery_mock_ctx(last_cycle=last_cycle, brief=None)
 
         with (
-            patch("monika.application.main.datetime") as mock_dt,
+            patch("monika.application.orchestrator.recovery.datetime") as mock_dt,
             patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
         ):
             mock_dt.now.return_value = simulated_now
@@ -587,7 +587,7 @@ class TestMain:
         mock_ctx = self._make_recovery_mock_ctx(last_cycle=last_cycle, brief=brief_null_gen)
 
         with (
-            patch("monika.application.main.datetime") as mock_dt,
+            patch("monika.application.orchestrator.recovery.datetime") as mock_dt,
             patch("monika.infrastructure.database.db.get_session", return_value=mock_ctx),
         ):
             mock_dt.now.return_value = simulated_now

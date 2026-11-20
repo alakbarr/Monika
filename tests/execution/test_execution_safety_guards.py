@@ -40,7 +40,7 @@ async def test_cw1_adhoc_scheduler_proxy_data_node():
 
     proxy = AdHocSchedulerProxy({"trading": {"symbols": ["XAUUSD"]}}, ["XAUUSD"])
     assert proxy.asset_universe == ["XAUUSD"]
-    assert await proxy._refresh_data_sources() == {"status": "ad_hoc_refresh_skipped"}
+    assert getattr(proxy, "_refresh_data_sources", None) is None
     assert proxy.mt5_timeframes == ["M15", "H1", "H4", "D1"]
     assert proxy.settings["trading"]["symbols"] == ["XAUUSD"]
 
@@ -87,7 +87,7 @@ async def test_cw1_adhoc_scheduler_proxy_data_node():
             )
             assert res.get("should_pause") is not True
             assert "summary" in res
-            assert res["summary"]["data_refresh"] == {"status": "ad_hoc_refresh_skipped"}
+            assert res["summary"]["data_refresh"] == {}
 
 
 def test_sc5_trigger_checker_properties():

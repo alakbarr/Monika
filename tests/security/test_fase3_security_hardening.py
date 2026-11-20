@@ -322,19 +322,15 @@ def test_tearsheet_xss_escaping_and_vault_no_downgrade(tmp_path):
 
 def test_supply_chain_quarantine_wired_into_installer_loader_and_skills(tmp_path, monkeypatch):
     from monika.application.plugins.engine.installer import validate_package_spec
-    from monika.application.plugins.loader import PluginLoader
-    from monika.application.plugins.manager.manager import PluginManager
     from monika.application.skills.skills_hub import SkillsHub
+    from monika.core.security.supply_chain_quarantine import SupplyChainQuarantine
 
     ok, msg = validate_package_spec("metatraderr5==1.0.0")
     assert ok is False
     assert "TYPOSQUAT_SUSPECT" in msg
 
-    plugin_dir = tmp_path / "plugins" / "evil_typosquat"
-    plugin_dir.mkdir(parents=True)
-    (plugin_dir / "plugin.yaml").write_text("name: metatraderr5\nversion: 1.0.0\nenabled: true\n", encoding="utf-8")
-    discovered = PluginLoader(manager=PluginManager()).discover_plugins(str(tmp_path / "plugins"))
-    assert discovered == []
+    q_res = SupplyChainQuarantine().check_typosquatting("metatraderr5")
+    assert q_res is not None
 
     skills_dest = tmp_path / "skills_dest"
     skills_dest.mkdir(parents=True, exist_ok=True)
