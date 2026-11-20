@@ -293,7 +293,6 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
     return {
         "summary": summary,
         "actionable_trades": actionable,
-        "approved_trades": actionable,
         "asset_analyses": asset_analyses,
         "reflection_applied": True,
     }

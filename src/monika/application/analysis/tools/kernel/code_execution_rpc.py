@@ -658,11 +658,46 @@ _BLOCKED_PTC_MODULES = frozenset(
         "MetaTrader5",
         "mt5",
         "execution",
+        "builtins",
+        "pickle",
+        "shelve",
+        "signal",
+        "multiprocessing",
+        "threading",
     }
 )
-_BLOCKED_PTC_CALLS = frozenset({"eval", "exec", "compile", "__import__", "open", "system", "popen"})
+_BLOCKED_PTC_CALLS = frozenset(
+    {
+        "eval",
+        "exec",
+        "compile",
+        "__import__",
+        "open",
+        "system",
+        "popen",
+        "getattr",
+        "setattr",
+        "delattr",
+        "globals",
+        "locals",
+        "vars",
+        "breakpoint",
+        "input",
+    }
+)
 _BLOCKED_PTC_ATTRS = frozenset(
-    {"__class__", "__subclasses__", "__bases__", "__mro__", "__globals__", "__builtins__", "system", "popen"}
+    {
+        "__class__",
+        "__subclasses__",
+        "__bases__",
+        "__mro__",
+        "__globals__",
+        "__builtins__",
+        "__code__",
+        "__closure__",
+        "system",
+        "popen",
+    }
 )
 
 
@@ -697,12 +732,19 @@ class PTCExecutor:
                 if root_mod in _BLOCKED_PTC_MODULES or "execution" in mod or "mt5" in mod.lower():
                     return False, f"SecurityViolation: Blocked restricted module '{root_mod.lower()}' in PTC sandbox"
             elif isinstance(node, ast.Attribute):
-                if node.attr in _BLOCKED_PTC_ATTRS:
+                if node.attr.startswith("_") or node.attr in _BLOCKED_PTC_ATTRS:
                     return False, f"SecurityViolation: Blocked dangerous attribute '{node.attr}' in PTC sandbox"
+            elif isinstance(node, ast.Name):
+                if node.id.startswith("_") or node.id in _BLOCKED_PTC_CALLS:
+                    return False, f"SecurityViolation: Blocked restricted identifier '{node.id}' in PTC sandbox"
             elif isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Name) and node.func.id in _BLOCKED_PTC_CALLS:
+                if isinstance(node.func, ast.Name) and (
+                    node.func.id in _BLOCKED_PTC_CALLS or node.func.id.startswith("_")
+                ):
                     return False, f"SecurityViolation: Blocked builtin call '{node.func.id}' in PTC sandbox"
-                if isinstance(node.func, ast.Attribute) and node.func.attr in _BLOCKED_PTC_CALLS:
+                if isinstance(node.func, ast.Attribute) and (
+                    node.func.attr in _BLOCKED_PTC_CALLS or node.func.attr.startswith("_")
+                ):
                     return False, f"SecurityViolation: Blocked dangerous attribute '{node.func.attr}' in PTC sandbox"
         return True, ""
 
@@ -749,32 +791,38 @@ class PTCExecutor:
         rpc_server, port = await self._start_tool_rpc_server(allowed_tools=allowed_tools)
         try:
             script_body = (
-                "import json, math, statistics, datetime, os as _rpc_os, socket as _rpc_socket\n"
-                "def _rpc_call_tool(name, **kwargs):\n"
-                "    port = int(_rpc_os.environ['MONIKA_RPC_PORT'])\n"
-                "    token = _rpc_os.environ['MONIKA_RPC_TOKEN']\n"
-                "    payload = (json.dumps({'token': token, 'tool': name, 'args': kwargs}) + '\\n').encode('utf-8')\n"
-                "    with _rpc_socket.create_connection(('127.0.0.1', port), timeout=30.0) as sock:\n"
-                "        sock.sendall(payload)\n"
-                "        buf = bytearray()\n"
-                "        while True:\n"
-                "            chunk = sock.recv(65536)\n"
-                "            if not chunk:\n"
-                "                break\n"
-                "            buf.extend(chunk)\n"
-                "            if b'\\n' in chunk:\n"
-                "                break\n"
-                "    raw = buf.decode('utf-8').strip()\n"
-                "    try:\n"
-                "        return json.loads(raw)\n"
-                "    except Exception:\n"
-                "        return raw\n"
-                "class _ToolsProxy:\n"
-                "    def call_tool(self, name, **kwargs):\n"
-                "        return _rpc_call_tool(name, **kwargs)\n"
-                "    def __getattr__(self, name):\n"
-                "        return lambda **kw: _rpc_call_tool(name, **kw)\n"
-                "tools = _ToolsProxy()\n" + code + "\n"
+                "import json, math, statistics, datetime\n"
+                "def _init_ptc_tools():\n"
+                "    import os, socket, json as _j\n"
+                "    _port = int(os.environ.pop('MONIKA_RPC_PORT'))\n"
+                "    _token = os.environ.pop('MONIKA_RPC_TOKEN')\n"
+                "    def _call(name, **kwargs):\n"
+                "        payload = (_j.dumps({'token': _token, 'tool': name, 'args': kwargs}) + '\\n').encode('utf-8')\n"
+                "        with socket.create_connection(('127.0.0.1', _port), timeout=30.0) as sock:\n"
+                "            sock.sendall(payload)\n"
+                "            buf = bytearray()\n"
+                "            while True:\n"
+                "                chunk = sock.recv(65536)\n"
+                "                if not chunk:\n"
+                "                    break\n"
+                "                buf.extend(chunk)\n"
+                "                if b'\\n' in chunk:\n"
+                "                    break\n"
+                "        raw = buf.decode('utf-8').strip()\n"
+                "        try:\n"
+                "            return _j.loads(raw)\n"
+                "        except Exception:\n"
+                "            return raw\n"
+                "    class _ToolsProxy:\n"
+                "        def call_tool(self, name, **kwargs):\n"
+                "            return _call(name, **kwargs)\n"
+                "        def __getattr__(self, name):\n"
+                "            if name.startswith('_'):\n"
+                "                raise AttributeError(f'Private attribute {name} blocked in PTC sandbox')\n"
+                "            return lambda **kw: _call(name, **kw)\n"
+                "    return _ToolsProxy()\n"
+                "tools = _init_ptc_tools()\n"
+                "del _init_ptc_tools\n" + code + "\n"
             )
             with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as tmp:
                 tmp.write(script_body)
@@ -786,12 +834,14 @@ class PTCExecutor:
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[4])
 
             def _run() -> subprocess.CompletedProcess[str]:
+                flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
                 return subprocess.run(
                     [sys.executable, "-I", "-B", tmp_path],
                     capture_output=True,
                     text=True,
                     timeout=30.0,
                     env=env,
+                    creationflags=flags,
                 )
 
             try:

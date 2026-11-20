@@ -693,12 +693,12 @@ async def handle_trigger_market_scan(
     "trigger_market_scan",
     aliases=["scan_market_opportunities", "recommend_best_pairs"],
     category="ANALYSIS",
-    parallel_safe=True,
+    parallel_safe=False,
 )
 class TriggerMarketScanHandler(ToolHandler):
     name = "trigger_market_scan"
     category = "ANALYSIS"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(
         self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs

@@ -60,8 +60,6 @@ TRADING_TOOLSET: Set[str] = {
     "calculate_position_size",
     "calculate_margin",
     "propose_action",
-    "set_trailing_stop",
-    "close_positions_batch",
     "get_risk_state",
     # Macro & Sentiment
     "get_interest_rates",
@@ -154,10 +152,16 @@ RESEARCH_TOOLSET: Set[str] = {
     "search_historical_memories",
 }
 
+BROKER_MUTATION_TOOLSET: Set[str] = {
+    "set_trailing_stop",
+    "close_positions_batch",
+}
+
 TOOLSETS: Dict[str, Set[str]] = {
     "TRADING": TRADING_TOOLSET,
     "DEVELOPER": DEVELOPER_TOOLSET,
     "RESEARCH": RESEARCH_TOOLSET,
+    "BROKER_MUTATION": BROKER_MUTATION_TOOLSET,
 }
 
 # Canonical backward-compatibility aliases resolved through `resolve_name`
@@ -277,9 +281,15 @@ class ToolEntry:
         self.is_async = is_async
         self.aliases = aliases or []
         self.timeout_seconds = timeout_seconds
-        self.capability = capability
+        from monika.core.security.tool_classification import resolve_tool_capability
+
+        self.capability = resolve_tool_capability(name=name, category=category, explicit=capability)
+        if parallel_safe is True and not is_parallel_safe_capability(self.capability):
+            raise ValueError(
+                f"Tool '{name}' cannot be marked parallel_safe=True with mutating capability '{self.capability.value}'"
+            )
         self.parallel_safe = (
-            bool(parallel_safe) if parallel_safe is not None else is_parallel_safe_capability(capability)
+            bool(parallel_safe) if parallel_safe is not None else is_parallel_safe_capability(self.capability)
         )
 
     def get_parameters_schema(self) -> Dict[str, Any]:

@@ -108,3 +108,13 @@ ignore_imports =
     monika.application.governance.run_manifest -> monika.application.analysis.strategies.registry
     monika.application.skills.loader -> monika.application.analysis.memory.skill_crystallizer
     monika.application.skills.skill_manager -> monika.application.analysis.tools.domain.skill_tools
+
+[importlinter:contract:11]
+name = Application Fase 7 Must Never Import unittest
+type = forbidden
+source_modules =
+    monika.application.agent
+    monika.application.graph
+    monika.application.analysis.tools
+forbidden_modules =
+    unittest

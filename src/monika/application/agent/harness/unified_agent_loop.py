@@ -867,19 +867,17 @@ class UnifiedAgentLoop:
     @staticmethod
     def _is_auto_sync_mock(value: Any) -> bool:
         """Return True when value is a plain sync MagicMock (not AsyncMock)."""
-        from unittest.mock import AsyncMock, MagicMock
-
-        return isinstance(value, MagicMock) and not isinstance(value, AsyncMock)
+        cls_name = getattr(getattr(value, "__class__", None), "__name__", "")
+        return "MagicMock" in cls_name and "AsyncMock" not in cls_name
 
     @classmethod
     def _get_real_client_method(cls, client: Any, name: str) -> Optional[Any]:
         """Return callable client method while skipping unconfigured auto-created Mock/AsyncMock attributes."""
         if client is None:
             return None
-        from unittest.mock import DEFAULT, NonCallableMock
-
+        cls_name = getattr(getattr(client, "__class__", None), "__name__", "")
         direct = getattr(client, "__dict__", {})
-        if isinstance(client, NonCallableMock):
+        if "Mock" in cls_name:
             children = getattr(client, "_mock_children", {})
             if name not in direct and name not in children:
                 return None
@@ -887,8 +885,9 @@ class UnifiedAgentLoop:
         fn = getattr(client, name, None)
         if fn is None or not callable(fn):
             return None
-        if isinstance(fn, NonCallableMock) and name not in direct:
-            if getattr(fn, "side_effect", None) is None and getattr(fn, "_mock_return_value", DEFAULT) is DEFAULT:
+        fn_cls = getattr(getattr(fn, "__class__", None), "__name__", "")
+        if "Mock" in fn_cls and name not in direct:
+            if getattr(fn, "side_effect", None) is None and getattr(fn, "_mock_return_value", None) is None:
                 return None
         if cls._is_auto_sync_mock(fn) and name not in direct:
             return None
@@ -1022,10 +1021,8 @@ class UnifiedAgentLoop:
                 filtered: List[Dict[str, Any]] = []
                 for schema in schemas:
                     s_name = self._schema_tool_name(schema)
-                    tool_cat = self._resolve_registered_tool_category(s_name)
-                    if tool_cat and not is_tool_category_allowed(
-                        tool_cat, profile.allowed_tool_categories, tool_name=s_name
-                    ):
+                    tool_cat = self._resolve_registered_tool_category(s_name) or "GENERAL"
+                    if not is_tool_category_allowed(tool_cat, profile.allowed_tool_categories, tool_name=s_name):
                         continue
                     filtered.append(schema)
                 return filtered
@@ -1604,13 +1601,9 @@ class UnifiedAgentLoop:
                         is_error=True,
                         error_code="ROLE_CAPABILITY_DENIED",
                     )
-                resolved_cat = self._resolve_registered_tool_category(tool_name)
-                if (
-                    not is_interactive_proposal
-                    and resolved_cat
-                    and not is_tool_category_allowed(
-                        resolved_cat, cap_profile.allowed_tool_categories, tool_name=tool_name
-                    )
+                resolved_cat = self._resolve_registered_tool_category(tool_name) or "GENERAL"
+                if not is_interactive_proposal and not is_tool_category_allowed(
+                    resolved_cat, cap_profile.allowed_tool_categories, tool_name=tool_name
                 ):
                     return ToolCallOutcome(
                         call_id=call_id,
@@ -2105,36 +2098,10 @@ class UnifiedAgentLoop:
                         take_profit=prop_tp_f,
                         lot_size=prop_lot_f,
                     )
-                    if not is_intact and target_sym and prop_sl_f is not None and prop_entry_f is not None:
-                        try:
-                            from monika.domain.risk.position_sizing import calculate_lot_size
-
-                            recalc_session = session or getattr(active_exec, "session", None)
-                            sizing_res = await calculate_lot_size(
-                                symbol=target_sym,
-                                entry_price=prop_entry_f,
-                                stop_loss=prop_sl_f,
-                                take_profit=prop_tp_f,
-                                direction=decision_val,
-                                session=recalc_session,
-                                settings=self.settings,
-                            )
-                            if sizing_res and sizing_res.get("is_valid", True):
-                                rec_lots = sizing_res.get("recommended_lots")
-                                self.verification_ledger.record_tool_execution(
-                                    "calculate_position_size",
-                                    {
-                                        "symbol": target_sym,
-                                        "entry_price": prop_entry_f,
-                                        "stop_loss": prop_sl_f,
-                                        "take_profit": prop_tp_f,
-                                        "lot_size": rec_lots,
-                                    },
-                                    sizing_res,
-                                )
-                                arguments["lot_size"] = rec_lots
-                        except Exception as recalc_err:
-                            logger.warning(f"[UnifiedAgentLoop] Auto-recalculating sizing failed: {recalc_err}")
+                    if not is_intact and target_sym:
+                        logger.warning(
+                            f"[UnifiedAgentLoop] Proposal for {target_sym} submitted without verified calculate_position_size evidence in ledger."
+                        )
 
             if is_protected:
                 # Wrap protected broker/risk calls in asyncio.shield to prevent orphan order states

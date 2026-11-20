@@ -116,7 +116,8 @@ async def handle_terminal(
         owner_agent_id=params.owner_agent_id,
     )
 
-    if params.background or str(result.get("status", "")).lower() == "running_background":
+    st = str(result.get("status", "")).lower()
+    if params.background or st in ("running_background", "promoted_to_background") or result.get("timed_out"):
         return json.dumps(result, indent=2)
 
     if result.get("success"):

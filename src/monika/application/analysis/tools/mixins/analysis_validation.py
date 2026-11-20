@@ -1224,19 +1224,12 @@ class AssetAnalysisValidationMixin(_ToolExecutorMixinBase):
                     settings=self.settings,
                 )
                 if sizing_res and sizing_res.get("is_valid", True):
-                    payload_ev = {
-                        "symbol": symbol,
-                        "entry_price": entry_val,
-                        "stop_loss": float(raw_sl),
-                        "take_profit": float(raw_tp) if raw_tp is not None else None,
-                        "lot_size": sizing_res.get("recommended_lots"),
-                    }
-                    active_ledger.record_tool_execution("calculate_position_size", payload_ev, sizing_res)
-                    if harness_ledger is not None and harness_ledger is not active_ledger:
-                        harness_ledger.record_tool_execution("calculate_position_size", payload_ev, sizing_res)
+                    rec_lots = sizing_res.get("recommended_lots")
+                    if inp.get("lot_size") is None:
+                        inp["lot_size"] = rec_lots
                     logger.info(
-                        f"[{symbol}] submit_asset_analysis auto-calculated verified position size: "
-                        f"Lots={sizing_res.get('recommended_lots')}, Risk=${sizing_res.get('risk_amount_usd')}"
+                        f"[{symbol}] submit_asset_analysis calculated sizing: "
+                        f"Lots={rec_lots}, Risk=${sizing_res.get('risk_amount_usd')}"
                     )
         except Exception as auto_sz_err:
             logger.warning(f"[{symbol}] Auto-sizing in submit_asset_analysis non-fatal error: {auto_sz_err}")

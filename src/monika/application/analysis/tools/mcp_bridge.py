@@ -60,6 +60,8 @@ def register_bridged_mcp_tools(
             category="MCP",
         )
         try:
+            from monika.core.security.tool_classification import ToolCapability
+
             unified_tool_registry.register_tool(
                 name=local_name,
                 category="MCP",
@@ -68,6 +70,8 @@ def register_bridged_mcp_tools(
                 is_async=True,
                 description=clean_t.get("description", ""),
                 aliases=[f"{server_name}_{t_name}"],
+                capability=ToolCapability.EXTERNAL_NET,
+                parallel_safe=False,
             )
         except Exception as reg_err:
             logger.debug(f"Could not register '{local_name}' to unified_tool_registry: {reg_err}")

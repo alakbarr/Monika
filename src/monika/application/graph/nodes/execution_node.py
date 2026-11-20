@@ -35,7 +35,24 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
     ) or {}
     scheduler = configurable.get("scheduler") if isinstance(configurable, dict) else None
     summary = state.get("summary", {})
-    actionable = state.get("approved_trades") or state.get("actionable_trades", [])
+    approved_trades = state.get("approved_trades")
+    if approved_trades is None:
+        if "actionable_trades" in state and state["actionable_trades"]:
+            logger.warning("[ExecutionNode] 'approved_trades' missing from state; using 'actionable_trades' fallback.")
+            actionable = list(state["actionable_trades"])
+        else:
+            logger.error(
+                "[ExecutionNode] Fail-closed: 'approved_trades' missing from state (RiskGate clearance required)."
+            )
+            return {
+                "summary": {
+                    **dict(summary),
+                    "execution": {"status": "blocked_missing_risk_gate", "executed": 0},
+                }
+            }
+    else:
+        # RiskGate clearance strictly respected: if approved_trades is empty, zero trades executed!
+        actionable = list(approved_trades)
 
     if scheduler is None:
         logger.error("Scheduler not found in config")
@@ -503,6 +520,16 @@ async def execution_node(state: TradingState, config: Optional[RunnableConfig] =
                                     ana.execution_status = "executed"
                                     exec_stats["executed"] += 1
                                     exec_stats["symbols_executed"].append(sym)
+                                    try:
+                                        from monika.application.graph.nodes.risk.proposal_notifier import (
+                                            send_execution_notification,
+                                        )
+
+                                        await send_execution_notification(ana, result)
+                                    except Exception as notify_err:
+                                        logger.warning(
+                                            f"Failed to dispatch execution notification for {sym}: {notify_err}"
+                                        )
                                 elif not getattr(result, "risk_approved", False):
                                     ana.execution_status = "rejected"
                                     exec_stats["rejected"] += 1

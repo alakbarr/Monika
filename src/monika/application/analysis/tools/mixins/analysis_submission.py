@@ -194,27 +194,28 @@ class AssetAnalysisSubmissionMixin(_ToolExecutorMixinBase):
             min_rr=1.50,
             min_sl_atr_multiplier=1.2,
         )
-        if opt_res.valid:
-            logger.info(
-                f"[{symbol}] Attempt {attempts}: Auto-healing structural level distances to preserve valid {decision.upper()} signal. Prior errors: {errors}"
-            )
-            new_sl = opt_res.stop_loss
-            new_tp = opt_res.take_profit
-            inp["stop_loss"] = new_sl
-            inp["take_profit"] = new_tp
-            rationale += (
-                "\n\n[SYSTEM AUTO-HEAL (BracketOptimizer): Structural SL/TP aligned to valid geometry "
-                f"(SL={new_sl}, TP={new_tp}, R:R={opt_res.rr_ratio:.2f})]"
-            )
-            return decision, None, new_sl, new_tp, rationale, []
+        if opt_res.valid and atr_val > 0:
+            sl_dev = abs(opt_res.stop_loss - sl_price)
+            tp_dev = abs(opt_res.take_profit - tp_price)
+            max_allowed = 0.25 * atr_val
+            if sl_dev <= max_allowed and tp_dev <= max_allowed:
+                logger.info(
+                    f"[{symbol}] Attempt {attempts}: Deterministic coordinate snap within <=0.25 ATR (SL delta: {sl_dev:.5f}, TP delta: {tp_dev:.5f})."
+                )
+                new_sl = opt_res.stop_loss
+                new_tp = opt_res.take_profit
+                inp["stop_loss"] = new_sl
+                inp["take_profit"] = new_tp
+                rationale += f"\n\n[DETERMINISTIC COORDINATE SNAP (<=0.25 ATR): SL={new_sl}, TP={new_tp}, R:R={opt_res.rr_ratio:.2f}]"
+                return decision, None, new_sl, new_tp, rationale, []
 
         logger.warning(
-            f"[{symbol}] Attempt {attempts}: Structural auto-heal refused inverted/zero levels ({opt_res.rejection_reason}). Forcing WAIT."
+            f"[{symbol}] Attempt {attempts}: SL/TP geometry deviation exceeds 0.25 ATR tolerance or invalid ({opt_res.rejection_reason}). Fail-closed forcing WAIT."
         )
         rationale = (
             f"[SYSTEM FORCED WAIT AFTER FAILED VALIDATION ({attempts} attempt(s)): {', '.join(errors)}]\n\n" + rationale
         )
-        return "wait", 0.0, sl_price, tp_price, rationale, []
+        return "wait", 0.0, sl_price, tp_price, rationale, errors
 
     async def _tool_submit_asset_analysis(self, inp: dict) -> dict:
         """Persist per-asset analysis and trigger execution workflow."""

@@ -261,6 +261,11 @@ async def handle_set_trailing_stop(
 
     ticket = args.get("ticket")
     symbol = args.get("symbol")
+    if not ticket and not symbol:
+        return {
+            "success": False,
+            "error": "Target 'ticket' or 'symbol' is required for set_trailing_stop (bulk account-wide modification forbidden).",
+        }
     trailing_pips = args.get("trailing_pips") or args.get("pips")
     trailing_pct = args.get("trailing_pct") or args.get("pct")
     trail_atr_multiple = args.get("trail_atr_multiple")
@@ -285,6 +290,11 @@ async def handle_set_trailing_stop(
     if trail_atr_multiple is not None:
         override_data["trail_atr_multiple"] = float(trail_atr_multiple)
     if args.get("disabled"):
+        if not args.get("confirm_disable"):
+            return {
+                "success": False,
+                "error": "Disabling trailing stop increases drawdown risk and requires explicit confirm_disable=True.",
+            }
         override_data["disabled"] = True
 
     stmt = select(Position).where(Position.status == "open")

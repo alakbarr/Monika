@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional, Set
 
 logger = logging.getLogger("Monika.Application.ChatToolRouter")
 
@@ -546,6 +546,28 @@ class ChatToolRouter:
         "mohon",
     }
 
+    DANGEROUS_DEV_TOOLS: FrozenSet[str] = frozenset(
+        {
+            "terminal",
+            "terminal_interactive_open",
+            "terminal_interactive_send",
+            "terminal_interactive_signal",
+            "terminal_interactive_close",
+            "computer_use",
+            "execute_code",
+            "write_file",
+            "apply_file_patch",
+            "patch",
+            "manage_cron",
+            "compile_mql5_ea",
+            "process_manage",
+            "restart_mt5_service",
+            "restart_service",
+            "update_config_parameter",
+            "update_config",
+        }
+    )
+
     def __init__(self, all_tools: List[Dict[str, Any]]):
         self.all_tools = all_tools
         self.tool_map: Dict[str, Dict[str, Any]] = {t.get("name", ""): t for t in all_tools if t.get("name")}
@@ -783,14 +805,29 @@ class ChatToolRouter:
         model_name: Optional[str] = None,
         provider_name: Optional[str] = None,
         max_tools: Optional[int] = None,
+        is_admin: bool = False,
+        allow_developer_tools: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Hybrid Semantic Router with strict domain isolation and adaptive tool budget
         (<=16 default; <=8 for small/local/Ollama/:free/flash-lite COMPACT models).
+        Option A Security: Non-admin sessions are restricted from dangerous dev/OS tools.
         """
-        selected = self._route_tools_core(query, domain=domain)
+        effective_domain = domain
+        if not is_admin and not allow_developer_tools:
+            if effective_domain in ("coding", "devops", "cua"):
+                effective_domain = "trading"
+
+        selected = self._route_tools_core(query, domain=effective_domain)
         if not selected:
             return selected
+
+        if not is_admin and not allow_developer_tools:
+            selected = [
+                td for td in selected if isinstance(td, dict) and td.get("name") not in self.DANGEROUS_DEV_TOOLS
+            ]
+            if not selected:
+                return []
 
         adaptive_cap: Optional[int] = max(1, int(max_tools)) if max_tools is not None else None
         if adaptive_cap is None and (model_name or provider_name):

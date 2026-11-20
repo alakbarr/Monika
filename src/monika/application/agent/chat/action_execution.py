@@ -78,7 +78,10 @@ class ActionExecutionMixin(_ChatAgentMixinBase):
                         proposed_entry = curr_price
                         params["entry_price"] = curr_price
                     atr_res = await executor.execute("get_atr", {"symbol": symbol, "timeframe": "H1"})
-                    atr = (atr_res.get("atr_14") if isinstance(atr_res, dict) else None) or (curr_price * 0.005)
+                    atr_val = atr_res.get("atr_14") if isinstance(atr_res, dict) else None
+                    if atr_val is None or float(atr_val) <= 0.0:
+                        return f"[GAGAL] Order ditolak: Data ATR untuk {symbol} tidak tersedia. Silakan periksa koneksi feed broker."
+                    atr = float(atr_val)
                     max_allowed_slippage = atr * 0.5
                     price_drift = abs(curr_price - proposed_entry)
                     if price_drift > max_allowed_slippage:

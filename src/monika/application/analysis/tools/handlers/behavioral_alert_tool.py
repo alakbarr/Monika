@@ -81,12 +81,12 @@ async def handle_create_behavioral_alert(args: dict, session: Optional[AsyncSess
     "create_behavioral_alert",
     aliases=["set_psychology_alert", "trading_quarantine"],
     category="RISK",
-    parallel_safe=True,
+    parallel_safe=False,
 )
 class CreateBehavioralAlertHandler(ToolHandler):
     name = "create_behavioral_alert"
     category = "RISK"
-    parallel_safe = True
+    parallel_safe = False
 
     async def execute(
         self, args: Dict[str, Any], session: AsyncSession, executor: Optional[Any] = None, **kwargs

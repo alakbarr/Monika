@@ -579,14 +579,34 @@ class TeamCompiler:
                 if r_res.get("risk_veto"):
                     vr = str(r_res.get("veto_reason") or f"Veto enforced by {r_def.name}")
                     veto_reasons.append(vr)
-                    if any(kw in vr.lower() for kw in ("r:r", "stale", "geometry", "atr floor", "invalid")):
+                    if "risk" in r_def.role_id.lower() or "risk" in r_def.name.lower():
+                        hard_risk_violation = True
+                    elif any(
+                        kw in vr.lower()
+                        for kw in (
+                            "r:r",
+                            "stale",
+                            "geometry",
+                            "atr floor",
+                            "invalid",
+                            "spread",
+                            "drawdown",
+                            "exposure",
+                            "margin",
+                            "risk",
+                        )
+                    ):
                         hard_risk_violation = True
             else:
                 logger.error(f"[TeamCompiler] Role {r_def.name} exception: {r_res}")
 
         avg_conviction = sum(convictions) / max(len(convictions), 1) if convictions else 0.0
-        veto_flag = len(veto_reasons) >= 2 or hard_risk_violation
-        caution_flag = len(veto_reasons) == 1 and not hard_risk_violation
+        veto_flag = (
+            bool(veto_reasons)
+            if cfg.consensus_protocol == "veto_based"
+            else (len(veto_reasons) >= 2 or hard_risk_violation)
+        )
+        caution_flag = len(veto_reasons) == 1 and not veto_flag
         consensus_decision, consensus_passed = cls._evaluate_consensus(
             cfg=cfg,
             valid_roles=valid_roles,

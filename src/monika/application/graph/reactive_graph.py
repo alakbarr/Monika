@@ -233,7 +233,8 @@ async def confluence_filter_node(state: ReactiveState, config: Optional[Runnable
                 calibrated_conf = await get_calibrated_confidence(
                     session, conf, regime=r.get("market_regime") or state.get("market_regime")
                 )
-            except Exception:
+            except Exception as cal_err:
+                logger.warning(f"[ReactiveGraph] Confidence calibration failed for {sym}: {cal_err}")
                 calibrated_conf = conf
 
             confluence = int(getattr(ana, "confluence_score", 0) or 0)
@@ -403,10 +404,15 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
     trading_cfg = settings.get("trading", {})
     auto_execute = trading_cfg.get("auto_execute", False)
 
-    mt5_client = getattr(scheduler, "_mt5", None) if scheduler else None
-    dry_run = getattr(scheduler, "dry_run", False) if scheduler else False
+    configurable = (config or {}).get("configurable", {}) if config else {}
+    mt5_client = getattr(scheduler, "_mt5", None) if scheduler else configurable.get("mt5_client")
+    dry_run = getattr(scheduler, "dry_run", False) if scheduler else configurable.get("dry_run", False)
 
-    exec_svc = getattr(scheduler, "_execution_service", None) or getattr(scheduler, "execution_service", None)
+    exec_svc = (
+        getattr(scheduler, "_execution_service", None)
+        or getattr(scheduler, "execution_service", None)
+        or configurable.get("execution_service")
+    )
     if not exec_svc:
         exec_svc = ExecutionService(settings, mt5_client=mt5_client, dry_run=dry_run)
 
@@ -420,7 +426,6 @@ async def reactive_execution_node(state: ReactiveState, config: Optional[Runnabl
 
     event_data = state.get("event_data") or {}
     pair_group_id = str(event_data.get("pair_group_id") or "")
-    configurable = (config or {}).get("configurable", {}) if config else {}
     raw_analyses = configurable.get("analyses") or event_data.get("analyses") or []
     actionable_symbols = {sym for sym, r in actionable}
     # Filter analyses to only those approved in actionable_trades

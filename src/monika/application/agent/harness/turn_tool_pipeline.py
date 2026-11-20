@@ -769,71 +769,10 @@ class TurnToolPipeline:
                             take_profit=prop_tp,
                             lot_size=prop_lot,
                         )
-                        if not is_intact and prop_sl is not None:
-                            try:
-                                from monika.domain.risk.position_sizing import calculate_lot_size
-
-                                recalc_session = session or getattr(executor, "session", None)
-                                recalc_entry = prop_entry
-                                if recalc_entry is None and recalc_session is not None:
-                                    from sqlalchemy import select
-                                    from monika.core.primitives.clock import now as get_clock_now
-                                    from monika.infrastructure.database.models import PriceOHLCV
-
-                                    last_bar = (
-                                        await recalc_session.execute(
-                                            select(PriceOHLCV)
-                                            .where(PriceOHLCV.symbol == target_sym)
-                                            .where(PriceOHLCV.timestamp <= get_clock_now())
-                                            .order_by(PriceOHLCV.timestamp.desc())
-                                            .limit(1)
-                                        )
-                                    ).scalar_one_or_none()
-                                    if last_bar:
-                                        recalc_entry = float(last_bar.close)
-
-                                if target_sym and recalc_entry is not None:
-                                    sizing_res = await calculate_lot_size(
-                                        symbol=target_sym,
-                                        entry_price=recalc_entry,
-                                        stop_loss=float(prop_sl),
-                                        take_profit=float(prop_tp) if prop_tp is not None else None,
-                                        direction=decision,
-                                        session=recalc_session,
-                                        settings=harness.settings,
-                                    )
-                                    if sizing_res and sizing_res.get("is_valid", True):
-                                        rec_lots = sizing_res.get("recommended_lots")
-                                        harness.verification_ledger.record_tool_execution(
-                                            "calculate_position_size",
-                                            {
-                                                "symbol": target_sym,
-                                                "entry_price": recalc_entry,
-                                                "stop_loss": float(prop_sl),
-                                                "take_profit": float(prop_tp) if prop_tp is not None else None,
-                                                "lot_size": rec_lots,
-                                            },
-                                            sizing_res,
-                                        )
-                                        is_intact, integrity_err = (
-                                            harness.verification_ledger.verify_proposal_integrity(
-                                                target_sym,
-                                                entry_price=recalc_entry,
-                                                stop_loss=prop_sl,
-                                                take_profit=prop_tp,
-                                                lot_size=rec_lots,
-                                            )
-                                        )
-                                        if is_intact:
-                                            c_input["lot_size"] = rec_lots
-                                            logger.info(
-                                                f"[{stage_name}][AgentHarness] Auto-recalculated verified position sizing on-the-fly for {decision} {target_sym}: "
-                                                f"SL={prop_sl}, Lots={rec_lots}, Risk=${sizing_res.get('risk_amount_usd')}"
-                                            )
-                            except Exception as recalc_err:
-                                logger.warning(
-                                    f"[{stage_name}][AgentHarness] Auto-recalculating sizing on parameter deviation failed: {recalc_err}"
-                                )
+                        if not is_intact and target_sym:
+                            logger.warning(
+                                f"[{stage_name}][AgentHarness] Proposal for {target_sym} submitted without verified calculate_position_size evidence in ledger."
+                            )
 
                         if not is_intact:
                             logger.warning(

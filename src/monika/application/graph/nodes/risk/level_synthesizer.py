@@ -175,14 +175,57 @@ async def resolve_and_repair_levels(
                         atr_val = _safe_num(inds.get("atr_14") or inds.get("atr") or inds.get("ATR"))
                 except Exception:
                     pass
+            if atr_val <= 0.0 and session is not None:
+                try:
+                    bars = (
+                        await session.execute(
+                            select(PriceOHLCV.high, PriceOHLCV.low, PriceOHLCV.close)
+                            .where(PriceOHLCV.symbol == symbol)
+                            .where(PriceOHLCV.timeframe == "M15")
+                            .order_by(PriceOHLCV.timestamp.desc())
+                            .limit(15)
+                        )
+                    ).all()
+                    if len(bars) >= 2:
+                        tr_list = []
+                        for i in range(len(bars) - 1):
+                            h, l = float(bars[i][0]), float(bars[i][1])
+                            prev_c = float(bars[i + 1][2])
+                            tr = max(h - l, abs(h - prev_c), abs(l - prev_c))
+                            tr_list.append(tr)
+                        if tr_list:
+                            atr_val = sum(tr_list) / len(tr_list)
+                except Exception:
+                    pass
+
             if atr_val <= 0.0:
-                sym_u = symbol.upper()
-                if "BTC" in sym_u or "ETH" in sym_u or "CRYPTO" in sym_u:
-                    atr_val = entry_p * 0.02
-                elif "XAU" in sym_u or "OIL" in sym_u or "XTI" in sym_u or "XBR" in sym_u:
-                    atr_val = entry_p * 0.01
+                allow_synthetic = True
+                if hasattr(scheduler, "settings") and isinstance(getattr(scheduler, "settings", None), dict):
+                    allow_synthetic = (
+                        scheduler.settings.get("trading", {}).get("risk", {}).get("allow_synthetic_atr_fallback", True)
+                    )
+
+                if allow_synthetic and entry_p > 0.0:
+                    sym_u = symbol.upper()
+                    if "BTC" in sym_u or "ETH" in sym_u or "CRYPTO" in sym_u:
+                        atr_val = entry_p * 0.02
+                    elif "XAU" in sym_u or "OIL" in sym_u or "XTI" in sym_u or "XBR" in sym_u:
+                        atr_val = entry_p * 0.01
+                    else:
+                        atr_val = entry_p * 0.005
+                    logger.info(
+                        f"[LevelSynthesizer] Real ATR unavailable for {symbol}; applied volatility-proxy fallback (ATR={atr_val:.5f})"
+                    )
                 else:
-                    atr_val = entry_p * 0.005
+                    logger.warning(
+                        f"[LevelSynthesizer] Fail-closed: Real ATR unavailable for {symbol} ({dec_u}). "
+                        "Refusing synthetic ATR fabrication. Demoting to WAIT."
+                    )
+                    r["decision"] = "wait"
+                    r["synthesis_error"] = "atr_unavailable"
+                    if ana:
+                        ana.decision = "wait"
+                    return entry_p, 0.0, 0.0
 
             digits = 5
             try:
