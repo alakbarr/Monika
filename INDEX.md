@@ -9471,6 +9471,17 @@
     - `__init__(broker_adapter: Any, mt5_client: Optional[Any], risk_gate: Optional[Any], ...)`
     - `async heal_and_reexecute(order: Any, mt5_result: Dict[str, Any], sl: Optional[float], ...) -> Dict[str, Any]` - *Reconcile failed/ambiguous broker submission without retrying order placement.*
 
+#### `submission_gateway.py` - *Unified Order Submission Gateway (Fortress Admission & Execution Gateway).*
+- **Path**: [`src/monika/application/execution/service/submission_gateway.py`](src/monika/application/execution/service/submission_gateway.py)
+- **Classes**:
+  - `class OrderSubmissionGateway`: Unified fortress gateway protecting all order execution paths.
+    - `check_estop() -> Optional[str]`
+    - `async acquire_idempotency(guard: Any) -> Tuple[bool, str, Optional[str]]`
+    - `async release_idempotency(guard: Any, idem_key: str) -> None`
+    - `async acquire_symbol_locks(session: Any, symbols: Sequence[str]) -> AsyncIterator[bool]` - *Acquire transactional advisory locks in canonical lexicographical order to prevent deadlocks.*
+    - `async admit_broker_effect(effect_gate: Any, effect_fn: Callable[[], Coroutine[Any, Any, T]]) -> T`
+    - `is_ambiguous_result(mt5_result: Any) -> bool`
+
 ### Folder: `src/monika/application/execution/service/executors` <a id="folder-srcmonikaapplicationexecutionserviceexecutors"></a>
 
 #### `__init__.py` - *Modular execution mixins decomposing OrderExecutor.*
@@ -10696,6 +10707,7 @@
   - `class SafeDict(dict)`: Dict helper yang biarkan {key} tak tersentuh jika variabel tidak diprovide.
 - **Top-Level Functions**:
   - `parse_skill_frontmatter(content: str) -> tuple[dict, str]`: Parse YAML frontmatter delimited by --- if present (Phase 4.5).
+  - `verify_skill_lock_integrity(path: Path, raw_bytes: Optional[bytes]) -> bool`: Verify static skill file SHA-256 against skills/skills-lock.json (CRLF/LF normalized).
   - `get_skill_metadata(name: str) -> dict`: Retrieve frontmatter metadata dictionary for a skill (Phase 4.5).
   - `is_skill_active(skill_name: str, context: Optional[dict]) -> bool`: Check whether a skill should be activated given runtime context (Phase 4.5).
   - `load_skill(name: str, strip_frontmatter: bool) -> str`: Muat isi skill markdown berdasarkan nama (tanpa .md), mencari di trading/, trading/playbooks/, dan crystallized/.

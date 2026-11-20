@@ -9,7 +9,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger("TradingAgent.Skills.Linter")
 
@@ -111,9 +111,14 @@ class TradingSkillLinter:
             # 2. Market Regimes
             regimes = frontmatter.get("regimes") or frontmatter.get("regime")
             if regimes:
-                reg_list = [
-                    r.strip().lower() for r in str(regimes).replace("[", "").replace("]", "").split(",") if r.strip()
-                ]
+                if isinstance(regimes, list):
+                    reg_list = [str(r).strip().strip("'\"").lower() for r in regimes if str(r).strip()]
+                else:
+                    reg_list = [
+                        r.strip().strip("'\"").lower()
+                        for r in str(regimes).replace("[", "").replace("]", "").split(",")
+                        if r.strip()
+                    ]
                 for reg in reg_list:
                     if reg not in VALID_REGIMES:
                         issues.append(
@@ -190,8 +195,8 @@ class TradingSkillLinter:
         errors = [str(iss) for iss in issues if iss.severity == "ERROR"]
         return len(errors) == 0, errors
 
-    def _extract_frontmatter(self, content: str) -> Tuple[Optional[Dict[str, str]], str]:
-        """Extracts YAML frontmatter if present (between --- markers)."""
+    def _extract_frontmatter(self, content: str) -> Tuple[Optional[Dict[str, Any]], str]:
+        """Extracts YAML frontmatter if present (between --- markers) using yaml.safe_load."""
         stripped = content.strip()
         if not stripped.startswith("---"):
             return None, content
@@ -202,7 +207,16 @@ class TradingSkillLinter:
 
         fm_text = parts[1]
         body = parts[2]
-        data: Dict[str, str] = {}
+        try:
+            import yaml
+
+            parsed = yaml.safe_load(fm_text)
+            if isinstance(parsed, dict):
+                return {str(k).strip().lower(): v for k, v in parsed.items()}, body
+        except Exception:
+            pass
+
+        data: Dict[str, Any] = {}
         for line in fm_text.splitlines():
             if ":" in line:
                 k, v = line.split(":", 1)

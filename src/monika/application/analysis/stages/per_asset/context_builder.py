@@ -69,12 +69,11 @@ from monika.application.analysis.tools.tools_definitions import (
 )
 
 try:
-    from monika.application.skills.loader import SafeDict, get_dynamic_micro_skills
+    from monika.application.skills.loader import get_dynamic_micro_skills
     from monika.application.skills.loader import compose_system_prompt as _compose_skill
 except ImportError:
     _compose_skill = None
     get_dynamic_micro_skills = None
-    SafeDict = dict
 
 logger = logging.getLogger("TradingAgent.PerAsset.ContextBuilder")
 

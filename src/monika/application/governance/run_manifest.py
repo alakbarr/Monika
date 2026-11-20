@@ -68,13 +68,26 @@ class RunManifestGenerator:
 
     @classmethod
     def _get_dependency_versions(cls) -> Dict[str, str]:
-        deps = {}
-        for mod_name in ("numpy", "pandas", "sqlalchemy", "MetaTrader5", "pydantic", "yaml"):
+        import importlib.metadata
+
+        pkg_map = {
+            "numpy": "numpy",
+            "pandas": "pandas",
+            "sqlalchemy": "SQLAlchemy",
+            "MetaTrader5": "MetaTrader5",
+            "pydantic": "pydantic",
+            "yaml": "PyYAML",
+        }
+        deps: Dict[str, str] = {}
+        for mod_name, dist_name in pkg_map.items():
             try:
-                mod = sys.modules.get(mod_name) or __import__(mod_name)
-                deps[mod_name] = getattr(mod, "__version__", "unknown")
+                deps[mod_name] = importlib.metadata.version(dist_name)
             except Exception:
-                deps[mod_name] = "not_installed"
+                mod = sys.modules.get(mod_name)
+                if mod is not None:
+                    deps[mod_name] = str(getattr(mod, "__version__", "unknown"))
+                else:
+                    deps[mod_name] = "not_installed"
         return deps
 
     @classmethod
@@ -96,7 +109,8 @@ class RunManifestGenerator:
             if skills_dir.exists():
                 for p in skills_dir.rglob("*.md"):
                     if not p.name.startswith("."):
-                        skills.append(p.stem)
+                        skill_id = p.parent.name if p.name == "SKILL.md" else p.stem
+                        skills.append(skill_id)
                 for p in skills_dir.rglob("*.py"):
                     if not p.name.startswith("__") and not p.name.startswith("."):
                         skills.append(p.stem)

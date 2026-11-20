@@ -146,6 +146,24 @@ HISTORICAL MATCH ATTRIBUTES:
         )
         hist_vix_cat = match.vix_category if match.vix_category != "unknown" else match.context_label
 
+        safe_chronicle = chronicle_text or "None recorded"
+        if chronicle_text:
+            try:
+                from monika.core.security.prompt_injection_scanner import PromptInjectionScanner
+
+                scan_res = PromptInjectionScanner.scan(chronicle_text)
+                if getattr(scan_res, "is_threat", False) or getattr(scan_res, "score", 0.0) >= 0.70:
+                    logger.warning("Blocked prompt injection in historical chronicle for %s", match_date_str)
+                    safe_chronicle = "None recorded (filtered)"
+                else:
+                    safe_chronicle = (
+                        "<historical_chronicle_data>"
+                        + chronicle_text.replace("<", "&lt;").replace(">", "&gt;")
+                        + "</historical_chronicle_data>"
+                    )
+            except Exception:
+                safe_chronicle = chronicle_text.replace("<", "&lt;").replace(">", "&gt;")
+
         prompt = self.PROMPT_TEMPLATE.format(
             current_date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             current_context_summary=current_context.to_summary(),
@@ -156,7 +174,7 @@ HISTORICAL MATCH ATTRIBUTES:
             hist_vix_cat=hist_vix_cat,
             hist_dxy_trend=match.dxy_trend if match.dxy_trend != "unknown" else "Unrecorded (See Chronicle)",
             hist_asset_trend=match.asset_trend if match.asset_trend != "unknown" else "Unrecorded",
-            recorded_chronicle=chronicle_text or "None recorded",
+            recorded_chronicle=safe_chronicle,
         )
 
         try:
@@ -200,9 +218,9 @@ HISTORICAL MATCH ATTRIBUTES:
             logger.debug("LLM classify_json failed for match %s: %s", match_date_str, exc)
             return ContextVerdict(
                 match=match,
-                relevance="medium",
-                reason=f"Historical match {match_date_str} evaluated via quantitative proxy.",
-                adjustment_factor=0.75,
+                relevance="low",
+                reason=f"Historical match {match_date_str} LLM verification unavailable (fail-closed).",
+                adjustment_factor=0.1,
             )
 
     async def _get_chronicle_text(self, session: Any, match_dt: datetime) -> str:

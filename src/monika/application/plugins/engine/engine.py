@@ -632,7 +632,12 @@ class PluginEngine:
 
                     desc = raw.get("description", "")
                     author = raw.get("author")
-                    is_core = bool(raw.get("is_core", False))
+                    from pathlib import Path
+
+                    root_resolved = Path(root).resolve()
+                    builtin_plugins_root = Path(__file__).resolve().parents[1]
+                    is_trusted_builtin = root_resolved.is_relative_to(builtin_plugins_root)
+                    is_core = bool(raw.get("is_core", False)) if is_trusted_builtin else False
                     deps = raw.get("dependencies", [])
                     conflicts = raw.get("conflicts", [])
                     req_pkgs = raw.get("required_packages", [])
@@ -651,7 +656,6 @@ class PluginEngine:
                         required_packages=req_pkgs,
                     )
 
-                    from pathlib import Path
                     from monika.application.plugins.engine.installer import SupplyChainQuarantine
                     from monika.application.plugins.manifest import PluginManifest
 
@@ -660,7 +664,15 @@ class PluginEngine:
                     manifest_payload.setdefault("id", pid)
                     PluginManifest(**manifest_payload)
 
-                    root_resolved = Path(root).resolve()
+                    if raw.get("enabled", True) is False:
+                        disabled_inst = FunctionalPluginAdapter(meta, None, config=raw.get("config", {}))
+                        disabled_inst.is_enabled = False
+                        disabled_inst.status = "DISABLED"
+                        self.plugins[pid] = disabled_inst
+                        discovered.append(disabled_inst)
+                        logger.info(f"[PluginEngine] Discovered disabled directory plugin (skipped exec_module): {pid}")
+                        continue
+
                     entrypoint = raw.get("entrypoint")
                     mod = None
                     target = None
@@ -1123,6 +1135,7 @@ class PluginEngine:
                         await res
                 except Exception as d_err:
                     logger.debug(f"[PluginEngine] Disposer note for {pid}: {d_err}")
+            sys.modules.pop(f"plugin_{pid}", None)
 
         # Tear down all active PluginContext instances in LIFO order
         for pid, ctx in reversed(list(self.contexts.items())):

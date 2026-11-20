@@ -59,13 +59,16 @@ def _read_cached_file(path: Path) -> Optional[LoadedInstructionFile]:
         return LoadedInstructionFile(path=path, sha256=cached[1], content=cached[2])
 
     try:
-        raw = path.read_text(encoding="utf-8", errors="replace").strip()
+        raw_bytes = path.read_bytes()
+        raw = raw_bytes.decode("utf-8", errors="replace").strip()
     except OSError:
         return None
     if not raw:
         return None
 
-    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    if len(_FILE_CACHE) >= 256:
+        _FILE_CACHE.pop(next(iter(_FILE_CACHE)), None)
     _FILE_CACHE[key] = (mtime_ns, digest, raw)
     return LoadedInstructionFile(path=path, sha256=digest, content=raw)
 
@@ -127,8 +130,12 @@ def build_instruction_reminder(
     hasher = hashlib.sha256()
     for item in items:
         hasher.update(item.sha256.encode("ascii"))
-        sections.append(f'<instruction_file path="{item.path.as_posix()}" sha256="{item.sha256[:12]}">')
-        sections.append(item.content)
+        safe_path = item.path.as_posix().replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+        safe_content = item.content.replace("</instruction_file>", "&lt;/instruction_file&gt;").replace(
+            "</system-reminder>", "&lt;/system-reminder&gt;"
+        )
+        sections.append(f'<instruction_file path="{safe_path}" sha256="{item.sha256[:12]}">')
+        sections.append(safe_content)
         sections.append("</instruction_file>")
     sections.append("</system-reminder>")
     return "\n".join(sections), hasher.hexdigest()

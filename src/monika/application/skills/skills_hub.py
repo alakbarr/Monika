@@ -481,7 +481,25 @@ class SkillsHub:
 
         from monika.core.paths import get_skills_dir
 
-        target_base = get_skills_dir() / category.lower() / skill_name
+        if not category or ".." in category or "/" in category or "\\" in category:
+            return False, f"Invalid category '{category}': path traversal or separators forbidden.", report
+        if (
+            not skill_name
+            or ".." in skill_name
+            or "/" in skill_name
+            or "\\" in skill_name
+            or skill_name.startswith(".")
+        ):
+            return False, f"Invalid skill name '{skill_name}': path traversal or hidden directories forbidden.", report
+
+        clean_cat = re.sub(r"[^a-zA-Z0-9_-]", "", category.strip().lower())
+        if not clean_cat:
+            return False, f"Invalid category '{category}'.", report
+
+        skills_root = get_skills_dir().resolve()
+        target_base = (skills_root / clean_cat / skill_name).resolve()
+        if not target_base.is_relative_to(skills_root) or target_base == skills_root:
+            return False, f"Security rejection: target path '{target_base}' escapes skills root.", report
         target_base.parent.mkdir(parents=True, exist_ok=True)
 
         try:

@@ -93,6 +93,15 @@ class SkillManager:
 
         return get_skills_hub()
 
+    @staticmethod
+    def _is_protected(name: str) -> bool:
+        if not name:
+            return False
+        raw = name.strip().lower()
+        norm = raw.replace("-", "_")
+        clean = re.sub(r"[^a-z0-9_-]", "", raw).replace("-", "_")
+        return raw in PROTECTED_SKILLS or norm in PROTECTED_SKILLS or clean in PROTECTED_SKILLS
+
     def create_skill(
         self,
         name: str,
@@ -105,15 +114,25 @@ class SkillManager:
         """
         Creates a new domain skill with standardized frontmatter and AST security check.
         """
+        if not name or ".." in name or "/" in name or "\\" in name:
+            return False, "Invalid skill name: path traversal or separators forbidden."
+        if not category or ".." in category or "/" in category or "\\" in category:
+            return False, "Invalid skill category: path traversal or separators forbidden."
+
         clean_name = re.sub(r"[^a-zA-Z0-9_-]", "", name.strip().lower().replace(" ", "_"))
         if not clean_name:
             return False, "Invalid skill name. Must contain alphanumeric characters, underscores, or hyphens."
 
-        clean_cat = category.strip().lower()
-        target_dir = self.base_dir / clean_cat / clean_name
+        clean_cat = re.sub(r"[^a-zA-Z0-9_-]", "", category.strip().lower())
+        if not clean_cat:
+            return False, "Invalid skill category."
+
+        target_dir = (self.base_dir / clean_cat / clean_name).resolve()
+        if not target_dir.is_relative_to(self.base_dir.resolve()):
+            return False, f"Security rejection: skill path '{target_dir}' escapes base skills directory."
         target_file = target_dir / "SKILL.md"
 
-        if (clean_name in PROTECTED_SKILLS or name.strip().lower() in PROTECTED_SKILLS) and overwrite:
+        if (self._is_protected(clean_name) or self._is_protected(name)) and overwrite:
             return False, f"Skill '{clean_name}' is protected and cannot be overwritten."
 
         if target_file.exists() and not overwrite:
@@ -176,7 +195,7 @@ class SkillManager:
         """
         Edits an existing skill in-place with exact or fuzzy line replacement.
         """
-        if name.strip().lower() in PROTECTED_SKILLS:
+        if self._is_protected(name):
             return False, f"Skill '{name}' is protected and cannot be edited."
 
         hub = self._get_hub()
@@ -344,7 +363,7 @@ class SkillManager:
                 line_count = sum(1 for _ in f)
 
         audit_report = hub.audit_skill(name)
-        is_protected = name.lower() in PROTECTED_SKILLS
+        is_protected = self._is_protected(name)
 
         return {
             "name": meta.name,

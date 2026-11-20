@@ -123,7 +123,7 @@ def _extract_pkg_name_and_version(spec_clean: str) -> Tuple[str, str]:
 
 
 def _load_catalog_allowlist() -> Dict[str, Dict[str, Any]]:
-    """Load official plugin_catalog.yaml allowlist if present."""
+    """Load official plugin_catalog.yaml allowlist if present (supports both dict and list schemas)."""
     import yaml
     from monika.core.paths import get_repo_root
 
@@ -137,6 +137,18 @@ def _load_catalog_allowlist() -> Dict[str, Dict[str, Any]]:
                 plugins = data.get("plugins") if isinstance(data, dict) else {}
                 if isinstance(plugins, dict):
                     return {str(k).lower(): v for k, v in plugins.items() if isinstance(v, dict)}
+                if isinstance(plugins, list):
+                    allowlist: Dict[str, Dict[str, Any]] = {}
+                    for item in plugins:
+                        if isinstance(item, dict):
+                            pid = str(item.get("id") or "").strip().lower()
+                            pkg = str(item.get("package") or "").strip().lower()
+                            if pid:
+                                allowlist[pid] = item
+                            if pkg:
+                                allowlist[pkg] = item
+                                allowlist[_normalize_pep503(pkg)] = item
+                    return allowlist
             except Exception as exc:
                 logger.warning(f"[Harness.Installer] Failed loading plugin catalog {candidate}: {exc}")
     return {}
@@ -167,7 +179,7 @@ def validate_package_spec(
             return False, f"Package specification contains forbidden character: '{ch}'"
 
     # Extract base package name for kill_list check
-    base_pkg = re.split(r"[=><~^!]", spec_clean)[0].strip()
+    base_pkg = re.split(r"[=><~^!@]", spec_clean)[0].strip()
     revoked, revoke_reason = is_package_revoked(base_pkg)
     if revoked:
         return False, revoke_reason

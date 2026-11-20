@@ -62,6 +62,48 @@ def parse_skill_frontmatter(content: str) -> tuple[dict, str]:
     return {}, content
 
 
+@lru_cache(maxsize=1)
+def _load_skills_lock_manifest() -> dict[str, str]:
+    """Load and cache skills/skills-lock.json SHA-256 integrity map."""
+    import json
+
+    lock_path = get_static_skills_dir() / "skills-lock.json"
+    if not lock_path.is_file():
+        return {}
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+        files = data.get("files") if isinstance(data, dict) else {}
+        if isinstance(files, dict):
+            return {str(k).replace("\\", "/"): str(v) for k, v in files.items()}
+    except Exception as exc:
+        logger.warning(f"Failed to parse skills-lock.json: {exc}")
+    return {}
+
+
+def verify_skill_lock_integrity(path: Path, raw_bytes: Optional[bytes] = None) -> bool:
+    """Verify static skill file SHA-256 against skills/skills-lock.json (CRLF/LF normalized)."""
+    import hashlib
+
+    static_root = get_static_skills_dir().resolve()
+    resolved = path.resolve()
+    if not resolved.is_relative_to(static_root):
+        return True
+    rel_key = resolved.relative_to(static_root).as_posix()
+    manifest = _load_skills_lock_manifest()
+    expected = manifest.get(rel_key)
+    if not expected:
+        return True
+    content_bytes = raw_bytes if raw_bytes is not None else resolved.read_bytes()
+    digest_raw = hashlib.sha256(content_bytes).hexdigest()
+    if digest_raw == expected:
+        return True
+    digest_lf = hashlib.sha256(content_bytes.replace(b"\r\n", b"\n")).hexdigest()
+    if digest_lf == expected:
+        return True
+    logger.warning(f"Skill integrity mismatch for '{rel_key}': expected {expected[:12]}, got {digest_lf[:12]}")
+    return False
+
+
 def _read_skill_raw(name: str) -> str:
     """Read raw file content without frontmatter processing."""
     clean_name = _sanitize_skill_name(name)
@@ -109,7 +151,9 @@ def _read_skill_raw(name: str) -> str:
             resolved = path.resolve()
             if not any(resolved.is_relative_to(root) for root in allowed_roots):
                 raise ValueError(f"Directory traversal detected outside skills folders: '{name}'")
-            return path.read_text(encoding="utf-8")
+            raw_bytes = path.read_bytes()
+            verify_skill_lock_integrity(resolved, raw_bytes=raw_bytes)
+            return raw_bytes.decode("utf-8")
 
     raise FileNotFoundError(f"Skill '{name}' not found at {_SKILLS_DIR}. Available skills: {list_skills()}")
 

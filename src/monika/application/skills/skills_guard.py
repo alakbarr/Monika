@@ -71,6 +71,14 @@ FORBIDDEN_MODULES: Set[str] = {
     "commands",
     "shutil",
     "multiprocessing",
+    "urllib",
+    "requests",
+    "aiohttp",
+    "httpx",
+    "http",
+    "ftplib",
+    "telnetlib",
+    "xmlrpc",
 }
 
 SENSITIVE_FILE_PATTERNS = re.compile(
@@ -139,7 +147,21 @@ class SkillASTVisitor(ast.NodeVisitor):
                 obj_name = node.func.value.id
 
             is_dangerous = False
-            if attr_name in ("system", "popen", "spawn", "rmtree", "check_output", "check_call"):
+            if attr_name in (
+                "system",
+                "popen",
+                "spawn",
+                "rmtree",
+                "check_output",
+                "check_call",
+                "remove",
+                "unlink",
+                "rmdir",
+                "replace",
+                "rename",
+                "chmod",
+                "chown",
+            ):
                 is_dangerous = True
             elif attr_name in ("run", "call"):
                 # Only flag run/call if receiver is os, subprocess, or similar process modules
@@ -285,11 +307,11 @@ class SkillsGuard:
             except Exception as e:
                 findings.append(
                     AuditFinding(
-                        severity="LOW",
+                        severity="HIGH",
                         file_path=str(py_file),
                         line_number=0,
                         rule="PARSER_ERROR",
-                        message=f"Could not audit file: {e}",
+                        message=f"Could not audit file (fail-closed): {e}",
                     )
                 )
 

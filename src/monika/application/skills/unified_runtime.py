@@ -55,6 +55,7 @@ class UnifiedSkillsRuntime:
     _CORE_GENERAL_SKILLS = ("software-development", "systematic-debugging", "research-analysis")
 
     def __init__(self, search_directories: Optional[List[str]] = None):
+        self._has_custom_search_dirs = bool(search_directories)
         self.hub = SkillsHub(search_directories=search_directories)
         self._usage_counts: Dict[str, int] = {}
 
@@ -250,11 +251,7 @@ class UnifiedSkillsRuntime:
                 loaded = _loader_load_skill(skill_name)
             content = loaded if isinstance(loaded, str) else ""
         except FileNotFoundError:
-            from monika.application.skills import loader as _loader_mod
-
-            loader_fn = getattr(_loader_mod, "load_skill", None)
-            is_unpatched = hasattr(loader_fn, "__wrapped__")
-            meta = self.hub.get_skill(skill_name) if is_unpatched else None
+            meta = self.hub.get_skill(skill_name) if self._has_custom_search_dirs else None
             if meta is not None and meta.path:
                 from pathlib import Path
 

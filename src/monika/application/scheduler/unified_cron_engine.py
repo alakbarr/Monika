@@ -734,7 +734,8 @@ class UnifiedCronEngine:
                     stderr=subprocess.PIPE,
                     text=True,
                 )
-                self._running_procs[job.job_id] = proc
+                with self._lock:
+                    self._running_procs[job.job_id] = proc
                 try:
                     stdout_val, _ = proc.communicate(timeout=30)
                 except subprocess.TimeoutExpired:
@@ -742,7 +743,8 @@ class UnifiedCronEngine:
                     proc.communicate()
                     raise
                 finally:
-                    self._running_procs.pop(job.job_id, None)
+                    with self._lock:
+                        self._running_procs.pop(job.job_id, None)
                 current_hash = hashlib.sha256((stdout_val or "").encode()).hexdigest()
 
                 if job.last_monitor_hash and current_hash == job.last_monitor_hash:
@@ -768,7 +770,8 @@ class UnifiedCronEngine:
                 logger.warning(f"[UnifiedCronEngine] Monitor script check failed for '{job.job_id}': {exc}")
 
         # 2. Track running status for watchdog
-        self._running_jobs[job.job_id] = time.time()
+        with self._lock:
+            self._running_jobs[job.job_id] = time.time()
         logger.info(f"[UnifiedCronEngine] Executing job '{job.job_id}' (Delivery: {job.target_delivery})")
 
         execution_output = ""
@@ -944,7 +947,8 @@ class UnifiedCronEngine:
                             stderr=subprocess.PIPE,
                             text=True,
                         )
-                        self._running_procs[job.job_id] = proc
+                        with self._lock:
+                            self._running_procs[job.job_id] = proc
                         try:
                             stdout_val, stderr_val = proc.communicate(timeout=job.timeout_seconds)
                             exit_code = int(proc.returncode or 0)
@@ -955,7 +959,8 @@ class UnifiedCronEngine:
                             exit_code = -1
                             execution_output = f"[TIMEOUT]: Job exceeded {job.timeout_seconds}s"
                         finally:
-                            self._running_procs.pop(job.job_id, None)
+                            with self._lock:
+                                self._running_procs.pop(job.job_id, None)
 
             if not execution_output and getattr(job, "last_output", None):
                 execution_output = str(job.last_output)
@@ -1011,7 +1016,8 @@ class UnifiedCronEngine:
                     self.mark_outbox_failed(del_id, str(dist_exc))
 
         finally:
-            self._running_jobs.pop(job.job_id, None)
+            with self._lock:
+                self._running_jobs.pop(job.job_id, None)
             self._release_pending_slot(job.job_id, exit_code=exit_code, output=execution_output)
 
     def enqueue_session_cron_delivery(
