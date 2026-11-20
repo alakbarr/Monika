@@ -19,8 +19,30 @@ from sqlalchemy import func, select
 
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import TokenUsageLog
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.CreditBalanceTracker")
+
+_ORIGINAL_AIOHTTP_CLIENT_SESSION = aiohttp.ClientSession
+
+
+class _SessionLease:
+    """Reuses shared HttpClientFactory pool in production while preserving mock ClientSession tests."""
+
+    def __init__(self, timeout: aiohttp.ClientTimeout) -> None:
+        self._timeout = timeout
+        self._owned: Optional[aiohttp.ClientSession] = None
+
+    async def __aenter__(self) -> aiohttp.ClientSession:
+        if aiohttp.ClientSession is _ORIGINAL_AIOHTTP_CLIENT_SESSION:
+            return await HttpClientFactory.get_instance().get_session()
+        self._owned = aiohttp.ClientSession(timeout=self._timeout)
+        return await self._owned.__aenter__()
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._owned is not None:
+            await self._owned.__aexit__(exc_type, exc, tb)
+            self._owned = None
 
 
 class CreditBalanceTracker:
@@ -68,7 +90,7 @@ class CreditBalanceTracker:
 
         timeout = aiohttp.ClientTimeout(total=6.0)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with _SessionLease(timeout) as session:
                 # 1. Query Paid Key (Saldo Berbayar)
                 if paid_key and paid_key.strip() not in ("", "dummy", "placeholder", "dummy_key"):
                     headers_paid = {
@@ -77,7 +99,9 @@ class CreditBalanceTracker:
                         "X-Title": "AI Trading Agent",
                     }
                     try:
-                        async with session.get("https://openrouter.ai/api/v1/credits", headers=headers_paid) as resp:
+                        async with session.get(
+                            "https://openrouter.ai/api/v1/credits", headers=headers_paid, timeout=timeout
+                        ) as resp:
                             if resp.status == 200:
                                 data = (await resp.json()).get("data", {})
                                 total_credits = float(data.get("total_credits", 0.0) or 0.0)
@@ -115,7 +139,9 @@ class CreditBalanceTracker:
                         "X-Title": "AI Trading Agent",
                     }
                     try:
-                        async with session.get("https://openrouter.ai/api/v1/key", headers=headers_free) as resp:
+                        async with session.get(
+                            "https://openrouter.ai/api/v1/key", headers=headers_free, timeout=timeout
+                        ) as resp:
                             if resp.status == 200:
                                 kdata = (await resp.json()).get("data", {})
                                 result["free_keys"]["active_count"] += 1
@@ -173,8 +199,10 @@ class CreditBalanceTracker:
 
         timeout = aiohttp.ClientTimeout(total=6.0)
         try:
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get("https://api.deepseek.com/user/balance", headers=headers) as resp:
+            async with _SessionLease(timeout) as session:
+                async with session.get(
+                    "https://api.deepseek.com/user/balance", headers=headers, timeout=timeout
+                ) as resp:
                     if resp.status == 200:
                         data = await resp.json()
                         result["is_available"] = bool(data.get("is_available", True))

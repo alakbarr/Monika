@@ -15,20 +15,11 @@ from monika.infrastructure.auth.antigravity_bridge import (
     get_antigravity_bridge_token,
     get_antigravity_gemini_dir,
     get_antigravity_home,
+    get_antigravity_run_dir,
     get_antigravity_sandbox_dir,
     is_antigravity_installed,
     is_antigravity_needed_in_settings,
     probe_agy_cli_auth_status,
-)
-from monika.infrastructure.auth.claude_oauth import (
-    CLAUDE_OAUTH_CLIENT_ID,
-    exchange_code_for_token,
-    generate_pkce_pair,
-    get_claude_authorization_url,
-    get_claude_credentials_path,
-    read_claude_code_credentials,
-    refresh_claude_token,
-    resolve_claude_access_token,
 )
 from monika.infrastructure.auth.codex_device_flow import (
     CODEX_OAUTH_CLIENT_ID,
@@ -80,11 +71,12 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
     except Exception:
         pass
     try:
+        claude_creds_path = Path.home() / ".claude" / ".credentials.json"
         flags["claude_agent"] = bool(
             shutil.which("claude")
             or env_map.get("CLAUDE_CLI_PATH")
             or env_map.get("OPENCODE_CLAUDE_PATH")
-            or Path(get_claude_credentials_path()).exists()
+            or claude_creds_path.exists()
         )
     except Exception:
         pass
@@ -93,7 +85,6 @@ def detect_subscription_provider_flags(env: dict[str, str] | None = None) -> dic
 
 __all__ = [
     "BRIDGE_PROTOCOL_VERSION",
-    "CLAUDE_OAUTH_CLIENT_ID",
     "CODEX_OAUTH_CLIENT_ID",
     "CodexCredentials",
     "DEFAULT_ANTIGRAVITY_PROXY_URL",
@@ -107,17 +98,14 @@ __all__ = [
     "delete_oauth_tokens",
     "detect_subscription_provider_flags",
     "ensure_antigravity_bridge_running",
-    "exchange_code_for_token",
     "exchange_codex_code",
     "extract_codex_account_id",
     "find_agy_binary",
-    "generate_pkce_pair",
     "get_antigravity_bridge_token",
     "get_antigravity_gemini_dir",
     "get_antigravity_home",
+    "get_antigravity_run_dir",
     "get_antigravity_sandbox_dir",
-    "get_claude_authorization_url",
-    "get_claude_credentials_path",
     "get_codex_cli_auth_path",
     "get_oauth_accounts",
     "get_oauth_tokens",
@@ -128,12 +116,9 @@ __all__ = [
     "list_authenticated_providers",
     "poll_codex_authorization",
     "probe_agy_cli_auth_status",
-    "read_claude_code_credentials",
     "read_codex_cli_credentials",
-    "refresh_claude_token",
     "refresh_codex_token",
     "request_codex_device_code",
-    "resolve_claude_access_token",
     "resolve_codex_access_token",
     "resolve_codex_credentials",
     "save_oauth_account",

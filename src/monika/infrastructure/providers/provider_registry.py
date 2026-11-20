@@ -358,10 +358,7 @@ def _register_builtins():
         )
 
     def _create_antigravity(model_name, settings, role_config, task_role="default", **kwargs):
-        from monika.infrastructure.auth.antigravity_bridge import (
-            DEFAULT_ANTIGRAVITY_PROXY_URL,
-            get_antigravity_bridge_token,
-        )
+        from monika.infrastructure.auth.antigravity_bridge import DEFAULT_ANTIGRAVITY_PROXY_URL
         from monika.infrastructure.providers.antigravity_provider import AntigravityProvider
         from monika.infrastructure.providers.circuit_breaker import EndpointBlackhole
 
@@ -375,7 +372,7 @@ def _register_builtins():
         temperature = float(role_config.get("temperature", 0.0))
         thinking_level = kwargs.get("thinking_level", "none")
         max_retries = provider_config.get("max_retries", 0)
-        bridge_token = kwargs.get("api_key") or get_antigravity_bridge_token() or "antigravity_local_token"
+        explicit_api_key = kwargs.get("api_key")
 
         return AntigravityProvider(
             model=model_name,
@@ -385,7 +382,7 @@ def _register_builtins():
             settings=settings,
             temperature=temperature,
             role=task_role,
-            api_key=bridge_token,
+            api_key=explicit_api_key,
             provider_name="antigravity",
             base_url=base_url,
             max_retries=max_retries,

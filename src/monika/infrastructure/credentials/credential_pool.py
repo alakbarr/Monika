@@ -206,7 +206,10 @@ class KeyHealth:
             in (
                 FailoverReason.AUTH_PERMANENT,
                 FailoverReason.AUTH_ERROR,
+                FailoverReason.AUTH,
+                FailoverReason.BILLING,
                 FailoverReason.BILLING_EXHAUSTED,
+                FailoverReason.BILLING_UNVERIFIED,
                 FailoverReason.HARD_QUOTA_EXHAUSTED,
             )
             or any(
@@ -262,6 +265,7 @@ class CredentialPool:
         self.max_cooldown_seconds = max_cooldown_seconds
         self.rotation_strategy = rotation_strategy  # "least_used" | "round_robin" | "fill_first" | "random"
         self._pools: Dict[str, List[KeyHealth]] = {}
+        self._keyless_model_cooldowns: Dict[tuple[str, str], float] = {}
         self._lock = asyncio.Lock()
         self._sync_lock = threading.Lock()
         self._recently_exhausted: Dict[str, float] = {}  # No-recovery guard: key -> cooldown_time
@@ -299,42 +303,67 @@ class CredentialPool:
 
     def add_key(self, provider: str, key: str) -> None:
         """Add a key to the provider's pool if not already present."""
+        clean_key = (key or "").strip()
+        if not clean_key:
+            return
         prov = provider.lower()
         with self._sync_lock:
             if prov not in self._pools:
                 self._pools[prov] = []
 
             for kh in self._pools[prov]:
-                if kh.key == key:
+                if kh.key == clean_key:
                     return
 
             # Register secret in CredentialVault for dynamic exact-byte log redaction
             try:
                 from monika.core.security.credential_vault import vault
 
-                vault.register_secret(key)
+                vault.register_secret(clean_key)
             except Exception:
                 pass
 
-            self._pools[prov].append(KeyHealth(key=key, provider=prov))
-            masked = mask_credential(key)
+            self._pools[prov].append(KeyHealth(key=clean_key, provider=prov))
+            masked = mask_credential(clean_key)
             logger.debug(f"[CredentialPool] Registered key {masked} for provider '{prov}'")
+
+    def has_provider_keys(self, provider: str) -> bool:
+        """Return True if at least one active (non-permanently-dead) key is registered for provider."""
+        prov = provider.lower()
+        with self._sync_lock:
+            return any(k.is_active for k in self._pools.get(prov, []))
 
     def total_keys(self, provider: Optional[str] = None) -> int:
         """Return total keys count for a provider or across all providers."""
-        if provider:
-            return len(self._pools.get(provider.lower(), []))
-        return sum(len(keys) for keys in self._pools.values())
+        with self._sync_lock:
+            if provider:
+                return len(self._pools.get(provider.lower(), []))
+            return sum(len(keys) for keys in self._pools.values())
 
     def is_model_available(self, model: str, provider: Optional[str] = None) -> bool:
         """Check if at least one active key is available without active cooldown for the model."""
-        if provider:
-            keys = self._pools.get(provider.lower(), [])
-            return any(k.is_model_available(model) for k in keys) if keys else True
-        for keys in self._pools.values():
-            if any(k.is_model_available(model) for k in keys):
-                return True
-        return True
+        now = time.time()
+        with self._sync_lock:
+            if provider:
+                prov = provider.lower()
+                cd_until = self._keyless_model_cooldowns.get((prov, model), 0.0)
+                if cd_until > now:
+                    return False
+                self._keyless_model_cooldowns.pop((prov, model), None)
+                keys = self._pools.get(prov, [])
+                return any(k.is_model_available(model) for k in keys) if keys else True
+
+            # Untagged provider lookup: check keyless cooldown across any provider for this model
+            for (cd_prov, cd_model), cd_until in list(self._keyless_model_cooldowns.items()):
+                if cd_model == model and cd_until > now:
+                    return False
+                if cd_until <= now:
+                    self._keyless_model_cooldowns.pop((cd_prov, cd_model), None)
+
+            for keys in self._pools.values():
+                if any(k.is_model_available(model) for k in keys):
+                    return True
+            return True
 
     def get_key(
         self,
@@ -464,14 +493,19 @@ class CredentialPool:
         cooldown_seconds: float = 60.0,
         retry_after: Optional[float] = None,
     ) -> float:
-        """Mark model-level rate limit across all keys for a given provider."""
+        """Mark model-level rate limit across all keys (or keyless provider pool) for a given provider."""
         prov = provider.lower()
         with self._sync_lock:
+            eff_cd = float(retry_after) if (retry_after is not None and retry_after > 0) else float(cooldown_seconds)
+            self._keyless_model_cooldowns[(prov, model)] = max(
+                self._keyless_model_cooldowns.get((prov, model), 0.0),
+                time.time() + eff_cd,
+            )
             keys = self._pools.get(prov, [])
             if not keys:
-                return 0.0
+                return eff_cd
 
-            effective_cd = cooldown_seconds
+            effective_cd = eff_cd
             for kh in keys:
                 eff = kh.mark_rate_limited(
                     cooldown_seconds=cooldown_seconds,
@@ -492,15 +526,16 @@ class CredentialPool:
         Validate whether a credential/license key has valid active entitlement.
         Checks active status, error rates, and longevity.
         """
-        for key_list in self._pools.values():
-            for kh in key_list:
-                if kh.key == key:
-                    if not kh.is_active:
-                        return False
-                    if kh.consecutive_errors >= 10:
-                        return False
-                    return True
-        return True
+        with self._sync_lock:
+            for key_list in self._pools.values():
+                for kh in key_list:
+                    if kh.key == key:
+                        if not kh.is_active:
+                            return False
+                        if kh.consecutive_errors >= 10:
+                            return False
+                        return True
+            return True
 
     def report_failure(
         self,
@@ -510,17 +545,27 @@ class CredentialPool:
         is_permanent: bool = False,
         model: Optional[str] = None,
     ) -> None:
-        """Report failure on key, propagating permanent disabled status across sibling pools."""
+        """Report failure on key, propagating permanent disabled status or model-scoped blocks."""
         with self._sync_lock:
+            prov = provider.lower()
+            if model and reason in (FailoverReason.MODEL_ENTITLEMENT, FailoverReason.MODEL_NOT_FOUND):
+                cd = 3600.0
+                self._keyless_model_cooldowns[(prov, model)] = max(
+                    self._keyless_model_cooldowns.get((prov, model), 0.0),
+                    time.time() + cd,
+                )
+                for kh in self._pools.get(prov, []):
+                    if not key or kh.key == key:
+                        kh.model_cooldowns[model] = max(kh.model_cooldowns.get(model, 0.0), time.time() + cd)
+                return
+
             if is_permanent:
-                # Sibling permanent disable propagation
                 for pool_prov, key_list in self._pools.items():
                     for kh in key_list:
                         if kh.key == key:
                             kh.mark_failure(reason=reason, is_permanent=True)
                 return
 
-            prov = provider.lower()
             for kh in self._pools.get(prov, []):
                 if kh.key == key:
                     kh.mark_failure(reason=reason, is_permanent=is_permanent)
@@ -537,9 +582,10 @@ class CredentialPool:
 
     def get_cumulative_cost(self, provider: Optional[str] = None) -> float:
         """Get total cost in USD tracked across keys."""
-        if provider:
-            return sum(k.total_cost_usd for k in self._pools.get(provider.lower(), []))
-        return sum(sum(k.total_cost_usd for k in keys) for keys in self._pools.values())
+        with self._sync_lock:
+            if provider:
+                return sum(k.total_cost_usd for k in self._pools.get(provider.lower(), []))
+            return sum(sum(k.total_cost_usd for k in keys) for keys in self._pools.values())
 
     def record_response_headers(
         self,
@@ -552,35 +598,37 @@ class CredentialPool:
         before a 429 error occurs.
         """
         prov = provider.lower()
-        for kh in self._pools.get(prov, []):
-            if kh.key == key:
-                kh.update_from_headers(headers)
-                return
+        with self._sync_lock:
+            for kh in self._pools.get(prov, []):
+                if kh.key == key:
+                    kh.update_from_headers(headers)
+                    return
 
     def get_pool_status(self, provider: Optional[str] = None) -> Dict[str, Any]:
         """Return diagnostic metrics of all keys in pool."""
         now = time.time()
         result = {}
-        provs = [provider.lower()] if provider else list(self._pools.keys())
-        for p in provs:
-            entries = []
-            for kh in self._pools.get(p, []):
-                entries.append(
-                    {
-                        "masked_key": mask_credential(kh.key),
-                        "is_active": kh.is_active,
-                        "is_available": kh.is_available,
-                        "cooldown_remaining_sec": max(0.0, kh.cooldown_until - now),
-                        "consecutive_rate_limits": kh.consecutive_rate_limits,
-                        "consecutive_errors": kh.consecutive_errors,
-                        "total_requests": kh.total_requests,
-                        "total_errors": kh.total_errors,
-                        "total_tokens": kh.total_tokens,
-                        "total_cost_usd": kh.total_cost_usd,
-                        "disabled_reason": kh.disabled_reason,
-                    }
-                )
-            result[p] = entries
+        with self._sync_lock:
+            provs = [provider.lower()] if provider else list(self._pools.keys())
+            for p in provs:
+                entries = []
+                for kh in self._pools.get(p, []):
+                    entries.append(
+                        {
+                            "masked_key": mask_credential(kh.key),
+                            "is_active": kh.is_active,
+                            "is_available": kh.is_available,
+                            "cooldown_remaining_sec": max(0.0, kh.cooldown_until - now),
+                            "consecutive_rate_limits": kh.consecutive_rate_limits,
+                            "consecutive_errors": kh.consecutive_errors,
+                            "total_requests": kh.total_requests,
+                            "total_errors": kh.total_errors,
+                            "total_tokens": kh.total_tokens,
+                            "total_cost_usd": kh.total_cost_usd,
+                            "disabled_reason": kh.disabled_reason,
+                        }
+                    )
+                result[p] = entries
         return result
 
 

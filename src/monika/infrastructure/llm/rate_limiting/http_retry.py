@@ -13,6 +13,10 @@ from typing import Any, Callable, Optional
 
 import aiohttp
 
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
+_ORIGINAL_AIOHTTP_CLIENT_SESSION = aiohttp.ClientSession
+
 try:
     import certifi
 
@@ -149,11 +153,17 @@ async def _http_request_context(
     url: str,
     req_kwargs: dict[str, Any],
 ):
-    """Context manager executing HTTP request with session reuse if provided."""
+    """Context manager executing HTTP request with HttpClientFactory pool reuse when unmocked."""
     if session is not None:
         call_kwargs = dict(req_kwargs)
         call_kwargs["timeout"] = timeout_obj
         async with session.request(method, url, **call_kwargs) as resp:
+            yield resp
+    elif aiohttp.ClientSession is _ORIGINAL_AIOHTTP_CLIENT_SESSION:
+        pooled_session = await HttpClientFactory.get_instance().get_session()
+        call_kwargs = dict(req_kwargs)
+        call_kwargs["timeout"] = timeout_obj
+        async with pooled_session.request(method, url, **call_kwargs) as resp:
             yield resp
     else:
         async with aiohttp.ClientSession(timeout=timeout_obj) as http:

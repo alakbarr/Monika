@@ -92,10 +92,10 @@ except ImportError:  # Standalone execution fallback without package root on PYT
         return None
 
     def get_antigravity_sandbox_dir() -> Path:
-        return Path(tempfile.gettempdir()) / "monika_antigravity_sandbox"
+        return REPO_ROOT / "data" / "run" / "antigravity" / "sandbox"
 
     def get_antigravity_gemini_dir() -> Path:
-        return Path(tempfile.gettempdir()) / "monika_antigravity_gemini"
+        return REPO_ROOT / "data" / "run" / "antigravity" / "gemini"
 
 
 logging.basicConfig(
@@ -253,6 +253,12 @@ def ensure_isolated_sandbox_dir(base_dir: Path | None = None) -> Path:
     """Create isolated sandbox working directory containing harmless stub policy docs only."""
     sandbox_dir = base_dir or get_antigravity_sandbox_dir()
     sandbox_dir.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        for d in (sandbox_dir.parent, sandbox_dir):
+            try:
+                os.chmod(d, 0o700)
+            except OSError:
+                pass
     stub = (
         "# Monika Isolated Antigravity ACP Sandbox\n\n"
         "You are running inside a restricted reasoning sandbox. Do not read workspace files, "
@@ -269,15 +275,31 @@ def write_bridge_token(sandbox_dir: Path) -> str:
     """Generate and persist a per-boot random bearer token in the isolated sandbox directory."""
     token = secrets.token_urlsafe(32)
     token_path = sandbox_dir / ".bridge_token"
-    token_path.write_text(token, encoding="utf-8")
+    fd = os.open(str(token_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, token.encode("utf-8"))
+    finally:
+        os.close(fd)
     if sys.platform != "win32":
-        os.chmod(token_path, 0o600)
+        try:
+            os.chmod(token_path, 0o600)
+        except OSError:
+            pass
     return token
 
 
 def _write_pid_file(sandbox_dir: Path) -> Path:
     pid_path = sandbox_dir / ".bridge.pid"
-    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+    fd = os.open(str(pid_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, str(os.getpid()).encode("utf-8"))
+    finally:
+        os.close(fd)
+    if sys.platform != "win32":
+        try:
+            os.chmod(pid_path, 0o600)
+        except OSError:
+            pass
     return pid_path
 
 
@@ -1403,8 +1425,32 @@ class AntigravityBridgeHandler(BaseHTTPRequestHandler):
             )
             return
 
+        wait_budget = BUSY_WAIT_SEC
+        raw_hdr_wait = self.headers.get("X-Monika-Busy-Wait-Sec")
+        if raw_hdr_wait:
+            try:
+                parsed_wait = float(raw_hdr_wait.strip())
+                if 0.5 <= parsed_wait <= BUSY_WAIT_SEC:
+                    wait_budget = parsed_wait
+            except ValueError:
+                pass
+
         try:
-            acquired = _STATE.execution_sem.acquire(timeout=BUSY_WAIT_SEC)
+            acquired = False
+            deadline = time.monotonic() + wait_budget
+            while True:
+                if self._is_client_disconnected():
+                    return
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if _STATE.execution_sem.acquire(timeout=min(0.25, remaining)):
+                    if self._is_client_disconnected():
+                        _STATE.execution_sem.release()
+                        return
+                    acquired = True
+                    break
+
             if not acquired:
                 self._send_error_json(
                     429,

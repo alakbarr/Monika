@@ -354,6 +354,17 @@ class FallbackClientWrapper(BaseLLMClient):
                 if not avail:
                     logger.info(f"[{self.task_role}] Skipping {slot_name} '{model}' — in CredentialPool model cooldown")
                     return None, None
+                if (
+                    provider.lower()
+                    in {"openai", "anthropic", "gemini", "deepseek", "groq", "openrouter", "zai", "typesafe"}
+                    and hasattr(cred_pool, "has_provider_keys")
+                    and cred_pool.total_keys(provider) > 0
+                    and not cred_pool.has_provider_keys(provider)
+                ):
+                    logger.info(
+                        f"[{self.task_role}] Skipping {slot_name} '{model}' — all '{provider}' credentials disabled"
+                    )
+                    return None, None
         except Exception:
             pass
 
@@ -1037,6 +1048,9 @@ class FallbackClientWrapper(BaseLLMClient):
             },
         )
 
+    _KEYLESS_OR_SESSION_PROVIDERS = frozenset({"antigravity", "claude_agent", "codex", "opencode", "ollama"})
+    _SENTINEL_API_KEYS = frozenset({"antigravity_local_token", "ollama_no_key", "local", "dummy", "placeholder"})
+
     def _try_rotate_api_key(
         self,
         client: Any,
@@ -1052,6 +1066,13 @@ class FallbackClientWrapper(BaseLLMClient):
 
             cred_pool = CredentialPool.get_instance()
             curr_key = getattr(client, "api_key", None) or getattr(client, "_api_key", None)
+            prov_l = provider.lower()
+            if prov_l in self._KEYLESS_OR_SESSION_PROVIDERS or (curr_key in self._SENTINEL_API_KEYS):
+                if prov_l != "antigravity" or "antigravity_bridge" not in str(exc).lower():
+                    pre_retry_delay = extract_retry_after(exc)
+                    cred_pool.mark_model_rate_limited(provider, model, cooldown_seconds=pre_retry_delay or 60.0)
+                return False
+
             if curr_key:
                 pre_retry_delay = extract_retry_after(exc)
                 cred_pool.report_rate_limit(provider, curr_key, model=model, retry_after=pre_retry_delay)

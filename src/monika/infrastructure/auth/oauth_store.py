@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 from typing import Any, AsyncIterator, Iterator
 import weakref
@@ -27,6 +28,7 @@ from monika.core.security.credential_vault import vault
 
 logger = logging.getLogger(__name__)
 
+_VAULT_ACCOUNT_LOCK = threading.RLock()
 _ASYNC_AUTH_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
     weakref.WeakKeyDictionary()
 )
@@ -42,54 +44,79 @@ def _get_lock_file_path(name: str) -> Path:
     except Exception:
         lock_dir = Path(tempfile.gettempdir()) / "monika_auth_locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        try:
+            os.chmod(lock_dir, 0o700)
+        except OSError:
+            pass
     return lock_dir / f"{safe_name}.lock"
 
 
+def _try_acquire_file_lock(fh: Any) -> bool:
+    """Non-blocking single-byte OS advisory lock attempt."""
+    fh.seek(0)
+    if sys.platform == "win32":
+        import msvcrt
+
+        try:
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    import fcntl
+
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _release_file_lock(fh: Any) -> None:
+    try:
+        fh.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
 @contextmanager
-def cross_process_auth_lock(name: str) -> Iterator[None]:
-    """Serialize token refreshes across CLI, Daemon, and Dashboard OS processes."""
+def cross_process_auth_lock(name: str, timeout_seconds: float = 30.0) -> Iterator[None]:
+    """Serialize token refreshes across CLI, Daemon, and Dashboard OS processes with bounded wait."""
     lock_path = _get_lock_file_path(name)
     fh = open(lock_path, "a+b")
+    locked = False
     try:
         if fh.tell() == 0:
             fh.seek(0, os.SEEK_END)
             if fh.tell() == 0:
                 fh.write(b"\0")
                 fh.flush()
-        fh.seek(0)
-        if sys.platform == "win32":
-            import msvcrt
-
-            while True:
-                try:
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    time.sleep(0.05)
-        else:
-            import fcntl
-
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        deadline = time.monotonic() + max(0.5, float(timeout_seconds))
+        while True:
+            if _try_acquire_file_lock(fh):
+                locked = True
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for cross-process auth lock '{name}'.")
+            time.sleep(0.05)
         yield
     finally:
-        try:
-            fh.seek(0)
-            if sys.platform == "win32":
-                import msvcrt
-
-                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-        except OSError:
-            pass
+        if locked:
+            _release_file_lock(fh)
         fh.close()
 
 
 @asynccontextmanager
-async def async_auth_refresh_lock(name: str) -> AsyncIterator[None]:
-    """Event-loop-safe async lock + cross-process OS advisory lock for OAuth refresh."""
+async def async_auth_refresh_lock(name: str, timeout_seconds: float = 30.0) -> AsyncIterator[None]:
+    """Event-loop-safe async lock + non-deadlocking bounded OS advisory lock for OAuth refresh."""
     loop = asyncio.get_running_loop()
     loop_locks = _ASYNC_AUTH_LOCKS.get(loop)
     if loop_locks is None:
@@ -100,52 +127,38 @@ async def async_auth_refresh_lock(name: str) -> AsyncIterator[None]:
         async_lock = asyncio.Lock()
         loop_locks[name] = async_lock
 
-    async with async_lock:
-        lock_path = _get_lock_file_path(name)
-        fh = await asyncio.to_thread(open, lock_path, "a+b")
-        try:
+    async with asyncio.timeout(max(0.5, float(timeout_seconds))):
+        async with async_lock:
+            lock_path = _get_lock_file_path(name)
+            fh = await asyncio.to_thread(open, lock_path, "a+b")
+            locked = False
+            try:
 
-            def _lock_sync() -> None:
-                if fh.tell() == 0:
-                    fh.seek(0, os.SEEK_END)
+                def _init_lock_file() -> None:
                     if fh.tell() == 0:
-                        fh.write(b"\0")
-                        fh.flush()
-                fh.seek(0)
-                if sys.platform == "win32":
-                    import msvcrt
+                        fh.seek(0, os.SEEK_END)
+                        if fh.tell() == 0:
+                            fh.write(b"\0")
+                            fh.flush()
 
-                    while True:
-                        try:
-                            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-                            break
-                        except OSError:
-                            time.sleep(0.05)
-                else:
-                    import fcntl
+                await asyncio.to_thread(_init_lock_file)
+                deadline = time.monotonic() + max(0.5, float(timeout_seconds))
+                while True:
+                    if await asyncio.to_thread(_try_acquire_file_lock, fh):
+                        locked = True
+                        break
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for async cross-process auth lock '{name}'.")
+                    await asyncio.sleep(0.05)
+                yield
+            finally:
 
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                def _unlock_sync() -> None:
+                    if locked:
+                        _release_file_lock(fh)
+                    fh.close()
 
-            await asyncio.to_thread(_lock_sync)
-            yield
-        finally:
-
-            def _unlock_sync() -> None:
-                try:
-                    fh.seek(0)
-                    if sys.platform == "win32":
-                        import msvcrt
-
-                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-
-                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
-                fh.close()
-
-            await asyncio.to_thread(_unlock_sync)
+                await asyncio.to_thread(_unlock_sync)
 
 
 def _register_token_secrets(token_data: dict[str, Any]) -> None:
@@ -182,7 +195,12 @@ def decode_jwt_claims(jwt_token: str) -> dict[str, Any]:
         return {}
 
 
-def save_oauth_tokens(provider: str, token_data: dict[str, Any]) -> bool:
+def save_oauth_tokens(
+    provider: str,
+    token_data: dict[str, Any],
+    *,
+    _sync_accounts: bool = True,
+) -> bool:
     """
     Encrypt and store OAuth tokens for a specific provider in CredentialVault.
     token_data typically contains: access_token, refresh_token, expires_at, etc.
@@ -191,31 +209,32 @@ def save_oauth_tokens(provider: str, token_data: dict[str, Any]) -> bool:
         return False
     key = _provider_key(provider)
     try:
-        _register_token_secrets(token_data)
-        payload = json.dumps(token_data)
-        success = vault.set_secret(key, payload, persist_to_os=True)
-        if success:
-            logger.info("Successfully persisted OAuth credentials for %s", provider)
-            email = token_data.get("email")
-            if email:
-                accounts = get_oauth_accounts(provider)
-                target_id = email.strip().lower()
-                updated = False
-                new_accounts: list[dict[str, Any]] = []
-                for acc in accounts:
-                    curr_id = (acc.get("email") or acc.get("account_id") or "").strip().lower()
-                    if target_id and curr_id == target_id:
-                        merged = dict(acc)
-                        merged.update(token_data)
-                        new_accounts.append(merged)
-                        updated = True
-                    else:
-                        new_accounts.append(acc)
-                if not updated:
-                    new_accounts.append(dict(token_data))
-                p_key = _accounts_key(provider)
-                vault.set_secret(p_key, json.dumps(new_accounts), persist_to_os=True)
-        return success
+        with _VAULT_ACCOUNT_LOCK:
+            _register_token_secrets(token_data)
+            payload = json.dumps(token_data)
+            success = vault.set_secret(key, payload, persist_to_os=True)
+            if success:
+                logger.info("Successfully persisted OAuth credentials for %s", provider)
+                email = token_data.get("email")
+                if _sync_accounts and email:
+                    accounts = get_oauth_accounts(provider)
+                    target_id = email.strip().lower()
+                    updated = False
+                    new_accounts: list[dict[str, Any]] = []
+                    for acc in accounts:
+                        curr_id = (acc.get("email") or acc.get("account_id") or "").strip().lower()
+                        if target_id and curr_id == target_id:
+                            merged = dict(acc)
+                            merged.update(token_data)
+                            new_accounts.append(merged)
+                            updated = True
+                        else:
+                            new_accounts.append(acc)
+                    if not updated:
+                        new_accounts.append(dict(token_data))
+                    p_key = _accounts_key(provider)
+                    vault.set_secret(p_key, json.dumps(new_accounts), persist_to_os=True)
+            return success
     except Exception as exc:
         logger.error("Failed to store OAuth credentials for %s: %s", provider, exc)
         return False
@@ -266,37 +285,41 @@ def save_oauth_account(
     if not provider or not isinstance(account_data, dict):
         return False
 
-    accounts = get_oauth_accounts(provider)
-    target_id = (account_id or account_data.get("email") or account_data.get("account_id") or "").strip().lower()
-
-    updated = False
-    new_accounts: list[dict[str, Any]] = []
-    for acc in accounts:
-        curr_id = (acc.get("email") or acc.get("account_id") or "").strip().lower()
-        if target_id and curr_id == target_id:
-            merged = dict(acc)
-            merged.update(account_data)
-            new_accounts.append(merged)
-            updated = True
-        else:
-            new_accounts.append(acc)
-
-    if not updated:
-        new_record = dict(account_data)
-        if target_id and "email" not in new_record:
-            new_record["email"] = target_id
-        new_accounts.append(new_record)
-
     key = _accounts_key(provider)
     try:
-        payload = json.dumps(new_accounts)
-        success = vault.set_secret(key, payload, persist_to_os=True)
-        if success:
-            logger.info("Successfully persisted OAuth account pool for %s (%d accounts)", provider, len(new_accounts))
-            # Also keep single token synced with paid or first account
-            paid_acc = next((a for a in new_accounts if a.get("tier") == "paid"), new_accounts[0])
-            save_oauth_tokens(provider, paid_acc)
-        return success
+        with _VAULT_ACCOUNT_LOCK:
+            accounts = get_oauth_accounts(provider)
+            target_id = (
+                (account_id or account_data.get("email") or account_data.get("account_id") or "").strip().lower()
+            )
+
+            updated = False
+            new_accounts: list[dict[str, Any]] = []
+            for acc in accounts:
+                curr_id = (acc.get("email") or acc.get("account_id") or "").strip().lower()
+                if target_id and curr_id == target_id:
+                    merged = dict(acc)
+                    merged.update(account_data)
+                    new_accounts.append(merged)
+                    updated = True
+                else:
+                    new_accounts.append(acc)
+
+            if not updated:
+                new_record = dict(account_data)
+                if target_id and "email" not in new_record:
+                    new_record["email"] = target_id
+                new_accounts.append(new_record)
+
+            payload = json.dumps(new_accounts)
+            success = vault.set_secret(key, payload, persist_to_os=True)
+            if success:
+                logger.info(
+                    "Successfully persisted OAuth account pool for %s (%d accounts)", provider, len(new_accounts)
+                )
+                paid_acc = next((a for a in new_accounts if a.get("tier") == "paid"), new_accounts[0])
+                save_oauth_tokens(provider, paid_acc, _sync_accounts=False)
+            return success
     except Exception as exc:
         logger.error("Failed to store OAuth account pool for %s: %s", provider, exc)
         return False

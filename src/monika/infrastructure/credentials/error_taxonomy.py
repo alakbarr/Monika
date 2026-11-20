@@ -148,58 +148,12 @@ class FailoverReason(str, Enum):
     @property
     def is_trading_domain(self) -> bool:
         """Check if error originates from trading domain / broker layer."""
-        return self in {
-            FailoverReason.REQUOTE,
-            FailoverReason.PARTIAL_FILL,
-            FailoverReason.BROKER_MARGIN_CALL,
-            FailoverReason.MARGIN_INSUFFICIENT,
-            FailoverReason.BROKER_DISCONNECT,
-            FailoverReason.DATA_FEED_STALE,
-            FailoverReason.KILL_SWITCH_ACTIVE,
-            FailoverReason.INVARIANT_VIOLATION,
-            FailoverReason.SPREAD_TOO_WIDE,
-            FailoverReason.ORDER_TIMEOUT,
-        }
+        return self in _TRADING_DOMAIN_REASONS
 
     @property
     def should_failover(self) -> bool:
         """Whether this error warrants trying a different LLM model."""
-        NO_FAILOVER = {
-            FailoverReason.CONTEXT_OVERFLOW,
-            FailoverReason.PAYLOAD_TOO_LARGE,
-            FailoverReason.SILENT_OVERFLOW,
-            FailoverReason.LENGTH_STOP_OVERFLOW,
-            FailoverReason.OUTPUT_CAP_REACHED,
-            FailoverReason.COMPLETION_CEILING_EXCEEDED,
-            FailoverReason.OUTPUT_TRUNCATION,
-            FailoverReason.THINKING_EXHAUSTION,
-            FailoverReason.DROPPED_TOOL_CALL,
-            FailoverReason.MALFORMED_TOOL_ARGS,
-            FailoverReason.RATE_LIMIT_API,
-            FailoverReason.RATE_LIMIT,
-            FailoverReason.TRANSIENT_RATE_LIMIT,
-            FailoverReason.MODEL_OVERLOADED,
-            FailoverReason.NETWORK_TIMEOUT,
-            FailoverReason.NETWORK_CONNECTION,
-            FailoverReason.TRANSIENT_NETWORK,
-            FailoverReason.CONTENT_FILTERED,
-            FailoverReason.SERVER_ERROR,
-            FailoverReason.INVALID_REQUEST,
-            FailoverReason.IMAGE_TOO_LARGE,
-            FailoverReason.ROLE_ALTERNATION,
-            # Trading domain errors should never switch LLM models
-            FailoverReason.REQUOTE,
-            FailoverReason.PARTIAL_FILL,
-            FailoverReason.BROKER_MARGIN_CALL,
-            FailoverReason.MARGIN_INSUFFICIENT,
-            FailoverReason.BROKER_DISCONNECT,
-            FailoverReason.DATA_FEED_STALE,
-            FailoverReason.KILL_SWITCH_ACTIVE,
-            FailoverReason.INVARIANT_VIOLATION,
-            FailoverReason.SPREAD_TOO_WIDE,
-            FailoverReason.ORDER_TIMEOUT,
-        }
-        return self not in NO_FAILOVER
+        return self not in _NO_FAILOVER_REASONS
 
     def can_failover(self, is_hot_path: bool = False) -> bool:
         """Whether this error warrants trying a different model, accounting for hot-path zero-downtime urgency."""
@@ -248,31 +202,63 @@ class FailoverReason(str, Enum):
             FailoverReason.RATE_LIMIT: 15.0,
             FailoverReason.TRANSIENT_RATE_LIMIT: 15.0,
             FailoverReason.UPSTREAM_RATE_LIMIT: 20.0,
+            FailoverReason.OVERLOADED: 10.0,
             FailoverReason.MODEL_OVERLOADED: 10.0,
+            FailoverReason.TIMEOUT: 5.0,
             FailoverReason.NETWORK_TIMEOUT: 5.0,
             FailoverReason.NETWORK_CONNECTION: 5.0,
+            FailoverReason.CONNECTION_LOST: 5.0,
             FailoverReason.TRANSIENT_NETWORK: 3.0,
             FailoverReason.SERVER_ERROR: 10.0,
             FailoverReason.CONTENT_FILTERED: 2.0,
             FailoverReason.CONTENT_REFUSAL: 0.0,
+            FailoverReason.PROVIDER_POLICY_BLOCKED: 0.0,
+            FailoverReason.CONTENT_POLICY_BLOCKED: 0.0,
             FailoverReason.INVALID_REQUEST: 0.0,
-            FailoverReason.BROKER_MARGIN_CALL: 0.0,
-            FailoverReason.MARGIN_INSUFFICIENT: 0.0,
+            FailoverReason.AUTH: 0.0,
+            FailoverReason.AUTH_TRANSIENT: 5.0,
+            FailoverReason.AUTH_PERMANENT: 0.0,
+            FailoverReason.AUTH_ERROR: 0.0,
+            FailoverReason.BILLING: 0.0,
+            FailoverReason.BILLING_EXHAUSTED: 0.0,
+            FailoverReason.BILLING_UNVERIFIED: 0.0,
+            FailoverReason.HARD_QUOTA_EXHAUSTED: 0.0,
+            FailoverReason.MODEL_NOT_FOUND: 0.0,
+            FailoverReason.MODEL_UNAVAILABLE: 5.0,
+            FailoverReason.SSL_CERT_VERIFICATION: 0.0,
+            FailoverReason.LONG_CONTEXT_TIER: 0.0,
+            FailoverReason.OAUTH_LONG_CONTEXT_BETA_FORBIDDEN: 0.0,
             FailoverReason.SILENT_OVERFLOW: 0.0,
             FailoverReason.LENGTH_STOP_OVERFLOW: 0.0,
             FailoverReason.OUTPUT_CAP_REACHED: 0.0,
             FailoverReason.COMPLETION_CEILING_EXCEEDED: 0.0,
-            FailoverReason.HARD_QUOTA_EXHAUSTED: 0.0,
-            FailoverReason.BILLING_EXHAUSTED: 0.0,
             FailoverReason.UPSTREAM_BLOCKED: 30.0,
             FailoverReason.IMAGE_TOO_LARGE: 0.0,
             FailoverReason.IMAGE_CORRUPT: 0.0,
             FailoverReason.ROLE_ALTERNATION: 0.0,
+            FailoverReason.FORMAT_ERROR: 0.0,
+            FailoverReason.INVALID_ENCRYPTED_CONTENT: 0.0,
+            FailoverReason.MULTIMODAL_TOOL_CONTENT_UNSUPPORTED: 0.0,
+            FailoverReason.REASONING_MANDATORY: 0.0,
+            FailoverReason.LLAMA_CPP_GRAMMAR_PATTERN: 0.0,
             FailoverReason.THINKING_SIGNATURE: 0.0,
             FailoverReason.MODEL_ENTITLEMENT: 0.0,
+            # Trading domain backoffs (all 17 variants explicitly mapped)
             FailoverReason.REQUOTE: 1.0,
+            FailoverReason.OFF_QUOTES: 1.0,
+            FailoverReason.PARTIAL_FILL: 2.0,
+            FailoverReason.BROKER_MARGIN_CALL: 0.0,
+            FailoverReason.MARGIN_CALL_RISK: 0.0,
+            FailoverReason.MARGIN_INSUFFICIENT: 0.0,
+            FailoverReason.INSUFFICIENT_MARGIN: 0.0,
             FailoverReason.BROKER_DISCONNECT: 5.0,
+            FailoverReason.BROKER_DISCONNECTED: 5.0,
             FailoverReason.DATA_FEED_STALE: 10.0,
+            FailoverReason.MARKET_DATA_STALE: 10.0,
+            FailoverReason.MARKET_CLOSED: 0.0,
+            FailoverReason.PRICE_SLIPPAGE_EXCEEDED: 2.0,
+            FailoverReason.KILL_SWITCH_ACTIVE: 0.0,
+            FailoverReason.INVARIANT_VIOLATION: 0.0,
             FailoverReason.SPREAD_TOO_WIDE: 15.0,
             FailoverReason.ORDER_TIMEOUT: 2.0,
         }
@@ -286,9 +272,12 @@ class FailoverReason(str, Enum):
             FailoverReason.RATE_LIMIT: 3,
             FailoverReason.TRANSIENT_RATE_LIMIT: 3,
             FailoverReason.UPSTREAM_RATE_LIMIT: 1,
+            FailoverReason.OVERLOADED: 3,
             FailoverReason.MODEL_OVERLOADED: 3,
+            FailoverReason.TIMEOUT: 2,
             FailoverReason.NETWORK_TIMEOUT: 2,
             FailoverReason.NETWORK_CONNECTION: 2,
+            FailoverReason.CONNECTION_LOST: 2,
             FailoverReason.TRANSIENT_NETWORK: 3,
             FailoverReason.CONTEXT_OVERFLOW: 1,
             FailoverReason.PAYLOAD_TOO_LARGE: 1,
@@ -296,30 +285,111 @@ class FailoverReason(str, Enum):
             FailoverReason.LENGTH_STOP_OVERFLOW: 1,
             FailoverReason.OUTPUT_CAP_REACHED: 0,
             FailoverReason.COMPLETION_CEILING_EXCEEDED: 1,
-            FailoverReason.HARD_QUOTA_EXHAUSTED: 0,
+            FailoverReason.AUTH_TRANSIENT: 1,
+            FailoverReason.AUTH_PERMANENT: 0,
+            FailoverReason.AUTH_ERROR: 0,
+            FailoverReason.AUTH: 0,
+            FailoverReason.BILLING: 0,
             FailoverReason.BILLING_EXHAUSTED: 0,
+            FailoverReason.BILLING_UNVERIFIED: 0,
+            FailoverReason.HARD_QUOTA_EXHAUSTED: 0,
+            FailoverReason.MODEL_NOT_FOUND: 0,
+            FailoverReason.MODEL_UNAVAILABLE: 1,
+            FailoverReason.SSL_CERT_VERIFICATION: 0,
+            FailoverReason.LONG_CONTEXT_TIER: 0,
+            FailoverReason.OAUTH_LONG_CONTEXT_BETA_FORBIDDEN: 0,
             FailoverReason.SERVER_ERROR: 2,
             FailoverReason.CONTENT_FILTERED: 1,
             FailoverReason.CONTENT_REFUSAL: 0,
+            FailoverReason.PROVIDER_POLICY_BLOCKED: 0,
+            FailoverReason.CONTENT_POLICY_BLOCKED: 0,
             FailoverReason.INVALID_REQUEST: 0,
-            FailoverReason.BROKER_MARGIN_CALL: 0,
-            FailoverReason.MARGIN_INSUFFICIENT: 0,
             FailoverReason.UPSTREAM_BLOCKED: 1,
             FailoverReason.IMAGE_TOO_LARGE: 1,
             FailoverReason.IMAGE_CORRUPT: 0,
             FailoverReason.ROLE_ALTERNATION: 1,
+            FailoverReason.FORMAT_ERROR: 0,
+            FailoverReason.INVALID_ENCRYPTED_CONTENT: 0,
+            FailoverReason.MULTIMODAL_TOOL_CONTENT_UNSUPPORTED: 0,
+            FailoverReason.REASONING_MANDATORY: 0,
+            FailoverReason.LLAMA_CPP_GRAMMAR_PATTERN: 0,
             FailoverReason.THINKING_SIGNATURE: 0,
             FailoverReason.MODEL_ENTITLEMENT: 0,
+            # Trading domain retry budgets (all 17 variants explicitly mapped)
             FailoverReason.REQUOTE: 2,
+            FailoverReason.OFF_QUOTES: 2,
             FailoverReason.PARTIAL_FILL: 1,
+            FailoverReason.BROKER_MARGIN_CALL: 0,
+            FailoverReason.MARGIN_CALL_RISK: 0,
+            FailoverReason.MARGIN_INSUFFICIENT: 0,
+            FailoverReason.INSUFFICIENT_MARGIN: 0,
             FailoverReason.BROKER_DISCONNECT: 2,
+            FailoverReason.BROKER_DISCONNECTED: 2,
             FailoverReason.DATA_FEED_STALE: 1,
+            FailoverReason.MARKET_DATA_STALE: 1,
+            FailoverReason.MARKET_CLOSED: 0,
+            FailoverReason.PRICE_SLIPPAGE_EXCEEDED: 1,
             FailoverReason.KILL_SWITCH_ACTIVE: 0,
             FailoverReason.INVARIANT_VIOLATION: 0,
             FailoverReason.SPREAD_TOO_WIDE: 2,
             FailoverReason.ORDER_TIMEOUT: 1,
         }
         return _MAP.get(self, 0)
+
+
+_TRADING_DOMAIN_REASONS = frozenset(
+    {
+        FailoverReason.REQUOTE,
+        FailoverReason.OFF_QUOTES,
+        FailoverReason.PARTIAL_FILL,
+        FailoverReason.BROKER_MARGIN_CALL,
+        FailoverReason.MARGIN_CALL_RISK,
+        FailoverReason.MARGIN_INSUFFICIENT,
+        FailoverReason.INSUFFICIENT_MARGIN,
+        FailoverReason.BROKER_DISCONNECT,
+        FailoverReason.BROKER_DISCONNECTED,
+        FailoverReason.DATA_FEED_STALE,
+        FailoverReason.MARKET_DATA_STALE,
+        FailoverReason.MARKET_CLOSED,
+        FailoverReason.PRICE_SLIPPAGE_EXCEEDED,
+        FailoverReason.KILL_SWITCH_ACTIVE,
+        FailoverReason.INVARIANT_VIOLATION,
+        FailoverReason.SPREAD_TOO_WIDE,
+        FailoverReason.ORDER_TIMEOUT,
+    }
+)
+
+_NO_FAILOVER_REASONS = frozenset(
+    {
+        FailoverReason.CONTEXT_OVERFLOW,
+        FailoverReason.PAYLOAD_TOO_LARGE,
+        FailoverReason.SILENT_OVERFLOW,
+        FailoverReason.LENGTH_STOP_OVERFLOW,
+        FailoverReason.OUTPUT_CAP_REACHED,
+        FailoverReason.COMPLETION_CEILING_EXCEEDED,
+        FailoverReason.OUTPUT_TRUNCATION,
+        FailoverReason.THINKING_EXHAUSTION,
+        FailoverReason.DROPPED_TOOL_CALL,
+        FailoverReason.MALFORMED_TOOL_ARGS,
+        FailoverReason.RATE_LIMIT_API,
+        FailoverReason.RATE_LIMIT,
+        FailoverReason.TRANSIENT_RATE_LIMIT,
+        FailoverReason.MODEL_OVERLOADED,
+        FailoverReason.OVERLOADED,
+        FailoverReason.NETWORK_TIMEOUT,
+        FailoverReason.TIMEOUT,
+        FailoverReason.NETWORK_CONNECTION,
+        FailoverReason.CONNECTION_LOST,
+        FailoverReason.TRANSIENT_NETWORK,
+        FailoverReason.CONTENT_FILTERED,
+        FailoverReason.SERVER_ERROR,
+        FailoverReason.INVALID_REQUEST,
+        FailoverReason.IMAGE_TOO_LARGE,
+        FailoverReason.ROLE_ALTERNATION,
+        FailoverReason.SSL_CERT_VERIFICATION,
+    }
+    | _TRADING_DOMAIN_REASONS
+)
 
 
 class ErrorCategory(str, Enum):
@@ -744,13 +814,35 @@ class ErrorClassifier:
                 retry_delay=15.0,
                 reason=FailoverReason.SPREAD_TOO_WIDE,
             )
-        if "stale feed" in err_str or "data_feed_stale" in err_str:
+        if "stale feed" in err_str or "data_feed_stale" in err_str or "market_data_stale" in err_str:
             return ClassifiedError(
                 category=ErrorCategory.DATA_FEED_STALE,
                 recovery=RecoveryAction.DEGRADE_DEFENSIVE,
                 message="Market or macro data feed is stale. Degrading to defensive mode.",
                 retry_delay=10.0,
                 reason=FailoverReason.DATA_FEED_STALE,
+            )
+        if "off quotes" in err_str or "off_quotes" in err_str or "10022" in err_str:
+            return ClassifiedError(
+                category=ErrorCategory.REQUOTE,
+                recovery=RecoveryAction.RETRY_SAME,
+                message="MT5 off-quotes received. Refreshing quote and retrying.",
+                retry_delay=1.0,
+                reason=FailoverReason.OFF_QUOTES,
+            )
+        if "market closed" in err_str or "market_closed" in err_str or "10018" in err_str:
+            return ClassifiedError(
+                category=ErrorCategory.DATA_FEED_STALE,
+                recovery=RecoveryAction.FAIL_PERMANENT,
+                message="Broker market closed.",
+                reason=FailoverReason.MARKET_CLOSED,
+            )
+        if "slippage" in err_str and ("exceeded" in err_str or "limit" in err_str or "budget" in err_str):
+            return ClassifiedError(
+                category=ErrorCategory.SPREAD_TOO_WIDE,
+                recovery=RecoveryAction.FAIL_PERMANENT,
+                message="Order slippage budget exceeded.",
+                reason=FailoverReason.PRICE_SLIPPAGE_EXCEEDED,
             )
         return None
 

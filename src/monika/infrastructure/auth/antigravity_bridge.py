@@ -82,14 +82,31 @@ def get_antigravity_home() -> Path:
     return cli_home
 
 
+def get_antigravity_run_dir() -> Path:
+    """Return private runtime directory under DATA_DIR for Antigravity ACP bridge state."""
+    try:
+        from monika.core.paths import get_data_dir
+
+        run_dir = get_data_dir() / "run" / "antigravity"
+    except Exception:
+        run_dir = Path(tempfile.gettempdir()) / "monika_antigravity_run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        try:
+            os.chmod(run_dir, 0o700)
+        except OSError:
+            pass
+    return run_dir
+
+
 def get_antigravity_sandbox_dir() -> Path:
     """Return the isolated working directory used by the Monika Antigravity ACP bridge."""
-    return Path(tempfile.gettempdir()) / "monika_antigravity_sandbox"
+    return get_antigravity_run_dir() / "sandbox"
 
 
 def get_antigravity_gemini_dir() -> Path:
     """Return the isolated --gemini-dir used by the Monika Antigravity ACP bridge."""
-    return Path(tempfile.gettempdir()) / "monika_antigravity_gemini"
+    return get_antigravity_run_dir() / "gemini"
 
 
 def get_antigravity_bridge_token(sandbox_dir: Path | None = None) -> str | None:
@@ -318,8 +335,22 @@ def _terminate_pid_tree(pid: int) -> bool:
         return False
 
 
+def _is_antigravity_bridge_pid(pid: int) -> bool:
+    """Verify OS process cmdline corresponds to antigravity_bridge_server before termination."""
+    if pid <= 0 or pid == os.getpid():
+        return False
+    try:
+        import psutil
+
+        proc = psutil.Process(pid)
+        cmdline = " ".join(proc.cmdline()).lower()
+        return "antigravity_bridge_server" in cmdline
+    except Exception:
+        return False
+
+
 def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
-    """Terminate only a bridge process tracked in sandbox `.bridge.pid` (never unrelated PIDs)."""
+    """Terminate only a verified antigravity bridge process tracked in sandbox `.bridge.pid`."""
     pid_path = sandbox_dir / ".bridge.pid"
     if not pid_path.is_file():
         return False
@@ -331,6 +362,9 @@ def _kill_tracked_bridge_pid(sandbox_dir: Path) -> bool:
         return False
 
     try:
+        if not _is_antigravity_bridge_pid(pid):
+            logger.warning("[Antigravity] Refusing PID %d cleanup: cmdline is not antigravity_bridge_server.", pid)
+            return False
         return _terminate_pid_tree(pid)
     finally:
         pid_path.unlink(missing_ok=True)
@@ -619,7 +653,7 @@ def ensure_antigravity_bridge_running(proxy_url: str | None = None, wait_seconds
                 return False
 
         child_env = _build_bridge_process_env(port=port, agy_path=agy_binary)
-        log_path = Path(tempfile.gettempdir()) / "monika_antigravity_bridge.log"
+        log_path = get_antigravity_run_dir() / "bridge.log"
 
         creation_flags = 0
         popen_kwargs: dict[str, Any] = {}

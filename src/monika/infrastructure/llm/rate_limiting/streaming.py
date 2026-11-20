@@ -27,7 +27,12 @@ from typing import Any, Callable, Optional
 
 import aiohttp
 
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
+
 logger = logging.getLogger("TradingAgent.Streaming")
+
+_ORIGINAL_AIOHTTP_CLIENT_SESSION = aiohttp.ClientSession
+_MAX_SSE_BUFFER_CHARS = 16 * 1024 * 1024
 
 
 class IncompleteStreamError(IOError):
@@ -137,6 +142,21 @@ class StreamingHeartbeatMonitor:
         if self._task and not self._task.done():
             self._task.cancel()
 
+    async def astop(self) -> None:
+        """Stop heartbeat task and cleanly await cancellation."""
+        task = self._task
+        self._stopped = True
+        if task is not None:
+            if not task.done():
+                task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+            self._task = None
+
 
 async def consume_sse_stream(
     response: aiohttp.ClientResponse,
@@ -220,6 +240,11 @@ async def consume_sse_stream(
 
             chunk_text = decoder.decode(raw_bytes)
             buffer += chunk_text
+            if len(buffer) > _MAX_SSE_BUFFER_CHARS:
+                raise IncompleteStreamError(
+                    f"SSE stream buffer exceeded {_MAX_SSE_BUFFER_CHARS} chars without delimiter for {model_name}",
+                    partial_result=result,
+                )
 
             # Process complete SSE events from buffer
             while "\n\n" in buffer or "\r\n\r\n" in buffer:
@@ -284,7 +309,7 @@ async def consume_sse_stream(
             partial_result=result,
         ) from e
     finally:
-        heartbeat_monitor.stop()
+        await heartbeat_monitor.astop()
 
     result.total_duration = time.monotonic() - start_time
     return result
@@ -330,8 +355,9 @@ async def streaming_request(
     )
 
     clean_url = _sanitize_url(url)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.post(url, json=payload, headers=headers) as response:
+
+    async def _execute_post(sess: aiohttp.ClientSession) -> StreamResult:
+        async with sess.post(url, json=payload, headers=headers, timeout=timeout) as response:
             if response.status == 429:
                 from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError, format_api_error_summary
 
@@ -363,3 +389,10 @@ async def streaming_request(
                 )
 
             return await consume_sse_stream(response, config, parser, model_name, touch_callback=touch_callback)
+
+    if aiohttp.ClientSession is _ORIGINAL_AIOHTTP_CLIENT_SESSION:
+        pooled_session = await HttpClientFactory.get_instance().get_session()
+        return await _execute_post(pooled_session)
+
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        return await _execute_post(session)

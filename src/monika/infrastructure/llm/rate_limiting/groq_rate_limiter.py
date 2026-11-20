@@ -4,13 +4,33 @@ Groq memiliki limit sangat ketat: RPM 30, RPD 250-1000.
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import os
+import tempfile
+import threading
 import time
 from collections import defaultdict, deque
+from pathlib import Path
 from typing import Any, ClassVar, Optional
 
+from monika.core.paths import get_data_dir
+
 logger = logging.getLogger("TradingAgent.GroqRateLimiter")
+
+
+def _state_file_path() -> Path:
+    return get_data_dir() / "groq_rate_limit_state.json"
+
+
+def _hash_key_id(api_key: Optional[str]) -> str:
+    if not api_key:
+        return "default"
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
+
+
+_STATE_IO_LOCK = threading.RLock()
 
 
 def get_api_keys() -> list[str]:
@@ -41,14 +61,6 @@ DEFAULT_QUOTA_PER_KEY = {"rpm": 30, "rpd": 250, "tpm": 70000}
 GROQ_QUOTA = {k: {sub_k: sub_v * _num_keys for sub_k, sub_v in v.items()} for k, v in GROQ_QUOTA_PER_KEY.items()}
 DEFAULT_QUOTA = {k: v * _num_keys for k, v in DEFAULT_QUOTA_PER_KEY.items()}
 
-import json
-from pathlib import Path
-import tempfile
-
-from monika.core.paths import DATA_DIR
-
-_STATE_FILE = DATA_DIR / "groq_rate_limit_state.json"
-
 
 class GroqRateLimiter:
     """Sliding window rate limiter untuk Groq API — keyed per (model, key_id)."""
@@ -74,60 +86,67 @@ class GroqRateLimiter:
 
     @classmethod
     def _ensure_loaded(cls):
-        if cls._loaded_from_disk:
-            return
-        cls._loaded_from_disk = True
-        try:
-            if _STATE_FILE.exists():
-                data = json.loads(_STATE_FILE.read_text(encoding="utf-8"))
-                groq_data = data.get("groq", data)
-                counts = groq_data.get("daily_counts", {})
-                for k_str, val in counts.items():
-                    if "||" in k_str:
-                        model, key_id = k_str.split("||", 1)
-                        cls._daily_counts[(model, key_id)] = val
-                cooldowns = groq_data.get("cooldowns", {})
-                for k_str, until in cooldowns.items():
-                    if "||" in k_str:
-                        model, key_id = k_str.split("||", 1)
-                        cls._cooldowns[(model, key_id)] = until
-        except Exception as e:
-            logger.debug(f"Could not load Groq rate limit state from disk: {e}")
+        with _STATE_IO_LOCK:
+            if cls._loaded_from_disk:
+                return
+            cls._loaded_from_disk = True
+            state_file = _state_file_path()
+            try:
+                if state_file.exists():
+                    data = json.loads(state_file.read_text(encoding="utf-8"))
+                    groq_data = data.get("groq", data)
+                    counts = groq_data.get("daily_counts", {})
+                    for k_str, val in counts.items():
+                        if "||" in k_str:
+                            model, key_id = k_str.split("||", 1)
+                            cls._daily_counts[(model, key_id)] = val
+                    cooldowns = groq_data.get("cooldowns", {})
+                    for k_str, until in cooldowns.items():
+                        if "||" in k_str:
+                            model, key_id = k_str.split("||", 1)
+                            cls._cooldowns[(model, key_id)] = until
+            except Exception as e:
+                logger.debug(f"Could not load Groq rate limit state from disk: {e}")
 
     @classmethod
     def _save_state(cls):
+        state_file = _state_file_path()
         tmp_name = None
-        try:
-            _STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            daily_payload = {f"{k[0]}||{k[1]}": v for k, v in cls._daily_counts.items()}
-            cooldown_payload = {f"{k[0]}||{k[1]}": v for k, v in cls._cooldowns.items() if v > time.time()}
-            data = {"groq": {"daily_counts": daily_payload, "cooldowns": cooldown_payload, "updated_at": time.time()}}
-            with tempfile.NamedTemporaryFile("w", dir=_STATE_FILE.parent, delete=False, encoding="utf-8") as tf:
-                json.dump(data, tf, indent=2)
-                tmp_name = tf.name
-            os.replace(tmp_name, _STATE_FILE)
-        except Exception as e:
-            if tmp_name and os.path.exists(tmp_name):
-                try:
-                    os.remove(tmp_name)
-                except OSError:
-                    pass
-            logger.debug(f"Could not save Groq rate limit state to disk: {e}")
+        with _STATE_IO_LOCK:
+            try:
+                state_file.parent.mkdir(parents=True, exist_ok=True)
+                daily_payload = {
+                    f"{k[0]}||{k[1]}": v for k, v in list(cls._daily_counts.items()) if isinstance(k, tuple)
+                }
+                now_ts = time.time()
+                cooldown_payload = {
+                    f"{k[0]}||{k[1]}": v for k, v in list(cls._cooldowns.items()) if isinstance(k, tuple) and v > now_ts
+                }
+                data = {"groq": {"daily_counts": daily_payload, "cooldowns": cooldown_payload, "updated_at": now_ts}}
+                with tempfile.NamedTemporaryFile("w", dir=state_file.parent, delete=False, encoding="utf-8") as tf:
+                    json.dump(data, tf, indent=2)
+                    tmp_name = tf.name
+                os.replace(tmp_name, state_file)
+            except Exception as e:
+                if tmp_name and os.path.exists(tmp_name):
+                    try:
+                        os.remove(tmp_name)
+                    except OSError:
+                        pass
+                logger.debug(f"Could not save Groq rate limit state to disk: {e}")
 
     @classmethod
     async def _save_state_async(cls):
         await asyncio.to_thread(cls._save_state)
 
     def _resolve_key_id(self, api_key: Optional[str] = None) -> str:
-        if api_key:
-            return api_key[-8:]
-        return "default"
+        return _hash_key_id(api_key)
 
     @classmethod
     def mark_cooldown(cls, model: str, api_key: Optional[str] = None, cooldown_seconds: float = 3600) -> None:
         """Tandai kunci API / model sedang dalam masa cooldown (misal setelah HTTP 429)."""
         cls._ensure_loaded()
-        key_id = api_key[-8:] if api_key else "default"
+        key_id = _hash_key_id(api_key)
         key_tuple = (model, key_id)
         until = time.time() + cooldown_seconds
         cls._cooldowns[key_tuple] = until

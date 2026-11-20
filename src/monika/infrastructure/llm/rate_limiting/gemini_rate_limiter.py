@@ -8,6 +8,7 @@ Mendukung pelacakan per model kanonikal, isolasi per key_id, dan reset waktu Pas
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -125,48 +126,50 @@ class GeminiRateLimiter:
     @staticmethod
     def _resolve_key_id(api_key: Optional[str] = None) -> str:
         if api_key:
-            return api_key[-8:]
+            return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
         return "default"
 
     @classmethod
     async def _ensure_initialized(cls, session) -> None:
-        """Muat jumlah penggunaan hari ini dari DB (persisten antar restart, sinkron US/Pacific)."""
-        if cls._initialized:
-            return
-        cls._initialized = True
-        today = get_today_pt()
+        """Muat jumlah penggunaan hari ini dari DB secara thread/loop-safe (sinkron US/Pacific)."""
+        async with _get_quota_lock():
+            if cls._initialized:
+                return
+            today = get_today_pt()
+            try:
+                from sqlalchemy import select
+                from monika.infrastructure.database.models import SystemConfig
 
-        try:
-            from sqlalchemy import select
-            from monika.infrastructure.database.models import SystemConfig
-
-            prefix = "gemini_quota_%"
-            suffix = f"%_{today}"
-            cfgs = (
-                (
-                    await session.execute(
-                        select(SystemConfig).where(SystemConfig.key.like(prefix)).where(SystemConfig.key.like(suffix))
+                prefix = "gemini_quota_%"
+                suffix = f"%_{today}"
+                cfgs = (
+                    (
+                        await session.execute(
+                            select(SystemConfig)
+                            .where(SystemConfig.key.like(prefix))
+                            .where(SystemConfig.key.like(suffix))
+                        )
                     )
+                    .scalars()
+                    .all()
                 )
-                .scalars()
-                .all()
-            )
 
-            for cfg in cfgs:
-                parts = cfg.key.split("_")
-                if len(parts) >= 4:
-                    raw_model = "_".join(parts[2:-1])
-                    canon_model = canonical_gemini_model_name(raw_model)
-                    try:
-                        count = int(cfg.value) if cfg.value else 0
-                    except ValueError:
-                        count = 0
-                    key_tuple = (canon_model, "default")
-                    cls._daily_counts[key_tuple] = {"date": today, "count": count}
-                    # Keep backward compatibility for string keys
-                    cls._daily_counts[canon_model] = {"date": today, "count": count}
-        except Exception as e:
-            logger.warning(f"Failed to load Gemini quota from DB: {e}")
+                for cfg in cfgs:
+                    parts = cfg.key.split("_")
+                    if len(parts) >= 4:
+                        raw_model = "_".join(parts[2:-1])
+                        canon_model = canonical_gemini_model_name(raw_model)
+                        try:
+                            count = int(cfg.value) if cfg.value else 0
+                        except ValueError:
+                            count = 0
+                        key_tuple = (canon_model, "default")
+                        cls._daily_counts[key_tuple] = {"date": today, "count": count}
+                        cls._daily_counts[canon_model] = {"date": today, "count": count}
+                cls._initialized = True
+            except Exception as e:
+                cls._initialized = True
+                logger.warning(f"Failed to load Gemini quota from DB: {e}")
 
     async def _persist_count(self, model: str, key_id: str = "default") -> None:
         """Simpan jumlah penggunaan saat ini ke DB secara asinkron (best-effort)."""
@@ -200,40 +203,31 @@ class GeminiRateLimiter:
         max_rpd = cfg.get("rpd", 0)
         max_rpm = cfg.get("rpm", 999)
 
-        # Atomic RPM check + record
-        async with self._get_rpm_lock():
-            window = self._rpm_windows[key_tuple]
-            now = time.time()
-            while window and now - window[0] > 60.0:
-                window.popleft()
-
-            if len(window) >= max_rpm:
-                logger.warning(f"Gemini {canon} [{key_id}] RPM limit reached ({len(window)}/{max_rpm})")
-                return False
-
-            window.append(now)
-
-        # Check and increment RPD (separate lock)
+        # Atomic RPM + RPD acquisition under fixed lock order (_quota_lock -> _rpm_lock)
         acquired = False
         async with _get_quota_lock():
-            if self._daily_counts.get(key_tuple, {}).get("date") != today:
-                self._daily_counts[key_tuple] = {"date": today, "count": 0}
+            async with self._get_rpm_lock():
+                window = self._rpm_windows[key_tuple]
+                now = time.time()
+                while window and now - window[0] > 60.0:
+                    window.popleft()
 
-            current = self._daily_counts[key_tuple]["count"]
-            if max_rpd > 0 and current >= max_rpd:
-                logger.warning(f"Gemini {canon} [{key_id}] daily quota exhausted ({current}/{max_rpd})")
-                # Rollback RPM record
-                async with self._get_rpm_lock():
-                    try:
-                        self._rpm_windows[key_tuple].remove(now)
-                    except ValueError:
-                        pass
-                return False
+                if len(window) >= max_rpm:
+                    logger.warning(f"Gemini {canon} [{key_id}] RPM limit reached ({len(window)}/{max_rpm})")
+                    return False
 
-            self._daily_counts[key_tuple]["count"] = current + 1
-            # Mirror to string key for legacy compatibility
-            self._daily_counts[canon] = {"date": today, "count": self._daily_counts[key_tuple]["count"]}
-            acquired = True
+                if self._daily_counts.get(key_tuple, {}).get("date") != today:
+                    self._daily_counts[key_tuple] = {"date": today, "count": 0}
+
+                current = self._daily_counts[key_tuple]["count"]
+                if max_rpd > 0 and current >= max_rpd:
+                    logger.warning(f"Gemini {canon} [{key_id}] daily quota exhausted ({current}/{max_rpd})")
+                    return False
+
+                window.append(now)
+                self._daily_counts[key_tuple]["count"] = current + 1
+                self._daily_counts[canon] = {"date": today, "count": self._daily_counts[key_tuple]["count"]}
+                acquired = True
 
         # Persist periodically with strong task reference
         if acquired and self._daily_counts[key_tuple]["count"] % 5 == 0:

@@ -46,13 +46,9 @@ if TYPE_CHECKING:
         check_antigravity_bridge_health,
         clear_oauth_accounts,
         delete_oauth_tokens,
-        exchange_code_for_token,
         exchange_codex_code,
         find_agy_binary,
-        generate_pkce_pair,
         get_antigravity_home,
-        get_claude_authorization_url,
-        get_claude_credentials_path,
         get_codex_cli_auth_path,
         get_oauth_accounts,
         get_oauth_tokens,
@@ -61,7 +57,6 @@ if TYPE_CHECKING:
         is_token_expiring,
         poll_codex_authorization,
         probe_agy_cli_auth_status,
-        read_claude_code_credentials,
         read_codex_cli_credentials,
         request_codex_device_code,
         save_oauth_tokens,
@@ -83,13 +78,9 @@ def _ensure_auth_imported() -> None:
         "check_antigravity_bridge_health",
         "clear_oauth_accounts",
         "delete_oauth_tokens",
-        "exchange_code_for_token",
         "exchange_codex_code",
         "find_agy_binary",
-        "generate_pkce_pair",
         "get_antigravity_home",
-        "get_claude_authorization_url",
-        "get_claude_credentials_path",
         "get_codex_cli_auth_path",
         "get_oauth_accounts",
         "get_oauth_tokens",
@@ -98,7 +89,6 @@ def _ensure_auth_imported() -> None:
         "is_token_expiring",
         "poll_codex_authorization",
         "probe_agy_cli_auth_status",
-        "read_claude_code_credentials",
         "read_codex_cli_credentials",
         "request_codex_device_code",
         "save_oauth_tokens",
@@ -216,32 +206,18 @@ def show_auth_status() -> int:
         agy_detail = f"Install Antigravity CLI ('agy') & run 'agy acp --login'{legacy_note}"
     table.add_row("Antigravity", "Official ACP CLI (agy)", agy_status, agy_expiry, agy_detail)
 
-    # 4. Claude (Anthropic OAuth)
-    claude_rec = get_oauth_tokens("anthropic")
-    cli_creds = read_claude_code_credentials()
+    # 4. Claude (Official Anthropic API Key)
     api_key = vault.get_secret("ANTHROPIC_API_KEY")
 
-    if claude_rec and claude_rec.get("access_token"):
-        exp_ts = get_token_expiry_timestamp(claude_rec)
-        if is_token_expiring(claude_rec):
-            c_status = f"[{YELLOW}]EXPIRING / REFRESHABLE[/]"
-        else:
-            c_status = f"[{GREEN}]ACTIVE (OAuth Token)[/]"
-        c_expiry = _format_expiry(exp_ts)
-        c_detail = f"Source: {claude_rec.get('source', 'oauth')}"
-    elif cli_creds:
-        c_status = f"[{CYAN}]READY TO ADOPT[/]"
-        c_expiry = f"[{MUTED}]Claude Code CLI Found[/]"
-        c_detail = "Run 'monika auth login claude'"
-    elif api_key:
+    if api_key:
         c_status = f"[{GREEN}]ACTIVE (API Key)[/]"
-        c_expiry = f"[{MUTED}]Permanent API Key[/]"
+        c_expiry = f"[{MUTED}]Official Anthropic API Key[/]"
         c_detail = "ANTHROPIC_API_KEY configured"
     else:
         c_status = f"[{YELLOW}]NOT CONFIGURED[/]"
         c_expiry = "—"
-        c_detail = "Run 'monika auth login claude'"
-    table.add_row("Claude", "Claude Code OAuth / API", c_status, c_expiry, c_detail)
+        c_detail = "Run 'monika auth login claude' or set ANTHROPIC_API_KEY"
+    table.add_row("Claude", "Official Anthropic API Key", c_status, c_expiry, c_detail)
 
     # 5. ChatGPT (OpenAI Codex)
     codex_rec = get_oauth_tokens("codex")
@@ -321,7 +297,7 @@ def login_provider(
     elif p in ("claude_agent", "claude-agent", "ca"):
         return _login_claude_agent()
     elif p in ("claude", "anthropic"):
-        return _login_claude()
+        return _login_claude(api_key=api_key, no_input=no_input)
     elif p in ("codex", "chatgpt", "openai"):
         return _login_codex()
     elif p in ("antigravity", "agy"):
@@ -358,7 +334,7 @@ def _login_claude_agent() -> int:
         if res.returncode != 0:
             console.print(f"{stamp_err('FAILED')} '{cli_bin} --version' exited with code {res.returncode}.")
             return 1
-        creds_path = Path(get_claude_credentials_path())
+        creds_path = Path.home() / ".claude" / ".credentials.json"
         if not creds_path.exists():
             console.print(
                 f"{stamp_warn('UNAUTHENTICATED')} CLI found ({res.stdout.strip()}), but {creds_path} is missing."
@@ -471,63 +447,30 @@ def _login_zai() -> int:
     return 0
 
 
-def _login_claude() -> int:
-    """Interactive login for Claude Code OAuth / Anthropic PKCE."""
-    console.print(f"\n[bold {BRASS}]=== CLAUDE CODE OAUTH AUTHENTICATION ===[/]\n")
+def _login_claude(api_key: Optional[str] = None, no_input: bool = False) -> int:
+    """Configure official Anthropic API key in CredentialVault (zero IDE OAuth spoofing)."""
+    console.print(f"\n[bold {BRASS}]=== ANTHROPIC CLAUDE API AUTHENTICATION ===[/]\n")
+    console.print(f"  [{MUTED}]Obtain an official Anthropic API Key at https://console.anthropic.com[/]")
+    console.print(
+        f"  [{MUTED}]For Claude subscription Pro/Max, use official `claude auth login` with `claude_agent`.[/]\n"
+    )
 
-    # Step 1: Check for existing Claude Code credentials
-    cli_creds = read_claude_code_credentials()
-    if cli_creds:
-        creds_file = get_claude_credentials_path()
-        console.print(f"  [{GREEN}]Found existing Claude Code CLI session[/] at: {creds_file}")
-        ans = input("  Adopt these credentials into Monika? [Y/n]: ").strip().lower()
-        if ans in ("", "y", "yes"):
-            save_oauth_tokens("anthropic", cli_creds)
-            console.print(f"{stamp_ok('SUCCESS')} Successfully adopted Claude Code credentials into Monika!\n")
-            return 0
+    if api_key is not None:
+        key = api_key.strip()
+    elif no_input:
+        console.print(f"{stamp_err('ABORTED')} --api-key is required when --no-input is set.")
+        return 1
+    else:
+        key = getpass.getpass("Enter your Anthropic API Key (sk-ant-...): ").strip()
 
-    # Step 2: PKCE browser login flow
-    console.print(f"  [{MUTED}]Starting browser authorization flow...[/]")
-    verifier, challenge = generate_pkce_pair()
-    expected_state = secrets.token_urlsafe(24)
-    auth_url = get_claude_authorization_url(challenge, state=expected_state)
-
-    console.print("\n  1. Open this URL in your browser to sign in with Anthropic:")
-    console.print(f"     [bold {CYAN}]{auth_url}[/]\n")
-    console.print("  2. After signing in, you will be redirected to a callback page.")
-    console.print("     Copy the full redirect URL or the 'code' parameter value.\n")
-
-    code_or_url = input("Paste the authorization code or redirect URL here: ").strip()
-    if not code_or_url:
-        console.print(f"{stamp_err('ABORTED')} No authorization code provided.")
+    if not key:
+        console.print(f"{stamp_err('ABORTED')} No API key entered.")
         return 1
 
-    # Extract code and verify PKCE state if full URL or code#state was pasted
-    code = code_or_url
-    if "code=" in code_or_url:
-        parsed = urllib.parse.urlparse(code_or_url)
-        params = urllib.parse.parse_qs(parsed.query)
-        frag_params = urllib.parse.parse_qs(parsed.fragment)
-        returned_state = params.get("state", [None])[0] or frag_params.get("state", [None])[0]
-        if returned_state is None or not secrets.compare_digest(returned_state, expected_state):
-            console.print(f"{stamp_err('ABORTED')} OAuth PKCE state missing or mismatch.")
-            return 1
-        code = params.get("code", [code_or_url])[0]
-    elif "#" in code_or_url:
-        raw_code, _, returned_state = code_or_url.partition("#")
-        if not returned_state or not secrets.compare_digest(returned_state.strip(), expected_state):
-            console.print(f"{stamp_err('ABORTED')} OAuth PKCE state mismatch.")
-            return 1
-        code = raw_code.strip()
-
-    console.print(f"{stamp_info('EXCHANGING')} Swapping code for access tokens...")
-    tokens = exchange_code_for_token(code, verifier)
-    if tokens and tokens.get("access_token"):
-        console.print(f"{stamp_ok('SUCCESS')} Successfully authenticated with Claude Code OAuth!\n")
-        return 0
-
-    console.print(f"{stamp_err('FAILED')} Token exchange failed. Please verify the code and try again.")
-    return 1
+    vault.set_secret("ANTHROPIC_API_KEY", key, persist_to_os=True)
+    delete_oauth_tokens("anthropic")
+    console.print(f"{stamp_ok('SUCCESS')} Anthropic API key stored in CredentialVault.\n")
+    return 0
 
 
 def _login_codex() -> int:
@@ -702,6 +645,8 @@ def logout_provider(provider: Optional[str]) -> int:
         vault.delete_secret("ZAI_API_KEY")
     elif target == "opencode":
         vault.delete_secret("OPENCODE_API_KEY")
+    elif target == "anthropic":
+        vault.delete_secret("ANTHROPIC_API_KEY")
 
     console.print(f"{stamp_ok('SUCCESS')} Successfully logged out from {provider}. Credentials cleared from vault.\n")
     return 0

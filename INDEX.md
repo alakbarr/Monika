@@ -10850,6 +10850,7 @@
 - **Path**: [`src/monika/infrastructure/auth/antigravity_bridge.py`](src/monika/infrastructure/auth/antigravity_bridge.py)
 - **Top-Level Functions**:
   - `get_antigravity_home() -> Path`: Return the user's official Antigravity CLI config/auth directory.
+  - `get_antigravity_run_dir() -> Path`: Return private runtime directory under DATA_DIR for Antigravity ACP bridge state.
   - `get_antigravity_sandbox_dir() -> Path`: Return the isolated working directory used by the Monika Antigravity ACP bridge.
   - `get_antigravity_gemini_dir() -> Path`: Return the isolated --gemini-dir used by the Monika Antigravity ACP bridge.
   - `get_antigravity_bridge_token(sandbox_dir: Path | None) -> str | None`: Read the per-boot local bearer token written by the running Antigravity bridge.
@@ -10859,19 +10860,6 @@
   - `check_antigravity_bridge_health(proxy_url: str | None, timeout: float) -> dict[str, Any]`: Probe the local Antigravity ACP bridge `/v1/health` endpoint without triggering LLM generation.
   - `probe_agy_cli_auth_status(timeout: float) -> dict[str, Any]`: Verify official OS-level Antigravity CLI login status via a zero-inference
   - `ensure_antigravity_bridge_running(proxy_url: str | None, wait_seconds: float) -> bool`: Ensure the local ACP `antigravity_bridge_server.py` daemon is running and version-compatible.
-
-#### `claude_oauth.py` - *Claude (Anthropic) OAuth Integration & Credential Resolver.*
-- **Path**: [`src/monika/infrastructure/auth/claude_oauth.py`](src/monika/infrastructure/auth/claude_oauth.py)
-- **Top-Level Functions**:
-  - `get_claude_credentials_path() -> Path`: Return the path to Claude Code CLI credentials file.
-  - `read_claude_code_credentials_file() -> dict[str, Any] | None`: Read credentials written by Claude Code CLI (~/.claude/.credentials.json).
-  - `read_claude_code_keychain() -> dict[str, Any] | None`: Read macOS Keychain entry for Claude Code credentials if on Darwin.
-  - `read_claude_code_credentials() -> dict[str, Any] | None`: Read Claude Code credentials from file or Keychain.
-  - `refresh_claude_token(refresh_token: str | dict[str, Any]) -> dict[str, Any] | None`: Exchange a refresh token for a fresh access token with Anthropic OAuth endpoint.
-  - `resolve_claude_access_token() -> str | None`: Resolve active and valid Claude access token:
-  - `generate_pkce_pair() -> tuple[str, str]`: Generate PKCE (code_verifier, code_challenge) using S256.
-  - `get_claude_authorization_url(code_challenge: str, state: str) -> str`: Build Anthropic OAuth authorization URL for browser login.
-  - `exchange_code_for_token(code: str, code_verifier: str) -> dict[str, Any] | None`: Exchange authorization code for token pair.
 
 #### `codex_device_flow.py` - *OpenAI Codex Device Code OAuth Integration for ChatGPT Subscription.*
 - **Path**: [`src/monika/infrastructure/auth/codex_device_flow.py`](src/monika/infrastructure/auth/codex_device_flow.py)
@@ -10893,8 +10881,8 @@
 #### `oauth_store.py` - *Secure OAuth Token Store for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/auth/oauth_store.py`](src/monika/infrastructure/auth/oauth_store.py)
 - **Top-Level Functions**:
-  - `cross_process_auth_lock(name: str) -> Iterator[None]`: Serialize token refreshes across CLI, Daemon, and Dashboard OS processes.
-  - `async async_auth_refresh_lock(name: str) -> AsyncIterator[None]`: Event-loop-safe async lock + cross-process OS advisory lock for OAuth refresh.
+  - `cross_process_auth_lock(name: str, timeout_seconds: float) -> Iterator[None]`: Serialize token refreshes across CLI, Daemon, and Dashboard OS processes with bounded wait.
+  - `async async_auth_refresh_lock(name: str, timeout_seconds: float) -> AsyncIterator[None]`: Event-loop-safe async lock + non-deadlocking bounded OS advisory lock for OAuth refresh.
   - `decode_jwt_claims(jwt_token: str) -> dict[str, Any]`: Safely decode unverified claims from a JWT payload without external dependencies.
   - `save_oauth_tokens(provider: str, token_data: dict[str, Any]) -> bool`: Encrypt and store OAuth tokens for a specific provider in CredentialVault.
   - `get_oauth_tokens(provider: str) -> dict[str, Any] | None`: Retrieve and decrypt OAuth tokens for a specific provider from CredentialVault.
@@ -11339,15 +11327,16 @@
     - `reset() -> None`
     - `__init__(base_cooldown_seconds: float, max_cooldown_seconds: float, auto_init_env: bool, ...)`
     - `add_key(provider: str, key: str) -> None` - *Add a key to the provider's pool if not already present.*
+    - `has_provider_keys(provider: str) -> bool` - *Return True if at least one active (non-permanently-dead) key is registered for provider.*
     - `total_keys(provider: Optional[str]) -> int` - *Return total keys count for a provider or across all providers.*
     - `is_model_available(model: str, provider: Optional[str]) -> bool` - *Check if at least one active key is available without active cooldown for the model.*
     - `get_key(provider: str, model: Optional[str], is_hot_path: bool, ...) -> Optional[str]` - *Get best available API key for provider according to rotation_strategy.*
     - `async get_active_key(provider: Optional[str], model: Optional[str]) -> Optional[str]` - *Async-safe key retrieval.*
     - `report_success(provider: str, key: str, model: Optional[str], ...) -> None` - *Report successful request on key.*
     - `report_rate_limit(provider: str, key: str, cooldown_seconds: float, ...) -> float` - *Report rate limit on key, arming exponential cooldown and propagating across sibling pools.*
-    - `mark_model_rate_limited(provider: str, model: str, cooldown_seconds: float, ...) -> float` - *Mark model-level rate limit across all keys for a given provider.*
+    - `mark_model_rate_limited(provider: str, model: str, cooldown_seconds: float, ...) -> float` - *Mark model-level rate limit across all keys (or keyless provider pool) for a given provider.*
     - `validate_entitlement(key: str, max_age_days: int) -> bool` - *Validate whether a credential/license key has valid active entitlement.*
-    - `report_failure(provider: str, key: str, reason: Union[FailoverReason, str], ...) -> None` - *Report failure on key, propagating permanent disabled status across sibling pools.*
+    - `report_failure(provider: str, key: str, reason: Union[FailoverReason, str], ...) -> None` - *Report failure on key, propagating permanent disabled status or model-scoped blocks.*
     - `all_exhausted(provider: str, model: Optional[str]) -> bool` - *Check if all keys for a provider are in cooldown or disabled.*
     - `get_cumulative_cost(provider: Optional[str]) -> float` - *Get total cost in USD tracked across keys.*
     - `record_response_headers(provider: str, key: str, headers: Dict[str, Any]) -> None` - *Record upstream HTTP response headers to proactively trigger rate-limit cooldown*
@@ -12986,6 +12975,7 @@
     - `__init__(interval: float, touch_fn: Optional[Callable[[], Any]])`
     - `start() -> None`
     - `stop() -> None`
+    - `async astop() -> None` - *Stop heartbeat task and cleanly await cancellation.*
 - **Top-Level Functions**:
   - `async consume_sse_stream(response: aiohttp.ClientResponse, config: StreamConfig, parser: Callable[[dict, StreamResult], bool], ...) -> StreamResult`: Consume SSE stream dari aiohttp response dengan idle timeout.
   - `async streaming_request(url: str, payload: dict, headers: dict, ...) -> StreamResult`: High-level: buat HTTP POST request dan consume SSE stream.
@@ -13169,12 +13159,14 @@
     - `__init__(settings: Optional[dict])`
     - `get_model(settings: Optional[dict])` - *Lazy loading model singleton sesuai spesifikasi resmi Google Research TimesFM 3.0.*
     - `async compute_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Menghasilkan proyeksi kuantil TimesFM 3.0 untuk 1 simbol dan horizon_steps ke depan.*
-    - `async save_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast` - *Menyimpan hasil proyeksi kuantil TimesFM ke database.*
-    - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi TimesFM terbaru dari database yang masih valid (belum basi).*
-    - `async get_or_generate_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi terbaru atau langsung komputasi & simpan jika belum ada.*
+    - `async save_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast` - *Menyimpan hasil proyeksi kuantil TimesFM neural ke database (fail-closed terhadap data fallback).*
+    - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi TimesFM neural terbaru dari database yang masih valid (belum basi).*
+    - `async get_or_generate_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi terbaru atau langsung komputasi & simpan jika neural forecast tersedia.*
     - `async generate_and_store_universe_forecasts(session: AsyncSession, symbols: List[str], timeframe: str, ...) -> Dict[str, Any]` - *Batch generation untuk seluruh simbol di asset universe pada siklus analisis (CycleScheduler).*
 - **Top-Level Functions**:
-  - `check_timesfm_sidecar_health(sidecar_url: str, timeout: float) -> bool`: Quick synchronous health check for TimesFM sidecar microservice.
+  - `get_timesfm_run_dir() -> Path`: Return runtime directory for TimesFM sidecar PID/token state.
+  - `get_timesfm_sidecar_token() -> Optional[str]`: Read TimesFM sidecar per-boot bearer token from env override or 0o600 runtime file.
+  - `check_timesfm_sidecar_health(sidecar_url: str, timeout: float) -> bool`: Quick synchronous loopback-validated health check for TimesFM sidecar microservice.
   - `ensure_timesfm_sidecar_running(sidecar_url: str, wait_seconds: float, device: str, ...) -> bool`: Ensure the local TimesFM 3.0 Sidecar microservice is running.
 
 ### Folder: `src/monika/infrastructure/network` <a id="folder-srcmonikainfrastructurenetwork"></a>

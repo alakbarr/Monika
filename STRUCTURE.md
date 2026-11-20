@@ -1466,7 +1466,6 @@ Monika/
 │       │   ├── auth/
 │       │   │   ├── __init__.py
 │       │   │   ├── antigravity_bridge.py
-│       │   │   ├── claude_oauth.py
 │       │   │   ├── codex_device_flow.py
 │       │   │   └── oauth_store.py
 │       │   ├── brokers/
@@ -3354,4 +3353,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 315 | **Total Tracked Files**: 3009
+**Total Tracked Directories**: 315 | **Total Tracked Files**: 3008
