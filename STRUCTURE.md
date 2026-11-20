@@ -2735,7 +2735,8 @@ Monika/
 │   │   ├── test_tracing.py
 │   │   └── test_websocket_stream_scrubber.py
 │   ├── mcp/
-│   │   └── test_bidirectional_mcp.py
+│   │   ├── test_bidirectional_mcp.py
+│   │   └── test_builtin_mcp_servers.py
 │   ├── memory/
 │   │   ├── test_adaptive_context_engine.py
 │   │   ├── test_background_review_async.py
@@ -2769,6 +2770,7 @@ Monika/
 │   │   ├── test_multitier_subscription_routing.py
 │   │   ├── test_opencode_4dialect_matrix.py
 │   │   ├── test_opencode_provider.py
+│   │   ├── test_provider_protocols.py
 │   │   ├── test_role_fallback_chain.py
 │   │   ├── test_token_resolution_and_headroom.py
 │   │   ├── test_tool_schema_normalizer.py
@@ -2879,6 +2881,7 @@ Monika/
 │   │   │   └── test_twitter_watch.py
 │   │   ├── __init__.py
 │   │   ├── test_base_scraper.py
+│   │   ├── test_data_ingestion_coverage_closure.py
 │   │   ├── test_http_client_factory.py
 │   │   ├── test_profile_lock_concurrency.py
 │   │   ├── test_profile_reaper.py
@@ -2888,6 +2891,7 @@ Monika/
 │   │   ├── test_credential_vault.py
 │   │   ├── test_fase3_security_hardening.py
 │   │   ├── test_fase4_central_config_and_security.py
+│   │   ├── test_fase5_redteam_and_invariants.py
 │   │   ├── test_p0d_security_ingress.py
 │   │   ├── test_security_guards.py
 │   │   └── test_supply_chain_and_win32.py
@@ -3280,7 +3284,8 @@ Monika/
 │   │   ├── FASE_1_AUDIT_REPORT.md
 │   │   ├── FASE_2_AUDIT_REPORT.md
 │   │   ├── FASE_3_AUDIT_REPORT.md
-│   │   └── FASE_4_AUDIT_REPORT.md
+│   │   ├── FASE_4_AUDIT_REPORT.md
+│   │   └── FASE_5_AUDIT_REPORT.md
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
 │   │   ├── antigravity_bridge_acp_hardening.md
@@ -3403,4 +3408,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 323 | **Total Tracked Files**: 3050
+**Total Tracked Directories**: 323 | **Total Tracked Files**: 3055
