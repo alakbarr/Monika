@@ -81,3 +81,27 @@ class PluginManifest(BaseModel):
         if not v:
             raise ValueError("Plugin name cannot be empty.")
         return v
+
+
+class PluginDependencyError(Exception):
+    """Base error for plugin dependency graph validation."""
+
+
+class CircularDependencyError(PluginDependencyError):
+    """Raised when plugin dependencies contain a cycle."""
+
+
+class MissingDependencyError(PluginDependencyError):
+    """Raised when a required plugin dependency is missing."""
+
+
+def load_manifest_file(path: Any) -> PluginManifest:
+    """Parse and validate a plugin.yaml manifest file."""
+    from pathlib import Path
+    import yaml
+
+    p = Path(path)
+    raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"Invalid plugin manifest structure in {p}")
+    return PluginManifest(**raw)

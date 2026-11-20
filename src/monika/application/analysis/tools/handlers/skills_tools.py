@@ -170,14 +170,34 @@ class SkillViewHandler(ToolHandler):
 
 
 async def handle_create_skill(args: Dict[str, Any], **kwargs) -> Dict[str, Any]:
-    """Create and persist a new skill markdown file using SkillManager."""
+    """Create and persist a new skill markdown file (or crystallized corrective skill) using SkillManager."""
     skill_name = args.get("skill_name", "").strip().removesuffix(".md").replace(" ", "_").lower()
     content = args.get("content", "").strip()
     category = args.get("category", "trading").strip()
     description = args.get("description", "").strip()
+    problem_or_mistake = args.get("problem_or_mistake", "").strip()
+    solution_procedure = args.get("solution_procedure", "").strip()
 
     if not skill_name:
         return {"status": "error", "message": "Missing 'skill_name' parameter."}
+
+    if problem_or_mistake and solution_procedure:
+        from monika.application.skills.skill_manager import SkillManager
+
+        manager = SkillManager(skills_hub=get_skills_runtime().hub)
+        success, message = manager.create_crystallized_skill(
+            skill_name=skill_name,
+            description=description or skill_name,
+            problem_or_mistake=problem_or_mistake,
+            solution_procedure=solution_procedure,
+        )
+        return {
+            "status": "success" if success else "error",
+            "message": message,
+            "skill_name": skill_name,
+            "category": "crystallized",
+        }
+
     if not content:
         return {"status": "error", "message": "Missing 'content' parameter."}
 

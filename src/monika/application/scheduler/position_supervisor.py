@@ -20,10 +20,12 @@ class PositionSupervisor:
         mt5_client: Any,
         settings: Optional[dict] = None,
         poll_interval_seconds: float = 10.0,
+        recovery_event: Optional[asyncio.Event] = None,
     ):
         self.mt5_client = mt5_client
         self.settings = settings or {}
         self.poll_interval = poll_interval_seconds
+        self._recovery_event = recovery_event
 
         self._running = False
         self._task: Optional[asyncio.Task] = None
@@ -77,24 +79,37 @@ class PositionSupervisor:
                 self._latest_account_info = account_info
                 self._last_poll_time = datetime.now(timezone.utc)
 
-            # Distribute snapshot to registered evaluators concurrently
-            for name, eval_fn in list(self._evaluators.items()):
-                try:
-                    import inspect
+            # Distribute snapshot to registered evaluators concurrently via asyncio.gather
+            import inspect
 
-                    if inspect.iscoroutinefunction(eval_fn):
-                        await eval_fn(self._latest_positions, self._latest_account_info)
+            pos_snap = list(self._latest_positions)
+            acct_snap = dict(self._latest_account_info) if self._latest_account_info else None
+
+            async def _run_eval(name: str, fn: Callable[[List[Dict[str, Any]], Optional[Dict[str, Any]]], Any]) -> None:
+                try:
+                    if inspect.iscoroutinefunction(fn):
+                        await fn(pos_snap, acct_snap)
                     else:
-                        eval_fn(self._latest_positions, self._latest_account_info)
+                        res = fn(pos_snap, acct_snap)
+                        if inspect.isawaitable(res):
+                            await res
                 except Exception as eval_err:
                     logger.warning(f"[PositionSupervisor] Evaluator '{name}' raised error: {eval_err}")
+
+            if self._evaluators:
+                await asyncio.gather(*(_run_eval(n, fn) for n, fn in list(self._evaluators.items())))
 
         except Exception as e:
             logger.error(f"[PositionSupervisor] Poll cycle error: {e}", exc_info=True)
 
     async def start(self) -> None:
-        """Start background polling loop."""
+        """Start background polling loop after optional recovery barrier."""
         self._running = True
+        if self._recovery_event is not None and not self._recovery_event.is_set():
+            try:
+                await asyncio.wait_for(self._recovery_event.wait(), timeout=180.0)
+            except asyncio.TimeoutError:
+                logger.warning("[PositionSupervisor] Recovery barrier timed out after 180s; proceeding.")
         logger.info(f"[PositionSupervisor] Starting supervisor loop (interval={self.poll_interval}s)")
         while self._running:
             await self.poll_once()

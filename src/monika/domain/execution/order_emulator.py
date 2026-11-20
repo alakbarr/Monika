@@ -311,6 +311,8 @@ class ClientOrderEmulator:
             atr = atr_map.get(raw_key, atr_map.get(canon_key, 0.0))
 
             curr = self.get_tracked_position(int(t))
+            if curr and getattr(curr, "is_modifying", False):
+                continue
             pos_atr = atr if atr > 0 else (curr.atr if curr else 0.0)
 
             meta_updates: Dict[str, Any] = {}

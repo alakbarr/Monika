@@ -394,13 +394,14 @@ class AgentLifecycleMixin:
             _launch_task("OrderReconciler", self.order_reconciler.start, "order_reconciler")
         else:
             _launch_task("PositionSync", self._run_position_sync_loop, "position_sync")
-        if self.trailing_stop_manager:
-            _launch_task("TrailingStop", self.trailing_stop_manager.start, "trailing_stop")
         if self.position_supervisor and hasattr(self.position_supervisor, "start"):
             _launch_task("PositionSupervisor", self.position_supervisor.start, "position_supervisor")
+        else:
+            if self.trailing_stop_manager:
+                _launch_task("TrailingStop", self.trailing_stop_manager.start, "trailing_stop")
+            _launch_task("PositionGuardian", self._run_position_guardian_loop, "position_guardian")
         _launch_task("MT5HealthMonitor", self._run_mt5_health_monitor, "mt5_health_monitor")
         _launch_task("FridayCloseGuardian", self._run_friday_close_monitor, "friday_close_guardian")
-        _launch_task("PositionGuardian", self._run_position_guardian_loop, "position_guardian")
         _launch_task("FlashCrashDetector", self._run_flash_crash_detector, "flash_crash_detector")
         _launch_task("TickStream", self._run_tick_stream_loop, "tick_stream")
         _launch_task("FloatingDrawdownMonitor", self._run_floating_drawdown_monitor, "floating_drawdown_monitor")

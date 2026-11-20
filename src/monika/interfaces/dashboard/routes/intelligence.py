@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import desc, select
 
-from monika.application.plugins.loader import load_manifest_file
+from monika.application.plugins.manifest import load_manifest_file
 from monika.application.skills.loader import get_skill_metadata, list_skills
 from monika.core.serialization import fast_json
 from monika.core.telemetry.reporting.tearsheet_generator import QuantTearsheetGenerator

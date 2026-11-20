@@ -25,14 +25,48 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple, Union
 
-from monika.application.skills.curator import SkillCurator
 from monika.application.skills.skills_guard import AuditReport, SkillsGuard
 from monika.application.skills.skills_hub import SkillMetadata, SkillsHub
-from monika.core.paths import get_skills_dir
+from monika.core.paths import get_runtime_skills_dir, get_skills_dir
 
 logger = logging.getLogger("TradingAgent.Skills.SkillManager")
+
+PROTECTED_SKILLS: FrozenSet[str] = frozenset(
+    {
+        "smc_ict_playbook",
+        "macro_analysis_framework",
+        "risk_management_principles",
+        "session_timing_rules",
+        "adjudication_framework",
+        "central_banks_framework",
+        "market_dynamics_framework",
+        "caveman_mode",
+        "cot_positioning_playbook",
+        "mql5_ea_builder",
+        "intent_resolution",
+        "prompt_intent_disambiguation",
+        "telegram_persona",
+        "trading_tutor",
+        "academic_literature",
+        "code_optimization",
+        "codebase_inspection",
+        "data_science_modeling",
+        "database_analytics_and_reporting",
+        "desktop_gui_computer_use",
+        "devops_automation",
+        "financial_research",
+        "institutional_document_reporting",
+        "os_terminal_automation",
+        "quant_math_verification",
+        "research_analysis",
+        "software_development",
+        "system_devops_lifecycle",
+        "systematic_debugging",
+        "web_research_fallback",
+    }
+)
 
 
 class SkillManager:
@@ -79,9 +113,7 @@ class SkillManager:
         target_dir = self.base_dir / clean_cat / clean_name
         target_file = target_dir / "SKILL.md"
 
-        if (
-            clean_name in SkillCurator.PROTECTED_SKILLS or name.strip().lower() in SkillCurator.PROTECTED_SKILLS
-        ) and overwrite:
+        if (clean_name in PROTECTED_SKILLS or name.strip().lower() in PROTECTED_SKILLS) and overwrite:
             return False, f"Skill '{clean_name}' is protected and cannot be overwritten."
 
         if target_file.exists() and not overwrite:
@@ -144,7 +176,7 @@ class SkillManager:
         """
         Edits an existing skill in-place with exact or fuzzy line replacement.
         """
-        if name.strip().lower() in SkillCurator.PROTECTED_SKILLS:
+        if name.strip().lower() in PROTECTED_SKILLS:
             return False, f"Skill '{name}' is protected and cannot be edited."
 
         hub = self._get_hub()
@@ -255,7 +287,7 @@ class SkillManager:
         """
         clean_name = name.strip().lower()
         norm_name = clean_name.replace("-", "_")
-        if (clean_name in SkillCurator.PROTECTED_SKILLS or norm_name in SkillCurator.PROTECTED_SKILLS) and not force:
+        if (clean_name in PROTECTED_SKILLS or norm_name in PROTECTED_SKILLS) and not force:
             return False, f"Skill '{name}' is a protected core playbook and cannot be removed."
 
         hub = self._get_hub()
@@ -312,7 +344,7 @@ class SkillManager:
                 line_count = sum(1 for _ in f)
 
         audit_report = hub.audit_skill(name)
-        is_protected = name.lower() in SkillCurator.PROTECTED_SKILLS
+        is_protected = name.lower() in PROTECTED_SKILLS
 
         return {
             "name": meta.name,
@@ -350,3 +382,46 @@ class SkillManager:
             "skills_count": count,
             "timestamp": time.time(),
         }
+
+    def create_crystallized_skill(
+        self,
+        skill_name: str,
+        description: str,
+        problem_or_mistake: str,
+        solution_procedure: str,
+    ) -> Tuple[bool, str]:
+        """Crystallize a corrective lesson into runtime_skills/crystallized via SkillsGuard & Linter."""
+        clean_name = re.sub(r"[^a-zA-Z0-9_-]", "_", skill_name.strip().lower())
+        if not clean_name:
+            return False, "Invalid skill_name for crystallization."
+        if clean_name in PROTECTED_SKILLS:
+            return False, f"Cannot overwrite protected core skill '{clean_name}'."
+
+        desc_clean = description.strip()[:80]
+        now_str = time.strftime("%Y-%m-%d %H:%M:%S")
+        content = (
+            f"---\n"
+            f"name: {clean_name}\n"
+            f'description: "{desc_clean}"\n'
+            f"version: 1.0.0\n"
+            f"category: CRYSTALLIZED\n"
+            f'learned_at: "{now_str}"\n'
+            f"---\n\n"
+            f"# {clean_name}\n\n"
+            f"## Problem or Mistake\n{problem_or_mistake.strip()}\n\n"
+            f"## Solution Procedure\n{solution_procedure.strip()}\n\n"
+            f"## Verification Checklist\n"
+            f"- Confirm constraints and edge cases before executing.\n"
+        )
+        orig_base = self.base_dir
+        try:
+            self.base_dir = get_runtime_skills_dir()
+            return self.create_skill(
+                name=clean_name,
+                content=content,
+                category="crystallized",
+                description=desc_clean,
+                overwrite=True,
+            )
+        finally:
+            self.base_dir = orig_base

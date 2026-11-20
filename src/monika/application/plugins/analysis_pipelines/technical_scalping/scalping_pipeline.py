@@ -4,13 +4,15 @@
 
 """
 Technical & Price Action Scalping Pipeline Plugin.
-An alternative agile analysis style in Monika.
-Directly evaluates sub-minute price action, liquidity sweeps, and SMC orderblocks
-without running the multi-hour macro fundamental stage.
+Evaluates M5/M15 market structure (order blocks / liquidity sweeps / FVG) and
+technical momentum indicators to produce TradeProposal candidates routed through RiskGate.
 """
 
+from __future__ import annotations
+
 import logging
-from typing import Any, Dict, List, Optional
+import math
+from typing import Any, Dict, List
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +24,8 @@ logger = logging.getLogger("TradingAgent.Plugins.TechnicalScalpingPipeline")
 
 
 class TechnicalScalpingPipeline(AnalysisPipelinePlugin):
+    """Agile M5/M15 SMC + momentum technical scalping pipeline."""
+
     metadata = PluginMetadata(
         id="technical_scalping",
         name="Technical & Price Action Scalping Pipeline",
@@ -38,20 +42,77 @@ class TechnicalScalpingPipeline(AnalysisPipelinePlugin):
         self.timeframes = self.config.get("timeframes", ["M5", "M15"])
         self._telemetry: Dict[str, Any] = {}
 
-    async def on_register(self, container, event_bus) -> None:
-        logger.info(f"[TechnicalScalpingPipeline] Registered with timeframes: {self.timeframes}")
+    async def on_register(self, container: Any, event_bus: Any) -> None:
+        logger.info("[TechnicalScalpingPipeline] Registered with timeframes: %s", self.timeframes)
 
-    async def on_preflight(self, container) -> tuple[bool, List[str]]:
+    async def on_preflight(self, container: Any) -> tuple[bool, List[str]]:
         return True, []
 
     async def execute_analysis_cycle(
         self, session: AsyncSession, asset_universe: List[str], forced: bool = False, **kwargs
     ) -> List[TradeProposal]:
-        """
-        Executes pure technical and price action evaluation on lower timeframes.
-        """
-        logger.info(f"[TechnicalScalpingPipeline] Running agile technical scan across {asset_universe}")
+        """Evaluate M5/M15 market structure and indicators to emit valid TradeProposal objects."""
+        del forced
+        from monika.application.services.market_structure_service import MarketStructureService
+        from monika.application.services.technical_indicator_service import TechnicalIndicatorService
+
+        settings = kwargs.get("settings") or self.config or {}
+        struct_svc = MarketStructureService(session=session, settings=settings)
+        ind_svc = TechnicalIndicatorService(session=session, settings=settings)
+        tf = self.timeframes[0] if self.timeframes else "M15"
         proposals: List[TradeProposal] = []
+
+        for symbol in asset_universe:
+            try:
+                struct_snap = await struct_svc.get_structure_snapshot(symbol, tf)
+                ind_snap = await ind_svc.get_snapshot(symbol, tf)
+                if not isinstance(struct_snap, dict) or not isinstance(ind_snap, dict):
+                    continue
+
+                price = float(ind_snap.get("close") or ind_snap.get("price") or 0.0)
+                atr = float(ind_snap.get("atr_14") or ind_snap.get("ATR_14") or 0.0)
+                rsi = float(ind_snap.get("rsi_14") or ind_snap.get("RSI_14") or 50.0)
+                if not math.isfinite(price) or price <= 0.0 or not math.isfinite(atr) or atr <= 0.0:
+                    continue
+
+                trend = str(struct_snap.get("trend") or struct_snap.get("bias") or "").lower()
+                order_blocks = struct_snap.get("order_blocks") or []
+                sweeps = struct_snap.get("liquidity_sweeps") or []
+
+                direction = ""
+                if trend in ("bullish", "up") and rsi <= 45.0 and (order_blocks or sweeps):
+                    direction = "BUY"
+                elif trend in ("bearish", "down") and rsi >= 55.0 and (order_blocks or sweeps):
+                    direction = "SELL"
+
+                if not direction:
+                    continue
+
+                sl = price - (1.5 * atr) if direction == "BUY" else price + (1.5 * atr)
+                tp = price + (2.5 * atr) if direction == "BUY" else price - (2.5 * atr)
+                if sl <= 0.0 or tp <= 0.0:
+                    continue
+
+                proposals.append(
+                    TradeProposal(
+                        symbol=symbol,
+                        direction=direction,
+                        entry_price=price,
+                        stop_loss=sl,
+                        take_profit=tp,
+                        lot_size=0.0,
+                        confluence_score=float(ind_snap.get("confluence_score") or 70.0),
+                        metadata={
+                            "source_strategy_id": "technical_scalping",
+                            "timeframe": tf,
+                            "rsi_14": rsi,
+                            "atr_14": atr,
+                        },
+                    )
+                )
+            except Exception as sym_err:
+                logger.warning("[TechnicalScalpingPipeline] Scan failed for %s: %s", symbol, sym_err)
+
         self._telemetry = {
             "pipeline": "technical_scalping",
             "timeframes": self.timeframes,

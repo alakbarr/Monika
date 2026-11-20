@@ -1,23 +1,25 @@
 """
 Plugin System for Monika Trading Agent.
-Provides manifest validation, dependency resolution, topological loading, and lifecycle hook dispatching.
+Unified facade backed by PluginEngine and PluginManifest.
 """
 
-from monika.application.plugins.loader import (
+from monika.application.plugins.engine.engine import PluginEngine, get_plugin_engine
+from monika.application.plugins.manifest import (
+    SUPPORTED_HOOKS,
     CircularDependencyError,
     MissingDependencyError,
     PluginDependencyError,
-    PluginLoader,
-    topological_sort_plugins,
+    PluginManifest,
+    load_manifest_file,
 )
-from monika.application.plugins.manifest import SUPPORTED_HOOKS, PluginManifest
 
 __all__ = [
+    "PluginEngine",
+    "get_plugin_engine",
     "PluginManifest",
     "SUPPORTED_HOOKS",
-    "PluginLoader",
     "PluginDependencyError",
     "CircularDependencyError",
     "MissingDependencyError",
-    "topological_sort_plugins",
+    "load_manifest_file",
 ]
