@@ -702,8 +702,7 @@ class PositionGuardian:
         from monika.infrastructure.database.db import get_session
         from monika.infrastructure.database.models import Position
 
-        is_mock_session = hasattr(get_session, "_mock_name") or hasattr(get_session, "assert_called")
-        if not is_mock_session and not self.state_cache.is_fresh():
+        if not self.state_cache.is_fresh():
             await self.state_cache.ensure_fresh(session_factory=get_session)
             if self.state_cache.is_fresh():
                 if self.state_cache.kill_switch_active:

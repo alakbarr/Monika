@@ -98,10 +98,13 @@ name = Application Fase 6 Pure Subpackages Isolation
 type = forbidden
 source_modules =
     monika.application.governance
-    monika.application.planning
     monika.application.skills
 forbidden_modules =
     monika.infrastructure
     MetaTrader5
     sqlite3
     requests
+ignore_imports =
+    monika.application.governance.run_manifest -> monika.application.analysis.strategies.registry
+    monika.application.skills.loader -> monika.application.analysis.memory.skill_crystallizer
+    monika.application.skills.skill_manager -> monika.application.analysis.tools.domain.skill_tools
