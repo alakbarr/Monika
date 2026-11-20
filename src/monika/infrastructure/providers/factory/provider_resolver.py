@@ -1,0 +1,412 @@
+"""Provider prefix parsing, compatibility checks, thinking-level & pricing resolution."""
+
+import logging
+import os
+from typing import Optional
+
+from monika.core.config.role_profiles import LEGACY_ROLE_ALIASES
+
+logger = logging.getLogger("TradingAgent.LLMFactory")
+
+ROLE_ALIASES: dict[str, str] = LEGACY_ROLE_ALIASES
+
+KNOWN_PROVIDER_PREFIXES: tuple[str, ...] = (
+    "gemini",
+    "anthropic",
+    "openai",
+    "openrouter",
+    "deepseek",
+    "groq",
+    "typesafe",
+    "9router",
+    "ninerouter",
+    "nine_router",
+    "ollama",
+    "openai_compatible",
+    "vertex",
+    "opencode",
+    "opencode_go",
+    "opencode-go",
+    "antigravity",
+    "agy",
+    "zai",
+    "glm",
+    "z-ai",
+    "z.ai",
+    "codex",
+    "claude_agent",
+    "claude-agent",
+    "ca",
+)
+
+
+def split_provider_prefix(model_name: str) -> tuple[Optional[str], str]:
+    """Split an explicit 'provider:model_name' or subscription 'provider/model_name' prefix."""
+    if ":" in model_name:
+        prefix, remainder = model_name.split(":", 1)
+        prefix_lower = prefix.strip().lower()
+        if prefix_lower in KNOWN_PROVIDER_PREFIXES and remainder.strip():
+            return prefix_lower, remainder.strip()
+    elif "/" in model_name:
+        prefix, remainder = model_name.split("/", 1)
+        prefix_lower = prefix.strip().lower()
+        if (
+            prefix_lower
+            in (
+                "antigravity",
+                "agy",
+                "claude_agent",
+                "claude-agent",
+                "ca",
+                "codex",
+                "opencode",
+                "opencode_go",
+                "opencode-go",
+            )
+            and remainder.strip()
+        ):
+            return prefix_lower, remainder.strip()
+    return None, model_name
+
+
+def is_model_compatible_with_provider(
+    model_name: str, provider_name: str, catalog: dict, model_info: Optional[dict] = None
+) -> bool:
+    """Check whether a model is compatible with a role-configured provider override."""
+    prov = provider_name.strip().lower()
+    _, clean_name = split_provider_prefix(model_name)
+    name = clean_name.strip().lower()
+    cat = model_info if isinstance(model_info, dict) else (catalog.get(model_name) or catalog.get(clean_name) or {})
+    mapped_name = str(cat.get("model_name") or cat.get("model") or cat.get("remote_model") or "").strip().lower()
+    combined_names = (name, mapped_name) if mapped_name else (name,)
+
+    if (
+        name.startswith(("9router/", "9r/", "kr/", "if/", "oc/", "ocz/", "mmf/", "gc/", "af/", "combo/"))
+        or "9router" in name
+        or "ninerouter" in name
+    ):
+        return prov in ("9router", "ninerouter", "nine_router")
+
+    if name.startswith("openrouter/") or name.endswith("-openrouter"):
+        return prov == "openrouter"
+
+    if cat.get("provider") == "typesafe" or any(
+        k in name
+        for k in (
+            "jev",
+            "typesafe",
+            "kev",
+            "nanojev",
+            "liquid-d1",
+            "lfm-7b-d1",
+            "luna-decision",
+            "mercury-decide",
+        )
+    ):
+        return prov == "typesafe"
+
+    if prov in ("antigravity", "agy"):
+        return cat.get("provider") in ("antigravity", "agy") or any(
+            any(k in n for k in ("gemini", "claude", "opus", "sonnet", "gpt-oss", "orchestrator", "hydrogen", "argon"))
+            or n.startswith(("antigravity/", "antigravity:", "agy/", "agy:"))
+            for n in combined_names
+        )
+    if prov in ("gemini", "vertex"):
+        return any("gemini" in n or "gemma" in n or n.startswith("google/") for n in combined_names)
+    if prov == "anthropic":
+        return any(
+            any(k in n for k in ("claude", "opus", "sonnet", "haiku", "fable")) or n.startswith("anthropic/")
+            for n in combined_names
+        )
+    if prov in ("openai", "codex"):
+        return any(
+            not n.startswith("groq")
+            and "gpt-oss" not in n
+            and (any(k in n for k in ("gpt", "o1", "o3", "o4", "codex", "chatgpt")) or n.startswith("openai/"))
+            for n in combined_names
+        )
+    if prov == "deepseek":
+        return any("deepseek" in n or "r1" in n or n.startswith("deepseek/") for n in combined_names)
+    if prov in ("zai", "glm", "z-ai", "z.ai"):
+        return any("glm" in n or n.startswith(("z-ai/", "zhipu/")) for n in combined_names)
+    if prov == "groq":
+        return cat.get("provider") == "groq" or any(
+            any(k in n for k in ("groq", "qwen", "llama", "mixtral", "gemma", "whisper", "compound", "gpt-oss", "kimi"))
+            for n in combined_names
+        )
+    if prov in ("claude_agent", "claude-agent", "ca"):
+        return any(any(k in n for k in ("claude", "sonnet", "opus", "haiku", "default")) for n in combined_names)
+    if prov in ("opencode", "opencode_go", "opencode-go"):
+        return any(
+            any(
+                k in n
+                for k in (
+                    "contributor",
+                    "opencode",
+                    "glm",
+                    "kimi",
+                    "minimax",
+                    "mimo",
+                    "muse",
+                    "gemini",
+                    "claude",
+                    "gpt",
+                    "deepseek",
+                    "qwen",
+                    "grok",
+                    "hy3",
+                    "hy4",
+                    "longcat",
+                    "step",
+                    "beam",
+                    "iceman",
+                )
+            )
+            for n in combined_names
+        )
+    if prov in ("9router", "ninerouter", "nine_router", "openrouter", "openai_compatible"):
+        return cat.get("provider") != "ollama"
+    if prov == "ollama":
+        return cat.get("provider") == "ollama" or "ollama" in name or "local" in name
+    return False
+
+
+def resolve_provider(
+    model_name: str,
+    catalog: dict,
+    providers_dict: dict,
+    role_config: Optional[dict] = None,
+    slot_name: Optional[str] = None,
+) -> str:
+    """Resolve canonical provider identifier from model prefix, role overrides, catalog, or heuristics."""
+    explicit_prefix, clean_name = split_provider_prefix(model_name)
+    if explicit_prefix:
+        return explicit_prefix
+
+    model_info = catalog.get(model_name) or catalog.get(clean_name) or {}
+    catalog_provider = model_info.get("provider") if isinstance(model_info, dict) else None
+
+    if catalog_provider == "typesafe":
+        return "typesafe"
+
+    if isinstance(role_config, dict):
+        slot_prov = role_config.get(f"{slot_name}_provider") if slot_name else None
+        if not slot_prov and slot_name and isinstance(role_config.get("providers"), dict):
+            slot_prov = role_config["providers"].get(slot_name)
+        if not slot_prov and slot_name and isinstance(role_config.get("provider"), dict):
+            slot_prov = role_config["provider"].get(slot_name)
+        raw_prov = role_config.get("provider")
+        default_prov = raw_prov.get("primary") if isinstance(raw_prov, dict) else raw_prov
+        role_prov = slot_prov or default_prov
+        if isinstance(role_prov, str) and role_prov.strip():
+            role_prov_norm = role_prov.strip().lower()
+            prov_cfg = providers_dict.get(role_prov_norm)
+            is_role_prov_disabled = isinstance(prov_cfg, dict) and prov_cfg.get("enabled") is False
+            if not is_role_prov_disabled:
+                if slot_prov:
+                    if is_model_compatible_with_provider(clean_name, role_prov_norm, catalog, model_info):
+                        return role_prov_norm
+                elif role_prov_norm == "openrouter":
+                    if catalog_provider in (None, "openrouter") or (
+                        slot_name in (None, "primary")
+                        and is_model_compatible_with_provider(clean_name, "openrouter", catalog, model_info)
+                    ):
+                        return "openrouter"
+                elif is_model_compatible_with_provider(clean_name, role_prov_norm, catalog, model_info):
+                    return role_prov_norm
+
+    if catalog_provider:
+        return str(catalog_provider)
+
+    name = clean_name.lower()
+
+    if (
+        name.startswith(("9router/", "9r/", "kr/", "if/", "oc/", "ocz/", "mmf/", "gc/", "af/", "combo/"))
+        or "9router" in name
+        or "ninerouter" in name
+    ):
+        return "9router"
+
+    if any(
+        k in name
+        for k in (
+            "jev",
+            "typesafe",
+            "kev",
+            "nanojev",
+            "liquid",
+            "luna-decision",
+            "luna/decision",
+            "gpt-6-luna-decisions",
+            "mercury",
+        )
+    ):
+        return "typesafe"
+
+    if "openrouter" in name or "ox-alpha" in name or name.startswith(("stealth/", "meta/")):
+        return "openrouter"
+    if ("contributor" in name or "opencode" in name) and not name.startswith(("oc/", "ocz/")):
+        return "opencode"
+    if "glm" in name or "kimi" in name or "minimax" in name or "mimo" in name or "muse" in name:
+        return "openrouter"
+    if name.startswith("groq"):
+        return "groq"
+    if "/" in name:
+        return "openrouter"
+    if "gemini" in name:
+        return "gemini"
+    if "claude" in name or "haiku" in name or "opus" in name or "sonnet" in name or "fable" in name:
+        prov_entry = providers_dict.get("anthropic")
+        if prov_entry is not None and prov_entry.get("enabled") is False:
+            if providers_dict.get("openrouter", {}).get("enabled", True):
+                return "openrouter"
+        return "anthropic"
+    if "gpt" in name:
+        prov_entry = providers_dict.get("openai")
+        if prov_entry is not None and prov_entry.get("enabled") is False:
+            if providers_dict.get("openrouter", {}).get("enabled", True):
+                return "openrouter"
+        return "openai"
+    if "deepseek" in name:
+        prov_entry = providers_dict.get("deepseek")
+        if prov_entry is not None and prov_entry.get("enabled") is False:
+            if providers_dict.get("openrouter", {}).get("enabled", True):
+                return "openrouter"
+        return "deepseek"
+    if "ollama" in name:
+        return "ollama"
+    if "grok" in name:
+        return "openai_compatible"
+    if "groq" in name:
+        return "groq"
+    return "openai_compatible"
+
+
+def is_model_paid(
+    model_name: str,
+    catalog: dict,
+    providers_dict: dict,
+    role_config: Optional[dict] = None,
+    slot_name: Optional[str] = "primary",
+    provider: Optional[str] = None,
+) -> bool:
+    """Determine whether a candidate model/slot is paid or free for budget gating."""
+    if not model_name:
+        return False
+
+    from monika.core.analytics.pricing import is_paid_model
+
+    resolved_prov = provider
+    if not resolved_prov:
+        try:
+            resolved_prov = resolve_provider(
+                model_name, catalog, providers_dict, role_config=role_config, slot_name=slot_name
+            )
+        except Exception:
+            resolved_prov = None
+
+    is_direct_free_tier: Optional[bool] = None
+    if isinstance(role_config, dict):
+        slot_tier = (
+            role_config.get(f"{slot_name}_gemini_tier")
+            or role_config.get(f"{slot_name}_tier")
+            or (role_config.get("gemini_tier") if slot_name in (None, "primary") else None)
+        )
+        if slot_tier == "paid":
+            is_direct_free_tier = False
+        elif slot_tier == "free":
+            is_direct_free_tier = True
+
+    if is_direct_free_tier is None and resolved_prov == "gemini":
+        gem_cfg = providers_dict.get("gemini") or {}
+        cfg_tier = str(gem_cfg.get("tier") or "").strip().lower()
+        if cfg_tier == "paid":
+            is_direct_free_tier = False
+        elif cfg_tier == "free":
+            is_direct_free_tier = True
+        else:
+            try:
+                from monika.core.security.credential_vault import vault
+
+                has_paid = bool(vault.get_secret("GEMINI_PAID_API_KEY") or os.getenv("GEMINI_PAID_API_KEY"))
+                has_free = bool(
+                    vault.get_secret("GEMINI_API_KEYS")
+                    or vault.get_secret("GEMINI_API_KEY")
+                    or os.getenv("GEMINI_API_KEYS")
+                    or os.getenv("GEMINI_API_KEY")
+                )
+                if has_paid and not has_free:
+                    is_direct_free_tier = False
+            except Exception:
+                pass
+
+    return is_paid_model(
+        model_name,
+        provider=resolved_prov,
+        is_direct_free_tier=is_direct_free_tier,
+    )
+
+
+def resolve_thinking_level(
+    model_name: str,
+    role_config: dict,
+    provider_name: str,
+    catalog: dict,
+    slot_name: Optional[str] = None,
+) -> str:
+    """Resolve thinking level with multi-tier granular priority."""
+    _, clean_lookup_name = split_provider_prefix(model_name)
+    thinking_cfg = role_config.get("thinking")
+
+    if thinking_cfg is False or role_config.get("thinking_budget") == 0:
+        return "none"
+
+    if isinstance(thinking_cfg, dict):
+        if model_name in thinking_cfg:
+            return str(thinking_cfg[model_name]).lower()
+        if clean_lookup_name in thinking_cfg:
+            return str(thinking_cfg[clean_lookup_name]).lower()
+
+        short_name = clean_lookup_name.split("/")[-1] if "/" in clean_lookup_name else clean_lookup_name
+        if short_name in thinking_cfg:
+            return str(thinking_cfg[short_name]).lower()
+
+        base_name = short_name.split(":")[0] if ":" in short_name else short_name
+        if base_name in thinking_cfg:
+            return str(thinking_cfg[base_name]).lower()
+
+        if slot_name and slot_name in thinking_cfg:
+            return str(thinking_cfg[slot_name]).lower()
+
+        if provider_name in thinking_cfg:
+            return str(thinking_cfg[provider_name]).lower()
+
+    elif isinstance(thinking_cfg, str) and thinking_cfg.strip():
+        return thinking_cfg.strip().lower()
+
+    thinking_by_model = role_config.get("thinking_by_model")
+    if isinstance(thinking_by_model, dict):
+        if model_name in thinking_by_model:
+            return str(thinking_by_model[model_name]).lower()
+        if clean_lookup_name in thinking_by_model:
+            return str(thinking_by_model[clean_lookup_name]).lower()
+        short_name = clean_lookup_name.split("/")[-1] if "/" in clean_lookup_name else clean_lookup_name
+        if short_name in thinking_by_model:
+            return str(thinking_by_model[short_name]).lower()
+
+    cat_entry = catalog.get(model_name) or catalog.get(clean_lookup_name) or {}
+    if isinstance(cat_entry, dict) and "default_thinking" in cat_entry:
+        return str(cat_entry["default_thinking"]).lower()
+
+    return "none"
+
+
+__all__ = [
+    "KNOWN_PROVIDER_PREFIXES",
+    "ROLE_ALIASES",
+    "is_model_compatible_with_provider",
+    "is_model_paid",
+    "resolve_provider",
+    "resolve_thinking_level",
+    "split_provider_prefix",
+]

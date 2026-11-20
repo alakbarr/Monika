@@ -1,0 +1,443 @@
+"""Slot failure/timeout classification, execution loop, alerts, and terminal formatting."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any, Optional
+
+from monika.infrastructure.llm.rate_limiting.streaming import StreamSafetyTimeoutError, StreamTimeoutError
+from monika.infrastructure.providers.backend_identity import scope_for_failover_reason
+from monika.infrastructure.providers.circuit_breaker import (
+    HOT_PATH_ROLES,
+    _UNSUPPORTED_SCHEMA_ROUTES,
+    EndpointBlackhole,
+    ProviderCircuitBreaker,
+)
+from monika.infrastructure.providers.failover.cooldown_state import (
+    compute_per_model_timeout,
+    proxy_logger as logger,
+    try_rotate_api_key,
+)
+from monika.infrastructure.providers.failover.payload_adapter import compute_slot_timeout, emit_plugin_hook
+from monika.infrastructure.providers.failover.slot_selector import (
+    apply_slot_cooldown_backoff,
+    record_slot_success,
+    resolve_candidate_models,
+    resolve_slot_provider_if_usable,
+    sync_runtime_hot_models,
+)
+
+
+async def handle_timeout_failure(
+    wrapper: Any,
+    client: Any,
+    method: Any,
+    method_name: str,
+    slot_name: str,
+    model: str,
+    provider: str,
+    slot_timeout: float,
+    safe_args: list[Any],
+    safe_kwargs: dict[str, Any],
+    timeout_err: Exception,
+) -> tuple[bool, Any, Any, dict[str, Any]]:
+    if (
+        getattr(client, "supports_non_streaming", True)
+        and safe_kwargs.get("stream", True)
+        and method_name in ["generate", "generate_content"]
+        and callable(method)
+    ):
+        try:
+            logger.info(
+                f"[{wrapper.task_role}] Stream timeout on {slot_name}/{model}, attempting 1x non-streaming fallback..."
+            )
+            ns_kwargs = dict(safe_kwargs)
+            ns_kwargs["stream"] = False
+            ns_coro: Any = method(*safe_args, **ns_kwargs)
+            ns_res = await asyncio.wait_for(ns_coro, timeout=25.0)
+            if ns_res is not None:
+                record_slot_success(wrapper, client, slot_name, model, provider, method_name, timeout_err)
+                return True, ns_res, None, {}
+        except Exception as ns_err:
+            logger.debug(f"Non-streaming fallback failed: {ns_err}")
+
+    from monika.infrastructure.providers.provider_failover_classifier import FailoverReason
+
+    reason = FailoverReason.NETWORK_TIMEOUT
+    detail = (
+        f" ({timeout_err})"
+        if isinstance(timeout_err, (StreamTimeoutError, StreamSafetyTimeoutError))
+        else f" after {slot_timeout:.0f}s"
+    )
+    last_error = f"Model {model} ({slot_name}) timed out in {method_name}{detail}"
+    logger.warning(f"{last_error}. Trying next fallback...")
+    ProviderCircuitBreaker.record_provider_failure(provider, is_server_or_timeout=True, reason="timeout", model=model)
+    apply_slot_cooldown_backoff(wrapper, slot_name)
+    last_failed_dict = {
+        "slot": slot_name,
+        "model": model,
+        "reason": reason.value,
+        "detail": detail,
+    }
+    return False, None, last_error, last_failed_dict
+
+
+async def handle_slot_exception(
+    wrapper: Any,
+    client: Any,
+    slot_name: str,
+    model: str,
+    provider: str,
+    method_name: str,
+    kwargs: dict[str, Any],
+    slot_retries: int,
+    exc: Exception,
+) -> tuple[bool, int, Any, Optional[dict[str, Any]]]:
+    err_msg = str(exc).lower()
+    if "response_format" in err_msg or "schema validation" in err_msg or "json_schema" in err_msg:
+        _UNSUPPORTED_SCHEMA_ROUTES.add((provider, model))
+        logger.warning(f"[{wrapper.task_role}] Memoized unsupported response_format for {provider}/{model}")
+        if "response_format" in kwargs and slot_retries < 1:
+            slot_retries += 1
+            kwargs.pop("response_format", None)
+            logger.info(f"[{wrapper.task_role}] Retrying {slot_name}/{model} in-place without response_format")
+            return True, slot_retries, None, None
+
+    from monika.infrastructure.providers.provider_failover_classifier import (
+        FailoverReason,
+        classify_error,
+        extract_completion_ceiling,
+    )
+
+    reason, detail = classify_error(exc)
+    logger.warning(
+        f"[{wrapper.task_role}] {slot_name}/{model} error: "
+        f"reason={reason.value}, detail={detail}, type={type(exc).__name__}"
+    )
+
+    if reason.should_compress:
+        if method_name in ["run_agent", "run_agent_from_messages", "run_tool_agent"]:
+            logger.info(
+                f"[{wrapper.task_role}] {reason.value} — propagating for upstream compaction (not failing over)"
+            )
+            raise exc
+        logger.info(
+            f"[{wrapper.task_role}] {reason.value} in single-turn {method_name} — failing over to next fallback candidate."
+        )
+
+    if reason.is_completion_ceiling:
+        ceiling = extract_completion_ceiling(exc)
+        if ceiling and ceiling > 0 and slot_retries < 1:
+            slot_retries += 1
+            logger.info(
+                f"[{wrapper.task_role}] Completion ceiling exceeded ({ceiling} tokens). "
+                f"Clamping max_tokens and retrying {slot_name} in-place."
+            )
+            if hasattr(client, "max_tokens"):
+                client.max_tokens = min(client.max_tokens, ceiling)
+            if "max_tokens" in kwargs:
+                kwargs["max_tokens"] = min(kwargs["max_tokens"], ceiling)
+            return True, slot_retries, None, None
+
+    if reason.is_hard_quota_exhausted:
+        logger.error(
+            f"[{wrapper.task_role}] Hard quota / credits exhausted for {provider}/{model}. "
+            f"Blacklisting model for 7200s and failing over immediately."
+        )
+        ProviderCircuitBreaker.blacklist_model(provider, model, reason=reason.value, duration=7200.0)
+        wrapper._slot_cooldowns[slot_name] = time.time() + 7200.0
+        return (
+            False,
+            slot_retries,
+            exc,
+            {
+                "slot": slot_name,
+                "model": model,
+                "reason": reason.value,
+                "detail": detail,
+            },
+        )
+
+    is_hot_path = getattr(wrapper, "task_role", "") in HOT_PATH_ROLES
+    is_rate_or_auth = reason in (
+        FailoverReason.RATE_LIMIT_API,
+        FailoverReason.RATE_LIMIT_MODEL,
+        FailoverReason.TRANSIENT_RATE_LIMIT,
+        FailoverReason.UPSTREAM_RATE_LIMIT,
+        FailoverReason.AUTH_TRANSIENT,
+    )
+    if is_rate_or_auth and try_rotate_api_key(wrapper.task_role, client, slot_name, model, provider, exc, is_hot_path):
+        return True, slot_retries, None, None
+
+    can_failover = (
+        reason.can_failover(is_hot_path=is_hot_path) if hasattr(reason, "can_failover") else reason.should_failover
+    )
+    if not can_failover and reason.max_retries > 0 and slot_retries < reason.max_retries:
+        backoff = reason.backoff_seconds * (1.5**slot_retries)
+        slot_retries += 1
+        logger.info(
+            f"[{wrapper.task_role}] {reason.value} — retrying {slot_name} "
+            f"after {backoff:.1f}s (attempt {slot_retries}/{reason.max_retries})"
+        )
+        if backoff > 0:
+            await asyncio.sleep(backoff)
+        return True, slot_retries, None, None
+
+    is_server_or_timeout = reason in (
+        FailoverReason.SERVER_ERROR,
+        FailoverReason.NETWORK_TIMEOUT,
+        FailoverReason.NETWORK_CONNECTION,
+    )
+    ProviderCircuitBreaker.record_provider_failure(
+        provider, is_server_or_timeout=is_server_or_timeout, reason=reason.value, model=model
+    )
+    failure_scope = scope_for_failover_reason(reason)
+    if failure_scope is not None:
+        is_billing_only = reason in (FailoverReason.BILLING_EXHAUSTED, FailoverReason.HARD_QUOTA_EXHAUSTED)
+        wrapper._candidate_skipper.record_failure(
+            wrapper._identity_for_slot(provider, model, client),
+            failure_scope,
+            billing_only=is_billing_only,
+        )
+    if reason in (
+        FailoverReason.AUTH_PERMANENT,
+        FailoverReason.BILLING_EXHAUSTED,
+        FailoverReason.HARD_QUOTA_EXHAUSTED,
+        FailoverReason.MODEL_ENTITLEMENT,
+        FailoverReason.MODEL_NOT_FOUND,
+    ):
+        cd_time = 7200.0 if reason.is_hard_quota_exhausted else 1800.0
+        ProviderCircuitBreaker.blacklist_model(provider, model, reason=reason.value, duration=cd_time)
+
+    if reason == FailoverReason.NETWORK_CONNECTION or "connection refused" in err_msg:
+        EndpointBlackhole.blackhole_endpoint(model, ttl_seconds=30.0)
+        EndpointBlackhole.blackhole_endpoint(provider, ttl_seconds=30.0)
+
+    from monika.infrastructure.providers.base_provider import extract_retry_after
+
+    retry_delay = extract_retry_after(exc)
+    if retry_delay and retry_delay > 0:
+        cd_duration = min(retry_delay, 1800.0)
+        logger.info(
+            f"[{wrapper.task_role}] Honoring upstream Retry-After delay of {cd_duration:.1f}s for {slot_name}/{model}"
+        )
+        apply_slot_cooldown_backoff(wrapper, slot_name, cooldown_seconds=cd_duration)
+    else:
+        apply_slot_cooldown_backoff(wrapper, slot_name)
+
+    if is_hot_path:
+        logger.warning(
+            f"[AutoFailover] HOT PATH role '{wrapper.task_role}' automatically failing over "
+            f"from {slot_name}/{model} due to {reason.value}. Zero-consent failover engaged."
+        )
+        wrapper._schedule_hot_path_failover_alert(model, reason.value)
+
+    return (
+        False,
+        slot_retries,
+        exc,
+        {
+            "slot": slot_name,
+            "model": model,
+            "reason": reason.value,
+            "detail": detail,
+        },
+    )
+
+
+def format_terminal_failure(
+    task_role: str,
+    method_name: str,
+    is_budget_paused: bool,
+    last_error: Any,
+    last_failed_dict: Optional[dict[str, Any]],
+) -> Any:
+    if last_error is None:
+        if is_budget_paused:
+            last_error = (
+                f"AI Budget is paused and all paid candidate models were skipped "
+                f"(no eligible free fallback available or all failed) for task_role='{task_role}'"
+            )
+        else:
+            last_error = "All candidate models skipped (active cooldown or provider circuits open)"
+
+    logger.error(f"All fallback models failed for {method_name}. Last error: {last_error}")
+
+    if method_name in ["generate", "generate_content", "classify_json", "system_one"]:
+        return None
+    if method_name in ["run_agent", "run_agent_from_messages"]:
+        res: dict[str, Any] = {
+            "success": False,
+            "error": str(last_error),
+            "tool_calls_made": 0,
+            "turns": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+        }
+        if isinstance(last_failed_dict, dict):
+            res.update(last_failed_dict)
+            res["success"] = False
+            res["error"] = str(last_error)
+        return res
+    if method_name == "run_tool_agent":
+        raise RuntimeError(f"All fallback models failed for run_tool_agent: {last_error}")
+
+    raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
+
+
+async def execute_with_fallback(wrapper: Any, method_name: str, *args: Any, **kwargs: Any) -> Any:
+    sync_runtime_hot_models(wrapper)
+    wrapper._maybe_restore_primary()
+
+    bypass_budget = kwargs.pop("_bypass_budget_check", False)
+    explicit_timeout = kwargs.pop("_per_model_timeout", None)
+    is_budget_paused = wrapper._is_budget_paused_now(bypass_budget, bucket=wrapper._budget_bucket)
+    per_model_timeout = compute_per_model_timeout(wrapper.task_role, wrapper.role_config, method_name, explicit_timeout)
+    models_to_try = resolve_candidate_models(wrapper)
+
+    last_error: Any = None
+    last_failed_dict: Optional[dict[str, Any]] = None
+
+    for slot_name, model in models_to_try:
+        provider, skip_err = resolve_slot_provider_if_usable(
+            wrapper, slot_name, model, method_name, args, kwargs, is_budget_paused
+        )
+        if provider is None:
+            if skip_err is not None:
+                last_error = skip_err
+            continue
+
+        client, canonical_slot_role, is_none_thinking = await wrapper._create_and_configure_slot_client(
+            slot_name, model
+        )
+        if not client:
+            ProviderCircuitBreaker.record_provider_failure(
+                provider, is_server_or_timeout=False, reason="slot_client_unavailable", model=model
+            )
+            last_error = last_error or RuntimeError(
+                f"[{wrapper.task_role}] Slot {slot_name} client unavailable for {provider}/{model}"
+            )
+            continue
+
+        slot_retries = 0
+        while True:
+            method = getattr(client, method_name, None)
+            if not callable(method):
+                logger.debug(f"Client {client} does not implement callable method '{method_name}'")
+                break
+
+            slot_timeout = per_model_timeout
+            safe_args: list[Any] = list(args)
+            safe_kwargs: dict[str, Any] = dict(kwargs)
+            try:
+                safe_args, safe_kwargs = await wrapper._prepare_slot_call(
+                    client,
+                    method,
+                    method_name,
+                    model,
+                    provider,
+                    canonical_slot_role,
+                    is_none_thinking,
+                    args,
+                    kwargs,
+                )
+                from monika.infrastructure.providers.capabilities import headroom_already_resolved
+
+                slot_timeout = compute_slot_timeout(
+                    wrapper, client, method_name, model, explicit_timeout, per_model_timeout, safe_kwargs
+                )
+                mark_resolved = method_name in (
+                    "generate",
+                    "generate_content",
+                    "classify_json",
+                    "run_tool_agent",
+                    "run_tool_agent_stream",
+                ) and (
+                    isinstance(safe_kwargs.get("max_tokens"), int)
+                    and not isinstance(safe_kwargs.get("max_tokens"), bool)
+                )
+                with headroom_already_resolved(mark_resolved):
+                    call_coro: Any = method(*safe_args, **safe_kwargs)
+                    result = await asyncio.wait_for(call_coro, timeout=slot_timeout)
+
+                if (
+                    method_name in ["run_agent", "run_agent_from_messages", "run_tool_agent"]
+                    and isinstance(result, dict)
+                    and result.get("success") is False
+                ):
+                    last_failed_dict = result
+                    last_error = result.get("error", "Unknown error in agent loop")
+                    logger.warning(f"Model {model} ({slot_name}) failed in {method_name}: {last_error}")
+                    apply_slot_cooldown_backoff(wrapper, slot_name)
+                    break
+
+                is_empty_res = (result is None) or (
+                    method_name in ["generate", "generate_content"] and not str(result).strip()
+                )
+                if is_empty_res and method_name in ["generate", "classify_json", "generate_content"]:
+                    logger.warning(f"Model {model} ({slot_name}) returned empty/None in {method_name}")
+                    last_error = f"Model {model} ({slot_name}) returned empty/None response"
+                    apply_slot_cooldown_backoff(wrapper, slot_name)
+                    break
+
+                if isinstance(result, dict):
+                    result = dict(result)
+                    is_jev_fallback = provider != "typesafe" and kwargs.get("jev_questions") is not None
+                    if is_jev_fallback:
+                        result["_is_fallback"] = True
+                        result.setdefault("_confidence", None)
+                        result.setdefault("_is_high_confidence", False)
+                    elif slot_name != "primary":
+                        result.setdefault("_is_fallback", True)
+                    result["model_used"] = model
+
+                record_slot_success(wrapper, client, slot_name, model, provider, method_name, last_error)
+                await emit_plugin_hook(
+                    "post_llm_call",
+                    task_role=wrapper.task_role,
+                    model=model,
+                    method=method_name,
+                    response=result,
+                )
+                return result
+
+            except (asyncio.TimeoutError, StreamTimeoutError, StreamSafetyTimeoutError) as timeout_err:
+                handled, ns_res, timeout_last_err, timeout_failed = await handle_timeout_failure(
+                    wrapper,
+                    client,
+                    method,
+                    method_name,
+                    slot_name,
+                    model,
+                    provider,
+                    slot_timeout,
+                    safe_args,
+                    safe_kwargs,
+                    timeout_err,
+                )
+                if handled:
+                    return ns_res
+                last_error = timeout_last_err
+                last_failed_dict = timeout_failed
+                break
+
+            except Exception as exc:
+                should_retry, slot_retries, exc_last_err, exc_failed = await handle_slot_exception(
+                    wrapper, client, slot_name, model, provider, method_name, kwargs, slot_retries, exc
+                )
+                if should_retry:
+                    continue
+                last_error = exc_last_err
+                last_failed_dict = exc_failed
+                break
+
+    return format_terminal_failure(wrapper.task_role, method_name, is_budget_paused, last_error, last_failed_dict)
+
+
+__all__ = [
+    "execute_with_fallback",
+    "format_terminal_failure",
+    "handle_slot_exception",
+    "handle_timeout_failure",
+]

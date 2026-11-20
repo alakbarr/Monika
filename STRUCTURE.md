@@ -453,6 +453,7 @@ Monika/
 │       │   │   │   ├── executor.py
 │       │   │   │   ├── file_patch_engine.py
 │       │   │   │   ├── loop_guard.py
+│       │   │   │   ├── mcp_bridge.py
 │       │   │   │   ├── registry.py
 │       │   │   │   ├── session_scope.py
 │       │   │   │   ├── terminal_process_engine.py
@@ -1417,7 +1418,9 @@ Monika/
 │       │   │   ├── execution.py
 │       │   │   ├── harness_ports.py
 │       │   │   ├── llm.py
+│       │   │   ├── llm_hooks.py
 │       │   │   ├── market_data.py
+│       │   │   ├── mcp.py
 │       │   │   ├── notifier.py
 │       │   │   ├── repository.py
 │       │   │   ├── risk_ports.py
@@ -3322,4 +3325,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 312 | **Total Tracked Files**: 2980
+**Total Tracked Directories**: 312 | **Total Tracked Files**: 2983

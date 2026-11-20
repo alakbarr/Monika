@@ -3472,6 +3472,22 @@
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[Dict[str, Any]], ...) -> Optional[Dict[str, Any]]` - *Generate and classify structured JSON output.*
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[Dict[str, Any]], ...) -> Optional[Any]` - *Generate content supporting schema enforcement and structured payloads.*
 
+#### `llm_hooks.py` - *Domain-level hook ports decoupling infrastructure/llm and providers from application implementations.*
+- **Path**: [`src/monika/domain/ports/llm_hooks.py`](src/monika/domain/ports/llm_hooks.py)
+- **Classes**:
+  - `class LlmHooksRegistry`: Process-wide registry for application-level LLM hooks injected at bootstrap.
+- **Top-Level Functions**:
+  - `register_pseudo_tool_parser(fn: Optional[PseudoToolParserFn]) -> None`
+  - `get_pseudo_tool_parser() -> Optional[PseudoToolParserFn]`
+  - `register_llm_plugin_hook_emitter(fn: Optional[PluginHookEmitterFn]) -> None`
+  - `get_llm_plugin_hook_emitter() -> Optional[PluginHookEmitterFn]`
+  - `register_prompt_section_formatter(fn: Optional[PromptSectionFormatterFn]) -> None`
+  - `get_prompt_section_formatter() -> Optional[PromptSectionFormatterFn]`
+  - `register_context_fact_extractor(fn: Optional[ContextFactExtractorFn]) -> None`
+  - `get_context_fact_extractor() -> Optional[ContextFactExtractorFn]`
+  - `register_prompt_role_compiler(fn: Optional[PromptRoleCompilerFn]) -> None`
+  - `get_prompt_role_compiler() -> Optional[PromptRoleCompilerFn]`
+
 #### `market_data.py` - *Domain Market Data Port.*
 - **Path**: [`src/monika/domain/ports/market_data.py`](src/monika/domain/ports/market_data.py)
 - **Classes**:
@@ -3479,6 +3495,29 @@
     - `async get_quote(symbol: str) -> Optional[Dict[str, Any]]` - *Fetch current quote for a symbol.*
     - `async get_bars(symbol: str, timeframe: str, count: int) -> Any` - *Retrieve historical OHLCV price bars.*
     - `async get_order_book(symbol: str) -> Dict[str, Any]` - *Retrieve current order book depth / market liquidity.*
+
+#### `mcp.py` - *Domain-level ports decoupling infrastructure/mcp from application tool registries, guardrails, and handlers.*
+- **Path**: [`src/monika/domain/ports/mcp.py`](src/monika/domain/ports/mcp.py)
+- **Classes**:
+  - `class McpToolRegistryPort(Protocol)`: Port for discovering and executing application tools exposed via MCP.
+    - `list_tools(category: Optional[str], only_available: bool) -> List[Any]`
+    - `get_tool(name: str) -> Any`
+    - `async execute_tool(name: str, arguments: Dict[str, Any], context: Optional[Dict[str, Any]]) -> Any`
+  - `class McpGuardrailVerdictPort(Protocol)`: Result shape from McpGuardrailPort.validate_tool_call.
+  - `class McpGuardrailPort(Protocol)`: Port for validating and recording tool executions routed through MCP.
+    - `validate_tool_call(tool_name: str, args: Dict[str, Any], context: Optional[Dict[str, Any]]) -> Any`
+    - `record_tool_call(tool_name: str, args: Dict[str, Any], result: Any) -> None`
+  - `class QuantIntelHandlers`: Typed bundle of async application handlers backing built-in quant MCP tools.
+  - `class McpPortRegistry`: Thread-safe Domain registry holding injected MCP application adapters.
+- **Top-Level Functions**:
+  - `register_mcp_bridge_registrar(fn: Optional[McpToolRegistrarFn]) -> None`
+  - `get_mcp_bridge_registrar() -> Optional[McpToolRegistrarFn]`
+  - `register_mcp_tool_registry(registry: Optional[McpToolRegistryPort]) -> None`
+  - `get_mcp_tool_registry() -> Optional[McpToolRegistryPort]`
+  - `register_mcp_tool_guardrail_factory(factory: Optional[Callable[[Dict[str, Any]], McpGuardrailPort]]) -> None`
+  - `get_mcp_tool_guardrail_factory() -> Optional[Callable[[Dict[str, Any]], McpGuardrailPort]]`
+  - `register_mcp_quant_intel_handlers(handlers: Optional[QuantIntelHandlers]) -> None`
+  - `get_mcp_quant_intel_handlers() -> Optional[QuantIntelHandlers]`
 
 #### `notifier.py` - *Domain Notifier Port.*
 - **Path**: [`src/monika/domain/ports/notifier.py`](src/monika/domain/ports/notifier.py)
@@ -6900,6 +6939,15 @@
     - `reset() -> None` - *Reset consecutive counter for fresh turns or new stages.*
 - **Top-Level Functions**:
   - `canonical_tool_hash(tool_name: str, args: Any) -> str`: Generate SHA-256 hash from canonicalized tool name and JSON argument payload.
+
+#### `mcp_bridge.py` - *Application-layer MCP Bridge Handler.*
+- **Path**: [`src/monika/application/analysis/tools/mcp_bridge.py`](src/monika/application/analysis/tools/mcp_bridge.py)
+- **Classes**:
+  - `class McpBridgeHandler(ToolHandler)`: Dynamic ToolHandler that routes execution to an active MCP server.
+    - `__init__(server: Any, remote_tool_name: str, local_tool_name: str)`
+    - `async execute(args: Dict[str, Any], session: Optional[AsyncSession], executor: Optional[Any]) -> Any`
+- **Top-Level Functions**:
+  - `register_bridged_mcp_tools(server_name: str, proc: Any, sanitized_tools: List[Dict[str, Any]]) -> None`: Register validated external MCP tool schemas into application tool registries.
 
 #### `registry.py` - *Self-registering tool registry with availability gating and bounded output (Phase 5).*
 - **Path**: [`src/monika/application/analysis/tools/registry.py`](src/monika/application/analysis/tools/registry.py)
@@ -11335,36 +11383,6 @@
 
 #### `error_taxonomy.py` - *Monika Unified Error Taxonomy & Recovery Strategy Assignment.*
 - **Path**: [`src/monika/infrastructure/credentials/error_taxonomy.py`](src/monika/infrastructure/credentials/error_taxonomy.py)
-- **Classes**:
-  - `class FailoverReason(str, Enum)`: Granular reason for provider failover or trading system recovery.
-    - `is_trading_domain() -> bool` - *Check if error originates from trading domain / broker layer.*
-    - `should_failover() -> bool` - *Whether this error warrants trying a different LLM model.*
-    - `can_failover(is_hot_path: bool) -> bool` - *Whether this error warrants trying a different model, accounting for hot-path zero-downtime urgency.*
-    - `should_compress() -> bool` - *Whether to compact context instead of failover.*
-    - `is_output_cap() -> bool`
-    - `is_completion_ceiling() -> bool`
-    - `is_hard_quota_exhausted() -> bool`
-    - `backoff_seconds() -> float`
-    - `max_retries() -> int`
-  - `class ErrorCategory(str, Enum)`: Broad error category for harness routing, maintaining 100% backward compatibility.
-  - `class RecoveryAction(str, Enum)`: Actionable mitigation policy assigned by the classifier.
-  - `class ClassifiedError`: Classified error token providing prescriptive recovery instructions.
-    - `__init__(category: Optional[ErrorCategory], recovery: Optional[RecoveryAction], message: str, ...)`
-    - `retryable() -> bool` - *Whether this error allows any retry attempt.*
-    - `should_compress() -> bool`
-    - `should_rotate_cred() -> bool`
-    - `should_rotate_credential() -> bool`
-    - `should_fallback_model() -> bool`
-    - `should_fallback() -> bool`
-    - `is_trading_domain() -> bool`
-    - `cooldown_seconds() -> float`
-  - `class ErrorClassifier`: Unified error classifier diagnosing LLM provider exceptions & trading domain anomalies.
-    - `classify(exc: Exception, response: Optional[dict]) -> ClassifiedError`
-    - `classify_trading_error(exc_or_code: Union[Exception, int, str], context: Optional[dict]) -> ClassifiedError` - *Dedicated classifier for MT5 return codes and execution exceptions.*
-    - `classify_response(response: dict) -> Optional[ClassifiedError]` - *Classify issues from a successful but problematic response.*
-- **Top-Level Functions**:
-  - `sanitize_unicode_surrogates(data: Any) -> Any`: Strip illegal isolated Unicode surrogate pairs (U+D800 to U+DFFF) to prevent JSON serialization errors.
-  - `fallback_multimodal_to_text(messages: List[dict]) -> List[dict]`: Graceful multimodal fallback: If image/chart payload fails or exceeds size limit,
 
 ### Folder: `src/monika/infrastructure/data_ingestion` <a id="folder-srcmonikainfrastructuredataingestion"></a>
 
@@ -11372,6 +11390,9 @@
 - **Path**: [`src/monika/infrastructure/data_ingestion/__init__.py`](src/monika/infrastructure/data_ingestion/__init__.py)
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers` <a id="folder-srcmonikainfrastructuredataingestionscrapers"></a>
+
+#### `__init__.py` - *Data ingestion scrapers subpackage.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/__init__.py)
 
 #### `base_scraper.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/base_scraper.py`](src/monika/infrastructure/data_ingestion/scrapers/base_scraper.py)
@@ -11409,6 +11430,9 @@
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/calendar` <a id="folder-srcmonikainfrastructuredataingestionscraperscalendar"></a>
 
+#### `__init__.py` - *Economic calendar scrapers subpackage.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/calendar/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/calendar/__init__.py)
+
 #### `calendar_finnhub.py` - *Kalender Ekonomi Finnhub — sumber cadangan jika InvestingCalendarScraper gagal.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_finnhub.py`](src/monika/infrastructure/data_ingestion/scrapers/calendar/calendar_finnhub.py)
 - **Classes**:
@@ -11442,6 +11466,9 @@
     - `fetch_events(fast_mode: bool, time_filter: Optional[str], force_refresh: bool) -> List[CalendarEvent]`
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/macro` <a id="folder-srcmonikainfrastructuredataingestionscrapersmacro"></a>
+
+#### `__init__.py` - *Macro and central bank scrapers subpackage.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/__init__.py)
 
 #### `bank_indonesia.py` - *Bank Indonesia (BI) Scraper & Emerging Markets Macro Fetcher.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/macro/bank_indonesia.py`](src/monika/infrastructure/data_ingestion/scrapers/macro/bank_indonesia.py)
@@ -11485,6 +11512,9 @@
     - `async on_calendar_event_released(event_title: str, country: str) -> bool` - *Event-Driven Hook: Automatically called by calendar scrapers when an actual event is published.*
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/news` <a id="folder-srcmonikainfrastructuredataingestionscrapersnews"></a>
+
+#### `__init__.py` - *Financial news RSS and HTML scrapers subpackage.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/news/__init__.py)
 
 #### `kitco_news.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/news/kitco_news.py`](src/monika/infrastructure/data_ingestion/scrapers/news/kitco_news.py)
@@ -11610,6 +11640,9 @@
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/sentiment` <a id="folder-srcmonikainfrastructuredataingestionscraperssentiment"></a>
 
+#### `__init__.py` - *Retail sentiment scrapers subpackage.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/sentiment/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/sentiment/__init__.py)
+
 #### `binance_sentiment.py` - *Binance Futures Global Long/Short Ratio — Data posisi trader ritel/pasar.*
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/sentiment/binance_sentiment.py`](src/monika/infrastructure/data_ingestion/scrapers/sentiment/binance_sentiment.py)
 - **Classes**:
@@ -11634,6 +11667,9 @@
     - `async fetch() -> dict`
 
 ### Folder: `src/monika/infrastructure/data_ingestion/scrapers/social` <a id="folder-srcmonikainfrastructuredataingestionscraperssocial"></a>
+
+#### `__init__.py` - *Social media monitor scrapers subpackage.*
+- **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/__init__.py`](src/monika/infrastructure/data_ingestion/scrapers/social/__init__.py)
 
 #### `twitter_watch.py`
 - **Path**: [`src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py`](src/monika/infrastructure/data_ingestion/scrapers/social/twitter_watch.py)
@@ -12623,28 +12659,8 @@
   - `make_strict_json_schema(schema: Dict[str, Any]) -> Dict[str, Any]`: Transform JSON Schema into strict mode subset for constrained sampling.
   - `resolve_grammar_for_provider(config: ConstrainedSamplingConfig, provider: str) -> Optional[Dict[str, Any]]`: Resolve constrained sampling config to provider-specific request parameters.
 
-#### `context_compaction.py` - *Three-Layer Context Defense & Compaction Engine.*
+#### `context_compaction.py` - *Three-Layer Context Defense & Compaction Engine facade.*
 - **Path**: [`src/monika/infrastructure/llm/context_compaction.py`](src/monika/infrastructure/llm/context_compaction.py)
-- **Classes**:
-  - `class ContextCompactionEngine`: Manages context hygiene and compaction across agent execution turns.
-    - `prune_tool_result_text(text: str, threshold_chars: int, head_chars: int, ...) -> tuple[str, bool]`
-    - `prune_session_tool_results(messages: list[dict[str, Any]], threshold_chars: int, head_chars: int, ...) -> tuple[list[dict[str, Any]], int]`
-    - `find_tool_pairing_balanced_cut(messages: list[dict[str, Any]], target_keep_from_idx: int, min_first_idx: int) -> int`
-    - `check_tool_family_quota(tool_name: str, session_calls: List[str], max_quota: Optional[int]) -> tuple[bool, Optional[str]]` - *Guards against parameter-variant oscillation loops within the same tool family.*
-    - `__init__(settings: Optional[dict], domain_profile: Optional[str])`
-    - `micro_prune(tool_output: str, tool_name: str) -> str` - *Applies deterministic micro-compaction to raw tool output.*
-    - `calculate_history_tokens(messages: List[Dict[str, Any]], last_usage_tokens: Optional[int], trailing_delta_count: Optional[int]) -> int` - *Calculates total token load of a message list with full block-type coverage and delta support.*
-    - `emergency_guard(messages: List[Dict[str, Any]], context_window: int, domain_profile: Optional[str]) -> List[Dict[str, Any]]` - *Layer 3: Hard deterministic truncation at >=85% capacity.*
-    - `mask_aged_observations(messages: List[Dict[str, Any]], keep_recent_turns: int, turns_to_keep: Optional[int]) -> List[Dict[str, Any]]` - *Observation Masking / Turn Aging.*
-    - `check_and_compact(messages: List[Dict[str, Any]], context_window: int, reserved_output_tokens: int, ...) -> List[Dict[str, Any]]` - *Evaluates context pressure and applies Layer 1/2/3 defense.*
-    - `emergency_compact(messages: List[Dict[str, Any]], context_window: int, target_reduction: float, ...) -> List[Dict[str, Any]]` - *Emergency compaction for context overflow recovery.*
-    - `async compact_with_summary_model(messages: List[Dict[str, Any]], context_window: int, settings: Optional[dict], ...) -> List[Dict[str, Any]]` - *Layer 2 Synthesis with Model Offload and Warm-Prefix Replay.*
-    - `async check_and_compact_async(messages: List[Dict[str, Any]], context_window: int, reserved_output_tokens: int, ...) -> List[Dict[str, Any]]` - *Async context evaluation.*
-- **Top-Level Functions**:
-  - `spill_tool_output(tool_output: str, tool_name: str, threshold_chars: int, ...) -> str`: Spill oversized tool outputs to disk, replacing with a preview and file reference (I6).
-  - `prune_tool_result_text(text: str, threshold_chars: int, head_chars: int, ...) -> tuple[str, bool]`: Prunes the middle of an oversized tool result string with 1-pass idempotence.
-  - `prune_session_tool_results(messages: list[dict[str, Any]], threshold_chars: int, head_chars: int, ...) -> tuple[list[dict[str, Any]], int]`: Prunes oversized tool results across a session in a single batch pass.
-  - `find_tool_pairing_balanced_cut(messages: list[dict[str, Any]], target_keep_from_idx: int, min_first_idx: int) -> int`: Finds a cut point where no tool call is orphaned from its tool result.
 
 #### `context_tracker.py` - *Context window tracking and token accumulator for Monika AI Trading Agent.*
 - **Path**: [`src/monika/infrastructure/llm/context_tracker.py`](src/monika/infrastructure/llm/context_tracker.py)
@@ -12884,29 +12900,8 @@
 #### `__init__.py` - *Language Server Protocol (LSP) Service Package.*
 - **Path**: [`src/monika/infrastructure/lsp/__init__.py`](src/monika/infrastructure/lsp/__init__.py)
 
-#### `lsp_service.py` - *Language Server Protocol (LSP) Engine & Client Coordinator.*
+#### `lsp_service.py` - *Language Server Protocol (LSP) Engine & Client Coordinator facade.*
 - **Path**: [`src/monika/infrastructure/lsp/lsp_service.py`](src/monika/infrastructure/lsp/lsp_service.py)
-- **Classes**:
-  - `class LspPosition`: Zero-based line and character position within a document.
-  - `class LspRange`: Text range enclosed by start and end positions.
-  - `class LspLocation`: Identifies a location in a resource file.
-  - `class LspQueryResult`: Canonical result object returned by LSP queries.
-    - `to_dict() -> Dict[str, Any]`
-  - `class LspClientProcess`: Manages an individual language server subprocess and its JSON-RPC loop.
-    - `__init__(name: str, command: List[str], root_dir: Path)`
-    - `async start() -> bool` - *Launches the server subprocess and performs the initialize handshake.*
-    - `async sync_file(file_path: Path, text: Optional[str]) -> str` - *Ensures the document is opened in the language server with bounded LRU eviction.*
-    - `async close_file(file_path: Path) -> None` - *Send textDocument/didClose and release server document tracking.*
-    - `async query(operation: str, file_path: Path, line: int, ...) -> Optional[Dict[str, Any]]` - *Executes an LSP query operation against the active document position.*
-    - `async stop() -> None` - *Terminates the language server cleanly under lifecycle lock.*
-  - `class LspService`: Central Language Server Protocol Coordinator.
-    - `__init__(workspace_root: Optional[Union[str, Path]])`
-    - `async query(operation: str, file_path: Union[str, Path], line: int, ...) -> LspQueryResult` - *Queries code intelligence for definition, references, implementation, or hover.*
-    - `async close() -> None` - *Shuts down all active language server processes.*
-- **Top-Level Functions**:
-  - `path_to_uri(file_path: Union[str, Path]) -> str`: Converts a local filesystem path to a standard file:// URI.
-  - `uri_to_path(uri: str) -> str`: Converts a file:// URI to a normalized local filesystem path.
-  - `get_lsp_service() -> LspService`: Return lazily initialized process singleton LspService.
 
 ### Folder: `src/monika/infrastructure/mcp` <a id="folder-srcmonikainfrastructuremcp"></a>
 
@@ -13048,22 +13043,8 @@
 #### `__init__.py` - *Machine learning and time-series forecasting engines.*
 - **Path**: [`src/monika/infrastructure/ml/__init__.py`](src/monika/infrastructure/ml/__init__.py)
 
-#### `timesfm_engine.py` - *TimesFM Multivariate Forecasting Engine.*
+#### `timesfm_engine.py` - *TimesFM Multivariate Forecasting Engine facade.*
 - **Path**: [`src/monika/infrastructure/ml/timesfm_engine.py`](src/monika/infrastructure/ml/timesfm_engine.py)
-- **Classes**:
-  - `class TimesFMEngine`: Time series forecasting engine using pretrained foundation models.
-    - `__init__(settings: Optional[dict])`
-    - `get_model(settings: Optional[dict])` - *Lazy loading model singleton sesuai spesifikasi resmi Google Research TimesFM 3.0.*
-    - `async compute_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Menghasilkan proyeksi kuantil TimesFM 3.0 untuk 1 simbol dan horizon_steps ke depan.*
-    - `async save_forecast(session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast` - *Menyimpan hasil proyeksi kuantil TimesFM neural ke database (fail-closed terhadap data fallback).*
-    - `async get_latest_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi TimesFM neural terbaru dari database yang masih valid (belum basi).*
-    - `async get_or_generate_forecast(session: AsyncSession, symbol: str, timeframe: str, ...) -> Optional[Dict[str, Any]]` - *Mengambil proyeksi terbaru atau langsung komputasi & simpan jika neural forecast tersedia.*
-    - `async generate_and_store_universe_forecasts(session: AsyncSession, symbols: List[str], timeframe: str, ...) -> Dict[str, Any]` - *Batch generation untuk seluruh simbol di asset universe pada siklus analisis (CycleScheduler).*
-- **Top-Level Functions**:
-  - `get_timesfm_run_dir() -> Path`: Return runtime directory for TimesFM sidecar PID/token state.
-  - `get_timesfm_sidecar_token() -> Optional[str]`: Read TimesFM sidecar per-boot bearer token from env override or 0o600 runtime file.
-  - `check_timesfm_sidecar_health(sidecar_url: str, timeout: float) -> bool`: Quick synchronous loopback-validated health check for TimesFM sidecar microservice.
-  - `ensure_timesfm_sidecar_running(sidecar_url: str, wait_seconds: float, device: str, ...) -> bool`: Ensure the local TimesFM 3.0 Sidecar microservice is running.
 
 ### Folder: `src/monika/infrastructure/network` <a id="folder-srcmonikainfrastructurenetwork"></a>
 
@@ -13116,16 +13097,8 @@
 #### `__init__.py` - *LLM Provider implementations.*
 - **Path**: [`src/monika/infrastructure/providers/__init__.py`](src/monika/infrastructure/providers/__init__.py)
 
-#### `anthropic_provider.py`
+#### `anthropic_provider.py` - *AnthropicProvider facade delegating to `monika.infrastructure.providers.anthropic`.*
 - **Path**: [`src/monika/infrastructure/providers/anthropic_provider.py`](src/monika/infrastructure/providers/anthropic_provider.py)
-- **Classes**:
-  - `class AnthropicProvider(BaseLLMClient)`: Klien async Anthropic (Claude) dengan dukungan tool loop multi-turn.
-    - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `set_api_key(api_key: str) -> None` - *Update active API key and underlying AsyncAnthropic client.*
-    - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget and resolves corresponding Anthropic thinking parameters.*
-    - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Single-turn text generation with fail-loud error propagation to FallbackClientWrapper.*
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Menghasilkan output JSON valid.*
-    - `async run_tool_agent(messages: list, tools: list, system_prompt: str | tuple, ...) -> Any` - *Low-level multi-turn tool-calling. (Digunakan internal atau by agent_from_messages).*
 
 #### `antigravity_provider.py` - *AntigravityProvider — Dedicated client for Monika's local Google Antigravity ACP bridge.*
 - **Path**: [`src/monika/infrastructure/providers/antigravity_provider.py`](src/monika/infrastructure/providers/antigravity_provider.py)
@@ -13155,63 +13128,9 @@
 
 #### `base_provider.py` - *Base LLM Client — interface abstrak yang WAJIB diimplementasikan oleh setiap provider.*
 - **Path**: [`src/monika/infrastructure/providers/base_provider.py`](src/monika/infrastructure/providers/base_provider.py)
-- **Classes**:
-  - `class PreparedCall`: Immutable per-turn provider call configuration resolved before dispatch.
-  - `class MockBlock(dict)`: Blok konten respons yang kompatibel dengan format Anthropic.
-    - `__init__(type: str, text: Optional[str], name: Optional[str], ...)`
-    - `type()`
-    - `text()`
-    - `name()`
-    - `input()`
-    - `id()`
-  - `class MockResponse`: Response wrapper yang kompatibel dengan format Anthropic.
-    - `__init__(content, stop_reason, input_tokens: int, ...)`
-  - `class BaseLLMClient(LlmPort, ABC)`: Abstract base — setiap provider WAJIB implement SEMUA method ini.
-    - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `provider_name() -> str` - *Name of the underlying LLM provider (e.g. gemini, anthropic, openai).*
-    - `provider_name(value: str) -> None`
-    - `set_thinking_budget(budget: int) -> None` - *Set dynamic reasoning/thinking token budget for this client instance.*
-    - `set_active_watchdog(watchdog: Any) -> None` - *Set or clear the active turn liveness watchdog for generation heartbeat tracking.*
-    - `set_api_key(api_key: str) -> None` - *Update active API key on this client instance and underlying SDK client.*
-    - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Single-turn text generation. Returns plain text or None.*
-    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]` - *Generate content with optional JSON schema enforcement.*
-    - `async generate_content_stream(system_prompt: str, user_message: str, conversation_history: Optional[list])` - *Stream content generation token-by-token or chunk-by-chunk.*
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Generate + parse JSON response.*
-    - `async generate_json(prompt: str, system: str, schema: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]` - *Generate validated structured JSON output (delegates to classify_json).*
-    - `async classify_json_with_diagnostic_retry(prompt: str, system_prompt: Optional[str], schema: Optional[Dict[str, Any]], ...) -> Optional[Dict[str, Any]]` - *Execute classify_json with a diagnostic self-correction retry if output is missing required schema keys.*
-    - `async generate_text(user_prompt: str, system_prompt: str, max_tokens: Optional[int], ...) -> str` - *Single-turn text generation (ClaudeClient compatibility).*
-    - `async ask(prompt: str, system: str) -> str` - *Alias for generate_text (ClaudeClient compatibility).*
-    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any` - *Low-level multi-turn tool-calling. Returns MockResponse or native Message.*
-    - `register_agent_harness_factory(factory: Any) -> None` - *Register the AgentHarness factory to avoid infrastructure -> application cyclic imports.*
-    - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict` - *Full agent loop with tool execution + logging via AgentHarness.*
-    - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict` - *Continue agent from existing messages via AgentHarness.*
-  - `class TokenFlushWorkerRuntime`: Manages per-event-loop background token usage queues and flush tasks.
-    - `get_queue() -> asyncio.Queue[Any]`
-    - `async flush_and_stop(timeout: float) -> int` - *Drain queued token logs for the active loop and cleanly stop the worker.*
-    - `reset() -> None`
-- **Top-Level Functions**:
-  - `prepare_provider_call(provider_name: str, model_name: str, task_role: str, ...) -> PreparedCall`: Build an immutable PreparedCall aligning RoleCapabilityProfile and headroom-safe thinking budget.
-  - `extract_and_parse_json(text: str) -> Optional[dict]`: Robust extraction and parsing of JSON from LLM responses.
-  - `extract_retry_after(error_or_headers: Any) -> Optional[float]`: Extract upstream Retry-After delay (in seconds) from HTTP headers or exception payloads.
 
-#### `capabilities.py` - *Declarative Model Capabilities Resolver.*
+#### `capabilities.py` - *Declarative Model Capabilities Resolver facade.*
 - **Path**: [`src/monika/infrastructure/providers/capabilities.py`](src/monika/infrastructure/providers/capabilities.py)
-- **Classes**:
-  - `class EffectiveRoleParams`: Resolved base/effective max_tokens and quantized thinking configuration for a role slot.
-- **Top-Level Functions**:
-  - `is_max_tokens_headroom_resolved() -> bool`: Return True when an outer call frame has already resolved thinking headroom on max_tokens.
-  - `headroom_already_resolved(enabled: bool) -> Iterator[None]`: Scoped ContextVar guard preventing double/triple thinking headroom addition across call layers.
-  - `effort_to_thinking_budget(thinking_level: Optional[str]) -> int`: Resolve a qualitative thinking level to a token budget using the canonical SSoT table.
-  - `budget_to_thinking_level(budget: Optional[int | float]) -> str`: Map a numeric thinking token budget back to a qualitative effort level.
-  - `get_model_capabilities(model_name: Optional[str]) -> ModelCapabilities`: Look up capabilities for a model with prefix/substring matching and graceful default fallback.
-  - `resolve_effective_context_window(model_name: Optional[str], provider_name: Optional[str], settings: Optional[dict], ...) -> int`: Multi-Tier Context Window Resolution Cascade:
-  - `resolve_stale_timeout_floor(model_name: Optional[str], default_timeout: float, thinking_level: Optional[str], ...) -> float`: Enforces minimum timeout floors for reasoning models to prevent premature disconnects.
-  - `clamp_reasoning_effort(model_name: str, requested_effort: str) -> str`: Maps requested reasoning effort ('high', 'medium', 'low') to the closest supported
-  - `map_effort_for_model(thinking_level: Optional[str]) -> Optional[str]`: Map canonical Monika effort levels to the highest vendor-accepted effort string.
-  - `resolve_effective_max_tokens(model_name: Optional[str], provider_name: Optional[str], requested_max_tokens: Optional[int], ...) -> int`: Multi-Tier Max Output Tokens Resolution Cascade:
-  - `resolve_effective_role_params() -> EffectiveRoleParams`: Resolve canonical role thinking level, quantized budget, and single-pass effective max_tokens.
-  - `validate_role_token_headroom(settings: Optional[Dict[str, Any]], default_min_output_reserve: int) -> Dict[str, Any]`: Validate task_roles token budgets against thinking_budget + min_output_reserve invariant.
-  - `normalize_system_one_model_alias(model_name: str) -> str`: Normalize System One model aliases to canonical OpenRouter IDs across all layers.
 
 #### `capabilities_catalog.py` - *Static Declarative Model Capabilities Catalog.*
 - **Path**: [`src/monika/infrastructure/providers/capabilities_catalog.py`](src/monika/infrastructure/providers/capabilities_catalog.py)
@@ -13263,39 +13182,14 @@
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
     - `get_session_affinity_headers(session_id: Optional[str], is_compaction: bool) -> dict[str, str]` - *Returns session affinity headers for DeepSeek KV-cache routing and compaction.*
 
-#### `fallback_wrapper.py` - *Fallback Client Wrapper.*
+#### `fallback_wrapper.py` - *Fallback Client Wrapper facade.*
 - **Path**: [`src/monika/infrastructure/providers/fallback_wrapper.py`](src/monika/infrastructure/providers/fallback_wrapper.py)
-- **Classes**:
-  - `class FallbackClientWrapper(BaseLLMClient)`: Wrapper that tries primary model, and if it fails, tries fallback models.
-    - `__init__(factory: LLMFactory, primary: str, fallbacks: list[str], ...)`
-    - `provider_name() -> str` - *Returns the provider name of the currently active model slot.*
-    - `provider_name(value: str) -> None`
-    - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget dynamically for wrapper and upcoming provider invocations.*
-    - `set_active_watchdog(watchdog: Any) -> None` - *Sets or clears the active turn liveness watchdog for generation heartbeat tracking.*
-    - `async drain_background_tasks(timeout: float) -> None` - *Await pending post-failover logging/alert tasks cleanly on shutdown.*
-    - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]`
-    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
-    - `async system_one(state: Any, questions: dict, timeout: float) -> Any`
-    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
-    - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict`
-    - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict`
 
 #### `gemini_protocol.py` - *Gemini Protocol, Schema Sanitization, and Response Liveness Checkers.*
 - **Path**: [`src/monika/infrastructure/providers/gemini_protocol.py`](src/monika/infrastructure/providers/gemini_protocol.py)
 
-#### `gemini_provider.py`
+#### `gemini_provider.py` - *Backwards-compatible facade for modularized GeminiProvider.*
 - **Path**: [`src/monika/infrastructure/providers/gemini_provider.py`](src/monika/infrastructure/providers/gemini_provider.py)
-- **Classes**:
-  - `class GeminiProvider(BaseLLMClient)`: Klien async untuk Gemini API.
-    - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `set_api_key(api_key: str) -> None` - *Update active API key on this GeminiProvider instance.*
-    - `clear_cooldowns() -> None` - *Clear all active cooldowns across models and keys.*
-    - `rotate_api_key() -> None` - *Rotates active key index to the next free API key, called ONLY on 429/503 quota errors.*
-    - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget and resolves corresponding Gemini thinking level.*
-    - `async generate(prompt: str, system: Any, temperature: Optional[float], ...) -> Optional[str]`
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
-    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> MockResponse`
 
 #### `groq_provider.py` - *GroqProvider — Provider untuk model Groq via OpenAI-compatible API.*
 - **Path**: [`src/monika/infrastructure/providers/groq_provider.py`](src/monika/infrastructure/providers/groq_provider.py)
@@ -13309,15 +13203,6 @@
 
 #### `llm_factory.py` - *LLM Factory: Satu pintu masuk untuk membuat klien LLM.*
 - **Path**: [`src/monika/infrastructure/providers/llm_factory.py`](src/monika/infrastructure/providers/llm_factory.py)
-- **Classes**:
-  - `class LLMFactory`: Factory terpusat. Resolves:
-    - `__init__(settings: dict)`
-    - `get_client_for_task(task_role: str) -> 'BaseLLMClient'` - *Buat client untuk task role tertentu.*
-    - `is_model_paid(model_name: str, role_config: Optional[dict], slot_name: Optional[str], ...) -> bool` - *Determines whether a candidate model/slot is paid or free.*
-- **Top-Level Functions**:
-  - `get_client_for_task(task_role: str, settings: Optional[dict]) -> BaseLLMClient`
-  - `resolve_task_client_or_fallback(task_role: str, settings: Optional[dict], fallback: Any) -> Any`: Resolve dedicated client for `task_role` when `llm.task_roles` is configured, else return `fallback`.
-  - `create_client(model_name: str, settings: dict, role_config: Optional[dict]) -> BaseLLMClient`
 
 #### `nine_router_provider.py` - *NineRouterProvider — Provider untuk 9Router (NymRouter) AI Proxy & Gateway.*
 - **Path**: [`src/monika/infrastructure/providers/nine_router_provider.py`](src/monika/infrastructure/providers/nine_router_provider.py)
@@ -13351,46 +13236,14 @@
   - `sanitize_tool_parameters_schema(schema_dict: Any) -> Any`: Sanitize JSON Schema for OpenAI / OpenRouter function calling parameters.
   - `make_openai_strict_schema(schema_dict: dict) -> dict`: Transforms standard Pydantic JSON schema into OpenAI strict: true compliant schema.
 
-#### `openai_provider.py`
+#### `openai_provider.py` - *Backwards-compatible facade for modularized OpenAI provider.*
 - **Path**: [`src/monika/infrastructure/providers/openai_provider.py`](src/monika/infrastructure/providers/openai_provider.py)
-- **Classes**:
-  - `class OpenAIProvider(OpenAIChatMixin)`: Provider untuk model OpenAI (GPT-4o, GPT-4o-mini).
-    - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
-    - `set_api_key(api_key: str) -> None` - *Update active API key and re-initialize underlying AsyncOpenAI client.*
-    - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget and resolves corresponding reasoning effort.*
-    - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
-    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
-- **Top-Level Functions**:
-  - `validate_provider_base_url(raw_url: str) -> str`: Validate LLM provider base URL against unsafe schemes, metadata endpoints, and cleartext public HTTP.
 
-#### `opencode_provider.py` - *OpenCode Go / Zen Multi-Dialect Provider Client for Monika Trading Agent.*
+#### `opencode_provider.py` - *Backwards-compatible facade for modularized OpenCodeProvider.*
 - **Path**: [`src/monika/infrastructure/providers/opencode_provider.py`](src/monika/infrastructure/providers/opencode_provider.py)
-- **Classes**:
-  - `class OpenCodeModelSpec`: Wire protocol and capability constraints for an OpenCode model.
-  - `class OpenCodeProvider(BaseLLMClient)`: Multi-dialect provider for OpenCode Go & OpenCode Zen.
-    - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
-    - `provider() -> str`
-    - `async aclose() -> None`
-    - `set_api_key(api_key: str) -> None`
-    - `async generate(prompt: str, system: Optional[str], temperature: Optional[float], ...) -> Optional[str]`
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
-    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...) -> Any`
-- **Top-Level Functions**:
-  - `resolve_opencode_model(model: str) -> tuple[str, OpenCodeModelSpec]`: Strip prefixes, apply aliases, and return ``(wire_model, spec)``.
 
-#### `openrouter_provider.py` - *OpenRouterProvider — Provider untuk model OpenRouter via OpenAI-compatible API.*
+#### `openrouter_provider.py` - *OpenRouterProvider facade delegating to `monika.infrastructure.providers.openrouter`.*
 - **Path**: [`src/monika/infrastructure/providers/openrouter_provider.py`](src/monika/infrastructure/providers/openrouter_provider.py)
-- **Classes**:
-  - `class OpenRouterProvider(OpenAIProvider)`: Provider untuk OpenRouter API (https://openrouter.ai/api/v1).
-    - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
-    - `set_thinking_budget(budget: int) -> None` - *Sets quantized thinking token budget and synchronizes OpenRouter reasoning effort level.*
-    - `reset_cooldowns(api_key: Optional[str], model: Optional[str]) -> int` - *Mereset status cooldown untuk seluruh atau kombinasi API key dan model tertentu.*
-    - `get_cooldown_status() -> dict[str, float]` - *Mengembalikan sisa detik cooldown aktif per key dan per model.*
-    - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
-    - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
-    - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
-    - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...)`
 
 #### `provider_failover_classifier.py` - *Structured Error Classification Pipeline.*
 - **Path**: [`src/monika/infrastructure/providers/provider_failover_classifier.py`](src/monika/infrastructure/providers/provider_failover_classifier.py)
