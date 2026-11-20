@@ -63,9 +63,10 @@ async def fundamental_analysis_node(state: TradingState, config: Optional[Runnab
 
     for attempt in range(max_attempts):
         if attempt > 0:
-            # Exponential backoff: 30s, 60s
-            wait_time = 30 * attempt
-            logger.warning(f"Stage 1 attempt {attempt + 1}/{max_attempts}, waiting {wait_time}s...")
+            # Deadline-bounded exponential backoff
+            base_backoff = float(state.get("retry_backoff_seconds", 2.0)) if isinstance(state, dict) else 2.0
+            wait_time = min(base_backoff * (2 ** (attempt - 1)), 5.0)
+            logger.warning(f"Stage 1 attempt {attempt + 1}/{max_attempts}, waiting {wait_time:.1f}s...")
             await asyncio.sleep(wait_time)
 
         try:

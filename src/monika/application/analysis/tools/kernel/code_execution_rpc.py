@@ -473,6 +473,8 @@ class CodeExecutionRpcServer:
 
         duration = round(time.monotonic() - start_time, 3)
         self.tool_call_counter[0] += 1
+        if len(self.tool_call_log) >= 200:
+            self.tool_call_log = self.tool_call_log[-100:]
         self.tool_call_log.append(
             {
                 "tool": tool_name,

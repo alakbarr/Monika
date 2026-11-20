@@ -6,6 +6,7 @@
 Market quotes, price history, synthetic cross rates, spreads, and symbol specifications.
 """
 
+import asyncio
 import csv
 import os
 from datetime import datetime, timedelta, timezone
@@ -280,16 +281,21 @@ async def handle_export_historical_data_csv(args: dict, **ctx) -> dict:
     filename = args.get("output_filename") or f"{clean_sym}_{timeframe}_{days_back}d.csv"
     filepath = os.path.join(export_dir, filename)
 
-    with open(filepath, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(["timestamp", "open", "high", "low", "close", "volume"])
-        for r in rows:
-            if isinstance(r, dict):
-                ts = r.get("time") or r.get("timestamp")
-                writer.writerow([ts, r.get("open"), r.get("high"), r.get("low"), r.get("close"), r.get("volume", 0)])
-            else:
-                ts = r.timestamp.isoformat() if hasattr(r.timestamp, "isoformat") else str(r.timestamp)
-                writer.writerow([ts, r.open, r.high, r.low, r.close, r.volume])
+    def _write_csv():
+        with open(filepath, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "open", "high", "low", "close", "volume"])
+            for r in rows:
+                if isinstance(r, dict):
+                    ts = r.get("time") or r.get("timestamp")
+                    writer.writerow(
+                        [ts, r.get("open"), r.get("high"), r.get("low"), r.get("close"), r.get("volume", 0)]
+                    )
+                else:
+                    ts = r.timestamp.isoformat() if hasattr(r.timestamp, "isoformat") else str(r.timestamp)
+                    writer.writerow([ts, r.open, r.high, r.low, r.close, r.volume])
+
+    await asyncio.to_thread(_write_csv)
 
     executor = ctx.get("executor")
     if executor and hasattr(executor, "add_pending_file"):

@@ -244,7 +244,26 @@ async def handle_run_analytical_query(args: dict, **ctx) -> dict:
         pnl_arr = np.array([t["pnl"] for t in sub_trades], dtype=float)
         std_pnl = float(np.std(pnl_arr)) if len(pnl_arr) > 1 else 1.0
         mean_pnl = float(np.mean(pnl_arr))
-        sharpe_ratio = round(mean_pnl / max(1e-6, std_pnl) * math.sqrt(252), 2) if std_pnl > 0 else 0.0
+
+        # Compute Sharpe ratio from daily aggregated returns (standard industry methodology)
+        daily_pnl_map: dict[str, float] = {}
+        for t in sub_trades:
+            day_str = str(t.get("closed_at") or t.get("entry_time") or t.get("time") or "")[:10]
+            if not day_str:
+                day_str = "default"
+            daily_pnl_map[day_str] = daily_pnl_map.get(day_str, 0.0) + float(t.get("pnl", 0.0))
+
+        if len(daily_pnl_map) > 1:
+            daily_returns = np.array(list(daily_pnl_map.values()), dtype=float)
+            d_mean = float(np.mean(daily_returns))
+            d_std = float(np.std(daily_returns))
+            sharpe_ratio = round(float(d_mean / max(1e-6, d_std) * math.sqrt(252)), 2) if d_std > 0 else 0.0
+        elif len(pnl_arr) > 1:
+            sharpe_ratio = (
+                round(float(mean_pnl / max(1e-6, std_pnl) * math.sqrt(len(pnl_arr))), 2) if std_pnl > 0 else 0.0
+            )
+        else:
+            sharpe_ratio = 0.0
 
         avg_holding_win = round(sum(t["holding_hours"] for t in wins) / max(1, win_count), 2)
         avg_holding_loss = round(sum(t["holding_hours"] for t in losses) / max(1, loss_count), 2)

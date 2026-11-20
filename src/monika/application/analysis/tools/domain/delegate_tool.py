@@ -15,6 +15,8 @@ import inspect
 import logging
 import uuid
 from pathlib import Path
+from collections import OrderedDict
+import time
 from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field
@@ -34,8 +36,24 @@ from monika.core.telemetry.delegation_live_log import LiveTranscriptWriter
 
 logger = logging.getLogger("TradingAgent.Tools.Delegate")
 
-# Global tracking registry for active/recent subagent tasks
-_ACTIVE_SUBAGENTS: Dict[str, Dict[str, Any]] = {}
+# Global tracking registry for active/recent subagent tasks (bounded to 128)
+MAX_TRACKED_SUBAGENTS = 128
+_ACTIVE_SUBAGENTS: OrderedDict[str, Dict[str, Any]] = OrderedDict()
+
+
+def _prune_active_subagents() -> None:
+    """Enforce bounded registry of active/recent subagent tasks."""
+    now = time.time()
+    expired = [
+        s_id
+        for s_id, data in _ACTIVE_SUBAGENTS.items()
+        if data.get("status") in ("completed", "failed") and (now - float(data.get("completed_at", now))) > 3600.0
+    ]
+    for s_id in expired:
+        _ACTIVE_SUBAGENTS.pop(s_id, None)
+
+    while len(_ACTIVE_SUBAGENTS) >= MAX_TRACKED_SUBAGENTS:
+        _ACTIVE_SUBAGENTS.popitem(last=False)
 
 
 def _resolve_delegate_role_profile(role_name: str) -> tuple[str, str, str]:
@@ -282,6 +300,7 @@ async def handle_delegate_task(
         {"role": params.role, "task": params.task, "parent_session": params.session_id},
     )
 
+    _prune_active_subagents()
     _ACTIVE_SUBAGENTS[subagent_id] = {
         "role": params.role,
         "task": params.task,
@@ -439,6 +458,7 @@ async def handle_delegate_task(
 
         _ACTIVE_SUBAGENTS[subagent_id]["status"] = "completed" if is_success else "failed"
         _ACTIVE_SUBAGENTS[subagent_id]["result"] = result_text
+        _ACTIVE_SUBAGENTS[subagent_id]["completed_at"] = time.time()
 
         if is_success:
             live_writer.emit_event("finish", "Subagent task finished successfully", {"status": "success"})

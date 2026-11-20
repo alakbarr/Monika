@@ -10,11 +10,13 @@ resolution budget guards, and repeat-analysis deduplication.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import io
 import logging
 import os
+from pathlib import Path
 import time
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
@@ -129,8 +131,7 @@ async def handle_chart_vision_analyze(
 
     if os.path.exists(target):
         try:
-            with open(target, "rb") as f:
-                raw_bytes = f.read()
+            raw_bytes = await asyncio.to_thread(Path(target).read_bytes)
         except Exception as exc:
             return {"success": False, "error": f"Failed reading chart image file '{target}': {exc}"}
     else:

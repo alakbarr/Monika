@@ -108,10 +108,13 @@ async def handle_get_slippage_summary(args: dict, **ctx) -> dict:
         "status": "success",
         "symbol": symbol,
         "days_back": days_back,
+        "sample_count": 0,
+        "data_source": "theoretical_friction_profile",
         "average_slippage_pips": profile.get("slippage_pips", 0.5),
         "typical_spread_pips": profile.get("spread_pips", 1.2),
         "slippage_drag_status": "NORMAL",
-        "fill_quality": "HIGH",
+        "fill_quality": "ESTIMATED_THEORETICAL",
+        "notice": "Zero closed trades observed in session/history for symbol; profile reflects conservative default friction parameters.",
     }
 
 

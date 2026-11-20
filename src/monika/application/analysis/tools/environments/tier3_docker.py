@@ -4,7 +4,7 @@
 
 """
 Tier 3: Isolated Docker/OCI Container Execution Environment.
-Delegates execution and lifecycle directly to the canonical hardened `DockerTerminalBackend`.
+Delegates execution and lifecycle directly to an implementation of `ContainerSandboxPort`.
 
 Security invariants:
 - `allow_fallback` defaults to `False` (fail-closed) so host execution is never silently reached.
@@ -17,22 +17,35 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from monika.application.analysis.tools.environments.base_environment import (
     BaseExecutionEnvironment,
     ExecutionOutcome,
 )
 from monika.application.analysis.tools.environments.tier2_kernel import Tier2HostKernelEnvironment
-from monika.infrastructure.sandboxes.docker_backend import DockerTerminalBackend
+from monika.domain.ports.sandbox_port import ContainerSandboxPort
 
 logger = logging.getLogger("TradingAgent.Analysis.Tools.Environments.Tier3Docker")
+
+
+def _get_default_docker_backend(image: str, memory_limit: str, cpu_limit: str, pids_limit: int) -> ContainerSandboxPort:
+    """Lazy factory to avoid hard direct imports breaking port decoupling."""
+    from monika.infrastructure.sandboxes.docker_backend import DockerTerminalBackend
+
+    return DockerTerminalBackend(
+        image=image,
+        memory_limit=memory_limit,
+        cpu_limit=cpu_limit,
+        pids_limit=pids_limit,
+        ephemeral=True,
+    )
 
 
 class Tier3DockerEnvironment(BaseExecutionEnvironment):
     """
     Executes untrusted workloads inside a hardened Docker container by delegating
-    to the canonical `DockerTerminalBackend`.
+    to a `ContainerSandboxPort` backend.
     """
 
     def __init__(
@@ -43,7 +56,7 @@ class Tier3DockerEnvironment(BaseExecutionEnvironment):
         pids_limit: int = 64,
         fallback_tier: Optional[BaseExecutionEnvironment] = None,
         allow_fallback: bool = False,
-        backend: Optional[DockerTerminalBackend] = None,
+        backend: Optional[ContainerSandboxPort] = None,
     ):
         self.image_name = image_name
         self.memory_limit = memory_limit
@@ -51,21 +64,21 @@ class Tier3DockerEnvironment(BaseExecutionEnvironment):
         self.pids_limit = pids_limit
         self.allow_fallback = bool(allow_fallback)
         self.fallback_tier = fallback_tier or Tier2HostKernelEnvironment()
-        self._backend = backend or DockerTerminalBackend(
+        self._backend = backend or _get_default_docker_backend(
             image=image_name,
             memory_limit=memory_limit,
             cpu_limit=cpu_limit,
             pids_limit=pids_limit,
-            ephemeral=True,
         )
 
     @property
     def _active_containers(self) -> Dict[str, str]:
-        return self._backend._active_containers
+        containers = getattr(self._backend, "_active_containers", None)
+        return dict(containers) if isinstance(containers, dict) else {}
 
     def is_available(self) -> bool:
-        """Return True if docker CLI binary is installed on host."""
-        return self._backend.is_available()
+        """Return True if docker CLI binary is installed on host and daemon is reachable."""
+        return bool(self._backend.is_available())
 
     async def get_or_create_container(self, session_id: str) -> Optional[str]:
         """Ensure a hardened persistent sandbox container exists for `session_id`."""
@@ -106,23 +119,26 @@ class Tier3DockerEnvironment(BaseExecutionEnvironment):
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
         # Never trigger host fallback on container stderr, TerminalGuard rejection, or timeout!
-        if res.daemon_unavailable and not res.blocked_by_guard and not res.is_timeout:
+        daemon_unavailable = getattr(res, "daemon_unavailable", False)
+        blocked_by_guard = getattr(res, "blocked_by_guard", False)
+        is_timeout = getattr(res, "is_timeout", False)
+        if daemon_unavailable and not blocked_by_guard and not is_timeout:
             if not self.allow_fallback:
                 return ExecutionOutcome(
                     exit_code=-1,
                     stdout="",
-                    stderr=res.stderr or "Docker daemon unavailable (host fallback disabled).",
+                    stderr=getattr(res, "stderr", None) or "Docker daemon unavailable (host fallback disabled).",
                     execution_time_ms=elapsed_ms,
                 )
             logger.warning("[Tier3Docker] Pre-flight Docker daemon unreachable; falling back to Tier 2.")
             return await self.fallback_tier.run_command(command, cwd, timeout_seconds, env_vars)
 
         return ExecutionOutcome(
-            exit_code=res.exit_code,
-            stdout=res.stdout,
-            stderr=res.stderr,
+            exit_code=getattr(res, "exit_code", -1),
+            stdout=getattr(res, "stdout", ""),
+            stderr=getattr(res, "stderr", ""),
             execution_time_ms=elapsed_ms,
-            is_timeout=res.is_timeout,
+            is_timeout=is_timeout,
         )
 
     async def run_python_code(
@@ -150,30 +166,54 @@ class Tier3DockerEnvironment(BaseExecutionEnvironment):
         )
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
-        if res.daemon_unavailable and not res.blocked_by_guard and not res.is_timeout:
+        daemon_unavailable = getattr(res, "daemon_unavailable", False)
+        blocked_by_guard = getattr(res, "blocked_by_guard", False)
+        is_timeout = getattr(res, "is_timeout", False)
+        if daemon_unavailable and not blocked_by_guard and not is_timeout:
             if not self.allow_fallback:
                 return ExecutionOutcome(
                     exit_code=-1,
                     stdout="",
-                    stderr=res.stderr or "Docker daemon unavailable (host fallback disabled).",
+                    stderr=getattr(res, "stderr", None) or "Docker daemon unavailable (host fallback disabled).",
                     execution_time_ms=elapsed_ms,
                 )
             return await self.fallback_tier.run_python_code(code, timeout_seconds)
 
         return ExecutionOutcome(
-            exit_code=res.exit_code,
-            stdout=res.stdout,
-            stderr=res.stderr,
+            exit_code=getattr(res, "exit_code", -1),
+            stdout=getattr(res, "stdout", ""),
+            stderr=getattr(res, "stderr", ""),
             execution_time_ms=elapsed_ms,
-            is_timeout=res.is_timeout,
+            is_timeout=is_timeout,
         )
 
     async def aclose(self) -> None:
-        await self._backend.aclose()
+        if hasattr(self._backend, "aclose"):
+            await self._backend.aclose()
 
     def cleanup(self) -> None:
         """Synchronously tear down all tracked persistent containers without orphaned async tasks."""
-        self._backend.close()
+        if hasattr(self._backend, "close"):
+            self._backend.close()
+
+
+def get_execution_environment(
+    backend: str = "host",
+    allow_fallback: bool = False,
+    image_name: str = "python:3.11-slim",
+    custom_backend: Optional[ContainerSandboxPort] = None,
+) -> BaseExecutionEnvironment:
+    """
+    EnvironmentSelector resolving Tier 2 Host Kernel or Tier 3 Docker sandbox.
+    Fails closed when Docker backend is requested but unavailable without allow_fallback.
+    """
+    if str(backend).strip().lower() in ("docker", "container", "sandbox"):
+        return Tier3DockerEnvironment(
+            image_name=image_name,
+            allow_fallback=allow_fallback,
+            backend=custom_backend,
+        )
+    return Tier2HostKernelEnvironment()
 
 
 Tier3DockerContainerEnvironment = Tier3DockerEnvironment

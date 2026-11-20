@@ -603,13 +603,18 @@ def build_reactive_graph(checkpointer: Optional[Any] = None) -> Any:
 
     workflow = StateGraph(ReactiveState)
 
-    # 1. Add nodes
-    workflow.add_node("event_ingestion", event_ingestion_node)
-    workflow.add_node("confluence_filter", confluence_filter_node)
-    workflow.add_node("fast_debate", fast_debate_node)
-    workflow.add_node("risk_gate", reactive_risk_gate_node)
-    workflow.add_node("execution", reactive_execution_node)
-    workflow.add_node("checkpoint", reactive_checkpoint_node)
+    try:
+        from monika.application.graph.workflow import _wrap_traced_node
+    except Exception:
+        _wrap_traced_node = lambda name, fn: fn
+
+    # 1. Add nodes with distributed tracing & telemetry instrumentation
+    workflow.add_node("event_ingestion", _wrap_traced_node("event_ingestion", event_ingestion_node))
+    workflow.add_node("confluence_filter", _wrap_traced_node("confluence_filter", confluence_filter_node))
+    workflow.add_node("fast_debate", _wrap_traced_node("fast_debate", fast_debate_node))
+    workflow.add_node("risk_gate", _wrap_traced_node("risk_gate", reactive_risk_gate_node))
+    workflow.add_node("execution", _wrap_traced_node("execution", reactive_execution_node))
+    workflow.add_node("checkpoint", _wrap_traced_node("checkpoint", reactive_checkpoint_node))
 
     # 2. Entry point
     workflow.set_entry_point("event_ingestion")

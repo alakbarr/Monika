@@ -4339,17 +4339,8 @@
 - **Top-Level Functions**:
   - `get_symbol_lease_manager() -> SymbolTurnLeaseManager`: Get or initialize global SymbolTurnLeaseManager singleton.
 
-#### `turn_liveness.py` - *Turn Liveness Sentinel & Activity Deadlock Watchdog.*
+#### `turn_liveness.py` - *Turn Liveness Sentinel & Activity Deadlock Watchdog (Compatibility Facade).*
 - **Path**: [`src/monika/application/agent/turn_liveness.py`](src/monika/application/agent/turn_liveness.py)
-- **Classes**:
-  - `class TurnLivenessWatchdog`: Guards a running turn against unhandled hangs, deadlocked background tasks,
-    - `__init__(turn_id: str, timeout_seconds: float, stall_timeout_seconds: float, ...)`
-    - `set_task_to_cancel(task: asyncio.Task[Any]) -> None` - *Attach or update the task to be aborted on deadlock.*
-    - `generation() -> int` - *Current generation progress counter.*
-    - `advance_generation(count: int) -> int` - *Advance the generation counter when tokens or chunks arrive.*
-    - `record_activity(step_name: str, chunk_len: int) -> None` - *Updates activity timestamp and generation counter to postpone hang triggers.*
-    - `start() -> None` - *Starts background liveness inspection.*
-    - `stop() -> None` - *Stops the liveness monitor.*
 
 #### `turn_phase_machine.py` - *Turn Phase State Machine & Iteration Budget Controller.*
 - **Path**: [`src/monika/application/agent/turn_phase_machine.py`](src/monika/application/agent/turn_phase_machine.py)
@@ -4715,6 +4706,10 @@
     - `update_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord` - *Update task status (e.g. 'completed', 'failed', 'blocked') with CAS revision validation.*
     - `get_task(task_id: str) -> Optional[TaskRecord]`
     - `list_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]`
+    - `async aclaim_task(task_id: str, agent_id: str, expected_revision: int, ...) -> TaskRecord` - *Asynchronously claim a task without blocking the event loop.*
+    - `async aupdate_task_status(task_id: str, agent_id: str, new_status: str, ...) -> TaskRecord` - *Asynchronously update task status without blocking the event loop.*
+    - `async aget_task(task_id: str) -> Optional[TaskRecord]` - *Asynchronously fetch a task record.*
+    - `async alist_tasks(status: Optional[str], owner_agent_id: Optional[str]) -> List[TaskRecord]` - *Asynchronously list task records.*
     - `close() -> None`
 - **Top-Level Functions**:
   - `get_shared_task_board(db_path: Optional[str | Path], session_id: str, team_id: str) -> SharedTaskBoard`: Get or initialize SharedTaskBoard (scoped when session_id/team_id are non-default).
@@ -4726,6 +4721,8 @@
     - `__init__(store: SpillStore, max_inline_tokens: int, exempt_tools: frozenset[str] | None) -> None`
     - `estimate_tokens(content: str) -> int`
     - `apply(session_id: str, tool_name: str, content: str) -> tuple[str, SpillRef | None]`
+- **Top-Level Functions**:
+  - `reap_expired_spills(max_age_seconds: int) -> int`: Reap and purge expired spill files older than max_age_seconds across all sessions.
 
 #### `stall_guard.py`
 - **Path**: [`src/monika/application/agent/harness/stall_guard.py`](src/monika/application/agent/harness/stall_guard.py)
@@ -4746,13 +4743,16 @@
 - **Path**: [`src/monika/application/agent/harness/subagent_coordinator.py`](src/monika/application/agent/harness/subagent_coordinator.py)
 - **Classes**:
   - `class SubagentCoordinator`: Container-scoped coordinator for subagent execution:
-    - `__init__(max_concurrent_llm_calls: int, max_depth: int, db_path: Optional[Path]) -> None`
+    - `__init__(max_concurrent_llm_calls: int, max_depth: int, max_total_agents_per_tree: int, ...) -> None`
     - `semaphore() -> asyncio.Semaphore` - *Bind semaphore lazily to the running event loop to avoid cross-loop errors in tests.*
     - `async llm_slot() -> AsyncIterator[None]` - *Acquire an active LLM execution slot (never held across `wait_subagent`).*
-    - `async wait_subagent(awaitable: Awaitable[T]) -> T` - *Await a child subagent without holding a parent LLM slot.*
-    - `record_run_start(parent_session_id: str, role_name: str, depth: int, ...) -> str` - *Insert a `running` row into `subagent_runs` in SQLite WAL.*
+    - `async wait_subagent(awaitable: Awaitable[T], timeout_seconds: Optional[float]) -> T` - *Await a child subagent without holding a parent LLM slot, bounded by optional timeout.*
+    - `record_run_start(parent_session_id: str, role_name: str, depth: int, ...) -> str` - *Insert a `running` row into `subagent_runs` in SQLite WAL with depth & cost bounds.*
     - `record_run_finish(run_id: str, status: str, result_summary: Optional[str], ...) -> None` - *Update a `subagent_runs` row to `completed`, `failed`, or `timed_out`.*
     - `get_run(run_id: str) -> Optional[dict[str, Any]]` - *Fetch a persisted `subagent_runs` row by `run_id`.*
+    - `async arecord_run_start(parent_session_id: str, role_name: str, depth: int, ...) -> str` - *Non-blocking asynchronous run start logging.*
+    - `async arecord_run_finish(run_id: str, status: str, result_summary: Optional[str], ...) -> None` - *Non-blocking asynchronous run finish logging.*
+    - `async aget_run(run_id: str) -> Optional[dict[str, Any]]` - *Non-blocking asynchronous run fetch.*
 
 #### `symbol_segment_planner.py` - *Symbol Concurrency Segment Planner for Trading Agent Harness.*
 - **Path**: [`src/monika/application/agent/harness/symbol_segment_planner.py`](src/monika/application/agent/harness/symbol_segment_planner.py)
@@ -7116,6 +7116,7 @@
 - **Top-Level Functions**:
   - `wrap_presentation_card(card: PresentationCard) -> Dict[str, Any]`: Wraps a typed presentation card in a standard envelope with card_type.
   - `serialize_card_json(card: PresentationCard) -> str`: Serializes presentation card to JSON string.
+  - `build_presentation_card(tool_name: str, tool_args: Dict[str, Any], tool_result: Any) -> Optional[PresentationCard]`: Construct a presentation card from raw tool execution inputs and results,
 
 #### `tool_registry.py` - *Progressive Tool Disclosure Registry.*
 - **Path**: [`src/monika/application/analysis/tools/tool_registry.py`](src/monika/application/analysis/tools/tool_registry.py)
@@ -7278,7 +7279,7 @@
 - **Classes**:
   - `class ClarifyInput(BaseModel)`: Schema for asking the user clarifying questions.
 - **Top-Level Functions**:
-  - `async handle_clarify_with_user(params: ClarifyInput, context: Optional[Any]) -> str`: Format and emit clarification request to user interface (Telegram/CLI).
+  - `async handle_clarify_with_user(params: ClarifyInput, context: Optional[Any]) -> str`: Format and emit clarification request to user interface (Telegram/CLI) using interactive question hub.
 
 #### `code_execution_tool.py` - *Domain tool for Programmatic Tool Calling (PTC) and Sandboxed Code Execution.*
 - **Path**: [`src/monika/application/analysis/tools/domain/code_execution_tool.py`](src/monika/application/analysis/tools/domain/code_execution_tool.py)
@@ -7616,13 +7617,15 @@
 - **Classes**:
   - `class Tier3DockerEnvironment(BaseExecutionEnvironment)`: Executes untrusted workloads inside a hardened Docker container by delegating
     - `__init__(image_name: str, memory_limit: str, cpu_limit: str, ...)`
-    - `is_available() -> bool` - *Return True if docker CLI binary is installed on host.*
+    - `is_available() -> bool` - *Return True if docker CLI binary is installed on host and daemon is reachable.*
     - `async get_or_create_container(session_id: str) -> Optional[str]` - *Ensure a hardened persistent sandbox container exists for `session_id`.*
     - `async stop_container(session_id: str) -> None` - *Stop and remove the persistent sandbox container for `session_id`.*
     - `async run_command(command: str, cwd: Optional[str], timeout_seconds: float, ...) -> ExecutionOutcome`
     - `async run_python_code(code: str, timeout_seconds: float, session_id: Optional[str]) -> ExecutionOutcome`
     - `async aclose() -> None`
     - `cleanup() -> None` - *Synchronously tear down all tracked persistent containers without orphaned async tasks.*
+- **Top-Level Functions**:
+  - `get_execution_environment(backend: str, allow_fallback: bool, image_name: str, ...) -> BaseExecutionEnvironment`: EnvironmentSelector resolving Tier 2 Host Kernel or Tier 3 Docker sandbox.
 
 ### Folder: `src/monika/application/analysis/tools/handlers` <a id="folder-srcmonikaapplicationanalysistoolshandlers"></a>
 
@@ -7775,14 +7778,20 @@
 #### `interactive_question.py` - *Structured Disambiguation and Clarification Tool Handler (ask_question).*
 - **Path**: [`src/monika/application/analysis/tools/handlers/interactive_question.py`](src/monika/application/analysis/tools/handlers/interactive_question.py)
 - **Classes**:
+  - `class SingleQuestionSpec(BaseModel)`
+  - `class AskQuestionInput(BaseModel)`
   - `class TimedQuestionWait`: Bounded async waiter unifying CLI, Telegram, and Dashboard answers for ask_question.
-    - `__init__() -> None`
+    - `__init__(max_queue_size: int) -> None`
     - `register(question_id: str) -> asyncio.Event`
     - `resolve_answer(question_id: str, answer: Any) -> bool`
     - `async await_answer(question_id: str, timeout_seconds: float, fallback: Any) -> Tuple[bool, Any]`
+  - `class InteractiveQuestionHub`: Singleton coordinator managing human-in-the-loop disambiguation interactions.
+    - `__init__(waiter: Optional[TimedQuestionWait]) -> None`
+    - `get_instance() -> InteractiveQuestionHub`
+    - `submit_answer(question_id: str, answer: Any) -> bool`
 - **Top-Level Functions**:
   - `get_timed_question_wait() -> TimedQuestionWait`: Return the shared TimedQuestionWait coordinator.
-  - `async handle_ask_question(questions: List[Dict[str, Any]]) -> Dict[str, Any]`: Handle structured multi-choice question emission.
+  - `async handle_ask_question(params: Optional[Any], context: Optional[Any]) -> Dict[str, Any]`: Handle structured multi-choice question emission.
 
 #### `macro_data.py` - *Macro data tool handlers delegating directly to modular macro handlers.*
 - **Path**: [`src/monika/application/analysis/tools/handlers/macro_data.py`](src/monika/application/analysis/tools/handlers/macro_data.py)

@@ -754,7 +754,12 @@ class TeamCompiler:
             role_node_names.append(node_name)
 
             handler = effective_factory(role)
-            builder.add_node(node_name, handler)
+            try:
+                from monika.application.graph.workflow import _wrap_traced_node
+
+                builder.add_node(node_name, _wrap_traced_node(node_name, handler))
+            except Exception:
+                builder.add_node(node_name, handler)
 
         # Connect nodes in sequence leading to END
         for i in range(len(role_node_names) - 1):

@@ -147,6 +147,37 @@ class VerifiedMarketSnapshotHandler(ToolHandler):
         except Exception as e:
             logger.debug(f"SR Zone fetch for snapshot: {e}")
 
+        strict_fail_closed = bool(
+            args.get("fail_closed")
+            or (self.settings or {}).get("snapshot_strict_fail_closed")
+            or (getattr(executor, "settings", {}) or {}).get("snapshot_strict_fail_closed")
+        )
+
+        if last_bar is None:
+            is_stale = True
+            staleness_warning = f"No recent OHLCV or tick market data available for '{symbol}'."
+            if strict_fail_closed:
+                return {
+                    "symbol": symbol,
+                    "status": "DATA_UNAVAILABLE_REJECTED",
+                    "error": staleness_warning,
+                    "is_stale": True,
+                    "computed_at": clock.now().isoformat(),
+                }
+
+        if is_stale and strict_fail_closed:
+            return {
+                "symbol": symbol,
+                "status": "STALE_DATA_REJECTED",
+                "error": f"Market data for '{symbol}' is stale ({staleness_warning}). Fail-closed anchor.",
+                "is_stale": True,
+                "staleness_warning": staleness_warning,
+                "last_bar": last_bar,
+                "indicators": indicators,
+                "support_resistance": sr_zones,
+                "computed_at": clock.now().isoformat(),
+            }
+
         payload = {
             "symbol": symbol,
             "status": "VERIFIED_GROUND_TRUTH",

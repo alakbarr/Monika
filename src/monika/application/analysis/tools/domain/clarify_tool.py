@@ -46,15 +46,23 @@ async def handle_clarify_with_user(
     context: Optional[Any] = None,
 ) -> str:
     """
-    Format and emit clarification request to user interface (Telegram/CLI).
+    Format and emit clarification request to user interface (Telegram/CLI) using interactive question hub.
     """
-    output = {
-        "type": "clarification_request",
-        "question": params.question,
-        "options": params.options,
-        "default_choice": params.default_choice,
-        "urgency": params.urgency,
-        "status": "awaiting_user_response",
-    }
+    from monika.application.analysis.tools.handlers.interactive_question import handle_ask_question
+
+    options = list(params.options) if params.options else []
+    if params.default_choice and not any("(recommended)" in o.lower() for o in options):
+        options.append(f"(recommended) {params.default_choice}")
+
+    res = await handle_ask_question(
+        questions=[
+            {
+                "question": params.question,
+                "options": options or ["Yes", "No"],
+                "is_multi_select": False,
+            }
+        ],
+        context=context,
+    )
     logger.info(f"[ClarifyTool] Emitted clarification request: {params.question}")
-    return json.dumps(output, indent=2)
+    return json.dumps(res, indent=2)

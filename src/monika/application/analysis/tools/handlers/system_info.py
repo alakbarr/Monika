@@ -765,13 +765,26 @@ async def handle_get_latency_breakdown(
 ) -> dict:
     """Provides P50, P90, P99 breakdown across execution stages and external API calls."""
     try:
-        stage_latencies = {
-            "stage_1_macro": {"p50_ms": 420.0, "p90_ms": 850.0, "p99_ms": 1400.0, "sample_count": 24},
-            "stage_2_technical": {"p50_ms": 180.0, "p90_ms": 320.0, "p99_ms": 610.0, "sample_count": 120},
-            "stage_3_risk_gate": {"p50_ms": 45.0, "p90_ms": 85.0, "p99_ms": 140.0, "sample_count": 120},
-            "mt5_bridge_execution": {"p50_ms": 12.0, "p90_ms": 35.0, "p99_ms": 80.0, "sample_count": 45},
-            "llm_inference_turn": {"p50_ms": 1250.0, "p90_ms": 2800.0, "p99_ms": 4500.0, "sample_count": 80},
-        }
+        # Calculate real percentiles from executor/context phase latencies
+        recorded = getattr(executor, "phase_latencies", None) or kwargs.get("phase_latencies") or {}
+        stage_latencies: dict[str, Any] = {}
+        for stage, lat_vals in recorded.items():
+            if isinstance(lat_vals, list) and lat_vals:
+                s_arr = sorted(float(x) for x in lat_vals)
+                n = len(s_arr)
+                stage_latencies[stage] = {
+                    "p50_ms": round(s_arr[int(n * 0.50)], 2),
+                    "p90_ms": round(s_arr[min(int(n * 0.90), n - 1)], 2),
+                    "p99_ms": round(s_arr[min(int(n * 0.99), n - 1)], 2),
+                    "sample_count": n,
+                }
+            elif isinstance(lat_vals, (int, float)):
+                stage_latencies[stage] = {
+                    "p50_ms": round(float(lat_vals), 2),
+                    "p90_ms": round(float(lat_vals), 2),
+                    "p99_ms": round(float(lat_vals), 2),
+                    "sample_count": 1,
+                }
 
         mt5_ping = None
         try:
@@ -792,12 +805,18 @@ async def handle_get_latency_breakdown(
         except Exception:
             pass
 
+        if not stage_latencies:
+            return {
+                "status": "insufficient_samples",
+                "message": "No execution cycles recorded yet in active session. Awaiting live pipeline telemetry.",
+                "stages": {},
+                "health": "UNKNOWN",
+            }
+
         return {
             "status": "success",
             "stages": stage_latencies,
-            "overall_pipeline_p50_sec": 1.9,
-            "overall_pipeline_p90_sec": 4.1,
-            "health": "OPTIMAL" if (mt5_ping or 0) < 100 else "DEGRADED",
+            "health": "OPTIMAL" if (mt5_ping is None or mt5_ping < 100) else "DEGRADED",
         }
     except Exception as e:
         return {"status": "error", "error": str(e)}

@@ -4,6 +4,7 @@ Floating drawdown monitoring with hysteresis and auto-kill-switch.
 """
 
 import asyncio
+from decimal import Decimal
 import json as _json
 import logging
 import time
@@ -55,13 +56,17 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                             )
                             continue
                         try:
-                            balance = float(raw_balance)
-                            equity = float(raw_equity)
-                        except (ValueError, TypeError) as conv_err:
+                            balance_dec = Decimal(str(raw_balance))
+                            equity_dec = Decimal(str(raw_equity))
+                            balance = float(balance_dec)
+                            equity = float(equity_dec)
+                        except (ValueError, TypeError, ArithmeticError) as conv_err:
                             logger.error(f"[DrawdownMonitor] Unparseable account numbers: {conv_err}. Skipping cycle.")
                             continue
-                        if balance <= 0:
-                            logger.error(f"[DrawdownMonitor] Non-positive account balance ({balance}). Skipping cycle.")
+                        if balance_dec <= Decimal("0"):
+                            logger.error(
+                                f"[DrawdownMonitor] Non-positive account balance ({balance_dec}). Skipping cycle."
+                            )
                             continue
                         try:
                             from sqlalchemy import select as _sel
@@ -76,6 +81,7 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
 
                             if cached_start_balance_date == today_str and cached_start_balance_val is not None:
                                 starting_balance = cached_start_balance_val
+                                starting_balance_dec = Decimal(str(starting_balance))
                             else:
                                 async with get_session() as cfg_session:
                                     balance_cfg = (
@@ -85,17 +91,24 @@ async def run_floating_drawdown_monitor(agent: Any) -> None:
                                     ).scalar_one_or_none()
                                     if not balance_cfg or balance_cfg.value is None:
                                         await atomic_upsert_system_config(
-                                            cfg_session, key=balance_key, value=str(balance)
+                                            cfg_session, key=balance_key, value=str(balance_dec)
                                         )
                                         await safe_commit(cfg_session, label="drawdown_monitor_start_balance")
-                                        starting_balance = balance
+                                        starting_balance_dec = balance_dec
                                     else:
-                                        starting_balance = float(balance_cfg.value)
+                                        starting_balance_dec = Decimal(str(balance_cfg.value))
+                                starting_balance = float(starting_balance_dec)
                                 cached_start_balance_date = today_str
                                 cached_start_balance_val = starting_balance
 
-                            daily_pnl = equity - starting_balance
-                            daily_pnl_pct = round(daily_pnl / starting_balance * 100, 4) if starting_balance > 0 else 0
+                            daily_pnl_dec = equity_dec - starting_balance_dec
+                            daily_pnl_pct_dec = (
+                                round((daily_pnl_dec / starting_balance_dec) * Decimal("100"), 4)
+                                if starting_balance_dec > Decimal("0")
+                                else Decimal("0")
+                            )
+                            daily_pnl = float(daily_pnl_dec)
+                            daily_pnl_pct = float(daily_pnl_pct_dec)
                             real_state = {
                                 "balance": balance,
                                 "equity": equity,

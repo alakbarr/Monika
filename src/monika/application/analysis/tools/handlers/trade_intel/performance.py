@@ -9,6 +9,7 @@ Trade history, PnL summary, and portfolio exposure tool handlers.
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
 import json
 import logging
 import os
@@ -292,16 +293,20 @@ async def handle_get_paper_trading_performance(
 
         pos_records = list((await effective_session.execute(q)).scalars().all())
         if pos_records or mode == "live":
-            wins = [p for p in pos_records if (p.pnl or 0) > 0]
-            losses = [p for p in pos_records if (p.pnl or 0) <= 0]
+            wins = [p for p in pos_records if Decimal(str(p.pnl or 0)) > Decimal("0")]
+            losses = [p for p in pos_records if Decimal(str(p.pnl or 0)) <= Decimal("0")]
             total_trades = len(pos_records)
             win_rate = (len(wins) / total_trades * 100) if total_trades > 0 else 0.0
-            total_pnl = sum(p.pnl or 0 for p in pos_records)
-            avg_win = (sum(p.pnl or 0 for p in wins) / len(wins)) if wins else 0.0
-            avg_loss = (abs(sum(p.pnl or 0 for p in losses)) / len(losses)) if losses else 0.0
-            gross_win = sum(p.pnl or 0 for p in wins)
-            gross_loss = abs(sum(p.pnl or 0 for p in losses))
-            profit_factor = (gross_win / gross_loss) if gross_loss > 0 else (99.0 if gross_win > 0 else 0.0)
+            total_pnl_dec = sum((Decimal(str(p.pnl or 0)) for p in pos_records), Decimal("0"))
+            gross_win_dec = sum((Decimal(str(p.pnl or 0)) for p in wins), Decimal("0"))
+            gross_loss_dec = abs(sum((Decimal(str(p.pnl or 0)) for p in losses), Decimal("0")))
+            avg_win_dec = (gross_win_dec / Decimal(str(len(wins)))) if wins else Decimal("0")
+            avg_loss_dec = (gross_loss_dec / Decimal(str(len(losses)))) if losses else Decimal("0")
+            profit_factor_dec = (
+                (gross_win_dec / gross_loss_dec)
+                if gross_loss_dec > Decimal("0")
+                else (Decimal("99.0") if gross_win_dec > Decimal("0") else Decimal("0.0"))
+            )
 
             return {
                 "mode": mode,
@@ -309,10 +314,10 @@ async def handle_get_paper_trading_performance(
                 "wins": len(wins),
                 "losses": len(losses),
                 "win_rate_pct": round(win_rate, 2),
-                "total_pnl": round(total_pnl, 2),
-                "avg_win": round(avg_win, 2),
-                "avg_loss": round(avg_loss, 2),
-                "profit_factor": round(profit_factor, 2),
+                "total_pnl": float(round(total_pnl_dec, 2)),
+                "avg_win": float(round(avg_win_dec, 2)),
+                "avg_loss": float(round(avg_loss_dec, 2)),
+                "profit_factor": float(round(profit_factor_dec, 2)),
                 "recent_trades": [
                     {
                         "ticket": p.mt5_ticket,

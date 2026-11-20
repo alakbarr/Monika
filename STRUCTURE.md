@@ -2651,6 +2651,7 @@ Monika/
 │   │   ├── test_debate_subgraph.py
 │   │   ├── test_debate_timeout_repro.py
 │   │   ├── test_duplicate_entry_guard.py
+│   │   ├── test_execution_node_fail_closed.py
 │   │   ├── test_reactive_graph.py
 │   │   ├── test_risk_gate_live_equity.py
 │   │   ├── test_risk_gate_node_levels.py
@@ -3404,4 +3405,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3052
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3053

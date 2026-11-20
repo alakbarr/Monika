@@ -92,3 +92,11 @@ class SpillPolicy:
             retrieval_hint=spill_ref.retrieval_hint,
         )
         return combined_text, final_ref
+
+
+def reap_expired_spills(max_age_seconds: int = 86400) -> int:
+    """Reap and purge expired spill files older than max_age_seconds across all sessions."""
+    from monika.infrastructure.storage.spill_store import get_spill_store
+
+    store = get_spill_store()
+    return store.cleanup_expired(max_age_seconds=max_age_seconds)

@@ -4,6 +4,7 @@ Filters conversational history to protect the action reviewer:
 - Strips 100% of tool results/external outputs (preventing untrusted content injections).
 - Strips assistant free-text reasoning/thoughts.
 - Formats structured user instructions, system context, prior tool calls, and the pending action.
+- XML-escapes text elements to prevent markup breakout attacks (e.g. </message> injections).
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 import json
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 
 def build_filtered_review_history(
@@ -33,7 +35,9 @@ def build_filtered_review_history(
 
         if role in ("user", "system", "developer"):
             content = str(msg.get("content") or "").strip()
-            history_lines.append(f'<message role="{role}">\n{content}\n</message>')
+            escaped_content = xml_escape(content)
+            escaped_role = xml_escape(str(role))
+            history_lines.append(f'<message role="{escaped_role}">\n{escaped_content}\n</message>')
         elif role == "assistant":
             # For assistant messages, include ONLY structured tool calls, stripping free-text reasoning
             tool_calls = msg.get("tool_calls")
@@ -60,7 +64,9 @@ def build_filtered_review_history(
                             args_clean = {}
 
                         args_json = json.dumps(args_clean, sort_keys=True, separators=(",", ":"))
-                        call_lines.append(f'<tool_call name="{call_name}">{args_json}</tool_call>')
+                        safe_name = xml_escape(str(call_name or ""))
+                        safe_args = xml_escape(args_json)
+                        call_lines.append(f'<tool_call name="{safe_name}">{safe_args}</tool_call>')
 
                 if call_lines:
                     calls_formatted = "\n".join(call_lines)
@@ -69,10 +75,12 @@ def build_filtered_review_history(
     history_lines.append("</FILTERED_HISTORY>")
 
     pending_args_json = json.dumps(pending_args, indent=2, sort_keys=True)
+    safe_tool = xml_escape(str(pending_tool_name))
+    safe_pending_args = xml_escape(pending_args_json)
     pending_section = (
         f"<PENDING_ACTION>\n"
-        f"<tool_name>{pending_tool_name}</tool_name>\n"
-        f"<arguments>\n{pending_args_json}\n</arguments>\n"
+        f"<tool_name>{safe_tool}</tool_name>\n"
+        f"<arguments>\n{safe_pending_args}\n</arguments>\n"
         f"</PENDING_ACTION>"
     )
 

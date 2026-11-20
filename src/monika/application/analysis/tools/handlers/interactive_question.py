@@ -9,26 +9,51 @@ Provides:
 - Multiple-choice question presentation with recommended answers.
 - Format standardization for CLI, Telegram, and Dashboard.
 - Structured response capturing user selection or fallback default.
+- Bounded 24/7 memory queues (max 64 in-flight questions).
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 import logging
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from pydantic import BaseModel, Field
+
+from monika.application.analysis.tools.unified_registry import ToolCapability, unified_tool_registry
+
 logger = logging.getLogger("Monika.Application.Analysis.InteractiveQuestion")
+
+
+class SingleQuestionSpec(BaseModel):
+    question: str = Field(..., description="The disambiguation question to present.")
+    options: List[str] = Field(..., description="List of options without numbering.")
+    is_multi_select: bool = Field(False, description="Whether multiple options can be chosen.")
+
+
+class AskQuestionInput(BaseModel):
+    questions: List[SingleQuestionSpec] = Field(
+        ..., description="List of structured multiple-choice questions to ask the operator."
+    )
 
 
 class TimedQuestionWait:
     """Bounded async waiter unifying CLI, Telegram, and Dashboard answers for ask_question."""
 
-    def __init__(self) -> None:
-        self._events: Dict[str, asyncio.Event] = {}
-        self._answers: Dict[str, Any] = {}
+    def __init__(self, max_queue_size: int = 64) -> None:
+        self.max_queue_size = max_queue_size
+        self._events: OrderedDict[str, asyncio.Event] = OrderedDict()
+        self._answers: OrderedDict[str, Any] = OrderedDict()
 
     def register(self, question_id: str) -> asyncio.Event:
+        # Enforce bounded capacity: prune oldest unresolved events
+        while len(self._events) >= self.max_queue_size:
+            oldest_id, old_ev = self._events.popitem(last=False)
+            self._answers.pop(oldest_id, None)
+            if not old_ev.is_set():
+                old_ev.set()  # release any hanging awaiters
         ev = asyncio.Event()
         self._events[question_id] = ev
         return ev
@@ -61,26 +86,79 @@ class TimedQuestionWait:
 _GLOBAL_QUESTION_WAIT = TimedQuestionWait()
 
 
+class InteractiveQuestionHub:
+    """Singleton coordinator managing human-in-the-loop disambiguation interactions."""
+
+    _instance: Optional[InteractiveQuestionHub] = None
+
+    def __init__(self, waiter: Optional[TimedQuestionWait] = None) -> None:
+        self.waiter = waiter or _GLOBAL_QUESTION_WAIT
+
+    @classmethod
+    def get_instance(cls) -> InteractiveQuestionHub:
+        if cls._instance is None:
+            cls._instance = InteractiveQuestionHub()
+        return cls._instance
+
+    def submit_answer(self, question_id: str, answer: Any) -> bool:
+        return self.waiter.resolve_answer(question_id, answer)
+
+
 def get_timed_question_wait() -> TimedQuestionWait:
     """Return the shared TimedQuestionWait coordinator."""
     return _GLOBAL_QUESTION_WAIT
 
 
+@unified_tool_registry.register(
+    name="ask_question",
+    aliases=["ask_clarification", "interactive_question"],
+    category="INTERACTIVE",
+    input_model=AskQuestionInput,
+    capability=ToolCapability.READ,
+    parallel_safe=False,
+)
 async def handle_ask_question(
-    questions: List[Dict[str, Any]],
+    params: Optional[Any] = None,
+    context: Optional[Any] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
     """
     Handle structured multi-choice question emission.
     """
-    if not questions:
+    raw_questions: List[Any] = []
+    if isinstance(params, AskQuestionInput):
+        raw_questions = params.questions
+    elif isinstance(params, list):
+        raw_questions = params
+    elif isinstance(params, dict):
+        raw_questions = params.get("questions") or [params]
+    elif kwargs.get("questions"):
+        raw_questions = kwargs["questions"]
+    elif kwargs.get("questions_list"):
+        raw_questions = kwargs["questions_list"]
+    elif "question" in kwargs:
+        raw_questions = [
+            {
+                "question": kwargs["question"],
+                "options": kwargs.get("options", []),
+                "is_multi_select": kwargs.get("is_multi_select", False),
+            }
+        ]
+
+    if not raw_questions:
         return {"status": "error", "message": "At least one question is required."}
 
     formatted_questions = []
-    for q in questions[:4]:  # Bounded to maximum 4 questions
-        q_text = str(q.get("question", "")).strip()
-        opts = [str(o).strip() for o in q.get("options", [])][:6]  # Bounded to 6 options
-        is_multi = bool(q.get("is_multi_select", False))
+    for q in raw_questions[:4]:  # Bounded to maximum 4 questions
+        if isinstance(q, BaseModel):
+            q_dict = q.model_dump()
+        elif isinstance(q, dict):
+            q_dict = q
+        else:
+            continue
+        q_text = str(q_dict.get("question", "")).strip()
+        opts = [str(o).strip() for o in q_dict.get("options", [])][:6]  # Bounded to 6 options
+        is_multi = bool(q_dict.get("is_multi_select", False))
 
         recommended = None
         for o in opts:

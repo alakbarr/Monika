@@ -79,6 +79,7 @@ class ToolCallOutcome:
     error_code: str | None = None
     additional_contexts: list[dict[str, Any]] = field(default_factory=list)
     media_blocks: list[dict[str, Any]] = field(default_factory=list)
+    presentation_card: dict[str, Any] | None = None
 
 
 _VISUAL_FILE_TOOL_NAMES = frozenset(

@@ -15,9 +15,11 @@ Decouples raw tool execution results from client presentation:
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass, field
+import json
 from typing import Any, Dict, List, Optional, Union
+
+from monika.core.security.log_redactor import redact_sensitive_text
 
 
 @dataclass
@@ -93,3 +95,81 @@ def wrap_presentation_card(card: PresentationCard) -> Dict[str, Any]:
 def serialize_card_json(card: PresentationCard) -> str:
     """Serializes presentation card to JSON string."""
     return json.dumps(wrap_presentation_card(card), indent=2)
+
+
+def build_presentation_card(
+    tool_name: str,
+    tool_args: Dict[str, Any],
+    tool_result: Any,
+) -> Optional[PresentationCard]:
+    """
+    Construct a presentation card from raw tool execution inputs and results,
+    passing all displayed text through sensitive secret redaction.
+    """
+    tn = (tool_name or "").lower().strip()
+    res_str = redact_sensitive_text(str(tool_result or ""))
+
+    # Terminal tools
+    if tn in ("terminal", "bash", "terminal_run", "execute_command", "run_terminal"):
+        cmd = redact_sensitive_text(str(tool_args.get("command") or ""))
+        exit_code = 0 if "[ERROR" not in res_str and "[FAILED" not in res_str else 1
+        return TerminalCard(
+            title=f"Terminal: {cmd[:40]}..." if len(cmd) > 40 else f"Terminal: {cmd}",
+            command=cmd,
+            output=res_str[:4000],
+            exit_code=exit_code,
+            truncated=len(res_str) > 4000,
+        )
+
+    # File read tools
+    if tn in ("read_file", "read", "view_file"):
+        path = str(tool_args.get("path") or "")
+        offset = int(tool_args.get("offset") or 1)
+        raw_lines = res_str.splitlines()
+        return ReadCard(
+            title=f"File: {path}",
+            path=path,
+            offset_line=offset,
+            total_lines=len(raw_lines),
+            lines=raw_lines[:100],
+        )
+
+    # Diff and patch tools
+    if tn in ("patch", "write_file", "apply_file_patch"):
+        path = str(tool_args.get("path") or tool_args.get("target_path") or "")
+        status = "created" if tn == "write_file" and tool_args.get("allow_overwrite") is False else "modified"
+        old_str = redact_sensitive_text(str(tool_args.get("old_string") or ""))
+        new_str = redact_sensitive_text(str(tool_args.get("new_string") or tool_args.get("content") or ""))
+        return DiffCard(
+            title=f"Edit: {path}",
+            path=path,
+            status=status,
+            old_text=old_str[:1500] if old_str else None,
+            new_text=new_str[:1500] if new_str else None,
+            insertions=len(new_str.splitlines()) if new_str else 0,
+            deletions=len(old_str.splitlines()) if old_str else 0,
+        )
+
+    # Search tools
+    if tn in ("grep_search", "file_search", "code_search", "find_in_files"):
+        query = redact_sensitive_text(str(tool_args.get("query") or tool_args.get("pattern") or ""))
+        line_count = len(res_str.splitlines())
+        return SearchCard(
+            title=f"Search: {query}",
+            query=query,
+            total_matches=line_count,
+            truncated=line_count > 50,
+        )
+
+    # Web tools
+    if tn in ("web_search", "browser_navigate", "fetch_web_page"):
+        url_or_q = redact_sensitive_text(str(tool_args.get("url") or tool_args.get("query") or ""))
+        return WebCard(
+            title=f"Web: {url_or_q[:50]}",
+            url=url_or_q,
+            status_code=200,
+            summary=res_str[:500],
+            content_snippet=res_str[:2000],
+        )
+
+    return None

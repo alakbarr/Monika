@@ -78,7 +78,9 @@ from monika.application.agent.harness.tool_scheduler import (
     ToolCallRecovery,
     extract_media_blocks_from_tool_result,
 )
+from monika.application.agent.harness.action_reviewer import build_filtered_review_history
 from monika.application.agent.harness.turn_failure_diagnostics import TurnFailureDiagnosticBuilder
+from monika.application.agent.harness.turn_liveness import TurnLivenessWatchdog
 from monika.application.agent.harness.turn_tool_pipeline import (
     UNTRUSTED_EXTERNAL_TOOLS,
     check_broker_reconciliation_lock,
@@ -1782,7 +1784,20 @@ class UnifiedAgentLoop:
         if action_type is None:
             return None
 
-        details = {"tool_name": tool_name, "args": arguments or {}, "session_id": session_id}
+        surface_msgs = (
+            self._active_surface.to_model_messages() if getattr(self, "_active_surface", None) is not None else []
+        )
+        filtered_review = build_filtered_review_history(
+            messages=surface_msgs,
+            pending_tool_name=tool_name,
+            pending_args=arguments or {},
+        )
+        details = {
+            "tool_name": tool_name,
+            "args": arguments or {},
+            "session_id": session_id,
+            "filtered_review_history": filtered_review,
+        }
         approved = False
         if effective_approval_cb is not None:
             try:
@@ -3116,6 +3131,29 @@ class UnifiedAgentLoop:
             else:
                 self.guardrail_controller.record_denial()
         recovery.mark_completed(call.call_id)
+
+        if outcome.presentation_card is None:
+            try:
+                from monika.application.analysis.tools.tool_presentation import (
+                    build_presentation_card,
+                    wrap_presentation_card,
+                )
+
+                card = build_presentation_card(call.name, args_dict, outcome.content)
+                if card is not None:
+                    outcome = ToolCallOutcome(
+                        call_id=outcome.call_id,
+                        name=outcome.name,
+                        content=outcome.content,
+                        is_error=outcome.is_error,
+                        error_code=outcome.error_code,
+                        additional_contexts=outcome.additional_contexts,
+                        media_blocks=outcome.media_blocks,
+                        presentation_card=wrap_presentation_card(card),
+                    )
+            except Exception:
+                pass
+
         return outcome
 
     def _maybe_extend_elastic_turns(
@@ -3370,8 +3408,19 @@ class UnifiedAgentLoop:
         if state is not None and hasattr(state, "mark_running"):
             state.mark_running()
 
+        liveness_watchdog = TurnLivenessWatchdog(
+            turn_id=raw_sess_id,
+            timeout_seconds=effective_timeout,
+            stall_timeout_seconds=float((self.settings or {}).get("turn_stall_timeout_seconds", 60.0)),
+            check_interval_seconds=float((self.settings or {}).get("turn_liveness_check_interval", 5.0)),
+            cancel_event=cancel_event if isinstance(cancel_event, asyncio.Event) else None,
+            abort_on_hang=False,
+        )
+        liveness_watchdog.start()
+
         try:
             while turns < effective_max_turns and total_steps < max_total_steps:
+                liveness_watchdog.record_activity(f"turn_{turns}_step_{total_steps}")
                 if self._is_cancel_requested(cancel_event):
                     termination_reason = "cancelled"
                     error_msg = "Execution cancelled by cancel_event."
@@ -4100,6 +4149,7 @@ class UnifiedAgentLoop:
             error_msg = "Execution cancelled."
             raise
         finally:
+            liveness_watchdog.stop()
             streamed_already = bool(getattr(self, "_active_streamed_deltas", False))
             self._active_tools_ref = None
             self._active_response_schema = None

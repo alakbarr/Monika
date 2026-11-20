@@ -16,6 +16,7 @@ Enforces:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -300,18 +301,24 @@ class SharedTaskBoard:
         """Update dependencies of a task, verifying cycle-free invariants."""
         with self._lock:
             conn = self._get_connection()
-            row = conn.execute("SELECT * FROM board_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM board_tasks WHERE task_id = ? AND session_id = ? AND team_id = ?",
+                (task_id, self.session_id, self.team_id),
+            ).fetchone()
             if not row:
                 raise TaskNotFoundError(f"Task '{task_id}' was not found.")
 
             self._check_cycle(task_id, dependencies, conn)
             now_ts = time.time()
             conn.execute(
-                "UPDATE board_tasks SET dependencies = ?, updated_at = ? WHERE task_id = ?",
-                (json.dumps(dependencies), now_ts, task_id),
+                "UPDATE board_tasks SET dependencies = ?, updated_at = ? WHERE task_id = ? AND session_id = ? AND team_id = ?",
+                (json.dumps(dependencies), now_ts, task_id, self.session_id, self.team_id),
             )
             conn.commit()
-            updated_row = conn.execute("SELECT * FROM board_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            updated_row = conn.execute(
+                "SELECT * FROM board_tasks WHERE task_id = ? AND session_id = ? AND team_id = ?",
+                (task_id, self.session_id, self.team_id),
+            ).fetchone()
             return self._row_to_record(updated_row)
 
     def claim_task(
@@ -328,7 +335,10 @@ class SharedTaskBoard:
         now_ts = time.time()
         with self._lock:
             conn = self._get_connection()
-            row = conn.execute("SELECT * FROM board_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM board_tasks WHERE task_id = ? AND session_id = ? AND team_id = ?",
+                (task_id, self.session_id, self.team_id),
+            ).fetchone()
             if not row:
                 raise TaskNotFoundError(f"Task '{task_id}' was not found.")
 
@@ -353,7 +363,10 @@ class SharedTaskBoard:
             # Check prerequisite dependencies
             deps = json.loads(row["dependencies"]) if row["dependencies"] else []
             for dep_id in deps:
-                dep_row = conn.execute("SELECT status FROM board_tasks WHERE task_id = ?", (dep_id,)).fetchone()
+                dep_row = conn.execute(
+                    "SELECT status FROM board_tasks WHERE task_id = ? AND session_id = ? AND team_id = ?",
+                    (dep_id, self.session_id, self.team_id),
+                ).fetchone()
                 if not dep_row:
                     raise TaskDependencyUnsatisfiedError(f"Prerequisite task '{dep_id}' does not exist.")
                 if dep_row["status"] != "completed":
@@ -366,8 +379,8 @@ class SharedTaskBoard:
             if scopes:
                 canon_scopes = set(scopes)
                 active_rows = conn.execute(
-                    "SELECT task_id, owner_agent_id, write_scope_paths FROM board_tasks WHERE status = 'in_progress' AND lease_expires_at > ? AND task_id != ?",
-                    (now_ts, task_id),
+                    "SELECT task_id, owner_agent_id, write_scope_paths FROM board_tasks WHERE session_id = ? AND team_id = ? AND status = 'in_progress' AND lease_expires_at > ? AND task_id != ?",
+                    (self.session_id, self.team_id, now_ts, task_id),
                 ).fetchall()
                 for a_r in active_rows:
                     other_scopes = json.loads(a_r["write_scope_paths"]) if a_r["write_scope_paths"] else []
@@ -383,9 +396,9 @@ class SharedTaskBoard:
                 """
                 UPDATE board_tasks
                 SET owner_agent_id = ?, status = 'in_progress', revision = ?, lease_expires_at = ?, updated_at = ?
-                WHERE task_id = ? AND revision = ?
+                WHERE task_id = ? AND session_id = ? AND team_id = ? AND revision = ?
                 """,
-                (agent_id, new_rev, new_lease, now_ts, task_id, actual_rev),
+                (agent_id, new_rev, new_lease, now_ts, task_id, self.session_id, self.team_id, actual_rev),
             )
             conn.execute(
                 """
@@ -430,7 +443,10 @@ class SharedTaskBoard:
         now_ts = time.time()
         with self._lock:
             conn = self._get_connection()
-            row = conn.execute("SELECT * FROM board_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM board_tasks WHERE task_id = ? AND session_id = ? AND team_id = ?",
+                (task_id, self.session_id, self.team_id),
+            ).fetchone()
             if not row:
                 raise TaskNotFoundError(f"Task '{task_id}' was not found.")
 
@@ -447,9 +463,9 @@ class SharedTaskBoard:
                 """
                 UPDATE board_tasks
                 SET status = ?, revision = ?, lease_expires_at = NULL, result_summary = ?, updated_at = ?
-                WHERE task_id = ? AND revision = ?
+                WHERE task_id = ? AND session_id = ? AND team_id = ? AND revision = ?
                 """,
-                (new_status, new_rev, result_summary, now_ts, task_id, actual_rev),
+                (new_status, new_rev, result_summary, now_ts, task_id, self.session_id, self.team_id, actual_rev),
             )
             conn.execute(
                 """
@@ -470,7 +486,8 @@ class SharedTaskBoard:
             # Cascading failure propagation: if failed, mark all dependent tasks blocked
             if new_status == "failed":
                 all_tasks = conn.execute(
-                    "SELECT task_id, dependencies, revision FROM board_tasks WHERE status = 'todo'"
+                    "SELECT task_id, dependencies, revision FROM board_tasks WHERE session_id = ? AND team_id = ? AND status = 'todo'",
+                    (self.session_id, self.team_id),
                 ).fetchall()
                 for at in all_tasks:
                     d_list = json.loads(at["dependencies"]) if at["dependencies"] else []
@@ -480,9 +497,16 @@ class SharedTaskBoard:
                             """
                             UPDATE board_tasks
                             SET status = 'blocked', revision = ?, result_summary = ?, updated_at = ?
-                            WHERE task_id = ?
+                            WHERE task_id = ? AND session_id = ? AND team_id = ?
                             """,
-                            (dep_rev, f"Blocked by failure of prerequisite '{task_id}'", now_ts, at["task_id"]),
+                            (
+                                dep_rev,
+                                f"Blocked by failure of prerequisite '{task_id}'",
+                                now_ts,
+                                at["task_id"],
+                                self.session_id,
+                                self.team_id,
+                            ),
                         )
                         conn.execute(
                             """
@@ -542,6 +566,52 @@ class SharedTaskBoard:
 
             rows = conn.execute(query, params).fetchall()
             return [self._row_to_record(r) for r in rows]
+
+    async def aclaim_task(
+        self,
+        task_id: str,
+        agent_id: str,
+        expected_revision: int,
+        lease_ttl_seconds: float = 180.0,
+    ) -> TaskRecord:
+        """Asynchronously claim a task without blocking the event loop."""
+        return await asyncio.to_thread(
+            self.claim_task,
+            task_id=task_id,
+            agent_id=agent_id,
+            expected_revision=expected_revision,
+            lease_ttl_seconds=lease_ttl_seconds,
+        )
+
+    async def aupdate_task_status(
+        self,
+        task_id: str,
+        agent_id: str,
+        new_status: str,
+        expected_revision: int,
+        result_summary: Optional[str] = None,
+    ) -> TaskRecord:
+        """Asynchronously update task status without blocking the event loop."""
+        return await asyncio.to_thread(
+            self.update_task_status,
+            task_id=task_id,
+            agent_id=agent_id,
+            new_status=new_status,
+            expected_revision=expected_revision,
+            result_summary=result_summary,
+        )
+
+    async def aget_task(self, task_id: str) -> Optional[TaskRecord]:
+        """Asynchronously fetch a task record."""
+        return await asyncio.to_thread(self.get_task, task_id)
+
+    async def alist_tasks(
+        self,
+        status: Optional[str] = None,
+        owner_agent_id: Optional[str] = None,
+    ) -> List[TaskRecord]:
+        """Asynchronously list task records."""
+        return await asyncio.to_thread(self.list_tasks, status=status, owner_agent_id=owner_agent_id)
 
     def close(self) -> None:
         with self._lock:

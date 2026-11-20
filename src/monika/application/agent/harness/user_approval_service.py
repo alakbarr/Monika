@@ -68,6 +68,9 @@ class UserApprovalService:
     ) -> None:
         """Registers an interactive human-in-the-loop answerer callback (global or scoped by session/surface)."""
         if scope:
+            if len(self._scoped_answerers) >= 64:
+                oldest_scope = next(iter(self._scoped_answerers))
+                self._scoped_answerers.pop(oldest_scope, None)
             self._scoped_answerers[scope] = answerer_fn
             logger.info(f"[UserApprovalService] Scoped answerer registered for '{scope}'.")
         else:

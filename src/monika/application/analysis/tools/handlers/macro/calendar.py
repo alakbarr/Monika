@@ -198,7 +198,7 @@ async def handle_get_earnings_calendar(args: dict, **ctx) -> dict:
         from monika.infrastructure.data_ingestion.sources.web_search import WebSearch
 
         ws = WebSearch()
-        q = f"{symbol or 'US tech stocks'} earnings release date calendar estimates 2026"
+        q = f"{symbol or 'US tech stocks'} earnings release date calendar estimates {clock.now().year}"
         async with asyncio.timeout(5.0):
             res = await ws.search(q, max_results=5)
         return {"symbol": symbol, "results": res, "status": "fallback_web_search"}

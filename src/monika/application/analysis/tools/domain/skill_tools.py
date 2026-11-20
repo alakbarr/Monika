@@ -13,6 +13,7 @@ Tools registered:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any, Optional
@@ -67,7 +68,7 @@ async def handle_skills_list(
     context: Optional[Any] = None,
 ) -> str:
     """List available skills with categories and concise descriptions."""
-    skills = _SKILLS_HUB.list_skills(category=params.category)
+    skills = await asyncio.to_thread(_SKILLS_HUB.list_skills, category=params.category)
     if not skills:
         return f"No skills found matching category: {params.category or 'ALL'}"
     return json.dumps(skills, indent=2)
@@ -85,13 +86,15 @@ async def handle_skill_view(
     """Fetch complete instructions and templates for a specific skill."""
     runtime = get_skills_runtime()
     if _SKILLS_HUB is _INITIAL_HUB or _SKILLS_HUB is runtime.hub:
-        _success, content = runtime.view_skill_with_usage(
+        _success, content = await asyncio.to_thread(
+            runtime.view_skill_with_usage,
             skill_name=params.skill_name,
             file_path=params.file_path,
             session_id=params.session_id,
         )
     else:
-        _success, content = _SKILLS_HUB.view_skill(
+        _success, content = await asyncio.to_thread(
+            _SKILLS_HUB.view_skill,
             name=params.skill_name,
             file_path=params.file_path,
             session_id=params.session_id,
