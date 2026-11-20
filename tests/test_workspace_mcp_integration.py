@@ -34,10 +34,10 @@ async def test_mcp_workspace_end_to_end():
     count = await mgr.initialize_servers()
     assert count >= 4 or len(mgr.servers) >= 4, f"Expected at least 4 active MCP servers, got {count}"
 
-    # 2. Verify Tool Registration in Unified Registry
+    # 2. Verify Tool Registration in Unified Registry (filesystem_workspace defaults to --read-only)
     mcp_tools = [name for name in unified_tool_registry._tools if name.startswith("mcp_")]
     assert "mcp_filesystem_workspace_fs_read_file" in mcp_tools
-    assert "mcp_filesystem_workspace_fs_write_file" in mcp_tools
+    assert "mcp_filesystem_workspace_fs_write_file" not in mcp_tools
     assert "mcp_excel_tabular_excel_read_sheet" in mcp_tools
     assert "mcp_excel_tabular_excel_append_row" in mcp_tools
     assert "mcp_google_workspace_gsheets_list_files" in mcp_tools
@@ -98,12 +98,9 @@ async def test_mcp_workspace_end_to_end():
     }
 
     try:
-        # Write Obsidian note
-        w_res = await executor.execute(
-            "mcp_filesystem_workspace_fs_write_file",
-            {"path": test_note, "content": format_dataview_journal(trade)},
-        )
-        assert "status" in str(w_res) or "content" in str(w_res)
+        # Seed Obsidian note locally and read back via read-only filesystem MCP server
+        Path(test_note).parent.mkdir(parents=True, exist_ok=True)
+        Path(test_note).write_text(format_dataview_journal(trade), encoding="utf-8")
 
         # Read note back
         r_res = await executor.execute(

@@ -169,9 +169,9 @@ def test_wq_alpha_084_no_power_overflow_warning():
 @pytest.mark.asyncio
 async def test_claude_rate_limiter_pacing_log_level(caplog):
     """Verify routine micro-pacing delays (< 3.0s) log at INFO rather than WARNING."""
-    ClaudeRateLimiter._last_session_start = 0.0
-    ClaudeRateLimiter._call_times = []
-    ClaudeRateLimiter._token_history = []
+    ClaudeRateLimiter._last_session_start = {}
+    ClaudeRateLimiter._call_times = {}
+    ClaudeRateLimiter._token_history = {}
 
     # First call acquires immediately
     await ClaudeRateLimiter.acquire_session_slot(model_name="claude-3-7-sonnet")
@@ -195,7 +195,7 @@ async def test_claude_rate_limiter_pacing_log_level(caplog):
 @pytest.mark.asyncio
 async def test_claude_rate_limiter_bypasses_non_claude_models():
     """Verify non-Claude models (e.g. DeepSeek, Gemini) are not throttled by ClaudeRateLimiter."""
-    ClaudeRateLimiter._last_session_start = time.time()
+    ClaudeRateLimiter._last_session_start = {"default": time.time()}
     original_delay = ClaudeRateLimiter.MIN_DELAY_BETWEEN_SESSIONS
     ClaudeRateLimiter.MIN_DELAY_BETWEEN_SESSIONS = 5.0
     try:

@@ -274,7 +274,32 @@ async def test_provider_max_tokens_and_kwargs_signatures():
     from monika.infrastructure.providers.groq_provider import GroqProvider
     from monika.infrastructure.providers.ollama_provider import OllamaProvider
 
-    with patch("anthropic.AsyncAnthropic"), patch("openai.AsyncOpenAI"):
+    from types import SimpleNamespace
+    from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
+
+    with patch("anthropic.AsyncAnthropic") as mock_anth_cls, patch("openai.AsyncOpenAI") as mock_oai_cls:
+        mock_anth_client = MagicMock()
+        mock_anth_client.messages.create = AsyncMock(
+            return_value=SimpleNamespace(
+                content=[SimpleNamespace(type="text", text='{"ok": true}')],
+                usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            )
+        )
+        mock_anth_cls.return_value = mock_anth_client
+        mock_oai_client = MagicMock()
+        mock_oai_client.chat.completions.create = AsyncMock(
+            return_value=SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content='{"ok": true}', tool_calls=None),
+                        finish_reason="stop",
+                    )
+                ],
+                usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1),
+            )
+        )
+        mock_oai_cls.return_value = mock_oai_client
+
         providers = [
             AnthropicProvider(model="claude-3-5-haiku-20241022", settings={}),
             OpenAIProvider(model="gpt-4o-mini", settings={}),
@@ -284,10 +309,17 @@ async def test_provider_max_tokens_and_kwargs_signatures():
         ]
 
         for p in providers:
-            p.client = None
-            if isinstance(p, OllamaProvider):
+            if isinstance(p, AnthropicProvider):
+                # AnthropicProvider fails loud on missing client; verify fail-loud and full kwargs path with mock SDK
+                p.client = None
+                with pytest.raises(APIStatusError):
+                    await p.generate("Hello", system="test", temperature=0.5, max_tokens=1024, extra_arg=True)
+                p.client = mock_anth_client
+            elif isinstance(p, OllamaProvider):
                 p._client = AsyncMock()
                 p._client.ainvoke.return_value = MagicMock(content="{}", response_metadata={})
+            else:
+                p.client = mock_oai_client
             # Must accept max_tokens and arbitrary kwargs without raising TypeError
             res_gen = await p.generate("Hello", system="test", temperature=0.5, max_tokens=1024, extra_arg=True)
             assert res_gen is None or isinstance(res_gen, str)

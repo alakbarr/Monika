@@ -1,5 +1,5 @@
 # ==============================================================================
-# File: tests/providers/test_tool_schema_normalizer.py
+# File: tests/provider/test_tool_schema_normalizer.py
 # ==============================================================================
 
 import pytest

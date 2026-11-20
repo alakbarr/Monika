@@ -88,8 +88,8 @@ async def test_base_provider_run_agent_forwards_role_without_suppression(monkeyp
         async def run_loop(self, **kwargs: Any) -> Any:
             return MagicMock(final_text="ok")
 
-    monkeypatch.setattr(BaseLLMClient, "_agent_harness_factory", None)
     monkeypatch.setattr(loop_mod, "UnifiedAgentLoop", _SpyLoop)
+    monkeypatch.setattr(BaseLLMClient, "_agent_harness_factory", _SpyLoop)
 
     class _MinimalProvider(BaseLLMClient):
         async def generate(self, prompt: str, system: str | None = None, **kwargs: Any) -> str:
@@ -131,6 +131,16 @@ async def test_base_provider_run_agent_forwards_role_without_suppression(monkeyp
     assert captured[0]["domain_profile"] == "trading"
     assert captured[1]["task_role"] == "stage2_per_asset_primary"
     assert captured[1]["domain_profile"] == "trading"
+
+    monkeypatch.setattr(BaseLLMClient, "_agent_harness_factory", None)
+    with pytest.raises(RuntimeError, match="Agent harness factory not registered"):
+        await client.run_agent(
+            session=None,
+            system_prompt="sys",
+            user_message="usr",
+            tools=[],
+            task_role="stage1_fundamental",
+        )
 
 
 def test_tool_definitions_deduplicated_and_compact_router_calibrated() -> None:
