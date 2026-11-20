@@ -3474,6 +3474,17 @@
     - `async await_decision(token: str, timeout_seconds: float | None) -> tuple[bool, str]`
   - `class ToolDispatchPort(Protocol)`: Port for dispatching tool calls from orchestrators or adapters.
     - `async dispatch_tool(tool_name: str, arguments: dict[str, Any], context: dict[str, Any] | None) -> Any`
+  - `class TelemetryMetricsPort(Protocol)`: Port for recording P50/P90/P99 latency, token usage, cost, and execution metrics.
+    - `record_turn_latency(turn_id: str, duration_ms: float, stage_name: str) -> None`
+    - `record_token_usage(model: str, input_tokens: int, output_tokens: int, ...) -> None`
+    - `get_latency_percentiles(stage_name: str) -> dict[str, float]`
+  - `class ConversationRepositoryPort(Protocol)`: Port for session surface events and journal persistence.
+    - `async append_event(session_id: str, event_data: dict[str, Any]) -> int`
+    - `async get_events_since(session_id: str, since_seq: int) -> list[dict[str, Any]]`
+    - `async get_session_history(session_id: str, limit: int) -> list[dict[str, Any]]`
+  - `class TradingStateRepositoryPort(Protocol)`: Port for LangGraph TradingState persistence across workflow turns.
+    - `async save_state(session_id: str, state: dict[str, Any]) -> None`
+    - `async load_state(session_id: str) -> dict[str, Any] | None`
 
 #### `interface_ports.py` - *Domain/Application interface ports for presentation boundary inversion.*
 - **Path**: [`src/monika/domain/ports/interface_ports.py`](src/monika/domain/ports/interface_ports.py)
@@ -4597,6 +4608,13 @@
   - `merge_same_role_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Returns a new list with adjacent same-role messages merged into one.
   - `repair_alternating_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Alias for repair_message_history to repair conversation flows.
 
+#### `path_policy.py` - *Path Policy & Deliverable Safety Validator.*
+- **Path**: [`src/monika/application/agent/harness/path_policy.py`](src/monika/application/agent/harness/path_policy.py)
+- **Classes**:
+  - `class PathPolicy`: Validates filesystem path targets for tools.
+    - `extract_target_paths(tool_name: str, arguments: Any) -> List[str]` - *Extract filesystem path arguments for safety validation and deliverable tracking.*
+    - `is_scoped_deliverable_write_allowed(tool_name: str, arguments: Dict[str, Any], guard_context: Mapping[str, Any]) -> bool` - *Allow deliverable writes under reports/, deliverables/, or data/reports/ when not running in cron.*
+
 #### `physical_deliverable_gate.py` - *Physical Deliverables & State Verification Gate.*
 - **Path**: [`src/monika/application/agent/harness/physical_deliverable_gate.py`](src/monika/application/agent/harness/physical_deliverable_gate.py)
 - **Classes**:
@@ -4635,6 +4653,14 @@
 - **Path**: [`src/monika/application/agent/harness/repetition_guard.py`](src/monika/application/agent/harness/repetition_guard.py)
 - **Top-Level Functions**:
   - `detect_text_repetition(text: str, min_phrase_len: int, min_repeats: int, ...) -> Tuple[bool, Optional[str]]`: Detect degenerate repeating phrases in model output.
+
+#### `response_normalizer.py` - *LLM Response Normalizer & Cognitive Anatomy Extractor.*
+- **Path**: [`src/monika/application/agent/harness/response_normalizer.py`](src/monika/application/agent/harness/response_normalizer.py)
+- **Classes**:
+  - `class ResponseNormalizer`: Normalizes raw LLM response objects into canonical tuples and dictionaries.
+    - `safe_int(val: Any) -> int`
+    - `parse_raw_arguments(raw_args: Any) -> Dict[str, Any]` - *Safely parse raw arguments from string, dict, or JSON with repair fallback and fail-closed error signaling.*
+    - `normalize_llm_response(response: Any) -> Tuple[List[Dict[str, Any]], str, Optional[str], int, int, int, int]` - *Extract tool_calls, final_text, stop_reason, input_tokens, output_tokens,*
 
 #### `session_surface.py` - *Session surface maintaining an append-only event log and KV-cache-preserving active nodes.*
 - **Path**: [`src/monika/application/agent/harness/session_surface.py`](src/monika/application/agent/harness/session_surface.py)
@@ -4773,6 +4799,13 @@
   - `canonicalize_tool_arguments(value: Any) -> Any`: Recursively sorts dictionary keys and formats nested collections so identical
   - `compute_canonical_tool_signature(tool_name: str, tool_args: Any) -> str`: Computes a deterministic MD5 hash signature for a tool name and argument payload.
   - `build_diagnostic_error_feedback(tool_name: str, tool_args: Optional[Dict[str, Any]], error_msg: str, ...) -> Dict[str, Any]`: Build structured diagnostic feedback (failed fields, expected constraints, minimal valid example)
+
+#### `tool_safety_policy.py` - *Tool Safety Policy & Approval Gate Controller.*
+- **Path**: [`src/monika/application/agent/harness/tool_safety_policy.py`](src/monika/application/agent/harness/tool_safety_policy.py)
+- **Classes**:
+  - `class ToolSafetyPolicy`: Evaluates whether a tool call requires human-in-the-loop approval and enforces verdicts.
+    - `classify_action_type(tool_name: str, arguments: Dict[str, Any], domain_profile: str, ...) -> Tuple[Optional[str], Optional[str]]` - *Determine (action_type, action_description) if tool requires approval; else (None, None).*
+    - `async evaluate_gate(call_id: str, tool_name: str, arguments: Dict[str, Any], ...) -> Optional[ToolCallOutcome]` - *Evaluates the SafetyFortress approval gate for a tool call.*
 
 #### `tool_scheduler.py` - *Ordered concurrency pool and tool call recovery for tool execution.*
 - **Path**: [`src/monika/application/agent/harness/tool_scheduler.py`](src/monika/application/agent/harness/tool_scheduler.py)

@@ -38,3 +38,34 @@ class ToolDispatchPort(Protocol):
         arguments: dict[str, Any],
         context: dict[str, Any] | None = None,
     ) -> Any: ...
+
+
+@runtime_checkable
+class TelemetryMetricsPort(Protocol):
+    """Port for recording P50/P90/P99 latency, token usage, cost, and execution metrics."""
+
+    def record_turn_latency(self, turn_id: str, duration_ms: float, stage_name: str = "") -> None: ...
+
+    def record_token_usage(self, model: str, input_tokens: int, output_tokens: int, cost_usd: float = 0.0) -> None: ...
+
+    def get_latency_percentiles(self, stage_name: str = "") -> dict[str, float]: ...
+
+
+@runtime_checkable
+class ConversationRepositoryPort(Protocol):
+    """Port for session surface events and journal persistence."""
+
+    async def append_event(self, session_id: str, event_data: dict[str, Any]) -> int: ...
+
+    async def get_events_since(self, session_id: str, since_seq: int = 0) -> list[dict[str, Any]]: ...
+
+    async def get_session_history(self, session_id: str, limit: int = 100) -> list[dict[str, Any]]: ...
+
+
+@runtime_checkable
+class TradingStateRepositoryPort(Protocol):
+    """Port for LangGraph TradingState persistence across workflow turns."""
+
+    async def save_state(self, session_id: str, state: dict[str, Any]) -> None: ...
+
+    async def load_state(self, session_id: str) -> dict[str, Any] | None: ...

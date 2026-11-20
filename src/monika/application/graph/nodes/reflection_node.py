@@ -276,23 +276,30 @@ async def reflection_node(state: TradingState, config: Optional[RunnableConfig] 
             summary["reflection_vix_filtered"] = f"VIX={vix_value:.1f} >= 25: limited to top 2 trades"
             logger.info(f"[Reflection] VIX={vix_value:.1f}: filtered to top 2 trades (elevated volatility)")
 
-    # Sinkronkan state["asset_analyses"] agar trade yang difilter reflection berstatus "wait"
+    # Sinkronkan asset_analyses agar trade yang difilter reflection berstatus "wait" (copy-on-write immutability)
     actionable_syms = {s for s, _ in actionable}
-    asset_analyses = state.get("asset_analyses", {})
-    if isinstance(asset_analyses, dict):
-        for sym, a_dict in asset_analyses.items():
-            if isinstance(a_dict, dict) and sym not in actionable_syms:
-                if str(a_dict.get("decision", "")).lower() in ("buy", "sell"):
+    raw_analyses = state.get("asset_analyses", {})
+    updated_analyses: Dict[str, Any] = {}
+    if isinstance(raw_analyses, dict):
+        for sym, a_dict in raw_analyses.items():
+            if isinstance(a_dict, dict):
+                a_copy = dict(a_dict)
+                if sym not in actionable_syms and str(a_copy.get("decision", "")).lower() in ("buy", "sell"):
                     logger.info(
                         f"[Reflection] Marking filtered asset {sym} as decision='wait' in state['asset_analyses']"
                     )
-                    a_dict["decision"] = "wait"
-                    a_dict["reflection_filtered"] = True
+                    a_copy["decision"] = "wait"
+                    a_copy["reflection_filtered"] = True
+                updated_analyses[sym] = a_copy
+            else:
+                updated_analyses[sym] = a_dict
+    else:
+        updated_analyses = raw_analyses
 
     logger.info(f"[Reflection] Final actionable after reflection: {[s for s, _ in actionable]}")
     return {
         "summary": summary,
         "actionable_trades": actionable,
-        "asset_analyses": asset_analyses,
+        "asset_analyses": updated_analyses,
         "reflection_applied": True,
     }

@@ -615,10 +615,6 @@ async def handle_get_broker_expenses_summary(
         mt5_lib = getattr(mt5_client, "mt5", None)
         if mt5_lib is not None:
             deals = mt5_lib.history_deals_get(since, now) or []
-            if not deals:
-                import MetaTrader5 as _mt5
-
-                deals = _mt5.history_deals_get(since, now) or []
 
         for d in deals:
             sym = getattr(d, "symbol", "") or "UNKNOWN"

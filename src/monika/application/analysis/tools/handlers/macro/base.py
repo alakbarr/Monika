@@ -23,24 +23,17 @@ def _get_macro_context(args: dict, ctx: dict) -> Tuple[Optional[AsyncSession], O
 
 
 async def _safe_execute(session: Optional[AsyncSession], stmt: Any, max_retries: int = 2) -> Any:
-    """Execute a query on session, synchronizing with session._session_lock if present and handling transient interface contention."""
+    """Execute a query on session with safe concurrency synchronization and transient retry."""
     if not session:
         return None
     lock = getattr(session, "_session_lock", None)
 
-    _cur_task = asyncio.current_task()
     for attempt in range(max_retries):
         try:
-            if lock and getattr(lock, "_owner_task", None) is not _cur_task:
+            if lock:
                 async with lock:
-                    setattr(lock, "_owner_task", _cur_task)
-                    try:
-                        return await session.execute(stmt)
-                    finally:
-                        setattr(lock, "_owner_task", None)
-            else:
-                # No lock, or current task already holds it (executor reentrancy).
-                return await session.execute(stmt)
+                    return await session.execute(stmt)
+            return await session.execute(stmt)
         except Exception as e:
             err_str = str(e).lower()
             is_concurrency = (

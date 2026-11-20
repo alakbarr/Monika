@@ -384,7 +384,7 @@ async def run_quant_arbitration(
                             actionable.append((sym, r))
                 else:
                     if isinstance(actionable, list):
-                        actionable[:] = [
+                        actionable = [
                             item
                             for item in actionable
                             if not (
@@ -393,8 +393,8 @@ async def run_quant_arbitration(
                                 or item is r
                             )
                         ]
-                if isinstance(state.get("asset_analyses"), dict) and sym in state["asset_analyses"]:
-                    if isinstance(state["asset_analyses"][sym], dict):
-                        state["asset_analyses"][sym].update(r)
+                if isinstance(asset_analyses, dict) and sym in asset_analyses:
+                    if isinstance(asset_analyses[sym], dict):
+                        asset_analyses[sym] = {**asset_analyses[sym], **r}
 
     return filtered_actionable, rejected_candidates

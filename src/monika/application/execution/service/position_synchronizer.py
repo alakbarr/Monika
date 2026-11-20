@@ -23,6 +23,10 @@ from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
 from monika.infrastructure.brokers.mt5_client import MT5Client
 
+# Standard MetaTrader 5 deal reason codes (avoids direct C-ABI module import in application layer)
+DEAL_REASON_SL = 4
+DEAL_REASON_TP = 5
+
 
 from monika.infrastructure.database.db import get_session, transactional_advisory_lock
 
@@ -85,14 +89,12 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                 logger.warning(f"Error checking partial close volumes: {e}")
 
             if result.get("closed_positions"):
-                import MetaTrader5 as mt5
-
                 for pos in result["closed_positions"]:
                     reason = getattr(pos, "_mt5_close_reason", None)
-                    if reason == mt5.DEAL_REASON_SL:
+                    if reason == DEAL_REASON_SL:
                         logger.warning(f"STOP LOSS HIT for ticket {pos.mt5_ticket}. PnL: {pos.pnl}")
                         await self._handle_stop_loss_hit(session, pos)
-                    elif reason == mt5.DEAL_REASON_TP:
+                    elif reason == DEAL_REASON_TP:
                         logger.info(f"TAKE PROFIT HIT for ticket {pos.mt5_ticket}. PnL: {pos.pnl}")
 
                     # Update risk state for ALL natural closures (SL/TP/other)
@@ -143,9 +145,9 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                             exit_price = pos.entry_price + price_delta
 
                         pos_comment = (getattr(pos, "comment", None) or "").lower()
-                        if reason == mt5.DEAL_REASON_SL:
+                        if reason == DEAL_REASON_SL:
                             exit_reason_mapped = "sl_hit"
-                        elif reason == mt5.DEAL_REASON_TP:
+                        elif reason == DEAL_REASON_TP:
                             exit_reason_mapped = "tp_hit"
                         elif "trailing" in pos_comment or "trail" in pos_comment:
                             exit_reason_mapped = "trailing_sl"
@@ -207,8 +209,8 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                     pos.pnl or 0.0,
                                     holding_duration or 0.0,
                                     "sl_hit"
-                                    if reason == mt5.DEAL_REASON_SL
-                                    else ("tp_hit" if reason == mt5.DEAL_REASON_TP else "other"),
+                                    if reason == DEAL_REASON_SL
+                                    else ("tp_hit" if reason == DEAL_REASON_TP else "other"),
                                 )
                             )
                             if not hasattr(self, "_bg_tasks"):

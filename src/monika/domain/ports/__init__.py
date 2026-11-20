@@ -11,7 +11,14 @@ external boundaries, upholding the Dependency Inversion Principle.
 
 from monika.domain.ports.event_publisher import EventPublisherPort
 from monika.domain.ports.execution import BrokerPort, ExecutionPort
-from monika.domain.ports.harness_ports import ApprovalHubPort, RiskStateQueryPort, ToolDispatchPort
+from monika.domain.ports.harness_ports import (
+    ApprovalHubPort,
+    ConversationRepositoryPort,
+    RiskStateQueryPort,
+    TelemetryMetricsPort,
+    ToolDispatchPort,
+    TradingStateRepositoryPort,
+)
 from monika.domain.ports.llm import LlmPort, ModelProviderPort
 from monika.domain.ports.llm_hooks import (
     get_context_fact_extractor,
@@ -110,6 +117,7 @@ __all__ = [
     "ApprovalTransportProtocol",
     "AuditLedgerPort",
     "BrokerPort",
+    "ConversationRepositoryPort",
     "DefaultTimesFMAlphaCalculator",
     "EventPublisherPort",
     "ExecutionPort",
@@ -132,8 +140,10 @@ __all__ = [
     "RiskRepositoryPort",
     "RiskStateQueryPort",
     "SystemConfigRepositoryPort",
+    "TelemetryMetricsPort",
     "ToolDispatchPort",
     "TradeProposalRepositoryPort",
+    "TradingStateRepositoryPort",
     "UnitOfWorkPort",
     "UserPreferenceRepositoryPort",
     "emit_risk_hook",

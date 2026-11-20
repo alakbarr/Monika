@@ -32,10 +32,12 @@ Monika/
 │       │   │   │   ├── harness_state.py
 │       │   │   │   ├── interactive_todo.py
 │       │   │   │   ├── message_repair.py
+│       │   │   │   ├── path_policy.py
 │       │   │   │   ├── physical_deliverable_gate.py
 │       │   │   │   ├── pseudo_tool_parser.py
 │       │   │   │   ├── repeat_tool_guard.py
 │       │   │   │   ├── repetition_guard.py
+│       │   │   │   ├── response_normalizer.py
 │       │   │   │   ├── session_surface.py
 │       │   │   │   ├── shared_task_board.py
 │       │   │   │   ├── spill_store.py
@@ -46,6 +48,7 @@ Monika/
 │       │   │   │   ├── tool_batch_executor.py
 │       │   │   │   ├── tool_batch_planner.py
 │       │   │   │   ├── tool_repair.py
+│       │   │   │   ├── tool_safety_policy.py
 │       │   │   │   ├── tool_scheduler.py
 │       │   │   │   ├── trade_stop_gates.py
 │       │   │   │   ├── turn_budget.py
@@ -3410,4 +3413,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3058
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3061
