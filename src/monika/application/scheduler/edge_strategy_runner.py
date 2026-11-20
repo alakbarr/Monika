@@ -468,6 +468,10 @@ class EdgeStrategyRunner:
                             gate_key = (sig.strategy_id, symbol, str(reason))
                             last_rej = self._gate_rejection_log_time.get(gate_key, 0.0)
                             if now_ts - last_rej >= self.cooldown_seconds:
+                                if len(self._gate_rejection_log_time) > 500:
+                                    self._gate_rejection_log_time = dict(
+                                        list(self._gate_rejection_log_time.items())[-250:]
+                                    )
                                 self._gate_rejection_log_time[gate_key] = now_ts
                                 logger.info(
                                     f"[{sig.strategy_id}/{symbol}] pretrade gate: {reason} (throttled {self.cooldown_seconds:.0f}s)"

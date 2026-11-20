@@ -99,6 +99,9 @@ class TechnicalIndicatorService(DomainTechnicalIndicatorCalculator):
 
                     key = (symbol, timeframe, name)
                     if key not in cls._HOT_CACHE:
+                        if len(cls._HOT_CACHE) > 500:
+                            for old_k in list(cls._HOT_CACHE.keys())[:200]:
+                                cls._HOT_CACHE.pop(old_k, None)
                         cls._HOT_CACHE[key] = []
                     item = {"timestamp": ts, "value": val}
                     history = cls._HOT_CACHE[key]

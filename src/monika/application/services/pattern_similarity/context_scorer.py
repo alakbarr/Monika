@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from monika.core.primitives.bounded_lru_cache import BoundedLRUCache
 from monika.domain.indicators.classic import compute_atr, compute_yang_zhang_volatility
 from monika.domain.indicators.pattern_similarity.models import (
     ContextAnnotation,
@@ -60,7 +61,9 @@ class ContextScorer:
         self.session = session
         self.settings = settings or {}
         self._data_port = data_port
-        self._current_context_cache: Dict[Tuple[str, str, float], MarketContext] = {}
+        self._current_context_cache: BoundedLRUCache[Tuple[str, str, float], MarketContext] = BoundedLRUCache(
+            maxsize=256, default_ttl_seconds=3600.0
+        )
 
     def _get_data_port(self) -> Any:
         if self._data_port is not None:
@@ -71,14 +74,16 @@ class ContextScorer:
 
     def get_cached_context(self, symbol: str, timeframe: str, latest_ts: float = 0.0) -> Optional[MarketContext]:
         """Retrieve cached current MarketContext keyed by (symbol, timeframe, latest_ts)."""
-        if (symbol, timeframe, latest_ts) in self._current_context_cache:
-            return self._current_context_cache[(symbol, timeframe, latest_ts)]
-        for (sym, tf, _), ctx in reversed(list(self._current_context_cache.items())):
-            if sym == symbol and tf == timeframe:
-                return ctx
-        for (sym, _, _), ctx in reversed(list(self._current_context_cache.items())):
-            if sym == symbol:
-                return ctx
+        cached = self._current_context_cache.get((symbol, timeframe, latest_ts))
+        if cached is not None:
+            return cached
+        with self._current_context_cache._lock:
+            for (sym, tf, _), (ctx, _, _) in reversed(list(self._current_context_cache._cache.items())):
+                if sym == symbol and tf == timeframe:
+                    return ctx
+            for (sym, _, _), (ctx, _, _) in reversed(list(self._current_context_cache._cache.items())):
+                if sym == symbol:
+                    return ctx
         return None
 
     async def score_matches(
@@ -103,7 +108,7 @@ class ContextScorer:
                 match_date=None,
                 bars_slice=curr_slice,
             )
-            self._current_context_cache[cache_key] = curr_ctx
+            self._current_context_cache.put(cache_key, curr_ctx)
 
         for match in matches:
             match_date = datetime.fromtimestamp(match.end_time, tz=timezone.utc)

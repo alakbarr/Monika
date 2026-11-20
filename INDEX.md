@@ -9369,6 +9369,7 @@
 - **Classes**:
   - `class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchronizerMixin, EmergencyManagerMixin)`: Mengorkestrasi seluruh jalur dari analisis AI hingga eksekusi MT5.
     - `__init__(settings: dict, mt5_client: Optional[MT5Client], dry_run: bool, ...)` - *Args:*
+    - `async aclose() -> None` - *Gracefully release broker adapter, rate throttler, and in-flight execution resources.*
 
 #### `health_check.py`
 - **Path**: [`src/monika/application/execution/health_check.py`](src/monika/application/execution/health_check.py)
@@ -10353,11 +10354,14 @@
 - **Classes**:
   - `class ActivePositionStateCache`: In-memory state cache of active positions and kill switch status.
     - `__init__(ttl_seconds: float) -> None`
+    - `generation() -> int` - *Atomic generation counter bumped on each state mutation.*
+    - `is_positions_fresh(now_mono: Optional[float]) -> bool` - *Returns True if position snapshot was refreshed within ttl_seconds.*
+    - `is_kill_fresh(now_mono: Optional[float]) -> bool` - *Returns True if kill-switch state was refreshed within ttl_seconds.*
     - `is_fresh(now_mono: Optional[float]) -> bool` - *Returns True if cache was refreshed within ttl_seconds.*
     - `invalidate() -> None` - *Force the cache to be considered stale immediately.*
     - `mark_symbol_open(symbol: str) -> None` - *Record a symbol as having an active position.*
     - `mark_symbol_closed(symbol: str) -> None` - *Remove a symbol from open and orphan tracking.*
-    - `update_snapshot(open_symbols: Set[str], orphan_symbols: Optional[Set[str]], kill_switch_active: Optional[bool], ...) -> None` - *Synchronously update the snapshot from an external authoritative source (e.g., PositionSupervisor).*
+    - `update_snapshot(open_symbols: Optional[Set[str]], orphan_symbols: Optional[Set[str]], kill_switch_active: Optional[bool], ...) -> None` - *Synchronously update the snapshot from an external authoritative source (e.g., PositionSupervisor).*
     - `kill_switch_active() -> bool` - *True if either database or disk kill switch is latched.*
     - `disk_kill_active() -> bool` - *True if physical kill_switch.flag exists on disk.*
     - `has_any_open_positions() -> bool` - *True if there is at least one tracked open position.*
@@ -10398,6 +10402,8 @@
   - `class ScraperRunner`: Menjalankan scraper (news, calendar, social, macro) dengan antrean dan delay (stagger)
     - `__init__(settings: dict)`
     - `async run_all() -> dict` - *Menjalankan seluruh scraper aktif secara bergiliran.*
+    - `reset() -> None` - *Reset runner state and reinitialize thread pool executor for subsequent cycles.*
+    - `async refresh_calendar() -> dict` - *Public alias to refresh economic calendar data.*
     - `stop() -> None` - *Shutdown thread pool executor and forcibly close all active scrapers.*
 
 #### `strategy_synthesis_scheduler.py` - *Autonomous LLM Strategy Code Synthesis Scheduler.*
@@ -10501,6 +10507,7 @@
     - `stop() -> None` - *Stops the background scheduler thread and outbox flusher.*
     - `close() -> None` - *Closes workers and checkpoints WAL database.*
     - `get_nearest_due_time() -> Optional[float]` - *Query the earliest next_run_at timestamp among active, non-pending jobs.*
+    - `prune_outbox(max_age_seconds: float) -> int` - *Prune outbox messages older than max_age_seconds to prevent unbounded growth.*
     - `enqueue_session_cron_delivery(job_id: str, target_session_id: str, payload: str, ...) -> str` - *Persist a cron delivery targeting a HarnessState session steering queue.*
     - `drain_cron_deliveries(target_session_id: str, steering_queue: Optional[Any], db_path: Optional[Path]) -> List[Dict[str, Any]]` - *Drain pending `cron_deliveries` for `target_session_id` into `HarnessState.steering_queue`*
     - `enqueue_outbox_delivery(job_id: str, channel: str, destination: Optional[str], ...) -> str` - *Enqueues an outbox delivery with initial PENDING status.*

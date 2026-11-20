@@ -223,11 +223,16 @@ class TriggerChecker:
                             symbol = await self._fire_trigger(session, trigger)
                         fired_count += 1
                     else:
+                        if trigger.trigger_type in ("cancel_pending", "order_ttl", "cancel_pending_order"):
+                            cancel_ok = await self._handle_cancel_pending_order(trigger)
+                            if not cancel_ok:
+                                logger.warning(
+                                    f"[TriggerChecker] Cancel pending order failed for trigger {trigger.id}; will retry."
+                                )
+                                continue
                         async with get_session() as session:
                             symbol = await self._fire_trigger(session, trigger)
                         fired_count += 1
-                        if trigger.trigger_type in ("cancel_pending", "order_ttl", "cancel_pending_order"):
-                            await self._handle_cancel_pending_order(trigger)
 
                     # SUB-SECOND DETERMINISTIC EXECUTION (Zero-LLM latency path)
                     trigger_cond = trigger.condition_json if isinstance(trigger.condition_json, dict) else {}
@@ -765,10 +770,11 @@ class TriggerChecker:
             await safe_commit(session, label="force_close_positions")
             return True
 
-    async def _handle_cancel_pending_order(self, trigger: TradeTrigger) -> None:
+    async def _handle_cancel_pending_order(self, trigger: TradeTrigger) -> bool:
         """Batalkan pending live order atau pending paper trade yang telah melewati TTL."""
         from monika.infrastructure.database.models import PaperTradeRecord, Position
 
+        all_cancelled = True
         async with get_session() as session:
             # 1. Batalkan pending live order
             pending_pos = (
@@ -795,13 +801,15 @@ class TriggerChecker:
                             )
                             if adapter and hasattr(adapter, "cancel_order"):
                                 res = await adapter.cancel_order(p.mt5_ticket)
-                                broker_cancelled = bool(res.get("success", True) if isinstance(res, dict) else res)
+                                broker_cancelled = bool(res.get("success", False) if isinstance(res, dict) else res)
                         except Exception as e:
                             logger.error(f"[TriggerChecker] Failed to cancel broker order {p.mt5_ticket}: {e}")
                             broker_cancelled = False
                 if broker_cancelled:
                     p.status = "cancelled"
-                    p.closed_at = datetime.now(timezone.utc)
+                    p.closed_at = clock.now()
+                else:
+                    all_cancelled = False
 
             # 2. Batalkan pending paper trade
             pending_paper = (
@@ -818,12 +826,18 @@ class TriggerChecker:
             for pt in pending_paper:
                 pt.status = "cancelled"
                 pt.exit_reason = "Cancelled: TTL expired"
-                pt.closed_at = datetime.now(timezone.utc)
+                pt.closed_at = clock.now()
 
             await safe_commit(session, label="cancel_pending_ttl")
-            logger.info(
-                f"[TriggerChecker] Cancelled pending orders for analysis_id={trigger.asset_analysis_id} (TTL expired)"
-            )
+            if all_cancelled:
+                logger.info(
+                    f"[TriggerChecker] Cancelled pending orders for analysis_id={trigger.asset_analysis_id} (TTL expired)"
+                )
+            else:
+                logger.warning(
+                    f"[TriggerChecker] Some pending orders could not be cancelled for analysis_id={trigger.asset_analysis_id}"
+                )
+            return all_cancelled
 
     def _spawn_background_reanalysis(self, symbol: str) -> None:
         """Spawn background reanalysis task with reference retention and deduplication."""
@@ -1035,20 +1049,24 @@ class TriggerChecker:
             return "invalid"
 
         async with get_session() as session:
+            from monika.domain.market.instrument_identity import symbol_query_aliases
             from monika.infrastructure.database.models import PriceOHLCV
 
-            last_bar = (
-                await session.execute(
-                    select(PriceOHLCV).where(PriceOHLCV.symbol == symbol).order_by(PriceOHLCV.timestamp.desc()).limit(1)
-                )
-            ).scalar_one_or_none()
+            sym_aliases = symbol_query_aliases(symbol)
+            tf = condition.get("timeframe")
+            stmt = select(PriceOHLCV).where(PriceOHLCV.symbol.in_(sym_aliases))
+            if tf:
+                stmt = stmt.where(PriceOHLCV.timeframe == str(tf).strip().upper())
+            stmt = stmt.order_by(PriceOHLCV.timestamp.desc()).limit(1)
+
+            last_bar = (await session.execute(stmt)).scalar_one_or_none()
 
             if last_bar is None:
                 return False
 
             bar_ts = getattr(last_bar, "timestamp", None)
             if isinstance(bar_ts, datetime):
-                now = datetime.now(timezone.utc)
+                now = clock.now()
                 if bar_ts.tzinfo is None:
                     bar_ts = bar_ts.replace(tzinfo=timezone.utc)
                 if (now - bar_ts).total_seconds() > 7200:
@@ -1061,6 +1079,15 @@ class TriggerChecker:
                 current_price = float(last_bar.close)
             except ValueError, TypeError:
                 return False
+
+            # If sell invalidation/stop condition (below), check real-time ask price if available
+            if direction == "below" and self._mt5 and hasattr(self._mt5, "get_current_price"):
+                try:
+                    q = await self._mt5.get_current_price(symbol)
+                    if q and isinstance(q, dict) and q.get("ask"):
+                        current_price = float(q["ask"])
+                except Exception:
+                    pass
 
             is_met = False
             if direction == "above":
@@ -1117,10 +1144,13 @@ class TriggerChecker:
             return "invalid"
 
         async with get_session() as session:
+            from monika.domain.market.instrument_identity import symbol_query_aliases
+
+            sym_aliases = symbol_query_aliases(symbol)
             row = (
                 await session.execute(
                     select(TechnicalIndicator)
-                    .where(TechnicalIndicator.symbol == symbol)
+                    .where(TechnicalIndicator.symbol.in_(sym_aliases))
                     .where(TechnicalIndicator.timeframe == timeframe)
                     .where(TechnicalIndicator.indicator_name == indicator_name)
                     .order_by(TechnicalIndicator.timestamp.desc())
@@ -1130,6 +1160,17 @@ class TriggerChecker:
 
             if row is None:
                 return False
+
+            row_ts = getattr(row, "timestamp", None)
+            if isinstance(row_ts, datetime):
+                now = clock.now()
+                if row_ts.tzinfo is None:
+                    row_ts = row_ts.replace(tzinfo=timezone.utc)
+                if (now - row_ts).total_seconds() > 86400:
+                    logger.debug(
+                        f"TriggerChecker: indicator data for {symbol} {indicator_name} is older than 24h, skipping."
+                    )
+                    return False
 
             try:
                 value = json.loads(row.value_json)

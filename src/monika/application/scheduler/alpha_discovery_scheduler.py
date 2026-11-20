@@ -457,6 +457,8 @@ class AlphaDiscoveryScheduler:
         )
 
         self.candidate_proposals.append(proposal)
+        if len(self.candidate_proposals) > 200:
+            self.candidate_proposals = self.candidate_proposals[-100:]
 
         # Persist proposal into DB and hot-reload if PAPER_ACTIVE
         await self._persist_proposal(proposal)
@@ -497,18 +499,7 @@ class AlphaDiscoveryScheduler:
                     else:
                         session.add(SystemConfig(key=sym_param_key, value=param_val))
 
-                    # 2. Maintain global key for backward compatibility
-                    global_param_key = f"strategy_params_{proposal.hypothesis.strategy_type}"
-                    existing_global = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == global_param_key))
-                    ).scalar_one_or_none()
-
-                    if existing_global:
-                        await session.execute(
-                            update(SystemConfig).where(SystemConfig.key == global_param_key).values(value=param_val)
-                        )
-                    else:
-                        session.add(SystemConfig(key=global_param_key, value=param_val))
+                    # Isolated per-symbol parameters are loaded dynamically; avoid cross-asset global clobbering
 
                     # Hot-reload into StrategyRegistry and EdgeStrategyRunner with symbol context & alias sync
                     alias_map = {

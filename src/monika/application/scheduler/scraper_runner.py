@@ -24,12 +24,12 @@ logger = logging.getLogger("TradingAgent.ScraperRunner")
 
 
 DEFAULT_SCRAPER_TIMEOUTS: dict[str, float] = {
-    "calendar": 180.0,
-    "fedwatch": 120.0,
-    "tradingview": 90.0,
-    "kitco": 90.0,
-    "twitter": 120.0,
-    "rss": 60.0,
+    "calendar": 90.0,
+    "fedwatch": 60.0,
+    "tradingview": 60.0,
+    "kitco": 60.0,
+    "twitter": 60.0,
+    "rss": 30.0,
 }
 
 
@@ -226,6 +226,31 @@ class ScraperRunner:
     async def _run_in_executor(self, fn, *args):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._executor, fn, *args)
+
+    def reset(self) -> None:
+        """Reset runner state and reinitialize thread pool executor for subsequent cycles."""
+        self._running = True
+        self._stop_requested = False
+        with self._scrapers_lock:
+            self._active_scrapers.clear()
+        try:
+            self._executor.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        from concurrent.futures import ThreadPoolExecutor
+
+        self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="scraper_runner")
+
+    async def __aenter__(self) -> "ScraperRunner":
+        self.reset()
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.stop()
+
+    async def refresh_calendar(self) -> dict:
+        """Public alias to refresh economic calendar data."""
+        return await self._fetch_calendar()
 
     def stop(self) -> None:
         """Shutdown thread pool executor and forcibly close all active scrapers."""

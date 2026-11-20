@@ -138,6 +138,9 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
                 res = await slave_adapter.submit_order(slave_req, **kwargs)
                 slave_ticket = res.get("ticket")
                 if res.get("success") and master_ticket is not None and slave_ticket is not None:
+                    if len(self._ticket_correlations) > 1000:
+                        for old_k in list(self._ticket_correlations.keys())[:500]:
+                            self._ticket_correlations.pop(old_k, None)
                     self._ticket_correlations.setdefault(int(master_ticket), {})[acc_id] = int(slave_ticket)
                 return acc_id, {
                     "success": res.get("success", False),

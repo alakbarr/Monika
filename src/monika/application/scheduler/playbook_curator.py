@@ -151,9 +151,8 @@ class PlaybookCurator:
                 raw_lessons.append(txt)
 
         if not raw_lessons:
-            # Generate baseline observations from trade characteristics
-            raw_lessons.append(f"Trend continuation entries aligned with D1 trend on {clean_sym}")
-            raw_lessons.append(f"Execution after liquidity sweep with minimum R:R of 1.5 on {clean_sym}")
+            logger.info(f"[{clean_sym}] No reflections found for winning trades; skipping playbook curation.")
+            return None
 
         # 3. Cluster and format lessons
         clustered = cluster_lessons_semantically(raw_lessons, similarity_threshold=0.25, min_cluster_size=1)
@@ -214,8 +213,8 @@ class PlaybookCurator:
                 author="playbook_curator",
             )
 
-            atomic_write_text(playbook_path, full_content, encoding="utf-8")
-            atomic_write_text(crystallized_path, full_content, encoding="utf-8")
+            await asyncio.to_thread(atomic_write_text, playbook_path, full_content, encoding="utf-8")
+            await asyncio.to_thread(atomic_write_text, crystallized_path, full_content, encoding="utf-8")
             logger.info(f"[{clean_sym}] Successfully curated playbook -> {playbook_path.name} (hash={blob_hash[:8]})")
 
             # Record adopted playbook in Harness Domain Experience Library

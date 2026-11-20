@@ -28,6 +28,7 @@ class PositionSupervisor:
         self._recovery_event = recovery_event
 
         self._running = False
+        self._stop_event = asyncio.Event()
         self._task: Optional[asyncio.Task] = None
         self._latest_positions: List[Dict[str, Any]] = []
         self._latest_account_info: Optional[Dict[str, Any]] = None
@@ -63,16 +64,17 @@ class PositionSupervisor:
             return
 
         try:
-            connected = await self.mt5_client.is_connected() if hasattr(self.mt5_client, "is_connected") else True
-            if not connected:
-                return
+            async with asyncio.timeout(10.0):
+                connected = await self.mt5_client.is_connected() if hasattr(self.mt5_client, "is_connected") else True
+                if not connected:
+                    return
 
-            positions = (
-                await self.mt5_client.get_open_positions() if hasattr(self.mt5_client, "get_open_positions") else []
-            )
-            account_info = (
-                await self.mt5_client.get_account_info() if hasattr(self.mt5_client, "get_account_info") else None
-            )
+                positions = (
+                    await self.mt5_client.get_open_positions() if hasattr(self.mt5_client, "get_open_positions") else []
+                )
+                account_info = (
+                    await self.mt5_client.get_account_info() if hasattr(self.mt5_client, "get_account_info") else None
+                )
 
             async with self._lock:
                 self._latest_positions = positions or []
@@ -111,13 +113,17 @@ class PositionSupervisor:
             except asyncio.TimeoutError:
                 logger.warning("[PositionSupervisor] Recovery barrier timed out after 180s; proceeding.")
         logger.info(f"[PositionSupervisor] Starting supervisor loop (interval={self.poll_interval}s)")
-        while self._running:
+        while self._running and not self._stop_event.is_set():
             await self.poll_once()
-            await asyncio.sleep(self.poll_interval)
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=self.poll_interval)
+            except asyncio.TimeoutError:
+                pass
 
     async def stop(self) -> None:
         """Gracefully stop background loop."""
         self._running = False
+        self._stop_event.set()
         if self._task and not self._task.done():
             self._task.cancel()
             try:

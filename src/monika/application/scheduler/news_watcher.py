@@ -337,6 +337,10 @@ class NewsWatcher:
                 except OSError:
                     pass
 
+    async def _save_persistent_state_async(self) -> None:
+        """Asynchronously offload persistent state write to a thread pool."""
+        await asyncio.to_thread(self._save_persistent_state)
+
     async def run_once(self) -> dict:
         """
         Mengecek berita terbaru, klasifikasi dampaknya, dan memicu re-analisis bila High Impact.
@@ -1010,14 +1014,7 @@ class NewsWatcher:
             logger.info("Breaking news: running emergency position check...")
             await self._position_guardian.check_and_protect(emergency=True)
         await self._tighten_sl_on_breaking_news(affected_symbols)
-        if remaining_wait > 0:
-            logger.info(
-                f"Breaking news settling window target: {target_settle.strftime('%H:%M:%S UTC')} "
-                f"(waiting {remaining_wait / 60:.1f}min)..."
-            )
-            await asyncio.sleep(remaining_wait)
-
-        # For targeted Stage 2 reruns, apply per-symbol cooldown:
+        # Apply per-symbol cooldown and reserve slots before waiting
         now = datetime.now(timezone.utc)
         symbols_to_reanalyze = []
         cooldown_updated = False
@@ -1040,8 +1037,27 @@ class NewsWatcher:
                         f"({elapsed_minutes:.0f}min < {self._min_reanalysis_interval_minutes}min cooldown)"
                     )
 
+        if not symbols_to_reanalyze:
+            logger.info("NewsWatcher: All affected symbols in cooldown. Skipping settling delay and rerun.")
+            return
+
         if cooldown_updated:
-            self._save_persistent_state()
+            await self._save_persistent_state_async()
+
+        if remaining_wait > 0:
+            logger.info(
+                f"Breaking news settling window target: {target_settle.strftime('%H:%M:%S UTC')} "
+                f"(waiting {remaining_wait / 60:.1f}min)..."
+            )
+            stop_evt = getattr(self, "_stop_event", None)
+            if stop_evt is not None:
+                try:
+                    await asyncio.wait_for(stop_evt.wait(), timeout=remaining_wait)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(remaining_wait)
 
         catalyst_summary = f"{high_items[0].title}: {high_items[0].summary}" if high_items else "Breaking news"
         affected_ccys = list(

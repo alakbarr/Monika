@@ -700,7 +700,8 @@ Monika/
 │       │   │   │   ├── position_synchronizer.py
 │       │   │   │   ├── reconciliation.py
 │       │   │   │   ├── risk_evaluator.py
-│       │   │   │   └── self_healing_executor.py
+│       │   │   │   ├── self_healing_executor.py
+│       │   │   │   └── submission_gateway.py
 │       │   │   ├── __init__.py
 │       │   │   ├── broker_registry.py
 │       │   │   ├── effect_gate.py
@@ -3278,7 +3279,8 @@ Monika/
 │   │   ├── FASE_2_AUDIT_REPORT.md
 │   │   ├── FASE_3_AUDIT_REPORT.md
 │   │   ├── FASE_4_AUDIT_REPORT.md
-│   │   └── FASE_5_AUDIT_REPORT.md
+│   │   ├── FASE_5_AUDIT_REPORT.md
+│   │   └── FASE_6_AUDIT_REPORT.md
 │   ├── designs/
 │   │   ├── ai_analysis_accuracy_pipeline.md
 │   │   ├── antigravity_bridge_acp_hardening.md
@@ -3401,4 +3403,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3049
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3051

@@ -552,7 +552,15 @@ class TrailingStopManager:
                 new_sl = None
 
         if new_sl is not None and self.execution_service is not None:
-            tracked = getattr(self.order_emulator, "tracked_positions", {}).get(pos.mt5_ticket)
+            tracked = None
+            if hasattr(self.order_emulator, "get_tracked_position"):
+                try:
+                    tracked = self.order_emulator.get_tracked_position(pos.mt5_ticket)
+                except Exception:
+                    pass
+            elif hasattr(self.order_emulator, "tracked_positions"):
+                tracked = getattr(self.order_emulator, "tracked_positions", {}).get(pos.mt5_ticket)
+
             if tracked and getattr(tracked, "is_modifying", False):
                 logger.debug(f"[TrailingStopManager] Ticket {pos.mt5_ticket} is being modified by emulator, skipping.")
                 return {}
@@ -578,6 +586,22 @@ class TrailingStopManager:
                 if ticket_lock is not None
                 else (emulator_lock if emulator_lock is not None else asyncio.Lock())
             ):
+                # Re-verify latest position SL under lock to prevent backwards move
+                freshest_sl = getattr(pos, "sl", None)
+                if tracked and hasattr(tracked, "current_sl") and tracked.current_sl is not None:
+                    freshest_sl = tracked.current_sl
+                if freshest_sl is not None:
+                    if pos.direction == "buy" and new_sl <= freshest_sl:
+                        logger.debug(
+                            f"[TrailingStopManager] Ticket {pos.mt5_ticket} BUY new SL {new_sl} <= freshest SL {freshest_sl}, skipping."
+                        )
+                        return {}
+                    elif pos.direction == "sell" and new_sl >= freshest_sl:
+                        logger.debug(
+                            f"[TrailingStopManager] Ticket {pos.mt5_ticket} SELL new SL {new_sl} >= freshest SL {freshest_sl}, skipping."
+                        )
+                        return {}
+
                 if tracked:
                     tracked.is_modifying = True
                 try:

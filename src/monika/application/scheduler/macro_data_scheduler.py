@@ -15,6 +15,7 @@ Fungsi:
 
 import asyncio
 import logging
+import weakref
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -28,7 +29,8 @@ class MacroDataScheduler:
     Background worker mandiri untuk me-refresh 11 sumber data makro & sentimen.
     """
 
-    _global_sync_locks: dict[Any, asyncio.Lock] = {}
+    _global_sync_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+    _default_lock: Optional[asyncio.Lock] = None
     FETCH_TIMEOUT_SECS: float = 120.0
 
     def _fmt_err(self, e: Exception) -> str:
@@ -45,7 +47,9 @@ class MacroDataScheduler:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            loop = None
+            if cls._default_lock is None:
+                cls._default_lock = asyncio.Lock()
+            return cls._default_lock
         if loop not in cls._global_sync_locks:
             cls._global_sync_locks[loop] = asyncio.Lock()
         return cls._global_sync_locks[loop]

@@ -1121,6 +1121,8 @@ class StrategySynthesisScheduler:
             generation=generation,
         )
         self.candidates.append(candidate)
+        if len(self.candidates) > 100:
+            self.candidates = self.candidates[-50:]
 
         # Dual-persist into DB SystemConfig and ActivityLog
         await self._persist_candidate(candidate)

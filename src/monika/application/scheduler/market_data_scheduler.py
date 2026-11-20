@@ -135,12 +135,17 @@ class MarketDataScheduler:
                     return
                 if target_symbols:
                     # 1. Fetch & Save OHLCV (M15, H1, H4, D1) for Tier-1 universe
-                    price_results = await self._mt5.fetch_and_save_all(
-                        sess,
-                        symbols=target_symbols,
-                        timeframes=self.timeframes,
-                        count=300,
-                    )
+                    try:
+                        async with asyncio.timeout(30.0):
+                            price_results = await self._mt5.fetch_and_save_all(
+                                sess,
+                                symbols=target_symbols,
+                                timeframes=self.timeframes,
+                                count=300,
+                            )
+                    except Exception as mt5_to_err:
+                        logger.warning(f"[MarketDataSync] OHLCV fetch timed out / failed: {mt5_to_err}")
+                        price_results = {}
                     summary["price_fetch"].update(price_results or {})
 
                     # Publish live TickPriceEvent for each synced symbol to EventBus
@@ -156,7 +161,8 @@ class MarketDataScheduler:
                     if bus and hasattr(self._mt5, "get_current_price"):
                         for sym in target_symbols:
                             try:
-                                quote = await self._mt5.get_current_price(sym)
+                                async with asyncio.timeout(10.0):
+                                    quote = await self._mt5.get_current_price(sym)
                                 if quote and isinstance(quote, dict):
                                     bid = float(quote.get("bid", 0.0) or 0.0)
                                     ask = float(quote.get("ask", 0.0) or 0.0)
@@ -238,7 +244,8 @@ class MarketDataScheduler:
                         if isinstance(b_inds, dict):
                             summary["indicators"].update(b_inds)
                             tier2_inds_total += sum(b_inds.values())
-                        await safe_commit(sess, label=f"tier2_d1_ind_{idx}")
+                        if session is None:
+                            await safe_commit(sess, label=f"tier2_d1_ind_{idx}")
                         await _safe_expunge_all(sess)
 
                     self._last_quant_d1_sync_slot = tier2_slot

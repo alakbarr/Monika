@@ -266,7 +266,7 @@ class AgentBuilderMixin:
                     if pos_count != _last_pos_count[0] or (now_m - _last_guardian_time[0]) >= 60.0:
                         _last_guardian_time[0] = now_m
                         _last_pos_count[0] = pos_count
-                        await guardian.check_and_protect()
+                        await guardian.check_and_protect(prefetched_positions=pos, prefetched_account=acct)
 
                 self.position_supervisor.register_evaluator(
                     "position_guardian",

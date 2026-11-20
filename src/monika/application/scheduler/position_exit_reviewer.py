@@ -1,9 +1,11 @@
 import asyncio
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
+import monika.core.primitives.clock as clock
 from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import AssetAnalysis, Position, PriceOHLCV, SystemConfig
 
@@ -67,6 +69,7 @@ class PositionExitReviewer:
 
         current_is_paper = bool(get_paper_trading_config(getattr(self, "settings", None)).get("enabled", True))
         results = []
+        now = clock.now()
         async with get_session() as session:
             raw_positions = (
                 (
@@ -83,26 +86,22 @@ class PositionExitReviewer:
                 if not isinstance(getattr(p, "is_paper", None), bool)
                 or getattr(p, "is_paper", None) == current_is_paper
             ]
-        if not open_positions:
-            return results
+            if not open_positions:
+                return results
 
-        now = datetime.now(timezone.utc)
-        async with get_session() as session:
             await self._cleanup_stale_review_markers(session, {p.id for p in open_positions})
 
-        for position in open_positions:
-            async with get_session() as session:
+            for position in open_positions:
                 last_review = await self._get_last_review_time(session, position.id)
-            if last_review and (now - last_review).total_seconds() < self._review_interval_hours * 3600:
-                # Sudah direview dalam interval ini (termasuk sebelum restart terakhir) — skip.
-                continue
-            try:
-                result = await self._review_single_position(position)
-                results.append(result)
-                async with get_session() as session:
+                if last_review and (now - last_review).total_seconds() < self._review_interval_hours * 3600:
+                    # Sudah direview dalam interval ini (termasuk sebelum restart terakhir) — skip.
+                    continue
+                try:
+                    result = await self._review_single_position(position)
+                    results.append(result)
                     await self._set_last_review_time(session, position.id, now)
-            except Exception as e:
-                logger.error(f"Position exit review failed for {position.symbol}: {e}")
+                except Exception as e:
+                    logger.error(f"Position exit review failed for {position.symbol}: {e}")
         return results
 
     async def _review_single_position(self, position: Position) -> dict:
@@ -261,21 +260,32 @@ class PositionExitReviewer:
                     else position.opened_at
                 )
                 holding_hours = (datetime.now(timezone.utc) - opened).total_seconds() / 3600
-            current_pnl_pct = 0
+            current_pnl_pct = 0.0
+            has_verified_pnl = False
             try:
-                if self._execution_service and self._execution_service.mt5:
-                    mt5_positions = await self._execution_service.mt5.get_open_positions()
+                cli = getattr(self._execution_service, "mt5_client", None) or getattr(
+                    self._execution_service, "mt5", None
+                )
+                if cli and hasattr(cli, "get_open_positions"):
+                    mt5_positions = await cli.get_open_positions()
                     for mp in mt5_positions:
-                        if mp["ticket"] == position.mt5_ticket:
-                            entry = position.entry_price or 1
-                            current = mp.get("price_current", entry)
-                            move = (current - entry) / entry * 100
-                            current_pnl_pct = move if position.direction == "buy" else -move
+                        mp_ticket = mp.get("ticket") if isinstance(mp, dict) else getattr(mp, "ticket", None)
+                        if mp_ticket == position.mt5_ticket:
+                            entry = float(position.entry_price or 0.0)
+                            current = float(
+                                (mp.get("price_current") if isinstance(mp, dict) else getattr(mp, "price_current", 0.0))
+                                or 0.0
+                            )
+                            if entry > 0.0 and current > 0.0 and math.isfinite(entry) and math.isfinite(current):
+                                move = (current - entry) / entry * 100.0
+                                current_pnl_pct = move if position.direction == "buy" else -move
+                                has_verified_pnl = True
                             break
             except Exception as e:
                 logger.debug(f"PnL check failed: {e}")
             should_auto_close = (
                 auto_close_enabled
+                and has_verified_pnl
                 and holding_hours >= min_holding_hours
                 and (current_pnl_pct >= 0 or abs(current_pnl_pct) < max_loss_pct)
             )

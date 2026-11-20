@@ -94,6 +94,25 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
         self.effect_gate = EffectGate()
         self.idempotency_guard = get_idempotency_guard()
 
+    async def aclose(self) -> None:
+        """Gracefully release broker adapter, rate throttler, and in-flight execution resources."""
+        import inspect
+
+        if hasattr(self, "broker_adapter") and hasattr(self.broker_adapter, "aclose"):
+            try:
+                res = self.broker_adapter.aclose()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as e:
+                logger.debug(f"[ExecutionService] Error closing broker_adapter: {e}")
+        if hasattr(self, "mt5") and hasattr(self.mt5, "disconnect"):
+            try:
+                res = self.mt5.disconnect()
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as e:
+                logger.debug(f"[ExecutionService] Error disconnecting MT5: {e}")
+
 
 __all__ = [
     "ExecutionResult",

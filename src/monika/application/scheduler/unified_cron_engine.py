@@ -625,10 +625,16 @@ class UnifiedCronEngine:
 
     def _tick_loop(self) -> None:
         """Main periodic evaluation loop with adaptive nearest-deadline timing."""
+        last_prune_time = time.time()
         while self._is_running:
+            self._wake_event.clear()
             try:
                 self.check_hung_jobs()
                 self._evaluate_due_jobs(async_dispatch=True)
+                now_m = time.time()
+                if (now_m - last_prune_time) >= 3600.0:
+                    last_prune_time = now_m
+                    self.prune_outbox()
             except Exception as exc:
                 logger.error(f"[UnifiedCronEngine] Error in tick loop: {exc}", exc_info=True)
 
@@ -640,7 +646,26 @@ class UnifiedCronEngine:
                 timeout = self.tick_interval_seconds
 
             self._wake_event.wait(timeout=timeout)
-            self._wake_event.clear()
+
+    def prune_outbox(self, max_age_seconds: float = 7 * 86400.0) -> int:
+        """Prune outbox messages older than max_age_seconds to prevent unbounded growth."""
+        cutoff = time.time() - max_age_seconds
+        with self._lock:
+            conn = self._get_connection()
+            try:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "DELETE FROM cron_outbox WHERE status IN ('sent', 'failed') AND created_at < ?",
+                    (cutoff,),
+                )
+                deleted = cursor.rowcount
+                conn.commit()
+                return deleted
+            except Exception as e:
+                logger.debug(f"[UnifiedCronEngine] Prune outbox notice: {e}")
+                return 0
+            finally:
+                conn.close()
 
     def _evaluate_due_jobs(self, async_dispatch: bool = False) -> None:
         """
@@ -666,7 +691,10 @@ class UnifiedCronEngine:
                     job = self._row_to_job(row)
                     # Advance next_run_at in DB before dispatching to eliminate duplicate runs
                     try:
-                        next_timestamp, _ = self.parse_schedule_expression(job.schedule_expression, from_timestamp=now)
+                        job_tzid = job.metadata.get("tzid", "UTC") if isinstance(job.metadata, dict) else "UTC"
+                        next_timestamp, _ = self.parse_schedule_expression(
+                            job.schedule_expression, from_timestamp=now, tzid=job_tzid
+                        )
                     except ValueError as parse_err:
                         logger.error(
                             f"[UnifiedCronEngine] Deactivating job '{job.job_id}': schedule expression '{job.schedule_expression}' cannot be parsed ({parse_err})."

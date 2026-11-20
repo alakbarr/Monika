@@ -52,8 +52,8 @@ class PositionGuardian:
         self.strategy = guardian_cfg.get("strategy", "alert_only")
         # Minutes before news to take action
         self.warning_minutes = guardian_cfg.get("warning_minutes", 30)
-        # Only act on events with impact level in this list
-        self.impact_levels = guardian_cfg.get("impact_levels", ["high"])
+        # Only act on events with impact level in this list (normalized to lowercase)
+        self.impact_levels = [str(x).strip().lower() for x in guardian_cfg.get("impact_levels", ["high"])]
         self._alerted_position_events: set[tuple[Any, Any]] = set()
         self._orphan_retries: dict[int, tuple[int, float]] = {}
         self._kill_switch_triggered: bool = False
@@ -215,11 +215,44 @@ class PositionGuardian:
                         pass
                 try:
                     cur_px = None
-                    mt5_cli = getattr(self, "mt5", None)
-                    if mt5_cli is not None and hasattr(mt5_cli, "get_current_price"):
-                        tick = await mt5_cli.get_current_price(pos.symbol)
-                        if tick:
-                            cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
+                    if prefetched_positions:
+                        for p_snap in prefetched_positions:
+                            p_ticket = (
+                                p_snap.get("ticket") if isinstance(p_snap, dict) else getattr(p_snap, "ticket", None)
+                            )
+                            if p_ticket == pos.mt5_ticket:
+                                cur_px = (
+                                    p_snap.get("price_current")
+                                    if isinstance(p_snap, dict)
+                                    else getattr(p_snap, "price_current", None)
+                                )
+                                break
+                    if cur_px is None and self.execution_service is not None:
+                        if hasattr(self.execution_service, "get_current_price"):
+                            try:
+                                tick = await self.execution_service.get_current_price(pos.symbol)
+                                if tick and isinstance(tick, dict):
+                                    cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
+                            except Exception:
+                                pass
+                        elif hasattr(self.execution_service, "mt5") and hasattr(
+                            self.execution_service.mt5, "get_current_price"
+                        ):
+                            try:
+                                tick = await self.execution_service.mt5.get_current_price(pos.symbol)
+                                if tick and isinstance(tick, dict):
+                                    cur_px = tick.get("bid") if pos.direction == "buy" else tick.get("ask")
+                            except Exception:
+                                pass
+                    if cur_px is None:
+                        try:
+                            from monika.application.services.market_snapshot_service import MarketSnapshotService
+
+                            snap = MarketSnapshotService.get_instance().get_snapshot(pos.symbol)
+                            if snap is not None:
+                                cur_px = snap.close
+                        except Exception:
+                            pass
 
                     threat = await self.evaluate_position_threat_with_jev(pos, current_price=cur_px)
                     if threat and (threat.get("sl_threat_level", 0) >= 3 or threat.get("adverse_momentum") is True):
@@ -344,39 +377,51 @@ class PositionGuardian:
                 f"[PositionGuardian] Tranche scale-out: Leg 1 closed for {runner_leg.symbol}. "
                 f"Moving Leg 2 (ticket={runner_leg.mt5_ticket}) SL to Breakeven {be_price}."
             )
-            try:
-                res = await self.execution_service.modify_position_sl_tp(
-                    ticket=runner_leg.mt5_ticket,
-                    sl=be_price,
-                    requested_by="position_guardian_tranche_scaleout",
-                )
-                if res and res.get("success"):
-                    runner_leg.sl = be_price
-                    session.add(
-                        ActivityLog(
-                            category="risk",
-                            description=(
-                                f"PositionGuardian tranche scale-out: Leg 1 closed. "
-                                f"Leg 2 {runner_leg.symbol} (ticket={runner_leg.mt5_ticket}) SL moved to BE {be_price}."
-                            ),
-                            actor="position_guardian",
-                        )
+            ticket_lock = None
+            if hasattr(self.execution_service, "get_ticket_lock"):
+                try:
+                    raw_lock = self.execution_service.get_ticket_lock(runner_leg.mt5_ticket)
+                    if hasattr(raw_lock, "__aenter__") and hasattr(raw_lock, "__aexit__"):
+                        ticket_lock = raw_lock
+                    elif asyncio.iscoroutine(raw_lock):
+                        raw_lock.close()
+                except Exception:
+                    pass
+
+            async with ticket_lock if ticket_lock is not None else asyncio.Lock():
+                try:
+                    res = await self.execution_service.modify_position_sl_tp(
+                        ticket=runner_leg.mt5_ticket,
+                        sl=be_price,
+                        requested_by="position_guardian_tranche_scaleout",
                     )
-                    await session.commit()
-
-                    try:
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                        await AgentNotifier().send_info(
-                            f"[TARGET] <b>Tranche Scale-Out: Leg 1 Closed</b>\n"
-                            f"Symbol: <b>{runner_leg.symbol}</b> | Ticket: <code>{runner_leg.mt5_ticket}</code>\n"
-                            f"SL moved to Breakeven: <code>{be_price}</code>\n"
-                            f"Leg 2 runner running risk-free with Trailing ATR active."
+                    if res and res.get("success"):
+                        runner_leg.sl = be_price
+                        session.add(
+                            ActivityLog(
+                                category="risk",
+                                description=(
+                                    f"PositionGuardian tranche scale-out: Leg 1 closed. "
+                                    f"Leg 2 {runner_leg.symbol} (ticket={runner_leg.mt5_ticket}) SL moved to BE {be_price}."
+                                ),
+                                actor="position_guardian",
+                            )
                         )
-                    except Exception as notif_err:
-                        logger.debug(f"Scale-out notification error: {notif_err}")
-            except Exception as mod_err:
-                logger.error(f"[PositionGuardian] Failed to move Leg 2 to BE: {mod_err}")
+                        await session.commit()
+
+                        try:
+                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+
+                            await AgentNotifier().send_info(
+                                f"[TARGET] <b>Tranche Scale-Out: Leg 1 Closed</b>\n"
+                                f"Symbol: <b>{runner_leg.symbol}</b> | Ticket: <code>{runner_leg.mt5_ticket}</code>\n"
+                                f"SL moved to Breakeven: <code>{be_price}</code>\n"
+                                f"Leg 2 runner running risk-free with Trailing ATR active."
+                            )
+                        except Exception as notif_err:
+                            logger.debug(f"Scale-out notification error: {notif_err}")
+                except Exception as mod_err:
+                    logger.error(f"[PositionGuardian] Failed to move Leg 2 to BE: {mod_err}")
 
     async def _protect_position(
         self,
@@ -419,7 +464,7 @@ class PositionGuardian:
                         requested_by="position_guardian",
                         reason=f"Pre-news close: {event.event_name}",
                     )
-                    if isinstance(close_res, dict) and close_res.get("success", True):
+                    if isinstance(close_res, dict) and close_res.get("success", False):
                         action_type = "closed"
                         if len(self._alerted_position_events) > 500:
                             for k in list(self._alerted_position_events)[: len(self._alerted_position_events) - 250]:
@@ -851,10 +896,7 @@ class PositionGuardian:
             except Exception as mod_err:
                 logger.warning(f"[PositionGuardian] Defensive SL tighten failed for {position.symbol}: {mod_err}")
             return
-        mt5_cli = getattr(self, "mt5", None)
-        if mt5_cli is not None and hasattr(mt5_cli, "modify_position"):
-            try:
-                await mt5_cli.modify_position(position.mt5_ticket, sl=entry_px, tp=getattr(position, "tp", None))
-                actions_taken.append({"symbol": position.symbol, "action": "defensive_sl_tighten", "sl": entry_px})
-            except Exception as mod_err:
-                logger.warning(f"[PositionGuardian] Defensive SL tighten failed for {position.symbol}: {mod_err}")
+        logger.warning(
+            f"[PositionGuardian] ExecutionService missing or lacks modify_position_sl_tp; "
+            f"failing closed for defensive SL tighten on {position.symbol} (ticket {position.mt5_ticket})."
+        )

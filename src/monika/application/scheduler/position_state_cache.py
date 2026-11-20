@@ -33,6 +33,7 @@ class ActivePositionStateCache:
         self._last_refresh_mono: float = 0.0
         self._last_positions_refresh_mono: float = 0.0
         self._last_kill_refresh_mono: float = 0.0
+        self._generation: int = 0
         self._lock: asyncio.Lock = asyncio.Lock()
 
     @staticmethod
@@ -40,6 +41,21 @@ class ActivePositionStateCache:
         from monika.domain.market.instrument_identity import canonical_tick_symbol
 
         return canonical_tick_symbol(symbol)
+
+    @property
+    def generation(self) -> int:
+        """Atomic generation counter bumped on each state mutation."""
+        return self._generation
+
+    def is_positions_fresh(self, now_mono: Optional[float] = None) -> bool:
+        """Returns True if position snapshot was refreshed within ttl_seconds."""
+        now = now_mono if now_mono is not None else time.monotonic()
+        return self._last_positions_refresh_mono > 0.0 and (now - self._last_positions_refresh_mono) < self.ttl_seconds
+
+    def is_kill_fresh(self, now_mono: Optional[float] = None) -> bool:
+        """Returns True if kill-switch state was refreshed within ttl_seconds."""
+        now = now_mono if now_mono is not None else time.monotonic()
+        return self._last_kill_refresh_mono > 0.0 and (now - self._last_kill_refresh_mono) < self.ttl_seconds
 
     def is_fresh(self, now_mono: Optional[float] = None) -> bool:
         """Returns True if cache was refreshed within ttl_seconds."""
@@ -49,39 +65,46 @@ class ActivePositionStateCache:
     def invalidate(self) -> None:
         """Force the cache to be considered stale immediately."""
         self._last_refresh_mono = 0.0
+        self._last_positions_refresh_mono = 0.0
+        self._last_kill_refresh_mono = 0.0
+        self._generation += 1
 
     def mark_symbol_open(self, symbol: str) -> None:
         """Record a symbol as having an active position."""
         norm = self._normalize(symbol)
         if norm:
             self._open_symbols.add(norm)
+            self._generation += 1
 
     def mark_symbol_closed(self, symbol: str) -> None:
         """Remove a symbol from open and orphan tracking."""
         norm = self._normalize(symbol)
         self._open_symbols.discard(norm)
         self._orphan_symbols.discard(norm)
+        self._generation += 1
 
     def update_snapshot(
         self,
-        open_symbols: Set[str],
+        open_symbols: Optional[Set[str]] = None,
         orphan_symbols: Optional[Set[str]] = None,
         kill_switch_active: Optional[bool] = None,
         disk_kill_active: Optional[bool] = None,
     ) -> None:
         """Synchronously update the snapshot from an external authoritative source (e.g., PositionSupervisor)."""
-        self._open_symbols = {self._normalize(s) for s in open_symbols if s}
+        now = time.monotonic()
+        if open_symbols is not None:
+            self._open_symbols = {self._normalize(s) for s in open_symbols if s}
+            self._last_positions_refresh_mono = now
         if orphan_symbols is not None:
             self._orphan_symbols = {self._normalize(s) for s in orphan_symbols if s}
         if kill_switch_active is not None:
             self._kill_switch_active = bool(kill_switch_active)
+            self._last_kill_refresh_mono = now
         if disk_kill_active is not None:
             self._disk_kill_active = bool(disk_kill_active)
-        now = time.monotonic()
-        self._last_positions_refresh_mono = now
-        if kill_switch_active is not None or disk_kill_active is not None:
             self._last_kill_refresh_mono = now
         self._last_refresh_mono = now
+        self._generation += 1
 
     @property
     def kill_switch_active(self) -> bool:
@@ -199,6 +222,7 @@ class ActivePositionStateCache:
                 self._last_positions_refresh_mono = now
                 self._last_kill_refresh_mono = now
                 self._last_refresh_mono = now
+                self._generation += 1
             except Exception as e:
                 logger.warning(f"[ActivePositionStateCache] Refresh failed (failing closed): {e}")
                 self._last_refresh_mono = 0.0

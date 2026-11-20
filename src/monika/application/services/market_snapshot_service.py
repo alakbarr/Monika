@@ -105,6 +105,12 @@ class MarketSnapshotService:
             updated_at=time.monotonic(),
         )
         with self._access_lock:
+            if len(self._snapshots) > 200:
+                to_del = [k for k, v in self._snapshots.items() if not v.is_fresh(300.0)]
+                if not to_del:
+                    to_del = list(self._snapshots.keys())[:50]
+                for k in to_del:
+                    self._snapshots.pop(k, None)
             self._snapshots[(sym, tf)] = snap
         return snap
 

@@ -190,6 +190,8 @@ class PostReleaseAnalyzer:
         # Mark all as processed immediately to prevent re-triggering
         for event in new_events:
             self._processed_events.add(event.id)
+        if len(self._processed_events) > 500:
+            self._processed_events = set(list(self._processed_events)[-250:])
 
         # Determine affected symbols (efficient: only affected currencies)
         affected_currencies = set()

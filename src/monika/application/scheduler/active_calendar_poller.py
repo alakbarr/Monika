@@ -30,6 +30,11 @@ class ActiveCalendarPoller:
     async def start(self):
         self.running = True
         logger.info("ActiveCalendarPoller started. Monitoring schedule every 30s.")
+        try:
+            await self.ensure_calendar_freshness()
+        except Exception as e:
+            logger.warning(f"[ActiveCalendarPoller] Startup freshness check non-fatal: {e}")
+
         while self.running:
             try:
                 await self._check_schedule()
@@ -336,6 +341,8 @@ class ActiveCalendarPoller:
             res = await session.execute(select(func.max(EconomicCalendar.fetched_at)))
             max_fetched = res.scalar()
             now = datetime.now(timezone.utc)
+            if max_fetched is not None and max_fetched.tzinfo is None:
+                max_fetched = max_fetched.replace(tzinfo=timezone.utc)
             if not max_fetched or (now - max_fetched).total_seconds() > max_age_hours * 3600:
                 logger.info(
                     f"[ActiveCalendarPoller] Calendar data is older than {max_age_hours}h. Proactively refreshing..."
@@ -343,7 +350,10 @@ class ActiveCalendarPoller:
                 from monika.application.scheduler.scraper_runner import ScraperRunner
 
                 runner = ScraperRunner(settings=self.settings)
-                res_dict = await runner._fetch_calendar()
-                logger.info(f"[ActiveCalendarPoller] Proactively refreshed calendar: {res_dict}")
-                return True
+                try:
+                    res_dict = await runner.refresh_calendar()
+                    logger.info(f"[ActiveCalendarPoller] Proactively refreshed calendar: {res_dict}")
+                    return True
+                finally:
+                    runner.stop()
         return False

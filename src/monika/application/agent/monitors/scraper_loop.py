@@ -24,7 +24,6 @@ async def run_scraper_loop(agent: Any) -> None:
 
     min_interval_minutes = agent.settings.get("scraping", {}).get("min_interval_minutes", 45)
     cycle_count = 0
-    persistent_runner = ScraperRunner(agent.settings)
 
     while not agent.shutdown_event.is_set():
         try:
@@ -53,14 +52,14 @@ async def run_scraper_loop(agent: Any) -> None:
                         pass
 
             if not skip_scrape:
-                persistent_runner.settings = agent.settings
-                agent._active_scraper_runner = persistent_runner
+                runner = ScraperRunner(agent.settings)
+                agent._active_scraper_runner = runner
                 try:
-                    await asyncio.wait_for(persistent_runner.run_all(), timeout=210.0)
+                    await asyncio.wait_for(runner.run_all(), timeout=360.0)
                 except asyncio.TimeoutError:
-                    logger.error("[ScraperLoop] ScraperRunner.run_all() timed out after 210s")
+                    logger.error("[ScraperLoop] ScraperRunner.run_all() timed out after 360s")
                 finally:
-                    persistent_runner.stop()
+                    runner.stop()
                     agent._active_scraper_runner = None
                     try:
                         from monika.infrastructure.data_ingestion.scrapers.profile_reaper import (

@@ -108,11 +108,12 @@ class MarketIntelService:
         currencies: Optional[List[str]] = None,
         impact_levels: Optional[List[str]] = None,
         limit: int = 20,
+        as_of: Optional[Any] = None,
     ) -> List[EconomicEventDTO]:
         """Fetch upcoming economic calendar news events as detached DTOs."""
-        from monika.core.clock import clock
+        import monika.core.primitives.clock as clock
 
-        now = clock.now()
+        now = as_of or clock.now()
         stmt = select(EconomicCalendar).where(EconomicCalendar.event_time >= now)
         if currencies:
             upper_curr = [c.upper() for c in currencies]

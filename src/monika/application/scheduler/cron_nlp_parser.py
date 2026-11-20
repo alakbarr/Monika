@@ -128,6 +128,8 @@ def parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], s
                 h += 12
             elif ("pagi" in raw or "am" in raw) and h == 12:
                 h = 0
+            if not (0 <= h <= 23 and 0 <= m <= 59):
+                return None, None, f"Invalid time {h:02d}:{m:02d} in schedule expression: '{text}'"
 
             # Convert to UTC
             utc_h = (h - tz_offset_hours) % 24
@@ -142,12 +144,16 @@ def parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], s
     sec_match = re.search(r"(?:every|setiap|tiap)\s+(\d+)\s*(?:seconds?|secs?|detik|s)", raw)
     if sec_match:
         val = float(sec_match.group(1))
+        if val <= 0:
+            return None, None, "Interval seconds must be > 0"
         return None, val, f"Every {int(val)} seconds"
 
     # 5. Minute intervals ("every X minutes" or "setiap X menit")
     min_match = re.search(r"(?:every|setiap|tiap)\s+(\d+)\s*(?:minutes?|mins?|menit|m)", raw)
     if min_match:
         mins = int(min_match.group(1))
+        if mins <= 0:
+            return None, None, "Interval minutes must be > 0"
         if mins in {1, 2, 3, 5, 10, 15, 20, 30}:
             return f"*/{mins} * * * *", None, f"Every {mins} minutes"
         else:
@@ -160,6 +166,8 @@ def parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], s
     hour_match = re.search(r"(?:every|setiap|tiap)\s+(\d+)\s*(?:hours?|hrs?|jam|h)", raw)
     if hour_match:
         hrs = int(hour_match.group(1))
+        if hrs <= 0:
+            return None, None, "Interval hours must be > 0"
         if hrs in {1, 2, 3, 4, 6, 8, 12}:
             return f"0 */{hrs} * * *", None, f"Every {hrs} hours"
         else:
@@ -179,6 +187,8 @@ def parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], s
             h += 12
         elif ("pagi" in raw or "am" in raw) and h == 12:
             h = 0
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            return None, None, f"Invalid time {h:02d}:{m:02d} in schedule expression: '{text}'"
         utc_h = (h - tz_offset_hours) % 24
         return f"{m} {utc_h} * * *", None, f"Daily at {h:02d}:{m:02d} {tz_name} ({utc_h:02d}:{m:02d} UTC)"
 
@@ -189,6 +199,8 @@ def parse_natural_schedule(text: str) -> Tuple[Optional[str], Optional[float], s
         m = int(weekday_time_match.group(2) or 0)
         if ("sore" in raw or "malam" in raw or "pm" in raw) and h < 12:
             h += 12
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            return None, None, f"Invalid time {h:02d}:{m:02d} in schedule expression: '{text}'"
         utc_h = (h - tz_offset_hours) % 24
         return f"{m} {utc_h} * * 1-5", None, f"Every weekday at {h:02d}:{m:02d} {tz_name} ({utc_h:02d}:{m:02d} UTC)"
 
