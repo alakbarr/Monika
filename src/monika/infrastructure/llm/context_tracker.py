@@ -13,10 +13,11 @@ Addresses Open Question 5:
 """
 
 import logging
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from monika.infrastructure.llm.model_capabilities import MODEL_CAPABILITIES, get_capabilities
+from monika.infrastructure.providers.capabilities import MODEL_CAPABILITIES, get_model_capabilities as get_capabilities
 
 logger = logging.getLogger("TradingAgent.Utils.ContextTracker")
 
@@ -58,6 +59,8 @@ class ContextTracker:
         self.cached_tokens: int = 0
         self.last_turn_context_tokens: int = 0
         self.spans: List[TokenSpan] = []
+        self._total_spans: int = 0
+        self._lock = threading.RLock()
 
     @property
     def max_context_window(self) -> int:
@@ -79,27 +82,31 @@ class ContextTracker:
         out = max(0, int(output_tokens or 0))
         cache = max(0, int(cached_tokens or 0))
 
-        if model:
-            self.current_model = model
+        with self._lock:
+            if model:
+                self.current_model = model
 
-        self.input_tokens += inp
-        self.output_tokens += out
-        self.cached_tokens += cache
+            self.input_tokens += inp
+            self.output_tokens += out
+            self.cached_tokens += cache
 
-        if current_turn_tokens is not None and current_turn_tokens > 0:
-            self.last_turn_context_tokens = current_turn_tokens
-        else:
-            self.last_turn_context_tokens = inp + out
+            if current_turn_tokens is not None and current_turn_tokens > 0:
+                self.last_turn_context_tokens = current_turn_tokens
+            else:
+                self.last_turn_context_tokens = inp + out
 
-        self.spans.append(
-            TokenSpan(
-                step=step,
-                input_tokens=inp,
-                output_tokens=out,
-                cached_tokens=cache,
-                model=self.current_model,
+            self.spans.append(
+                TokenSpan(
+                    step=step,
+                    input_tokens=inp,
+                    output_tokens=out,
+                    cached_tokens=cache,
+                    model=self.current_model,
+                )
             )
-        )
+            if len(self.spans) > 1000:
+                self.spans = self.spans[-1000:]
+            self._total_spans += 1
 
     def get_used_tokens(self) -> int:
         """Current total tokens accumulated in the active cycle."""
@@ -129,31 +136,34 @@ class ContextTracker:
 
     def reset(self, cycle_id: Optional[str] = None, model: Optional[str] = None) -> None:
         """Reset accumulator for a new cycle or conversation."""
-        self.current_cycle_id = cycle_id
-        if model:
-            self.current_model = model
-        self.input_tokens = 0
-        self.output_tokens = 0
-        self.cached_tokens = 0
-        self.last_turn_context_tokens = 0
-        self.spans.clear()
+        with self._lock:
+            self.current_cycle_id = cycle_id
+            if model:
+                self.current_model = model
+            self.input_tokens = 0
+            self.output_tokens = 0
+            self.cached_tokens = 0
+            self.last_turn_context_tokens = 0
+            self.spans.clear()
+            self._total_spans = 0
 
     def get_summary(self) -> Dict[str, Any]:
         """Comprehensive snapshot dictionary for dashboard status bars and metrics."""
-        return {
-            "cycle_id": self.current_cycle_id,
-            "model": self.current_model,
-            "input_tokens": self.input_tokens,
-            "output_tokens": self.output_tokens,
-            "cached_tokens": self.cached_tokens,
-            "used_tokens": self.get_used_tokens(),
-            "last_turn_context_tokens": self.last_turn_context_tokens,
-            "max_context_window": self.max_context_window,
-            "utilization_ratio": round(self.get_utilization_ratio(), 4),
-            "utilization_pct": round(self.get_utilization_ratio() * 100.0, 1),
-            "cache_hit_rate": round(self.get_cache_hit_rate(), 1),
-            "span_count": len(self.spans),
-        }
+        with self._lock:
+            return {
+                "cycle_id": self.current_cycle_id,
+                "model": self.current_model,
+                "input_tokens": self.input_tokens,
+                "output_tokens": self.output_tokens,
+                "cached_tokens": self.cached_tokens,
+                "used_tokens": self.get_used_tokens(),
+                "last_turn_context_tokens": self.last_turn_context_tokens,
+                "max_context_window": self.max_context_window,
+                "utilization_ratio": round(self.get_utilization_ratio(), 4),
+                "utilization_pct": round(self.get_utilization_ratio() * 100.0, 1),
+                "cache_hit_rate": round(self.get_cache_hit_rate(), 1),
+                "span_count": self._total_spans,
+            }
 
 
 # Global singleton instance for easy cross-module access

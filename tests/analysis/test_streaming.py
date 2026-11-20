@@ -9,7 +9,7 @@ import json
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from monika.infrastructure.api.streaming import (
+from monika.infrastructure.llm.rate_limiting.streaming import (
     consume_sse_stream,
     StreamConfig,
     StreamResult,

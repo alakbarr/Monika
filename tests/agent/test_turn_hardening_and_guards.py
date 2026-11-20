@@ -45,7 +45,7 @@ from monika.infrastructure.credentials.credential_pool import (
     CredentialStatus,
     KeyHealth,
 )
-from monika.infrastructure.llm.prompt_caching import PromptCacheManager
+from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
 from monika.infrastructure.providers.capabilities import get_model_capabilities
 
 
@@ -399,37 +399,52 @@ def test_capabilities_modern_models():
 
 
 def test_prompt_caching_4breakpoint():
-    sys_prompt = "You are Monika Trading Agent.\n---\nMarket session: LONDON. Open positions: 2."
-    tools = [{"name": "get_quote"}, {"name": "place_order"}]
+    mgr = CacheBreakpointManager()
     messages = [
         {"role": "user", "content": "Analyze GBPUSD."},
         {"role": "assistant", "content": "Checking market structure."},
+        {
+            "role": "assistant",
+            "content": "Calling tool",
+            "tool_calls": [{"id": "c1", "function": {"name": "get_quote"}}],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "1.2750"},
         {"role": "user", "content": "Also check EURUSD."},
     ]
 
-    # Test main agent cache (1h TTL)
-    sys_blocks, cached_tools, cached_msgs = PromptCacheManager.apply_4breakpoint_cache(
-        system_prompt=sys_prompt,
-        tools=tools,
-        messages=messages,
-        is_subagent=False,
+    # Main agent cache uses 1h TTL without exceeding Anthropic's 4-breakpoint budget
+    sys_blocks = mgr.wrap_system_tiers(
+        tier1_immutable="You are Monika Trading Agent.",
+        tier2_session_stable="Tools: get_quote, place_order.",
+        tier3_cycle_stable="Market session: LONDON. Open positions: 2.",
+        ttl="1h",
     )
+    cached_msgs = mgr.apply_to_messages(messages=messages, ttl="1h")
 
     assert len(sys_blocks) == 2
     assert sys_blocks[0]["cache_control"]["ttl"] == "1h"
-    assert cached_tools[-1]["cache_control"]["ttl"] == "1h"
-    # Check that messages received cache control
-    assert "cache_control" in cached_msgs[-1]["content"][-1]
+    assert sys_blocks[1]["cache_control"]["ttl"] == "1h"
+    msg_bp_ttls = [
+        b["cache_control"]["ttl"]
+        for m in cached_msgs
+        if isinstance(m.get("content"), list)
+        for b in m["content"]
+        if isinstance(b, dict) and "cache_control" in b
+    ]
+    assert msg_bp_ttls == ["1h"]
 
-    # Test subagent TTL demotion (5m TTL)
-    sub_blocks, sub_tools, _ = PromptCacheManager.apply_4breakpoint_cache(
-        system_prompt="Short worker prompt",
-        tools=tools,
-        messages=messages,
-        is_subagent=True,
-    )
+    # Subagent TTL demotion uses 5m TTL
+    sub_blocks = mgr.wrap_system_tiers(tier1_immutable="Short worker prompt", ttl="5m")
+    sub_msgs = mgr.apply_to_messages(messages=messages, ttl="5m")
     assert sub_blocks[-1]["cache_control"]["ttl"] == "5m"
-    assert sub_tools[-1]["cache_control"]["ttl"] == "5m"
+    sub_msg_ttls = [
+        b["cache_control"]["ttl"]
+        for m in sub_msgs
+        if isinstance(m.get("content"), list)
+        for b in m["content"]
+        if isinstance(b, dict) and "cache_control" in b
+    ]
+    assert sub_msg_ttls == ["5m"]
 
 
 # ==============================================================================

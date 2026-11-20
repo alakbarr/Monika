@@ -245,10 +245,12 @@ class CacheWarmer:
                 )
                 res = warm_coro_fn()
                 if asyncio.iscoroutine(res):
-                    await res
+                    async with asyncio.timeout(30.0):
+                        await res
                 self._last_warmed_at[session_id] = time.time()
             except asyncio.CancelledError:
                 logger.debug(f"[CacheWarmer] Scheduled warm cancelled for session '{session_id}'")
+                raise
             except Exception as e:
                 logger.warning(f"[CacheWarmer] Cache warming execution failed for session '{session_id}': {e}")
             finally:

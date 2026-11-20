@@ -23,7 +23,7 @@ from monika.infrastructure.database.fts5_cjk import Fts5SessionSearch
 
 from monika.infrastructure.database.session_lifecycle import SessionLifecycleManager
 from monika.infrastructure.database.repair_ledger import RepairLedger
-from monika.infrastructure.providers.trajectory_compressor import TrajectoryCompressor
+from monika.application.agent.harness.context_compressor import TrajectoryCompressor
 
 
 @pytest.fixture
@@ -209,8 +209,9 @@ def test_trajectory_compressor_boundary_snapping_and_watermark():
     assert len(tool_msg["content"]) < 300
     assert "truncated" in tool_msg["content"]
 
-    # Intermediate summary notice should be injected
-    assert any("[Context Compaction Notice" in m.get("content", "") for m in compressed)
-
-    # Tail watermark should be attached to the start of tail
-    assert any(m.get("_tail_watermark") is True for m in compressed)
+    # Intermediate summary notice should be injected cleanly as user role (no mid-history system role or wire leak)
+    notices = [m for m in compressed if "[Context Compaction Notice" in m.get("content", "")]
+    assert len(notices) == 1
+    assert notices[0]["role"] == "user"
+    assert all("_tail_watermark" not in m for m in compressed)
+    assert compressor.last_tail_start_index > 0

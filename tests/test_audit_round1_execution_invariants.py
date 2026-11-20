@@ -15,7 +15,6 @@ from unittest.mock import AsyncMock, patch, MagicMock
 from monika.infrastructure.database.models import BacktestTrade, PaperTradeRecord, CandidateLesson, SystemConfig
 from monika.application.backtest.outcome_evaluator import OutcomeEvaluator
 from monika.application.backtest.walk_forward_engine import WalkForwardEngine, WalkForwardFold, WalkForwardResult
-from monika.infrastructure.llm.prompt_ab_test import PromptABTest
 from monika.application.analysis.arbitration.signal_arbitrator import SignalArbitrator, ArbitrationResult
 from monika.application.analytics.performance_reviewer import evaluate_candidate_lessons
 
@@ -153,67 +152,6 @@ async def test_walk_forward_engine_run_and_wfe_calculation():
         md_rep = engine.generate_markdown_report(result)
         assert "# Walk-Forward Optimization (WFO) Report" in md_rep
         assert "Overall Walk-Forward Efficiency (WFE)" in md_rep
-
-
-# ============================================================================
-# P2-3 (AX6-04): Bayesian Thompson Sampling Multi-Armed Bandit
-# ============================================================================
-
-
-@pytest.mark.asyncio
-async def test_prompt_ab_test_thompson_sampling_bandit():
-    """Verify PromptABTest dynamically updates Beta posteriors and samples optimal variant via Thompson Sampling."""
-    test = PromptABTest(test_name="system_prompt_v2", min_warmup_samples=5)
-    mock_session = create_mock_async_session()
-
-    # 1. Warmup behavior (samples < 5) -> fallback heuristic
-    mock_exec_none = MagicMock()
-    mock_exec_none.scalar_one_or_none.return_value = None
-    mock_session.execute.return_value = mock_exec_none
-
-    var = await test.get_variant_bandit(mock_session)
-    assert var in ("A", "B")
-
-    # 2. Record multiple wins for variant B, and losses for variant A
-    stored_mab_state = {
-        "A": {"alpha": 1.0, "beta": 1.0, "count": 0, "total_pnl": 0.0},
-        "B": {"alpha": 1.0, "beta": 1.0, "count": 0, "total_pnl": 0.0},
-    }
-
-    def mock_exec_side_effect(stmt):
-        m = MagicMock()
-        params = list(getattr(stmt.compile(), "params", {}).values())
-        if any("mab_bandit" in str(p) for p in params):
-            m.scalar_one_or_none.return_value = SystemConfig(
-                key="mab_bandit_system_prompt_v2", value=json.dumps(stored_mab_state)
-            )
-        else:
-            m.scalar_one_or_none.return_value = None
-        return m
-
-    mock_session.execute.side_effect = mock_exec_side_effect
-
-    # Record 8 wins for B (pnl +1.5%)
-    for _ in range(8):
-        await test.record_outcome(mock_session, variant="B", outcome="win", pnl_pct=1.5)
-        # Manually emulate DB persistence
-        stored_mab_state["B"]["alpha"] += 1.0
-        stored_mab_state["B"]["count"] += 1
-        stored_mab_state["B"]["total_pnl"] += 1.5
-
-    # Record 8 losses for A (pnl -1.0%)
-    for _ in range(8):
-        await test.record_outcome(mock_session, variant="A", outcome="loss", pnl_pct=-1.0)
-        stored_mab_state["A"]["beta"] += 1.0
-        stored_mab_state["A"]["count"] += 1
-        stored_mab_state["A"]["total_pnl"] -= 1.0
-
-    state = await test.get_bandit_state(mock_session)
-    assert state["B"]["expected_win_rate"] > state["A"]["expected_win_rate"]
-
-    # Thompson Sampling should now predominantly sample 'B' due to high Beta(9, 1) vs Beta(1, 9)
-    samples = [await test.get_variant_bandit(mock_session) for _ in range(20)]
-    assert samples.count("B") >= 18
 
 
 # ============================================================================

@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from monika.infrastructure.llm.context_tracker import ContextTracker
-from monika.infrastructure.llm.prompt_caching import PromptCacheTracker
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.openai_provider import OpenAIProvider
 from monika.infrastructure.providers.anthropic_provider import AnthropicProvider
@@ -29,19 +28,6 @@ def test_context_tracker_hit_rate_invariant_no_double_counting():
     tracker.reset()
     tracker.record_usage(input_tokens=10000, output_tokens=1000, cached_tokens=10000)
     assert pytest.approx(tracker.get_cache_hit_rate(), 0.01) == 100.0
-
-
-def test_prompt_cache_tracker_hit_rate_invariant_no_double_counting():
-    """Invariant: total_input_tokens represents total prompt tokens.
-    Hit rate must be total_cache_read_tokens / total_input_tokens (0.0 to 1.0)."""
-    tracker = PromptCacheTracker()
-
-    tracker.record_turn(model_name="claude-3-5-sonnet", input_tokens=10000, cached_tokens=5000)
-    assert pytest.approx(tracker.get_hit_rate(), 0.001) == 0.50
-
-    tracker = PromptCacheTracker()
-    tracker.record_turn(model_name="claude-3-5-sonnet", input_tokens=10000, cached_tokens=10000)
-    assert pytest.approx(tracker.get_hit_rate(), 0.001) == 1.00
 
 
 def test_deepseek_miss_tokens_not_mapped_to_cache_creation():

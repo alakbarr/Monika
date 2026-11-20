@@ -701,7 +701,7 @@ def test_llm_factory_and_registry_openrouter_routing(monkeypatch):
     monkeypatch.setenv("TYPESAFE_API_KEY", "typesafe_secret_123")
     monkeypatch.setenv("OPENROUTER_API_KEY", "openrouter_secret_456")
 
-    from monika.infrastructure.api.credential_pool import get_credential_pool
+    from monika.infrastructure.credentials.credential_pool import get_credential_pool
 
     pool = get_credential_pool()
     pool._pools.clear()

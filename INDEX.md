@@ -119,7 +119,6 @@
 - [`src/monika/application/skills`](#folder-srcmonikaapplicationskills)
 - [`src/monika/application/validation`](#folder-srcmonikaapplicationvalidation)
 - [`src/monika/infrastructure`](#folder-srcmonikainfrastructure)
-- [`src/monika/infrastructure/api`](#folder-srcmonikainfrastructureapi)
 - [`src/monika/infrastructure/auth`](#folder-srcmonikainfrastructureauth)
 - [`src/monika/infrastructure/brokers`](#folder-srcmonikainfrastructurebrokers)
 - [`src/monika/infrastructure/brokers/ea_bridge`](#folder-srcmonikainfrastructurebrokerseabridge)
@@ -4448,6 +4447,12 @@
     - `async summarize_with_replay_prefix(head: List[dict], middle: List[dict], client: Optional[Any], ...) -> str` - *Phase 3 (Optimized): Replay-Prefix KV-Cache Preserving Summarization.*
     - `async compress(messages: List[dict], max_context_chars: int, tail_turns: int, ...) -> List[dict]` - *Phase 4: Assembly.*
     - `async recover_from_overflow_4stage(messages: List[dict], max_context_chars: int, primary_client: Optional[Any], ...) -> Tuple[List[dict], int]` - *Execute deterministic 4-stage context overflow recovery until within `max_context_chars`:*
+  - `class ContextCompressorRuntime`: Manages process singleton ContextCompressor instance.
+    - `get(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`
+    - `reset() -> None`
+  - `class TrajectoryCompressor`: Multi-turn transcript compressor with boundary snapping and clean wire output.
+    - `__init__(max_tool_output_chars: int, preserve_recent_turns: int, summarize_intermediate_threshold: int)`
+    - `compress_trajectory(messages: List[Dict[str, Any]], target_max_messages: Optional[int]) -> List[Dict[str, Any]]` - *Compress transcript while preserving head anchors and atomic recent turns.*
 - **Top-Level Functions**:
   - `infer_compression_profile(messages: Optional[List[dict]]) -> str`: Infer whether message history belongs to 'trading' or 'general_coding_research'.
   - `normalize_compression_profile(domain_profile: Optional[str], messages: Optional[List[dict]]) -> str`: Normalize runtime domain_profile onto canonical 'trading' or 'general_coding_research'.
@@ -4456,6 +4461,8 @@
   - `prune_tool_result_content(text: str, threshold_chars: int, head_chars: int, ...) -> str`: Deterministic head/tail code-point-safe pruning for individual oversized tool outputs.
   - `prune_oversized_tool_results(messages: List[dict], threshold_chars: int, head_chars: int, ...) -> List[dict]`: Scans conversation messages and deterministically prunes tool results that exceed threshold_chars
   - `offload_historical_charts(messages: List[dict], retain_recent_turns: int) -> List[dict]`: Strips heavy base64 image / chart payloads from turns older than `retain_recent_turns`
+  - `get_context_compressor(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`: Return process singleton or configured ContextCompressor instance.
+  - `async compress_context(messages: List[Dict[str, Any]], max_context_chars: int, tail_turns: int, ...) -> List[Dict[str, Any]]`: Convenience function to compress messages list using canonical ContextCompressor.
 
 #### `error_classifier.py` - *Structured error classification and recovery strategy assignment (Phase 3).*
 - **Path**: [`src/monika/application/agent/harness/error_classifier.py`](src/monika/application/agent/harness/error_classifier.py)
@@ -7501,9 +7508,6 @@
     - `async run_command(command: str, cwd: Optional[str], timeout_seconds: float, ...) -> ExecutionOutcome` - *Runs a command inside the isolated environment.*
     - `async run_python_code(code: str, timeout_seconds: float) -> ExecutionOutcome` - *Runs arbitrary or sandboxed Python code.*
     - `cleanup() -> None` - *Release underlying resources or containers.*
-
-#### `pty_query_responder.py` - *Backward compatibility facade for PTY Escape Query Responder.*
-- **Path**: [`src/monika/application/analysis/tools/environments/pty_query_responder.py`](src/monika/application/analysis/tools/environments/pty_query_responder.py)
 
 #### `tier1_inprocess.py` - *Tier 1: In-Process High-Throughput Quant Sandbox Environment.*
 - **Path**: [`src/monika/application/analysis/tools/environments/tier1_inprocess.py`](src/monika/application/analysis/tools/environments/tier1_inprocess.py)
@@ -10811,35 +10815,6 @@
 #### `__init__.py` - *Monika Infrastructure Layer.*
 - **Path**: [`src/monika/infrastructure/__init__.py`](src/monika/infrastructure/__init__.py)
 
-### Folder: `src/monika/infrastructure/api` <a id="folder-srcmonikainfrastructureapi"></a>
-
-#### `__init__.py` - *Backward-compatibility package for infrastructure.api.*
-- **Path**: [`src/monika/infrastructure/api/__init__.py`](src/monika/infrastructure/api/__init__.py)
-
-#### `claude_rate_limiter.py` - *Backward-compatibility facade for ClaudeRateLimiter.*
-- **Path**: [`src/monika/infrastructure/api/claude_rate_limiter.py`](src/monika/infrastructure/api/claude_rate_limiter.py)
-
-#### `credential_pool.py` - *Backward-compatibility facade for credential_pool.*
-- **Path**: [`src/monika/infrastructure/api/credential_pool.py`](src/monika/infrastructure/api/credential_pool.py)
-
-#### `credit_balance_tracker.py` - *Backward-compatibility facade for CreditBalanceTracker.*
-- **Path**: [`src/monika/infrastructure/api/credit_balance_tracker.py`](src/monika/infrastructure/api/credit_balance_tracker.py)
-
-#### `gemini_rate_limiter.py` - *Backward-compatibility facade for GeminiRateLimiter.*
-- **Path**: [`src/monika/infrastructure/api/gemini_rate_limiter.py`](src/monika/infrastructure/api/gemini_rate_limiter.py)
-
-#### `groq_rate_limiter.py` - *Backward-compatibility facade for GroqRateLimiter.*
-- **Path**: [`src/monika/infrastructure/api/groq_rate_limiter.py`](src/monika/infrastructure/api/groq_rate_limiter.py)
-
-#### `http_retry.py` - *Backward-compatibility facade for http_retry.*
-- **Path**: [`src/monika/infrastructure/api/http_retry.py`](src/monika/infrastructure/api/http_retry.py)
-
-#### `openrouter_rate_limiter.py` - *Backward-compatibility facade for OpenRouterRateLimiter.*
-- **Path**: [`src/monika/infrastructure/api/openrouter_rate_limiter.py`](src/monika/infrastructure/api/openrouter_rate_limiter.py)
-
-#### `streaming.py` - *Backward-compatibility facade for streaming.*
-- **Path**: [`src/monika/infrastructure/api/streaming.py`](src/monika/infrastructure/api/streaming.py)
-
 ### Folder: `src/monika/infrastructure/auth` <a id="folder-srcmonikainfrastructureauth"></a>
 
 #### `__init__.py` - *OAuth and Subscription Credential Management for Monika Trading Agent.*
@@ -12665,16 +12640,6 @@
   - `prune_session_tool_results(messages: list[dict[str, Any]], threshold_chars: int, head_chars: int, ...) -> tuple[list[dict[str, Any]], int]`: Prunes oversized tool results across a session in a single batch pass.
   - `find_tool_pairing_balanced_cut(messages: list[dict[str, Any]], target_keep_from_idx: int, min_first_idx: int) -> int`: Finds a cut point where no tool call is orphaned from its tool result.
 
-#### `context_compressor.py` - *Unified Context Compressor & Memory Compaction Facade (Phase 4).*
-- **Path**: [`src/monika/infrastructure/llm/context_compressor.py`](src/monika/infrastructure/llm/context_compressor.py)
-- **Classes**:
-  - `class ContextCompressorRuntime`: Manages process singleton ContextCompressor instance.
-    - `get(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`
-    - `reset() -> None`
-- **Top-Level Functions**:
-  - `get_context_compressor(settings: Optional[Dict[str, Any]], aux_client: Optional[Any], domain_profile: Optional[str]) -> ContextCompressor`: Return process singleton or configured ContextCompressor instance.
-  - `async compress_context(messages: List[Dict[str, Any]], max_context_chars: int, tail_turns: int, ...) -> List[Dict[str, Any]]`: Convenience function to compress messages list using canonical ContextCompressor.
-
 #### `context_tracker.py` - *Context window tracking and token accumulator for Monika AI Trading Agent.*
 - **Path**: [`src/monika/infrastructure/llm/context_tracker.py`](src/monika/infrastructure/llm/context_tracker.py)
 - **Classes**:
@@ -12692,9 +12657,6 @@
     - `get_summary() -> Dict[str, Any]` - *Comprehensive snapshot dictionary for dashboard status bars and metrics.*
 - **Top-Level Functions**:
   - `get_context_tracker() -> ContextTracker`: Retrieve global ContextTracker instance.
-
-#### `credential_pool.py` - *Multi-provider Credential Pooling and Automatic Rotation (Phase 8 - I7).*
-- **Path**: [`src/monika/infrastructure/llm/credential_pool.py`](src/monika/infrastructure/llm/credential_pool.py)
 
 #### `cycle_budget_guard.py` - *Cycle Budget Guard — Menjaga dan membatasi konsumsi token LLM per siklus trading.*
 - **Path**: [`src/monika/infrastructure/llm/cycle_budget_guard.py`](src/monika/infrastructure/llm/cycle_budget_guard.py)
@@ -12720,23 +12682,6 @@
     - `check_and_record(tool_name: str, args: Dict[str, Any], result_str: str) -> Optional[str]` - *If result_str is identical to a prior call with same args in the current generation,*
     - `invalidate_on_compaction() -> None` - *Increments generation counter and clears cached results after context compaction.*
 
-#### `deferred_dispatcher.py` - *Deferred LLM Dispatcher — architecture for routing non-time-sensitive LLM tasks*
-- **Path**: [`src/monika/infrastructure/llm/deferred_dispatcher.py`](src/monika/infrastructure/llm/deferred_dispatcher.py)
-- **Classes**:
-  - `class DispatchMode(str, Enum)`
-  - `class DeferredRequest`: A deferred LLM request queued for batch processing.
-  - `class DeferredResult`: Result from a completed deferred batch job.
-  - `class DeferredLLMDispatcher`: Routes LLM calls based on time-sensitivity and batch discount eligibility.
-    - `__init__()`
-    - `should_defer(task_name: str) -> bool` - *Check if a task is eligible for deferred batch processing.*
-    - `enqueue(request: DeferredRequest) -> str` - *Queue a request for batch processing. Returns request_id.*
-    - `get_queue_size() -> int`
-    - `get_pending_requests() -> List[DeferredRequest]`
-    - `clear_queue()`
-    - `async dispatch_pending_batch(llm_client: Optional[Any]) -> List[DeferredResult]` - *Drain pending requests and execute in parallel batch.*
-    - `estimate_batch_savings(input_tokens: int, output_tokens: int, model: str) -> float` - *Estimate 50% cost savings for deferred batch processing vs. real-time.*
-    - `async execute_or_defer(task_name: str, model: str, messages: List[Dict[str, Any]], ...) -> Any` - *If task is in DEFERRABLE_TASKS and batch mode is enabled, enqueues request.*
-
 #### `embedding.py` - *Gemini Embedding Generation Service.*
 - **Path**: [`src/monika/infrastructure/llm/embedding.py`](src/monika/infrastructure/llm/embedding.py)
 - **Top-Level Functions**:
@@ -12754,58 +12699,16 @@
 #### `llmlingua_compressor.py` - *Adaptive LLMLingua-2 Prompt Compressor for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/llm/llmlingua_compressor.py`](src/monika/infrastructure/llm/llmlingua_compressor.py)
 - **Classes**:
-  - `class AdaptiveLLMLinguaCompressor`: Manages task-agnostic prompt compression using LLMLingua-2 with automatic GPU/CPU routing.
+  - `class AdaptiveLLMLinguaCompressor`: Manages task-agnostic prompt compression with GPU/CPU detection and deterministic
     - `__init__(model_name: str)`
     - `get_instance() -> 'AdaptiveLLMLinguaCompressor'`
-    - `detect_device() -> str` - *Detects whether adequate GPU resources exist for LLMLingua-2 inference.*
+    - `detect_device() -> str` - *Detects whether adequate GPU resources exist for neural inference (>= 1.2 GB VRAM).*
     - `compress_text(text: str, rate: float, target_token: Optional[int], ...) -> str` - *Compresses narrative text while preserving semantic coherence and financial facts.*
-
-#### `memory_compressor.py`
-- **Path**: [`src/monika/infrastructure/llm/memory_compressor.py`](src/monika/infrastructure/llm/memory_compressor.py)
-- **Top-Level Functions**:
-  - `async compress_agent_memory(session: AsyncSession, settings: Optional[dict]) -> None`: Compresses ActivityLog older than 7 days by categorizing and summarizing them.
-
-#### `model_capabilities.py` - *Declarative model capability table for multi-provider LLM integration.*
-- **Path**: [`src/monika/infrastructure/llm/model_capabilities.py`](src/monika/infrastructure/llm/model_capabilities.py)
 
 #### `model_discipline.py` - *Model-family gated execution discipline and verification prompts.*
 - **Path**: [`src/monika/infrastructure/llm/model_discipline.py`](src/monika/infrastructure/llm/model_discipline.py)
 - **Top-Level Functions**:
   - `get_model_discipline(model_name: Optional[str], domain_profile: str) -> str`: Returns targeted operational guidance based on model family traits and active domain profile.
-
-#### `prompt_ab_test.py` - *Bayesian Multi-Armed Bandit (Thompson Sampling) & A/B testing framework for prompt variations.*
-- **Path**: [`src/monika/infrastructure/llm/prompt_ab_test.py`](src/monika/infrastructure/llm/prompt_ab_test.py)
-- **Classes**:
-  - `class PromptABTest`: Adaptive Multi-Armed Bandit & A/B testing framework for prompt variations.
-    - `__init__(test_name: str, variant_a_pct: float, variants: Optional[List[str]], ...)`
-    - `get_variant() -> str` - *Synchronous heuristic fallback: Return 'A' (control) or 'B' (treatment).*
-    - `async get_variant_bandit(session: Optional[AsyncSession]) -> str` - *Bayesian Thompson Sampling: Draw a sample from Beta(alpha, beta) posterior for each variant*
-    - `async record_outcome(session: AsyncSession, variant: str, outcome: str, ...)` - *Record the trade/cycle outcome of a variant.*
-    - `async get_bandit_state(session: AsyncSession) -> Dict[str, Dict[str, Any]]` - *Get current Thompson Sampling bandit posterior parameters and expected win rates.*
-    - `async get_results(session: AsyncSession, days_back: int) -> dict` - *Get A/B test results comparison over historical window.*
-  - `class OfflinePromptOptimizer`: Offline A/B Prompt Optimizer.
-    - `__init__(settings: Optional[dict])`
-    - `score_variant_performance(variant_name: str, results: List[Dict[str, Any]]) -> Dict[str, Any]` - *Computes win rate, profit factor, and Sharpe-proxy score on replay evaluations.*
-    - `select_champion(scores: Dict[str, Dict[str, Any]], min_win_rate_delta: float) -> Tuple[str, bool]` - *Selects the best performing prompt variant. Returns (champion_variant, is_promotable).*
-    - `async record_champion(session: AsyncSession, test_name: str, champion_variant: str, ...) -> None` - *Persists the champion prompt configuration to PostgreSQL SystemConfig.*
-
-#### `prompt_assembler.py` - *File: monika.infrastructure.llm.prompt_assembler*
-- **Path**: [`src/monika/infrastructure/llm/prompt_assembler.py`](src/monika/infrastructure/llm/prompt_assembler.py)
-
-#### `prompt_caching.py`
-- **Path**: [`src/monika/infrastructure/llm/prompt_caching.py`](src/monika/infrastructure/llm/prompt_caching.py)
-- **Classes**:
-  - `class PromptCacheTracker`: Tracks prompt cache hit/miss/creation statistics across LLM turns.
-    - `__init__()`
-    - `record_turn(input_tokens: int, cached_tokens: int, cache_creation_tokens: int, ...)`
-    - `get_hit_rate() -> float`
-    - `get_summary() -> Dict[str, Any]`
-  - `class PromptCacheManager`: Applies provider-aware prompt caching strategies and breakpoints.
-    - `apply_anthropic_cache(system_prompt: Union[str, List[Union[Dict[str, Any], str]]], tools: Optional[List[Dict[str, Any]]], messages: Optional[List[Dict[str, Any]]], ...) -> Tuple[List[Dict[str, Any]], Optional[List[Dict[str, Any]]], List[Dict[str, Any]]]` - *Place up to 4 cache_control breakpoints on stable prefix boundaries for Anthropic.*
-    - `find_stable_prefix(text: str, split_marker: str) -> Tuple[str, str]` - *Splits text into (stable_scaffold, volatile_payload) based on split_marker.*
-    - `apply_4breakpoint_cache(system_prompt: Union[str, List[Union[Dict[str, Any], str]]], tools: Optional[List[Dict[str, Any]]], messages: Optional[List[Dict[str, Any]]], ...) -> Tuple[List[Dict[str, Any]], Optional[List[Dict[str, Any]]], List[Dict[str, Any]]]` - *Monika 4-Breakpoint Prompt Caching Strategy:*
-    - `partition_3tier_prompt(identity_soul: str, instructions_guidelines: str, dynamic_context: str) -> Tuple[str, str]` - *Split prompt into Hermetic stable cacheable prefix and volatile suffix.*
-    - `extract_cache_metrics(response: Any) -> Dict[str, int]` - *Extract cached_tokens and creation tokens from raw provider response.*
 
 #### `prompt_compressor.py` - *Dynamic Context Compressor — Mengurangi token count data bundle*
 - **Path**: [`src/monika/infrastructure/llm/prompt_compressor.py`](src/monika/infrastructure/llm/prompt_compressor.py)
@@ -12821,15 +12724,15 @@
     - `compress_stage2_bundle(bundle: Union[str, Dict[str, Any]], symbol: str, max_tokens: int) -> str` - *Kompres Stage 2 per-asset data bundle tanpa pernah memotong data mandatory (ADR, PI, Alpha Lessons).*
 - **Top-Level Functions**:
   - `truncate_to_budget(text: str, max_tokens: int) -> str`: Truncate text to approximate token budget with Lossless Semantic Slicing (LSS).
+  - `lfsp_condense_ohlcv(data: Any) -> Optional[str]`: Canonical Lossless Financial Structural Projection for OHLCV bar arrays.
+  - `lfsp_condense_indicators(data: Any) -> Optional[Dict[str, Any]]`: Trim trailing arrays in indicator snapshots while preserving scalar readings.
+  - `lfsp_condense_news(data: Any) -> Optional[str]`: Condense news item lists to headlines, timestamps, sentiment, and bounded summaries.
 
 #### `prompt_disciplines.py` - *Semantic XML execution discipline blocks for trading, coding, research, CUA, and general agents.*
 - **Path**: [`src/monika/infrastructure/llm/prompt_disciplines.py`](src/monika/infrastructure/llm/prompt_disciplines.py)
 - **Top-Level Functions**:
   - `get_universal_execution_discipline(domain_profile: str) -> str`: Returns the standardized execution discipline XML block for the requested domain profile.
   - `get_universal_anti_slop_and_effort_rubric() -> str`: Returns the universal effort, completeness, and anti-slop rubric block.
-
-#### `prompt_tiering.py` - *Backward-compatibility re-export shim for 3-tier prompt architecture.*
-- **Path**: [`src/monika/infrastructure/llm/prompt_tiering.py`](src/monika/infrastructure/llm/prompt_tiering.py)
 
 #### `prompt_tiers.py` - *Three-tier system prompt architecture for prompt cache stability.*
 - **Path**: [`src/monika/infrastructure/llm/prompt_tiers.py`](src/monika/infrastructure/llm/prompt_tiers.py)
@@ -12853,16 +12756,6 @@
   - `compile_system_prompt_for_capacity(system_prompt: str, model_name: str, provider_name: str, ...) -> str`: Compile system prompt for COMPACT / STANDARD / FULL model capacity tiers.
   - `resolve_adaptive_compact_tool_budget(model_name: str, provider_name: str, settings: Optional[Dict[str, Any]], ...) -> int`: Return adaptive compact tool budget (8 for <=14B/local/Ollama/:free/flash-lite, 12 for 20B-32B hosted).
   - `filter_tool_schemas_for_capacity(tools: Optional[Sequence[Dict[str, Any]]], model_name: str, provider_name: str, ...) -> List[Dict[str, Any]]`: Bound initial injected tool schemas for COMPACT models using task/domain-aware prioritization.
-
-#### `semantic_cache.py` - *Semantic Caching Subsystem for Repeated Financial / Macro LLM Queries.*
-- **Path**: [`src/monika/infrastructure/llm/semantic_cache.py`](src/monika/infrastructure/llm/semantic_cache.py)
-- **Classes**:
-  - `class TradingSemanticCache`: Lightweight, high-speed semantic cache with financial TTL and safety guardrails.
-    - `__init__()`
-    - `get_instance() -> 'TradingSemanticCache'`
-    - `get(category: str, query: str, symbol: Optional[str]) -> Optional[Any]` - *Retrieves cached response if valid and unexpired.*
-    - `set(category: str, query: str, data: Any, ...) -> None` - *Stores response in cache with appropriate TTL.*
-    - `clear() -> None` - *Clears all cached entries.*
 
 #### `spill_subsystem.py` - *PostgreSQL Context Spill Subsystem.*
 - **Path**: [`src/monika/infrastructure/llm/spill_subsystem.py`](src/monika/infrastructure/llm/spill_subsystem.py)
@@ -12891,9 +12784,6 @@
     - `async acquire_session_slot(model_name: str, estimated_tokens: int, provider_name: str, ...) -> None` - *Wait until it's safe to start a new Claude session without holding locks during sleep.*
     - `get_current_rpm(key_id: str) -> int`
     - `get_current_tpm(key_id: str) -> int`
-
-#### `credential_pool.py` - *Credential Pool & Multi-Key Health Tracker (M2).*
-- **Path**: [`src/monika/infrastructure/llm/rate_limiting/credential_pool.py`](src/monika/infrastructure/llm/rate_limiting/credential_pool.py)
 
 #### `credit_balance_tracker.py` - *Credit Balance & Quota Tracker — Layanan pemantau saldo kredit live dan kuota seluruh provider.*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/credit_balance_tracker.py`](src/monika/infrastructure/llm/rate_limiting/credit_balance_tracker.py)
@@ -13370,9 +13260,6 @@
     - `__init__(model: str, max_tokens: int, api_key: Optional[str], ...)`
     - `get_session_affinity_headers(session_id: Optional[str], is_compaction: bool) -> dict[str, str]` - *Returns session affinity headers for DeepSeek KV-cache routing and compaction.*
 
-#### `error_classifier.py` - *Backward-compatibility shim.*
-- **Path**: [`src/monika/infrastructure/providers/error_classifier.py`](src/monika/infrastructure/providers/error_classifier.py)
-
 #### `fallback_wrapper.py` - *Fallback Client Wrapper.*
 - **Path**: [`src/monika/infrastructure/providers/fallback_wrapper.py`](src/monika/infrastructure/providers/fallback_wrapper.py)
 - **Classes**:
@@ -13502,34 +13389,11 @@
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
     - `async run_tool_agent(messages: list, tools: list, system_prompt: Any, ...)`
 
-#### `pricing_catalog.py` - *File: src/monika/infrastructure/providers/pricing_catalog.py*
-- **Path**: [`src/monika/infrastructure/providers/pricing_catalog.py`](src/monika/infrastructure/providers/pricing_catalog.py)
-- **Top-Level Functions**:
-  - `get_model_pricing(model_name: str) -> Price`: Lookup Price dataclass for a given model identifier.
-  - `calculate_cost(model_name: str, input_tokens: int, output_tokens: int, ...) -> float`: Calculate USD turn cost using production pricing catalog.
-  - `calculate_cost_decimal(model_name: str, input_tokens: int, output_tokens: int, ...) -> Decimal`: Calculate USD turn cost with institutional Decimal precision.
-  - `async fetch_openrouter_pricing_async(cache_path: str | None) -> dict[str, Price]`: Fetches live model pricing from OpenRouter API (/api/v1/models) with local disk caching.
-
 #### `provider_failover_classifier.py` - *Structured Error Classification Pipeline.*
 - **Path**: [`src/monika/infrastructure/providers/provider_failover_classifier.py`](src/monika/infrastructure/providers/provider_failover_classifier.py)
 - **Top-Level Functions**:
   - `extract_completion_ceiling(error: Exception | str) -> int | None`: Extract allowed completion token ceiling from provider error message.
   - `classify_error(error: Exception) -> Tuple[FailoverReason, str]`: Classify a provider exception into a structured FailoverReason.
-
-#### `provider_profile.py` - *Provider Capability Profiles & Universal Normalized Response Abstraction.*
-- **Path**: [`src/monika/infrastructure/providers/provider_profile.py`](src/monika/infrastructure/providers/provider_profile.py)
-- **Classes**:
-  - `class TokenUsage`: Standardized token usage across all providers.
-    - `to_dict() -> Dict[str, int]`
-  - `class NormalizedToolCall`: Standardized representation of a tool call.
-    - `to_dict() -> Dict[str, Any]`
-  - `class NormalizedResponse`: Universal representation of an LLM completion output.
-    - `has_tool_calls() -> bool`
-    - `to_dict() -> Dict[str, Any]`
-  - `class ProviderProfile`: Defines capabilities, format conventions, and limits of an LLM provider.
-    - `normalize_response(raw: Any, model_name: str) -> NormalizedResponse` - *Normalizes a raw provider response into a universal NormalizedResponse.*
-- **Top-Level Functions**:
-  - `get_provider_profile(provider: str) -> ProviderProfile`: Retrieve capabilities profile for a provider with safe defaults.
 
 #### `provider_registry.py` - *Pluggable LLM Provider Registry & Plugin Specification (Phase 3b).*
 - **Path**: [`src/monika/infrastructure/providers/provider_registry.py`](src/monika/infrastructure/providers/provider_registry.py)
@@ -13603,13 +13467,6 @@
   - `parse_structured_output(text: str, pydantic_model: Optional[Type[BaseModel]], required_fields: Optional[List[str]], ...) -> StructuredOutputResult`: Two-pass resilient structured output parser with telemetry.
   - `async invoke_validated_json_with_repair(client: Any, prompt: str, system_prompt: str) -> Dict[str, Any]`: Invoke structured or free-text LLM generation with unified JSON extraction
   - `async invoke_structured_or_freetext(client: Any, prompt: str, system_prompt: str, ...) -> Dict[str, Any]`: Attempts structured output generation via client.classify_json first with 1x diagnostic
-
-#### `trajectory_compressor.py` - *Trajectory Compressor & Boundary Snapping Context Compactor.*
-- **Path**: [`src/monika/infrastructure/providers/trajectory_compressor.py`](src/monika/infrastructure/providers/trajectory_compressor.py)
-- **Classes**:
-  - `class TrajectoryCompressor`: Intelligent multi-turn transcript compressor with boundary protection and tail watermarking.
-    - `__init__(max_tool_output_chars: int, preserve_recent_turns: int, summarize_intermediate_threshold: int)`
-    - `compress_trajectory(messages: List[Dict[str, Any]], target_max_messages: Optional[int]) -> List[Dict[str, Any]]` - *Compresses transcript messages while preserving system prompts,*
 
 #### `typesafe_provider.py` - *TypeSafe (Jev) Provider: System One Decision-Making Engine.*
 - **Path**: [`src/monika/infrastructure/providers/typesafe_provider.py`](src/monika/infrastructure/providers/typesafe_provider.py)
@@ -14377,9 +14234,6 @@
     - `async tail(poll_interval_seconds: float, max_lines_per_tick: int) -> AsyncGenerator[str, None]` - *Asynchronously yields new lines appended to the log file.*
 - **Top-Level Functions**:
   - `parse_log_line_level(line: str) -> str`: Extracts log severity level from standard log line format.
-
-#### `pty_bridge.py` - *PTY Console Bridge (Interfaces Facade).*
-- **Path**: [`src/monika/interfaces/dashboard/pty_bridge.py`](src/monika/interfaces/dashboard/pty_bridge.py)
 
 #### `rbac.py` - *Role-Based Access Control (RBAC) middleware and utilities for Dashboard API.*
 - **Path**: [`src/monika/interfaces/dashboard/rbac.py`](src/monika/interfaces/dashboard/rbac.py)

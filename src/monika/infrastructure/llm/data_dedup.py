@@ -56,7 +56,7 @@ class DataFetchDeduplicator:
             serialized_args = json.dumps(args, sort_keys=True, default=str)
         except Exception:
             serialized_args = str(args)
-        args_hash = hashlib.md5(serialized_args.encode("utf-8")).hexdigest()[:8]
+        args_hash = hashlib.sha256(serialized_args.encode("utf-8")).hexdigest()[:8]
         return f"{tool_name}:{args_hash}"
 
     def check_and_record(self, tool_name: str, args: Dict[str, Any], result_str: str) -> Optional[str]:
@@ -71,7 +71,7 @@ class DataFetchDeduplicator:
             return None
 
         key = self._make_key(tool_name, args)
-        content_hash = hashlib.md5(result_str.encode("utf-8")).hexdigest()[:12]
+        content_hash = hashlib.sha256(result_str.encode("utf-8")).hexdigest()[:12]
 
         if key in self._cache:
             prev_hash, prev_gen = self._cache[key]

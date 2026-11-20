@@ -18,7 +18,7 @@ from monika.application.execution.service.position_synchronizer import PositionS
 from monika.domain.execution.order_emulator import ClientOrderEmulator, TrackedPosition
 from monika.infrastructure.database.models import SystemConfig, PriceOHLCV
 from monika.infrastructure.database.safe_ops import safe_db_op, safe_commit
-from monika.infrastructure.api.claude_rate_limiter import ClaudeRateLimiter
+from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
 from monika.application.agent.harness.unified_agent_loop import calculate_turn_cost_usd
 from monika.application.analysis.validators.market_snapshot import VerifiedMarketSnapshot
 
@@ -173,12 +173,12 @@ async def test_safe_ops_cancelled_error_handling():
 
 
 @pytest.mark.asyncio
-async def test_claude_rate_limiter_tpm_tracking():
+async def test_claude_rate_limiter_tpm_tracking(monkeypatch):
     """Group 5: LU-10 - ClaudeRateLimiter tracks tokens and enforces TPM."""
     ClaudeRateLimiter._call_times.clear()
     ClaudeRateLimiter._token_history.clear()
-    ClaudeRateLimiter._last_session_start = 0.0
-    ClaudeRateLimiter.MIN_DELAY_BETWEEN_SESSIONS = 0.0
+    ClaudeRateLimiter._last_session_start.clear()
+    monkeypatch.setattr(ClaudeRateLimiter, "MIN_DELAY_BETWEEN_SESSIONS", 0.0)
 
     await ClaudeRateLimiter.acquire_session_slot(model_name="claude-3-5-sonnet", estimated_tokens=1500)
     assert ClaudeRateLimiter.get_current_rpm() == 1

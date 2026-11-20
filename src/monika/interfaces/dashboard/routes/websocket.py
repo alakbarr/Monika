@@ -942,7 +942,7 @@ async def get_session_messages(
 @router.websocket("/ws/pty/{session_id}")
 async def websocket_terminal_pty(websocket: WebSocket, session_id: Optional[str] = None):
     """Interactive bidirectional PTY terminal console streaming via PtyBridgeManager with admin verification."""
-    from monika.interfaces.dashboard.pty_bridge import get_pty_bridge_manager
+    from monika.infrastructure.sandboxes.pty_bridge import get_pty_bridge_manager
     from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
 
     client_host = websocket.client.host if websocket.client else "127.0.0.1"

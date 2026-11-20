@@ -9,18 +9,15 @@ from monika.infrastructure.data_ingestion.scrapers.calendar.calendar_finnhub imp
 
 @pytest.fixture(autouse=True)
 def reset_endpoint_flag():
-    from monika.infrastructure.api.http_retry import _CIRCUIT_BREAKER as cb1
-    from monika.infrastructure.llm.rate_limiting.http_retry import _CIRCUIT_BREAKER as cb2
+    from monika.infrastructure.llm.rate_limiting.http_retry import _CIRCUIT_BREAKER
 
     FinnhubCalendarScraper._endpoint_403_detected = False
     FinnhubCalendarScraper._endpoint_403_until = 0.0
-    cb1.pop("finnhub.io", None)
-    cb2.pop("finnhub.io", None)
+    _CIRCUIT_BREAKER.pop("finnhub.io", None)
     yield
     FinnhubCalendarScraper._endpoint_403_detected = False
     FinnhubCalendarScraper._endpoint_403_until = 0.0
-    cb1.pop("finnhub.io", None)
-    cb2.pop("finnhub.io", None)
+    _CIRCUIT_BREAKER.pop("finnhub.io", None)
 
 
 @pytest.mark.asyncio

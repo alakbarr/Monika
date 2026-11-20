@@ -63,7 +63,7 @@ async def test_mock_block_and_response():
 def test_gemini_handle_rate_limit_classification():
     """Memverifikasi presisi klasifikasi rate limit Gemini (RPM/TPM/Generic vs RPD vs dynamic Retry-After)."""
     import time
-    from monika.infrastructure.api.http_retry import RateLimitError
+    from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
 
     GeminiProvider._key_cooldowns.clear()
 
@@ -106,7 +106,7 @@ def test_gemini_handle_rate_limit_classification():
 def test_gemini_rpd_per_model_isolation():
     """Memverifikasi bahwa RPD hanya meng-cooldown model yang bersangkutan, bukan seluruh model pada key tersebut."""
     import time
-    from monika.infrastructure.api.http_retry import RateLimitError
+    from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
 
     GeminiProvider.clear_cooldowns()
 
@@ -460,7 +460,7 @@ async def test_anthropic_run_tool_agent_anti_oscillation_hashlib(mock_anthropic)
 
 def test_format_api_error_summary():
     """Memverifikasi pembersihan format error API menjadi single-line yang rapi."""
-    from monika.infrastructure.api.http_retry import format_api_error_summary
+    from monika.infrastructure.llm.rate_limiting.http_retry import format_api_error_summary
 
     # 1. Google Gemini 503 High Demand JSON
     gemini_body = json.dumps(
@@ -495,7 +495,7 @@ def test_format_api_error_summary():
 def test_gemini_503_high_demand_transient_handling():
     """Memverifikasi penanganan elegan HTTP 503 High Demand pada GeminiProvider."""
     import time
-    from monika.infrastructure.api.http_retry import APIStatusError
+    from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
     from monika.infrastructure.providers.provider_failover_classifier import classify_error, FailoverReason
 
     GeminiProvider._key_cooldowns.clear()
@@ -531,7 +531,7 @@ def test_gemini_503_high_demand_transient_handling():
 @pytest.mark.asyncio
 async def test_gemini_generate_rotates_key_on_503():
     """Memverifikasi bahwa saat attempt 1 gagal HTTP 503, generate otomatis mencoba key berikutnya yang sehat."""
-    from monika.infrastructure.api.http_retry import APIStatusError
+    from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 
     gemini_503_body = json.dumps(
         {

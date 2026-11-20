@@ -4,7 +4,10 @@ import pytest
 from pydantic import BaseModel, Field
 from unittest.mock import AsyncMock, MagicMock
 
-from monika.infrastructure.llm.model_capabilities import ModelCapabilities, get_capabilities
+from monika.infrastructure.providers.capabilities import (
+    ModelCapabilities,
+    get_model_capabilities as get_capabilities,
+)
 from monika.application.agent.harness.structured_output import invoke_structured_or_freetext
 
 

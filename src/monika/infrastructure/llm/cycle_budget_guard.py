@@ -8,6 +8,7 @@ Fitur:
 """
 
 import logging
+import threading
 from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger("TradingAgent.CycleBudgetGuard")
@@ -35,6 +36,7 @@ class CycleBudgetGuard:
         self._thinking_used = 0
         self._cached_used = 0
         self._cost_usd_used = 0.0
+        self._lock = threading.RLock()
 
     @classmethod
     def from_settings(cls, settings: Optional[dict] = None) -> "CycleBudgetGuard":
@@ -55,11 +57,12 @@ class CycleBudgetGuard:
         cost_usd: float = 0.0,
     ) -> None:
         """Mencatat token yang digunakan oleh satu panggilan LLM."""
-        self._input_used += max(0, int(input_tokens or 0))
-        self._output_used += max(0, int(output_tokens or 0))
-        self._thinking_used += max(0, int(thinking_tokens or 0))
-        self._cached_used += max(0, int(cached_tokens or 0))
-        self._cost_usd_used += max(0.0, float(cost_usd or 0.0))
+        with self._lock:
+            self._input_used += max(0, int(input_tokens or 0))
+            self._output_used += max(0, int(output_tokens or 0))
+            self._thinking_used += max(0, int(thinking_tokens or 0))
+            self._cached_used += max(0, int(cached_tokens or 0))
+            self._cost_usd_used += max(0.0, float(cost_usd or 0.0))
 
     def check(self) -> Tuple[bool, str]:
         """
@@ -70,20 +73,21 @@ class CycleBudgetGuard:
         if not self.enabled:
             return True, "budget_guard_disabled"
 
-        if self._input_used >= self.max_input_tokens:
-            msg = f"Input token budget exceeded ({self._input_used:,}/{self.max_input_tokens:,})"
-            logger.error(f"[CycleBudgetGuard] {msg}")
-            return False, msg
+        with self._lock:
+            if self._input_used >= self.max_input_tokens:
+                msg = f"Input token budget exceeded ({self._input_used:,}/{self.max_input_tokens:,})"
+                logger.error(f"[CycleBudgetGuard] {msg}")
+                return False, msg
 
-        if self._output_used >= self.max_output_tokens:
-            msg = f"Output token budget exceeded ({self._output_used:,}/{self.max_output_tokens:,})"
-            logger.error(f"[CycleBudgetGuard] {msg}")
-            return False, msg
+            if self._output_used >= self.max_output_tokens:
+                msg = f"Output token budget exceeded ({self._output_used:,}/{self.max_output_tokens:,})"
+                logger.error(f"[CycleBudgetGuard] {msg}")
+                return False, msg
 
-        if self.max_cost_usd > 0 and self._cost_usd_used >= self.max_cost_usd:
-            msg = f"Cost budget exceeded (${self._cost_usd_used:.4f}/${self.max_cost_usd:.2f})"
-            logger.error(f"[CycleBudgetGuard] {msg}")
-            return False, msg
+            if self.max_cost_usd > 0 and self._cost_usd_used >= self.max_cost_usd:
+                msg = f"Cost budget exceeded (${self._cost_usd_used:.4f}/${self.max_cost_usd:.2f})"
+                logger.error(f"[CycleBudgetGuard] {msg}")
+                return False, msg
 
         return True, "ok"
 
@@ -94,39 +98,44 @@ class CycleBudgetGuard:
 
     def get_stats(self) -> Dict[str, Any]:
         """Mengembalikan statistik konsumsi token siklus saat ini."""
-        return {
-            "input_used": self._input_used,
-            "output_used": self._output_used,
-            "thinking_used": self._thinking_used,
-            "cached_used": self._cached_used,
-            "total_tokens": self._input_used + self._output_used,
-            "cost_usd_used": round(self._cost_usd_used, 4),
-            "max_input_tokens": self.max_input_tokens,
-            "max_output_tokens": self.max_output_tokens,
-            "max_cost_usd": self.max_cost_usd,
-            "enabled": self.enabled,
-        }
+        with self._lock:
+            return {
+                "input_used": self._input_used,
+                "output_used": self._output_used,
+                "thinking_used": self._thinking_used,
+                "cached_used": self._cached_used,
+                "total_tokens": self._input_used + self._output_used,
+                "cost_usd_used": round(self._cost_usd_used, 4),
+                "max_input_tokens": self.max_input_tokens,
+                "max_output_tokens": self.max_output_tokens,
+                "max_cost_usd": self.max_cost_usd,
+                "enabled": self.enabled,
+            }
 
     def reset(self) -> None:
         """Reset counter di awal siklus baru."""
-        self._input_used = 0
-        self._output_used = 0
-        self._thinking_used = 0
-        self._cached_used = 0
-        self._cost_usd_used = 0.0
+        with self._lock:
+            self._input_used = 0
+            self._output_used = 0
+            self._thinking_used = 0
+            self._cached_used = 0
+            self._cost_usd_used = 0.0
         logger.debug("[CycleBudgetGuard] Budget counters reset for new cycle.")
 
     _instance: Optional["CycleBudgetGuard"] = None
+    _instance_lock: threading.RLock = threading.RLock()
 
     @classmethod
     def get_instance(cls, settings: Optional[dict] = None) -> "CycleBudgetGuard":
-        if cls._instance is None:
-            cls._instance = cls.from_settings(settings)
-        return cls._instance
+        with cls._instance_lock:
+            if cls._instance is None:
+                cls._instance = cls.from_settings(settings)
+            return cls._instance
 
     @classmethod
     def reset_instance(cls) -> None:
-        cls._instance = None
+        with cls._instance_lock:
+            cls._instance = None
 
 
 def get_cycle_budget_guard(settings: Optional[dict] = None) -> CycleBudgetGuard:

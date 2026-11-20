@@ -151,7 +151,7 @@ def test_evaluate_response_phase_and_handle_error_phase():
 
 
 def test_prompt_assembler_tiered_integration():
-    from monika.infrastructure.llm.prompt_assembler import PromptAssembler
+    from monika.application.analysis.prompt.prompt_assembler import PromptAssembler
     from monika.infrastructure.llm.prompt_tiers import TieredSystemPrompt
 
     assembler = PromptAssembler()

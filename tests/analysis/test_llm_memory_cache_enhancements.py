@@ -153,7 +153,7 @@ class TestLLMMemoryCacheEnhancements(unittest.IsolatedAsyncioTestCase):
                 provider, "_consume_anthropic_stream", return_value=mock_stream.get_final_message.return_value
             ),
             patch(
-                "monika.infrastructure.api.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
+                "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
                 new_callable=AsyncMock,
             ),
         ):

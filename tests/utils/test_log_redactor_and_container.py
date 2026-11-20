@@ -10,7 +10,7 @@ from monika.core.security.log_redactor import redact_sensitive_text
 from monika.core.container import ServiceContainer
 from monika.infrastructure.llm.context_compaction import spill_tool_output
 from monika.application.plugins.manager.manager import PluginManager, PluginHook
-from monika.infrastructure.api.credential_pool import CredentialPool
+from monika.infrastructure.credentials.credential_pool import CredentialPool
 
 
 def test_h7_log_redactor_masks_secrets():

@@ -474,7 +474,7 @@ class ContextBuilderMixin:
                     f"{dynamic_micro_block}"
                     f"=== END TARGET INFO ===\n"
                 )
-                from monika.infrastructure.llm.prompt_tiering import build_tiered_prompt
+                from monika.infrastructure.llm.prompt_tiers import build_tiered_prompt
 
                 tp = build_tiered_prompt(
                     tier1_identity=static_system_prompt, tier2_domain="", tier3_runtime=dynamic_system_prompt
@@ -512,7 +512,7 @@ class ContextBuilderMixin:
                     f"Minimum R:R Ratio (Intraday Range Strategy): {_min_rr_val}\n"
                     f"=== END TARGET INFO ===\n"
                 )
-                from monika.infrastructure.llm.prompt_tiering import build_tiered_prompt
+                from monika.infrastructure.llm.prompt_tiers import build_tiered_prompt
 
                 tp = build_tiered_prompt(
                     tier1_identity=fallback_static, tier2_domain="", tier3_runtime=fallback_dynamic

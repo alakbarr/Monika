@@ -14,7 +14,14 @@ import re
 import threading
 from typing import Any, Dict, List, Optional
 
-from monika.infrastructure.llm.prompt_compressor import estimate_tokens, truncate_to_budget
+from monika.core.paths import get_data_dir
+from monika.infrastructure.llm.prompt_compressor import (
+    estimate_tokens,
+    lfsp_condense_indicators,
+    lfsp_condense_news,
+    lfsp_condense_ohlcv,
+    truncate_to_budget,
+)
 
 logger = logging.getLogger("TradingAgent.ContextCompaction")
 
@@ -46,7 +53,7 @@ If the conversation already contains a <compacted-summary> block, merge newer in
 
 
 def spill_tool_output(
-    tool_output: str, tool_name: str = "tool", threshold_chars: int = 5000, spill_dir: str = "data/tool_spill"
+    tool_output: str, tool_name: str = "tool", threshold_chars: int = 5000, spill_dir: Optional[str] = None
 ) -> str:
     """
     Spill oversized tool outputs to disk, replacing with a preview and file reference (I6).
@@ -54,12 +61,13 @@ def spill_tool_output(
     if not tool_output or not isinstance(tool_output, str) or len(tool_output) <= threshold_chars:
         return tool_output or ""
 
+    resolved_spill_dir = spill_dir or str(get_data_dir() / "tool_spill")
     try:
-        os.makedirs(spill_dir, exist_ok=True)
+        os.makedirs(resolved_spill_dir, exist_ok=True)
         content_hash = hashlib.sha256(tool_output.encode("utf-8")).hexdigest()[:12]
         clean_name = re.sub(r"[^a-zA-Z0-9_\-]", "_", tool_name or "tool")
         filename = f"{clean_name}_{content_hash}.json"
-        filepath = os.path.join(spill_dir, filename)
+        filepath = os.path.join(resolved_spill_dir, filename)
 
         if not os.path.exists(filepath):
             tmp_path = f"{filepath}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -553,71 +561,25 @@ class ContextCompactionEngine:
         """
         try:
             data = json.loads(text)
-            bars = None
-            symbol = None
-            if isinstance(data, list):
-                bars = data
-            elif isinstance(data, dict):
-                bars = data.get("bars") or data.get("candles") or data.get("history")
-                symbol = data.get("symbol")
-
-            if isinstance(bars, list) and len(bars) > 15:
-                highs: list[float] = [
-                    float(v)
-                    for b in bars
-                    if isinstance(b, dict)
-                    for v in [b.get("high") if b.get("high") is not None else b.get("h")]
-                    if v is not None
-                ]
-                lows: list[float] = [
-                    float(v)
-                    for b in bars
-                    if isinstance(b, dict)
-                    for v in [b.get("low") if b.get("low") is not None else b.get("l")]
-                    if v is not None
-                ]
-
-                raw_high = max(highs) if highs else None
-                raw_low = min(lows) if lows else None
-                period_high = round(raw_high, 5) if raw_high is not None else None
-                period_low = round(raw_low, 5) if raw_low is not None else None
-
-                raw_open = bars[0].get("open") or bars[0].get("o") if isinstance(bars[0], dict) else None
-                raw_close = bars[-1].get("close") or bars[-1].get("c") if isinstance(bars[-1], dict) else None
-                period_open = round(raw_open, 5) if raw_open is not None else None
-                period_close = round(raw_close, 5) if raw_close is not None else None
-
-                high_time = next(
-                    (b.get("time") for b in bars if isinstance(b, dict) and (b.get("high") or b.get("h")) == raw_high),
-                    None,
-                )
-                low_time = next(
-                    (b.get("time") for b in bars if isinstance(b, dict) and (b.get("low") or b.get("l")) == raw_low),
-                    None,
-                )
-
-                net_change = (
-                    round(period_close - period_open, 5)
-                    if (period_close is not None and period_open is not None)
+            condensed = lfsp_condense_ohlcv(
+                data,
+                min_bars=16,
+                recent_count=10,
+                extrema_prefix="",
+                span_key="total_bars_available",
+                note_key="summary_note",
+                note_text=(
+                    f"Lossless Structural Pruning active: preserved extrema across all "
+                    f"{len(data if isinstance(data, list) else (data.get('bars') or data.get('candles') or data.get('history') or []))} "
+                    f"bars; showing last 10 bars in full detail."
+                    if isinstance(data, (list, dict))
                     else None
-                )
-
-                summary = {
-                    "symbol": symbol,
-                    "total_bars_available": len(bars),
-                    "period_extrema": {
-                        "high": period_high,
-                        "high_time": high_time,
-                        "low": period_low,
-                        "low_time": low_time,
-                        "open": period_open,
-                        "close": period_close,
-                        "net_change": net_change,
-                    },
-                    "summary_note": f"Lossless Structural Pruning active: preserved extrema across all {len(bars)} bars; showing last 10 bars in full detail.",
-                    "recent_bars": bars[-10:],
-                }
-                return json.dumps(summary)
+                ),
+                require_close_key=False,
+                default_symbol=None,
+            )
+            if condensed is not None:
+                return condensed
         except Exception:
             pass
         return text
@@ -626,13 +588,8 @@ class ContextCompactionEngine:
         """Filters noisy indicator series, preserving active signals and extremes."""
         try:
             data = json.loads(text)
-            if isinstance(data, dict):
-                pruned = {}
-                for k, v in data.items():
-                    if isinstance(v, list) and len(v) > 5:
-                        pruned[k] = v[-5:]  # Keep last 5 readings
-                    else:
-                        pruned[k] = v
+            pruned = lfsp_condense_indicators(data, last_n=5, recurse_dicts=False)
+            if pruned is not None:
                 return json.dumps(pruned)
         except Exception:
             pass
@@ -642,20 +599,9 @@ class ContextCompactionEngine:
         """Truncates long news item bodies to 200 chars headline/summary."""
         try:
             data = json.loads(text)
-            if isinstance(data, list):
-                compact_items = []
-                for item in data[:8]:
-                    if isinstance(item, dict):
-                        compact_items.append(
-                            {
-                                "title": item.get("title", ""),
-                                "source": item.get("source", ""),
-                                "timestamp": item.get("timestamp", ""),
-                                "sentiment": item.get("sentiment", ""),
-                                "summary": (item.get("summary") or item.get("content") or "")[:200],
-                            }
-                        )
-                return json.dumps(compact_items)
+            condensed = lfsp_condense_news(data, limit=8, summary_chars=200, include_impact=False, wrap_envelope=False)
+            if condensed is not None:
+                return condensed
         except Exception:
             pass
         return text

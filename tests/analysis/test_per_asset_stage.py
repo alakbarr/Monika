@@ -160,7 +160,8 @@ class TestPerAssetStage:
     @pytest.mark.asyncio
     @patch("monika.core.primitives.clock.now", return_value=datetime(2026, 8, 19, 14, 0, 0, tzinfo=timezone.utc))
     @patch(
-        "monika.infrastructure.api.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot", new_callable=AsyncMock
+        "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
+        new_callable=AsyncMock,
     )
     @patch(
         "monika.application.analysis.prefetch.stage2_prefetcher.Stage2DataBundler.fetch_bundle",

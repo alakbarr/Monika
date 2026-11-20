@@ -3,42 +3,34 @@
 # ==============================================================================
 
 import pytest
-from monika.infrastructure.llm.prompt_caching import PromptCacheManager, PromptCacheTracker
+
+from monika.infrastructure.llm.cache_breakpoint_manager import CacheBreakpointManager
+from monika.infrastructure.llm.context_tracker import ContextTracker
+from monika.infrastructure.llm.prompt_tiers import TieredPrompt
 
 
 def test_anthropic_cache_breakpoints():
-    """Verify ephemeral breakpoints placed on system prompt and last tool."""
-    system_prompt = "You are a senior hedge fund analyst."
-    tools = [
-        {"name": "get_price_data", "description": "Fetch prices"},
-        {"name": "get_technical_analysis", "description": "Calculate indicators"},
-    ]
-    messages = [{"role": "user", "content": "Analyze EURUSD"}]
-
-    sys_blocks, cached_tools, cached_msgs = PromptCacheManager.apply_anthropic_cache(
-        system_prompt=system_prompt, tools=tools, messages=messages
+    """Verify ephemeral breakpoints placed cleanly on system tier blocks."""
+    mgr = CacheBreakpointManager()
+    sys_blocks = mgr.wrap_system_tiers(
+        tier1_immutable="You are a senior hedge fund analyst.",
+        tier2_session_stable="Available tools: get_price_data, get_technical_analysis.",
     )
 
-    # Verify system block has ephemeral cache control
     assert len(sys_blocks) == 1
     assert sys_blocks[0]["cache_control"] == {"type": "ephemeral"}
-    assert sys_blocks[0]["text"] == system_prompt
-
-    # Verify last tool has cache control, but first tool does not
-    assert len(cached_tools) == 2
-    assert "cache_control" not in cached_tools[0]
-    assert cached_tools[1]["cache_control"] == {"type": "ephemeral"}
+    assert "senior hedge fund analyst" in sys_blocks[0]["text"]
 
 
 def test_prompt_partition_3tier():
     """Verify stable prefix is separated from volatile suffix."""
-    soul = "Identity: Sovereign Trading Agent."
-    guidelines = "Guidelines: Never risk > 1% without verification."
-    dynamic = "Market Data: EURUSD 1.0850, Time: 2026-09-06T00:00:00Z"
-
-    prefix, suffix = PromptCacheManager.partition_3tier_prompt(
-        identity_soul=soul, instructions_guidelines=guidelines, dynamic_context=dynamic
+    tiered = TieredPrompt(
+        tier1_identity="Identity: Sovereign Trading Agent.",
+        tier2_domain="Guidelines: Never risk > 1% without verification.",
+        tier3_runtime="Market Data: EURUSD 1.0850, Time: 2026-09-06T00:00:00Z",
     )
+
+    prefix, suffix = tiered.compile_tuple()
 
     assert "Identity: Sovereign Trading Agent." in prefix
     assert "Never risk > 1%" in prefix
@@ -47,50 +39,43 @@ def test_prompt_partition_3tier():
 
 
 def test_cache_tracker_metrics():
-    """Verify tracker accurately computes cumulative hit rates."""
-    tracker = PromptCacheTracker()
-    tracker.record_turn(input_tokens=1000, cached_tokens=500, cache_creation_tokens=1000)
-    tracker.record_turn(input_tokens=500, cached_tokens=1500, cache_creation_tokens=0)
+    """Verify ContextTracker accurately computes cumulative cache hit rates."""
+    tracker = ContextTracker(default_model="claude-3-5-sonnet")
+    tracker.record_usage(input_tokens=1000, output_tokens=100, cached_tokens=500)
+    tracker.record_usage(input_tokens=500, output_tokens=100, cached_tokens=1000)
 
     summary = tracker.get_summary()
-    assert summary["total_turns"] == 2
-    assert summary["total_input_tokens"] == 1500
-    assert summary["total_cache_read_tokens"] == 2000
-    # Hit rate = min(1.0, 2000 / 1500) = 1.0 (100% normalized)
-    assert summary["cache_hit_rate"] == 1.0
+    assert summary["input_tokens"] == 1500
+    assert summary["cached_tokens"] == 1500
+    assert summary["cache_hit_rate"] == pytest.approx(100.0, abs=0.1)
 
 
 def test_apply_4breakpoint_cache_never_exceeds_four():
-    """Verify that total breakpoints across system, tools, and messages never exceeds 4."""
-    system_prompt = "Prefix Section\n---\nVolatile System Section"
-    tools = [
-        {"name": "tool_a", "description": "A"},
-        {"name": "tool_b", "description": "B"},
-    ]
+    """Verify that total breakpoints across system and messages never exceeds 4."""
+    mgr = CacheBreakpointManager()
+    sys_blocks = mgr.wrap_system_tiers(
+        tier1_immutable="Prefix Section",
+        tier3_cycle_stable="Volatile System Section",
+        ttl="1h",
+    )
     messages = [
         {"role": "user", "content": "Msg 1"},
-        {"role": "assistant", "content": "Msg 2"},
-        {"role": "user", "content": "Msg 3"},
+        {"role": "assistant", "content": "Calling tool", "tool_calls": [{"id": "t1"}]},
+        {"role": "tool", "tool_call_id": "t1", "content": "Tool output"},
         {"role": "assistant", "content": "Msg 4"},
         {"role": "user", "content": "Msg 5"},
     ]
 
-    sys_blocks, cached_tools, cached_msgs = PromptCacheManager.apply_4breakpoint_cache(
-        system_prompt=system_prompt,
-        tools=tools,
-        messages=messages,
-    )
+    cached_msgs = mgr.apply_to_messages(messages=messages, max_message_breakpoints=2, ttl="1h")
 
     sys_bp = sum(1 for b in sys_blocks if isinstance(b, dict) and "cache_control" in b)
-    tools_bp = sum(1 for t in (cached_tools or []) if isinstance(t, dict) and "cache_control" in t)
     msgs_bp = 0
     for m in cached_msgs:
         content = m.get("content")
         if isinstance(content, list):
             msgs_bp += sum(1 for c in content if isinstance(c, dict) and "cache_control" in c)
 
-    total_bp = sys_bp + tools_bp + msgs_bp
+    # Reserve at least 1 slot for tools: system (2) + messages (<= 1) + tools (<= 1) <= 4
     assert sys_bp == 2
-    assert tools_bp == 1
     assert msgs_bp == 1
-    assert total_bp == 4
+    assert sys_bp + msgs_bp <= 3

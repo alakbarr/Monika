@@ -92,72 +92,6 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
     if len(text) <= max_chars:
         return text
 
-    PROTECTED_KEYS = {
-        "symbol",
-        "price",
-        "current_price",
-        "atr",
-        "atr_14",
-        "adr",
-        "stop_loss",
-        "sl",
-        "take_profit",
-        "tp",
-        "entry",
-        "entry_price",
-        "invalidation",
-        "invalidation_price",
-        "confluence",
-        "confluence_score",
-        "status",
-        "open_positions",
-        "balance",
-        "equity",
-        "margin",
-        "high_impact_events",
-        "ticket",
-        "decision",
-        "indicators",
-        "smc_zones",
-        "order_blocks",
-        "fvg_zones",
-        "liquidity_zones",
-        "swing_points",
-        "structure_breaks",
-        "levels",
-        "optimal_levels",
-        "fibonacci",
-        "rationale",
-        "bias",
-        "direction",
-        "currency_bias",
-        "risk_sentiment",
-        "confidence",
-        "market_regime",
-        "macro_regime",
-        "real_us10y_yield_pct",
-        "gold_macro_bias",
-        "risk_multiplier",
-        "adjusted_entry",
-        "adjusted_sl",
-        "adjusted_tp",
-        "market_chronicle",
-        "macro_reality",
-        "fvg",
-        "ob",
-        "bos",
-        "choch",
-        "liquidity_sweep",
-        "candles",
-        "ohlcv",
-        "price_history",
-        "history",
-        "rates",
-        "_tier1_executive_macro_terminal",
-        "cross_asset_momentum",
-        "cross_asset_momentum_matrix",
-    }
-
     def _prune_data_structure(data: Any, target_char_budget: int) -> Any:
         if isinstance(data, dict):
             pruned = dict(data)
@@ -201,8 +135,14 @@ def truncate_to_budget(text: str, max_tokens: int) -> str:
                         return data
 
                     # Need compression to fit budget
-                    highest_bar = max(data, key=lambda x: float(x.get("high", 0.0)))
-                    lowest_bar = min(data, key=lambda x: float(x.get("low", float("inf"))))
+                    highest_bar = max(
+                        data,
+                        key=lambda x: float(x.get("high") if x.get("high") is not None else 0.0),
+                    )
+                    lowest_bar = min(
+                        data,
+                        key=lambda x: float(x.get("low") if x.get("low") is not None else float("inf")),
+                    )
                     first_bar = data[0]
                     recent = data[-4:] if len(data) >= 4 else data
 
@@ -642,3 +582,179 @@ class PromptBundleCompressor:
 
 # Backward-compatible alias
 ContextCompressor = PromptBundleCompressor
+
+
+def _safe_float(val: Any, default: Optional[float] = None) -> Optional[float]:
+    if val is None:
+        return default
+    try:
+        return float(val)
+    except TypeError, ValueError:
+        return default
+
+
+def lfsp_condense_ohlcv(
+    data: Any,
+    *,
+    symbol: Optional[str] = None,
+    min_bars: int = 13,
+    recent_count: int = 10,
+    extrema_prefix: str = "",
+    span_key: str = "total_bars_span",
+    note_key: str = "_condensed_note",
+    note_text: Optional[str] = None,
+    require_close_key: bool = True,
+    default_symbol: Optional[str] = "ASSET",
+    spill_pointer: str = "",
+) -> Optional[str]:
+    """Canonical Lossless Financial Structural Projection for OHLCV bar arrays."""
+    bars = None
+    if isinstance(data, list):
+        bars = data
+    elif isinstance(data, dict):
+        bars = data.get("bars") or data.get("candles") or data.get("recent_bars") or data.get("history")
+
+    if not isinstance(bars, list) or len(bars) < min_bars:
+        return None
+
+    if require_close_key:
+        valid_bars = [b for b in bars if isinstance(b, dict) and any(k in b for k in ("close", "c"))]
+    else:
+        valid_bars = [b for b in bars if isinstance(b, dict)]
+    if len(valid_bars) < min_bars:
+        return None
+
+    highs = [
+        v
+        for b in valid_bars
+        for v in [_safe_float(b.get("high") if b.get("high") is not None else b.get("h"))]
+        if v is not None
+    ]
+    lows = [
+        v
+        for b in valid_bars
+        for v in [_safe_float(b.get("low") if b.get("low") is not None else b.get("l"))]
+        if v is not None
+    ]
+
+    raw_high = max(highs) if highs else None
+    raw_low = min(lows) if lows else None
+    raw_open = _safe_float(
+        valid_bars[0].get("open") if valid_bars[0].get("open") is not None else valid_bars[0].get("o")
+    )
+    raw_close = _safe_float(
+        valid_bars[-1].get("close") if valid_bars[-1].get("close") is not None else valid_bars[-1].get("c")
+    )
+
+    period_high = round(raw_high, 5) if raw_high is not None else None
+    period_low = round(raw_low, 5) if raw_low is not None else None
+    period_open = round(raw_open, 5) if raw_open is not None else None
+    period_close = round(raw_close, 5) if raw_close is not None else None
+
+    high_time = next(
+        (
+            b.get("time")
+            for b in valid_bars
+            if _safe_float(b.get("high") if b.get("high") is not None else b.get("h")) == raw_high
+        ),
+        None,
+    )
+    low_time = next(
+        (
+            b.get("time")
+            for b in valid_bars
+            if _safe_float(b.get("low") if b.get("low") is not None else b.get("l")) == raw_low
+        ),
+        None,
+    )
+    net_change = round(raw_close - raw_open, 5) if (raw_close is not None and raw_open is not None) else None
+
+    open_key = f"{extrema_prefix}open"
+    high_key = f"{extrema_prefix}high"
+    low_key = f"{extrema_prefix}low"
+    close_key = f"{extrema_prefix}close"
+    resolved_symbol = symbol or (data.get("symbol") if isinstance(data, dict) else None) or default_symbol
+
+    condensed: Dict[str, Any] = {
+        "symbol": resolved_symbol,
+        span_key: len(valid_bars),
+        "period_extrema": {
+            open_key: period_open,
+            high_key: period_high,
+            "high_time": high_time,
+            low_key: period_low,
+            "low_time": low_time,
+            close_key: period_close,
+            "net_change": net_change,
+        },
+        "recent_bars": valid_bars[-recent_count:],
+        note_key: note_text
+        or (
+            f"Lossless Structural Projection active. Full {len(valid_bars)} bars "
+            f"compressed to extrema and recent {recent_count} bars."
+        ),
+    }
+    if spill_pointer:
+        condensed["_spill_ref"] = spill_pointer
+    return json.dumps(condensed, default=str)
+
+
+def lfsp_condense_indicators(
+    data: Any,
+    *,
+    last_n: int = 5,
+    recurse_dicts: bool = True,
+    spill_pointer: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Trim trailing arrays in indicator snapshots while preserving scalar readings."""
+    if not isinstance(data, dict):
+        return None
+    condensed: Dict[str, Any] = {}
+    for k, v in data.items():
+        if isinstance(v, list) and len(v) > last_n:
+            condensed[k] = v[-last_n:]
+        elif recurse_dicts and isinstance(v, dict):
+            sub = {sk: (sv[-last_n:] if isinstance(sv, list) and len(sv) > last_n else sv) for sk, sv in v.items()}
+            condensed[k] = sub
+        else:
+            condensed[k] = v
+    if spill_pointer:
+        condensed["_spill_ref"] = spill_pointer
+    return condensed
+
+
+def lfsp_condense_news(
+    data: Any,
+    *,
+    limit: int = 6,
+    summary_chars: int = 200,
+    include_impact: bool = True,
+    wrap_envelope: bool = True,
+    spill_pointer: str = "",
+) -> Optional[str]:
+    """Condense news item lists to headlines, timestamps, sentiment, and bounded summaries."""
+    if not isinstance(data, list):
+        return None
+    compact_items: List[Dict[str, Any]] = []
+    for item in data[:limit]:
+        if isinstance(item, dict):
+            entry: Dict[str, Any] = {
+                "title": item.get("title", ""),
+                "source": item.get("source", ""),
+                "timestamp": item.get("timestamp", ""),
+                "sentiment": item.get("sentiment", ""),
+                "summary": str(item.get("summary") or item.get("content") or "")[:summary_chars],
+            }
+            if include_impact:
+                entry["impact"] = item.get("impact", "")
+            compact_items.append(entry)
+    if not wrap_envelope:
+        return json.dumps(compact_items, default=str)
+    condensed: Dict[str, Any] = {
+        "items": compact_items,
+        "total_items_reported": len(data),
+        "_condensed_note": f"Top {limit} news headlines preserved with sentiment. Full text available in spill.",
+    }
+    if spill_pointer:
+        condensed["_spill_ref"] = spill_pointer
+    return json.dumps(condensed, default=str)

@@ -8,7 +8,7 @@ import pytest
 from pathlib import Path
 
 from monika.application.evals.hostile_market_probe import HostileMarketProbe, HostileTickScenario
-from monika.interfaces.dashboard.pty_bridge import PtyBridgeManager, PtySession
+from monika.infrastructure.sandboxes.pty_bridge import PtyBridgeManager, PtySession
 from monika.interfaces.cli.width_budget import compute_progressive_width_budget, ColumnSpec
 
 

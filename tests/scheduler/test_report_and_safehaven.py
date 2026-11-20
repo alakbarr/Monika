@@ -61,7 +61,7 @@ class TestReportAndSafeHaven:
                 "monika.application.protocol.coherence_flag_tracker.compute_coherence_override_impact",
                 AsyncMock(return_value={"insufficient_data": True}),
             ),
-            patch("monika.infrastructure.llm.memory_compressor.compress_agent_memory", AsyncMock()),
+            patch("monika.application.analysis.memory.memory_compressor.compress_agent_memory", AsyncMock()),
             patch(
                 "monika.application.analytics.specialist_tracker.check_specialist_model_quality",
                 AsyncMock(return_value={"alerts": []}),

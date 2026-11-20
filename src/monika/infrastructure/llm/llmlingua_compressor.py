@@ -10,6 +10,7 @@ Features:
 
 import logging
 import re
+import threading
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("TradingAgent.LLMLinguaCompressor")
@@ -17,10 +18,12 @@ logger = logging.getLogger("TradingAgent.LLMLinguaCompressor")
 
 class AdaptiveLLMLinguaCompressor:
     """
-    Manages task-agnostic prompt compression using LLMLingua-2 with automatic GPU/CPU routing.
+    Manages task-agnostic prompt compression with GPU/CPU detection and deterministic
+    extractive financial heuristic fallback.
     """
 
     _instance: Optional["AdaptiveLLMLinguaCompressor"] = None
+    _lock: threading.RLock = threading.RLock()
     _device: Optional[str] = None
     _compressor: Optional[Any] = None
     _initialized: bool = False
@@ -30,68 +33,50 @@ class AdaptiveLLMLinguaCompressor:
 
     @classmethod
     def get_instance(cls) -> "AdaptiveLLMLinguaCompressor":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = cls()
+            return cls._instance
 
     @classmethod
     def detect_device(cls) -> str:
         """
-        Detects whether adequate GPU resources exist for LLMLingua-2 inference.
-        Requires CUDA availability and >= 1.2 GB of unallocated VRAM.
+        Detects whether adequate GPU resources exist for neural inference (>= 1.2 GB VRAM).
         Returns 'cuda' or 'cpu'.
         """
-        if cls._device is not None:
-            return cls._device
+        with cls._lock:
+            if cls._device is not None:
+                return cls._device
 
-        try:
-            import torch
+            try:
+                import torch
 
-            if torch.cuda.is_available():
-                # Check available VRAM on primary device
-                free_bytes, total_bytes = torch.cuda.mem_get_info(0)
-                free_gb = free_bytes / (1024**3)
-                if free_gb >= 1.2:
-                    logger.info(
-                        f"[LLMLingua] GPU detected: {torch.cuda.get_device_name(0)} ({free_gb:.2f} GB free VRAM). Using 'cuda'."
-                    )
-                    cls._device = "cuda"
-                    return "cuda"
-                else:
+                if torch.cuda.is_available():
+                    free_bytes, _total_bytes = torch.cuda.mem_get_info(0)
+                    free_gb = free_bytes / (1024**3)
+                    if free_gb >= 1.2:
+                        logger.info(
+                            f"[LLMLingua] GPU detected: {torch.cuda.get_device_name(0)} "
+                            f"({free_gb:.2f} GB free VRAM). Using 'cuda'."
+                        )
+                        cls._device = "cuda"
+                        return "cuda"
                     logger.info(
                         f"[LLMLingua] GPU VRAM constrained ({free_gb:.2f} GB < 1.2 GB required). Routing to 'cpu'."
                     )
-                    cls._device = "cpu"
-                    return "cpu"
-        except Exception as e:
-            logger.debug(f"[LLMLingua] GPU detection non-fatal check: {e}")
+            except Exception as e:
+                logger.debug(f"[LLMLingua] GPU detection non-fatal check: {e}")
 
-        logger.info("[LLMLingua] No compatible CUDA GPU available. Using 'cpu' mode.")
-        cls._device = "cpu"
-        return "cpu"
+            logger.info("[LLMLingua] No compatible CUDA GPU available. Using 'cpu' mode.")
+            cls._device = "cpu"
+            return "cpu"
 
     def _ensure_initialized(self) -> None:
-        if self._initialized:
-            return
-
-        self._initialized = True
-        device = self.detect_device()
-
-        try:
-            from llmlingua import PromptCompressor
-
-            logger.info(f"[LLMLingua] Initializing PromptCompressor ({self.model_name}) on device={device}...")
-            self._compressor = PromptCompressor(model_name=self.model_name, device_map=device)
-            logger.info("[LLMLingua] LLMLingua-2 model loaded successfully.")
-        except ImportError:
-            logger.info(
-                "[LLMLingua] 'llmlingua' package not installed in active environment. Using deterministic fallback compressor."
-            )
-            self._compressor = None
-        except Exception as e:
-            logger.warning(
-                f"[LLMLingua] Failed to load LLMLingua model on {device}: {e}. Falling back to CPU heuristic."
-            )
+        with self._lock:
+            if self._initialized:
+                return
+            self._initialized = True
+            self.detect_device()
             self._compressor = None
 
     def compress_text(

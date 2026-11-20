@@ -4,7 +4,6 @@ from unittest.mock import MagicMock, AsyncMock
 from monika.application.analysis.memory.reflector import TradeReflector
 from monika.infrastructure.llm.prompt_compressor import truncate_to_budget, estimate_tokens
 from monika.application.analysis.tools.tool_registry import ProgressiveToolRegistry
-from monika.infrastructure.llm.prompt_ab_test import OfflinePromptOptimizer
 
 
 def test_reflector_critique_gate_platitudes():
@@ -88,46 +87,3 @@ def test_progressive_tool_schema_pruning():
     eur_names = [t["name"] for t in eur_schemas]
     assert "get_bond_yield_spreads" in eur_names
     assert "get_funding_rate" not in eur_names
-
-
-def test_offline_prompt_optimizer_scoring_and_champion():
-    """Verify OfflinePromptOptimizer scores variants and identifies statistically sound champions."""
-    optimizer = OfflinePromptOptimizer()
-
-    control_trades = [
-        {"pnl": 10.0},
-        {"pnl": -5.0},
-        {"pnl": 15.0},
-        {"pnl": -8.0},
-        {"pnl": 12.0},
-        {"pnl": -10.0},
-        {"pnl": 20.0},
-        {"pnl": -5.0},
-        {"pnl": 5.0},
-        {"pnl": -10.0},
-    ]  # 6 wins, 4 losses -> 60% WR
-
-    treatment_trades = [
-        {"pnl": 25.0},
-        {"pnl": 20.0},
-        {"pnl": -5.0},
-        {"pnl": 15.0},
-        {"pnl": 30.0},
-        {"pnl": 12.0},
-        {"pnl": -10.0},
-        {"pnl": 18.0},
-        {"pnl": 22.0},
-        {"pnl": -5.0},
-    ]  # 7 wins, 3 losses -> 70% WR
-
-    score_a = optimizer.score_variant_performance("A", control_trades)
-    score_b = optimizer.score_variant_performance("B", treatment_trades)
-
-    assert score_a["win_rate"] == 50.0
-    assert score_b["win_rate"] == 70.0
-
-    scores = {"A": score_a, "B": score_b}
-    champion, is_promotable = optimizer.select_champion(scores, min_win_rate_delta=5.0)
-
-    assert champion == "B"
-    assert is_promotable is True

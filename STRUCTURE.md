@@ -368,7 +368,6 @@ Monika/
 │       │   │   │   ├── environments/
 │       │   │   │   │   ├── __init__.py
 │       │   │   │   │   ├── base_environment.py
-│       │   │   │   │   ├── pty_query_responder.py
 │       │   │   │   │   ├── tier1_inprocess.py
 │       │   │   │   │   ├── tier2_kernel.py
 │       │   │   │   │   └── tier3_docker.py
@@ -1453,16 +1452,6 @@ Monika/
 │       │   │   └── trade_proposal.py
 │       │   └── __init__.py
 │       ├── infrastructure/
-│       │   ├── api/
-│       │   │   ├── __init__.py
-│       │   │   ├── claude_rate_limiter.py
-│       │   │   ├── credential_pool.py
-│       │   │   ├── credit_balance_tracker.py
-│       │   │   ├── gemini_rate_limiter.py
-│       │   │   ├── groq_rate_limiter.py
-│       │   │   ├── http_retry.py
-│       │   │   ├── openrouter_rate_limiter.py
-│       │   │   └── streaming.py
 │       │   ├── auth/
 │       │   │   ├── __init__.py
 │       │   │   ├── antigravity_bridge.py
@@ -1664,7 +1653,6 @@ Monika/
 │       │   │   ├── rate_limiting/
 │       │   │   │   ├── __init__.py
 │       │   │   │   ├── claude_rate_limiter.py
-│       │   │   │   ├── credential_pool.py
 │       │   │   │   ├── credit_balance_tracker.py
 │       │   │   │   ├── gemini_rate_limiter.py
 │       │   │   │   ├── groq_rate_limiter.py
@@ -1679,26 +1667,16 @@ Monika/
 │       │   │   ├── caveman_compressor.py
 │       │   │   ├── constrained_sampling.py
 │       │   │   ├── context_compaction.py
-│       │   │   ├── context_compressor.py
 │       │   │   ├── context_tracker.py
-│       │   │   ├── credential_pool.py
 │       │   │   ├── cycle_budget_guard.py
 │       │   │   ├── data_dedup.py
-│       │   │   ├── deferred_dispatcher.py
 │       │   │   ├── embedding.py
 │       │   │   ├── instruction_budgeter.py
 │       │   │   ├── llmlingua_compressor.py
-│       │   │   ├── memory_compressor.py
-│       │   │   ├── model_capabilities.py
 │       │   │   ├── model_discipline.py
-│       │   │   ├── prompt_ab_test.py
-│       │   │   ├── prompt_assembler.py
-│       │   │   ├── prompt_caching.py
 │       │   │   ├── prompt_compressor.py
 │       │   │   ├── prompt_disciplines.py
-│       │   │   ├── prompt_tiering.py
 │       │   │   ├── prompt_tiers.py
-│       │   │   ├── semantic_cache.py
 │       │   │   ├── spill_subsystem.py
 │       │   │   └── tool_condenser.py
 │       │   ├── lsp/
@@ -1740,7 +1718,6 @@ Monika/
 │       │   │   ├── claude_agent_provider.py
 │       │   │   ├── codex_provider.py
 │       │   │   ├── deepseek_provider.py
-│       │   │   ├── error_classifier.py
 │       │   │   ├── fallback_wrapper.py
 │       │   │   ├── gemini_protocol.py
 │       │   │   ├── gemini_provider.py
@@ -1753,16 +1730,13 @@ Monika/
 │       │   │   ├── openai_provider.py
 │       │   │   ├── opencode_provider.py
 │       │   │   ├── openrouter_provider.py
-│       │   │   ├── pricing_catalog.py
 │       │   │   ├── provider_failover_classifier.py
-│       │   │   ├── provider_profile.py
 │       │   │   ├── provider_registry.py
 │       │   │   ├── responses_protocol.py
 │       │   │   ├── runtime_model_registry.py
 │       │   │   ├── schema_normalizer.py
 │       │   │   ├── streaming_think_scrubber.py
 │       │   │   ├── structured_fallback.py
-│       │   │   ├── trajectory_compressor.py
 │       │   │   ├── typesafe_provider.py
 │       │   │   └── zai_provider.py
 │       │   ├── sandboxes/
@@ -1882,7 +1856,6 @@ Monika/
 │       │   │   ├── __init__.py
 │       │   │   ├── api.py
 │       │   │   ├── log_streamer.py
-│       │   │   ├── pty_bridge.py
 │       │   │   ├── rbac.py
 │       │   │   ├── schemas.py
 │       │   │   └── ws_ticket.py
@@ -2978,7 +2951,6 @@ Monika/
 │   │   ├── test_data_freshness_macro_expansion.py
 │   │   ├── test_data_validator.py
 │   │   ├── test_db_backup.py
-│   │   ├── test_deferred_dispatcher.py
 │   │   ├── test_edge_tracker.py
 │   │   ├── test_embedding.py
 │   │   ├── test_enhanced_cds.py
@@ -2998,7 +2970,6 @@ Monika/
 │   │   ├── test_plugins.py
 │   │   ├── test_plugins_extended.py
 │   │   ├── test_pricing_tier.py
-│   │   ├── test_prompt_ab_test.py
 │   │   ├── test_prompt_assembler.py
 │   │   ├── test_prompt_caching.py
 │   │   ├── test_prompt_compressor.py
@@ -3349,4 +3320,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 313 | **Total Tracked Files**: 3006
+**Total Tracked Directories**: 312 | **Total Tracked Files**: 2978

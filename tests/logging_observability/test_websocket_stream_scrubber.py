@@ -69,7 +69,7 @@ def test_scrub_text_classmethod():
 @pytest.mark.asyncio
 async def test_pty_bridge_session_persistence_and_resize():
     """Verify PtyBridgeManager get_or_create_session preserves session state and handles resize."""
-    from monika.interfaces.dashboard.pty_bridge import PtyBridgeManager
+    from monika.infrastructure.sandboxes.pty_bridge import PtyBridgeManager
 
     mgr = PtyBridgeManager()
     sid = "test-persistent-session-123"

@@ -307,7 +307,7 @@ def test_an8_fundamental_brief_schema_harmonization():
 
 
 def test_lu3_credential_pool_groq_multikey():
-    from monika.infrastructure.api.credential_pool import CredentialPool
+    from monika.infrastructure.credentials.credential_pool import CredentialPool
 
     with patch.dict(os.environ, {"GROQ_API_KEYS": "gsk_1, gsk_2, gsk_3"}):
         pool = CredentialPool()

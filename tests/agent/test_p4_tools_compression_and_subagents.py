@@ -14,6 +14,9 @@ from monika.application.agent.harness.context_compressor import (
     GENERAL_CODING_RESEARCH_SECTIONS,
     TRADING_SUMMARY_SECTIONS,
     ContextCompressor,
+    ContextCompressorRuntime,
+    compress_context,
+    get_context_compressor,
     normalize_compression_profile,
 )
 from monika.application.agent.harness.subagent_coordinator import SubagentCoordinator
@@ -51,11 +54,6 @@ from monika.application.analysis.tools.unified_registry import (
 from monika.infrastructure.llm.context_compaction import (
     CODING_RESEARCH_COMPACTION_SYSTEM_PROMPT,
     ContextCompactionEngine,
-)
-from monika.infrastructure.llm.context_compressor import (
-    ContextCompressorRuntime,
-    compress_context,
-    get_context_compressor,
 )
 
 

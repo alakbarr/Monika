@@ -794,11 +794,10 @@ def test_pr7d_identity_and_parity():
 
     assert hasattr(canon_pi, "PromptInjectionScanner")
 
-    # 6. Infrastructure API
-    import monika.infrastructure.api.gemini_rate_limiter as shim_grl
-    import monika.infrastructure.api.gemini_rate_limiter as canon_grl
+    # 6. Infrastructure LLM Rate Limiting
+    import monika.infrastructure.llm.rate_limiting.gemini_rate_limiter as canon_grl
 
-    assert shim_grl.GeminiRateLimiter is canon_grl.GeminiRateLimiter
+    assert hasattr(canon_grl, "GeminiRateLimiter")
 
     # 7. Infrastructure Infra
     import monika.core.container as shim_ic

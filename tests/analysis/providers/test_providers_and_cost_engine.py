@@ -19,7 +19,6 @@ from monika.core.analytics.pricing import (
     cost_usd,
     cost_from_canonical,
 )
-from monika.infrastructure.providers.pricing_catalog import fetch_openrouter_pricing_async
 
 
 def test_credential_pool_sole_credential_clamping():
@@ -87,12 +86,3 @@ def test_decimal_pricing_and_cache_write_split():
     )
     cost_canonical = cost_from_canonical("claude-3-7-sonnet", usage)
     assert cost_canonical > 0.0
-
-
-@pytest.mark.asyncio
-async def test_fetch_openrouter_pricing_fallback(tmp_path: Path):
-    """Verify live pricing fetcher disk cache and static fallback."""
-    cache_file = tmp_path / "openrouter_pricing.json"
-    res = await fetch_openrouter_pricing_async(cache_path=str(cache_file))
-    assert isinstance(res, dict)
-    assert len(res) > 0

@@ -2,13 +2,13 @@ import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
 import aiohttp
 import asyncio
-from monika.infrastructure.api.http_retry import fetch_with_retry
+from monika.infrastructure.llm.rate_limiting.http_retry import fetch_with_retry
 
 
 class TestHTTPRetry:
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
-    @patch("monika.infrastructure.api.http_retry.asyncio.sleep")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.asyncio.sleep")
     async def test_fetch_success(self, mock_sleep, mock_session_cls):
         mock_resp = MagicMock()
         mock_resp.status = 200
@@ -26,8 +26,8 @@ class TestHTTPRetry:
         mock_sleep.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
-    @patch("monika.infrastructure.api.http_retry.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.asyncio.sleep", new_callable=AsyncMock)
     async def test_fetch_retry_429(self, mock_sleep, mock_session_cls):
         # First call 429, second call 200
         mock_resp_429 = MagicMock()
@@ -54,8 +54,8 @@ class TestHTTPRetry:
         assert mock_sleep.call_count == 1
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
-    @patch("monika.infrastructure.api.http_retry.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.asyncio.sleep", new_callable=AsyncMock)
     async def test_fetch_fail_after_retries(self, mock_sleep, mock_session_cls):
         # Always 500
         mock_resp = MagicMock()
@@ -73,9 +73,9 @@ class TestHTTPRetry:
         assert mock_sleep.call_count == 2
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
     async def test_fetch_raise_429_with_retry_after(self, mock_session_cls):
-        from monika.infrastructure.api.http_retry import RateLimitError, _CIRCUIT_BREAKER
+        from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError, _CIRCUIT_BREAKER
 
         _CIRCUIT_BREAKER.clear()
         mock_resp = MagicMock()
@@ -98,9 +98,9 @@ class TestHTTPRetry:
         assert "Rate limit exceeded" in exc_info.value.body
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
     async def test_fetch_return_error_info(self, mock_session_cls):
-        from monika.infrastructure.api.http_retry import _CIRCUIT_BREAKER
+        from monika.infrastructure.llm.rate_limiting.http_retry import _CIRCUIT_BREAKER
 
         _CIRCUIT_BREAKER.clear()
         mock_resp = MagicMock()
@@ -121,7 +121,7 @@ class TestHTTPRetry:
         assert res.get("_body") == "Forbidden access"
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
     async def test_fetch_with_timeout_seconds_and_kwargs(self, mock_session_cls):
         mock_resp = MagicMock()
         mock_resp.status = 200
@@ -144,9 +144,9 @@ class TestHTTPRetry:
         assert res == {"ok": True}
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
     async def test_fetch_with_default_and_custom_ssl(self, mock_session_cls):
-        from monika.infrastructure.api.http_retry import _DEFAULT_SSL_CONTEXT
+        from monika.infrastructure.llm.rate_limiting.http_retry import _DEFAULT_SSL_CONTEXT
 
         mock_resp = MagicMock()
         mock_resp.status = 200
@@ -173,7 +173,7 @@ class TestHTTPRetry:
         assert kwargs_custom.get("ssl") is False
 
     def test_jittered_delay_bounds(self):
-        from monika.infrastructure.api.http_retry import _jittered_delay, _jitter_retry_after
+        from monika.infrastructure.llm.rate_limiting.http_retry import _jittered_delay, _jitter_retry_after
 
         # Base delay 2.0, attempt 1 -> nominal delay = 4.0. With jitter [0.75 * 4.0, 4.0] -> [3.0, 4.0]
         for _ in range(50):
@@ -189,10 +189,10 @@ class TestHTTPRetry:
             assert 9.0 <= ra <= 10.0
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
-    @patch("monika.infrastructure.api.http_retry.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.asyncio.sleep", new_callable=AsyncMock)
     async def test_circuit_breaker_consecutive_failure_threshold(self, mock_sleep, mock_session_cls):
-        from monika.infrastructure.api.http_retry import (
+        from monika.infrastructure.llm.rate_limiting.http_retry import (
             _CIRCUIT_BREAKER,
             _CIRCUIT_BREAKER_FAILURES,
             CIRCUIT_BREAKER_THRESHOLD,
@@ -241,10 +241,10 @@ class TestHTTPRetry:
         _CIRCUIT_BREAKER_FAILURES.pop(domain, None)
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
-    @patch("monika.infrastructure.api.http_retry.asyncio.sleep", new_callable=AsyncMock)
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.asyncio.sleep", new_callable=AsyncMock)
     async def test_circuit_breaker_resets_on_success(self, mock_sleep, mock_session_cls):
-        from monika.infrastructure.api.http_retry import (
+        from monika.infrastructure.llm.rate_limiting.http_retry import (
             _CIRCUIT_BREAKER,
             _CIRCUIT_BREAKER_FAILURES,
         )
@@ -270,7 +270,7 @@ class TestHTTPRetry:
         assert domain not in _CIRCUIT_BREAKER
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
     async def test_fetch_with_provided_session_reuses_connection(self, mock_session_cls):
         """Verifies session passthrough does not create new ClientSession and reuses provided session."""
         mock_resp = MagicMock()
@@ -299,7 +299,7 @@ class TestHTTPRetry:
         assert kwargs["timeout"].connect == 15.0
 
     @pytest.mark.asyncio
-    @patch("monika.infrastructure.api.http_retry.aiohttp.ClientSession")
+    @patch("monika.infrastructure.llm.rate_limiting.http_retry.aiohttp.ClientSession")
     @patch("monika.infrastructure.llm.rate_limiting.http_retry.logger.log")
     async def test_fetch_with_custom_error_log_level(self, mock_logger_log, mock_session_cls):
         """Verifies fetch_with_retry logs failure at custom error_log_level."""

@@ -3,7 +3,7 @@ from monika.infrastructure.providers.provider_failover_classifier import (
     FailoverReason,
     classify_error,
 )
-from monika.infrastructure.api.streaming import StreamWriterFence
+from monika.infrastructure.llm.rate_limiting.streaming import StreamWriterFence
 from monika.application.plugins.manager.manager import PluginHook
 
 
@@ -126,7 +126,7 @@ def test_failover_reason_hot_path_eager():
 async def test_streaming_heartbeat_monitor():
     """Verify StreamingHeartbeatMonitor emits pulses and stops cleanly."""
     import asyncio
-    from monika.infrastructure.api.streaming import StreamingHeartbeatMonitor
+    from monika.infrastructure.llm.rate_limiting.streaming import StreamingHeartbeatMonitor
 
     pulse_count = 0
 

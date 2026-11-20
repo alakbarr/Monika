@@ -6,16 +6,6 @@ import pytest
 from monika.infrastructure.providers.provider_failover_classifier import FailoverReason, classify_error
 
 
-def test_backward_compatibility_shim():
-    from monika.infrastructure.providers.error_classifier import (
-        FailoverReason as ShimReason,
-        classify_error as shim_classify,
-    )
-
-    assert ShimReason is FailoverReason
-    assert shim_classify is classify_error
-
-
 def test_error_classifier_rate_limit():
     exc = Exception("Error code 429: rate limit exceeded. Please retry after 30s")
     reason, detail = classify_error(exc)

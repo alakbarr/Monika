@@ -32,7 +32,7 @@ if sys.stdout.encoding != "utf-8":
 
 import httpx
 from monika.application.benchmark.system_one_scorer import score_system_one
-from monika.infrastructure.api.openrouter_rate_limiter import get_paid_key
+from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import get_paid_key
 
 DECISIONS_URL = "https://openrouter.ai/api/alpha/decisions"
 FIXTURE_PATH = (

@@ -397,7 +397,10 @@ def test_openrouter_per_model_cooldown_isolation():
 @pytest.mark.asyncio
 async def test_openrouter_rate_limiter_module():
     """Memverifikasi OpenRouterRateLimiter try_acquire dan get_usage."""
-    from monika.infrastructure.api.openrouter_rate_limiter import OpenRouterRateLimiter, is_free_tier_model
+    from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import (
+        OpenRouterRateLimiter,
+        is_free_tier_model,
+    )
 
     assert is_free_tier_model("ox-alpha") is True
     assert is_free_tier_model("google/gemma-4-31b-it:free") is True
@@ -415,7 +418,7 @@ async def test_openrouter_rate_limiter_module():
 def test_openrouter_handle_rate_limit_classification():
     """Memverifikasi presisi klasifikasi rate limit OpenRouter (Generic 429 vs Retry hint vs Upstream vs RPD)."""
     import time
-    from monika.infrastructure.api.openrouter_rate_limiter import OpenRouterRateLimiter
+    from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import OpenRouterRateLimiter
 
     OpenRouterProvider.reset_cooldowns()
 

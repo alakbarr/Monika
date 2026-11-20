@@ -21,7 +21,7 @@ async def test_groq_provider_model_alias_resolution():
 async def test_groq_provider_reads_multi_keys():
     """Provider harus baca GROQ_API_KEYS plural, bukan GROQ_API_KEY."""
     with patch.dict("os.environ", {"GROQ_API_KEYS": "key1,key2,key3"}, clear=True):
-        from monika.infrastructure.api.groq_rate_limiter import get_api_keys
+        from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import get_api_keys
 
         keys = get_api_keys()
         assert keys == ["key1", "key2", "key3"]
@@ -131,7 +131,7 @@ def test_all_groq_aliases_defined():
 
 def test_groq_qwen_quotas():
     """Memverifikasi kuota spesifik untuk qwen3.6-27b dan qwen3.8-27b."""
-    from monika.infrastructure.api.groq_rate_limiter import GROQ_QUOTA, _num_keys
+    from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import GROQ_QUOTA, _num_keys
 
     q36 = GROQ_QUOTA.get("qwen/qwen3.6-27b")
     q38 = GROQ_QUOTA.get("qwen/qwen3.8-27b")

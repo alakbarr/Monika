@@ -1,5 +1,5 @@
 import pytest
-from monika.infrastructure.llm.prompt_assembler import PromptAssembler
+from monika.application.analysis.prompt.prompt_assembler import PromptAssembler
 from monika.infrastructure.llm.prompt_compressor import estimate_tokens
 
 
@@ -87,7 +87,7 @@ def test_assemble_stage2_tiers_cache_invariance():
 
 
 def test_canonical_prompt_section_ordering():
-    from monika.infrastructure.llm.prompt_assembler import (
+    from monika.application.analysis.prompt.prompt_assembler import (
         SECTION_ORDERS,
         PromptSection,
         compare_sections,

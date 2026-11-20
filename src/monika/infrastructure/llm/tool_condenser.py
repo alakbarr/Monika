@@ -17,7 +17,13 @@ from typing import Any, Dict, Optional, Union
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from monika.infrastructure.llm.prompt_compressor import estimate_tokens, truncate_to_budget
+from monika.infrastructure.llm.prompt_compressor import (
+    estimate_tokens,
+    lfsp_condense_indicators,
+    lfsp_condense_news,
+    lfsp_condense_ohlcv,
+    truncate_to_budget,
+)
 from monika.infrastructure.llm.spill_subsystem import PostgresSpillSubsystem
 
 logger = logging.getLogger("TradingAgent.ToolCondenser")
@@ -164,69 +170,26 @@ class ToolObservationCondenser:
 
     def _condense_ohlcv(self, data: Any, symbol: Optional[str] = None, spill_pointer: str = "") -> str:
         """Condenses OHLCV candles to period extrema + last 10 bars in full detail."""
-        bars = []
-        if isinstance(data, list):
-            bars = data
-        elif isinstance(data, dict):
-            bars = data.get("bars") or data.get("candles") or data.get("recent_bars") or []
-
-        if not bars or not isinstance(bars, list) or len(bars) <= 12:
-            return json.dumps(data) if not isinstance(data, str) else data
-
-        valid_bars = [b for b in bars if isinstance(b, dict) and any(k in b for k in ("close", "c"))]
-        if len(valid_bars) <= 12:
-            return json.dumps(data)
-
-        raw_high = max(float(b.get("high") or b.get("h") or 0.0) for b in valid_bars)
-        raw_low = min(float(b.get("low") or b.get("l") or float("inf")) for b in valid_bars)
-        raw_open = float(valid_bars[0].get("open") or valid_bars[0].get("o") or 0.0)
-        raw_close = float(valid_bars[-1].get("close") or valid_bars[-1].get("c") or 0.0)
-
-        high_bar = next((b for b in valid_bars if float(b.get("high") or b.get("h") or 0.0) == raw_high), None)
-        low_bar = next((b for b in valid_bars if float(b.get("low") or b.get("l") or float("inf")) == raw_low), None)
-
-        condensed = {
-            "symbol": symbol or (data.get("symbol") if isinstance(data, dict) else "ASSET"),
-            "total_bars_span": len(valid_bars),
-            "period_extrema": {
-                "period_open": round(raw_open, 5),
-                "period_high": round(raw_high, 5),
-                "high_time": high_bar.get("time") if high_bar else None,
-                "period_low": round(raw_low, 5),
-                "low_time": low_bar.get("time") if low_bar else None,
-                "period_close": round(raw_close, 5),
-                "net_change": round(raw_close - raw_open, 5),
-            },
-            "recent_bars": valid_bars[-10:],
-            "_condensed_note": f"Lossless Structural Projection active. Full {len(valid_bars)} bars compressed to extrema and recent 10 bars.",
-        }
-        if spill_pointer:
-            condensed["_spill_ref"] = spill_pointer
-        return json.dumps(condensed)
+        condensed = lfsp_condense_ohlcv(
+            data,
+            symbol=symbol,
+            min_bars=13,
+            recent_count=10,
+            extrema_prefix="period_",
+            span_key="total_bars_span",
+            note_key="_condensed_note",
+            require_close_key=True,
+            default_symbol="ASSET",
+            spill_pointer=spill_pointer,
+        )
+        if condensed is not None:
+            return condensed
+        return json.dumps(data) if not isinstance(data, str) else data
 
     def _condense_indicators(self, data: Any, spill_pointer: str = "") -> str:
         """Condenses indicators: trims long historical indicator arrays to latest 5 readings."""
-        if not isinstance(data, dict):
-            return json.dumps(data)
-
-        condensed = {}
-        for k, v in data.items():
-            if isinstance(v, list) and len(v) > 5:
-                condensed[k] = v[-5:]
-            elif isinstance(v, dict):
-                sub = {}
-                for sk, sv in v.items():
-                    if isinstance(sv, list) and len(sv) > 5:
-                        sub[sk] = sv[-5:]
-                    else:
-                        sub[sk] = sv
-                condensed[k] = sub
-            else:
-                condensed[k] = v
-
-        if spill_pointer:
-            condensed["_spill_ref"] = spill_pointer
-        return json.dumps(condensed)
+        condensed = lfsp_condense_indicators(data, last_n=5, recurse_dicts=True, spill_pointer=spill_pointer)
+        return json.dumps(condensed) if condensed is not None else json.dumps(data)
 
     def _condense_smc(self, data: Any, spill_pointer: str = "") -> str:
         """Condenses SMC zones: retains 100% of unmitigated zones, summarizes mitigated ones."""
@@ -269,26 +232,7 @@ class ToolObservationCondenser:
 
     def _condense_news(self, data: Any, spill_pointer: str = "") -> str:
         """Condenses news feeds: prioritizes high-impact events and trims long body text."""
-        if isinstance(data, list):
-            compact_items = []
-            for item in data[:6]:
-                if isinstance(item, dict):
-                    compact_items.append(
-                        {
-                            "title": item.get("title", ""),
-                            "source": item.get("source", ""),
-                            "timestamp": item.get("timestamp", ""),
-                            "sentiment": item.get("sentiment", ""),
-                            "impact": item.get("impact", ""),
-                            "summary": (item.get("summary") or item.get("content") or "")[:200],
-                        }
-                    )
-            condensed = {
-                "items": compact_items,
-                "total_items_reported": len(data),
-                "_condensed_note": "Top 6 news headlines preserved with sentiment. Full text available in spill.",
-            }
-            if spill_pointer:
-                condensed["_spill_ref"] = spill_pointer
-            return json.dumps(condensed)
-        return json.dumps(data)
+        condensed = lfsp_condense_news(
+            data, limit=6, summary_chars=200, include_impact=True, wrap_envelope=True, spill_pointer=spill_pointer
+        )
+        return condensed if condensed is not None else json.dumps(data)

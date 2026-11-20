@@ -4,7 +4,7 @@ Model-family gated execution discipline and verification prompts.
 
 from typing import Optional
 
-TOOL_USE_ENFORCEMENT_MODELS = (
+SUPPORTED_DISCIPLINE_FAMILIES = (
     "gpt",
     "codex",
     "gemini",
@@ -21,23 +21,8 @@ TOOL_USE_ENFORCEMENT_MODELS = (
     "claude",
     "anthropic",
 )
-TRADING_VERIFICATION_MODELS = (
-    "gpt",
-    "codex",
-    "gemini",
-    "gemma",
-    "deepseek",
-    "qwen",
-    "glm",
-    "kimi",
-    "moonshot",
-    "grok",
-    "llama",
-    "mistral",
-    "minimax",
-    "claude",
-    "anthropic",
-)
+TOOL_USE_ENFORCEMENT_MODELS = SUPPORTED_DISCIPLINE_FAMILIES
+TRADING_VERIFICATION_MODELS = SUPPORTED_DISCIPLINE_FAMILIES
 
 TOOL_USE_ENFORCEMENT_GUIDANCE = """# Mandatory Tool Execution Discipline
 You MUST use your tools to query real market quotes, news, and indicators — NEVER estimate or answer from memory.

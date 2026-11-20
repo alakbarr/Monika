@@ -13,8 +13,8 @@ from monika.application.analysis.tools.unified_registry import (
     RESEARCH_TOOLSET,
     TOOLSETS,
 )
-from monika.interfaces.dashboard.pty_bridge import PtySession
-from monika.infrastructure.llm.context_compressor import (
+from monika.infrastructure.sandboxes.pty_bridge import PtySession
+from monika.application.agent.harness.context_compressor import (
     get_context_compressor,
     compress_context,
     prune_oversized_tool_results,

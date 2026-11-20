@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from monika.domain.risk.correlation_matrix import DynamicCorrelationMatrix
 from monika.application.scheduler.position_supervisor import PositionSupervisor
-from monika.infrastructure.llm.credential_pool import CredentialPool, CredentialState
+from monika.infrastructure.credentials.credential_pool import CredentialState, LLMCredentialPool
 
 
 def test_dynamic_correlation_matrix_pearson():
@@ -63,7 +63,7 @@ async def test_position_supervisor_dispatch():
 
 @pytest.mark.asyncio
 async def test_credential_pool_rotation_and_cooldown():
-    pool = CredentialPool(provider="gemini", keys=["key1", "key2"])
+    pool = LLMCredentialPool(provider="gemini", keys=["key1", "key2"])
     assert pool.total_keys() == 2
 
     k1 = await pool.get_active_key()

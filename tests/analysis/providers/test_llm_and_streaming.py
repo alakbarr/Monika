@@ -6,13 +6,6 @@ import asyncio
 import time
 import pytest
 
-from monika.infrastructure.providers.provider_profile import (
-    ProviderProfile,
-    NormalizedResponse,
-    NormalizedToolCall,
-    TokenUsage,
-    get_provider_profile,
-)
 from monika.core.streaming.streaming_lease import (
     StreamWriterLeaseCoordinator,
     StreamWriterLeaseHandle,
@@ -20,62 +13,6 @@ from monika.core.streaming.streaming_lease import (
     LeaseExpiredOrInvalidError,
 )
 from monika.infrastructure.credentials.credential_pool import KeyHealth, CredentialPool
-
-
-def test_provider_profile_normalize_string_and_think_tags():
-    profile = get_provider_profile("deepseek")
-    assert profile.supports_native_thinking is True
-
-    raw_text = "<think>Analyzing market liquidity and EURUSD order flow.</think>The current regime is neutral."
-    normalized = profile.normalize_response(raw_text, model_name="deepseek-r1")
-
-    assert normalized.reasoning_content == "Analyzing market liquidity and EURUSD order flow."
-    assert normalized.text == "The current regime is neutral."
-    assert normalized.model == "deepseek-r1"
-    assert normalized.provider == "deepseek"
-    assert normalized.has_tool_calls is False
-
-
-def test_provider_profile_normalize_openai_dict():
-    profile = get_provider_profile("openai")
-    raw_dict = {
-        "choices": [
-            {
-                "finish_reason": "tool_calls",
-                "message": {
-                    "role": "assistant",
-                    "content": None,
-                    "tool_calls": [
-                        {
-                            "id": "call_123",
-                            "type": "function",
-                            "function": {
-                                "name": "get_market_quote",
-                                "arguments": '{"symbol": "EURUSD"}',
-                            },
-                        }
-                    ],
-                },
-            }
-        ],
-        "usage": {
-            "prompt_tokens": 120,
-            "completion_tokens": 30,
-            "total_tokens": 150,
-            "prompt_tokens_details": {"cached_tokens": 64},
-            "completion_tokens_details": {"reasoning_tokens": 10},
-        },
-    }
-
-    normalized = profile.normalize_response(raw_dict, model_name="gpt-4o")
-
-    assert normalized.has_tool_calls is True
-    assert len(normalized.tool_calls) == 1
-    assert normalized.tool_calls[0].name == "get_market_quote"
-    assert normalized.tool_calls[0].arguments == {"symbol": "EURUSD"}
-    assert normalized.usage.cached_tokens == 64
-    assert normalized.usage.reasoning_tokens == 10
-    assert normalized.finish_reason == "tool_calls"
 
 
 @pytest.mark.asyncio

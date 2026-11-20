@@ -156,24 +156,7 @@ def test_progressive_and_capacity_tool_filtering():
     assert "calculate_position_size" in compact_names
 
 
-# 8. Semantic Cache Guardrail Tests
-def test_semantic_cache_guardrails():
-    from monika.infrastructure.llm.semantic_cache import TradingSemanticCache
-
-    cache = TradingSemanticCache.get_instance()
-
-    # Execution tools must be blocked
-    cache.set("execute_order_guard", "query", {"status": "executed"})
-    assert cache.get("execute_order_guard", "query") is None
-
-    # Macro explanations are allowed
-    cache.set("macro_explanation", "what is NFP?", "Non-Farm Payrolls is a US employment indicator.")
-    cached = cache.get("macro_explanation", "what is NFP?")
-    assert cached is not None
-    assert "Non-Farm Payrolls" in cached
-
-
-# 9. Adaptive LLMLingua-2 Device Detection Tests
+# 8. Adaptive LLMLingua-2 Device Detection Tests
 def test_llmlingua_device_and_heuristic():
     from monika.infrastructure.llm.llmlingua_compressor import AdaptiveLLMLinguaCompressor
     from unittest.mock import MagicMock

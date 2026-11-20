@@ -21,7 +21,7 @@ from monika.application.analysis.tools.domain.code_search_tool import (
     handle_search_files,
 )
 from monika.application.analysis.tools.file_patch_engine import FilePatchEngine
-from monika.application.analysis.tools.environments.pty_query_responder import PtyQueryResponder
+from monika.infrastructure.sandboxes.pty_query_responder import PtyQueryResponder
 from monika.infrastructure.sandboxes.worktree_manager import WorktreeManager
 
 

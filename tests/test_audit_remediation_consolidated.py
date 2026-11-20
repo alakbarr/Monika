@@ -103,7 +103,7 @@ def test_core_trading_tasks_includes_critical_schedulers():
 
 
 def test_model_capabilities_registered_models():
-    from monika.infrastructure.llm.model_capabilities import get_capabilities
+    from monika.infrastructure.providers.capabilities import get_model_capabilities as get_capabilities
 
     cap = get_capabilities("gemini-3.6-flash")
     assert cap.prompt_cache_strategy == "gemini_context"

@@ -17,7 +17,7 @@ from monika.infrastructure.providers.backend_identity import (
     FailureScope,
 )
 from monika.infrastructure.providers.streaming_think_scrubber import StreamingThinkScrubber
-from monika.infrastructure.providers.trajectory_compressor import TrajectoryCompressor
+from monika.application.agent.harness.context_compressor import TrajectoryCompressor
 from monika.core.analytics.pricing import (
     CanonicalUsage,
     cost_usd,

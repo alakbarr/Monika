@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 from monika.core.telemetry.metrics_exporter import metrics
 from monika.core.telemetry.token_budgeter import TokenBudgetManager
-from monika.interfaces.dashboard.pty_bridge import PtySession
+from monika.infrastructure.sandboxes.pty_bridge import PtySession
 from monika.interfaces.dashboard.rbac import ENDPOINT_ROLES, Role
 
 

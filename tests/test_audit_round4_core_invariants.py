@@ -137,9 +137,15 @@ async def test_dashboard_api_trusted_proxy_spoofing_defense():
 # 3. OPS-01: Rate Limiter State File Separation
 # =========================================================================
 def test_rate_limiter_state_files_separation():
-    from monika.infrastructure.api.groq_rate_limiter import _STATE_FILE as GROQ_STATE_FILE
-    from monika.infrastructure.api.openrouter_rate_limiter import _STATE_FILE as OR_STATE_FILE
+    from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import (
+        _state_file_path as _groq_state_file_path,
+    )
+    from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import (
+        _state_file_path as _or_state_file_path,
+    )
 
+    GROQ_STATE_FILE = _groq_state_file_path()
+    OR_STATE_FILE = _or_state_file_path()
     assert "groq_rate_limit_state.json" in str(GROQ_STATE_FILE)
     assert "openrouter_rate_limit_state.json" in str(OR_STATE_FILE)
     assert str(GROQ_STATE_FILE) != str(OR_STATE_FILE)

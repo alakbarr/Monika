@@ -34,7 +34,7 @@ if sys.stdout.encoding != "utf-8":
 
 from monika.core.config.settings import load_all_config
 from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
-from monika.infrastructure.api.openrouter_rate_limiter import get_paid_key
+from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import get_paid_key
 from monika.core.analytics.pricing import cost_usd
 from monika.application.analysis.debate.bull_analyst import generate_bull_advocacy
 from monika.application.analysis.debate.bear_analyst import generate_bear_dissent

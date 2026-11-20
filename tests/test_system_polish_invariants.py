@@ -9,9 +9,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from monika.application.graph.state import merge_lists
-from monika.infrastructure.api.credential_pool import APICredentialPool, CredentialPool as APICredentialPoolAlias
-from monika.infrastructure.llm.credential_pool import LLMCredentialPool, CredentialPool as LLMCredentialPoolAlias
-from monika.infrastructure.providers.pricing_catalog import get_model_pricing, calculate_cost, cost_usd
+from monika.infrastructure.credentials.credential_pool import (
+    APICredentialPool,
+    CredentialPool as APICredentialPoolAlias,
+    CredentialPool as LLMCredentialPoolAlias,
+    LLMCredentialPool,
+)
+from monika.core.analytics.pricing import cost_usd, cost_usd as calculate_cost, get_price as get_model_pricing
 from monika.application.agent.harness.unified_agent_loop import calculate_turn_cost_usd
 from monika.infrastructure.data_ingestion.sources.academic_search import ARXIV_API_URL, AcademicSearchClient
 from monika.application.skills.loader import load_skill, _sanitize_skill_name
@@ -120,9 +124,9 @@ def test_l6_bond_yields_fetcher_canonical_module():
 
 
 def test_l7_credential_pool_name_disambiguation():
-    """L-7: APICredentialPool and LLMCredentialPool exist with backward-compatible aliases."""
+    """L-7: Canonical APICredentialPool and LLMCredentialPool exist with disambiguated semantics."""
     assert APICredentialPool is APICredentialPoolAlias
-    assert LLMCredentialPool is LLMCredentialPoolAlias
+    assert LLMCredentialPool is not APICredentialPoolAlias
     assert APICredentialPool is not LLMCredentialPool
 
 

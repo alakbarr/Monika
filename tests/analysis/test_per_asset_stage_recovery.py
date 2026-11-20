@@ -141,7 +141,7 @@ class TestPerAssetStageRecovery(unittest.IsolatedAsyncioTestCase):
                 return_value=(7, "default"),
             ),
             patch(
-                "monika.infrastructure.api.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
+                "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
                 new_callable=AsyncMock,
             ),
         ):
@@ -212,7 +212,7 @@ class TestPerAssetStageRecovery(unittest.IsolatedAsyncioTestCase):
                 return_value=(7, "default"),
             ),
             patch(
-                "monika.infrastructure.api.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
+                "monika.infrastructure.llm.rate_limiting.claude_rate_limiter.ClaudeRateLimiter.acquire_session_slot",
                 new_callable=AsyncMock,
             ),
         ):

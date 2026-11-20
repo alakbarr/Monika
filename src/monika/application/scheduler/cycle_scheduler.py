@@ -777,8 +777,8 @@ class CycleScheduler:
                 get_direction_accuracy_report,
             )
             from monika.application.analytics.edge_tracker import compute_edge_status
+            from monika.application.analysis.memory.memory_compressor import compress_agent_memory
             from monika.infrastructure.database.db import get_session
-            from monika.infrastructure.llm.memory_compressor import compress_agent_memory
 
             async with get_session() as session:
                 dir_acc = await get_direction_accuracy_report(session, 14)

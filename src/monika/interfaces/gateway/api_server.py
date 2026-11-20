@@ -705,7 +705,7 @@ async def terminal_websocket(websocket: WebSocket):
     Integrates with PtyBridgeManager and PtyQueryResponder.
     Requires origin validation and Role.ADMIN authorization.
     """
-    from monika.interfaces.dashboard.pty_bridge import get_pty_bridge_manager
+    from monika.infrastructure.sandboxes.pty_bridge import get_pty_bridge_manager
     from monika.interfaces.dashboard.ws_ticket import get_ws_ticket_manager
 
     client_host = websocket.client.host if websocket.client else "127.0.0.1"
