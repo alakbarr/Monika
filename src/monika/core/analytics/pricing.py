@@ -591,7 +591,7 @@ def get_price(model_name: str) -> Price:
 
     # 5. Fuzzy match prefix/substring (sorted by descending length to prevent prefix hijacking)
     for k in sorted(PRICING.keys(), key=len, reverse=True):
-        if k in clean_name or (len(clean_name) >= 4 and clean_name in k):
+        if k in clean_name:
             return PRICING[k]
 
     # Warn if unpriced model is encountered
@@ -615,10 +615,34 @@ class CanonicalUsage:
     output_tokens: int = 0  # Generated completion tokens
     cache_read_tokens: int = 0  # Cached prompt tokens read
     cache_creation_tokens: int = 0  # Tokens written to cache
+    input_is_uncached: bool = True
 
     @property
     def total_tokens(self) -> int:
         return self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_creation_tokens
+
+    @classmethod
+    def from_counts(
+        cls,
+        *,
+        input_tokens: int = 0,
+        output_tokens: int = 0,
+        cache_read_tokens: int = 0,
+        cache_creation_tokens: int = 0,
+        input_is_uncached: bool = False,
+    ) -> CanonicalUsage:
+        """Normalize raw provider counts explicitly without heuristic overlap guessing."""
+        raw_in = max(0, int(input_tokens or 0))
+        c_read = max(0, int(cache_read_tokens or 0))
+        c_write = max(0, int(cache_creation_tokens or 0))
+        uncached = raw_in if input_is_uncached else max(0, raw_in - c_read - c_write)
+        return cls(
+            input_tokens=uncached,
+            output_tokens=max(0, int(output_tokens or 0)),
+            cache_read_tokens=c_read,
+            cache_creation_tokens=c_write,
+            input_is_uncached=True,
+        )
 
     @classmethod
     def from_anthropic(cls, usage: Any) -> CanonicalUsage:
@@ -631,11 +655,12 @@ class CanonicalUsage:
         out = getattr(usage, "output_tokens", 0) or 0
         c_read = getattr(usage, "cache_read_input_tokens", 0) or 0
         c_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
-        return cls(
+        return cls.from_counts(
             input_tokens=int(inp),
             output_tokens=int(out),
             cache_read_tokens=int(c_read),
             cache_creation_tokens=int(c_write),
+            input_is_uncached=True,
         )
 
     @classmethod
@@ -648,12 +673,12 @@ class CanonicalUsage:
         details = getattr(usage, "prompt_tokens_details", None)
         c_read = getattr(details, "cached_tokens", 0) if details else 0
         c_read = c_read or 0
-        uncached = max(0, p_tokens - c_read)
-        return cls(
-            input_tokens=int(uncached),
+        return cls.from_counts(
+            input_tokens=int(p_tokens),
             output_tokens=int(out),
             cache_read_tokens=int(c_read),
             cache_creation_tokens=0,
+            input_is_uncached=False,
         )
 
     @classmethod
@@ -661,12 +686,12 @@ class CanonicalUsage:
         p_tokens = getattr(usage_metadata, "prompt_token_count", 0) or 0
         out = getattr(usage_metadata, "candidates_token_count", 0) or 0
         c_read = getattr(usage_metadata, "cached_content_token_count", 0) or 0
-        uncached = max(0, p_tokens - c_read)
-        return cls(
-            input_tokens=int(uncached),
+        return cls.from_counts(
+            input_tokens=int(p_tokens),
             output_tokens=int(out),
             cache_read_tokens=int(c_read),
             cache_creation_tokens=0,
+            input_is_uncached=False,
         )
 
 
@@ -778,7 +803,7 @@ def cost_decimal_from_canonical(
         cached_tokens=usage.cache_read_tokens,
         cache_creation_tokens=usage.cache_creation_tokens,
         provider=provider,
-        is_already_uncached=True,
+        is_already_uncached=usage.input_is_uncached,
     )
 
 
@@ -794,7 +819,7 @@ def cost_from_canonical(
         output_tokens=usage.output_tokens,
         cached_tokens=usage.cache_read_tokens,
         provider=provider,
-        is_already_uncached=True,
+        is_already_uncached=usage.input_is_uncached,
         cache_creation_tokens=usage.cache_creation_tokens,
     )
 

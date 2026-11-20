@@ -3,9 +3,7 @@ import hashlib
 import json
 import logging
 import os
-import random
 import time
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 import anthropic
@@ -19,19 +17,12 @@ from anthropic import (
     APITimeoutError as AnthropicAPITimeoutError,
 )
 from anthropic import (
-    AuthenticationError as AnthropicAuthError,
-)
-from anthropic import (
-    BadRequestError as AnthropicBadRequestError,
-)
-from anthropic import (
     RateLimitError as AnthropicRateLimitError,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from monika.infrastructure.llm.rate_limiting.claude_rate_limiter import ClaudeRateLimiter
+from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig, StreamSafetyTimeoutError, StreamTimeoutError
-from monika.infrastructure.database.models import ActivityLog
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse
 
 logger = logging.getLogger("TradingAgent.AnthropicProvider")
@@ -138,23 +129,17 @@ class AnthropicProvider(BaseLLMClient):
             )
             api_key = ""
 
-        if (
-            not api_key
-            and not auth_token
-            and hasattr(anthropic, "AsyncAnthropic")
-            and "unittest.mock" in type(anthropic.AsyncAnthropic).__module__
-        ):
-            api_key = "mock_key"
-
         if not api_key and not auth_token:
             logger.error(
                 "ANTHROPIC_API_KEY not found for AnthropicProvider. "
                 "For Claude Pro/Max/Ultra subscriptions, use 'claude_agent' instead."
             )
+            self.api_key = ""
             self.client = None
         else:
+            self.api_key = api_key or ""
             provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
-            max_retries = provider_cfg.get("max_retries", 3)
+            max_retries = int(provider_cfg.get("max_retries", 0))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
             client_kwargs: dict[str, Any] = {"max_retries": max_retries, "timeout": timeout_sec}
             if auth_token:
@@ -181,7 +166,7 @@ class AnthropicProvider(BaseLLMClient):
                 pass
         try:
             provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
-            max_retries = provider_cfg.get("max_retries", 3)
+            max_retries = int(provider_cfg.get("max_retries", 0))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
             self.client = anthropic.AsyncAnthropic(api_key=api_key, max_retries=max_retries, timeout=timeout_sec)
         except Exception as e:
@@ -275,9 +260,13 @@ class AnthropicProvider(BaseLLMClient):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Optional[str]:
-        """Single-turn text generation dengan retry otomatis untuk transient errors & dukungan reasoning penuh."""
+        """Single-turn text generation with fail-loud error propagation to FallbackClientWrapper."""
         if not self.client:
-            return None
+            raise APIStatusError(
+                status=401,
+                message="Anthropic API client not initialized.",
+                status_name="Unauthorized",
+            )
 
         if not system and "system_prompt" in kwargs:
             system = kwargs.pop("system_prompt")
@@ -324,87 +313,56 @@ class AnthropicProvider(BaseLLMClient):
         provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
         use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(self.settings))
 
-        for attempt in range(2):
-            try:
-                await ClaudeRateLimiter.acquire_session_slot(self.model)
-                if use_streaming:
-                    response = await self._consume_anthropic_stream(create_kwargs)
-                else:
-                    response = await self.client.messages.create(**create_kwargs)
+        try:
+            await ClaudeRateLimiter.acquire_session_slot(self.model)
+            if use_streaming:
+                response = await self._consume_anthropic_stream(create_kwargs)
+            else:
+                response = await self.client.messages.create(**create_kwargs)
 
-                if hasattr(response, "usage") and response.usage:
+            if hasattr(response, "usage") and response.usage:
 
-                    def _safe_int(val: Any) -> int:
-                        if isinstance(val, (int, float)) and not isinstance(val, bool):
-                            return int(val)
-                        return 0
+                def _safe_int(val: Any) -> int:
+                    if isinstance(val, (int, float)) and not isinstance(val, bool):
+                        return int(val)
+                    return 0
 
-                    from monika.core.analytics.pricing import CanonicalUsage
+                from monika.core.analytics.pricing import CanonicalUsage
 
-                    canonical = CanonicalUsage.from_anthropic(response.usage)
-                    cached_1h = _safe_int(getattr(response.usage, "ephemeral_1h_input_tokens", 0))
-                    cached_in = (
-                        max(canonical.cache_read_tokens, cached_1h) if cached_1h > 0 else canonical.cache_read_tokens
-                    )
-                    outp_details = getattr(response.usage, "output_tokens_details", None)
-                    thinking = _safe_int(getattr(outp_details, "thinking_tokens", 0)) if outp_details else 0
-                    inp = canonical.input_tokens + cached_in + canonical.cache_creation_tokens
-                    await self._save_token_usage(
-                        self.model,
-                        "generate",
-                        inp,
-                        canonical.output_tokens,
-                        cached_tokens=cached_in,
-                        cache_creation_tokens=canonical.cache_creation_tokens,
-                        thinking_tokens=thinking,
-                    )
+                canonical = CanonicalUsage.from_anthropic(response.usage)
+                cached_1h = _safe_int(getattr(response.usage, "ephemeral_1h_input_tokens", 0))
+                cached_in = (
+                    max(canonical.cache_read_tokens, cached_1h) if cached_1h > 0 else canonical.cache_read_tokens
+                )
+                outp_details = getattr(response.usage, "output_tokens_details", None)
+                thinking = _safe_int(getattr(outp_details, "thinking_tokens", 0)) if outp_details else 0
+                inp = canonical.input_tokens + cached_in + canonical.cache_creation_tokens
+                await self._save_token_usage(
+                    self.model,
+                    "generate",
+                    inp,
+                    canonical.output_tokens,
+                    cached_tokens=cached_in,
+                    cache_creation_tokens=canonical.cache_creation_tokens,
+                    thinking_tokens=thinking,
+                )
 
-                if response.content:
-                    for block in response.content:
-                        txt = getattr(block, "text", None)
-                        if txt:
-                            return txt
-                return None
-            except (StreamTimeoutError, StreamSafetyTimeoutError) as e:
-                logger.warning(f"Anthropic generate streaming timeout on {self.model}: {e}")
-                raise
-            except (AnthropicAPITimeoutError, AnthropicAPIConnectionError) as e:
-                if attempt == 0:
-                    logger.warning(f"Anthropic generate network/timeout with {self.model}: {e}. Retrying in 3s...")
-                    await asyncio.sleep(3.0)
-                    continue
-                logger.warning(f"Anthropic generate failed with {self.model}: {e}")
-                return None
-            except AnthropicRateLimitError as e:
-                if attempt == 0:
-                    wait = 5.0 + random.uniform(0, 1.5)
-                    logger.warning(
-                        f"Anthropic generate 429 rate limit with {self.model}: {e}. Retrying in {wait:.1f}s..."
-                    )
-                    await asyncio.sleep(wait)
-                    continue
-                logger.warning(f"Anthropic generate rate limited with {self.model}: {e}")
-                return None
-            except AnthropicAPIStatusError as e:
-                if e.status_code == 529 and attempt == 0:
-                    wait = 6.0 + random.uniform(0, 2.0)
-                    logger.warning(
-                        f"Anthropic generate 529 overloaded with {self.model}: {e}. Retrying in {wait:.1f}s..."
-                    )
-                    await asyncio.sleep(wait)
-                    continue
-                logger.warning(f"Anthropic generate API status error ({e.status_code}) with {self.model}: {e}")
-                return None
-            except Exception as e:
-                err_str = str(e).lower()
-                is_transient = "timeout" in err_str or "529" in err_str or "overloaded" in err_str or "429" in err_str
-                if is_transient and attempt == 0:
-                    logger.warning(f"Anthropic generate transient error with {self.model}: {e}. Retrying in 4s...")
-                    await asyncio.sleep(4.0)
-                    continue
-                logger.warning(f"Anthropic generate failed with {self.model}: {e}")
-                return None
-        return None
+            if response.content:
+                for block in response.content:
+                    txt = getattr(block, "text", None)
+                    if txt:
+                        return txt
+            return None
+        except (
+            StreamTimeoutError,
+            StreamSafetyTimeoutError,
+            AnthropicAPITimeoutError,
+            AnthropicAPIConnectionError,
+            AnthropicRateLimitError,
+            AnthropicAPIStatusError,
+        ) as e:
+            logger.warning(f"Anthropic generate error with {self.model}: {e}")
+            raise
 
     THINKING_CAPABLE_MODELS = [
         "claude-opus-5.5",
@@ -444,7 +402,11 @@ class AnthropicProvider(BaseLLMClient):
     ) -> Optional[dict]:
         """Menghasilkan output JSON valid."""
         if not self.client:
-            return None
+            raise APIStatusError(
+                status=401,
+                message="Anthropic API client not initialized.",
+                status_name="Unauthorized",
+            )
         from monika.infrastructure.providers.base_provider import extract_and_parse_json
 
         eff_tokens = max_tokens if max_tokens is not None else self.max_tokens
@@ -488,52 +450,42 @@ class AnthropicProvider(BaseLLMClient):
             if use_thinking:
                 budget = getattr(self, "thinking_budget", None) or self.THINKING_BUDGETS.get(self.thinking_level, 4096)
                 create_kwargs["max_tokens"] = min(max(eff_tokens, budget + output_headroom), model_ceiling)
-                create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                if not kwargs.get("adaptive_only", False):
+                    create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+                from monika.infrastructure.providers.capabilities import map_effort_for_model
+
+                eff_out = map_effort_for_model(
+                    str(self.thinking_level), model_name=self.model, provider_name="anthropic"
+                )
+                if eff_out:
+                    create_kwargs["output_config"] = {"effort": eff_out}
                 create_kwargs["temperature"] = 1.0
                 create_kwargs["tool_choice"] = {"type": "auto"}
                 create_kwargs["messages"][0]["content"] = prompt + TELEGRAPHIC_DIRECTIVE
             else:
-                create_kwargs["max_tokens"] = eff_tokens
+                create_kwargs["max_tokens"] = min(eff_tokens, model_ceiling)
                 create_kwargs["temperature"] = eff_temp
                 create_kwargs["tool_choice"] = {"type": "tool", "name": "emit_structured_response"}
 
             response = None
             provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("anthropic", {})
             use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(self.settings))
-            for attempt in range(2):
-                try:
-                    await ClaudeRateLimiter.acquire_session_slot(self.model)
-                    if use_streaming:
-                        response = await self._consume_anthropic_stream(create_kwargs)
-                    else:
-                        response = await self.client.messages.create(**create_kwargs)
-                    break
-                except (StreamTimeoutError, StreamSafetyTimeoutError) as e:
-                    logger.warning(f"Anthropic classify_json streaming timeout on {self.model}: {e}")
-                    raise
-                except (AnthropicAPITimeoutError, AnthropicAPIConnectionError, AnthropicRateLimitError) as e:
-                    if attempt == 0:
-                        wait = 4.0 + random.uniform(0, 1.5)
-                        logger.warning(
-                            f"Anthropic classify_json transient error with {self.model}: {e}. Retrying in {wait:.1f}s..."
-                        )
-                        await asyncio.sleep(wait)
-                        continue
-                    logger.warning(f"Anthropic structured classify_json failed with {self.model}: {e}")
-                    return None
-                except AnthropicAPIStatusError as e:
-                    if e.status_code == 529 and attempt == 0:
-                        wait = 6.0 + random.uniform(0, 2.0)
-                        logger.warning(
-                            f"Anthropic classify_json 529 overloaded with {self.model}: {e}. Retrying in {wait:.1f}s..."
-                        )
-                        await asyncio.sleep(wait)
-                        continue
-                    logger.warning(f"Anthropic structured classify_json failed with {self.model}: {e}")
-                    return None
-                except Exception as e:
-                    logger.warning(f"Anthropic structured classify_json failed with {self.model}: {e}")
-                    return None
+            try:
+                await ClaudeRateLimiter.acquire_session_slot(self.model)
+                if use_streaming:
+                    response = await self._consume_anthropic_stream(create_kwargs)
+                else:
+                    response = await self.client.messages.create(**create_kwargs)
+            except (
+                StreamTimeoutError,
+                StreamSafetyTimeoutError,
+                AnthropicAPITimeoutError,
+                AnthropicAPIConnectionError,
+                AnthropicRateLimitError,
+                AnthropicAPIStatusError,
+            ) as e:
+                logger.warning(f"Anthropic classify_json error on {self.model}: {e}")
+                raise
 
             if not response:
                 return None
@@ -594,16 +546,18 @@ class AnthropicProvider(BaseLLMClient):
                 f"{prompt}\n\n[SELF-CORRECTION REQUIRED]: Your previous response failed schema validation ({diag}). "
                 f"Call `emit_structured_response` once with a valid JSON object containing every required field."
             )
+            repair_sys = _build_system_blocks(system_prompt)
             retry_kwargs = {
                 "model": self.model,
-                "max_tokens": eff_tokens,
+                "max_tokens": min(eff_tokens, model_ceiling),
                 "temperature": eff_temp,
-                "system": sys_blocks if not use_thinking else (system_prompt or ""),
+                "system": repair_sys,
                 "tools": cached_tools if not use_thinking else [tool_def],
                 "tool_choice": {"type": "tool", "name": "emit_structured_response"},
                 "messages": [{"role": "user", "content": repair_prompt}],
             }
             try:
+                await ClaudeRateLimiter.acquire_session_slot(self.model)
                 if use_streaming:
                     retry_response = await self._consume_anthropic_stream(retry_kwargs)
                 else:
@@ -611,6 +565,15 @@ class AnthropicProvider(BaseLLMClient):
                 repaired = _extract_structured_payload(retry_response)
                 if isinstance(repaired, dict):
                     return repaired
+            except (
+                StreamTimeoutError,
+                StreamSafetyTimeoutError,
+                AnthropicAPITimeoutError,
+                AnthropicAPIConnectionError,
+                AnthropicRateLimitError,
+                AnthropicAPIStatusError,
+            ):
+                raise
             except Exception as re_err:
                 logger.warning(f"Anthropic classify_json diagnostic retry failed with {self.model}: {re_err}")
             return parsed if isinstance(parsed, dict) else None
@@ -825,12 +788,21 @@ class AnthropicProvider(BaseLLMClient):
         if isinstance(req_max, int) and req_max > 0:
             safe_max = min(req_max, model_ceiling)
         else:
-            safe_max = min(max(self.max_tokens, 8192), 8192) if is_haiku else max(self.max_tokens, 64000)
+            safe_max = min(self.max_tokens, model_ceiling)
 
         if use_thinking:
             create_kwargs["max_tokens"] = min(max(safe_max, thinking_budget + 4000), model_ceiling)
             create_kwargs["temperature"] = 1.0
-            create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
+            if not kwargs.get("adaptive_only", False):
+                create_kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
+            if eff_thinking_level and str(eff_thinking_level).lower() != "none":
+                from monika.infrastructure.providers.capabilities import map_effort_for_model
+
+                eff_out = map_effort_for_model(
+                    str(eff_thinking_level), model_name=self.model, provider_name="anthropic"
+                )
+                if eff_out:
+                    create_kwargs["output_config"] = {"effort": eff_out}
         else:
             create_kwargs["max_tokens"] = safe_max
             create_kwargs["temperature"] = eff_temp
@@ -844,30 +816,3 @@ class AnthropicProvider(BaseLLMClient):
             response = await self.client.messages.create(**create_kwargs)
 
         return response
-
-    async def _log_tool_call(
-        self,
-        session: AsyncSession,
-        stage_name: str,
-        tool_name: str,
-        tool_input: dict,
-        result: dict,
-    ) -> None:
-        try:
-            from monika.infrastructure.database.db import get_session
-
-            entry = ActivityLog(
-                timestamp=datetime.now(timezone.utc),
-                category="analysis",
-                description=(
-                    f"[{stage_name}] {tool_name}("
-                    f"{json.dumps(tool_input, ensure_ascii=False)[:200]}) → "
-                    f"{json.dumps(result, ensure_ascii=False, default=str)[:300]}"
-                ),
-                actor="claude",
-            )
-            async with get_session() as log_session:
-                log_session.add(entry)
-                await log_session.commit()
-        except Exception as e:
-            logger.debug(f"Failed to log tool call: {e}")

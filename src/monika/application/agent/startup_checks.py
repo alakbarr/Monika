@@ -622,11 +622,16 @@ class StartupChecker:
                 from monika.infrastructure.database.db import AsyncSessionLocal
 
                 async with AsyncSessionLocal() as budget_session:
-                    b_stat = await CostTracker.check_and_update_budget_status(budget_session, self.settings)
+                    b_stat = await CostTracker.check_and_update_budget_status(
+                        budget_session, self.settings, bucket="trading"
+                    )
+                    g_stat = await CostTracker.check_and_update_budget_status(
+                        budget_session, self.settings, bucket="general"
+                    )
                     logger.info(
-                        f"  [OK] AI Budget Status: MTD ${b_stat['mtd_cost']:.4f}/${b_stat['monthly_budget']:.2f} "
+                        f"  [OK] AI Budget Status: Trading MTD ${b_stat['mtd_cost']:.4f}/${b_stat['monthly_budget']:.2f} "
                         f"({b_stat['usage_pct']:.1f}%), Daily ${b_stat['daily_cost']:.4f}/${b_stat['daily_budget']:.2f} "
-                        f"(Paused: {b_stat['is_paused']})"
+                        f"(Paused: {b_stat['is_paused']}); General Paused: {g_stat['is_paused']}"
                     )
             except Exception as e:
                 logger.warning(f"  [WARN] AI Budget synchronization check failed (non-fatal): {e}")

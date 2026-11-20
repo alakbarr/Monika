@@ -169,8 +169,8 @@ async def test_openai_402_prompt_tokens_exceeded_fail_fast():
     with patch.object(provider.client.chat.completions, "create", new_callable=AsyncMock) as mock_create:
         mock_create.side_effect = Exception(error_msg)
 
-        res = await provider.generate("Test prompt")
-        assert res is None
+        with pytest.raises(Exception, match="Prompt tokens limit exceeded"):
+            await provider.generate("Test prompt")
         # Must fail-fast: exactly 1 call, no futile retry
         assert mock_create.call_count == 1
 

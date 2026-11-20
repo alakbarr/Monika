@@ -10,13 +10,11 @@ Prevents cascade failures across AI providers and local endpoint timeouts.
 from __future__ import annotations
 
 import logging
+import threading
 import time
-from typing import Dict, Optional, Set, Tuple
+from typing import Dict, Optional
 
-logger = logging.getLogger("TradingAgent.LLMFactory")
-
-
-logger = logging.getLogger("TradingAgent.LLMFactory")
+logger = logging.getLogger(__name__)
 
 # Memoized routes that reject native response_format / json_schema
 _UNSUPPORTED_SCHEMA_ROUTES: set[tuple[str, str]] = set()
@@ -60,11 +58,14 @@ class ProviderCircuitBreaker:
     """
     Tracks consecutive 5xx/timeouts and permanent entitlement errors across providers.
     States: CLOSED (normal), OPEN (cooldown after 3 failures), HALF_OPEN (1 canary probe).
+    Thread-safe and prevents HALF_OPEN thundering herds.
     """
 
+    _lock: threading.RLock = threading.RLock()
     _states: dict[str, str] = {}
     _consecutive_failures: dict[str, int] = {}
     _open_until: dict[str, float] = {}
+    _half_open_in_flight: set[str] = set()
     _blacklisted_models: dict[tuple[str, str], float] = {}
     _blacklist_reasons: dict[tuple[str, str], str] = {}
 
@@ -72,50 +73,52 @@ class ProviderCircuitBreaker:
     COOLDOWN_SECONDS: float = 60.0
 
     @classmethod
-    def is_provider_available(cls, provider: str, model: Optional[str] = None) -> bool:
-        # Check provider-level circuit
-        state = cls._states.get(provider, "CLOSED")
+    def _check_circuit_key(cls, key: str, label: str, now: float) -> bool:
+        state = cls._states.get(key, "CLOSED")
         if state == "OPEN":
-            now = time.time()
-            if now >= cls._open_until.get(provider, 0.0):
-                cls._states[provider] = "HALF_OPEN"
-                logger.info(
-                    f"[CircuitBreaker] Provider '{provider}' transitioning OPEN -> HALF_OPEN (canary probe allowed)"
-                )
+            if now >= cls._open_until.get(key, 0.0):
+                cls._states[key] = "HALF_OPEN"
+                cls._half_open_in_flight.add(key)
+                logger.info(f"[CircuitBreaker] {label} '{key}' transitioning OPEN -> HALF_OPEN (canary probe allowed)")
                 return True
             return False
-
-        # If model is specified, check model-level circuit
-        if model:
-            key = f"{provider}:{model}"
-            m_state = cls._states.get(key, "CLOSED")
-            if m_state == "OPEN":
-                now = time.time()
-                if now >= cls._open_until.get(key, 0.0):
-                    cls._states[key] = "HALF_OPEN"
-                    logger.info(
-                        f"[CircuitBreaker] Model '{key}' transitioning OPEN -> HALF_OPEN (canary probe allowed)"
-                    )
-                    return True
+        if state == "HALF_OPEN":
+            if key in cls._half_open_in_flight:
                 return False
-
+            cls._half_open_in_flight.add(key)
+            return True
         return True
 
     @classmethod
-    def record_provider_success(cls, provider: str, model: Optional[str] = None) -> None:
-        if cls._consecutive_failures.get(provider, 0) > 0 or cls._states.get(provider) != "CLOSED":
-            logger.info(f"[CircuitBreaker] Provider '{provider}' healthy. Circuit CLOSED.")
-        cls._consecutive_failures[provider] = 0
-        cls._states[provider] = "CLOSED"
-        cls._open_until.pop(provider, None)
+    def is_provider_available(cls, provider: str, model: Optional[str] = None) -> bool:
+        with cls._lock:
+            now = time.time()
+            if not cls._check_circuit_key(provider, "Provider", now):
+                return False
+            if model:
+                key = f"{provider}:{model}"
+                if not cls._check_circuit_key(key, "Model", now):
+                    return False
+            return True
 
-        if model:
-            key = f"{provider}:{model}"
-            if cls._consecutive_failures.get(key, 0) > 0 or cls._states.get(key) != "CLOSED":
-                logger.info(f"[CircuitBreaker] Model '{key}' healthy. Circuit CLOSED.")
-            cls._consecutive_failures[key] = 0
-            cls._states[key] = "CLOSED"
-            cls._open_until.pop(key, None)
+    @classmethod
+    def record_provider_success(cls, provider: str, model: Optional[str] = None) -> None:
+        with cls._lock:
+            if cls._consecutive_failures.get(provider, 0) > 0 or cls._states.get(provider) != "CLOSED":
+                logger.info(f"[CircuitBreaker] Provider '{provider}' healthy. Circuit CLOSED.")
+            cls._consecutive_failures[provider] = 0
+            cls._states[provider] = "CLOSED"
+            cls._open_until.pop(provider, None)
+            cls._half_open_in_flight.discard(provider)
+
+            if model:
+                key = f"{provider}:{model}"
+                if cls._consecutive_failures.get(key, 0) > 0 or cls._states.get(key) != "CLOSED":
+                    logger.info(f"[CircuitBreaker] Model '{key}' healthy. Circuit CLOSED.")
+                cls._consecutive_failures[key] = 0
+                cls._states[key] = "CLOSED"
+                cls._open_until.pop(key, None)
+                cls._half_open_in_flight.discard(key)
 
     @classmethod
     def record_provider_failure(
@@ -125,55 +128,54 @@ class ProviderCircuitBreaker:
         reason: str = "",
         model: Optional[str] = None,
     ) -> None:
-        if is_server_or_timeout:
-            if model:
-                key = f"{provider}:{model}"
-                cnt = cls._consecutive_failures.get(key, 0) + 1
-                cls._consecutive_failures[key] = cnt
-                if cnt >= cls.FAILURE_THRESHOLD:
-                    cls._states[key] = "OPEN"
-                    cls._open_until[key] = time.time() + cls.COOLDOWN_SECONDS
+        with cls._lock:
+            target_key = f"{provider}:{model}" if model else provider
+            label = "Model" if model else "Provider"
+            was_half_open = cls._states.get(target_key) == "HALF_OPEN"
+            cls._half_open_in_flight.discard(target_key)
+
+            if is_server_or_timeout:
+                cnt = cls._consecutive_failures.get(target_key, 0) + 1
+                cls._consecutive_failures[target_key] = cnt
+                if was_half_open or cnt >= cls.FAILURE_THRESHOLD:
+                    cls._states[target_key] = "OPEN"
+                    cls._open_until[target_key] = time.time() + cls.COOLDOWN_SECONDS
                     logger.warning(
-                        f"[CircuitBreaker] Model '{key}' circuit OPEN ({cnt} consecutive server/timeout errors). "
-                        f"Cooldown for {cls.COOLDOWN_SECONDS:.0f}s. Reason: {reason}"
-                    )
-            else:
-                cnt = cls._consecutive_failures.get(provider, 0) + 1
-                cls._consecutive_failures[provider] = cnt
-                if cnt >= cls.FAILURE_THRESHOLD:
-                    cls._states[provider] = "OPEN"
-                    cls._open_until[provider] = time.time() + cls.COOLDOWN_SECONDS
-                    logger.warning(
-                        f"[CircuitBreaker] Provider '{provider}' circuit OPEN ({cnt} consecutive server/timeout errors). "
+                        f"[CircuitBreaker] {label} '{target_key}' circuit OPEN "
+                        f"({cnt} consecutive server/timeout errors). "
                         f"Cooldown for {cls.COOLDOWN_SECONDS:.0f}s. Reason: {reason}"
                     )
 
     @classmethod
     def blacklist_model(cls, provider: str, model: str, reason: str, duration: float = 1800.0) -> None:
-        key = (provider, model)
-        cls._blacklisted_models[key] = time.time() + duration
-        cls._blacklist_reasons[key] = reason
-        logger.warning(
-            f"[CapabilityBlacklist] Blacklisting model '{model}' ({provider}) for {duration:.0f}s. Reason: {reason}"
-        )
+        with cls._lock:
+            key = (provider, model)
+            cls._blacklisted_models[key] = time.time() + duration
+            cls._blacklist_reasons[key] = reason
+            logger.warning(
+                f"[CapabilityBlacklist] Blacklisting model '{model}' ({provider}) for {duration:.0f}s. Reason: {reason}"
+            )
 
     @classmethod
     def is_model_blacklisted(cls, provider: str, model: str) -> bool:
-        key = (provider, model)
-        if key in cls._blacklisted_models:
-            if time.time() < cls._blacklisted_models[key]:
-                return True
-            cls._blacklisted_models.pop(key, None)
-            cls._blacklist_reasons.pop(key, None)
-        return False
+        with cls._lock:
+            key = (provider, model)
+            if key in cls._blacklisted_models:
+                if time.time() < cls._blacklisted_models[key]:
+                    return True
+                cls._blacklisted_models.pop(key, None)
+                cls._blacklist_reasons.pop(key, None)
+            return False
 
     @classmethod
     def reset(cls) -> None:
-        cls._states.clear()
-        cls._consecutive_failures.clear()
-        cls._open_until.clear()
-        cls._blacklisted_models.clear()
-        cls._blacklist_reasons.clear()
+        with cls._lock:
+            cls._states.clear()
+            cls._consecutive_failures.clear()
+            cls._open_until.clear()
+            cls._half_open_in_flight.clear()
+            cls._blacklisted_models.clear()
+            cls._blacklist_reasons.clear()
 
 
 class EndpointBlackhole:
@@ -182,24 +184,28 @@ class EndpointBlackhole:
     Enables sub-100ms instant failover on subsequent turns without waiting for full network timeouts.
     """
 
+    _lock: threading.RLock = threading.RLock()
     _blackhole: Dict[str, float] = {}
 
     @classmethod
     def is_blackholed(cls, endpoint_or_model: str) -> bool:
-        expire_at = cls._blackhole.get(endpoint_or_model)
-        if expire_at:
-            if time.time() < expire_at:
-                return True
-            cls._blackhole.pop(endpoint_or_model, None)
-        return False
+        with cls._lock:
+            expire_at = cls._blackhole.get(endpoint_or_model)
+            if expire_at:
+                if time.time() < expire_at:
+                    return True
+                cls._blackhole.pop(endpoint_or_model, None)
+            return False
 
     @classmethod
     def blackhole_endpoint(cls, endpoint_or_model: str, ttl_seconds: float = 30.0) -> None:
-        cls._blackhole[endpoint_or_model] = time.time() + ttl_seconds
-        logger.warning(
-            f"[EndpointBlackhole] Blackholing '{endpoint_or_model}' for {ttl_seconds:.0f}s due to connection failure."
-        )
+        with cls._lock:
+            cls._blackhole[endpoint_or_model] = time.time() + ttl_seconds
+            logger.warning(
+                f"[EndpointBlackhole] Blackholing '{endpoint_or_model}' for {ttl_seconds:.0f}s due to connection failure."
+            )
 
     @classmethod
     def reset(cls) -> None:
-        cls._blackhole.clear()
+        with cls._lock:
+            cls._blackhole.clear()

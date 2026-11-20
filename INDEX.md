@@ -285,6 +285,7 @@
     - `effective_cache_write() -> float`
   - `class CanonicalUsage`: Normalized multi-provider token usage snapshot.
     - `total_tokens() -> int`
+    - `from_counts() -> CanonicalUsage` - *Normalize raw provider counts explicitly without heuristic overlap guessing.*
     - `from_anthropic(usage: Any) -> CanonicalUsage` - *Anthropic official API returns input_tokens as ALREADY UNCACHED tokens.*
     - `from_openai(usage: Any) -> CanonicalUsage` - *OpenAI API prompt_tokens includes cached_tokens in prompt_tokens_details.*
     - `from_gemini(usage_metadata: Any) -> CanonicalUsage`
@@ -11912,9 +11913,10 @@
     - `invalidate_cache() -> None` - *Clear cached budget pause state so updated user limits take effect immediately.*
     - `async check_and_update_budget_status(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan & harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
     - `async evaluate_budget(session: AsyncSession, settings: dict, history: list | None, ...) -> dict` - *Evaluasi pengeluaran bulan berjalan dan harian vs anggaran secara dinamis (SSOT: TokenUsageLog).*
-    - `is_budget_paused_cached(bucket: str) -> bool` - *Synchronous in-memory check if AI budget is paused for the given bucket.*
-    - `async is_budget_paused(session: AsyncSession, settings: dict | None, force_recheck: bool) -> bool` - *Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).*
-    - `async clear_budget_pause(session: AsyncSession) -> None` - *Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran).*
+    - `is_budget_paused_cached(bucket: str) -> bool` - *Synchronous fail-closed in-memory check if AI budget is paused for the given bucket.*
+    - `async hydrate_pause_cache(session: AsyncSession, settings: dict | None) -> dict[str, bool]` - *Hydrate per-bucket budget pause cache at startup (trading + general).*
+    - `async is_budget_paused(session: AsyncSession, settings: dict | None, force_recheck: bool, ...) -> bool` - *Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).*
+    - `async clear_budget_pause(session: AsyncSession, bucket: Optional[str]) -> None` - *Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran).*
     - `async get_rolling_7day_cost(session: AsyncSession) -> dict` - *Mengembalikan metrik pengeluaran 7 hari terakhir berbasis TokenUsageLog (SSOT).*
 - **Top-Level Functions**:
   - `get_general_budget_roles() -> tuple[str, ...]`: Derive non-trading ('general' budget) task roles dynamically from ROLE_CAPABILITY_PROFILES + legacy aliases.
@@ -12884,10 +12886,10 @@
 #### `claude_rate_limiter.py`
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py`](src/monika/infrastructure/llm/rate_limiting/claude_rate_limiter.py)
 - **Classes**:
-  - `class ClaudeRateLimiter`: Simple sliding window rate limiter for Claude API calls.
-    - `async acquire_session_slot(model_name: str, estimated_tokens: int, provider_name: str) -> None` - *Wait until it's safe to start a new Claude session without holding the lock during sleep.*
-    - `get_current_rpm() -> int`
-    - `get_current_tpm() -> int`
+  - `class ClaudeRateLimiter`: Sliding-window monotonic rate limiter for Claude API calls, partitioned by credential hash.
+    - `async acquire_session_slot(model_name: str, estimated_tokens: int, provider_name: str, ...) -> None` - *Wait until it's safe to start a new Claude session without holding locks during sleep.*
+    - `get_current_rpm(key_id: str) -> int`
+    - `get_current_tpm(key_id: str) -> int`
 
 #### `credential_pool.py` - *Credential Pool & Multi-Key Health Tracker (M2).*
 - **Path**: [`src/monika/infrastructure/llm/rate_limiting/credential_pool.py`](src/monika/infrastructure/llm/rate_limiting/credential_pool.py)
@@ -13227,7 +13229,7 @@
     - `__init__(model: str, max_tokens: int, max_tool_turns: int, ...)`
     - `set_api_key(api_key: str) -> None` - *Update active API key and underlying AsyncAnthropic client.*
     - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget and resolves corresponding Anthropic thinking parameters.*
-    - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Single-turn text generation dengan retry otomatis untuk transient errors & dukungan reasoning penuh.*
+    - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]` - *Single-turn text generation with fail-loud error propagation to FallbackClientWrapper.*
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]` - *Menghasilkan output JSON valid.*
     - `async run_tool_agent(messages: list, tools: list, system_prompt: str | tuple, ...) -> Any` - *Low-level multi-turn tool-calling. (Digunakan internal atau by agent_from_messages).*
 
@@ -13246,11 +13248,16 @@
   - `class FailureScope(str, Enum)`
   - `class BackendIdentity`
     - `create(provider: str, model_name: str, api_key: Optional[str], ...) -> BackendIdentity`
-  - `class FailoverCandidateSkipper`: Maintains a temporal registry of failed scopes to skip futile retry candidates.
+  - `class FailoverCandidateSkipper`: Maintains a thread-safe temporal registry of failed scopes to skip futile retry candidates.
     - `__init__(ttl_seconds: float)`
-    - `record_failure(identity: BackendIdentity, scope: FailureScope) -> None` - *Records a failure at the designated failure scope.*
-    - `should_skip(identity: BackendIdentity) -> Tuple[bool, str]` - *Determines whether a failover candidate should be skipped.*
+    - `record_failure(identity: BackendIdentity, scope: FailureScope) -> None` - *Record a failure at the designated failure scope.*
+    - `record_success(identity: BackendIdentity) -> None` - *Clear any prior failure records matched by a successful candidate.*
+    - `should_skip(identity: BackendIdentity) -> Tuple[bool, str]` - *Determine whether a failover candidate should be skipped.*
     - `clear() -> None`
+- **Top-Level Functions**:
+  - `sanitize_endpoint_url(endpoint_url: Optional[str]) -> str`: Normalize an endpoint URL while stripping credentials, query params, and fragments.
+  - `is_free_candidate_model(model_name: str) -> bool`: Return True when a candidate model is explicitly a zero-credit `:free` route.
+  - `scope_for_failover_reason(reason: Any) -> Optional[FailureScope]`: Map a FailoverReason enum/value onto a FailureScope, or None if transient.
 
 #### `base_provider.py` - *Base LLM Client — interface abstrak yang WAJIB diimplementasikan oleh setiap provider.*
 - **Path**: [`src/monika/infrastructure/providers/base_provider.py`](src/monika/infrastructure/providers/base_provider.py)
@@ -13284,8 +13291,9 @@
     - `register_agent_harness_factory(factory: Any) -> None` - *Register the AgentHarness factory to avoid infrastructure -> application cyclic imports.*
     - `async run_agent(session, system_prompt: str | tuple[str, str] | Any, user_message: str, ...) -> dict` - *Full agent loop with tool execution + logging via AgentHarness.*
     - `async run_agent_from_messages(session, system_prompt: str | tuple[str, str] | Any, messages: list, ...) -> dict` - *Continue agent from existing messages via AgentHarness.*
-  - `class TokenFlushWorkerRuntime`: Manages background token usage queue and flush task.
-    - `get_queue() -> asyncio.Queue`
+  - `class TokenFlushWorkerRuntime`: Manages per-event-loop background token usage queues and flush tasks.
+    - `get_queue() -> asyncio.Queue[Any]`
+    - `async flush_and_stop(timeout: float) -> int` - *Drain queued token logs for the active loop and cleanly stop the worker.*
     - `reset() -> None`
 - **Top-Level Functions**:
   - `prepare_provider_call(provider_name: str, model_name: str, task_role: str, ...) -> PreparedCall`: Build an immutable PreparedCall aligning RoleCapabilityProfile and headroom-safe thinking budget.
@@ -13373,6 +13381,7 @@
     - `provider_name(value: str) -> None`
     - `set_thinking_budget(budget: int) -> None` - *Sets thinking budget dynamically for wrapper and upcoming provider invocations.*
     - `set_active_watchdog(watchdog: Any) -> None` - *Sets or clears the active turn liveness watchdog for generation heartbeat tracking.*
+    - `async drain_background_tasks(timeout: float) -> None` - *Await pending post-failover logging/alert tasks cleanly on shutdown.*
     - `async generate(prompt: str, system: str, temperature: Optional[float], ...) -> Optional[str]`
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
@@ -13461,6 +13470,8 @@
     - `async generate(prompt: str, system: Optional[Any], temperature: Optional[float], ...) -> Optional[str]`
     - `async generate_content(system_prompt: str, user_message: str, response_schema: Optional[dict], ...) -> Optional[str]`
     - `async classify_json(prompt: str, system_prompt: Optional[str], schema: Optional[dict], ...) -> Optional[dict]`
+- **Top-Level Functions**:
+  - `validate_provider_base_url(raw_url: str) -> str`: Validate LLM provider base URL against unsafe schemes, metadata endpoints, and cleartext public HTTP.
 
 #### `opencode_provider.py` - *OpenCode Go / Zen Multi-Dialect Provider Client for Monika Trading Agent.*
 - **Path**: [`src/monika/infrastructure/providers/opencode_provider.py`](src/monika/infrastructure/providers/opencode_provider.py)
@@ -13568,7 +13579,7 @@
     - `to_anthropic(tools: Optional[List[Any]]) -> List[Dict[str, Any]]` - *Serialize tools to Anthropic format: [{"name": ..., "description": ..., "input_schema": ...}].*
     - `to_gemini(tools: Optional[List[Any]]) -> List[Dict[str, Any]]` - *Serialize tools to Gemini functionDeclarations format.*
 - **Top-Level Functions**:
-  - `inline_json_refs(schema: Any, defs: Optional[Dict[str, Any]]) -> Any`: Recursively replaces $ref with actual schema definitions to produce
+  - `inline_json_refs(schema: Any, defs: Optional[Dict[str, Any]], _seen_refs: Optional[frozenset[str]]) -> Any`: Recursively replaces $ref with actual schema definitions to produce
 
 #### `streaming_think_scrubber.py` - *Real-Time Streaming Think Tag Scrubber.*
 - **Path**: [`src/monika/infrastructure/providers/streaming_think_scrubber.py`](src/monika/infrastructure/providers/streaming_think_scrubber.py)

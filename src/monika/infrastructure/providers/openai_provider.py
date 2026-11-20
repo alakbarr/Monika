@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -8,10 +9,45 @@ import time
 from types import SimpleNamespace
 from typing import Any, Dict, Optional
 
+import httpx
+
 from monika.infrastructure.llm.rate_limiting.streaming import StreamConfig, StreamSafetyTimeoutError, StreamTimeoutError
 from monika.infrastructure.providers.base_provider import BaseLLMClient, _flatten_system_prompt
 
 logger = logging.getLogger(__name__)
+
+_BLOCKED_METADATA_HOSTS: frozenset[str] = frozenset(
+    {"169.254.169.254", "169.254.170.2", "metadata.google.internal", "100.100.100.200", "fd00:ec2::254"}
+)
+
+
+def validate_provider_base_url(raw_url: str) -> str:
+    """Validate LLM provider base URL against unsafe schemes, metadata endpoints, and cleartext public HTTP."""
+    cleaned = str(raw_url or "").strip()
+    if not cleaned:
+        raise ValueError("Provider base_url must not be empty.")
+    try:
+        parsed = httpx.URL(cleaned)
+    except Exception as exc:
+        raise ValueError(f"Invalid provider base_url: {exc}") from exc
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.host or "").strip().lower()
+    if scheme not in ("http", "https") or not host:
+        raise ValueError(f"Unsupported or empty host in provider base_url scheme '{scheme}'.")
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise ValueError("Provider base_url points to blocked cloud metadata endpoint.")
+    try:
+        ip_obj = ipaddress.ip_address(host.strip("[]"))
+        if ip_obj.is_link_local:
+            raise ValueError("Provider base_url points to link-local address.")
+        is_local_or_lan = ip_obj.is_loopback or ip_obj.is_private
+    except ValueError as ve:
+        if "link-local" in str(ve):
+            raise
+        is_local_or_lan = host in ("localhost", "localhost.localdomain") or host.endswith(".local")
+    if scheme == "http" and not is_local_or_lan:
+        raise ValueError("Provider base_url must use https:// for non-local hosts.")
+    return cleaned.rstrip("/")
 
 
 from monika.infrastructure.providers.openai_chat import OpenAIChatMixin
@@ -63,6 +99,7 @@ class OpenAIProvider(OpenAIChatMixin):
         temperature: float = 0.0,
         max_tool_turns: int = 15,
         thinking_level: str = "none",
+        init_client: bool = True,
         **kwargs,
     ):
         resolved_model = model
@@ -96,26 +133,37 @@ class OpenAIProvider(OpenAIChatMixin):
         self.role = kwargs.get("role", getattr(self, "role", model))
         self.kwargs = kwargs
         self.last_served_model: Optional[str] = None
+        self._bg_close_tasks: set[asyncio.Task[Any]] = set()
         cfg_prov = "antigravity" if target_prov == "agy" else target_prov
         self._prompt_cache_key_supported: bool = target_prov not in self._UNSUPPORTED_PROMPT_CACHE_PROVIDERS
-        if not allow_env_fallback and not self.api_key:
+
+        providers_map = (settings or {}).get("llm", {}).get("providers", {})
+        provider_cfg = providers_map.get(cfg_prov, {}) or (
+            providers_map.get("openai", {}) if cfg_prov == "openai" else {}
+        )
+        explicit_retries = kwargs.get("max_retries")
+        self._configured_max_retries = (
+            explicit_retries if explicit_retries is not None else provider_cfg.get("max_retries", 0)
+        )
+        raw_base_url = kwargs.get("base_url") or provider_cfg.get("base_url")
+        self._configured_base_url: Optional[str] = (
+            validate_provider_base_url(str(raw_base_url)) if raw_base_url else None
+        )
+
+        if not init_client or (not allow_env_fallback and not self.api_key):
             self.client = None
             return
         try:
             from openai import AsyncOpenAI
 
-            providers_map = (settings or {}).get("llm", {}).get("providers", {})
-            provider_cfg = providers_map.get(cfg_prov, {}) or (
-                providers_map.get("openai", {}) if cfg_prov == "openai" else {}
-            )
-            explicit_retries = kwargs.get("max_retries")
-            max_retries = explicit_retries if explicit_retries is not None else provider_cfg.get("max_retries", 3)
-            self._configured_max_retries = max_retries
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
-            base_url = kwargs.get("base_url") or provider_cfg.get("base_url")
-            client_kwargs = {"api_key": self.api_key, "max_retries": max_retries, "timeout": timeout_sec}
-            if base_url:
-                client_kwargs["base_url"] = str(base_url)
+            client_kwargs: dict[str, Any] = {
+                "api_key": self.api_key,
+                "max_retries": self._configured_max_retries,
+                "timeout": timeout_sec,
+            }
+            if self._configured_base_url:
+                client_kwargs["base_url"] = self._configured_base_url
             if self.api_key:
                 self.client = AsyncOpenAI(**client_kwargs)
             else:
@@ -133,7 +181,14 @@ class OpenAIProvider(OpenAIChatMixin):
             try:
                 loop = asyncio.get_running_loop()
                 task = loop.create_task(old_client.close())
-                task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+                self._bg_close_tasks.add(task)
+
+                def _on_close_done(t: asyncio.Task[Any]) -> None:
+                    self._bg_close_tasks.discard(t)
+                    if not t.cancelled():
+                        t.exception()
+
+                task.add_done_callback(_on_close_done)
             except RuntimeError:
                 pass
         try:
@@ -142,9 +197,11 @@ class OpenAIProvider(OpenAIChatMixin):
             prov_key = self._get_provider_name()
             cfg_prov = "antigravity" if prov_key == "agy" else prov_key
             provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get(cfg_prov, {})
-            max_retries = getattr(self, "_configured_max_retries", provider_cfg.get("max_retries", 3))
+            max_retries = getattr(self, "_configured_max_retries", provider_cfg.get("max_retries", 0))
             timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
-            base_url = getattr(self.client, "base_url", None) if self.client is not None else None
+            base_url = (getattr(self.client, "base_url", None) if self.client is not None else None) or getattr(
+                self, "_configured_base_url", None
+            )
             client_kwargs: dict[str, Any] = {"api_key": api_key, "max_retries": max_retries, "timeout": timeout_sec}
             if base_url:
                 client_kwargs["base_url"] = str(base_url)
@@ -201,7 +258,13 @@ class OpenAIProvider(OpenAIChatMixin):
             else:
                 self.thinking_level = "low"
 
-    def _apply_reasoning_params(self, kwargs: dict) -> None:
+    def _apply_reasoning_params(
+        self,
+        kwargs: dict,
+        *,
+        thinking_level_override: Optional[str] = None,
+        thinking_budget_override: Optional[int] = None,
+    ) -> None:
         provider_name = self._get_provider_name()
 
         provider_config = self.settings.get("llm", {}).get("providers", {}).get(provider_name, {})
@@ -228,7 +291,19 @@ class OpenAIProvider(OpenAIChatMixin):
             "opus-5",
             "sonnet-5",
         )
-        is_reasoning_model = any(x in self.model.lower() for x in REASONING_SUBSTRINGS)
+        model_lower = self.model.lower()
+        is_reasoning_model = any(x in model_lower for x in REASONING_SUBSTRINGS)
+        is_strict_o_series = any(
+            model_lower.startswith(prefix) or f"/{prefix}" in model_lower for prefix in ("o1", "o3", "o4")
+        )
+        eff_thinking_level = str(
+            thinking_level_override if thinking_level_override is not None else self.thinking_level or "none"
+        )
+        eff_thinking_budget = (
+            thinking_budget_override if thinking_budget_override is not None else getattr(self, "thinking_budget", None)
+        )
+        thinking_disabled = eff_thinking_level.strip().lower() in ("", "none", "off")
+
         kw_tok = kwargs.get("max_tokens") or kwargs.get("max_completion_tokens")
         base_self_tok = getattr(self, "_base_max_tokens", None)
         if isinstance(kw_tok, int) and not isinstance(kw_tok, bool) and kw_tok > 0:
@@ -241,7 +316,7 @@ class OpenAIProvider(OpenAIChatMixin):
             has_kw_tok = False
             requested_tokens = int(self.max_tokens)
 
-        if is_reasoning_model:
+        if is_strict_o_series:
             kwargs.pop("temperature", None)
 
         from monika.infrastructure.providers.capabilities import (
@@ -251,27 +326,27 @@ class OpenAIProvider(OpenAIChatMixin):
 
         already_resolved = bool(is_max_tokens_headroom_resolved() and (has_kw_tok or base_self_tok is None))
 
-        if self.thinking_level and str(self.thinking_level).lower() != "none":
+        if not thinking_disabled:
             from monika.infrastructure.providers.capabilities import map_effort_for_model
 
             effort = (
-                map_effort_for_model(self.thinking_level, model_name=self.model, provider_name=provider_name)
-                or "medium"
+                map_effort_for_model(eff_thinking_level, model_name=self.model, provider_name=provider_name) or "medium"
             )
 
             if provider_name == "deepseek":
                 kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
 
-            if supports_reasoning_effort:
-                kwargs["reasoning_effort"] = effort
+            if supports_reasoning_effort or is_strict_o_series:
+                if supports_reasoning_effort:
+                    kwargs["reasoning_effort"] = effort
                 kwargs.pop("temperature", None)
 
             safe_tokens = resolve_effective_max_tokens(
                 model_name=self.model,
                 provider_name=provider_name,
                 requested_max_tokens=requested_tokens,
-                thinking_budget=getattr(self, "thinking_budget", None),
-                thinking_level=self.thinking_level,
+                thinking_budget=eff_thinking_budget,
+                thinking_level=eff_thinking_level,
                 settings=self.settings,
                 max_tokens_includes_thinking=already_resolved,
             )
@@ -282,16 +357,8 @@ class OpenAIProvider(OpenAIChatMixin):
                 kwargs["max_tokens"] = safe_tokens
         elif provider_name in ("antigravity", "agy") and supports_reasoning_effort:
             kwargs["reasoning_effort"] = "low"
-        elif is_reasoning_model:
-            safe_tokens = resolve_effective_max_tokens(
-                model_name=self.model,
-                provider_name=provider_name,
-                requested_max_tokens=max(requested_tokens, 4096),
-                thinking_level="medium",
-                settings=self.settings,
-                max_tokens_includes_thinking=already_resolved,
-            )
-            kwargs["max_completion_tokens"] = safe_tokens
+        elif is_strict_o_series:
+            kwargs["max_completion_tokens"] = requested_tokens
             kwargs.pop("max_tokens", None)
             kwargs.pop("temperature", None)
 
@@ -300,11 +367,7 @@ class OpenAIProvider(OpenAIChatMixin):
                 kwargs["max_completion_tokens"] = kwargs.pop("max_tokens")
             tok_key = "max_completion_tokens"
             if tok_key in kwargs and kwargs[tok_key]:
-                # ==============================================================================
-                # ARCHITECTURAL INVARIANT: Model-aware completion ceiling for Groq
-                # Compound: 8,192 | 8B/Gemma: 8,192 | 70B/Qwen: 32,768 | OSS: 65,536
-                # ==============================================================================
-                model_str = self.model.lower()
+                model_str = model_lower
                 if "oss" in model_str:
                     max_limit = 65536
                 elif "qwen" in model_str or "70b" in model_str:
@@ -314,10 +377,7 @@ class OpenAIProvider(OpenAIChatMixin):
                 else:
                     max_limit = getattr(self.capabilities, "max_output_tokens", 8192) or 8192
 
-                if self.thinking_level and str(self.thinking_level).lower() in ("high", "xhigh", "extended", "max"):
-                    kwargs[tok_key] = max_limit
-                else:
-                    kwargs[tok_key] = min(kwargs[tok_key], max_limit)
+                kwargs[tok_key] = min(int(kwargs[tok_key]), max_limit)
 
     def _build_stream_config(self) -> StreamConfig:
         provider_name = self._get_provider_name()
@@ -393,7 +453,6 @@ class OpenAIProvider(OpenAIChatMixin):
                 if hasattr(chunk, "model") and chunk.model:
                     served_model = chunk.model
 
-                extra_fields = {}
                 for choice in getattr(chunk, "choices", None) or []:
                     delta = getattr(choice, "delta", None)
                     if delta:
@@ -407,7 +466,14 @@ class OpenAIProvider(OpenAIChatMixin):
                         for k in ("thought_signature", "thought", "reasoning_details", "extra_content"):
                             val = getattr(delta, k, None)
                             if val:
-                                extra_fields[k] = val
+                                if k == "reasoning_details" and isinstance(val, list):
+                                    existing_rd = extra_fields.get("reasoning_details")
+                                    if isinstance(existing_rd, list):
+                                        existing_rd.extend(val)
+                                    else:
+                                        extra_fields[k] = list(val)
+                                else:
+                                    extra_fields[k] = val
 
                         tc_list = getattr(delta, "tool_calls", None) or []
                         for tc in tc_list:
@@ -862,82 +928,51 @@ class OpenAIProvider(OpenAIChatMixin):
             raise
         except Exception as e:
             err_str = str(e).lower()
-            is_subclass_provider = self.__class__.__name__ != "OpenAIProvider"
             if "prompt tokens limit exceeded" in err_str or "insufficient credits" in err_str:
                 logger.warning(
                     f"OpenRouter 402: prompt tokens exceed credit balance for {self.model} ({e}). Fail-fast to next fallback."
                 )
-                if is_subclass_provider:
-                    raise
-                return None
+                raise
             if "402" in err_str or "fewer max_tokens" in err_str or "can only afford" in err_str:
-                import re
-
                 m = re.search(r"can only afford (\d+)", str(e))
                 if m:
                     affordable = max(512, int(m.group(1)) - 64)
                     logger.warning(
                         f"OpenRouter 402 credit clamp for {self.model}: retrying with max_tokens={affordable}"
                     )
-                    try:
-                        call_kwargs["max_tokens"] = affordable
-                        response = await self._create_chat_completion(call_kwargs)
-                        if not response:
-                            return None
-                        if hasattr(response, "usage") and response.usage:
-                            inp, outp, cached, thinking_tokens, exact_cost, cache_creation = self._extract_usage(
-                                response.usage
-                            )
-                            kw = {}
-                            if cached > 0:
-                                kw["cached_tokens"] = cached
-                            if cache_creation > 0:
-                                kw["cache_creation_tokens"] = cache_creation
-                            if thinking_tokens > 0:
-                                kw["thinking_tokens"] = thinking_tokens
-                            if exact_cost is not None:
-                                kw["exact_cost"] = exact_cost
-                                kw["cost_source"] = "openrouter_exact"
-                                kw["is_paid"] = exact_cost > 0.0
-                            if call_task_role:
-                                kw["task_role"] = call_task_role
-                            if call_subsystem:
-                                kw["subsystem"] = call_subsystem
-                            if call_symbol:
-                                kw["symbol"] = call_symbol
-                            if call_prefix_hash:
-                                kw["prefix_hash"] = call_prefix_hash
-                            await self._save_token_usage(self.model, call_task_name or "generate", inp, outp, **kw)
-                        if not response.choices:
-                            return ""
-                        return _extract_message_text(response.choices[0])
-                    except (StreamTimeoutError, StreamSafetyTimeoutError) as retry_to:
-                        logger.warning(f"[{self.model}] generate retry streaming timeout: {retry_to}")
-                        raise
-                    except Exception as retry_err:
-                        logger.warning(f"OpenRouter 402 retry failed for {self.model}: {retry_err}")
-                        if is_subclass_provider:
-                            raise
+                    call_kwargs["max_tokens"] = affordable
+                    response = await self._create_chat_completion(call_kwargs)
+                    if not response:
                         return None
-                else:
-                    logger.warning(f"OpenRouter 402 credit limit reached for {self.model}: {e}")
-                    if is_subclass_provider:
-                        raise
-                    return None
-            if (
-                "429" in err_str
-                or "rate limit" in err_str
-                or "502" in err_str
-                or "503" in err_str
-                or "529" in err_str
-                or "bad gateway" in err_str
-                or "service unavailable" in err_str
-                or "provider returned error" in err_str
-            ):
-                if is_subclass_provider:
-                    raise
+                    if hasattr(response, "usage") and response.usage:
+                        inp, outp, cached, thinking_tokens, exact_cost, cache_creation = self._extract_usage(
+                            response.usage
+                        )
+                        kw = {}
+                        if cached > 0:
+                            kw["cached_tokens"] = cached
+                        if cache_creation > 0:
+                            kw["cache_creation_tokens"] = cache_creation
+                        if thinking_tokens > 0:
+                            kw["thinking_tokens"] = thinking_tokens
+                        if exact_cost is not None:
+                            kw["exact_cost"] = exact_cost
+                            kw["cost_source"] = "openrouter_exact"
+                            kw["is_paid"] = exact_cost > 0.0
+                        if call_task_role:
+                            kw["task_role"] = call_task_role
+                        if call_subsystem:
+                            kw["subsystem"] = call_subsystem
+                        if call_symbol:
+                            kw["symbol"] = call_symbol
+                        if call_prefix_hash:
+                            kw["prefix_hash"] = call_prefix_hash
+                        await self._save_token_usage(self.model, call_task_name or "generate", inp, outp, **kw)
+                    if not response.choices:
+                        return ""
+                    return _extract_message_text(response.choices[0])
             logger.warning(f"OpenAI generate failed with {self.model}: {e}")
-            return None
+            raise
 
     async def generate_content(
         self,
@@ -1181,91 +1216,19 @@ class OpenAIProvider(OpenAIChatMixin):
                 raise
             except Exception as e:
                 err_str = str(e).lower()
-                is_subclass_provider = self.__class__.__name__ != "OpenAIProvider"
                 if "prompt tokens limit exceeded" in err_str or "insufficient credits" in err_str:
                     logger.warning(
                         f"OpenRouter 402: prompt tokens exceed credit balance in generate_content for {self.model} ({e}). Fail-fast to fallback."
                     )
-                    if is_subclass_provider:
-                        raise
-                    return ""
+                    raise
                 if "402" in err_str or "fewer max_tokens" in err_str or "can only afford" in err_str:
-                    import re
-
                     m = re.search(r"can only afford (\d+)", str(e))
                     if m:
                         affordable = max(512, int(m.group(1)) - 64)
                         logger.warning(
                             f"OpenRouter 402 credit clamp in generate_content for {self.model}: retrying with max_tokens={affordable}"
                         )
-                        try:
-                            kwargs["max_tokens"] = affordable
-                            response = await self._create_chat_completion(kwargs)
-                            if not response:
-                                return ""
-                            if hasattr(response, "usage") and response.usage:
-                                inp, outp, cached, thinking_tokens, exact_cost, cache_creation = self._extract_usage(
-                                    response.usage
-                                )
-                                kw = {}
-                                if cached > 0:
-                                    kw["cached_tokens"] = cached
-                                if cache_creation > 0:
-                                    kw["cache_creation_tokens"] = cache_creation
-                                if thinking_tokens > 0:
-                                    kw["thinking_tokens"] = thinking_tokens
-                                if exact_cost is not None:
-                                    kw["exact_cost"] = exact_cost
-                                    kw["cost_source"] = "openrouter_exact"
-                                    kw["is_paid"] = exact_cost > 0.0
-                                if call_task_role:
-                                    kw["task_role"] = call_task_role
-                                if call_subsystem:
-                                    kw["subsystem"] = call_subsystem
-                                if call_symbol:
-                                    kw["symbol"] = call_symbol
-                                if call_prefix_hash:
-                                    kw["prefix_hash"] = call_prefix_hash
-                                await self._save_token_usage(
-                                    self.model, call_task_name or "generate_content", inp, outp, **kw
-                                )
-                            if not response.choices:
-                                return ""
-                            return _extract_message_text(response.choices[0])
-                        except (StreamTimeoutError, StreamSafetyTimeoutError) as retry_to:
-                            logger.warning(f"[{self.model}] generate_content retry streaming timeout: {retry_to}")
-                            raise
-                        except Exception as retry_err:
-                            logger.warning(
-                                f"OpenRouter 402 retry failed in generate_content for {self.model}: {retry_err}"
-                            )
-                            if is_subclass_provider:
-                                raise
-                            return ""
-                    else:
-                        logger.warning(f"OpenRouter 402 credit limit reached for {self.model} in generate_content: {e}")
-                        if is_subclass_provider:
-                            raise
-                        return ""
-                if (
-                    "json_schema" in err_str
-                    or "response_format" in err_str
-                    or "400" in err_str
-                    or "schema" in err_str
-                    or "unsupported" in err_str
-                ):
-                    logger.warning(
-                        f"Structured response_format rejected by {self.model} ({e}), falling back to prompt-only JSON instruction."
-                    )
-                    kwargs.pop("response_format", None)
-                    json_hint = f"\n\nYou MUST return valid JSON without commentary or wrapper text. Schema:\n{json.dumps(response_schema)}"
-                    user_msg = kwargs["messages"][-1]["content"]
-                    if isinstance(user_msg, str):
-                        if "You MUST return valid JSON" not in user_msg:
-                            kwargs["messages"][-1]["content"] += json_hint
-                    elif isinstance(user_msg, list):
-                        kwargs["messages"][-1]["content"].append({"type": "text", "text": json_hint})
-                    try:
+                        kwargs["max_tokens"] = affordable
                         response = await self._create_chat_completion(kwargs)
                         if not response:
                             return ""
@@ -1296,28 +1259,67 @@ class OpenAIProvider(OpenAIChatMixin):
                                 self.model, call_task_name or "generate_content", inp, outp, **kw
                             )
                         if not response.choices:
-                            return None if response_schema else ""
-                        content = _extract_message_text(response.choices[0])
-                        if response_schema:
-                            return await self._validate_or_repair_structured_content(
-                                content=content,
-                                response_schema=response_schema,
-                                base_kwargs=kwargs,
-                                is_array_schema=is_array_schema,
-                            )
-                        return content
-                    except (StreamTimeoutError, StreamSafetyTimeoutError) as fb_to:
-                        logger.warning(f"[{self.model}] generate_content fallback streaming timeout: {fb_to}")
-                        raise
-                    except Exception as fallback_err:
-                        if is_subclass_provider:
-                            raise
-                        logger.warning(f"Structured JSON fallback failed for {self.model}: {fallback_err}")
-                        return None if response_schema else ""
-                if is_subclass_provider:
+                            return ""
+                        return _extract_message_text(response.choices[0])
                     raise
+                if (
+                    "json_schema" in err_str
+                    or "response_format" in err_str
+                    or "400" in err_str
+                    or "schema" in err_str
+                    or "unsupported" in err_str
+                ):
+                    logger.warning(
+                        f"Structured response_format rejected by {self.model} ({e}), falling back to prompt-only JSON instruction."
+                    )
+                    kwargs.pop("response_format", None)
+                    json_hint = f"\n\nYou MUST return valid JSON without commentary or wrapper text. Schema:\n{json.dumps(response_schema)}"
+                    user_msg = kwargs["messages"][-1]["content"]
+                    if isinstance(user_msg, str):
+                        if "You MUST return valid JSON" not in user_msg:
+                            kwargs["messages"][-1]["content"] += json_hint
+                    elif isinstance(user_msg, list):
+                        kwargs["messages"][-1]["content"].append({"type": "text", "text": json_hint})
+                    response = await self._create_chat_completion(kwargs)
+                    if not response:
+                        return ""
+                    if hasattr(response, "usage") and response.usage:
+                        inp, outp, cached, thinking_tokens, exact_cost, cache_creation = self._extract_usage(
+                            response.usage
+                        )
+                        kw = {}
+                        if cached > 0:
+                            kw["cached_tokens"] = cached
+                        if cache_creation > 0:
+                            kw["cache_creation_tokens"] = cache_creation
+                        if thinking_tokens > 0:
+                            kw["thinking_tokens"] = thinking_tokens
+                        if exact_cost is not None:
+                            kw["exact_cost"] = exact_cost
+                            kw["cost_source"] = "openrouter_exact"
+                            kw["is_paid"] = exact_cost > 0.0
+                        if call_task_role:
+                            kw["task_role"] = call_task_role
+                        if call_subsystem:
+                            kw["subsystem"] = call_subsystem
+                        if call_symbol:
+                            kw["symbol"] = call_symbol
+                        if call_prefix_hash:
+                            kw["prefix_hash"] = call_prefix_hash
+                        await self._save_token_usage(self.model, call_task_name or "generate_content", inp, outp, **kw)
+                    if not response.choices:
+                        return None if response_schema else ""
+                    content = _extract_message_text(response.choices[0])
+                    if response_schema:
+                        return await self._validate_or_repair_structured_content(
+                            content=content,
+                            response_schema=response_schema,
+                            base_kwargs=kwargs,
+                            is_array_schema=is_array_schema,
+                        )
+                    return content
                 logger.warning(f"OpenAI generate_content failed for {self.model}: {e}")
-                return None if response_schema else ""
+                raise
 
         else:
             return await self.generate(
@@ -1394,6 +1396,20 @@ class OpenAIProvider(OpenAIChatMixin):
         repair_kwargs["temperature"] = 0.0
         try:
             repair_resp = await self._create_chat_completion(repair_kwargs)
+            if repair_resp and hasattr(repair_resp, "usage") and repair_resp.usage:
+                inp, outp, cached, thinking_tokens, exact_cost, cache_creation = self._extract_usage(repair_resp.usage)
+                kw: dict[str, Any] = {}
+                if cached > 0:
+                    kw["cached_tokens"] = cached
+                if cache_creation > 0:
+                    kw["cache_creation_tokens"] = cache_creation
+                if thinking_tokens > 0:
+                    kw["thinking_tokens"] = thinking_tokens
+                if exact_cost is not None:
+                    kw["exact_cost"] = exact_cost
+                    kw["cost_source"] = "openrouter_exact"
+                    kw["is_paid"] = exact_cost > 0.0
+                await self._save_token_usage(self.model, "generate_content_repair", inp, outp, **kw)
             if repair_resp and getattr(repair_resp, "choices", None):
                 repaired_text = _extract_message_text(repair_resp.choices[0]).strip()
                 repaired_parsed = extract_and_parse_json(repaired_text)
@@ -1487,11 +1503,6 @@ class OpenAIProvider(OpenAIChatMixin):
                     continue
                 return None
             except Exception as e:
-                if getattr(self, "_propagate_classify_errors", False):
-                    raise
                 logger.warning(f"[{self.model}] classify_json exception ({type(e).__name__}): {e}")
-                if attempt == 0:
-                    await asyncio.sleep(1.0)
-                    continue
-                return None
+                raise
         return None

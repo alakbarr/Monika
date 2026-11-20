@@ -29,7 +29,7 @@ import sys
 import tempfile
 import time
 import uuid
-from typing import Any, AsyncIterator, Callable, Optional
+from typing import Any, AsyncIterator, Callable, Literal, Optional
 
 from monika.core.analytics.pricing import cost_usd
 from monika.core.security.credential_vault import vault
@@ -90,6 +90,14 @@ _DISALLOWED_BUILTIN_TOOLS: list[str] = [
 ]
 
 _HOT_PATH_WARN_LATENCY_MS = 15000
+
+_EFFORT_MAP: dict[str, Literal["low", "medium", "high", "xhigh", "max"]] = {
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
 
 
 def _import_claude_sdk() -> Any:
@@ -340,17 +348,28 @@ class ClaudeAgentProvider(BaseLLMClient):
         messages: list[Any],
         system_prompt: Any = None,
         tools: Optional[list[Any]] = None,
+        tool_choice: Optional[Any] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        thinking_level: Optional[str] = None,
+        thinking_budget: Optional[int] = None,
         on_delta: Optional[Callable[[str], Any]] = None,
         task_name: str = "claude_agent_inference",
     ) -> MockResponse:
+        _ = temperature, max_tokens
         sdk = _import_claude_sdk()
         start_ts = time.monotonic()
-        temp_cwd = tempfile.mkdtemp(prefix="monika_claude_cwd_")
+        temp_cwd = await asyncio.to_thread(tempfile.mkdtemp, prefix="monika_claude_cwd_")
         captured_mcp_calls: list[MockBlock] = []
-        mcp_servers, allowed_mcp_tools = self._build_mcp_bridge(sdk, tools, captured_mcp_calls)
+        tc_disabled = tool_choice == "none" or (isinstance(tool_choice, dict) and tool_choice.get("type") == "none")
+        if tc_disabled:
+            mcp_servers: dict[str, Any] = {}
+            allowed_mcp_tools: list[str] = []
+        else:
+            mcp_servers, allowed_mcp_tools = self._build_mcp_bridge(sdk, tools, captured_mcp_calls)
 
         async def _can_use_tool(tool_name: str, tool_input: dict[str, Any], _ctx: Any) -> Any:
-            if tool_name.startswith("mcp__monika__"):
+            if not tc_disabled and tool_name.startswith("mcp__monika__"):
                 return sdk.PermissionResultAllow(behavior="allow", updated_input=tool_input)
             return sdk.PermissionResultDeny(
                 behavior="deny",
@@ -358,10 +377,11 @@ class ClaudeAgentProvider(BaseLLMClient):
                 interrupt=True,
             )
 
-        effort_val: Optional[str] = None
-        lvl = str(self.thinking_level or "none").strip().lower()
-        if lvl in ("low", "medium", "high", "xhigh", "max"):
-            effort_val = lvl
+        lvl = str(thinking_level if thinking_level is not None else self.thinking_level or "none").strip().lower()
+        effort_val = _EFFORT_MAP.get(lvl)
+        thinking_cfg: Any = None
+        if isinstance(thinking_budget, int) and thinking_budget > 0:
+            thinking_cfg = {"type": "enabled", "budget_tokens": thinking_budget}
 
         sys_str = (
             system_prompt
@@ -384,7 +404,8 @@ class ClaudeAgentProvider(BaseLLMClient):
             can_use_tool=_can_use_tool,
             max_turns=1,
             include_partial_messages=True,
-            effort=effort_val,  # type: ignore[arg-type]
+            effort=effort_val,
+            thinking=thinking_cfg,
             env=_build_isolated_env(self._oauth_token),
         )
 
@@ -445,7 +466,14 @@ class ClaudeAgentProvider(BaseLLMClient):
                                 url="claude-agent-sdk",
                             )
                         for blk in getattr(msg, "content", []) or []:
-                            if isinstance(blk, sdk.TextBlock):
+                            if hasattr(sdk, "ThinkingBlock") and isinstance(blk, sdk.ThinkingBlock):
+                                thk = str(getattr(blk, "thinking", "") or "")
+                                sig = str(getattr(blk, "signature", "") or "")
+                                if thk:
+                                    assistant_blocks.append(
+                                        MockBlock(type="thinking", thinking=thk, text=thk, signature=sig)
+                                    )
+                            elif isinstance(blk, sdk.TextBlock):
                                 txt = str(getattr(blk, "text", "") or "")
                                 if txt:
                                     assistant_blocks.append(MockBlock(type="text", text=txt))
@@ -488,16 +516,22 @@ class ClaudeAgentProvider(BaseLLMClient):
             raise
         finally:
             pid = _extract_transport_pid(client, transport)
-            if force_kill_first and pid is not None:
-                await _kill_process_tree(pid)
             try:
-                async with asyncio.timeout(1.5):
-                    await client.disconnect()
-            except Exception as disc_err:
-                logger.debug("ClaudeSDKClient disconnect non-fatal: %s", disc_err)
-                if pid is not None:
+                if force_kill_first and pid is not None:
                     await _kill_process_tree(pid)
-            shutil.rmtree(temp_cwd, ignore_errors=True)
+                try:
+                    async with asyncio.timeout(1.5):
+                        await client.disconnect()
+                except Exception as disc_err:
+                    logger.debug("ClaudeSDKClient disconnect non-fatal: %s", disc_err)
+                    if pid is not None:
+                        await _kill_process_tree(pid)
+            finally:
+                try:
+                    await asyncio.to_thread(shutil.rmtree, temp_cwd, ignore_errors=True)
+                except BaseException:
+                    shutil.rmtree(temp_cwd, ignore_errors=True)
+                    raise
 
         blocks: list[MockBlock] = []
         if assistant_blocks:
@@ -545,6 +579,7 @@ class ClaudeAgentProvider(BaseLLMClient):
             exact_cost=0.0,
             is_paid=False,
             cost_source="claude_agent_sub",
+            input_is_uncached=True,
         )
         resp = MockResponse(
             content=blocks,
@@ -572,6 +607,11 @@ class ClaudeAgentProvider(BaseLLMClient):
         resp = await self._run_sdk_turn(
             messages=[{"role": "user", "content": prompt}],
             system_prompt=system,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_level=kwargs.pop("thinking_level", None),
+            thinking_budget=kwargs.pop("thinking_budget", None),
+            on_delta=kwargs.pop("on_delta", None),
             task_name=kwargs.pop("task_name", "generate"),
         )
         return self._extract_text_from_response(resp)
@@ -594,6 +634,10 @@ class ClaudeAgentProvider(BaseLLMClient):
         resp = await self._run_sdk_turn(
             messages=[{"role": "user", "content": prompt}],
             system_prompt=eff_sys,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_level=kwargs.pop("thinking_level", None),
+            thinking_budget=kwargs.pop("thinking_budget", None),
             task_name=kwargs.pop("task_name", "classify_json"),
         )
         return extract_and_parse_json(self._extract_text_from_response(resp))
@@ -610,5 +654,11 @@ class ClaudeAgentProvider(BaseLLMClient):
             messages=messages,
             system_prompt=system_prompt,
             tools=tools,
+            tool_choice=tool_choice,
+            temperature=kwargs.pop("temperature", None),
+            max_tokens=kwargs.pop("max_tokens", None),
+            thinking_level=kwargs.pop("thinking_level", None),
+            thinking_budget=kwargs.pop("thinking_budget", None),
+            on_delta=kwargs.pop("on_delta", None),
             task_name=kwargs.pop("task_name", "run_tool_agent"),
         )

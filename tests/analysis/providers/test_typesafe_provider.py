@@ -649,12 +649,12 @@ async def test_fallback_wrapper_jev_adaptation():
     assert "verdict" in schema["properties"]
     assert schema["properties"]["decision"]["type"] == "boolean"
 
-    # 2. Verify fallback metadata was normalized onto result dict
+    # 2. Verify fail-closed fallback metadata without synthetic confidence fabrication
     assert res is not None
     assert res["decision"] is True
     assert res["_is_fallback"] is True
-    assert res["_confidence"] == 0.85
-    assert res["_is_high_confidence"] is True
+    assert res["_confidence"] is None
+    assert res["_is_high_confidence"] is False
 
 
 def test_openrouter_kev_and_jev_provider_initialization(monkeypatch):

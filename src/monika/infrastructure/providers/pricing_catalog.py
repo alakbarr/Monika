@@ -6,14 +6,13 @@ Re-exports pricing definitions and cost calculations from utils.analytics.pricin
 providing single source of truth for provider pricing lookups.
 """
 
+import asyncio
 from decimal import Decimal
 import json
 import logging
 from pathlib import Path
 import time
 from typing import Any, Dict, Optional
-
-import aiohttp
 
 from monika.core.analytics.pricing import (
     FREE_TIER_MODELS,
@@ -30,6 +29,7 @@ from monika.core.analytics.pricing import (
     is_free_tier,
 )
 from monika.core.paths import get_data_dir
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 
 logger = logging.getLogger("TradingAgent.PricingCatalog")
 
@@ -117,7 +117,8 @@ async def fetch_openrouter_pricing_async(cache_path: str | None = None) -> dict[
 
     url = "https://openrouter.ai/api/v1/models"
     try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8.0)) as session:
+        async with asyncio.timeout(8.0):
+            session = await HttpClientFactory.get_instance().get_public_session()
             async with session.get(url) as resp:
                 if resp.status == 200:
                     body = await resp.json()

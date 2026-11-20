@@ -314,6 +314,7 @@ async def invoke_validated_json_with_repair(
     pydantic_model: Optional[Type[BaseModel]] = None,
     required_fields: Optional[Sequence[str]] = None,
     defaults: Optional[Dict[str, Any]] = None,
+    allow_defaults: bool = False,
     task_role: str = "",
     temperature: float = 0.0,
     max_tokens: Optional[int] = None,
@@ -469,8 +470,9 @@ async def invoke_validated_json_with_repair(
             last_err = str(gen_err)
             logger.warning(f"[StructuredFallback] Attempt {attempt + 1}/2 error for '{task_role}': {gen_err}")
 
-    if defaults:
+    if defaults and allow_defaults:
         fb = dict(defaults)
+        fb["_is_fallback"] = True
         fb.setdefault("_repair_error", last_err)
         return fb
     return {"error": last_err}
@@ -484,6 +486,7 @@ async def invoke_structured_or_freetext(
     pydantic_model: Optional[Type[BaseModel]] = None,
     required_fields: Optional[List[str]] = None,
     defaults: Optional[Dict[str, Any]] = None,
+    allow_defaults: bool = False,
     task_role: str = "",
 ) -> Dict[str, Any]:
     """
@@ -495,8 +498,10 @@ async def invoke_structured_or_freetext(
         for name in ("classify_json", "generate_content", "generate_json", "generate")
     )
     if not has_viable_method:
-        if defaults:
-            return dict(defaults)
+        if defaults and allow_defaults:
+            fb = dict(defaults)
+            fb["_is_fallback"] = True
+            return fb
         return {"error": "No viable generation method found on client"}
 
     return await invoke_validated_json_with_repair(
@@ -507,5 +512,6 @@ async def invoke_structured_or_freetext(
         pydantic_model=pydantic_model,
         required_fields=required_fields,
         defaults=defaults,
+        allow_defaults=allow_defaults,
         task_role=task_role,
     )

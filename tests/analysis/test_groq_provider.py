@@ -97,14 +97,15 @@ async def test_groq_provider_generate():
 
 @pytest.mark.asyncio
 async def test_groq_rate_limit_blocks_call():
-    """Ketika rate limit tercapai, generate() harus return None."""
+    """Ketika rate limit tercapai, generate() harus raise RateLimitError (fail-loud)."""
+    from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
+
     provider = GroqProvider(model="groq-compound", api_key="test-key")
 
     with patch("monika.infrastructure.providers.groq_provider._groq_limiter") as mock_limiter:
         mock_limiter.try_acquire = AsyncMock(return_value=False)
-        result = await provider.generate("Say hello")
-
-    assert result is None
+        with pytest.raises(RateLimitError):
+            await provider.generate("Say hello")
 
 
 def test_all_groq_aliases_defined():
@@ -180,14 +181,15 @@ def test_groq_handle_rate_limit_classification():
 
 @pytest.mark.asyncio
 async def test_groq_client_pooling():
-    """Client AsyncOpenAI harus di-reuse dari _client_pool per API key."""
+    """Client AsyncOpenAI harus di-reuse dari _client_pool per event loop & hashed API key."""
     GroqProvider._client_pool.clear()
     provider = GroqProvider(model="groq-compound", api_key="key-pool-1")
     c1 = provider._get_client_for_key("key-pool-1")
     c2 = provider._get_client_for_key("key-pool-1")
     assert c1 is not None
     assert c1 is c2
-    assert "key-pool-1" in GroqProvider._client_pool
+    assert len(GroqProvider._client_pool) == 1
+    assert "key-pool-1" not in GroqProvider._client_pool
 
 
 @pytest.mark.asyncio

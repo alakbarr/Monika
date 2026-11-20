@@ -7,8 +7,6 @@ import re
 import time
 from typing import Any, ClassVar, Literal, Optional
 
-from dotenv import load_dotenv
-
 from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import (
     GeminiRateLimiter,
     canonical_gemini_model_name,
@@ -32,7 +30,6 @@ from monika.infrastructure.database.db import get_session
 from monika.infrastructure.database.models import TokenUsageLog
 from monika.infrastructure.providers.base_provider import BaseLLMClient, MockBlock, MockResponse, _flatten_system_prompt
 
-load_dotenv()
 logger = logging.getLogger("TradingAgent.GeminiProvider")
 
 
@@ -163,19 +160,20 @@ class GeminiProvider(BaseLLMClient):
     def _get_api_key(self, sticky: bool = False) -> Optional[str]:
         now = time.time()
         is_paid_request = self.gemini_tier == "paid"
+        budget_paused = False
+        try:
+            from monika.infrastructure.database.cost_tracker import CostTracker
+
+            budget_paused = bool(CostTracker.is_budget_paused_cached())
+        except Exception:
+            budget_paused = True
 
         if is_paid_request:
-            # Check global budget circuit breaker
-            try:
-                from monika.infrastructure.database.cost_tracker import CostTracker
-
-                if CostTracker.is_budget_paused_cached():
-                    logger.warning(
-                        f"[GeminiProvider] Global AI Budget is paused. Rejecting paid Gemini model/tier for '{self.model}'."
-                    )
-                    return None
-            except Exception:
-                pass
+            if budget_paused:
+                logger.warning(
+                    f"[GeminiProvider] Global AI Budget is paused. Rejecting paid Gemini model/tier for '{self.model}'."
+                )
+                return None
 
             if self.paid_api_key and not self._is_key_cooling(self.paid_api_key, now):
                 return self.paid_api_key
@@ -189,6 +187,7 @@ class GeminiProvider(BaseLLMClient):
             if (
                 sticky_key
                 and not self._is_key_cooling(sticky_key, now)
+                and not (self._is_paid_key(sticky_key) and budget_paused)
                 and (
                     not self.free_api_keys
                     or sticky_key == self.free_api_keys[GeminiProvider._key_index % len(self.free_api_keys)]
@@ -205,7 +204,11 @@ class GeminiProvider(BaseLLMClient):
                         self._sticky_session_key = candidate
                         return candidate
 
-            if self.api_key and not self._is_key_cooling(self.api_key, now):
+            if (
+                self.api_key
+                and not self._is_key_cooling(self.api_key, now)
+                and not (self._is_paid_key(self.api_key) and budget_paused)
+            ):
                 self._sticky_session_key = self.api_key
                 return self.api_key
 
@@ -218,7 +221,11 @@ class GeminiProvider(BaseLLMClient):
                     return key
 
         # 3. Check explicit self.api_key if provided and not in active cooldown
-        if self.api_key and not self._is_key_cooling(self.api_key, now):
+        if (
+            self.api_key
+            and not self._is_key_cooling(self.api_key, now)
+            and not (self._is_paid_key(self.api_key) and budget_paused)
+        ):
             return self.api_key
 
         # 4. If all free keys are in cooldown, pick the one that expires earliest for this model
@@ -245,11 +252,18 @@ class GeminiProvider(BaseLLMClient):
             earliest_key = min(self.free_api_keys, key=_get_key_cooldown_exp)
             return earliest_key
 
-        # 5. Fallback to paid key if available
-        if self.paid_api_key and not self._is_key_cooling(self.paid_api_key, now):
+        # 5. Fail closed: NEVER escalate free-tier requests to paid_api_key or return paid_api_key when budget paused
+        if (
+            is_paid_request
+            and not budget_paused
+            and self.paid_api_key
+            and not self._is_key_cooling(self.paid_api_key, now)
+        ):
             return self.paid_api_key
 
-        return self.api_key or self.paid_api_key
+        if self.api_key and not (self._is_paid_key(self.api_key) and (not is_paid_request or budget_paused)):
+            return self.api_key
+        return None
 
     @classmethod
     def _is_transient_error(cls, error: Any) -> bool:
@@ -598,17 +612,22 @@ class GeminiProvider(BaseLLMClient):
         async with get_session() as session:
             if not await GeminiRateLimiter(session).try_acquire(self.model, api_key=preselected_key):
                 logger.warning(f"Gemini {self.model} quota exhausted.")
-                return None
+                raise RateLimitError(f"Gemini {self.model} quota exhausted.", status=429)
 
         stream_config = self._build_stream_config()
         timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
         num_free = len(self.free_api_keys) if self.free_api_keys else 0
         max_attempts = min(max(num_free + 2, 2), 6)
+        last_err: Optional[Exception] = None
         for attempt in range(max_attempts):
             api_key = preselected_key if attempt == 0 and preselected_key else self._get_api_key(sticky=True)
             if not api_key:
                 logger.error("No Gemini API key available.")
-                return None
+                raise APIStatusError(
+                    status=401,
+                    message=f"No Gemini API key available for {self.model}.",
+                    status_name="Unauthorized",
+                )
 
             headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
 
@@ -788,10 +807,12 @@ class GeminiProvider(BaseLLMClient):
                                     return part["text"]
 
             except RateLimitError as e:
+                last_err = e
                 self._sticky_session_key = None
                 self._handle_rate_limit_error(api_key, e, "generate", model_name=self.model)
                 continue
             except (StreamTimeoutError, StreamSafetyTimeoutError) as e:
+                last_err = e
                 logger.warning(f"Gemini generate streaming timeout on {self.model}: {e}")
                 canon_m = getattr(self, "canonical_model", None) or canonical_gemini_model_name(self.model)
                 self._key_cooldowns[(canon_m, api_key)] = time.time() + 15.0
@@ -823,6 +844,7 @@ class GeminiProvider(BaseLLMClient):
                     continue
                 raise
             except Exception as e:
+                last_err = e
                 if self._is_transient_error(e):
                     self._handle_rate_limit_error(api_key, e, "generate", model_name=self.model)
                     continue
@@ -851,9 +873,27 @@ class GeminiProvider(BaseLLMClient):
                     or "invalid_argument" in err_lower
                     or "thought_signature" in err_lower
                 ):
-                    return None
+                    if isinstance(e, (RateLimitError, APIStatusError)):
+                        raise
+                    raise APIStatusError(
+                        status=int(status_code or 400),
+                        message=clean_msg,
+                        body=getattr(e, "body", "") or err_str,
+                    ) from e
 
-        return None
+        if last_err is not None:
+            if isinstance(last_err, (RateLimitError, APIStatusError)):
+                raise last_err
+            raise APIStatusError(
+                status=int(getattr(last_err, "status", None) or getattr(last_err, "status_code", None) or 502),
+                message=f"Gemini generate failed for {self.model}: {last_err}",
+                body=getattr(last_err, "body", "") or str(last_err),
+            ) from last_err
+        raise APIStatusError(
+            status=502,
+            message=f"Gemini generate failed or returned empty candidates for {self.model}.",
+            status_name="Bad Gateway",
+        )
 
     async def classify_json(
         self,
@@ -1262,6 +1302,8 @@ class GeminiProvider(BaseLLMClient):
                     }
                 elif tool_choice == "required":
                     payload["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
+                elif tool_choice == "none":
+                    payload["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
 
         provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("gemini", {})
         use_streaming = provider_cfg.get("streaming", {}).get("enabled", bool(self.settings))
@@ -1272,7 +1314,7 @@ class GeminiProvider(BaseLLMClient):
         preselected_key = self._get_api_key(sticky=True)
         async with get_session() as session:
             if not await GeminiRateLimiter(session).try_acquire(self.model, api_key=preselected_key):
-                raise Exception(f"Gemini {self.model} quota exhausted.")
+                raise RateLimitError(f"Gemini {self.model} quota exhausted.", status=429)
 
         data = None
         stream_res = None
@@ -1379,8 +1421,12 @@ class GeminiProvider(BaseLLMClient):
 
         if use_streaming:
             if stream_res is None:
-                raise Exception(
-                    f"Gemini API streaming request failed for {self.model}: {last_req_err or 'all attempts failed'}"
+                if isinstance(last_req_err, (RateLimitError, APIStatusError)):
+                    raise last_req_err
+                raise APIStatusError(
+                    status=502,
+                    message=f"Gemini API streaming request failed for {self.model}: {last_req_err or 'all attempts failed'}",
+                    status_name="Bad Gateway",
                 )
 
             blocks = []
@@ -1433,7 +1479,13 @@ class GeminiProvider(BaseLLMClient):
             return resp
         else:
             if not data or not isinstance(data, dict):
-                raise Exception(f"Gemini API request failed for {self.model}: {last_req_err or 'all attempts failed'}")
+                if isinstance(last_req_err, (RateLimitError, APIStatusError)):
+                    raise last_req_err
+                raise APIStatusError(
+                    status=502,
+                    message=f"Gemini API request failed for {self.model}: {last_req_err or 'all attempts failed'}",
+                    status_name="Bad Gateway",
+                )
 
             candidates = data.get("candidates", [])
             if not candidates:

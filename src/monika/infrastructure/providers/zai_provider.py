@@ -16,7 +16,7 @@ import os
 from typing import Any, Optional
 
 from monika.core.security.credential_vault import vault
-from monika.infrastructure.providers.openai_provider import OpenAIProvider
+from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.Providers.ZAI")
 
@@ -51,9 +51,9 @@ class ZAIProvider(OpenAIProvider):
             or provider_cfg.get("api_key")
         )
 
-        resolved_base_url = (
+        resolved_base_url = validate_provider_base_url(
             base_url or os.getenv("ZAI_BASE_URL") or provider_cfg.get("base_url") or DEFAULT_ZAI_BASE_URL
-        ).rstrip("/")
+        )
 
         clean_model = model
         for prefix in ("z-ai/", "zhipu/"):
@@ -72,6 +72,8 @@ class ZAIProvider(OpenAIProvider):
             max_tool_turns=max_tool_turns,
             thinking_level=thinking_level,
             provider_name="zai",
+            init_client=False,
+            resolve_openai_env_key=False,
             **kwargs,
         )
 
@@ -83,7 +85,10 @@ class ZAIProvider(OpenAIProvider):
             try:
                 from openai import AsyncOpenAI
 
-                max_retries = provider_cfg.get("max_retries", 3)
+                explicit_retries = kwargs.get("max_retries")
+                max_retries = int(
+                    explicit_retries if explicit_retries is not None else provider_cfg.get("max_retries", 0)
+                )
                 timeout_sec = float(provider_cfg.get("timeout_seconds", 360.0))
                 self.client = AsyncOpenAI(
                     api_key=self.api_key,
@@ -98,20 +103,28 @@ class ZAIProvider(OpenAIProvider):
             self.client = None
             logger.warning("No ZAI_API_KEY or GLM_API_KEY set. Z.AI models will not function.")
 
-    def _apply_reasoning_params(self, kwargs: dict) -> None:
+    def _apply_reasoning_params(
+        self,
+        kwargs: dict,
+        *,
+        thinking_level_override: Optional[str] = None,
+        thinking_budget_override: Optional[int] = None,
+    ) -> None:
         """
         Apply thinking / reasoning parameters specific to GLM-5.x models:
         GLM accepts `extra_body: {"thinking": True}` or `reasoning_effort`.
         """
-        if self.thinking_level and self.thinking_level != "none":
+        _ = thinking_budget_override
+        eff_level = thinking_level_override if thinking_level_override is not None else self.thinking_level
+        if eff_level and str(eff_level).lower() not in ("none", "off", ""):
             extra_body = kwargs.setdefault("extra_body", {})
             extra_body["thinking"] = True
 
             from monika.infrastructure.providers.capabilities import map_effort_for_model
 
-            effort = map_effort_for_model(self.thinking_level, model_name=self.model, provider_name="zai")
+            effort = map_effort_for_model(str(eff_level), model_name=self.model, provider_name="zai")
             if effort:
                 kwargs["reasoning_effort"] = effort
-        elif self.thinking_level == "none":
+        elif str(eff_level or "").lower() == "none":
             extra_body = kwargs.setdefault("extra_body", {})
             extra_body["thinking"] = False

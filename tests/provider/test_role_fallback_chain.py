@@ -87,6 +87,7 @@ async def test_fallback_client_wrapper_cost_warning(caplog):
             "model_catalog": {
                 "gemini-3.5-flash-lite": {"provider": "gemini"},
                 "claude-opus-5": {"provider": "anthropic"},
+                "openrouter/free": {"provider": "openrouter"},
             }
         }
     }
@@ -94,6 +95,7 @@ async def test_fallback_client_wrapper_cost_warning(caplog):
     role_config = {
         "primary": "gemini-3.5-flash-lite",
         "fallback_1": "claude-opus-5",
+        "fallback_2": "openrouter/free",
         "max_cost_per_call": 0.001,  # very low ceiling ($0.001)
         "max_tokens": 16384,
     }
@@ -101,7 +103,7 @@ async def test_fallback_client_wrapper_cost_warning(caplog):
     wrapper = FallbackClientWrapper(
         factory=factory,
         primary="gemini-3.5-flash-lite",
-        fallbacks=["claude-opus-5"],
+        fallbacks=["claude-opus-5", "openrouter/free"],
         role_config=role_config,
         task_role="test_budget_role",
     )
@@ -113,15 +115,21 @@ async def test_fallback_client_wrapper_cost_warning(caplog):
     mock_exp = MagicMock()
     mock_exp.generate = AsyncMock(return_value="Success from expensive model")
 
+    mock_free = MagicMock()
+    mock_free.generate = AsyncMock(return_value="Success from affordable free model")
+
     def mock_create_instance(model, cfg, slot_name=None):
         if model == "gemini-3.5-flash-lite":
             return mock_cheap
-        return mock_exp
+        if model == "claude-opus-5":
+            return mock_exp
+        return mock_free
 
     factory._create_client_instance = mock_create_instance
 
     with caplog.at_level("WARNING"):
         res = await wrapper.generate("test prompt")
-        assert res == "Success from expensive model"
+        assert res == "Success from affordable free model"
+        mock_exp.generate.assert_not_called()
 
     assert any("exceeds max_cost_per_call" in record.message for record in caplog.records)

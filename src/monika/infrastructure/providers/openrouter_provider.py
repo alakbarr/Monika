@@ -5,9 +5,12 @@ reasoning effort, prompt caching, dan Multi-Key Rotation (Free vs Paid Tier).
 Base URL: https://openrouter.ai/api/v1
 """
 
+import asyncio
+import hashlib
 import json
 import logging
 import os
+import threading
 import time
 from typing import Any, ClassVar, Dict, NoReturn, Optional
 
@@ -21,7 +24,7 @@ from monika.infrastructure.llm.rate_limiting.openrouter_rate_limiter import (
     is_free_tier_model,
 )
 from monika.infrastructure.providers.capabilities import SYSTEM_ONE_OPENROUTER_ALIASES
-from monika.infrastructure.providers.openai_provider import OpenAIProvider
+from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.OpenRouterProvider")
 
@@ -250,6 +253,7 @@ class OpenRouterProvider(OpenAIProvider):
     _key_cooldowns: ClassVar[dict[str, float]] = {}
     _key_index: ClassVar[int] = 0
     _client_pool: ClassVar[dict[str, Any]] = {}
+    _pool_lock: ClassVar[threading.RLock] = threading.RLock()
 
     def __init__(
         self,
@@ -293,6 +297,9 @@ class OpenRouterProvider(OpenAIProvider):
             api_key=initial_key,
             settings=settings,
             temperature=temperature,
+            provider_name="openrouter",
+            init_client=False,
+            resolve_openai_env_key=False,
             **kwargs,
         )
         self.provider_name = "openrouter"
@@ -301,35 +308,50 @@ class OpenRouterProvider(OpenAIProvider):
         self.thinking_level = thinking_level
         self.client = self._get_client_for_key(initial_key)
 
+    @staticmethod
+    def _pool_cache_key(api_key: str) -> str:
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = 0
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+        return f"{loop_id}:{key_hash}"
+
     def _get_client_for_key(self, api_key: str):
-        """Reuses cached AsyncOpenAI client instance per API key."""
+        """Reuses cached AsyncOpenAI client instance per event loop & hashed API key."""
         if not api_key:
             return None
-        if api_key not in self.__class__._client_pool:
+        cache_key = self._pool_cache_key(api_key)
+        with self.__class__._pool_lock:
+            cached = self.__class__._client_pool.get(cache_key)
+            if cached is not None:
+                return cached
             try:
                 from openai import AsyncOpenAI
 
-                timeout_sec = float(
-                    (self.settings or {})
-                    .get("llm", {})
-                    .get("providers", {})
-                    .get("openrouter", {})
-                    .get("timeout_seconds", 360.0)
+                or_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("openrouter", {})
+                timeout_sec = float(or_cfg.get("timeout_seconds", 360.0))
+                explicit_retries = self.kwargs.get("max_retries")
+                max_retries = int(explicit_retries if explicit_retries is not None else or_cfg.get("max_retries", 0))
+                base_url = validate_provider_base_url(
+                    self.kwargs.get("base_url") or or_cfg.get("base_url") or "https://openrouter.ai/api/v1"
                 )
-                self.__class__._client_pool[api_key] = AsyncOpenAI(
+                client = AsyncOpenAI(
                     api_key=api_key,
-                    base_url="https://openrouter.ai/api/v1",
+                    base_url=base_url,
                     timeout=timeout_sec,
+                    max_retries=max_retries,
                     default_headers={
                         "HTTP-Referer": "https://monika.local",
                         "X-Title": "Monika MT5 Trading Agent",
                         "X-Session-ID": "tradeagent_live_session",
                     },
                 )
+                self.__class__._client_pool[cache_key] = client
+                return client
             except ImportError:
                 logger.warning("OpenAI package not installed. Run `pip install openai`.")
                 return None
-        return self.__class__._client_pool[api_key]
 
     def _is_key_in_cooldown(self, api_key: str) -> bool:
         """Memeriksa apakah api_key sedang dalam status cooldown untuk model ini atau secara global."""
@@ -412,16 +434,26 @@ class OpenRouterProvider(OpenAIProvider):
         else:
             self.thinking_level = "low"
 
-    def _apply_reasoning_params(self, kwargs: dict) -> None:
+    def _apply_reasoning_params(
+        self,
+        kwargs: dict,
+        *,
+        thinking_level_override: Optional[str] = None,
+        thinking_budget_override: Optional[int] = None,
+    ) -> None:
         """
         OpenRouter reasoning parameters format.
         Mengonfigurasi objek reasoning: {"effort": ...} secara aman
         dan menerapkan dynamic adaptive floor pada max_tokens.
         """
-        if self.thinking_level and str(self.thinking_level).lower() not in ("none", "off"):
+        eff_level = thinking_level_override if thinking_level_override is not None else self.thinking_level
+        eff_budget = (
+            thinking_budget_override if thinking_budget_override is not None else getattr(self, "thinking_budget", None)
+        )
+        if eff_level and str(eff_level).lower() not in ("none", "off"):
             from monika.infrastructure.providers.capabilities import map_effort_for_model
 
-            lvl = str(self.thinking_level).lower()
+            lvl = str(eff_level).lower()
             effort = map_effort_for_model(lvl, model_name=self.model, provider_name="openrouter") or "medium"
             extra = kwargs.setdefault("extra_body", {})
             if isinstance(extra, dict):
@@ -459,8 +491,8 @@ class OpenRouterProvider(OpenAIProvider):
                     model_name=self.model,
                     provider_name="openrouter",
                     requested_max_tokens=current_max,
-                    thinking_budget=getattr(self, "thinking_budget", None),
-                    thinking_level=self.thinking_level,
+                    thinking_budget=eff_budget,
+                    thinking_level=eff_level,
                     settings=self.settings,
                     max_tokens_includes_thinking=already_resolved,
                 )

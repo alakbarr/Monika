@@ -30,6 +30,8 @@ from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError
 from monika.infrastructure.llm.rate_limiting.streaming import (
     StreamConfig,
     StreamResult,
+    StreamSafetyTimeoutError,
+    StreamTimeoutError,
     streaming_request,
 )
 from monika.infrastructure.providers.base_provider import (
@@ -45,6 +47,7 @@ from monika.infrastructure.providers.gemini_protocol import (
     _sanitize_schema_for_gemini,
 )
 from monika.infrastructure.providers.openai_protocol import make_openai_strict_schema
+from monika.infrastructure.providers.openai_provider import validate_provider_base_url
 from monika.infrastructure.providers.responses_protocol import (
     build_responses_payload,
     execute_responses_request,
@@ -434,9 +437,9 @@ class OpenCodeProvider(BaseLLMClient):
             or (provider_cfg.get("base_url") if isinstance(provider_cfg, dict) else None)
             or DEFAULT_OPENCODE_BASE_URL
         )
-        inferred_plan = "zen" if "/zen" in resolved_base.lower() else "go"
+        inferred_plan = "go" if "/go" in resolved_base.lower() else "zen"
         self.plan = str(raw_plan).strip().lower() or inferred_plan
-        self.base_root = _normalize_opencode_root(resolved_base, self.plan)
+        self.base_root = validate_provider_base_url(_normalize_opencode_root(resolved_base, self.plan))
         self.base_url = f"{self.base_root}/openai/v1"
 
         resolved_key = (
@@ -448,6 +451,7 @@ class OpenCodeProvider(BaseLLMClient):
         self.api_key = resolved_key.strip() if isinstance(resolved_key, str) and resolved_key.strip() else None
         self.client: Any = None
         self._anthropic_client: Any = None
+        self._bg_close_tasks: set[asyncio.Task[Any]] = set()
         if not self.api_key:
             logger.warning("No OPENCODE_API_KEY set. OpenCode models will fail closed.")
 
@@ -479,7 +483,7 @@ class OpenCodeProvider(BaseLLMClient):
             from openai import AsyncOpenAI
 
             provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
-            max_retries = int(provider_cfg.get("max_retries", 2)) if isinstance(provider_cfg, dict) else 2
+            max_retries = int(provider_cfg.get("max_retries", 0)) if isinstance(provider_cfg, dict) else 0
             timeout_sec = float(provider_cfg.get("timeout_seconds", 180.0)) if isinstance(provider_cfg, dict) else 180.0
             self.client = AsyncOpenAI(
                 api_key=self.api_key,
@@ -497,7 +501,7 @@ class OpenCodeProvider(BaseLLMClient):
             from anthropic import AsyncAnthropic
 
             provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("opencode", {})
-            max_retries = int(provider_cfg.get("max_retries", 2)) if isinstance(provider_cfg, dict) else 2
+            max_retries = int(provider_cfg.get("max_retries", 0)) if isinstance(provider_cfg, dict) else 0
             timeout_sec = float(provider_cfg.get("timeout_seconds", 180.0)) if isinstance(provider_cfg, dict) else 180.0
             self._anthropic_client = AsyncAnthropic(
                 auth_token=self.api_key,
@@ -528,6 +532,8 @@ class OpenCodeProvider(BaseLLMClient):
                 try:
                     loop = asyncio.get_running_loop()
                     task = loop.create_task(old_cli.close())
+                    self._bg_close_tasks.add(task)
+                    task.add_done_callback(self._bg_close_tasks.discard)
                     task.add_done_callback(_close_task_done_cb)
                 except RuntimeError:
                     pass
@@ -628,6 +634,224 @@ class OpenCodeProvider(BaseLLMClient):
             except Exception:
                 pass
 
+    def _effective_max_tokens(self, max_tokens: Optional[int]) -> int:
+        if isinstance(max_tokens, int) and not isinstance(max_tokens, bool) and max_tokens > 0:
+            return min(max_tokens, self.model_spec.max_output_tokens)
+        return self.max_tokens
+
+    @staticmethod
+    def _parse_json_dict(raw: Any) -> dict[str, Any]:
+        if isinstance(raw, dict):
+            return raw
+        if isinstance(raw, str) and raw.strip():
+            try:
+                parsed = json.loads(raw)
+                return parsed if isinstance(parsed, dict) else {}
+            except Exception:
+                return {}
+        return {}
+
+    def _messages_to_openai_wire(self, messages: list[Any], system_prompt: Any) -> list[dict[str, Any]]:
+        wire_messages: list[dict[str, Any]] = []
+        sys_text = self._format_system_prompt_text(system_prompt)
+        if sys_text:
+            wire_messages.append({"role": "system", "content": sys_text})
+
+        for msg in messages:
+            if not isinstance(msg, dict):
+                wire_messages.append({"role": "user", "content": str(msg)})
+                continue
+            role = str(msg.get("role", "user")).lower()
+            if role == "tool":
+                wire_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": str(msg.get("tool_call_id") or ""),
+                        "content": str(msg.get("content", "")),
+                    }
+                )
+                continue
+            content = msg.get("content", "")
+            if msg.get("tool_calls"):
+                copied = {k: v for k, v in msg.items() if k not in ("reasoning", "reasoning_signature")}
+                if isinstance(content, list):
+                    text_parts = [
+                        str(blk.get("text", ""))
+                        for blk in content
+                        if isinstance(blk, dict) and blk.get("type") == "text"
+                    ]
+                    copied["content"] = "\n".join(p for p in text_parts if p) or None
+                wire_messages.append(copied)
+            elif isinstance(content, list):
+                text_parts: list[str] = []
+                tool_calls_out: list[dict[str, Any]] = []
+                tool_results_out: list[dict[str, Any]] = []
+                for blk in content:
+                    if not isinstance(blk, dict):
+                        text_parts.append(str(blk))
+                        continue
+                    btype = blk.get("type")
+                    if btype == "text":
+                        text_parts.append(str(blk.get("text", "")))
+                    elif btype == "tool_use":
+                        tool_calls_out.append(
+                            {
+                                "id": str(blk.get("id", f"call_{secrets.token_hex(4)}")),
+                                "type": "function",
+                                "function": {
+                                    "name": str(blk.get("name", "")),
+                                    "arguments": json.dumps(blk.get("input", {})),
+                                },
+                            }
+                        )
+                    elif btype == "tool_result":
+                        rc = blk.get("content", "")
+                        if isinstance(rc, list):
+                            rc = "\n".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in rc)
+                        tool_results_out.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": str(blk.get("tool_use_id", "")),
+                                "content": str(rc),
+                            }
+                        )
+                if text_parts or tool_calls_out:
+                    item: dict[str, Any] = {"role": role, "content": "\n".join(p for p in text_parts if p) or None}
+                    if tool_calls_out:
+                        item["tool_calls"] = tool_calls_out
+                    wire_messages.append(item)
+                if tool_results_out:
+                    wire_messages.extend(tool_results_out)
+            else:
+                copied = dict(msg)
+                copied.pop("reasoning", None)
+                copied.pop("reasoning_signature", None)
+                wire_messages.append(copied)
+        return wire_messages
+
+    def _messages_to_anthropic_wire(self, messages: list[Any]) -> list[dict[str, Any]]:
+        wire_messages: list[dict[str, Any]] = []
+        for msg in messages:
+            if not isinstance(msg, dict):
+                wire_messages.append({"role": "user", "content": str(msg)})
+                continue
+            role = str(msg.get("role", "user")).lower()
+            if role == "system":
+                continue
+            if role == "tool":
+                tr_block = {
+                    "type": "tool_result",
+                    "tool_use_id": str(msg.get("tool_call_id") or ""),
+                    "content": str(msg.get("content", "")),
+                }
+                if (
+                    wire_messages
+                    and wire_messages[-1].get("role") == "user"
+                    and isinstance(wire_messages[-1].get("content"), list)
+                ):
+                    wire_messages[-1]["content"].append(tr_block)
+                else:
+                    wire_messages.append({"role": "user", "content": [tr_block]})
+                continue
+            content = msg.get("content", "")
+            if msg.get("tool_calls"):
+                blocks: list[dict[str, Any]] = []
+                if isinstance(content, list):
+                    for blk in content:
+                        if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
+                            blocks.append({"type": "text", "text": str(blk["text"])})
+                elif content:
+                    blocks.append({"type": "text", "text": str(content)})
+                for tc in msg["tool_calls"]:
+                    fn = tc.get("function", {}) if isinstance(tc, dict) else {}
+                    fn_name = str(fn.get("name", ""))
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": str(tc.get("id") or f"call_{secrets.token_hex(4)}"),
+                            "name": fn_name,
+                            "input": self._parse_json_dict(fn.get("arguments", {})),
+                        }
+                    )
+                wire_messages.append({"role": "assistant", "content": blocks})
+            elif isinstance(content, list):
+                cleaned: list[dict[str, Any]] = []
+                for blk in content:
+                    if isinstance(blk, dict):
+                        b = dict(blk)
+                        if b.get("type") == "thinking":
+                            if not b.get("signature"):
+                                continue
+                        cleaned.append(b)
+                    else:
+                        cleaned.append({"type": "text", "text": str(blk)})
+                if cleaned:
+                    wire_messages.append({"role": role, "content": cleaned})
+            else:
+                wire_messages.append({"role": role, "content": str(content)})
+        return wire_messages
+
+    def _messages_to_gemini_wire(self, messages: list[Any]) -> list[dict[str, Any]]:
+        contents: list[dict[str, Any]] = []
+        tool_names_by_id: dict[str, str] = {}
+        for msg in messages:
+            if not isinstance(msg, dict):
+                contents.append({"role": "user", "parts": [{"text": str(msg)}]})
+                continue
+            raw_role = str(msg.get("role", "user")).lower()
+            if raw_role == "system":
+                continue
+            if raw_role == "tool":
+                call_id = str(msg.get("tool_call_id") or "")
+                fn_name = str(msg.get("name") or tool_names_by_id.get(call_id) or call_id or "tool")
+                part = {"functionResponse": {"name": fn_name, "response": {"result": str(msg.get("content", ""))}}}
+                if contents and contents[-1].get("role") == "user":
+                    contents[-1]["parts"].append(part)
+                else:
+                    contents.append({"role": "user", "parts": [part]})
+                continue
+
+            role = "model" if raw_role in ("assistant", "model") else "user"
+            content = msg.get("content", "")
+            parts: list[dict[str, Any]] = []
+            if isinstance(content, list):
+                for blk in content:
+                    if not isinstance(blk, dict):
+                        parts.append({"text": str(blk)})
+                        continue
+                    btype = blk.get("type")
+                    if btype == "text" and blk.get("text"):
+                        parts.append({"text": str(blk["text"])})
+                    elif btype == "tool_use":
+                        tname = str(blk.get("name", ""))
+                        tid = str(blk.get("id", ""))
+                        if tid and tname:
+                            tool_names_by_id[tid] = tname
+                        parts.append({"functionCall": {"name": tname, "args": blk.get("input", {})}})
+                    elif btype == "tool_result":
+                        tid = str(blk.get("tool_use_id", ""))
+                        tname = str(blk.get("name") or tool_names_by_id.get(tid) or tid or "tool")
+                        rc = blk.get("content", "")
+                        if isinstance(rc, list):
+                            rc = "\n".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in rc)
+                        parts.append({"functionResponse": {"name": tname, "response": {"result": str(rc)}}})
+            elif content:
+                parts.append({"text": str(content)})
+
+            for tc in msg.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function", {})
+                tname = str(fn.get("name", ""))
+                tid = str(tc.get("id", ""))
+                if tid and tname:
+                    tool_names_by_id[tid] = tname
+                parts.append({"functionCall": {"name": tname, "args": self._parse_json_dict(fn.get("arguments", {}))}})
+
+            if parts:
+                contents.append({"role": role, "parts": parts})
+        return contents
+
     async def _dispatch_chat_completions(
         self,
         *,
@@ -637,6 +861,8 @@ class OpenCodeProvider(BaseLLMClient):
         tool_choice: Any = None,
         response_format: Optional[dict[str, Any]] = None,
         temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        thinking_level: Optional[str] = None,
         on_delta: Optional[Any] = None,
         task_name: str = "opencode_chat",
     ) -> MockResponse:
@@ -644,68 +870,14 @@ class OpenCodeProvider(BaseLLMClient):
         if client is None:
             raise APIStatusError(status=401, message="OPENCODE_API_KEY is missing.", url=f"{self.base_root}/openai/v1")
 
-        wire_messages: list[dict[str, Any]] = []
-        sys_text = self._format_system_prompt_text(system_prompt)
-        if sys_text:
-            wire_messages.append({"role": "system", "content": sys_text})
-
-        for msg in messages:
-            if isinstance(msg, dict):
-                role = str(msg.get("role", "user")).lower()
-                content = msg.get("content", "")
-                if isinstance(content, list):
-                    # Convert Anthropic-style tool_use/tool_result or mixed text blocks cleanly
-                    text_parts = []
-                    tool_calls_out = []
-                    tool_results_out = []
-                    for blk in content:
-                        if not isinstance(blk, dict):
-                            text_parts.append(str(blk))
-                            continue
-                        btype = blk.get("type")
-                        if btype == "text":
-                            text_parts.append(str(blk.get("text", "")))
-                        elif btype == "tool_use":
-                            tool_calls_out.append(
-                                {
-                                    "id": str(blk.get("id", f"call_{secrets.token_hex(4)}")),
-                                    "type": "function",
-                                    "function": {
-                                        "name": str(blk.get("name", "")),
-                                        "arguments": json.dumps(blk.get("input", {})),
-                                    },
-                                }
-                            )
-                        elif btype == "tool_result":
-                            rc = blk.get("content", "")
-                            if isinstance(rc, list):
-                                rc = "\n".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in rc)
-                            tool_results_out.append(
-                                {
-                                    "role": "tool",
-                                    "tool_call_id": str(blk.get("tool_use_id", "")),
-                                    "content": str(rc),
-                                }
-                            )
-                    if tool_results_out:
-                        wire_messages.extend(tool_results_out)
-                        continue
-                    item: dict[str, Any] = {"role": role, "content": "\n".join(p for p in text_parts if p)}
-                    if tool_calls_out:
-                        item["tool_calls"] = tool_calls_out
-                    wire_messages.append(item)
-                else:
-                    copied = dict(msg)
-                    copied.pop("reasoning", None)
-                    copied.pop("reasoning_signature", None)
-                    wire_messages.append(copied)
-            else:
-                wire_messages.append({"role": "user", "content": str(msg)})
+        wire_messages = self._messages_to_openai_wire(messages, system_prompt)
+        eff_max_tokens = self._effective_max_tokens(max_tokens)
+        eff_thinking = thinking_level if thinking_level is not None else self.thinking_level
 
         req_kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": wire_messages,
-            "max_tokens": self.max_tokens,
+            "max_tokens": eff_max_tokens,
             "stream": True,
             "stream_options": {"include_usage": True},
             "extra_headers": self._default_headers(),
@@ -724,10 +896,10 @@ class OpenCodeProvider(BaseLLMClient):
         if response_format and self.model_spec.supports_structured_output:
             req_kwargs["response_format"] = response_format
 
-        effort = self._clamp_reasoning_effort(self.thinking_level)
+        effort = self._clamp_reasoning_effort(eff_thinking)
         if effort and self.model_spec.reasoning_style == "effort":
             req_kwargs["reasoning_effort"] = effort
-        elif self.model_spec.reasoning_style == "toggle" and str(self.thinking_level).lower() not in (
+        elif self.model_spec.reasoning_style == "toggle" and str(eff_thinking).lower() not in (
             "",
             "none",
             "off",
@@ -735,8 +907,11 @@ class OpenCodeProvider(BaseLLMClient):
         ):
             req_kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
 
+        stream_cfg = self._build_stream_config()
         start_ts = time.monotonic()
-        stream = await client.chat.completions.create(**req_kwargs)
+        last_event_time = start_ts
+        is_first_chunk = True
+        chunks_received = 0
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
         tool_acc: dict[int, dict[str, str]] = {}
@@ -747,59 +922,111 @@ class OpenCodeProvider(BaseLLMClient):
         raw_cost = None
         billing_source = ""
 
-        async for chunk in stream:
-            self._touch_watchdog()
-            usage = getattr(chunk, "usage", None)
-            if usage is not None:
-                in_tok = int(getattr(usage, "prompt_tokens", 0) or getattr(usage, "input_tokens", 0) or in_tok)
-                out_tok = int(getattr(usage, "completion_tokens", 0) or getattr(usage, "output_tokens", 0) or out_tok)
-                details = getattr(usage, "prompt_tokens_details", None)
-                if details is not None:
-                    cache_read = int(getattr(details, "cached_tokens", 0) or cache_read)
-                u_extra = getattr(usage, "model_extra", None) or {}
-                c_extra = getattr(chunk, "model_extra", None) or {}
-                raw_cost = getattr(usage, "cost", None)
-                if raw_cost is None:
-                    raw_cost = u_extra.get("cost", c_extra.get("cost", raw_cost))
-                b_src = (
-                    getattr(usage, "billing_source", None)
-                    or u_extra.get("billing_source")
-                    or c_extra.get("billing_source")
-                )
-                if b_src:
-                    billing_source = str(b_src)
+        stream = await asyncio.wait_for(
+            client.chat.completions.create(**req_kwargs), timeout=stream_cfg.first_chunk_timeout
+        )
+        stream_iter = stream.__aiter__()
+        try:
+            while True:
+                effective_timeout = stream_cfg.first_chunk_timeout if is_first_chunk else stream_cfg.idle_timeout
+                try:
+                    chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=effective_timeout)
+                except StopAsyncIteration:
+                    break
+                except asyncio.TimeoutError:
+                    now = time.monotonic()
+                    timeout_type = "first chunk" if is_first_chunk else "idle"
+                    raise StreamTimeoutError(
+                        f"OpenCode streaming {timeout_type} timeout ({effective_timeout:.0f}s) "
+                        f"for {self.model} after {chunks_received} chunks",
+                        idle_seconds=now - last_event_time,
+                        chunks_received=chunks_received,
+                    )
 
-            choices = getattr(chunk, "choices", None) or []
-            if not choices:
-                continue
-            ch0 = choices[0]
-            if getattr(ch0, "finish_reason", None):
-                finish_reason = str(ch0.finish_reason)
-            delta = getattr(ch0, "delta", None)
-            if delta is None:
-                continue
-            c_delta = getattr(delta, "content", None)
-            if c_delta:
-                text_parts.append(str(c_delta))
-                if on_delta is not None:
-                    on_delta(str(c_delta))
-            r_delta = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
-            if r_delta:
-                reasoning_parts.append(str(r_delta))
-            tc_deltas = getattr(delta, "tool_calls", None) or []
-            for tc in tc_deltas:
-                idx = int(getattr(tc, "index", 0) or 0)
-                slot = tool_acc.setdefault(idx, {"id": "", "name": "", "args": ""})
-                if getattr(tc, "id", None):
-                    slot["id"] = str(tc.id)
-                fn = getattr(tc, "function", None)
-                if fn is not None:
-                    if getattr(fn, "name", None):
-                        slot["name"] += str(fn.name)
-                    if getattr(fn, "arguments", None):
-                        slot["args"] += str(fn.arguments)
+                now = time.monotonic()
+                if (now - start_ts) > stream_cfg.safety_timeout:
+                    raise StreamSafetyTimeoutError(
+                        f"OpenCode stream safety timeout {stream_cfg.safety_timeout:.0f}s exceeded for {self.model}",
+                        idle_seconds=now - last_event_time,
+                        chunks_received=chunks_received,
+                    )
+
+                last_event_time = now
+                chunks_received += 1
+                is_first_chunk = False
+                self._touch_watchdog()
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    in_tok = int(getattr(usage, "prompt_tokens", 0) or getattr(usage, "input_tokens", 0) or in_tok)
+                    out_tok = int(
+                        getattr(usage, "completion_tokens", 0) or getattr(usage, "output_tokens", 0) or out_tok
+                    )
+                    details = getattr(usage, "prompt_tokens_details", None)
+                    if details is not None:
+                        cache_read = int(getattr(details, "cached_tokens", 0) or cache_read)
+                    u_extra = getattr(usage, "model_extra", None) or {}
+                    c_extra = getattr(chunk, "model_extra", None) or {}
+                    raw_cost = getattr(usage, "cost", None)
+                    if raw_cost is None:
+                        raw_cost = u_extra.get("cost", c_extra.get("cost", raw_cost))
+                    b_src = (
+                        getattr(usage, "billing_source", None)
+                        or u_extra.get("billing_source")
+                        or c_extra.get("billing_source")
+                    )
+                    if b_src:
+                        billing_source = str(b_src)
+
+                choices = getattr(chunk, "choices", None) or []
+                if not choices:
+                    continue
+                ch0 = choices[0]
+                if getattr(ch0, "finish_reason", None):
+                    finish_reason = str(ch0.finish_reason)
+                delta = getattr(ch0, "delta", None)
+                if delta is None:
+                    continue
+                c_delta = getattr(delta, "content", None)
+                if c_delta:
+                    text_parts.append(str(c_delta))
+                    if on_delta is not None:
+                        on_delta(str(c_delta))
+                r_delta = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
+                if r_delta:
+                    reasoning_parts.append(str(r_delta))
+                tc_deltas = getattr(delta, "tool_calls", None) or []
+                for tc in tc_deltas:
+                    idx = int(getattr(tc, "index", 0) or 0)
+                    slot = tool_acc.setdefault(idx, {"id": "", "name": "", "args": ""})
+                    if getattr(tc, "id", None):
+                        slot["id"] = str(tc.id)
+                    fn = getattr(tc, "function", None)
+                    if fn is not None:
+                        if getattr(fn, "name", None):
+                            slot["name"] += str(fn.name)
+                        if getattr(fn, "arguments", None):
+                            slot["args"] += str(fn.arguments)
+        finally:
+            import inspect
+
+            for closer in (
+                getattr(getattr(stream, "response", None), "aclose", None),
+                getattr(stream, "aclose", None),
+                getattr(stream, "close", None),
+            ):
+                if callable(closer):
+                    try:
+                        res = closer()
+                        if inspect.isawaitable(res):
+                            await res
+                        break
+                    except Exception:
+                        pass
 
         blocks: list[MockBlock] = []
+        full_reasoning = "".join(reasoning_parts)
+        if full_reasoning:
+            blocks.append(MockBlock(type="thinking", thinking=full_reasoning, text=full_reasoning))
         full_text = "".join(text_parts)
         if full_text:
             blocks.append(MockBlock(type="text", text=full_text))
@@ -863,6 +1090,8 @@ class OpenCodeProvider(BaseLLMClient):
         tool_choice: Any = None,
         response_format: Optional[dict[str, Any]] = None,
         temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        thinking_level: Optional[str] = None,
         on_delta: Optional[Any] = None,
         task_name: str = "opencode_responses",
     ) -> MockResponse:
@@ -872,7 +1101,9 @@ class OpenCodeProvider(BaseLLMClient):
             )
         start_ts = time.monotonic()
         clamped_tc = self._clamp_tool_choice(tool_choice, bool(tools))
-        effort = self._clamp_reasoning_effort(self.thinking_level) or "none"
+        eff_max_tokens = self._effective_max_tokens(max_tokens)
+        eff_thinking = thinking_level if thinking_level is not None else self.thinking_level
+        effort = self._clamp_reasoning_effort(eff_thinking) or "none"
         payload = build_responses_payload(
             model=self.model,
             messages=messages,
@@ -887,7 +1118,7 @@ class OpenCodeProvider(BaseLLMClient):
                 if self.model_spec.supports_temperature and temperature is not None
                 else (self.default_temperature if self.model_spec.supports_temperature else None)
             ),
-            max_output_tokens=self.max_tokens,
+            max_output_tokens=eff_max_tokens,
             is_codex_backend=False,
         )
         headers = {
@@ -933,6 +1164,8 @@ class OpenCodeProvider(BaseLLMClient):
         tools: Optional[list[Any]] = None,
         tool_choice: Any = None,
         temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        thinking_level: Optional[str] = None,
         on_delta: Optional[Any] = None,
         task_name: str = "opencode_messages",
     ) -> MockResponse:
@@ -942,53 +1175,43 @@ class OpenCodeProvider(BaseLLMClient):
                 status=401, message="OPENCODE_API_KEY is missing.", url=f"{self.base_root}/anthropic/v1/messages"
             )
 
-        wire_messages: list[dict[str, Any]] = []
-        for msg in messages:
-            if isinstance(msg, dict):
-                role = str(msg.get("role", "user")).lower()
-                if role == "system":
-                    continue
-                content = msg.get("content", "")
-                if isinstance(content, list):
-                    cleaned = []
-                    for blk in content:
-                        if isinstance(blk, dict):
-                            b = dict(blk)
-                            if b.get("type") == "thinking":
-                                b.pop("signature", None)
-                            cleaned.append(b)
-                        else:
-                            cleaned.append({"type": "text", "text": str(blk)})
-                    wire_messages.append({"role": role, "content": cleaned})
-                else:
-                    wire_messages.append({"role": role, "content": str(content)})
-            else:
-                wire_messages.append({"role": "user", "content": str(msg)})
+        wire_messages = self._messages_to_anthropic_wire(messages)
+        eff_max_tokens = self._effective_max_tokens(max_tokens)
+        eff_thinking = thinking_level if thinking_level is not None else self.thinking_level
 
         req_kwargs: dict[str, Any] = {
             "model": self.model,
             "messages": wire_messages,
-            "max_tokens": self.max_tokens,
+            "max_tokens": eff_max_tokens,
             "extra_headers": self._default_headers(),
         }
         formatted_sys = self._format_anthropic_system_payload(system_prompt)
         if formatted_sys:
             req_kwargs["system"] = formatted_sys
-        if self.model_spec.supports_temperature and temperature is not None:
+        effort = self._clamp_reasoning_effort(eff_thinking)
+        if effort and self.model_spec.supports_reasoning:
+            budget = {"low": 2048, "medium": 4096, "high": 10000, "xhigh": 16000, "max": 32000}.get(effort, 4096)
+            req_kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
+            req_kwargs["max_tokens"] = min(max(eff_max_tokens, budget + 1024), self.model_spec.max_output_tokens)
+        elif self.model_spec.supports_temperature and temperature is not None:
             req_kwargs["temperature"] = float(temperature)
         elif self.model_spec.supports_temperature and getattr(self, "default_temperature", None) is not None:
             req_kwargs["temperature"] = float(self.default_temperature)
         if tools:
             req_kwargs["tools"] = ToolSchemaNormalizer.to_anthropic(tools)
             clamped_tc = self._clamp_tool_choice(tool_choice, True)
-            if clamped_tc == "auto":
-                req_kwargs["tool_choice"] = {"type": "auto"}
+            if clamped_tc in ("auto", "none"):
+                req_kwargs["tool_choice"] = {"type": clamped_tc}
             elif clamped_tc == "required":
                 req_kwargs["tool_choice"] = {"type": "any"}
             elif isinstance(clamped_tc, dict):
                 req_kwargs["tool_choice"] = clamped_tc
 
+        stream_cfg = self._build_stream_config()
         start_ts = time.monotonic()
+        last_event_time = start_ts
+        is_first_chunk = True
+        chunks_received = 0
         blocks: list[MockBlock] = []
         reasoning_parts: list[str] = []
         in_tok = 0
@@ -998,45 +1221,86 @@ class OpenCodeProvider(BaseLLMClient):
         billing_source = ""
         stop_reason = "end_turn"
 
-        async with client.messages.stream(**req_kwargs) as stream:
-            async for event in stream:
-                self._touch_watchdog()
-                etype = getattr(event, "type", "")
-                if etype == "content_block_delta":
-                    delta = getattr(event, "delta", None)
-                    dtype = getattr(delta, "type", "") if delta is not None else ""
-                    if dtype == "text_delta":
-                        txt = str(getattr(delta, "text", ""))
-                        if txt and on_delta is not None:
-                            on_delta(txt)
-                    elif dtype == "thinking_delta":
-                        thk = str(getattr(delta, "thinking", ""))
-                        if thk:
-                            reasoning_parts.append(thk)
-            final_msg = await stream.get_final_message()
-            stop_reason = str(getattr(final_msg, "stop_reason", None) or "end_turn")
-            for blk in getattr(final_msg, "content", []) or []:
-                btype = getattr(blk, "type", "")
-                if btype == "text":
-                    blocks.append(MockBlock(type="text", text=str(getattr(blk, "text", ""))))
-                elif btype == "tool_use":
-                    blocks.append(
-                        MockBlock(
-                            type="tool_use",
-                            id=str(getattr(blk, "id", "")),
-                            name=str(getattr(blk, "name", "")),
-                            input=dict(getattr(blk, "input", {}) or {}),
+        async with asyncio.timeout(stream_cfg.safety_timeout):
+            async with client.messages.stream(**req_kwargs) as stream:
+                stream_iter = stream.__aiter__()
+                while True:
+                    effective_timeout = stream_cfg.first_chunk_timeout if is_first_chunk else stream_cfg.idle_timeout
+                    try:
+                        event = await asyncio.wait_for(stream_iter.__anext__(), timeout=effective_timeout)
+                    except StopAsyncIteration:
+                        break
+                    except asyncio.TimeoutError:
+                        now = time.monotonic()
+                        timeout_type = "first chunk" if is_first_chunk else "idle"
+                        raise StreamTimeoutError(
+                            f"OpenCode Anthropic streaming {timeout_type} timeout ({effective_timeout:.0f}s) "
+                            f"for {self.model} after {chunks_received} events",
+                            idle_seconds=now - last_event_time,
+                            chunks_received=chunks_received,
                         )
-                    )
-                elif btype == "thinking":
-                    reasoning_parts.append(str(getattr(blk, "thinking", "")))
-            usage = getattr(final_msg, "usage", None)
-            if usage is not None:
-                in_tok = int(getattr(usage, "input_tokens", 0) or 0)
-                out_tok = int(getattr(usage, "output_tokens", 0) or 0)
-                cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
-                raw_cost = getattr(usage, "cost", None)
-                billing_source = str(getattr(usage, "billing_source", "") or "")
+
+                    now = time.monotonic()
+                    if (now - start_ts) > stream_cfg.safety_timeout:
+                        raise StreamSafetyTimeoutError(
+                            f"OpenCode Anthropic stream safety timeout {stream_cfg.safety_timeout:.0f}s exceeded for {self.model}",
+                            idle_seconds=now - last_event_time,
+                            chunks_received=chunks_received,
+                        )
+                    last_event_time = now
+                    chunks_received += 1
+                    is_first_chunk = False
+                    self._touch_watchdog()
+                    etype = getattr(event, "type", "")
+                    if etype == "content_block_delta":
+                        delta = getattr(event, "delta", None)
+                        dtype = getattr(delta, "type", "") if delta is not None else ""
+                        if dtype == "text_delta":
+                            txt = str(getattr(delta, "text", ""))
+                            if txt and on_delta is not None:
+                                on_delta(txt)
+                        elif dtype == "thinking_delta":
+                            thk = str(getattr(delta, "thinking", ""))
+                            if thk:
+                                reasoning_parts.append(thk)
+                final_msg = await asyncio.wait_for(stream.get_final_message(), timeout=stream_cfg.idle_timeout)
+                stop_reason = str(getattr(final_msg, "stop_reason", None) or "end_turn")
+                has_thinking_blk = False
+                for blk in getattr(final_msg, "content", []) or []:
+                    btype = getattr(blk, "type", "")
+                    if btype == "thinking":
+                        thk_txt = str(getattr(blk, "thinking", "") or "")
+                        if thk_txt:
+                            has_thinking_blk = True
+                            blocks.append(
+                                MockBlock(
+                                    type="thinking",
+                                    thinking=thk_txt,
+                                    text=thk_txt,
+                                    signature=str(getattr(blk, "signature", "") or ""),
+                                )
+                            )
+                    elif btype == "text":
+                        blocks.append(MockBlock(type="text", text=str(getattr(blk, "text", ""))))
+                    elif btype == "tool_use":
+                        blocks.append(
+                            MockBlock(
+                                type="tool_use",
+                                id=str(getattr(blk, "id", "")),
+                                name=str(getattr(blk, "name", "")),
+                                input=dict(getattr(blk, "input", {}) or {}),
+                            )
+                        )
+                if not has_thinking_blk and reasoning_parts:
+                    full_thk = "".join(reasoning_parts)
+                    blocks.insert(0, MockBlock(type="thinking", thinking=full_thk, text=full_thk))
+                usage = getattr(final_msg, "usage", None)
+                if usage is not None:
+                    in_tok = int(getattr(usage, "input_tokens", 0) or 0)
+                    out_tok = int(getattr(usage, "output_tokens", 0) or 0)
+                    cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
+                    raw_cost = getattr(usage, "cost", None)
+                    billing_source = str(getattr(usage, "billing_source", "") or "")
 
         paid, cost_val, cost_src = self._compute_cost_telemetry(
             {
@@ -1058,6 +1322,7 @@ class OpenCodeProvider(BaseLLMClient):
             exact_cost=cost_val,
             cost_source=cost_src,
             is_paid=paid,
+            input_is_uncached=True,
         )
         resp = MockResponse(
             content=blocks,
@@ -1077,6 +1342,9 @@ class OpenCodeProvider(BaseLLMClient):
         tools: Optional[list[Any]] = None,
         tool_choice: Any = None,
         response_format: Optional[dict[str, Any]] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        thinking_level: Optional[str] = None,
         on_delta: Optional[Any] = None,
         task_name: str = "opencode_gemini",
     ) -> MockResponse:
@@ -1087,41 +1355,16 @@ class OpenCodeProvider(BaseLLMClient):
                 url=f"{self.base_root}/google/v1beta/models/{self.model}:streamGenerateContent",
             )
 
-        contents: list[dict[str, Any]] = []
-        for msg in messages:
-            if isinstance(msg, dict):
-                role = "model" if str(msg.get("role", "user")).lower() in ("assistant", "model") else "user"
-                content = msg.get("content", "")
-                if isinstance(content, list):
-                    parts = []
-                    for blk in content:
-                        if isinstance(blk, dict):
-                            btype = blk.get("type")
-                            if btype == "text" and blk.get("text"):
-                                parts.append({"text": str(blk["text"])})
-                            elif btype == "tool_use":
-                                parts.append(
-                                    {"functionCall": {"name": str(blk.get("name", "")), "args": blk.get("input", {})}}
-                                )
-                            elif btype == "tool_result":
-                                rc = blk.get("content", "")
-                                parts.append(
-                                    {
-                                        "functionResponse": {
-                                            "name": str(blk.get("name") or blk.get("tool_use_id") or "tool"),
-                                            "response": {"result": rc},
-                                        }
-                                    }
-                                )
-                    if parts:
-                        contents.append({"role": role, "parts": parts})
-                else:
-                    contents.append({"role": role, "parts": [{"text": str(content)}]})
-            else:
-                contents.append({"role": "user", "parts": [{"text": str(msg)}]})
+        contents = self._messages_to_gemini_wire(messages)
+        eff_max_tokens = self._effective_max_tokens(max_tokens)
+        eff_thinking = thinking_level if thinking_level is not None else self.thinking_level
 
-        gen_config: dict[str, Any] = {"maxOutputTokens": self.max_tokens}
-        effort = self._clamp_reasoning_effort(self.thinking_level)
+        gen_config: dict[str, Any] = {"maxOutputTokens": eff_max_tokens}
+        if self.model_spec.supports_temperature and temperature is not None:
+            gen_config["temperature"] = float(temperature)
+        elif self.model_spec.supports_temperature and getattr(self, "default_temperature", None) is not None:
+            gen_config["temperature"] = float(self.default_temperature)
+        effort = self._clamp_reasoning_effort(eff_thinking)
         if effort:
             gen_config["thinkingConfig"] = {"thinkingLevel": GEMINI_THINKING_LEVEL_MAP.get(effort, "MEDIUM")}
         if response_format and self.model_spec.supports_structured_output:
@@ -1232,6 +1475,8 @@ class OpenCodeProvider(BaseLLMClient):
         tool_choice: Any = None,
         on_delta: Optional[Any] = None,
         temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+        thinking_level: Optional[str] = None,
         task_name: str = "opencode_inference",
         **kwargs: Any,
     ) -> MockResponse:
@@ -1245,6 +1490,8 @@ class OpenCodeProvider(BaseLLMClient):
                 tool_choice=tool_choice,
                 response_format=response_format,
                 temperature=temperature,
+                max_tokens=max_tokens,
+                thinking_level=thinking_level,
                 on_delta=on_delta,
                 task_name=task_name,
             )
@@ -1255,6 +1502,8 @@ class OpenCodeProvider(BaseLLMClient):
                 tools=tools,
                 tool_choice=tool_choice,
                 temperature=temperature,
+                max_tokens=max_tokens,
+                thinking_level=thinking_level,
                 on_delta=on_delta,
                 task_name=task_name,
             )
@@ -1265,6 +1514,9 @@ class OpenCodeProvider(BaseLLMClient):
                 tools=tools,
                 tool_choice=tool_choice,
                 response_format=response_format,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                thinking_level=thinking_level,
                 on_delta=on_delta,
                 task_name=task_name,
             )
@@ -1275,6 +1527,8 @@ class OpenCodeProvider(BaseLLMClient):
             tool_choice=tool_choice,
             response_format=response_format,
             temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_level=thinking_level,
             on_delta=on_delta,
             task_name=task_name,
         )
@@ -1403,6 +1657,8 @@ class OpenCodeProvider(BaseLLMClient):
             messages=[{"role": "user", "content": prompt}],
             system_prompt=system,
             temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_level=kwargs.pop("thinking_level", None),
             task_name=kwargs.pop("task_name", "generate"),
             **kwargs,
         )
@@ -1417,6 +1673,7 @@ class OpenCodeProvider(BaseLLMClient):
         max_tokens: Optional[int] = None,
         **kwargs: Any,
     ) -> Optional[dict]:
+        thinking_lvl = kwargs.pop("thinking_level", None)
         if schema:
             parsed, _ = await self._generate_structured(
                 system_prompt=system_prompt,
@@ -1424,6 +1681,8 @@ class OpenCodeProvider(BaseLLMClient):
                 json_schema=schema,
                 schema_name="classification",
                 temperature=temperature,
+                max_tokens=max_tokens,
+                thinking_level=thinking_lvl,
                 task_name=kwargs.pop("task_name", "classify_json"),
                 **kwargs,
             )
@@ -1433,6 +1692,8 @@ class OpenCodeProvider(BaseLLMClient):
             system_prompt=system_prompt,
             response_format={"type": "json_object"} if self.model_spec.supports_structured_output else None,
             temperature=temperature,
+            max_tokens=max_tokens,
+            thinking_level=thinking_lvl,
             task_name=kwargs.pop("task_name", "classify_json"),
             **kwargs,
         )
@@ -1451,6 +1712,8 @@ class OpenCodeProvider(BaseLLMClient):
             system_prompt=system_prompt,
             tools=tools,
             tool_choice=tool_choice,
+            max_tokens=kwargs.pop("max_tokens", None),
+            thinking_level=kwargs.pop("thinking_level", None),
             task_name=kwargs.pop("task_name", "run_tool_agent"),
             **kwargs,
         )

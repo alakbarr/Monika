@@ -10,6 +10,7 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
+from weakref import WeakKeyDictionary
 
 from monika.core.config.role_profiles import get_role_capability_profile, resolve_canonical_task_role
 from monika.domain.ports import LlmPort
@@ -464,6 +465,7 @@ class MockResponse:
         thinking_tokens: int = 0,
         cached_tokens: int = 0,
         cache_creation_tokens: int = 0,
+        reasoning_items: Optional[list[dict[str, Any]]] = None,
     ):
         self.content = content if content is not None else []
         self.stop_reason = stop_reason
@@ -473,6 +475,7 @@ class MockResponse:
         self.cached_tokens = cached_tokens
         self.cache_creation_tokens = cache_creation_tokens
         self.is_paid = False
+        self.reasoning_items: list[dict[str, Any]] = list(reasoning_items) if reasoning_items else []
 
         class Usage:
             input_tokens: int = 0
@@ -1137,15 +1140,26 @@ class BaseLLMClient(LlmPort, ABC):
         is_direct_free_tier: Optional[bool] = None,
         is_paid: Optional[bool] = None,
         cost_source: Optional[str] = None,
+        input_is_uncached: bool = False,
         **kwargs: Any,
     ) -> None:
         """Save comprehensive token usage to DB. Shared implementation for all providers."""
-        if input_tokens == 0 and output_tokens == 0:
+        if input_tokens == 0 and output_tokens == 0 and cached_tokens == 0 and cache_creation_tokens == 0:
             return
 
-        # Normalization: ensure input_tokens always represents total prompt tokens
-        if (cached_tokens + cache_creation_tokens) > input_tokens:
-            input_tokens = input_tokens + cached_tokens + cache_creation_tokens
+        from monika.core.analytics.pricing import CanonicalUsage, cost_decimal_from_canonical, is_paid_model
+
+        canon_usage = CanonicalUsage.from_counts(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=cached_tokens,
+            cache_creation_tokens=cache_creation_tokens,
+            input_is_uncached=input_is_uncached,
+        )
+        normalized_total_input = (
+            canon_usage.input_tokens + canon_usage.cache_read_tokens + canon_usage.cache_creation_tokens
+        )
+        normalized_output = canon_usage.output_tokens
         try:
             from monika.infrastructure.database.db import get_session
             from monika.infrastructure.database.models import TokenUsageLog
@@ -1179,21 +1193,37 @@ class BaseLLMClient(LlmPort, ABC):
                 )
                 provider_name = cls_name or "llm"
 
+            resolved_is_paid = is_paid
+            if resolved_is_paid is None:
+                if provider_name in ("antigravity", "agy", "antigravity_bridge", "agy_bridge") or (
+                    model_name and str(model_name).lower().startswith(("antigravity:", "antigravity/", "agy:", "agy/"))
+                ):
+                    resolved_is_paid = False
+                elif is_direct_free_tier is True:
+                    resolved_is_paid = False
+                elif is_direct_free_tier is False:
+                    resolved_is_paid = True
+                else:
+                    resolved_is_paid = is_paid_model(
+                        model_name,
+                        provider=provider_name,
+                        is_direct_free_tier=is_direct_free_tier,
+                    )
+
             cost_estimate = None
             if exact_cost is not None and isinstance(exact_cost, (int, float)) and exact_cost >= 0:
                 cost_estimate = round(float(exact_cost), 6)
             else:
                 try:
-                    from monika.core.analytics.pricing import cost_usd_decimal
-
-                    kwargs_cost: Dict[str, Any] = {
-                        "cached_tokens": cached_tokens,
-                        "cache_creation_tokens": cache_creation_tokens,
-                        "provider": provider_name,
-                    }
-                    if is_direct_free_tier is not None:
-                        kwargs_cost["is_direct_free_tier"] = is_direct_free_tier
-                    cost_estimate = float(cost_usd_decimal(model_name, input_tokens, output_tokens, **kwargs_cost))
+                    if resolved_is_paid is False:
+                        cost_estimate = 0.0
+                    else:
+                        dec_cost = cost_decimal_from_canonical(
+                            model_name,
+                            canon_usage,
+                            provider=provider_name,
+                        )
+                        cost_estimate = float(dec_cost)
                 except Exception:
                     pass
 
@@ -1204,10 +1234,10 @@ class BaseLLMClient(LlmPort, ABC):
                 c_key = f"{resolved_subsystem or 'subsystem'}:{resolved_role or task_name or 'role'}:{model_name or 'model'}:{resolved_symbol or 'global'}"
                 eff_prefix_hash = kwargs.get("prefix_hash")
                 global_cache_miss_detector.check(
-                    cached_tokens=cached_tokens,
-                    cache_creation_tokens=cache_creation_tokens,
+                    cached_tokens=canon_usage.cache_read_tokens,
+                    cache_creation_tokens=canon_usage.cache_creation_tokens,
                     model=model_name,
-                    input_tokens=input_tokens,
+                    input_tokens=normalized_total_input,
                     context_key=c_key,
                     prefix_hash=eff_prefix_hash,
                 )
@@ -1219,10 +1249,10 @@ class BaseLLMClient(LlmPort, ABC):
 
                 guard = get_cycle_budget_guard(self.settings)
                 guard.record(
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
+                    input_tokens=normalized_total_input,
+                    output_tokens=normalized_output,
                     thinking_tokens=thinking_tokens,
-                    cached_tokens=cached_tokens,
+                    cached_tokens=canon_usage.cache_read_tokens,
                     cost_usd=cost_estimate or 0.0,
                 )
             except Exception:
@@ -1233,9 +1263,9 @@ class BaseLLMClient(LlmPort, ABC):
 
                 tracker = get_context_tracker()
                 tracker.record_usage(
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    cached_tokens=cached_tokens,
+                    input_tokens=normalized_total_input,
+                    output_tokens=normalized_output,
+                    cached_tokens=canon_usage.cache_read_tokens,
                     model=model_name,
                     step=task_name or resolved_role or "general",
                 )
@@ -1248,10 +1278,10 @@ class BaseLLMClient(LlmPort, ABC):
                 budgeter = TokenBudgetManager.get_instance(getattr(self, "settings", None) or None)
                 budgeter.record_usage(
                     subsystem=str(resolved_subsystem or "general"),
-                    prompt_tokens=input_tokens,
-                    completion_tokens=output_tokens,
+                    prompt_tokens=normalized_total_input,
+                    completion_tokens=normalized_output,
                     model=model_name,
-                    cached_tokens=cached_tokens,
+                    cached_tokens=canon_usage.cache_read_tokens,
                 )
             except Exception as exc:
                 logger.debug("TokenBudgetManager record_usage failed: %s", exc)
@@ -1274,9 +1304,9 @@ class BaseLLMClient(LlmPort, ABC):
                                 "llm.provider": provider_name,
                                 "llm.model": model_name,
                                 "llm.task_role": resolved_role or "unknown",
-                                "input_tokens": input_tokens,
-                                "output_tokens": output_tokens,
-                                "cached_tokens": cached_tokens,
+                                "input_tokens": normalized_total_input,
+                                "output_tokens": normalized_output,
+                                "cached_tokens": canon_usage.cache_read_tokens,
                                 "thinking_tokens": thinking_tokens,
                                 "cost_usd": cost_estimate or 0.0,
                                 "cycle_id": resolved_cycle_id,
@@ -1288,23 +1318,6 @@ class BaseLLMClient(LlmPort, ABC):
                         llm_span_inst.end()
                 except Exception as tr_err:
                     logger.debug(f"Direct LLM span trace recording non-fatal: {tr_err}")
-
-            resolved_is_paid = is_paid
-            if resolved_is_paid is None:
-                if provider_name in ("antigravity", "agy", "antigravity_bridge", "agy_bridge") or (
-                    model_name and str(model_name).lower().startswith(("antigravity:", "antigravity/", "agy:", "agy/"))
-                ):
-                    resolved_is_paid = False
-                elif is_direct_free_tier is True:
-                    resolved_is_paid = False
-                elif is_direct_free_tier is False:
-                    resolved_is_paid = True
-                else:
-                    from monika.core.analytics.pricing import is_paid_model
-
-                    resolved_is_paid = is_paid_model(model_name, provider=provider_name)
-                    if cost_estimate is not None and cost_estimate <= 0.0:
-                        resolved_is_paid = False
 
             resolved_cost_source = cost_source
             if not resolved_cost_source:
@@ -1327,12 +1340,12 @@ class BaseLLMClient(LlmPort, ABC):
                 subsystem=resolved_subsystem,
                 symbol=resolved_symbol,
                 cycle_id=resolved_cycle_id,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
+                input_tokens=normalized_total_input,
+                output_tokens=normalized_output,
                 thinking_tokens=thinking_tokens,
-                total_tokens=input_tokens + output_tokens,
-                cached_tokens=cached_tokens,
-                cache_creation_tokens=cache_creation_tokens,
+                total_tokens=normalized_total_input + normalized_output,
+                cached_tokens=canon_usage.cache_read_tokens,
+                cache_creation_tokens=canon_usage.cache_creation_tokens,
                 cost_estimate=cost_estimate,
                 is_paid=resolved_is_paid,
                 cost_source=str(resolved_cost_source)[:32],
@@ -1360,64 +1373,132 @@ class BaseLLMClient(LlmPort, ABC):
 
 
 class TokenFlushWorkerRuntime:
-    """Manages background token usage queue and flush task."""
+    """Manages per-event-loop background token usage queues and flush tasks."""
 
-    _queue: Optional[asyncio.Queue] = None
-    _flush_task: Optional[asyncio.Task] = None
+    _queues: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Queue[Any]] = WeakKeyDictionary()
+    _flush_tasks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Task[Any]] = WeakKeyDictionary()
+    _queue: Optional[asyncio.Queue[Any]] = None
+    _flush_task: Optional[asyncio.Task[Any]] = None
 
     @classmethod
-    def get_queue(cls) -> asyncio.Queue:
-        if cls._queue is None:
-            cls._queue = asyncio.Queue(maxsize=5000)
-        if cls._flush_task is None or cls._flush_task.done():
+    def get_queue(cls) -> asyncio.Queue[Any]:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            if cls._queue is None:
+                cls._queue = asyncio.Queue(maxsize=5000)
+            return cls._queue
+
+        q = cls._queues.get(loop)
+        if q is None:
+            q = asyncio.Queue(maxsize=5000)
+            cls._queues[loop] = q
+        task = cls._flush_tasks.get(loop)
+        if task is None or task.done():
+            task = loop.create_task(_flush_token_usage_worker(q))
+            cls._flush_tasks[loop] = task
+        cls._queue = q
+        cls._flush_task = task
+        return q
+
+    @classmethod
+    async def flush_and_stop(cls, timeout: float = 5.0) -> int:
+        """Drain queued token logs for the active loop and cleanly stop the worker."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            cls.reset()
+            return 0
+
+        task = cls._flush_tasks.pop(loop, None)
+        if task is not None and not task.done():
+            task.cancel()
             try:
-                loop = asyncio.get_running_loop()
-                cls._flush_task = loop.create_task(_flush_token_usage_worker())
-            except RuntimeError:
+                async with asyncio.timeout(timeout):
+                    await task
+            except asyncio.CancelledError, TimeoutError:
                 pass
-        return cls._queue
+
+        q = cls._queues.pop(loop, None)
+        if cls._queue is q:
+            cls._queue = None
+        if cls._flush_task is task:
+            cls._flush_task = None
+        if q is None:
+            return 0
+        return await _drain_queue_to_db(q)
 
     @classmethod
     def reset(cls) -> None:
+        for task in list(cls._flush_tasks.values()):
+            if not task.done():
+                task.cancel()
+        cls._flush_tasks.clear()
+        cls._queues.clear()
         if cls._flush_task and not cls._flush_task.done():
             cls._flush_task.cancel()
         cls._flush_task = None
         cls._queue = None
 
 
-def _get_token_usage_queue() -> asyncio.Queue:
+def _get_token_usage_queue() -> asyncio.Queue[Any]:
     return TokenFlushWorkerRuntime.get_queue()
 
 
-async def _flush_token_usage_worker():
-    """Background worker coalescing token usage records and flushing every 5s or 20 items."""
-    q = _get_token_usage_queue()
-    while True:
+async def _drain_queue_to_db(q: asyncio.Queue[Any]) -> int:
+    batch: list[Any] = []
+    while not q.empty():
         try:
-            batch = []
-            try:
-                item = await asyncio.wait_for(q.get(), timeout=5.0)
-                batch.append(item)
-                q.task_done()
-            except asyncio.TimeoutError:
-                continue
-
-            while len(batch) < 20 and not q.empty():
-                try:
-                    item = q.get_nowait()
-                    batch.append(item)
-                    q.task_done()
-                except asyncio.QueueEmpty:
-                    break
-
-            if batch:
-                from monika.infrastructure.database.db import get_session
-
-                async with get_session() as s:
-                    s.add_all(batch)
-                    await s.commit()
-        except asyncio.CancelledError:
+            batch.append(q.get_nowait())
+            q.task_done()
+        except asyncio.QueueEmpty:
             break
-        except Exception as e:
-            logger.debug(f"[TokenFlushWorker] Coalesced write non-fatal error: {e}")
-            await asyncio.sleep(1.0)
+    if not batch:
+        return 0
+    try:
+        from monika.infrastructure.database.db import get_session
+
+        async with get_session() as s:
+            s.add_all(batch)
+            await s.commit()
+    except Exception as exc:
+        logger.debug(f"[TokenFlushWorker] Shutdown drain non-fatal error: {exc}")
+    return len(batch)
+
+
+async def _flush_token_usage_worker(q: Optional[asyncio.Queue[Any]] = None) -> None:
+    """Background worker coalescing token usage records and flushing every 5s or 20 items."""
+    target_q = q or _get_token_usage_queue()
+    try:
+        while True:
+            try:
+                batch = []
+                try:
+                    item = await asyncio.wait_for(target_q.get(), timeout=5.0)
+                    batch.append(item)
+                    target_q.task_done()
+                except asyncio.TimeoutError:
+                    continue
+
+                while len(batch) < 20 and not target_q.empty():
+                    try:
+                        item = target_q.get_nowait()
+                        batch.append(item)
+                        target_q.task_done()
+                    except asyncio.QueueEmpty:
+                        break
+
+                if batch:
+                    from monika.infrastructure.database.db import get_session
+
+                    async with get_session() as s:
+                        s.add_all(batch)
+                        await s.commit()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.debug(f"[TokenFlushWorker] Coalesced write non-fatal error: {e}")
+                await asyncio.sleep(1.0)
+    finally:
+        if not target_q.empty():
+            await _drain_queue_to_db(target_q)

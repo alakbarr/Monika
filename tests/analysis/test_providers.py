@@ -18,7 +18,7 @@ async def test_anthropic_provider_generate(mock_anthropic):
     mock_client.messages.create.return_value = mock_response
     mock_anthropic.return_value = mock_client
 
-    provider = AnthropicProvider(model="claude-test")
+    provider = AnthropicProvider(model="claude-test", api_key="test-key")
     provider._save_token_usage = AsyncMock()
 
     result = await provider.generate("hello", "sys")
@@ -194,7 +194,7 @@ async def test_anthropic_billing_error_classification():
     import httpx
     from anthropic import APIStatusError
 
-    provider = AnthropicProvider(model="claude-test")
+    provider = AnthropicProvider(model="claude-test", api_key="test-key")
 
     # Mock 402 APIStatusError
     req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
@@ -328,14 +328,18 @@ async def test_groq_and_openrouter_token_floors():
     from monika.infrastructure.providers.groq_provider import GroqProvider
     from monika.infrastructure.providers.openrouter_provider import OpenRouterProvider
 
-    # 1. GroqProvider reasoning params
+    # 1. GroqProvider reasoning params (honors smaller request headroom and clamps >ceiling down to 32768)
     groq_provider = GroqProvider(
         model="qwen/qwen3.8-27b", thinking_level="high", settings={"llm": {"providers": {"groq": {}}}}
     )
     kwargs = {"max_tokens": 12000}
     groq_provider._apply_reasoning_params(kwargs)
     assert "max_completion_tokens" in kwargs
-    assert kwargs["max_completion_tokens"] == 32768  # Raised from 8192 to 32768
+    assert 12000 <= kwargs["max_completion_tokens"] <= 32768
+
+    kwargs_oversize = {"max_tokens": 99999}
+    groq_provider._apply_reasoning_params(kwargs_oversize)
+    assert kwargs_oversize["max_completion_tokens"] == 32768
 
     # 2. OpenRouterProvider reasoning params (capped by glm-5.2:free real 32768 output ceiling)
     openrouter_provider = OpenRouterProvider(model="glm-5.2:free", thinking_level="high", api_key="dummy_key")
@@ -429,7 +433,9 @@ async def test_anthropic_run_tool_agent_anti_oscillation_hashlib(mock_anthropic)
 
     mock_session = create_mock_async_session()
     provider = AnthropicProvider(
-        model="claude-3-5-sonnet", settings={"llm": {"providers": {"anthropic": {"streaming": {"enabled": False}}}}}
+        model="claude-3-5-sonnet",
+        api_key="test-key",
+        settings={"llm": {"providers": {"anthropic": {"streaming": {"enabled": False}}}}},
     )
     provider._save_token_usage = AsyncMock()
     provider._log_tool_call = AsyncMock()
@@ -699,12 +705,15 @@ def test_gemini_keys_thinking_and_rate_limit_edges():
     assert p_single._get_api_key(sticky=False) == "single_k"
     assert p_single._get_api_key(sticky=True) == "single_k"
 
-    # Non-sticky when self.api_key is in cooldown -> falls back to paid_api_key or earliest key
+    # Non-sticky when self.api_key is in cooldown -> free tier MUST NEVER escalate to paid_api_key
     GeminiProvider._key_cooldowns["single_k"] = time.time() + 100
     p_single.paid_api_key = "backup_paid"
-    assert p_single._get_api_key(sticky=False) == "backup_paid"
-    GeminiProvider._key_cooldowns["backup_paid"] = time.time() + 100
     assert p_single._get_api_key(sticky=False) == "single_k"
+    p_paid_tier = GeminiProvider(model="gemini-3.5-flash", gemini_tier="paid", free_api_keys=[], api_key="single_k")
+    p_paid_tier.paid_api_key = "backup_paid"
+    assert p_paid_tier._get_api_key(sticky=False) == "backup_paid"
+    GeminiProvider._key_cooldowns["backup_paid"] = time.time() + 100
+    assert p_paid_tier._get_api_key(sticky=False) == "single_k"
 
     p_all_cool = GeminiProvider(model="gemini-3.5-flash", free_api_keys=["c1", "c2"])
     GeminiProvider._key_cooldowns["c1"] = time.time() + 200
@@ -725,7 +734,7 @@ def test_gemini_keys_thinking_and_rate_limit_edges():
 @pytest.mark.asyncio
 async def test_gemini_generate_and_classify_json_full_branches():
     """Cover all streaming, recovery, timeout fallback, rate limit, and classify_json branches in GeminiProvider."""
-    from monika.infrastructure.llm.rate_limiting.http_retry import RateLimitError
+    from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
     from monika.infrastructure.llm.rate_limiting.streaming import StreamResult, StreamTimeoutError
 
     GeminiProvider._key_cooldowns.clear()
@@ -734,17 +743,20 @@ async def test_gemini_generate_and_classify_json_full_branches():
         patch("monika.infrastructure.providers.gemini_provider.get_session"),
         patch("monika.infrastructure.providers.gemini_provider.GeminiRateLimiter") as mock_rl,
     ):
-        # 1. Quota exhausted -> returns None
+        # 1. Quota exhausted -> raises RateLimitError (fail-loud)
         mock_rl.return_value.try_acquire = AsyncMock(return_value=False)
         p = GeminiProvider(model="gemini-2.5-flash", thinking_level="medium", free_api_keys=["k1"])
-        assert await p.generate("hi", system=("sys_static", "sys_dyn"), max_tokens=1000) is None
+        with pytest.raises(RateLimitError):
+            await p.generate("hi", system=("sys_static", "sys_dyn"), max_tokens=1000)
         p_none_t = GeminiProvider(model="gemini-2.5-flash", thinking_level="none", free_api_keys=["k1"])
-        assert await p_none_t.generate("hi", max_tokens=1000) is None
+        with pytest.raises(RateLimitError):
+            await p_none_t.generate("hi", max_tokens=1000)
 
-        # 2. No API key available -> returns None
+        # 2. No API key available -> raises APIStatusError(401)
         mock_rl.return_value.try_acquire = AsyncMock(return_value=True)
         with patch.object(p, "_get_api_key", return_value=None):
-            assert await p.generate("hi", system_prompt="sys", max_tokens=None) is None
+            with pytest.raises(APIStatusError):
+                await p.generate("hi", system_prompt="sys", max_tokens=None)
 
         # 3. Streaming MAX_TOKENS with auto-recovery success (and failure), plus MINIMAL partial return
         p_stream = GeminiProvider(
@@ -867,13 +879,14 @@ async def test_gemini_generate_and_classify_json_full_branches():
         ):
             assert await p_non.generate("prompt") == "after_rec_fail"
 
-        # All attempts fail -> returns None
+        # All attempts fail -> raises typed APIStatusError (fail-loud)
         with patch(
             "monika.infrastructure.providers.gemini_provider.fetch_with_retry",
             new_callable=AsyncMock,
             side_effect=RuntimeError("400 fatal"),
         ):
-            assert await p_non.generate("prompt") is None
+            with pytest.raises(APIStatusError):
+                await p_non.generate("prompt")
 
         # 6. classify_json branches (None, valid JSON, unparseable JSON)
         with patch.object(p_non, "generate", new_callable=AsyncMock, return_value=None):

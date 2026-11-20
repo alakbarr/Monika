@@ -34,7 +34,13 @@ class OpenAIChatMixin(BaseLLMClient):
         max_tool_turns: int
 
         def _get_provider_name(self) -> str: ...
-        def _apply_reasoning_params(self, kwargs: dict[str, Any]) -> None: ...
+        def _apply_reasoning_params(
+            self,
+            kwargs: dict[str, Any],
+            *,
+            thinking_level_override: Optional[str] = None,
+            thinking_budget_override: Optional[int] = None,
+        ) -> None: ...
         async def _create_chat_completion(self, kwargs: dict[str, Any]) -> Any: ...
         @staticmethod
         def _extract_usage(usage: Any) -> tuple[int, int, int, int, Optional[float], int]: ...
@@ -207,12 +213,24 @@ class OpenAIChatMixin(BaseLLMClient):
             elif role == "tool":
                 tid = m.get("tool_call_id", "")
                 raw_name = m.get("name")
+                m_copy = dict(m)
                 if not raw_name or str(raw_name).lower() == "none":
-                    m_copy = dict(m)
                     m_copy["name"] = call_id_to_name.get(str(tid)) or "tool"
-                    norm_messages.append(m_copy)
-                else:
-                    norm_messages.append(dict(m))
+                c_val = m_copy.get("content", "")
+                content_str = json.dumps(c_val, default=str) if not isinstance(c_val, str) else c_val
+                if (
+                    "gemini" in self.model.lower()
+                    or "google" in self.model.lower()
+                    or getattr(self, "provider_name", "") == "google"
+                ):
+                    try:
+                        parsed = json.loads(content_str)
+                        if not isinstance(parsed, (dict, list)):
+                            content_str = json.dumps({"output": content_str})
+                    except Exception:
+                        content_str = json.dumps({"output": content_str})
+                m_copy["content"] = content_str
+                norm_messages.append(m_copy)
             else:
                 norm_messages.append(dict(m))
         return norm_messages
@@ -483,19 +501,18 @@ class OpenAIChatMixin(BaseLLMClient):
         norm_msgs = self._normalize_messages(messages)
         if dynamic_sys and norm_msgs:
             last_user_idx = max((i for i, m in enumerate(norm_msgs) if m.get("role") == "user"), default=None)
-            if last_user_idx is not None:
+            snapshot_text = f"<context_snapshot>\n{dynamic_sys}\n</context_snapshot>"
+            if last_user_idx is not None and last_user_idx == len(norm_msgs) - 1:
                 last_user = dict(norm_msgs[last_user_idx])
                 user_content = last_user.get("content", "")
                 if "<context_snapshot>" not in str(user_content):
                     if isinstance(user_content, str):
-                        last_user["content"] = (
-                            f"{user_content}\n\n<context_snapshot>\n{dynamic_sys}\n</context_snapshot>"
-                        )
+                        last_user["content"] = f"{user_content}\n\n{snapshot_text}"
                     elif isinstance(user_content, list):
-                        last_user["content"] = list(user_content) + [
-                            {"type": "text", "text": f"\n\n<context_snapshot>\n{dynamic_sys}\n</context_snapshot>"}
-                        ]
+                        last_user["content"] = list(user_content) + [{"type": "text", "text": f"\n\n{snapshot_text}"}]
                 norm_msgs[last_user_idx] = last_user
+            else:
+                norm_msgs.append({"role": "user", "content": snapshot_text})
 
         if capacity_tools and not native_tool_calling:
             norm_msgs = self._convert_messages_for_pseudo_tools(norm_msgs)
@@ -563,24 +580,12 @@ class OpenAIChatMixin(BaseLLMClient):
                 elif isinstance(tool_choice, dict):
                     call_kwargs["tool_choice"] = tool_choice
 
-        has_tb = hasattr(self, "thinking_budget")
-        has_tl = hasattr(self, "thinking_level")
-        try:
-            # Synchronous-only override around _apply_reasoning_params (no await inside)
-            if req_thinking_budget is not None:
-                self.thinking_budget = req_thinking_budget
-            if req_thinking_level is not None:
-                self.thinking_level = req_thinking_level
-            with headroom_already_resolved():
-                self._apply_reasoning_params(call_kwargs)
-        finally:
-            if req_thinking_budget is not None:
-                if has_tb:
-                    self.thinking_budget = orig_thinking_budget
-                elif hasattr(self, "thinking_budget"):
-                    delattr(self, "thinking_budget")
-            if req_thinking_level is not None and has_tl:
-                self.thinking_level = orig_thinking_level
+        with headroom_already_resolved():
+            self._apply_reasoning_params(
+                call_kwargs,
+                thinking_level_override=req_thinking_level,
+                thinking_budget_override=req_thinking_budget,
+            )
 
         response = await self._create_chat_completion(call_kwargs)
         return self._attach_pseudo_tool_calls_if_needed(response, capacity_tools)

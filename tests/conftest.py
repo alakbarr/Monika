@@ -752,3 +752,13 @@ def isolate_credential_vault_and_logging(monkeypatch, tmp_path):
     yield
     reset_redaction_state_for_testing()
     shutdown_logging()
+
+
+@pytest.fixture(autouse=True)
+def isolate_cost_tracker():
+    """Ensure CostTracker global pause cache does not leak across tests."""
+    from monika.infrastructure.database.cost_tracker import CostTracker
+
+    CostTracker.invalidate_cache()
+    yield
+    CostTracker.invalidate_cache()

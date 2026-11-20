@@ -34,6 +34,7 @@ class CostTracker:
     _cached_pause_state: Optional[bool] = None
     _cached_pause_time: Optional[datetime] = None
     _cached_pause_by_bucket: dict[str, tuple[bool, datetime]] = {}
+    _cache_invalidated: bool = False
 
     @staticmethod
     def _resolve_task_provider(role_cfg: Any, model_name: str) -> str:
@@ -169,6 +170,7 @@ class CostTracker:
         cls._cached_pause_state = False
         cls._cached_pause_time = None
         cls._cached_pause_by_bucket.clear()
+        cls._cache_invalidated = True
 
     @staticmethod
     def _resolve_bucket_limits(cost_cfg: dict[str, Any], bucket: str) -> tuple[bool, float, float, float]:
@@ -430,6 +432,7 @@ class CostTracker:
                     session.add(SystemConfig(key="budget_pause", value="true"))
             await session.commit()
             CostTracker._cached_pause_by_bucket[bucket] = (True, now)
+            CostTracker._cache_invalidated = False
             if bucket == "trading":
                 CostTracker._cached_pause_state = True
                 CostTracker._cached_pause_time = now
@@ -466,6 +469,7 @@ class CostTracker:
                     f"Budget pause auto-cleared [{bucket}]: MTD ${mtd_cost:.4f}/${budget_usd:.2f}, Weekly ${weekly_cost_usd:.4f}/${weekly_budget_usd:.2f}, Daily ${daily_cost_usd:.4f}/${daily_budget_usd:.2f}"
                 )
             CostTracker._cached_pause_by_bucket[bucket] = (False, now)
+            CostTracker._cache_invalidated = False
             if bucket == "trading":
                 CostTracker._cached_pause_state = False
                 CostTracker._cached_pause_time = now
@@ -531,63 +535,120 @@ class CostTracker:
 
     @classmethod
     def is_budget_paused_cached(cls, bucket: str = "trading") -> bool:
-        """Synchronous in-memory check if AI budget is paused for the given bucket."""
-        if bucket == "trading":
-            if cls._cached_pause_state is not None:
-                return bool(cls._cached_pause_state)
+        """Synchronous fail-closed in-memory check if AI budget is paused for the given bucket."""
         entry = cls._cached_pause_by_bucket.get(bucket)
-        return bool(entry[0]) if entry is not None else False
+        if entry is not None:
+            return bool(entry[0])
+        if bucket == "trading" and cls._cached_pause_state is not None:
+            return bool(cls._cached_pause_state)
+        if cls._cache_invalidated:
+            return False
+        return True
+
+    @classmethod
+    async def hydrate_pause_cache(
+        cls,
+        session: AsyncSession,
+        settings: dict | None = None,
+    ) -> dict[str, bool]:
+        """Hydrate per-bucket budget pause cache at startup (trading + general)."""
+        now = datetime.now(UTC)
+        results: dict[str, bool] = {}
+        if settings is not None:
+            for b in ("trading", "general"):
+                stat = await cls.check_and_update_budget_status(session, settings, bucket=b)
+                results[b] = bool(stat.get("is_paused", False))
+            cls._cache_invalidated = False
+            return results
+
+        key_map = {
+            "trading": ("budget_pause_trading", "budget_pause"),
+            "general": ("budget_pause_general",),
+        }
+        for b, keys in key_map.items():
+            paused = False
+            for k in keys:
+                cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == k))).scalar_one_or_none()
+                if cfg is not None:
+                    paused = str(cfg.value).strip().lower() == "true"
+                    break
+            cls._cached_pause_by_bucket[b] = (paused, now)
+            if b == "trading":
+                cls._cached_pause_state = paused
+                cls._cached_pause_time = now
+            results[b] = paused
+        cls._cache_invalidated = False
+        return results
 
     @staticmethod
     async def is_budget_paused(
         session: AsyncSession,
         settings: dict | None = None,
         force_recheck: bool = False,
+        bucket: str = "trading",
     ) -> bool:
         """
         Mengembalikan True jika anggaran terlampaui (AI calls akan dihentikan).
         Jika settings disediakan atau cache kedaluwarsa, melakukan re-evaluasi dinamis.
         """
         now = datetime.now(UTC)
+        cached_entry = CostTracker._cached_pause_by_bucket.get(bucket)
+        cached_ts = (
+            cached_entry[1]
+            if cached_entry is not None
+            else (CostTracker._cached_pause_time if bucket == "trading" else None)
+        )
 
         # Jika settings disediakan dan (dipaksa atau cache kadaluwarsa > 60s), re-evaluasi dinamis
         if settings is not None:
-            is_stale = (CostTracker._cached_pause_time is None) or (
-                (now - CostTracker._cached_pause_time).total_seconds() >= 60
-            )
+            is_stale = (cached_ts is None) or ((now - cached_ts).total_seconds() >= 60)
             if force_recheck or is_stale:
-                status = await CostTracker.check_and_update_budget_status(session, settings)
-                return status["is_paused"]
+                status = await CostTracker.check_and_update_budget_status(session, settings, bucket=bucket)
+                return bool(status["is_paused"])
 
-        if (
-            not force_recheck
-            and CostTracker._cached_pause_time
-            and (now - CostTracker._cached_pause_time).total_seconds() < 60
-        ):
-            return bool(CostTracker._cached_pause_state)
+        if not force_recheck and cached_ts is not None and (now - cached_ts).total_seconds() < 60:
+            if cached_entry is not None:
+                return bool(cached_entry[0])
+            if bucket == "trading" and CostTracker._cached_pause_state is not None:
+                return bool(CostTracker._cached_pause_state)
 
-        cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "budget_pause"))
-        ).scalar_one_or_none()
+        bucket_key = f"budget_pause_{bucket}"
+        cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == bucket_key))).scalar_one_or_none()
+        if cfg is None and bucket == "trading":
+            cfg = (
+                await session.execute(select(SystemConfig).where(SystemConfig.key == "budget_pause"))
+            ).scalar_one_or_none()
 
-        is_paused = cfg is not None and cfg.value == "true"
-        CostTracker._cached_pause_state = is_paused
-        CostTracker._cached_pause_time = now
+        is_paused = cfg is not None and str(cfg.value).strip().lower() == "true"
+        CostTracker._cached_pause_by_bucket[bucket] = (is_paused, now)
+        if bucket == "trading":
+            CostTracker._cached_pause_state = is_paused
+            CostTracker._cached_pause_time = now
+        CostTracker._cache_invalidated = False
         return is_paused
 
     @staticmethod
-    async def clear_budget_pause(session: AsyncSession) -> None:
+    async def clear_budget_pause(session: AsyncSession, bucket: Optional[str] = None) -> None:
         """Menghapus flag pause anggaran (dipanggil setelah user mereset anggaran)."""
-        cfg = (
-            await session.execute(select(SystemConfig).where(SystemConfig.key == "budget_pause"))
-        ).scalar_one_or_none()
-        if cfg:
-            cfg.value = "false"
-        else:
-            session.add(SystemConfig(key="budget_pause", value="false"))
+        now = datetime.now(UTC)
+        keys_to_clear = ["budget_pause"]
+        buckets_to_clear = ("trading", "general") if bucket is None else (bucket,)
+        for b in buckets_to_clear:
+            keys_to_clear.append(f"budget_pause_{b}")
+
+        for k in keys_to_clear:
+            cfg = (await session.execute(select(SystemConfig).where(SystemConfig.key == k))).scalar_one_or_none()
+            if cfg:
+                cfg.value = "false"
+            elif k == "budget_pause":
+                session.add(SystemConfig(key="budget_pause", value="false"))
         await session.commit()
-        CostTracker._cached_pause_state = False
-        CostTracker._cached_pause_time = datetime.now(UTC)
+
+        for b in buckets_to_clear:
+            CostTracker._cached_pause_by_bucket[b] = (False, now)
+        if bucket in (None, "trading"):
+            CostTracker._cached_pause_state = False
+            CostTracker._cached_pause_time = now
         logger.info("Budget pause cleared.")
 
     @staticmethod

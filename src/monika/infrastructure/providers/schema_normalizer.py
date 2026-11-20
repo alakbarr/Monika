@@ -12,11 +12,15 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 
-def inline_json_refs(schema: Any, defs: Optional[Dict[str, Any]] = None) -> Any:
+def inline_json_refs(
+    schema: Any,
+    defs: Optional[Dict[str, Any]] = None,
+    _seen_refs: Optional[frozenset[str]] = None,
+) -> Any:
     """
     Recursively replaces $ref with actual schema definitions to produce
     a flat, self-contained JSON schema without mutating the caller's dictionary.
-    Supports both modern '$defs' and legacy 'definitions' keywords.
+    Guards against cyclic $ref definitions via `_seen_refs`.
     """
     if not isinstance(schema, dict):
         return schema
@@ -29,25 +33,29 @@ def inline_json_refs(schema: Any, defs: Optional[Dict[str, Any]] = None) -> Any:
         if "definitions" in schema:
             defs.update(schema.pop("definitions"))
 
+    seen = _seen_refs or frozenset()
+
     if "$ref" in schema:
         ref_path = schema["$ref"]
         ref_name = ref_path.split("/")[-1]
-        if ref_name in defs:
-            resolved = inline_json_refs(copy.deepcopy(defs[ref_name]), defs)
+        if ref_name in defs and ref_name not in seen:
+            next_seen = seen | {ref_name}
+            resolved = inline_json_refs(copy.deepcopy(defs[ref_name]), defs, next_seen)
             extra = {k: v for k, v in schema.items() if k != "$ref"}
             if extra:
-                resolved.update(inline_json_refs(extra, defs))
+                resolved.update(inline_json_refs(extra, defs, next_seen))
             return resolved
-        return schema
+        fallback_obj: Dict[str, Any] = {k: inline_json_refs(v, defs, seen) for k, v in schema.items() if k != "$ref"}
+        return fallback_obj or {"type": "object"}
 
     res: Dict[str, Any] = {}
     for k, v in schema.items():
         if k == "default" and v is None:
             continue
         if isinstance(v, dict):
-            res[k] = inline_json_refs(v, defs)
+            res[k] = inline_json_refs(v, defs, seen)
         elif isinstance(v, list):
-            res[k] = [inline_json_refs(item, defs) if isinstance(item, dict) else item for item in v]
+            res[k] = [inline_json_refs(item, defs, seen) if isinstance(item, dict) else item for item in v]
         else:
             res[k] = v
     return res
@@ -121,7 +129,7 @@ class ToolSchemaNormalizer:
     @classmethod
     def to_openai(cls, tools: Optional[List[Any]], supports_cache_control: bool = False) -> List[Dict[str, Any]]:
         """Serialize tools to OpenAI standard tool calling payload."""
-        from monika.infrastructure.providers.openai_provider import (
+        from monika.infrastructure.providers.openai_protocol import (
             _canonicalize_schema,
             sanitize_tool_parameters_schema,
         )
@@ -147,7 +155,7 @@ class ToolSchemaNormalizer:
     @classmethod
     def to_anthropic(cls, tools: Optional[List[Any]]) -> List[Dict[str, Any]]:
         """Serialize tools to Anthropic format: [{"name": ..., "description": ..., "input_schema": ...}]."""
-        from monika.infrastructure.providers.openai_provider import (
+        from monika.infrastructure.providers.openai_protocol import (
             _canonicalize_schema,
             sanitize_tool_parameters_schema,
         )
@@ -169,8 +177,8 @@ class ToolSchemaNormalizer:
     @classmethod
     def to_gemini(cls, tools: Optional[List[Any]]) -> List[Dict[str, Any]]:
         """Serialize tools to Gemini functionDeclarations format."""
-        from monika.infrastructure.providers.gemini_provider import _sanitize_schema_for_gemini
-        from monika.infrastructure.providers.openai_provider import _canonicalize_schema
+        from monika.infrastructure.providers.gemini_protocol import _sanitize_schema_for_gemini
+        from monika.infrastructure.providers.openai_protocol import _canonicalize_schema
 
         canonical_tools = cls.normalize_tools(tools)
         sorted_tools = sorted(canonical_tools, key=lambda t: t.name)

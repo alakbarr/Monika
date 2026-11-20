@@ -15,11 +15,17 @@ import inspect
 import json
 import logging
 import sys
+import threading
 import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from monika.infrastructure.llm.rate_limiting.streaming import StreamSafetyTimeoutError, StreamTimeoutError
-from monika.infrastructure.providers.base_provider import BaseLLMClient, MockBlock, MockResponse
+from monika.infrastructure.providers.backend_identity import (
+    BackendIdentity,
+    FailoverCandidateSkipper,
+    scope_for_failover_reason,
+)
+from monika.infrastructure.providers.base_provider import BaseLLMClient, MockResponse
 from monika.infrastructure.providers.circuit_breaker import (
     HOT_PATH_ROLES,
     _UNSUPPORTED_SCHEMA_ROUTES,
@@ -76,27 +82,44 @@ class FallbackClientWrapper(BaseLLMClient):
     Wrapper that tries primary model, and if it fails, tries fallback models.
     """
 
+    _shared_state_lock: threading.RLock = threading.RLock()
     _shared_role_slot_cooldowns: dict[str, dict[str, float]] = {}
     _shared_role_backoff: dict[str, dict[str, int]] = {}
+
+    @staticmethod
+    def _resolve_budget_bucket(task_role: str) -> str:
+        try:
+            from monika.core.config.role_profiles import resolve_canonical_task_role
+            from monika.infrastructure.database.cost_tracker import get_general_budget_roles
+
+            canonical = resolve_canonical_task_role(task_role or "default", warn=False)
+            return "general" if canonical in get_general_budget_roles() else "trading"
+        except Exception:
+            return "trading"
 
     def __init__(
         self, factory: LLMFactory, primary: str, fallbacks: list[str], role_config: dict, task_role: str = "default"
     ):
         self.factory = factory
+        self._base_primary = primary
+        self._base_fallbacks: tuple[str, ...] = tuple(fallbacks)
         self.primary = primary
-        self.fallbacks = fallbacks
+        self.fallbacks = list(fallbacks)
         self.role_config = role_config
         self.task_role = task_role
+        self._budget_bucket = self._resolve_budget_bucket(task_role)
+        self._candidate_skipper = FailoverCandidateSkipper(ttl_seconds=300.0)
         self.max_cost_per_call = (
             float(role_config["max_cost_per_call"]) if role_config.get("max_cost_per_call") is not None else None
         )
-        if self.task_role not in self._shared_role_slot_cooldowns:
-            self._shared_role_slot_cooldowns[self.task_role] = {}
-        self._slot_cooldowns: dict[str, float] = self._shared_role_slot_cooldowns[self.task_role]
+        with self._shared_state_lock:
+            if self.task_role not in self._shared_role_slot_cooldowns:
+                self._shared_role_slot_cooldowns[self.task_role] = {}
+            self._slot_cooldowns: dict[str, float] = self._shared_role_slot_cooldowns[self.task_role]
 
-        if self.task_role not in self._shared_role_backoff:
-            self._shared_role_backoff[self.task_role] = {}
-        self._slot_backoff_count: dict[str, int] = self._shared_role_backoff[self.task_role]
+            if self.task_role not in self._shared_role_backoff:
+                self._shared_role_backoff[self.task_role] = {}
+            self._slot_backoff_count: dict[str, int] = self._shared_role_backoff[self.task_role]
         self._primary_cooldown_until = self._slot_cooldowns.get("primary")
         self._active_slot: str = "primary"
         self._background_tasks: set[asyncio.Task[Any]] = set()
@@ -217,32 +240,59 @@ class FallbackClientWrapper(BaseLLMClient):
         self._active_watchdog = watchdog
 
     def _sync_runtime_hot_models(self) -> None:
-        """Apply hot-swapped primary and fallback models from RuntimeModelRegistry if configured."""
+        """Apply hot-swapped primary and fallback models from RuntimeModelRegistry non-destructively."""
+        base_primary = getattr(self, "_base_primary", self.primary)
+        base_fallbacks = list(getattr(self, "_base_fallbacks", self.fallbacks))
         try:
             from monika.infrastructure.providers.runtime_model_registry import RuntimeModelRegistry
 
             registry = RuntimeModelRegistry.get_instance()
             hot_primary = registry.get_role_model(self.task_role, "primary")
-            if hot_primary:
-                self.primary = hot_primary
-            for i in range(len(self.fallbacks)):
+            self.primary = hot_primary or base_primary
+            rebuilt = list(base_fallbacks)
+            for i in range(len(rebuilt)):
                 hot_fb = registry.get_role_model(self.task_role, f"fallback_{i + 1}")
                 if hot_fb:
-                    self.fallbacks[i] = hot_fb
+                    rebuilt[i] = hot_fb
+            self.fallbacks = rebuilt
         except Exception:
-            pass
+            self.primary = base_primary
+            self.fallbacks = base_fallbacks
 
     @staticmethod
-    def _is_budget_paused_now(bypass_budget: bool) -> bool:
+    def _is_budget_paused_now(bypass_budget: bool, bucket: str = "trading") -> bool:
         if bypass_budget:
             return False
         try:
             from monika.infrastructure.database.cost_tracker import CostTracker
 
-            return bool(CostTracker.is_budget_paused_cached())
+            try:
+                return bool(CostTracker.is_budget_paused_cached(bucket))
+            except TypeError:
+                return bool(CostTracker.is_budget_paused_cached())
         except Exception as e:
-            logger.debug(f"[CircuitBreaker] Cached budget check error: {e}")
-            return False
+            logger.warning(f"[CircuitBreaker] Cached budget check failed closed ({bucket}): {e}")
+            return True
+
+    def _identity_for_slot(
+        self,
+        provider: str,
+        model: str,
+        client: Any = None,
+    ) -> BackendIdentity:
+        raw_key = getattr(client, "api_key", None) or getattr(client, "_api_key", None)
+        api_key = str(raw_key) if raw_key and str(raw_key) not in self._SENTINEL_API_KEYS else None
+        raw_base = getattr(client, "base_url", None)
+        if not raw_base:
+            prov_cfg = (getattr(self, "settings", None) or {}).get("llm", {}).get("providers", {}).get(provider, {})
+            if isinstance(prov_cfg, dict):
+                raw_base = prov_cfg.get("base_url")
+        return BackendIdentity.create(
+            provider=provider,
+            model_name=model,
+            api_key=api_key,
+            endpoint_url=str(raw_base) if raw_base else None,
+        )
 
     def _compute_per_model_timeout(self, method_name: str, explicit_timeout: Any) -> float:
         if explicit_timeout is not None:
@@ -368,21 +418,32 @@ class FallbackClientWrapper(BaseLLMClient):
         except Exception:
             pass
 
-        if self.max_cost_per_call is not None:
-            try:
-                from monika.infrastructure.providers.pricing_catalog import get_model_pricing
+        identity = self._identity_for_slot(provider, model)
+        should_skip_ident, skip_reason = self._candidate_skipper.should_skip(identity)
+        if should_skip_ident:
+            logger.info(f"[{self.task_role}] Skipping {slot_name} '{model}' — {skip_reason}")
+            return None, None
 
-                p = get_model_pricing(model)
+        if self.max_cost_per_call is not None and self.factory.is_model_paid(
+            model, role_config=self.role_config, slot_name=slot_name
+        ):
+            try:
+                from monika.core.analytics.pricing import get_price
+
+                p = get_price(model)
                 est_in = min(4096, self.max_tokens // 2)
                 est_out = min(2048, self.max_tokens // 4)
                 est_cost = (est_in / 1_000_000.0) * p.input + (est_out / 1_000_000.0) * p.output
                 if est_cost > (self.max_cost_per_call * 1.5):
-                    logger.warning(
-                        f"[{self.task_role}] Slot '{slot_name}' model '{model}' baseline cost "
+                    skip_msg = (
+                        f"Slot '{slot_name}' model '{model}' baseline cost "
                         f"(${est_cost:.4f}) exceeds max_cost_per_call (${self.max_cost_per_call:.4f})."
                     )
-            except Exception:
-                pass
+                    logger.warning(f"[{self.task_role}] {skip_msg} Skipping slot.")
+                    return None, skip_msg
+            except Exception as cost_err:
+                logger.warning(f"[{self.task_role}] Cost budget estimation failed closed for {slot_name}: {cost_err}")
+                return None, str(cost_err)
 
         return provider, None
 
@@ -800,6 +861,7 @@ class FallbackClientWrapper(BaseLLMClient):
         self._active_slot = slot_name
         self.thinking_level = getattr(client, "thinking_level", self.thinking_level)
         ProviderCircuitBreaker.record_provider_success(provider, model=model)
+        self._candidate_skipper.record_success(self._identity_for_slot(provider, model, client))
         self._slot_backoff_count[slot_name] = 0
         self._slot_cooldowns.pop(slot_name, None)
         if slot_name == "primary":
@@ -845,13 +907,13 @@ class FallbackClientWrapper(BaseLLMClient):
         model: str,
         provider: str,
         slot_timeout: float,
-        args: tuple[Any, ...],
-        kwargs: dict[str, Any],
+        safe_args: list[Any],
+        safe_kwargs: dict[str, Any],
         timeout_err: Exception,
     ) -> tuple[bool, Any, Any, dict[str, Any]]:
         if (
             getattr(client, "supports_non_streaming", True)
-            and kwargs.get("stream", True)
+            and safe_kwargs.get("stream", True)
             and method_name in ["generate", "generate_content"]
             and callable(method)
         ):
@@ -859,15 +921,12 @@ class FallbackClientWrapper(BaseLLMClient):
                 logger.info(
                     f"[{self.task_role}] Stream timeout on {slot_name}/{model}, attempting 1x non-streaming fallback..."
                 )
-                ns_kwargs = dict(kwargs)
+                ns_kwargs = dict(safe_kwargs)
                 ns_kwargs["stream"] = False
-                ns_coro: Any = method(*args, **ns_kwargs)
+                ns_coro: Any = method(*safe_args, **ns_kwargs)
                 ns_res = await asyncio.wait_for(ns_coro, timeout=25.0)
                 if ns_res is not None:
-                    self.model = model
-                    self._active_slot = slot_name
-                    self._slot_backoff_count[slot_name] = 0
-                    self._slot_cooldowns.pop(slot_name, None)
+                    self._record_slot_success(client, slot_name, model, provider, method_name, timeout_err)
                     return True, ns_res, None, {}
             except Exception as ns_err:
                 logger.debug(f"Non-streaming fallback failed: {ns_err}")
@@ -1003,6 +1062,14 @@ class FallbackClientWrapper(BaseLLMClient):
         ProviderCircuitBreaker.record_provider_failure(
             provider, is_server_or_timeout=is_server_or_timeout, reason=reason.value, model=model
         )
+        failure_scope = scope_for_failover_reason(reason)
+        if failure_scope is not None:
+            is_billing_only = reason in (FailoverReason.BILLING_EXHAUSTED, FailoverReason.HARD_QUOTA_EXHAUSTED)
+            self._candidate_skipper.record_failure(
+                self._identity_for_slot(provider, model, client),
+                failure_scope,
+                billing_only=is_billing_only,
+            )
         if reason in (
             FailoverReason.AUTH_PERMANENT,
             FailoverReason.BILLING_EXHAUSTED,
@@ -1153,14 +1220,22 @@ class FallbackClientWrapper(BaseLLMClient):
                 res["error"] = str(last_error)
             return res
         if method_name == "run_tool_agent":
-            return MockResponse(
-                content=[MockBlock("text", text="All fallback models failed")],
-                stop_reason="error",
-                input_tokens=0,
-                output_tokens=0,
-            )
+            raise RuntimeError(f"All fallback models failed for run_tool_agent: {last_error}")
 
-        raise Exception(f"All fallback models failed. Last error: {last_error}")
+        raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
+
+    async def drain_background_tasks(self, timeout: float = 5.0) -> None:
+        """Await pending post-failover logging/alert tasks cleanly on shutdown."""
+        pending = [t for t in self._background_tasks if not t.done()]
+        if not pending:
+            return
+        try:
+            async with asyncio.timeout(timeout):
+                await asyncio.gather(*pending, return_exceptions=True)
+        except TimeoutError:
+            for t in pending:
+                if not t.done():
+                    t.cancel()
 
     async def _execute_with_fallback(self, method_name: str, *args: Any, **kwargs: Any) -> Any:
         self._sync_runtime_hot_models()
@@ -1168,7 +1243,7 @@ class FallbackClientWrapper(BaseLLMClient):
 
         bypass_budget = kwargs.pop("_bypass_budget_check", False)
         explicit_timeout = kwargs.pop("_per_model_timeout", None)
-        is_budget_paused = self._is_budget_paused_now(bypass_budget)
+        is_budget_paused = self._is_budget_paused_now(bypass_budget, bucket=self._budget_bucket)
         per_model_timeout = self._compute_per_model_timeout(method_name, explicit_timeout)
         models_to_try = self._resolve_candidate_models()
 
@@ -1204,6 +1279,8 @@ class FallbackClientWrapper(BaseLLMClient):
                     break
 
                 slot_timeout = per_model_timeout
+                safe_args: list[Any] = list(args)
+                safe_kwargs: dict[str, Any] = dict(kwargs)
                 try:
                     safe_args, safe_kwargs = await self._prepare_slot_call(
                         client,
@@ -1259,9 +1336,9 @@ class FallbackClientWrapper(BaseLLMClient):
                         result = dict(result)
                         is_jev_fallback = provider != "typesafe" and kwargs.get("jev_questions") is not None
                         if is_jev_fallback:
-                            result.setdefault("_confidence", 0.85)
-                            result.setdefault("_is_fallback", True)
-                            result.setdefault("_is_high_confidence", True)
+                            result["_is_fallback"] = True
+                            result.setdefault("_confidence", None)
+                            result.setdefault("_is_high_confidence", False)
                         elif slot_name != "primary":
                             result.setdefault("_is_fallback", True)
                         result["model_used"] = model
@@ -1285,8 +1362,8 @@ class FallbackClientWrapper(BaseLLMClient):
                         model,
                         provider,
                         slot_timeout,
-                        args,
-                        kwargs,
+                        safe_args,
+                        safe_kwargs,
                         timeout_err,
                     )
                     if handled:

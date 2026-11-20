@@ -144,7 +144,7 @@ def _register_builtins():
         max_tool_turns = role_config.get("max_tool_turns", 15)
         temperature = float(role_config.get("temperature", 0.0))
         thinking_level = kwargs.get("thinking_level", "none")
-        key_kwargs = {"api_key": kwargs.get("api_key")} if kwargs.get("api_key") else {}
+        raw_api_key = kwargs.get("api_key")
         return OpenAIProvider(
             model_name,
             max_tokens=max_tokens,
@@ -153,7 +153,7 @@ def _register_builtins():
             settings=settings,
             temperature=temperature,
             role=task_role,
-            **key_kwargs,
+            api_key=str(raw_api_key) if raw_api_key else None,
         )
 
     def _create_deepseek(model_name, settings, role_config, task_role="default", **kwargs):
@@ -178,16 +178,27 @@ def _register_builtins():
     def _create_ollama(model_name, settings, role_config, task_role="default", **kwargs):
         from monika.infrastructure.providers.ollama_provider import OllamaProvider
 
+        provider_config = kwargs.get("provider_config", {})
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)
+        temperature = float(role_config.get("temperature", 0.0))
         thinking_level = kwargs.get("thinking_level", "none")
+        base_url = provider_config.get("base_url") or kwargs.get("base_url")
+        api_key = kwargs.get("api_key") or provider_config.get("api_key")
+        extra_kw: dict[str, Any] = {}
+        if base_url:
+            extra_kw["base_url"] = base_url
+        if api_key:
+            extra_kw["api_key"] = api_key
         return OllamaProvider(
             model_name,
             settings,
             max_tokens=max_tokens,
             max_tool_turns=max_tool_turns,
             thinking_level=thinking_level,
+            temperature=temperature,
             role=task_role,
+            **extra_kw,
         )
 
     def _create_groq(model_name, settings, role_config, task_role="default", **kwargs):
@@ -229,6 +240,7 @@ def _register_builtins():
         )
 
     def _create_typesafe(model_name, settings, role_config, task_role="default", **kwargs):
+        from monika.core.security.credential_vault import vault
         from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
         from monika.infrastructure.providers.typesafe_provider import TypeSafeProvider
 
@@ -242,19 +254,19 @@ def _register_builtins():
         )
         if is_openrouter:
             default_base = "https://openrouter.ai/api"
-            default_key = os.getenv("OPENROUTER_API_KEY")
+            default_key = vault.get_secret("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_API_KEY")
             clean_model = normalize_system_one_model_alias(model_name, strip_openrouter_prefix=True)
         else:
             default_base = "https://api.typesafe.ai"
-            default_key = os.getenv("TYPESAFE_API_KEY")
+            default_key = vault.get_secret("TYPESAFE_API_KEY") or os.getenv("TYPESAFE_API_KEY")
             clean_model = model_name
 
-        base_url = provider_config.get("base_url") or default_base
+        base_url = provider_config.get("base_url") or kwargs.get("base_url") or default_base
         confidence_thresh = float(role_config.get("confidence_threshold", 0.70))
         max_tokens = role_config.get("max_tokens", 8192)
         max_tool_turns = role_config.get("max_tool_turns", 15)
         temperature = float(role_config.get("temperature", 0.0))
-        resolved_key = kwargs.get("api_key") or default_key
+        resolved_key = kwargs.get("api_key") or provider_config.get("api_key") or default_key
         key_kwargs = {"api_key": resolved_key} if resolved_key else {}
         return TypeSafeProvider(
             model=clean_model,
@@ -278,7 +290,7 @@ def _register_builtins():
         max_tool_turns = role_config.get("max_tool_turns", 15)
         temperature = float(role_config.get("temperature", 0.0))
         thinking_level = kwargs.get("thinking_level", "none")
-        key_kwargs = {"api_key": kwargs.get("api_key")} if kwargs.get("api_key") else {}
+        raw_api_key = kwargs.get("api_key")
         return OpenAIProvider(
             model_name,
             max_tokens=max_tokens,
@@ -288,7 +300,7 @@ def _register_builtins():
             temperature=temperature,
             base_url=base_url,
             role=task_role,
-            **key_kwargs,
+            api_key=str(raw_api_key) if raw_api_key else None,
         )
 
     def _create_9router(model_name, settings, role_config, task_role="default", **kwargs):

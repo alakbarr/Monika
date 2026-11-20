@@ -31,6 +31,7 @@ from monika.infrastructure.providers.base_provider import (
     MockResponse,
     extract_and_parse_json,
 )
+from monika.infrastructure.providers.openai_provider import validate_provider_base_url
 from monika.infrastructure.providers.responses_protocol import (
     build_responses_payload,
     execute_responses_request,
@@ -77,9 +78,9 @@ class CodexProvider(BaseLLMClient):
         self.session_id = str(kwargs.get("session_id") or uuid.uuid4())
 
         provider_cfg = (settings or {}).get("llm", {}).get("providers", {}).get("codex", {})
-        resolved_base = (
+        resolved_base = validate_provider_base_url(
             base_url or os.getenv("CODEX_BASE_URL") or provider_cfg.get("base_url") or DEFAULT_CODEX_BASE_URL
-        ).rstrip("/")
+        )
         self.base_url = resolved_base
         self.responses_url = resolved_base if resolved_base.endswith("/responses") else f"{resolved_base}/responses"
 
@@ -107,8 +108,7 @@ class CodexProvider(BaseLLMClient):
         self._explicit_api_key = api_key
         self.api_key = api_key
         extracted = extract_codex_account_id({"access_token": api_key})
-        if extracted:
-            self._explicit_account_id = extracted
+        self._explicit_account_id = extracted or ""
 
     def _build_stream_config(self) -> StreamConfig:
         provider_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("codex", {})

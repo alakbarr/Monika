@@ -89,7 +89,13 @@ def _sanitize_schema_for_gemini(schema: dict) -> dict:
                     sanitized["nullable"] = True
                 continue
             elif len(non_null_items) > 1:
-                sanitized["type"] = "STRING"
+                raw_types = [str(it.get("type", "")).lower() for it in non_null_items]
+                if all(t == "integer" for t in raw_types):
+                    sanitized["type"] = "INTEGER"
+                elif all(t in ("integer", "number") for t in raw_types):
+                    sanitized["type"] = "NUMBER"
+                else:
+                    sanitized["type"] = "STRING"
                 types_str = ", ".join(str(it.get("type", "object")) for it in non_null_items)
                 sanitized["description"] = (schema.get("description", "") + f" (Accepted types: {types_str})").strip()
                 if has_null:

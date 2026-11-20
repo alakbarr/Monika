@@ -99,10 +99,11 @@ async def test_save_token_usage_records_comprehensive_fields():
         )
         mock_session.add.assert_called_once()
         mock_cost.assert_called_once_with(
-            "claude-sonnet-5",
-            1000,
-            200,
+            model_name="claude-sonnet-5",
+            input_tokens=500,
+            output_tokens=200,
             cached_tokens=400,
             cache_creation_tokens=100,
             provider="dummy",
+            is_already_uncached=True,
         )

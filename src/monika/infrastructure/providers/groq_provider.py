@@ -3,14 +3,17 @@ GroqProvider — Provider untuk model Groq via OpenAI-compatible API.
 Mewarisi semua logika dari OpenAIProvider karena Groq API 100% kompatibel.
 """
 
+import asyncio
+import hashlib
 import logging
-import os
+import threading
 import time
 from typing import Any, ClassVar, Optional
 
 from monika.core.security.log_redactor import mask_credential
 from monika.infrastructure.llm.rate_limiting.groq_rate_limiter import GroqRateLimiter, get_api_keys
-from monika.infrastructure.providers.openai_provider import OpenAIProvider
+from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
+from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,7 @@ class GroqProvider(OpenAIProvider):
     _key_cooldowns: ClassVar[dict[str, float]] = {}
     _key_index: ClassVar[int] = 0
     _client_pool: ClassVar[dict[str, Any]] = {}
+    _pool_lock: ClassVar[threading.RLock] = threading.RLock()
 
     def __init__(
         self,
@@ -66,11 +70,14 @@ class GroqProvider(OpenAIProvider):
         super().__init__(
             actual_model,
             max_tokens=max_tokens,
-            api_key=initial_key or "dummy",
+            api_key=initial_key,
             settings=settings,
             temperature=temperature,
             max_tool_turns=max_tool_turns,
             thinking_level=thinking_level,
+            provider_name="groq",
+            init_client=False,
+            resolve_openai_env_key=False,
             **kwargs,
         )
         # ==============================================================================
@@ -84,6 +91,7 @@ class GroqProvider(OpenAIProvider):
         model_ceiling = getattr(self.capabilities, "max_output_tokens", 8192) or 8192
         self.max_tokens = min(self.max_tokens, model_ceiling)
         self.provider_name = "groq"
+        self.api_key = initial_key
         self.client = self._get_client_for_key(initial_key) if initial_key else None
 
     def set_api_key(self, api_key: str) -> None:
@@ -105,28 +113,40 @@ class GroqProvider(OpenAIProvider):
                 return key
         return None
 
+    @staticmethod
+    def _pool_cache_key(api_key: str) -> str:
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = 0
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+        return f"{loop_id}:{key_hash}"
+
     def _get_client_for_key(self, api_key: Optional[str]):
-        """Mengambil atau membuat AsyncOpenAI client instance per API key (pooled)."""
+        """Mengambil atau membuat AsyncOpenAI client instance per event loop & hashed API key (pooled)."""
         if not api_key:
             return None
-        if api_key not in self.__class__._client_pool:
+        cache_key = self._pool_cache_key(api_key)
+        with self.__class__._pool_lock:
+            cached = self.__class__._client_pool.get(cache_key)
+            if cached is not None:
+                return cached
             try:
                 from openai import AsyncOpenAI
 
-                timeout = float(
-                    (self.settings or {})
-                    .get("llm", {})
-                    .get("providers", {})
-                    .get("groq", {})
-                    .get("timeout_seconds", 360.0)
+                groq_cfg = (self.settings or {}).get("llm", {}).get("providers", {}).get("groq", {})
+                timeout = float(groq_cfg.get("timeout_seconds", 360.0))
+                explicit_retries = self.kwargs.get("max_retries")
+                max_retries = int(explicit_retries if explicit_retries is not None else groq_cfg.get("max_retries", 0))
+                base_url = validate_provider_base_url(
+                    self.kwargs.get("base_url") or groq_cfg.get("base_url") or "https://api.groq.com/openai/v1"
                 )
-                self.__class__._client_pool[api_key] = AsyncOpenAI(
-                    api_key=api_key, base_url="https://api.groq.com/openai/v1", timeout=timeout, max_retries=2
-                )
+                client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=max_retries)
+                self.__class__._client_pool[cache_key] = client
+                return client
             except ImportError:
                 logger.warning("OpenAI package not installed for Groq.")
                 return None
-        return self.__class__._client_pool[api_key]
 
     def _make_client(self, api_key: str):
         return self._get_client_for_key(api_key)
@@ -222,29 +242,34 @@ class GroqProvider(OpenAIProvider):
     ) -> Optional[str]:
         if not self._api_keys:
             logger.error("No Groq API key available.")
-            return None
+            raise APIStatusError(status=401, message="No Groq API key available.", status_name="Unauthorized")
+        last_err: Optional[Exception] = None
         for attempt in range(max(1, len(self._api_keys))):
             api_key = self._get_api_key()
             if not api_key:
-                logger.error("No Groq API key available.")
-                return None
+                raise RateLimitError(f"All Groq API keys are currently cooled down for {self.model}", status=429)
             if not await _groq_limiter.try_acquire(self.model, api_key=api_key):
                 logger.warning(f"Groq rate limit for key {mask_credential(api_key)}, trying next key")
                 continue
 
             self.client = self._get_client_for_key(api_key)
             if not self.client:
-                return None
+                raise APIStatusError(
+                    status=503, message="Groq OpenAI client unavailable.", status_name="Service Unavailable"
+                )
 
             try:
                 return await super().generate(prompt, system, temperature, max_tokens=max_tokens, **kwargs)
             except Exception as e:
+                last_err = e
                 err_str = str(e).lower()
                 if self._is_transient_error(err_str):
                     self._handle_rate_limit_error(api_key, e, "generate")
                     continue
                 raise
-        return None
+        if last_err is not None:
+            raise RateLimitError(str(last_err), status=429) from last_err
+        raise RateLimitError(f"Groq local rate limiter rejected all keys for {self.model}", status=429)
 
     async def classify_json(
         self,
@@ -257,29 +282,34 @@ class GroqProvider(OpenAIProvider):
     ) -> Optional[dict]:
         if not self._api_keys:
             logger.error("No Groq API key available.")
-            return None
+            raise APIStatusError(status=401, message="No Groq API key available.", status_name="Unauthorized")
+        last_err: Optional[Exception] = None
         for attempt in range(max(1, len(self._api_keys))):
             api_key = self._get_api_key()
             if not api_key:
-                logger.error("No Groq API key available.")
-                return None
+                raise RateLimitError(f"All Groq API keys are currently cooled down for {self.model}", status=429)
             if not await _groq_limiter.try_acquire(self.model, api_key=api_key):
                 logger.warning(f"Groq rate limit for key {mask_credential(api_key)}, trying next key")
                 continue
             self.client = self._get_client_for_key(api_key)
             if not self.client:
-                return None
+                raise APIStatusError(
+                    status=503, message="Groq OpenAI client unavailable.", status_name="Service Unavailable"
+                )
             try:
                 return await super().classify_json(
                     prompt, system_prompt, schema, temperature, max_tokens=max_tokens, **kwargs
                 )
             except Exception as e:
+                last_err = e
                 err_str = str(e).lower()
                 if self._is_transient_error(err_str):
                     self._handle_rate_limit_error(api_key, e, "classify_json")
                     continue
                 raise
-        return None
+        if last_err is not None:
+            raise RateLimitError(str(last_err), status=429) from last_err
+        raise RateLimitError(f"Groq local rate limiter rejected all keys for {self.model}", status=429)
 
     async def run_tool_agent(
         self,

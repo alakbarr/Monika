@@ -7,6 +7,7 @@ against typed questions (Choice, Score, Noul) returning deterministic decisions 
 calibrated probabilities in sub-100ms without prose hallucinations.
 """
 
+import asyncio
 import logging
 import os
 import time
@@ -21,8 +22,12 @@ from monika.core.primitives.jev_primitives import (
     parse_jev_response_to_dict,
     schema_to_jev_questions,
 )
+from monika.core.security.credential_vault import vault
+from monika.infrastructure.llm.rate_limiting.http_retry import APIStatusError, RateLimitError
+from monika.infrastructure.network.http_client_factory import HttpClientFactory
 from monika.infrastructure.providers.base_provider import BaseLLMClient
 from monika.infrastructure.providers.capabilities import normalize_system_one_model_alias
+from monika.infrastructure.providers.openai_provider import validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.TypeSafeProvider")
 
@@ -63,13 +68,14 @@ class TypeSafeProvider(BaseLLMClient):
 
         # Base URL resolution
         if base_url:
-            self.base_url = base_url
+            raw_base = base_url
         elif "openrouter" in (model or "").lower() or any(
             k in (model or "").lower() for k in ("kev", "liquid", "luna", "mercury")
         ):
-            self.base_url = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api")
+            raw_base = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api")
         else:
-            self.base_url = os.getenv("TYPESAFE_BASE_URL", "https://api.typesafe.ai")
+            raw_base = os.getenv("TYPESAFE_BASE_URL", "https://api.typesafe.ai")
+        self.base_url = validate_provider_base_url(raw_base)
 
         self.is_openrouter = (
             "openrouter.ai" in (self.base_url or "")
@@ -77,13 +83,18 @@ class TypeSafeProvider(BaseLLMClient):
             or bool(kwargs.get("use_openrouter", False))
         )
 
-        # API Key resolution
+        # API Key resolution (vault first, then env)
         if api_key:
             self.api_key = api_key
         elif self.is_openrouter:
-            self.api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENROUTER_PAID_API_KEY")
+            self.api_key = (
+                vault.get_secret("OPENROUTER_API_KEY")
+                or vault.get_secret("OPENROUTER_PAID_API_KEY")
+                or os.getenv("OPENROUTER_API_KEY")
+                or os.getenv("OPENROUTER_PAID_API_KEY")
+            )
         else:
-            self.api_key = os.getenv("TYPESAFE_API_KEY")
+            self.api_key = vault.get_secret("TYPESAFE_API_KEY") or os.getenv("TYPESAFE_API_KEY")
 
         self.temperature: float = float(temperature)
         self.confidence_threshold = confidence_threshold
@@ -112,10 +123,16 @@ class TypeSafeProvider(BaseLLMClient):
         return self._or_client
 
     async def _call_openrouter_decisions(self, state: Any, questions: dict, timeout: float = 15.0) -> Any:
-        """Invokes OpenRouter's native alpha decisions endpoint for openai/gpt-6-luna-decisions."""
-        import aiohttp
+        """Invokes OpenRouter's native alpha decisions endpoint for gpt-6-luna-decisions."""
         from typesafe_sdk import Choice, Noul, Score, SystemOneResponse, ChoiceAnswer, NoulAnswer, ScoreAnswer
         from typesafe_sdk._core.response_types import Usage
+
+        if not self.api_key:
+            raise APIStatusError(
+                status=401,
+                message="OPENROUTER_API_KEY is missing for TypeSafe decisions endpoint.",
+                status_name="Unauthorized",
+            )
 
         normalized_q: dict[str, Any] = {}
         for q_name, q_val in questions.items():
@@ -146,7 +163,7 @@ class TypeSafeProvider(BaseLLMClient):
                 normalized_q[q_name] = {"type": "noul", "instructions": str(q_val)}
 
         payload = {
-            "model": "openai/gpt-6-luna-decisions",
+            "model": self.model or "openai/gpt-6-luna-decisions",
             "state": str(state) if not isinstance(state, (str, dict, list)) else state,
             "questions": normalized_q,
         }
@@ -155,13 +172,20 @@ class TypeSafeProvider(BaseLLMClient):
             "Content-Type": "application/json",
         }
         url = "https://openrouter.ai/api/alpha/decisions"
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
-                url, headers=headers, json=payload, timeout=aiohttp.ClientTimeout(total=timeout)
-            ) as resp:
+        session = await HttpClientFactory.get_instance().get_session()
+        async with asyncio.timeout(timeout):
+            async with session.post(url, headers=headers, json=payload) as resp:
+                if resp.status == 429:
+                    text = await resp.text()
+                    raise RateLimitError(f"OpenRouter decisions API rate limited (429): {text}", body=text, status=429)
                 if resp.status != 200:
                     text = await resp.text()
-                    raise RuntimeError(f"OpenRouter decisions API failed ({resp.status}): {text}")
+                    raise APIStatusError(
+                        status=resp.status,
+                        message=f"OpenRouter decisions API failed ({resp.status}): {text}",
+                        body=text,
+                        url=url,
+                    )
                 data = await resp.json()
                 answers = {}
                 for k, v in data.get("answers", {}).items():
@@ -202,9 +226,13 @@ class TypeSafeProvider(BaseLLMClient):
                 return self._client
             from typesafe_sdk import AsyncTypeSafeClient
 
-            resolved_key = self.api_key or os.getenv("TYPESAFE_API_KEY")
+            resolved_key = self.api_key or vault.get_secret("TYPESAFE_API_KEY") or os.getenv("TYPESAFE_API_KEY")
             if not resolved_key:
-                raise ValueError("TYPESAFE_API_KEY not configured in environment or settings")
+                raise APIStatusError(
+                    status=401,
+                    message="TYPESAFE_API_KEY not configured in vault, environment, or settings",
+                    status_name="Unauthorized",
+                )
             self._ts_client = AsyncTypeSafeClient(api_key=resolved_key, base_url=self.base_url)
         return self._ts_client
 
@@ -291,9 +319,14 @@ class TypeSafeProvider(BaseLLMClient):
                     session=kwargs.get("session"),
                 )
                 return parse_jev_response_to_dict(response, schema=schema)
+            except RateLimitError, APIStatusError:
+                raise
             except Exception as e:
                 logger.error(f"[{self.model}] OpenRouter decisions failed: {e}")
-                return None
+                raise APIStatusError(
+                    status=int(getattr(e, "status", None) or getattr(e, "status_code", None) or 502),
+                    message=f"OpenRouter decisions failed: {e}",
+                ) from e
 
         if self.is_openrouter:
             or_client = self._get_openrouter_client()
@@ -314,8 +347,8 @@ class TypeSafeProvider(BaseLLMClient):
                 prompt=final_prompt,
                 system_prompt=system_prompt,
                 schema=schema,
-                temperature=temperature or self.temperature,
-                max_tokens=max_tokens or self.max_tokens,
+                temperature=temperature if temperature is not None else self.temperature,
+                max_tokens=max_tokens if max_tokens is not None else self.max_tokens,
                 **kwargs,
             )
 
@@ -401,6 +434,8 @@ class TypeSafeProvider(BaseLLMClient):
 
             return result
 
+        except RateLimitError, APIStatusError:
+            raise
         except Exception as e:
             latency_ms = int((time.perf_counter() - t0) * 1000)
             logger.warning(f"[{self.model}] Jev evaluation failed ({latency_ms}ms): {e}")
@@ -417,8 +452,10 @@ class TypeSafeProvider(BaseLLMClient):
                 execution_time_ms=latency_ms,
                 status=f"error: {str(e)[:100]}",
             )
-            # Returning None signals FallbackClientWrapper to failover to next model
-            return None
+            raise APIStatusError(
+                status=int(getattr(e, "status", None) or getattr(e, "status_code", None) or 502),
+                message=f"TypeSafe Jev evaluation failed: {e}",
+            ) from e
 
     async def generate(
         self,

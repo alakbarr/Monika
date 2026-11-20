@@ -211,8 +211,13 @@ def messages_to_responses_input(messages: list[Any], *, strip_codex_ids: bool = 
             continue
 
         if role == "assistant":
+            reasoning_out: list[dict[str, Any]] = []
             text_parts: list[dict[str, Any]] = []
             tool_calls_out: list[dict[str, Any]] = []
+
+            for r_item in msg.get("reasoning_items") or []:
+                if isinstance(r_item, dict) and r_item.get("encrypted_content"):
+                    reasoning_out.append({"type": "reasoning", "encrypted_content": str(r_item["encrypted_content"])})
 
             if isinstance(content, str):
                 if content:
@@ -223,7 +228,11 @@ def messages_to_responses_input(messages: list[Any], *, strip_codex_ids: bool = 
                         text_parts.append({"type": "output_text", "text": block})
                     elif isinstance(block, dict):
                         btype = str(block.get("type") or "").lower()
-                        if btype in ("text", "output_text") and block.get("text"):
+                        if btype == "reasoning" and block.get("encrypted_content"):
+                            reasoning_out.append(
+                                {"type": "reasoning", "encrypted_content": str(block["encrypted_content"])}
+                            )
+                        elif btype in ("text", "output_text") and block.get("text"):
                             text_parts.append({"type": "output_text", "text": str(block["text"])})
                         elif btype == "tool_use":
                             cid = str(block.get("id") or f"call_{uuid.uuid4().hex[:12]}")
@@ -259,6 +268,8 @@ def messages_to_responses_input(messages: list[Any], *, strip_codex_ids: bool = 
                     }
                 )
 
+            if reasoning_out:
+                items.extend(reasoning_out)
             if text_parts:
                 items.append({"role": "assistant", "content": text_parts})
             items.extend(tool_calls_out)
@@ -401,6 +412,16 @@ def make_responses_sse_parser(
                 body=json.dumps(err_dict),
                 retry_after=retry_after,
             )
+        if any(k in combined for k in ("invalid_api_key", "unauthorized", "authentication", "token_expired")):
+            raise APIStatusError(status=401, message=message, body=json.dumps(err_dict), retry_after=retry_after)
+        if any(k in combined for k in ("insufficient_quota", "billing", "credit", "payment_required")):
+            raise APIStatusError(status=402, message=message, body=json.dumps(err_dict), retry_after=retry_after)
+        if any(k in combined for k in ("not_entitled", "permission_denied", "model_entitlement", "forbidden")):
+            raise APIStatusError(status=403, message=message, body=json.dumps(err_dict), retry_after=retry_after)
+        if any(k in combined for k in ("model_not_found", "not_found_error", "does not exist")):
+            raise APIStatusError(status=404, message=message, body=json.dumps(err_dict), retry_after=retry_after)
+        if any(k in combined for k in ("invalid_request", "bad_request", "context_length_exceeded", "schema")):
+            raise APIStatusError(status=400, message=message, body=json.dumps(err_dict), retry_after=retry_after)
         raise APIStatusError(
             status=500,
             message=message,
@@ -537,7 +558,7 @@ def stream_result_to_mock_response(stream_result: StreamResult, stream_state: di
 
     usage = stream_result.usage or {}
     stop_reason = stream_state.get("stop_reason") or ("tool_use" if has_tools else "end_turn")
-    return MockResponse(
+    resp = MockResponse(
         content=blocks,
         stop_reason=stop_reason,
         input_tokens=int(usage.get("input_tokens") or 0),
@@ -545,6 +566,10 @@ def stream_result_to_mock_response(stream_result: StreamResult, stream_state: di
         thinking_tokens=int(usage.get("thinking_tokens") or 0),
         cached_tokens=int(usage.get("cached_tokens") or 0),
     )
+    reasoning_items = list(stream_state.get("reasoning_items") or [])
+    if reasoning_items:
+        resp.reasoning_items = reasoning_items
+    return resp
 
 
 async def execute_responses_request(

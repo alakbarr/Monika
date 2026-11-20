@@ -6,12 +6,16 @@ dan dynamic model introspection via GET /v1/models.
 Base URL default: http://localhost:20128/v1
 """
 
+import asyncio
+import hashlib
 import logging
 import os
+import threading
 import time
 from typing import Any, ClassVar, Dict, List, Optional
 
-from monika.infrastructure.providers.openai_provider import OpenAIProvider
+from monika.core.security.credential_vault import vault
+from monika.infrastructure.providers.openai_provider import OpenAIProvider, validate_provider_base_url
 
 logger = logging.getLogger("TradingAgent.NineRouterProvider")
 
@@ -219,6 +223,7 @@ class NineRouterProvider(OpenAIProvider):
     """
 
     _client_pool: ClassVar[Dict[str, Any]] = {}
+    _pool_lock: ClassVar[threading.RLock] = threading.RLock()
 
     def __init__(
         self,
@@ -240,17 +245,19 @@ class NineRouterProvider(OpenAIProvider):
         provider_cfg = (
             providers_all.get("ninerouter") or providers_all.get("9router") or providers_all.get("nine_router") or {}
         )
-        resolved_base_url = (
+        resolved_base_url = validate_provider_base_url(
             base_url
             or os.getenv("NINEROUTER_BASE_URL")
             or os.getenv("NINEROUTER_URL")
             or provider_cfg.get("base_url")
             or "http://localhost:20128/v1"
-        ).rstrip("/")
+        )
 
         # Resolusi API Key (default sk-9router-local jika tidak diatur)
         resolved_api_key = (
             api_key
+            or vault.get_secret("NINEROUTER_API_KEY")
+            or vault.get_secret("NINEROUTER_KEY")
             or os.getenv("NINEROUTER_API_KEY")
             or os.getenv("NINEROUTER_KEY")
             or provider_cfg.get("api_key")
@@ -265,6 +272,9 @@ class NineRouterProvider(OpenAIProvider):
             temperature=temperature,
             max_tool_turns=max_tool_turns,
             thinking_level=thinking_level,
+            provider_name="9router",
+            init_client=False,
+            resolve_openai_env_key=False,
             **kwargs,
         )
 
@@ -290,10 +300,23 @@ class NineRouterProvider(OpenAIProvider):
             return True
         return False
 
+    @staticmethod
+    def _pool_cache_key(base_url: str, api_key: str) -> str:
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = 0
+        key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+        return f"{base_url}::{loop_id}::{key_hash}"
+
     def _get_client(self, api_key: str, base_url: str):
-        """Membuat atau menggunakan kembali cached client AsyncOpenAI untuk endpoint 9Router."""
-        cache_key = f"{base_url}::{api_key}"
-        if cache_key not in self.__class__._client_pool:
+        """Returns or initializes a pooled AsyncOpenAI client for the 9Router endpoint."""
+        validated_url = validate_provider_base_url(base_url)
+        cache_key = self._pool_cache_key(validated_url, api_key)
+        with self.__class__._pool_lock:
+            cached = self.__class__._client_pool.get(cache_key)
+            if cached is not None:
+                return cached
             try:
                 from openai import AsyncOpenAI
 
@@ -305,11 +328,14 @@ class NineRouterProvider(OpenAIProvider):
                     or {}
                 )
                 timeout_sec = float(provider_cfg.get("timeout_seconds", 180.0))
-                max_retries = int(provider_cfg.get("max_retries", 3))
+                explicit_retries = self.kwargs.get("max_retries")
+                max_retries = int(
+                    explicit_retries if explicit_retries is not None else provider_cfg.get("max_retries", 0)
+                )
 
-                self.__class__._client_pool[cache_key] = AsyncOpenAI(
+                client = AsyncOpenAI(
                     api_key=api_key,
-                    base_url=base_url,
+                    base_url=validated_url,
                     timeout=timeout_sec,
                     max_retries=max_retries,
                     default_headers={
@@ -318,10 +344,11 @@ class NineRouterProvider(OpenAIProvider):
                         "X-Session-ID": "monika_9router_session",
                     },
                 )
+                self.__class__._client_pool[cache_key] = client
+                return client
             except ImportError:
                 logger.warning("OpenAI package not installed. Run `pip install openai`.")
                 return None
-        return self.__class__._client_pool[cache_key]
 
     async def fetch_available_models(self, timeout: float = 5.0) -> List[Dict[str, Any]]:
         """
@@ -386,19 +413,22 @@ def try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seco
     import subprocess
 
     cmd = None
-    if shutil.which("9router"):
-        cmd = ["9router", "--no-browser", "--skip-update"]
-    elif shutil.which("npx"):
-        cmd = ["npx", "-y", "9router", "--no-browser", "--skip-update"]
-    elif shutil.which("npx.cmd"):
-        cmd = ["npx.cmd", "-y", "9router", "--no-browser", "--skip-update"]
+    router_bin = shutil.which("9router")
+    npx_cmd_bin = shutil.which("npx.cmd")
+    npx_bin = shutil.which("npx")
+    if router_bin:
+        cmd = [router_bin, "--no-browser", "--skip-update"]
+    elif npx_cmd_bin:
+        cmd = [npx_cmd_bin, "-y", "9router", "--no-browser", "--skip-update"]
+    elif npx_bin:
+        cmd = [npx_bin, "-y", "9router", "--no-browser", "--skip-update"]
 
     if not cmd:
-        logger.warning("[9Router] Gateway offline dan tidak ditemukan binary '9router' atau 'npx'.")
+        logger.warning("[9Router] Gateway offline and neither '9router' nor 'npx' binary was found.")
         return False
 
     try:
-        logger.info(f"[9Router] Menyalakan 9Router AI Gateway otomatis: {' '.join(cmd)}...")
+        logger.info(f"[9Router] Starting 9Router AI Gateway automatically: {' '.join(cmd)}...")
         if os.name == "nt":
             CREATE_NEW_PROCESS_GROUP = 0x00000200
             DETACHED_PROCESS = 0x00000008
@@ -408,7 +438,7 @@ def try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seco
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,
-                shell=True,
+                shell=False,
             )
         else:
             subprocess.Popen(
@@ -417,15 +447,16 @@ def try_auto_spawn_9router(host: str = "127.0.0.1", port: int = 20128, wait_seco
                 stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,
                 start_new_session=True,
+                shell=False,
             )
 
         start_time = time.time()
         while time.time() - start_time < wait_seconds:
             time.sleep(0.3)
             if is_9router_alive(host, port):
-                logger.info(f"[9Router] Berhasil dinyalakan dan listening di port {port}.")
+                logger.info(f"[9Router] Gateway started and listening on port {port}.")
                 return True
     except Exception as e:
-        logger.warning(f"[9Router] Gagal menyalakan 9Router otomatis: {e}")
+        logger.warning(f"[9Router] Failed to start 9Router gateway automatically: {e}")
 
     return is_9router_alive(host, port)

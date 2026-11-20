@@ -242,6 +242,8 @@ class LLMFactory:
             if (
                 prefix_lower
                 in (
+                    "antigravity",
+                    "agy",
                     "claude_agent",
                     "claude-agent",
                     "ca",
@@ -457,8 +459,6 @@ class LLMFactory:
             return "groq"
         if "/" in name:
             return "openrouter"
-        if "flash" in name and "gemini" in name:
-            return "gemini"
         if "gemini" in name:
             return "gemini"
         if "claude" in name or "haiku" in name or "opus" in name or "sonnet" in name or "fable" in name:
@@ -521,6 +521,29 @@ class LLMFactory:
                 is_direct_free_tier = False
             elif slot_tier == "free":
                 is_direct_free_tier = True
+
+        if is_direct_free_tier is None and resolved_prov == "gemini":
+            gem_cfg = (getattr(self, "_providers", {}) or {}).get("gemini") or {}
+            cfg_tier = str(gem_cfg.get("tier") or "").strip().lower()
+            if cfg_tier == "paid":
+                is_direct_free_tier = False
+            elif cfg_tier == "free":
+                is_direct_free_tier = True
+            else:
+                try:
+                    from monika.core.security.credential_vault import vault
+
+                    has_paid = bool(vault.get_secret("GEMINI_PAID_API_KEY") or os.getenv("GEMINI_PAID_API_KEY"))
+                    has_free = bool(
+                        vault.get_secret("GEMINI_API_KEYS")
+                        or vault.get_secret("GEMINI_API_KEY")
+                        or os.getenv("GEMINI_API_KEYS")
+                        or os.getenv("GEMINI_API_KEY")
+                    )
+                    if has_paid and not has_free:
+                        is_direct_free_tier = False
+                except Exception:
+                    pass
 
         return is_paid_model(
             model_name,
