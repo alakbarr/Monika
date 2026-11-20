@@ -81,18 +81,24 @@ class TodoListState:
             if not content:
                 return False, f"Todo item {i} has empty 'content'."
 
-            status = str(item.get("status") or "pending").strip().lower()
-            if status not in VALID_STATUSES:
+            raw_status = str(item.get("status") or "pending").strip().lower()
+            if raw_status == "pending":
+                todo_status: TodoStatus = "pending"
+            elif raw_status == "in_progress":
+                todo_status = "in_progress"
+                active_count += 1
+            elif raw_status == "completed":
+                todo_status = "completed"
+            elif raw_status == "cancelled":
+                todo_status = "cancelled"
+            else:
                 return (
                     False,
-                    f"Todo item {i} has invalid status '{status}'. Must be one of: {', '.join(sorted(VALID_STATUSES))}.",
+                    f"Todo item {i} has invalid status '{raw_status}'. Must be one of: {', '.join(sorted(VALID_STATUSES))}.",
                 )
 
-            if status == "in_progress":
-                active_count += 1
-
             todo_id = str(item.get("id") or f"task_{i}")
-            new_items.append(TodoItem(id=todo_id, content=content, status=status))  # type: ignore[arg-type]
+            new_items.append(TodoItem(id=todo_id, content=content, status=todo_status))
 
         if active_count > 1:
             return (
