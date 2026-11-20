@@ -75,6 +75,7 @@ class OrderReconciler:
         interval_seconds: float = 10.0,
         recovery_event: Optional[asyncio.Event] = None,
         shutdown_event: Optional[asyncio.Event] = None,
+        dry_run: Optional[bool] = None,
     ):
         self.settings = settings or {}
         self.mt5_client = mt5_client
@@ -97,9 +98,19 @@ class OrderReconciler:
         self._stop_event = shutdown_event or asyncio.Event()
         self._running_task: Optional[asyncio.Task] = None
         self._reconcile_lock = asyncio.Lock()
-        self.dry_run = resolve_paper_trading_enabled(
-            self.settings, dry_run=bool(self.settings.get("trading", {}).get("dry_run", False))
-        )
+        if dry_run is not None:
+            self.dry_run = bool(dry_run)
+        elif (
+            isinstance(self.settings.get("trading"), dict)
+            and "dry_run" in self.settings["trading"]
+            and "paper_trading" not in self.settings
+            and "paper_trading" not in self.settings["trading"]
+        ):
+            self.dry_run = bool(self.settings["trading"]["dry_run"])
+        else:
+            self.dry_run = resolve_paper_trading_enabled(
+                self.settings, dry_run=bool(self.settings.get("trading", {}).get("dry_run", False))
+            )
 
     @property
     def is_running(self) -> bool:
@@ -594,7 +605,7 @@ class OrderReconciler:
                 except ValueError, TypeError:
                     pass
 
-        # Query live DB positions with status == 'open'
+        # Query live DB positions with status == 'open' (paper positions are never on live MT5 terminal)
         stmt = select(Position).where(Position.status == "open", Position.is_paper.is_(False))
         open_db_positions = (await session.execute(stmt)).scalars().all()
 
@@ -792,7 +803,7 @@ class OrderReconciler:
                         tp=t_pos.get("tp"),
                         opened_at=t_pos.get("time") or clock.now(),
                         status="open",
-                        is_paper=self.dry_run,
+                        is_paper=False,
                     )
                     session.add(adopted_pos)
                     stats["untracked_adopted"] += 1
@@ -820,14 +831,18 @@ class OrderReconciler:
                 return {"skipped": True, "reason": "terminal_unavailable"}
 
             if session is not None:
-                async with transactional_advisory_lock(session, "order_reconciler_pass"):
+                async with transactional_advisory_lock(session, "order_reconciler_pass") as acquired:
+                    if not acquired:
+                        return {"skipped": True, "reason": "advisory_lock_unavailable"}
                     order_stats = await self.reconcile_orders(session, terminal_orders, terminal_positions)
                     pos_stats = await self.reconcile_positions(session, terminal_positions)
                     await session.flush()
                     merged = {**order_stats, **pos_stats}
             else:
                 async with get_session() as new_session:
-                    async with transactional_advisory_lock(new_session, "order_reconciler_pass"):
+                    async with transactional_advisory_lock(new_session, "order_reconciler_pass") as acquired:
+                        if not acquired:
+                            return {"skipped": True, "reason": "advisory_lock_unavailable"}
                         order_stats = await self.reconcile_orders(new_session, terminal_orders, terminal_positions)
                         pos_stats = await self.reconcile_positions(new_session, terminal_positions)
                         await new_session.commit()

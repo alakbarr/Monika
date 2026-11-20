@@ -208,6 +208,7 @@
     - `event_store() -> Any`
     - `mt5_client() -> Any`
     - `plugin_manager() -> Any`
+    - `plugin_engine() -> Any`
     - `get_instance() -> 'ServiceContainer'`
     - `reset() -> None`
 - **Top-Level Functions**:
@@ -3917,6 +3918,7 @@
     - `async evaluate(session: Any, symbol: str, direction: str, ...) -> RiskVerdict` - *Validate all pre-execution risk rules (strictly read-only across checks).*
     - `async evaluate_proposal(session: Any, proposal: Any, account_equity: float | None, ...) -> RiskVerdict` - *PR-14: Financial Fortress entrypoint validating an immutable TradeProposal.*
     - `evaluate_exit(symbol: str, close_lots: float, open_position_volume: float) -> RiskVerdict` - *Explicit, bounded exit gate ensuring closures are finite, positive, and <= open volume.*
+    - `async check_slave_limits(account_id: str, symbol: str, volume: float, ...) -> tuple[bool, str]` - *Validate multi-account slave execution limits fail-closed.*
     - `async update_risk_state(session: Any, pnl_delta: float, equity: float | None) -> None` - *Update daily RiskState after position close via RiskRepositoryPort.*
     - `async pause_trading(session: Any, reason: str, duration_hours: float | None) -> None` - *Manually pause trading with optional timed auto-unpause via RiskRepositoryPort.*
     - `async clear_edge_status_pause(session: Any) -> None` - *Clear EdgeTracker auto-pause flag via RiskRepositoryPort.*
@@ -4076,6 +4078,8 @@
 - **Top-Level Functions**:
   - `race_dual_stack_socket(addr_info: List[Tuple[Any, ...]], effective_timeout: float, source_address: Optional[Tuple[str, int]]) -> socket.socket`: True non-blocking RFC 8305 Happy Eyeballs socket connection racer.
   - `bootstrap_runtime() -> None`: One-shot idempotent runtime bootstrapper.
+  - `default_is_kill_switch_active() -> bool`
+  - `clear_kill_switch_and_estop() -> None`
   - `build_application_container(settings: Optional[dict[str, Any]], overrides: Optional[dict[str, Any]]) -> Any`: Build and configure the canonical ServiceContainer for Monika.
   - `ensure_infra_ports_registered(settings: dict | None) -> None`: Wire domain ports for infrastructure/llm, providers, and mcp idempotently.
   - `ensure_risk_ports_registered(settings: dict | None) -> None`: Wire domain risk, infra, and MCP ports with application and infrastructure providers idempotently.
@@ -9465,7 +9469,6 @@
 - **Classes**:
   - `class MT5SelfHealingExecutor`: Deterministic pre-submit normalizer and fail-closed post-failure reconciler.
     - `__init__(broker_adapter: Any, mt5_client: Optional[Any], risk_gate: Optional[Any], ...)`
-    - `async normalize_pre_submit(symbol: str, volume: float, sl: Optional[float], ...) -> Optional[Dict[str, Any]]` - *Deterministically normalize volume (ROUND_DOWN) and stops before submission.*
     - `async heal_and_reexecute(order: Any, mt5_result: Dict[str, Any], sl: Optional[float], ...) -> Dict[str, Any]` - *Reconcile failed/ambiguous broker submission without retrying order placement.*
 
 ### Folder: `src/monika/application/execution/service/executors` <a id="folder-srcmonikaapplicationexecutionserviceexecutors"></a>

@@ -103,18 +103,24 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         close_lots = volume if volume is not None else lots
         ticket_lock = self.get_ticket_lock(ticket)
 
-        if ticket_lock.locked():
+        if not hasattr(self, "_closing_tickets"):
+            self._closing_tickets = set()
+
+        if ticket_lock.locked() or ticket in self._closing_tickets:
             logger.warning(
                 f"Position {ticket} close already in progress, skipping duplicate request from {requested_by}"
             )
             return {"success": False, "error": f"Close already in progress for ticket {ticket}"}
 
-        if not hasattr(self, "_closing_tickets"):
-            self._closing_tickets = set()
-        self._closing_tickets.add(ticket)
-
         try:
             async with ticket_lock:
+                if ticket in self._closing_tickets:
+                    logger.warning(
+                        f"Position {ticket} close already in progress, skipping duplicate request from {requested_by}"
+                    )
+                    return {"success": False, "error": f"Close already in progress for ticket {ticket}"}
+                self._closing_tickets.add(ticket)
+
                 # Check DB state first — prevent redundant close if already closed
                 async with get_session() as session:
                     db_pos = (
@@ -470,6 +476,8 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
                             )
                             if close_res and close_res.get("success"):
                                 paper_closed_count += 1
+
+                    await temp_session.commit()
 
                     # Check remaining live broker positions in DB
                     active_live_db = (

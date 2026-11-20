@@ -413,7 +413,13 @@ class FlashCrashDetector:
                 mt5_cli = self._mt5 or (getattr(exec_svc, "mt5", None) if exec_svc else None)
                 if exec_svc and hasattr(exec_svc, "get_current_price"):
                     try:
-                        current_price = await exec_svc.get_current_price(pos.symbol)
+                        p_val = await exec_svc.get_current_price(pos.symbol)
+                        if isinstance(p_val, (tuple, list)) and len(p_val) > 0:
+                            current_price = p_val[0]
+                        elif isinstance(p_val, dict):
+                            current_price = p_val.get("bid" if direction == "buy" else "ask") or p_val.get("price")
+                        else:
+                            current_price = p_val
                     except Exception:
                         pass
                 if current_price is None and mt5_cli and hasattr(mt5_cli, "get_current_price"):
@@ -421,15 +427,22 @@ class FlashCrashDetector:
                         tick = await mt5_cli.get_current_price(pos.symbol)
                         if isinstance(tick, dict):
                             current_price = tick.get("bid") if direction == "buy" else tick.get("ask")
+                        else:
+                            current_price = tick
                     except Exception:
                         pass
                 pos_curr_price = getattr(pos, "current_price", None)
                 if current_price is None and pos_curr_price is not None:
-                    current_price = float(pos_curr_price)
+                    current_price = pos_curr_price
+
+                try:
+                    current_price = float(current_price) if current_price is not None else None
+                except TypeError, ValueError:
+                    current_price = None
 
                 should_tighten = False
                 new_sl: Optional[float] = None
-                if current_price is not None:
+                if current_price is not None and math.isfinite(current_price):
                     # Only tighten to BE if position is currently in profit (avoid MT5 INVALID_STOPS rejection)
                     if direction == "buy" and current_price > entry:
                         if current_sl is None or current_sl < entry:
@@ -470,7 +483,7 @@ class FlashCrashDetector:
         if not symbol:
             return
 
-        sym_clean = symbol.strip().upper().replace("/", "")
+        sym_clean = canonical_tick_symbol(symbol)
         if self.is_symbol_blocked(sym_clean):
             return
 
@@ -508,13 +521,17 @@ class FlashCrashDetector:
         range_move = max_price - min_price
         move_pct = (range_move / current_price) * 100.0
 
-        _, min_pct_thresh = self.get_symbol_thresholds(sym_clean)
+        atr_mult_thresh, min_pct_thresh = self.get_symbol_thresholds(sym_clean)
 
         if move_pct >= min_pct_thresh:
             from monika.infrastructure.database.db import get_session
 
             try:
                 async with get_session() as session:
+                    atr_h1 = await self.get_latest_atr(session, sym_clean)
+                    if atr_h1 and atr_h1 > 0 and range_move < (atr_mult_thresh * atr_h1):
+                        # Filter out tick spikes that do not breach the ATR multiplier threshold
+                        return
                     alerts = await self.check(session)
                     if not alerts:
                         # Direct sub-second flash crash protection if DB candles have not yet closed

@@ -150,8 +150,7 @@ class AgentBuilderMixin:
         warmup_evt = getattr(self, "_warmup_complete", self._recovery_complete)
         self.macro_data_scheduler = MacroDataScheduler(self.settings, recovery_event=warmup_evt)
 
-        if not container.has("dry_run"):
-            container.register_instance("dry_run", self.dry_run)
+        container.register("dry_run", self.dry_run)
 
         broker_adapter = container.get("broker_adapter")
         if broker_adapter is None:
@@ -177,6 +176,8 @@ class AgentBuilderMixin:
                 risk_gate=shared_risk_gate,
             )
             container.register_instance("execution_service", self.execution_service)
+        else:
+            self.execution_service.dry_run = self.dry_run
         if shared_risk_gate is None:
             shared_risk_gate = getattr(self.execution_service, "risk_gate", None)
         mt5_common = self.settings.get("execution", {}).get("mt5_common_dir", "")
@@ -231,6 +232,7 @@ class AgentBuilderMixin:
             broker_adapter=getattr(self.execution_service, "broker_adapter", None),
             recovery_event=self._recovery_complete,
             shutdown_event=self.shutdown_event,
+            dry_run=self.dry_run,
         )
         from monika.application.scheduler.active_calendar_poller import ActiveCalendarPoller
 

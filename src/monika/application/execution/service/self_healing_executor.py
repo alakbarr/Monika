@@ -121,65 +121,6 @@ class MT5SelfHealingExecutor:
                 return res
         return None
 
-    async def normalize_pre_submit(
-        self,
-        symbol: str,
-        volume: float,
-        sl: Optional[float],
-        tp: Optional[float],
-        is_buy: bool,
-    ) -> Optional[Dict[str, Any]]:
-        """Deterministically normalize volume (ROUND_DOWN) and stops before submission.
-
-        Returns None when volume falls below broker minimum (fail-closed).
-        """
-        info = await self._fetch_symbol_spec(symbol)
-        if info is None:
-            return {"volume": volume, "sl": sl, "tp": tp}
-
-        def _attr(name: str, default: float) -> float:
-            if isinstance(info, dict):
-                val = info.get(name, default)
-            else:
-                val = getattr(info, name, default)
-            return float(val) if val is not None else default
-
-        vol_min = _attr("volume_min", 0.01)
-        vol_max = _attr("volume_max", 100.0)
-        vol_step = _attr("volume_step", 0.01)
-        snapped_vol = self._snap_volume_down(volume, vol_min, vol_max, vol_step)
-        if snapped_vol is None:
-            return None
-
-        digits = int(_attr("digits", 5))
-        point = _attr("point", 10.0 ** (-digits))
-        tick_size = _attr("trade_tick_size", point) or point
-        stops_level = max(_attr("trade_stops_level", 10.0), 10.0)
-        spread = _attr("spread", 20.0)
-
-        new_sl = self._snap_price_to_tick(sl, tick_size, digits) if sl is not None and sl > 0 else sl
-        new_tp = self._snap_price_to_tick(tp, tick_size, digits) if tp is not None and tp > 0 else tp
-
-        tick = await self._fetch_tick(symbol)
-        if tick is not None:
-            bid = float(tick.get("bid", 0.0) if isinstance(tick, dict) else getattr(tick, "bid", 0.0) or 0.0)
-            ask = float(tick.get("ask", 0.0) if isinstance(tick, dict) else getattr(tick, "ask", 0.0) or 0.0)
-            curr_price = bid if is_buy else ask
-            if curr_price > 0:
-                min_dist = (stops_level + spread + 10.0) * point
-                if is_buy:
-                    if new_sl is not None and new_sl >= (curr_price - min_dist):
-                        new_sl = self._snap_price_to_tick(curr_price - min_dist - (2.0 * point), tick_size, digits)
-                    if new_tp is not None and new_tp <= (curr_price + min_dist):
-                        new_tp = self._snap_price_to_tick(curr_price + min_dist + (5.0 * point), tick_size, digits)
-                else:
-                    if new_sl is not None and new_sl <= (curr_price + min_dist):
-                        new_sl = self._snap_price_to_tick(curr_price + min_dist + (2.0 * point), tick_size, digits)
-                    if new_tp is not None and new_tp >= (curr_price - min_dist):
-                        new_tp = self._snap_price_to_tick(curr_price - min_dist - (5.0 * point), tick_size, digits)
-
-        return {"volume": snapped_vol, "sl": new_sl, "tp": new_tp}
-
     async def heal_and_reexecute(
         self,
         order: Any,
@@ -232,6 +173,31 @@ class MT5SelfHealingExecutor:
             except Exception as rec_err:
                 reconcile_failed = True
                 logger.error("[ExecutionReconcile] Broker position reconciliation failed for %s: %s", symbol, rec_err)
+
+        if hasattr(self.broker_adapter, "get_orders"):
+            try:
+                open_orders = await self.broker_adapter.get_orders()
+                for ord_item in open_orders or []:
+                    if ord_item.get("symbol") == symbol and (
+                        (comment and ord_item.get("comment", "") == comment)
+                        or (client_order_id and ord_item.get("client_order_id") == client_order_id)
+                    ):
+                        logger.warning(
+                            "[ExecutionReconcile] Found active pending order #%s for %s; adopting instead of retrying.",
+                            ord_item.get("ticket"),
+                            symbol,
+                        )
+                        return {
+                            "success": True,
+                            "ticket": ord_item.get("ticket"),
+                            "price": ord_item.get("price_open"),
+                            "retcode": 10009,
+                            "reconciled": True,
+                            "is_order": True,
+                        }
+            except Exception as ord_err:
+                reconcile_failed = True
+                logger.error("[ExecutionReconcile] Broker orders reconciliation failed for %s: %s", symbol, ord_err)
 
         if reconcile_failed or _is_ambiguous_failure(retcode, err_msg):
             reason = f"Ambiguous broker failure for {symbol} (retcode={retcode}, error={err_msg})"

@@ -413,8 +413,19 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                 min_limit = float(getattr(spec, "min_lot", 0.01))
             except TypeError, ValueError:
                 min_limit = 0.01
+            from monika.domain.risk.position_math import round_lots_down
+
+            raw_lot_step = getattr(spec, "lot_step", 0.01)
+            lot_step = (
+                float(raw_lot_step)
+                if isinstance(raw_lot_step, (int, float))
+                and not isinstance(raw_lot_step, bool)
+                and float(raw_lot_step) > 0
+                else 0.01
+            )
             # Preplanned lot size provided in order_plan: clamp to broker bounds AND fortress safety cap
-            safe_lots = round(max(min_limit, min(specified_lots, max_limit)), 2)
+            clamped = max(min_limit, min(specified_lots, max_limit))
+            safe_lots = round_lots_down(clamped, lot_step)
             if sizing.recommended_lots and sizing.recommended_lots > 0:
                 safe_lots = min(safe_lots, sizing.recommended_lots)
             sizing.recommended_lots = safe_lots

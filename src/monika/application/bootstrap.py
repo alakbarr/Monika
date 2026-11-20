@@ -266,6 +266,59 @@ def bootstrap_runtime() -> None:
 install_bootstrap_hardening = bootstrap_runtime
 
 
+def default_is_kill_switch_active() -> bool:
+    from monika.application.agent.estop import is_estop_active
+    from monika.core.paths import get_data_dir
+
+    return (get_data_dir() / "kill_switch.flag").exists() or is_estop_active()
+
+
+def clear_kill_switch_and_estop() -> None:
+    from monika.application.agent.estop import disarm_estop
+    from monika.core.paths import get_data_dir
+
+    flag_path = get_data_dir() / "kill_switch.flag"
+    if flag_path.exists():
+        flag_path.unlink(missing_ok=True)
+    disarm_estop()
+
+
+def _build_risk_gate(c: Any) -> Any:
+    from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
+    from monika.domain.ports import RiskCollaborators, get_default_audit_ledger
+    from monika.domain.risk.risk_gate import RiskGate
+    from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
+    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
+
+    rg_settings = c.get("settings", {})
+    mt5_cli = c.get("mt5_client")
+    data_provider = c.get("risk_repository")
+    if data_provider is None:
+        data_provider = SqlAlchemyRiskRepository(settings=rg_settings)
+        c.register_instance("risk_repository", data_provider)
+
+    fc_det = c.get("flash_crash_detector")
+    if fc_det is None:
+        fc_det = FlashCrashDetector(settings=rg_settings, mt5_client=mt5_cli)
+        c.register_instance("flash_crash_detector", fc_det)
+
+    collaborators = RiskCollaborators(
+        data_provider=data_provider,
+        broker_client=mt5_cli,
+        audit_ledger=get_default_audit_ledger(),
+    )
+    return RiskGate(
+        settings=rg_settings,
+        mt5_client=mt5_cli,
+        flash_crash_detector=fc_det,
+        data_provider=data_provider,
+        modular_risk_registry=ModularRiskRegistry.get_instance(),
+        collaborators=collaborators,
+        is_kill_switch_active=default_is_kill_switch_active,
+        clear_kill_switch_callback=clear_kill_switch_and_estop,
+    )
+
+
 def build_application_container(
     settings: Optional[dict[str, Any]] = None,
     overrides: Optional[dict[str, Any]] = None,
@@ -360,46 +413,6 @@ def build_application_container(
         "flash_crash_detector",
         lambda c: FlashCrashDetector(settings=c.get("settings", {}), mt5_client=c.get("mt5_client")),
     )
-
-    def _default_is_kill_switch_active() -> bool:
-        from monika.application.agent.estop import is_estop_active
-        from monika.core.paths import get_data_dir
-
-        return (get_data_dir() / "kill_switch.flag").exists() or is_estop_active()
-
-    def _clear_kill_switch_and_estop() -> None:
-        from monika.application.agent.estop import disarm_estop
-        from monika.core.paths import get_data_dir
-
-        flag_path = get_data_dir() / "kill_switch.flag"
-        if flag_path.exists():
-            flag_path.unlink(missing_ok=True)
-        disarm_estop()
-
-    def _build_risk_gate(c: ServiceContainer) -> Any:
-        from monika.domain.ports import RiskCollaborators, get_default_audit_ledger
-        from monika.domain.risk.risk_gate import RiskGate
-        from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
-
-        rg_settings = c.get("settings", {})
-        mt5_cli = c.get("mt5_client")
-        data_provider = c.get("risk_repository")
-        fc_det = c.get("flash_crash_detector")
-        collaborators = RiskCollaborators(
-            data_provider=data_provider,
-            broker_client=mt5_cli,
-            audit_ledger=get_default_audit_ledger(),
-        )
-        return RiskGate(
-            settings=rg_settings,
-            mt5_client=mt5_cli,
-            flash_crash_detector=fc_det,
-            data_provider=data_provider,
-            modular_risk_registry=ModularRiskRegistry.get_instance(),
-            collaborators=collaborators,
-            is_kill_switch_active=_default_is_kill_switch_active,
-            clear_kill_switch_callback=_clear_kill_switch_and_estop,
-        )
 
     container.register_factory("risk_gate", _build_risk_gate)
 
@@ -702,7 +715,8 @@ def ensure_risk_ports_registered(settings: dict | None = None) -> None:
 
         BaseLLMClient.register_agent_harness_factory(UnifiedAgentLoop)
     except Exception as e:
-        logger.warning(f"Error wiring domain risk ports at bootstrap: {e}")
+        logger.critical(f"Fatal error wiring domain risk ports at bootstrap (fail-closed): {e}")
+        raise
 
 
 def resolve_shared_risk_gate(
@@ -724,56 +738,13 @@ def resolve_shared_risk_gate(
 
         container.register("settings", load_settings())
 
+    if mt5_client is not None:
+        container.register("mt5_client", mt5_client)
+
     eff_settings = container.get("settings", {})
     ensure_risk_ports_registered(eff_settings)
 
-    from monika.application.scheduler.flash_crash_detector import FlashCrashDetector
-    from monika.domain.ports import RiskCollaborators, get_default_audit_ledger
-    from monika.domain.risk.risk_gate import RiskGate
-    from monika.domain.risk.risk_rule_plugin import ModularRiskRegistry
-    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
-
-    eff_mt5 = mt5_client if mt5_client is not None else container.get("mt5_client")
-    data_provider = container.get("risk_repository")
-    if data_provider is None:
-        data_provider = SqlAlchemyRiskRepository(settings=eff_settings)
-        container.register_instance("risk_repository", data_provider)
-
-    fc_det = container.get("flash_crash_detector")
-    if fc_det is None:
-        fc_det = FlashCrashDetector(settings=eff_settings, mt5_client=eff_mt5)
-        container.register_instance("flash_crash_detector", fc_det)
-
-    def _default_is_kill_switch_active() -> bool:
-        from monika.application.agent.estop import is_estop_active
-        from monika.core.paths import get_data_dir
-
-        return (get_data_dir() / "kill_switch.flag").exists() or is_estop_active()
-
-    def _clear_kill_switch_and_estop() -> None:
-        from monika.application.agent.estop import disarm_estop
-        from monika.core.paths import get_data_dir
-
-        flag_path = get_data_dir() / "kill_switch.flag"
-        if flag_path.exists():
-            flag_path.unlink(missing_ok=True)
-        disarm_estop()
-
-    collaborators = RiskCollaborators(
-        data_provider=data_provider,
-        broker_client=eff_mt5,
-        audit_ledger=get_default_audit_ledger(),
-    )
-    rg = RiskGate(
-        settings=eff_settings,
-        mt5_client=eff_mt5,
-        flash_crash_detector=fc_det,
-        data_provider=data_provider,
-        modular_risk_registry=ModularRiskRegistry.get_instance(),
-        collaborators=collaborators,
-        is_kill_switch_active=_default_is_kill_switch_active,
-        clear_kill_switch_callback=_clear_kill_switch_and_estop,
-    )
+    rg = _build_risk_gate(container)
     container.register_instance("risk_gate", rg)
     return rg
 

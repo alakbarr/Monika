@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
@@ -994,13 +995,16 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     try:
                         from monika.infrastructure.database.models import TechnicalIndicator, TradePlan, TradePlanLeg
 
-                        total_lots = sizing.recommended_lots
+                        from monika.domain.risk.position_math import round_lots_down
+
+                        raw_lots = float(sizing.recommended_lots or 0.0)
+                        total_lots = raw_lots if math.isfinite(raw_lots) and raw_lots > 0 else 0.0
                         if total_lots <= 0.01:
-                            probe_lots = round(total_lots, 2)
+                            probe_lots = round_lots_down(total_lots, 0.01)
                             runner_lots = 0.0
                         else:
-                            probe_lots = round(max(0.01, round(total_lots * 0.30, 2)), 2)
-                            runner_lots = round(max(0.0, round(total_lots - probe_lots, 2)), 2)
+                            probe_lots = round_lots_down(max(0.01, total_lots * 0.30), 0.01)
+                            runner_lots = round_lots_down(max(0.0, total_lots - probe_lots), 0.01)
 
                         atr_val = None
                         atr_row = (

@@ -83,13 +83,19 @@ class TradingService:
             cls._order_lock = asyncio.Lock()
         return cls._order_lock
 
+    _ephemeral_secret: Optional[bytes] = None
+
     @classmethod
     def _get_signing_key(cls, is_live: bool = False) -> bytes:
         secret = os.environ.get("MONIKA_ORDER_SIGNING_SECRET")
         if not secret:
             if is_live:
                 raise ValueError("MONIKA_ORDER_SIGNING_SECRET must be configured for live order execution.")
-            secret = "monika-internal-fortress-secret-key"
+            if cls._ephemeral_secret is None:
+                import secrets
+
+                cls._ephemeral_secret = secrets.token_bytes(32)
+            return cls._ephemeral_secret
         return secret.encode("utf-8")
 
     @classmethod
@@ -102,6 +108,7 @@ class TradingService:
         price: Optional[float] = None,
         stop_loss: Optional[float] = None,
         take_profit: Optional[float] = None,
+        is_live: bool = False,
     ) -> str:
         """Generate HMAC-SHA256 signature bound to full 7-tuple order parameters."""
         components = [
@@ -114,7 +121,7 @@ class TradingService:
             "" if take_profit is None else str(take_profit),
         ]
         payload = ":".join(components).encode()
-        key = cls._get_signing_key(is_live=False)
+        key = cls._get_signing_key(is_live=is_live)
         return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
     @classmethod
@@ -193,7 +200,14 @@ class TradingService:
         margin_est = (entry_price * volume * contract_size) / 100.0  # Standard 1:100 leverage estimate
 
         token = cls.generate_preview_token(
-            sym, act, volume, expires_at, price=entry_price, stop_loss=stop_loss, take_profit=take_profit
+            sym,
+            act,
+            volume,
+            expires_at,
+            price=entry_price,
+            stop_loss=stop_loss,
+            take_profit=take_profit,
+            is_live=not is_paper,
         )
 
         return OrderPreviewResult(

@@ -81,7 +81,40 @@ class ExecutionResult:
 
 _EXECUTED_ANALYSIS_IDS = {}
 _LAST_CLEANUP_TIME = time.time()
-_EXECUTION_LOCK = asyncio.Lock()
+
+
+class _LoopBoundLockProxy:
+    """Thread-safe and event-loop-safe proxy for asyncio.Lock."""
+
+    def __init__(self) -> None:
+        self._locks: dict[Optional[asyncio.AbstractEventLoop], asyncio.Lock] = {}
+
+    def _get_lock(self) -> asyncio.Lock:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop not in self._locks:
+            self._locks[loop] = asyncio.Lock()
+        return self._locks[loop]
+
+    async def acquire(self) -> bool:
+        return await self._get_lock().acquire()
+
+    def release(self) -> None:
+        self._get_lock().release()
+
+    def locked(self) -> bool:
+        return self._get_lock().locked()
+
+    async def __aenter__(self) -> Any:
+        return await self._get_lock().__aenter__()
+
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> Any:
+        return await self._get_lock().__aexit__(exc_type, exc_val, exc_tb)
+
+
+_EXECUTION_LOCK = _LoopBoundLockProxy()
 
 
 class AnalysisPrunerState:

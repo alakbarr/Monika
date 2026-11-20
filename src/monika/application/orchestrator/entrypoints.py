@@ -43,8 +43,10 @@ async def run_startup_checks(settings: dict) -> bool:
     Returns:
         True if all critical checks pass, False if agent should abort.
     """
+    from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
     db_url = os.getenv("DATABASE_URL", "")
-    is_paper = settings.get("paper_trading", {}).get("enabled", True)
+    is_paper = resolve_paper_trading_enabled(settings)
     if "sqlite" in db_url.lower() and not is_paper:
         logger.error(
             "[FAIL] SQLite detected. PostgreSQL is REQUIRED for live trading — partial unique indexes behave incorrectly on SQLite."
@@ -114,11 +116,24 @@ async def _amain() -> None:
     if not acquire_single_instance_lock():
         sys.exit(75)
 
+    # Parse CLI flags early before bootstrap so container knows dry_run mode
+    parser = argparse.ArgumentParser(description="Monika: Autonomous MT5 Trading Agent")
+    parser.add_argument("--dry-run", action="store_true", help="Run in dry-run mode (skip MT5 execution)")
+    args, _ = parser.parse_known_args()
+    if not getattr(args, "action", None):
+        setattr(args, "action", "execute")
+
     # Single composition root: bootstrap runtime and service container
     from monika.application.bootstrap import bootstrap_application
+    from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 
-    container = bootstrap_application()
+    overrides = {"dry_run": True} if args.dry_run else None
+    container = bootstrap_application(overrides=overrides)
     settings = container.settings
+
+    # Fail closed to dry_run if configured in settings
+    effective_dry_run = resolve_paper_trading_enabled(settings, dry_run=args.dry_run)
+    container.register("dry_run", effective_dry_run)
 
     # Configure Gemini Rate Limiter limits from settings
     from monika.infrastructure.llm.rate_limiting.gemini_rate_limiter import configure_from_settings
@@ -137,14 +152,7 @@ async def _amain() -> None:
         logger.critical("Critical startup check failed — aborting")
         sys.exit(1)
 
-    # Launch agent
-    parser = argparse.ArgumentParser(description="Monika: Autonomous MT5 Trading Agent")
-    parser.add_argument("--dry-run", action="store_true", help="Run in dry-run mode (skip MT5 execution)")
-    args = parser.parse_args()
-    if not getattr(args, "action", None):
-        setattr(args, "action", "execute")
-
-    agent = TradingAgent(settings, dry_run=args.dry_run, container=container)
+    agent = TradingAgent(settings, dry_run=effective_dry_run, container=container)
     try:
         await agent.start()
     finally:

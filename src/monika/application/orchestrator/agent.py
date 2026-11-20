@@ -105,15 +105,10 @@ class TradingAgent(AgentBuilderMixin, AgentRecoveryMixin, AgentMonitorsMixin, Ag
         dry_run: bool = False,
         container: Optional[Any] = None,
     ) -> None:
+        from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
         self.settings = settings
-        paper_cfg = self.settings.get("trading", {}).get("paper_trading", {})
-        if "enabled" in paper_cfg:
-            paper_enabled = bool(paper_cfg["enabled"])
-        elif "paper_trading" in self.settings:
-            paper_enabled = bool(self.settings.get("paper_trading", {}).get("enabled", True))
-        else:
-            paper_enabled = True
-        self.dry_run = dry_run or paper_enabled
+        self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
         self.shutdown_event = asyncio.Event()
         # Event to unblock position guards once startup position sync completes.
         self._recovery_complete = asyncio.Event()

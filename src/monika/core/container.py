@@ -40,6 +40,7 @@ class ServiceContainer:
         """Register an existing singleton instance."""
         with self._lock:
             self._services[name] = instance
+            self._factories.pop(name, None)
         logger.debug(f"[Container] Registered instance for '{name}'")
 
     register_instance = register
@@ -49,6 +50,7 @@ class ServiceContainer:
         """Register a lazy factory for a service."""
         with self._lock:
             self._factories[name] = factory
+            self._services.pop(name, None)
         logger.debug(f"[Container] Registered factory for '{name}'")
 
     def get(self, name: str, default: Any = None) -> Any:
@@ -134,6 +136,10 @@ class ServiceContainer:
     @property
     def plugin_manager(self) -> Any:
         return self.get("plugin_manager")
+
+    @property
+    def plugin_engine(self) -> Any:
+        return self.get("plugin_engine")
 
     _instance: Optional["ServiceContainer"] = None
     _instance_lock: threading.Lock = threading.Lock()

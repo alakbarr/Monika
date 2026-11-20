@@ -1192,6 +1192,52 @@ class RiskGate(
             rejection_reasons=[],
         )
 
+    async def check_slave_limits(
+        self,
+        account_id: str,
+        symbol: str,
+        volume: float,
+        slave_info: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
+        """Validate multi-account slave execution limits fail-closed."""
+        if self._kill_switch_callback and self._kill_switch_callback():
+            return False, "Kill switch is active"
+
+        if self.flash_crash_detector:
+            if hasattr(
+                self.flash_crash_detector, "is_symbol_quarantined"
+            ) and self.flash_crash_detector.is_symbol_quarantined(symbol):
+                return False, f"Symbol {symbol} is quarantined by FlashCrashDetector"
+            if hasattr(self.flash_crash_detector, "is_symbol_blocked") and self.flash_crash_detector.is_symbol_blocked(
+                symbol
+            ):
+                return False, f"Symbol {symbol} is quarantined by FlashCrashDetector"
+
+        try:
+            vol_f = float(volume)
+        except TypeError, ValueError:
+            return False, "Slave volume is non-numeric"
+
+        if not math.isfinite(vol_f) or vol_f <= 0.0:
+            return False, f"Slave volume {vol_f} is non-positive or NaN"
+
+        if vol_f > 100.0:
+            return False, f"Slave volume {vol_f} exceeds hard safety cap of 100.0 lots"
+
+        if slave_info:
+            free_margin = (
+                slave_info.get("free_margin") if "free_margin" in slave_info else slave_info.get("margin_free")
+            )
+            if free_margin is not None:
+                try:
+                    fm_f = float(free_margin)
+                    if not math.isfinite(fm_f) or fm_f <= 0.0:
+                        return False, f"Slave account {account_id} has non-positive free margin: {fm_f}"
+                except TypeError, ValueError:
+                    return False, "Slave free_margin is unparseable"
+
+        return True, "Slave limits passed"
+
     # Backward compatibility aliases
     check = evaluate
     check_proposal = evaluate_proposal

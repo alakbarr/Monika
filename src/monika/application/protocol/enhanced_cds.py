@@ -79,14 +79,14 @@ async def compute_spatial_cds(
     )
 
     if len(bars) < 5:
-        return 0.0
+        return 1.0
 
     bars = list(reversed(bars))
     first_close = bars[0].close
     last_close = bars[-1].close
 
     if not first_close or first_close <= 0 or not last_close or last_close <= 0:
-        return 0.0
+        return 1.0
 
     pct_change = (last_close - first_close) / first_close
 
@@ -240,7 +240,7 @@ async def compute_temporal_cds(
                 timestamps["vix"] = float(days_behind * 24.0)
 
     if len(timestamps) < 2:
-        return 0.0
+        return 1.0
 
     ages = list(timestamps.values())
     max_age = max(ages)

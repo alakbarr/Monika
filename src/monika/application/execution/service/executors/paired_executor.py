@@ -83,9 +83,26 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
             if not math.isfinite(candidate_pt) or candidate_pt <= 0:
                 return {"success": False, "reason": "Paper trading requires positive initial_balance or account_equity"}
             equity = candidate_pt
+        from monika.application.execution.service.submission_gateway import OrderSubmissionGateway
+
+        estop_err = OrderSubmissionGateway.check_estop()
+        if estop_err:
+            return {"success": False, "reason": f"ESTOP active: {estop_err}"}
+
+        guard = getattr(self, "idempotency_guard", None)
+        acq_idem, idem_key, idem_err = await OrderSubmissionGateway.acquire_idempotency(
+            guard,
+            symbol=primary.symbol,
+            direction=primary.decision,
+            analysis_id=primary.id,
+        )
+        if not acq_idem:
+            return {"success": False, "reason": f"Idempotency blocked for primary: {idem_err}"}
+
         spread_risk = self.settings.get("trading", {}).get("risk", {}).get("risk_percent_per_trade", 1.0)
-        pair_lock_key = f"pair_{primary.symbol}_{hedge.symbol}"
-        async with transactional_advisory_lock(session, lock_key=pair_lock_key) as is_locked:
+        async with OrderSubmissionGateway.acquire_symbol_locks(
+            session, [primary.symbol, hedge.symbol], idem_guard=guard, idem_key=idem_key
+        ) as is_locked:
             if not is_locked:
                 return {"success": False, "reason": "Concurrent execution locked by another process/worker."}
 
@@ -301,15 +318,30 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                         )
                         result_primary = {"success": True, "ticket": dry_ticket_p, "price": p_price, "error": None}
                     else:
-                        result_primary = await self.mt5.place_order(
-                            primary.symbol,
-                            primary.decision,
-                            sizing_primary.recommended_lots,
-                            None,
-                            primary.stop_loss,
-                            primary.take_profit,
-                            comment=f"PAIR:{pair_group_id[:8]}:LEG1",
-                        )
+                        if effect_gate is not None:
+                            result_primary = await OrderSubmissionGateway.admit_broker_effect(
+                                effect_gate,
+                                lambda: self.mt5.place_order(
+                                    primary.symbol,
+                                    primary.decision,
+                                    sizing_primary.recommended_lots,
+                                    None,
+                                    primary.stop_loss,
+                                    primary.take_profit,
+                                    comment=f"PAIR:{pair_group_id[:8]}:LEG1",
+                                ),
+                                context_name=f"pair_l1_{order_primary.client_order_id}_{primary.symbol}",
+                            )
+                        else:
+                            result_primary = await self.mt5.place_order(
+                                primary.symbol,
+                                primary.decision,
+                                sizing_primary.recommended_lots,
+                                None,
+                                primary.stop_loss,
+                                primary.take_profit,
+                                comment=f"PAIR:{pair_group_id[:8]}:LEG1",
+                            )
             except AbortRequested as abort_err:
                 logger.warning(f"[EffectGate] Paired LEG1 blocked for {primary.symbol}: {abort_err}")
                 await self._transition_order_state(
@@ -403,15 +435,30 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                         )
                         result_hedge = {"success": True, "ticket": dry_ticket_h, "price": h_price, "error": None}
                     else:
-                        result_hedge = await self.mt5.place_order(
-                            hedge.symbol,
-                            hedge.decision,
-                            sizing_hedge.recommended_lots,
-                            None,
-                            hedge.stop_loss,
-                            hedge.take_profit,
-                            comment=f"PAIR:{pair_group_id[:8]}:LEG2",
-                        )
+                        if effect_gate is not None:
+                            result_hedge = await OrderSubmissionGateway.admit_broker_effect(
+                                effect_gate,
+                                lambda: self.mt5.place_order(
+                                    hedge.symbol,
+                                    hedge.decision,
+                                    sizing_hedge.recommended_lots,
+                                    None,
+                                    hedge.stop_loss,
+                                    hedge.take_profit,
+                                    comment=f"PAIR:{pair_group_id[:8]}:LEG2",
+                                ),
+                                context_name=f"pair_l2_{order_hedge.client_order_id}_{hedge.symbol}",
+                            )
+                        else:
+                            result_hedge = await self.mt5.place_order(
+                                hedge.symbol,
+                                hedge.decision,
+                                sizing_hedge.recommended_lots,
+                                None,
+                                hedge.stop_loss,
+                                hedge.take_profit,
+                                comment=f"PAIR:{pair_group_id[:8]}:LEG2",
+                            )
             except AbortRequested as abort_err:
                 logger.warning(f"[EffectGate] Paired LEG2 blocked for {hedge.symbol}: {abort_err}")
                 await self._transition_order_state(

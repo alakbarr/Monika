@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import math
 import re
 import time
 from datetime import datetime, timedelta, timezone
@@ -122,8 +123,33 @@ class EdgeStrategyRunner:
     async def _is_in_cooldown(self, session, strategy_id: str, symbol: str, now_ts: float) -> bool:
         """Cek cooldown sinyal menggunakan in-memory cache dengan fallback persistent ke database."""
         eff_cooldown = self.cooldown_seconds
-        # Dynamic Stoploss Guard: extend cooldown to 2x if consecutive stops >= 2
-        if self._consecutive_stops.get((strategy_id, symbol), 0) >= 2:
+        # Dynamic Stoploss Guard: inspect consecutive stops from recent closed positions in DB
+        key = (strategy_id, symbol)
+        if key not in self._consecutive_stops:
+            try:
+                from monika.infrastructure.database.models import Position
+
+                recent_closed = (
+                    await session.execute(
+                        select(Position.exit_reason, Position.pnl)
+                        .where(Position.symbol == symbol, Position.status == "closed")
+                        .order_by(Position.closed_at.desc())
+                        .limit(5)
+                    )
+                ).all()
+                stops = 0
+                for row in recent_closed:
+                    reason = str(row[0] or "").lower()
+                    pnl = float(row[1] or 0.0)
+                    if "sl" in reason or "stop" in reason or pnl < 0:
+                        stops += 1
+                    else:
+                        break
+                self._consecutive_stops[key] = stops
+            except Exception:
+                pass
+
+        if self._consecutive_stops.get(key, 0) >= 2:
             eff_cooldown = max(eff_cooldown * 2.0, 7200.0)
 
         last_sig_time = self._signal_cooldowns.get((strategy_id, symbol), 0.0)
@@ -633,7 +659,7 @@ class EdgeStrategyRunner:
                 from monika.application.analysis.calculators.intraday_level_optimizer import _get_atr
 
                 atr = await _get_atr(session, sig.symbol)
-                if atr <= 0:
+                if atr is None or not math.isfinite(float(atr)) or float(atr) <= 0:
                     logger.error(f"[{sig.strategy_id}] Invalid ATR for {sig.symbol}, cannot compute trend SL.")
                     return
 
@@ -670,20 +696,27 @@ class EdgeStrategyRunner:
                     sig.stop_loss = sig.stop_loss or (sig.entry_price + sl_dist)
                     sig.take_profit = sig.take_profit or (sig.entry_price - tp_dist)
 
-        if not sig.entry_price or not sig.stop_loss or not sig.take_profit:
-            logger.error(f"[{sig.strategy_id}] Failed to fully resolve entry/SL/TP for {sig.symbol}.")
-            return
+        for name, val in [
+            ("entry_price", sig.entry_price),
+            ("stop_loss", sig.stop_loss),
+            ("take_profit", sig.take_profit),
+        ]:
+            if val is None or not math.isfinite(float(val)) or float(val) <= 0:
+                logger.error(
+                    f"[{sig.strategy_id}] Failed to fully resolve valid finite entry/SL/TP for {sig.symbol} ({name}={val})."
+                )
+                return
 
         # Upstream R:R pre-filter check
         risk_cfg = (self.settings or {}).get("trading", {}).get("risk", {})
         min_rr = float(risk_cfg.get("min_rr_ratio", 1.5))
-        sl_dist = abs(sig.entry_price - sig.stop_loss)
-        tp_dist = abs(sig.take_profit - sig.entry_price)
-        if sl_dist <= 0:
+        sl_dist = abs(float(sig.entry_price) - float(sig.stop_loss))
+        tp_dist = abs(float(sig.take_profit) - float(sig.entry_price))
+        if not math.isfinite(sl_dist) or sl_dist <= 0 or not math.isfinite(tp_dist):
             logger.error(f"[{sig.strategy_id}] Invalid zero SL distance for {sig.symbol}. Aborting route.")
             return
         actual_rr = tp_dist / sl_dist
-        if actual_rr < min_rr:
+        if not math.isfinite(actual_rr) or actual_rr < min_rr:
             logger.info(
                 f"[{sig.strategy_id}] {sig.symbol} suppressed: R:R ratio {actual_rr:.2f} < minimum {min_rr:.2f} "
                 f"(Entry={sig.entry_price}, SL={sig.stop_loss}, TP={sig.take_profit})"
@@ -844,13 +877,20 @@ class EdgeStrategyRunner:
             )
             attach_quant_scorecard(analysis, scorecard)
             session.add(analysis)
+            import inspect
+
             try:
-                await session.commit()
+                if hasattr(session, "flush"):
+                    fl_res = session.flush()
+                    if inspect.isawaitable(fl_res):
+                        await fl_res
             except Exception as e:
-                await session.rollback()
-                logger.error(f"[{leg.strategy_id}] Failed to persist analysis for {leg.symbol}: {e}")
+                if hasattr(session, "rollback"):
+                    rb_res = session.rollback()
+                    if inspect.isawaitable(rb_res):
+                        await rb_res
+                logger.error(f"[{leg.strategy_id}] Failed to flush analysis for {leg.symbol}: {e}")
                 return None
-            await session.refresh(analysis)
 
             max_hold = getattr(leg, "max_hold_minutes", None)
             if max_hold is not None and max_hold > 0:
@@ -870,7 +910,6 @@ class EdgeStrategyRunner:
                         status="pending",
                     )
                 )
-                await session.commit()
 
             ttl_mins = getattr(leg, "ttl_minutes", None)
             if ttl_mins is not None and ttl_mins > 0:
@@ -889,29 +928,45 @@ class EdgeStrategyRunner:
                         status="pending",
                     )
                 )
-                await session.commit()
 
             return analysis
 
-        primary_analysis = await _materialize_leg(sig)
-        if not primary_analysis:
-            return
+        import inspect
 
-        sig_by_analysis_id: dict[int, EdgeSignal] = {primary_analysis.id: sig}
-        analyses_to_execute = [primary_analysis]
-        if sig.paired_leg:
-            hedge_analysis = await _materialize_leg(sig.paired_leg, is_hedge=True)
-            if not hedge_analysis:
-                logger.error(f"[{sig.strategy_id}] Failed to materialize hedge leg for {sig.symbol}. Aborting pair.")
-                primary_analysis.execution_status = "cancelled"
-                primary_analysis.execution_notes = "Aborted: hedge leg failed to materialize"
-                try:
-                    await session.commit()
-                except Exception:
-                    pass
+        try:
+            primary_analysis = await _materialize_leg(sig)
+            if not primary_analysis:
                 return
-            sig_by_analysis_id[hedge_analysis.id] = sig.paired_leg
-            analyses_to_execute.append(hedge_analysis)
+
+            sig_by_analysis_id: dict[int, EdgeSignal] = {primary_analysis.id: sig}
+            analyses_to_execute = [primary_analysis]
+            if sig.paired_leg:
+                hedge_analysis = await _materialize_leg(sig.paired_leg, is_hedge=True)
+                if not hedge_analysis:
+                    logger.error(
+                        f"[{sig.strategy_id}] Failed to materialize hedge leg for {sig.symbol}. Aborting pair."
+                    )
+                    if hasattr(session, "rollback"):
+                        rb_res = session.rollback()
+                        if inspect.isawaitable(rb_res):
+                            await rb_res
+                    return
+                sig_by_analysis_id[hedge_analysis.id] = sig.paired_leg
+                analyses_to_execute.append(hedge_analysis)
+
+            await session.commit()
+            if hasattr(session, "refresh"):
+                for ana in analyses_to_execute:
+                    ref_res = session.refresh(ana)
+                    if inspect.isawaitable(ref_res):
+                        await ref_res
+        except Exception as mat_err:
+            if hasattr(session, "rollback"):
+                rb_res = session.rollback()
+                if inspect.isawaitable(rb_res):
+                    await rb_res
+            logger.error(f"[{sig.strategy_id}] Atomized leg materialization failed: {mat_err}")
+            return
 
         # Evidence Store Gate: Unvalidated/Experimental Alphas blocked from live execution
         from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled

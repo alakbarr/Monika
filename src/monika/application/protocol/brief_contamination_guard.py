@@ -314,7 +314,9 @@ class BriefContaminationGuard:
                         )
                         risk_score += penalty
         except Exception as e:
-            logger.debug(f"BriefContaminationGuard: DXY check failed (non-fatal): {e}")
+            logger.warning(f"BriefContaminationGuard: DXY check failed: {e}")
+            issues.append(f"DXY check unavailable: {e}")
+            risk_score += 0.25
 
         # Check 4: VIX consistency
         try:
@@ -340,7 +342,9 @@ class BriefContaminationGuard:
                     )
                     risk_score += 0.20
         except Exception as e:
-            logger.debug(f"BriefContaminationGuard: VIX check failed (non-fatal): {e}")
+            logger.warning(f"BriefContaminationGuard: VIX check failed: {e}")
+            issues.append(f"VIX check unavailable: {e}")
+            risk_score += 0.25
 
         # Check 5: Brief confidence sanity
         if confidence < 0.40:
