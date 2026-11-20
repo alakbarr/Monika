@@ -24,28 +24,7 @@ from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveA
 from monika.infrastructure.brokers.mt5_client import MT5Client
 
 
-def get_session():
-    import sys
-
-    es = sys.modules.get("monika.application.execution.execution_service")
-    fn = getattr(es, "get_session", None) if es else None
-    if fn is not None:
-        return fn()
-    from monika.infrastructure.database.db import get_session as _real_get_session
-
-    return _real_get_session()
-
-
-def transactional_advisory_lock(*args, **kwargs):
-    import sys
-
-    es = sys.modules.get("monika.application.execution.execution_service")
-    fn = getattr(es, "transactional_advisory_lock", None) if es else None
-    if fn is not None:
-        return fn(*args, **kwargs)
-    from monika.infrastructure.database.db import transactional_advisory_lock as _real_lock
-
-    return _real_lock(*args, **kwargs)
+from monika.infrastructure.database.db import get_session, transactional_advisory_lock
 
 
 from monika.infrastructure.database.models import (

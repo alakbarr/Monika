@@ -92,3 +92,16 @@ source_modules =
     monika.infrastructure.database
 forbidden_modules =
     monika.infrastructure.notifications
+
+[importlinter:contract:10]
+name = Application Fase 6 Pure Subpackages Isolation
+type = forbidden
+source_modules =
+    monika.application.governance
+    monika.application.planning
+    monika.application.skills
+forbidden_modules =
+    monika.infrastructure
+    MetaTrader5
+    sqlite3
+    requests

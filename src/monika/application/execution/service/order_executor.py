@@ -31,28 +31,7 @@ from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 logger = logging.getLogger("TradingAgent.ExecutionService.OrderExecutor")
 
 
-def get_session():
-    import sys
-
-    es = sys.modules.get("monika.application.execution.execution_service")
-    fn = getattr(es, "get_session", None) if es else None
-    if fn is not None:
-        return fn()
-    from monika.infrastructure.database.db import get_session as _real_get_session
-
-    return _real_get_session()
-
-
-def transactional_advisory_lock(*args, **kwargs):
-    import sys
-
-    es = sys.modules.get("monika.application.execution.execution_service")
-    fn = getattr(es, "transactional_advisory_lock", None) if es else None
-    if fn is not None:
-        return fn(*args, **kwargs)
-    from monika.infrastructure.database.db import transactional_advisory_lock as _real_lock
-
-    return _real_lock(*args, **kwargs)
+from monika.infrastructure.database.db import get_session, transactional_advisory_lock
 
 
 @dataclass
@@ -112,25 +91,15 @@ class AnalysisPrunerState:
 
     @classmethod
     def get_last_cleanup_time(cls) -> float:
-        mod = sys.modules.get(__name__)
-        if mod and hasattr(mod, "_LAST_CLEANUP_TIME"):
-            return float(getattr(mod, "_LAST_CLEANUP_TIME"))
-        return cls.last_cleanup_time
+        return float(cls.last_cleanup_time)
 
     @classmethod
     def set_last_cleanup_time(cls, ts: float) -> None:
         cls.last_cleanup_time = ts
-        mod = sys.modules.get(__name__)
-        if mod:
-            setattr(mod, "_LAST_CLEANUP_TIME", ts)
 
     @classmethod
     def reset(cls) -> None:
-        now = time.time()
-        cls.last_cleanup_time = now
-        mod = sys.modules.get(__name__)
-        if mod:
-            setattr(mod, "_LAST_CLEANUP_TIME", now)
+        cls.last_cleanup_time = time.time()
 
 
 def _prune_executed_analysis_ids(ttl_seconds: float = 86400.0) -> None:

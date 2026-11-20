@@ -382,16 +382,20 @@ def compose_system_prompt(
 
     if max_tokens:
         try:
-            from monika.infrastructure.llm.prompt_compressor import estimate_tokens
 
-            current = estimate_tokens(composed)
+            def _estimate_tokens(text: str) -> int:
+                return max(1, len(text) // 4) if text else 0
+
+            def _truncate_to_budget(text: str, budget: int) -> str:
+                max_chars = max(0, int(budget) * 4)
+                return text[:max_chars] if len(text) > max_chars else text
+
+            current = _estimate_tokens(composed)
             if current > max_tokens:
-                # Jika over-budget, coba pangkas performance_notes opsional terlebih dahulu
                 if "performance_notes" in skill_names or "performance notes" in composed.lower():
                     logger.warning(
                         f"Skill composition {current} tok exceeds budget {max_tokens}. Pruning optional performance notes to preserve core rules."
                     )
-                    # Buang catatan performa opsional
                     lines = composed.split(separator)
                     filtered = [
                         l
@@ -399,18 +403,16 @@ def compose_system_prompt(
                         if "performance_notes" not in l.lower() and "historical execution notes" not in l.lower()
                     ]
                     composed = separator.join(filtered)
-                    current = estimate_tokens(composed)
+                    current = _estimate_tokens(composed)
                 if current > max_tokens:
-                    from monika.infrastructure.llm.prompt_compressor import truncate_to_budget
-
                     if sandwich_bottom_anchor:
-                        anchor_tokens = estimate_tokens(sandwich_bottom_anchor)
+                        anchor_tokens = _estimate_tokens(sandwich_bottom_anchor)
                         body_budget = max(500, max_tokens - anchor_tokens - 50)
                         composed = (
-                            truncate_to_budget(composed, body_budget) + separator + sandwich_bottom_anchor.strip()
+                            _truncate_to_budget(composed, body_budget) + separator + sandwich_bottom_anchor.strip()
                         )
                     else:
-                        composed = truncate_to_budget(composed, max_tokens)
+                        composed = _truncate_to_budget(composed, max_tokens)
         except Exception as e:
             logger.debug(f"Max tokens enforcement non-fatal: {e}")
 

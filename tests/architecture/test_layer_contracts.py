@@ -279,6 +279,52 @@ def test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts():
     assert not violations, "Infrastructure hygiene/layer smuggling violations:\n" + "\n".join(violations)
 
 
+def test_application_fase6_architecture_guards():
+    """Verify Fase 6 application/ invariants: no interface smuggling, no sys.modules hacks, no mock-sniffing, no leaked runtime dirs."""
+    app_root = _SRC_ROOT / "application"
+    assert app_root.is_dir(), f"Missing application directory: {app_root}"
+
+    violations: list[str] = []
+    for sub in ("data", "logs"):
+        leaked_dir = app_root / sub
+        if leaked_dir.exists():
+            leaked_files = [p.relative_to(app_root).as_posix() for p in leaked_dir.rglob("*") if p.is_file()]
+            if leaked_files:
+                violations.append(f"Leaked runtime artifacts inside application/{sub}: {leaked_files}")
+
+    for py_file in sorted(app_root.rglob("*.py")):
+        rel = py_file.relative_to(app_root).as_posix()
+        src_text = py_file.read_text(encoding="utf-8", errors="replace")
+        tree = ast.parse(src_text, filename=str(py_file))
+
+        if rel in (
+            "main.py",
+            "execution/service/order_executor.py",
+            "execution/service/position_synchronizer.py",
+            "execution/service/risk_evaluator.py",
+            "execution/service/emergency_manager.py",
+        ):
+            if "sys.modules[" in src_text or "sys.modules.get(" in src_text:
+                violations.append(f"{rel}: forbidden sys.modules lookup/proxy hack")
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                func = node.func
+                is_import_module = isinstance(func, ast.Attribute) and func.attr == "import_module"
+                is_dunder_import = isinstance(func, ast.Name) and func.id == "__import__"
+                if (is_import_module or is_dunder_import) and node.args:
+                    arg0 = node.args[0]
+                    if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
+                        if arg0.value.startswith("monika.interfaces"):
+                            violations.append(f"{rel}:{node.lineno} dynamic interface smuggling '{arg0.value}'")
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if node.value in ("_mock_name", "MagicMock"):
+                    if rel.startswith(("orchestrator/", "scheduler/", "execution/", "plugins/", "skills/")):
+                        violations.append(f"{rel}:{node.lineno} forbidden mock-sniffing literal {node.value!r}")
+
+    assert not violations, "Application Fase 6 architecture guard violations:\n" + "\n".join(violations)
+
+
 def _run_ast_guards() -> int:
     """Standalone CLI entrypoint for fast CI lint job (no pytest required)."""
     checks = (
@@ -288,6 +334,7 @@ def _run_ast_guards() -> int:
         test_domain_has_no_mock_detection,
         test_domain_risk_financial_math_hygiene,
         test_infrastructure_has_no_smuggling_mock_hacks_or_runtime_artifacts,
+        test_application_fase6_architecture_guards,
     )
     failed = 0
     for check in checks:
