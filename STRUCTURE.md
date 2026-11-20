@@ -50,6 +50,7 @@ Monika/
 │       │   │   │   ├── turn_deliverables.py
 │       │   │   │   ├── turn_failure_diagnostics.py
 │       │   │   │   ├── turn_journal.py
+│       │   │   │   ├── turn_liveness.py
 │       │   │   │   ├── turn_stop_auditor.py
 │       │   │   │   ├── turn_tool_pipeline.py
 │       │   │   │   ├── unified_agent_loop.py
@@ -1417,6 +1418,7 @@ Monika/
 │       │   │   ├── notifier.py
 │       │   │   ├── repository.py
 │       │   │   ├── risk_ports.py
+│       │   │   ├── sandbox_port.py
 │       │   │   └── unit_of_work.py
 │       │   ├── risk/
 │       │   │   ├── evaluators/
@@ -3405,4 +3407,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 322 | **Total Tracked Files**: 3053
+**Total Tracked Directories**: 322 | **Total Tracked Files**: 3055

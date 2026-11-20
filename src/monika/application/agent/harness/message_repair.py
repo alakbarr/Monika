@@ -380,9 +380,59 @@ def transform_messages_for_target_model(
     return transformed
 
 
+# ==============================================================================
+# MoA Message Alternation & Repair Facade
+# ==============================================================================
+
+
+def destination_key(runtime: Dict[str, Any]) -> tuple[str, str]:
+    """
+    (route, model) identity of an LLM destination.
+    Uses base_url when specified, else provider slug, paired with model name.
+    """
+    route = str(runtime.get("base_url") or runtime.get("provider") or "").strip().rstrip("/")
+    model = str(runtime.get("model") or "").strip()
+    return route, model
+
+
+def is_role_alternation_rejection(exc: Exception, runtime: Dict[str, Any] | None = None) -> bool:
+    """
+    Returns True if an exception message indicates an API error caused by non-alternating roles.
+    """
+    msg = str(exc).lower()
+    alternation_signals = (
+        "roles must alternate",
+        "consecutive",
+        "alternating",
+        "user turn must be followed",
+        "role_alternation",
+        "incorrect role order",
+        "two consecutive user messages",
+        "two consecutive assistant messages",
+    )
+    return any(sig in msg for sig in alternation_signals)
+
+
+def merge_same_role_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Returns a new list with adjacent same-role messages merged into one.
+    Preserves original objects if no consecutive same-role messages exist.
+    """
+    return repair_message_history(messages)
+
+
+def repair_alternating_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Alias for repair_message_history to repair conversation flows."""
+    return repair_message_history(messages)
+
+
 __all__ = [
+    "TOOL_NOT_STARTED_MSG",
+    "TOOL_OUTCOME_UNKNOWN_MSG",
+    "destination_key",
+    "is_role_alternation_rejection",
+    "merge_same_role_messages",
+    "repair_alternating_messages",
     "repair_message_history",
     "transform_messages_for_target_model",
-    "TOOL_OUTCOME_UNKNOWN_MSG",
-    "TOOL_NOT_STARTED_MSG",
 ]

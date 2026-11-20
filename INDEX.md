@@ -3728,6 +3728,22 @@
   - `register_audit_ledger(factory: Any) -> None`: Register cryptographic audit ledger factory or instance from infrastructure layer.
   - `get_default_audit_ledger() -> Any`: Resolve default AuditLedgerPort instance or None.
 
+#### `sandbox_port.py` - *Domain Port Protocols for Sandboxed Container & Runtime Execution.*
+- **Path**: [`src/monika/domain/ports/sandbox_port.py`](src/monika/domain/ports/sandbox_port.py)
+- **Classes**:
+  - `class ContainerSandboxPort(Protocol)`: Protocol for containerized execution sandboxes (e.g. Docker, Podman).
+    - `is_available() -> bool` - *Return True if the container daemon/runtime is available.*
+    - `async aexecute(command: str) -> Any` - *Asynchronously execute a command inside the container sandbox.*
+    - `async get_or_create_session_container(session_id: str) -> Optional[str]` - *Ensure a session-scoped persistent container exists.*
+    - `async stop_session_container(session_id: str) -> None` - *Stop and tear down the container for a session.*
+    - `async aclose() -> None` - *Gracefully release all container resources.*
+    - `close() -> None` - *Synchronously release resources during process shutdown.*
+  - `class SandboxRuntimePort(Protocol)`: Protocol for abstract runtime execution environments.
+    - `is_available() -> bool` - *Return True if the runtime environment is operational.*
+    - `async run_command(command: str, cwd: Optional[str], timeout_seconds: float, ...) -> Any` - *Execute a shell command inside the sandbox.*
+    - `async run_python_code(code: str, timeout_seconds: float, session_id: Optional[str]) -> Any` - *Execute Python code inside the sandbox.*
+    - `async aclose() -> None` - *Asynchronously close sandbox resources.*
+
 #### `unit_of_work.py` - *Domain Unit of Work Port.*
 - **Path**: [`src/monika/domain/ports/unit_of_work.py`](src/monika/domain/ports/unit_of_work.py)
 - **Classes**:
@@ -4164,10 +4180,6 @@
 
 #### `moa_alternation.py` - *Reactive same-role message alternation merger for MoA and multi-turn LLM requests.*
 - **Path**: [`src/monika/application/agent/moa_alternation.py`](src/monika/application/agent/moa_alternation.py)
-- **Top-Level Functions**:
-  - `destination_key(runtime: Dict[str, Any]) -> Tuple[str, str]`: (route, model) identity of an LLM destination.
-  - `merge_same_role_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Returns a new list with adjacent same-role messages merged into one.
-  - `is_role_alternation_rejection(exc: Exception, runtime: Dict[str, Any] | None) -> bool`: Returns True if an exception message indicates an API error caused by non-alternating roles.
 
 #### `moa_loop.py` - *Mixture-of-Agents (MoA) Runtime & Modern Reasoning Orchestrator.*
 - **Path**: [`src/monika/application/agent/moa_loop.py`](src/monika/application/agent/moa_loop.py)
@@ -4293,8 +4305,6 @@
 
 #### `thinking_timeout_guidance.py` - *Reasoning Model Timeout Diagnostic & Mitigation Guidance.*
 - **Path**: [`src/monika/application/agent/thinking_timeout_guidance.py`](src/monika/application/agent/thinking_timeout_guidance.py)
-- **Top-Level Functions**:
-  - `detect_thinking_timeout(error_message: str, model_name: Optional[str], elapsed_seconds: Optional[float]) -> Tuple[bool, Optional[str]]`: Evaluates whether an API disconnection was caused by proxy idle timeout
 
 #### `three_part_context_compressor.py` - *Three-Part Context Compressor & Dual-Tier Compaction Engine.*
 - **Path**: [`src/monika/application/agent/three_part_context_compressor.py`](src/monika/application/agent/three_part_context_compressor.py)
@@ -4344,36 +4354,9 @@
 
 #### `turn_phase_machine.py` - *Turn Phase State Machine & Iteration Budget Controller.*
 - **Path**: [`src/monika/application/agent/turn_phase_machine.py`](src/monika/application/agent/turn_phase_machine.py)
-- **Classes**:
-  - `class TurnVerdict(str, enum.Enum)`: Execution directives returned by each phase step.
-  - `class TurnPhase(str, enum.Enum)`: Canonical sequence of turn execution phases.
-  - `class IterationBudget`: Manages turn iteration quota with child inheritance and programmatic refunds.
-    - `can_proceed() -> bool` - *Returns True if budget has remaining iterations.*
-    - `consume() -> int` - *Consumes one iteration unit and increments counter.*
-    - `refund(count: int) -> None` - *Refunds iteration quota (e.g. when tool call was purely internal code execution*
-    - `derive_child(max_child_iterations: Optional[int]) -> 'IterationBudget'` - *Derives an isolated sub-budget for a child or delegated subagent.*
-  - `class TurnState`: Carries mutable context and telemetry across all turn phases.
-  - `class TurnPhaseMachine`: Orchestrates the lifecycle of a single or multi-turn agent interaction
-    - `__init__(budget: Optional[IterationBudget], prepare_handler: Optional[PhaseHandler], assemble_handler: Optional[PhaseHandler], ...)`
-    - `async run_turn_async(state: TurnState) -> TurnState` - *Asynchronously executes iterations through the phase machine until a termination*
-    - `run_turn(state: TurnState) -> TurnState` - *Synchronous execution entrypoint (delegates to async runner if inside event loop or executes sync).*
 
 #### `turn_preflight_gate.py` - *Turn Preflight Gate & Wall-Clock Budget Wrap-Up Controller.*
 - **Path**: [`src/monika/application/agent/turn_preflight_gate.py`](src/monika/application/agent/turn_preflight_gate.py)
-- **Classes**:
-  - `class WallClockBudgetManager`: Tracks turn elapsed time and generates wrap-up notices to ensure timely response.
-    - `__init__(budget_seconds: float, wrapup_ratio: float)`
-    - `reset(budget_seconds: Optional[float])` - *Reset timer for a new turn.*
-    - `elapsed_seconds() -> float`
-    - `remaining_seconds() -> float`
-    - `is_expired() -> bool`
-    - `should_inject_wrapup() -> bool` - *True if budget >= wrapup_ratio (80%) and wrapup hasn't been injected yet.*
-    - `mark_wrapup_injected()` - *Mark wrapup as delivered so it is not duplicated.*
-    - `get_wrapup_notice() -> str`
-  - `class TurnPreflightGate`: Validates model capabilities, token pressure, and context floors before API calls.
-    - `validate_context_floor(context_window: int, estimated_required_tokens: int) -> Tuple[bool, str]` - *Validates whether the model's context window meets the minimal required floor.*
-    - `calculate_token_pressure(estimated_prompt_tokens: int, context_window: int) -> float` - *Returns token pressure ratio (0.0 - 1.0).*
-    - `compression_warrants_another_pass(tokens_before_compression: int, tokens_after_compression: int, min_reduction_ratio: float) -> bool` - *Detects insufficient compression progress to prevent infinite compression loops.*
 
 #### `turn_stop_gates.py` - *Turn Stop Verification Gates & Financial Risk Invariant Verification.*
 - **Path**: [`src/monika/application/agent/turn_stop_gates.py`](src/monika/application/agent/turn_stop_gates.py)
@@ -4388,13 +4371,6 @@
 
 #### `turn_tool_round.py` - *Turn Tool Round Coordinator & Persist-Before-Execute Invariant.*
 - **Path**: [`src/monika/application/agent/turn_tool_round.py`](src/monika/application/agent/turn_tool_round.py)
-- **Classes**:
-  - `class ToolCallSpec`: Normalized tool call specification.
-  - `class ToolRoundVerdict`: Result of a single tool-calling round.
-  - `class TurnToolRoundCoordinator`: Coordinates tool execution with strict persistence-before-execution guarantees.
-    - `__init__(persist_callback: Optional[Callable[[List[Dict[str, Any]]], Awaitable[bool]]], valid_tool_names: Optional[set[str]])`
-    - `normalize_tool_calls(raw_tool_calls: List[Any]) -> Tuple[List[ToolCallSpec], List[ToolCallSpec]]` - *Normalizes, parses JSON, and partitions tool calls into (valid_calls, invalid_calls).*
-    - `async execute_tool_round(raw_tool_calls: List[Any], tool_executor_fn: Callable[[str, Dict[str, Any]], Awaitable[Any]], assistant_turn_metadata: Optional[Dict[str, Any]]) -> ToolRoundVerdict` - *Executes one tool-calling round adhering to the Persist-Before-Execute invariant.*
 
 ### Folder: `src/monika/application/agent/chat` <a id="folder-srcmonikaapplicationagentchat"></a>
 
@@ -4616,6 +4592,10 @@
 - **Top-Level Functions**:
   - `repair_message_history(messages: List[Dict[str, Any]], close_unanswered: bool, executed_call_ids: Optional[Set[str]]) -> List[Dict[str, Any]]`: Enforces strict role alternation and tool-result pairing integrity across message sequences.
   - `transform_messages_for_target_model(messages: List[Dict[str, Any]], target_provider: str, target_model: str) -> List[Dict[str, Any]]`: Transforms assistant reasoning and signature blocks when failing over across providers/models.
+  - `destination_key(runtime: Dict[str, Any]) -> tuple[str, str]`: (route, model) identity of an LLM destination.
+  - `is_role_alternation_rejection(exc: Exception, runtime: Dict[str, Any] | None) -> bool`: Returns True if an exception message indicates an API error caused by non-alternating roles.
+  - `merge_same_role_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Returns a new list with adjacent same-role messages merged into one.
+  - `repair_alternating_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]`: Alias for repair_message_history to repair conversation flows.
 
 #### `physical_deliverable_gate.py` - *Physical Deliverables & State Verification Gate.*
 - **Path**: [`src/monika/application/agent/harness/physical_deliverable_gate.py`](src/monika/application/agent/harness/physical_deliverable_gate.py)
@@ -4834,6 +4814,11 @@
     - `from_guardrail_verdict(turn_number: int, tool_name: str, guard_name: str, ...) -> TurnFailureDiagnostic` - *Create a diagnostic when a tool call is blocked or suppressed by ToolGuardrailController.*
     - `from_stop_gate_rejection(turn_number: int, gate_name: str, reason: str, ...) -> TurnFailureDiagnostic` - *Create a diagnostic when a turn attempts to finish but is blocked by a stop gate.*
     - `from_slop_rejection(turn_number: int, violations: List[str], stage_name: str) -> TurnFailureDiagnostic` - *Create a diagnostic when final text or submission violates the Anti-Slop Quality Gate.*
+  - `class ThinkingTimeoutGuidance`: Diagnostic helper for detecting and mitigating extended thinking phase timeouts.
+    - `detect(error_message: str, model_name: Optional[str], elapsed_seconds: Optional[float]) -> Tuple[bool, Optional[str]]`
+    - `format_turn_timeout_context(model_name: str, elapsed_seconds: float, timeout_budget_seconds: float) -> str`
+- **Top-Level Functions**:
+  - `detect_thinking_timeout(error_message: str, model_name: Optional[str], elapsed_seconds: Optional[float]) -> Tuple[bool, Optional[str]]`: Evaluates whether an API disconnection was caused by proxy idle timeout
 
 #### `turn_journal.py` - *Event-Sourced Turn Journal & Anti-Orphan Crash Recovery.*
 - **Path**: [`src/monika/application/agent/harness/turn_journal.py`](src/monika/application/agent/harness/turn_journal.py)
@@ -4852,6 +4837,18 @@
     - `close() -> None` - *Close database connection.*
 - **Top-Level Functions**:
   - `get_turn_journal(db_path: Optional[str | Path]) -> TurnJournal`: Get or initialize process singleton TurnJournal.
+
+#### `turn_liveness.py` - *Turn Liveness Sentinel & Activity Deadlock Watchdog.*
+- **Path**: [`src/monika/application/agent/harness/turn_liveness.py`](src/monika/application/agent/harness/turn_liveness.py)
+- **Classes**:
+  - `class TurnLivenessWatchdog`: Guards a running turn against unhandled hangs, deadlocked background tasks,
+    - `__init__(turn_id: str, timeout_seconds: float, stall_timeout_seconds: float, ...)`
+    - `set_task_to_cancel(task: asyncio.Task[Any]) -> None` - *Attach or update the task to be aborted on deadlock.*
+    - `generation() -> int` - *Current generation progress counter.*
+    - `advance_generation(count: int) -> int` - *Advance the generation counter when tokens or chunks arrive.*
+    - `record_activity(step_name: str, chunk_len: int) -> None` - *Updates activity timestamp and generation counter to postpone hang triggers.*
+    - `start() -> None` - *Starts background liveness inspection.*
+    - `stop() -> None` - *Stops the liveness monitor.*
 
 #### `turn_stop_auditor.py` - *File: src/monika/application/agent/harness/turn_stop_auditor.py*
 - **Path**: [`src/monika/application/agent/harness/turn_stop_auditor.py`](src/monika/application/agent/harness/turn_stop_auditor.py)
