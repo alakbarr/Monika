@@ -254,9 +254,16 @@ async def test_parallel_tool_execution_bounded_latency() -> None:
 
     mock_client = MockLLMClient([step1_resp, step2_resp])
 
+    active_calls = 0
+    max_concurrent_calls = 0
+
     async def mock_executor(name: str, args: dict) -> dict:
-        # Each call takes 100ms
-        await asyncio.sleep(0.10)
+        nonlocal active_calls, max_concurrent_calls
+        active_calls += 1
+        max_concurrent_calls = max(max_concurrent_calls, active_calls)
+        # Each call takes 50ms
+        await asyncio.sleep(0.05)
+        active_calls -= 1
         return {"content": f"data of {args.get('path')}"}
 
     loop = UnifiedAgentLoop(
@@ -276,7 +283,8 @@ async def test_parallel_tool_execution_bounded_latency() -> None:
 
     assert result.success is True
     assert result.tool_calls_made == 4
-    # 4 parallel calls with 100ms sleep should complete in ~100-250ms, NOT sequentially in 400ms+
+    assert max_concurrent_calls == 4
+    # 4 parallel calls with 50ms sleep should complete in ~50-150ms, well below 350ms
     assert elapsed < 0.35
 
 

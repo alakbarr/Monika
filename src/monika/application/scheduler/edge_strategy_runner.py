@@ -130,17 +130,21 @@ class EdgeStrategyRunner:
                 from monika.infrastructure.database.models import Position
 
                 recent_closed = (
-                    await session.execute(
-                        select(Position.exit_reason, Position.pnl)
-                        .where(Position.symbol == symbol, Position.status == "closed")
-                        .order_by(Position.closed_at.desc())
-                        .limit(5)
+                    (
+                        await session.execute(
+                            select(Position)
+                            .where(Position.symbol == symbol, Position.status == "closed")
+                            .order_by(Position.closed_at.desc())
+                            .limit(5)
+                        )
                     )
-                ).all()
+                    .scalars()
+                    .all()
+                )
                 stops = 0
-                for row in recent_closed:
-                    reason = str(row[0] or "").lower()
-                    pnl = float(row[1] or 0.0)
+                for pos in recent_closed:
+                    reason = str(pos.exit_reason or "").lower()
+                    pnl = float(pos.pnl or 0.0)
                     if "sl" in reason or "stop" in reason or pnl < 0:
                         stops += 1
                     else:
@@ -712,6 +716,8 @@ class EdgeStrategyRunner:
                 return
 
         # Upstream R:R pre-filter check
+        if sig.entry_price is None or sig.stop_loss is None or sig.take_profit is None:
+            return
         risk_cfg = (self.settings or {}).get("trading", {}).get("risk", {})
         min_rr = float(risk_cfg.get("min_rr_ratio", 1.5))
         sl_dist = abs(float(sig.entry_price) - float(sig.stop_loss))

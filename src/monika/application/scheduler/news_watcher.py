@@ -1049,15 +1049,9 @@ class NewsWatcher:
                 f"Breaking news settling window target: {target_settle.strftime('%H:%M:%S UTC')} "
                 f"(waiting {remaining_wait / 60:.1f}min)..."
             )
-            stop_evt = getattr(self, "_stop_event", None)
-            if stop_evt is not None:
-                try:
-                    await asyncio.wait_for(stop_evt.wait(), timeout=remaining_wait)
-                    return
-                except asyncio.TimeoutError:
-                    pass
-            else:
-                await asyncio.sleep(remaining_wait)
+            await asyncio.sleep(remaining_wait)
+            if getattr(self, "_stop_event", None) and self._stop_event.is_set():
+                return
 
         catalyst_summary = f"{high_items[0].title}: {high_items[0].summary}" if high_items else "Breaking news"
         affected_ccys = list(

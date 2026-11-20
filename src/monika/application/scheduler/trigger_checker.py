@@ -1134,7 +1134,7 @@ class TriggerChecker:
         raw_threshold = condition.get("threshold")
         direction = condition.get("direction")  # "above" or "below"
 
-        if not all([indicator_name, symbol, direction]) or raw_threshold is None:
+        if not indicator_name or not symbol or not direction or raw_threshold is None:
             return "invalid"
 
         try:

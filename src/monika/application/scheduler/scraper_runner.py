@@ -24,12 +24,12 @@ logger = logging.getLogger("TradingAgent.ScraperRunner")
 
 
 DEFAULT_SCRAPER_TIMEOUTS: dict[str, float] = {
-    "calendar": 90.0,
-    "fedwatch": 60.0,
-    "tradingview": 60.0,
-    "kitco": 60.0,
-    "twitter": 60.0,
-    "rss": 30.0,
+    "calendar": 180.0,
+    "fedwatch": 120.0,
+    "tradingview": 90.0,
+    "kitco": 90.0,
+    "twitter": 120.0,
+    "rss": 60.0,
 }
 
 

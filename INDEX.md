@@ -10261,6 +10261,7 @@
     - `__init__(settings: dict, execution_service: Any, notifier: Any, ...)`
     - `set_breakeven_callback(callback: Any, mt5_client: Any) -> None` - *Bind a late-initialized breakeven SL/TP modifier callback without constructor cycles.*
     - `get_symbol_thresholds(symbol: str) -> tuple[float, float]` - *Mengembalikan (atr_multiplier, min_pct_move) untuk simbol tertentu.*
+    - `async get_latest_atr(session: AsyncSession, symbol: str) -> Optional[float]` - *Fetch latest H1 ATR_14 value for symbol from TechnicalIndicator table.*
     - `async load_persisted_blocks(session: AsyncSession) -> None` - *Memuat status karantina aktif dari database SystemConfig saat inisialisasi/restart.*
     - `is_symbol_blocked(symbol: str) -> bool` - *Mengecek apakah simbol sedang dalam status karantina flash crash.*
     - `record_tick(symbol: str, price: float, atr_h1: Optional[float], ...) -> bool` - *Record a tick in the 30-second sliding ring buffer (PRD FR-4.3).*

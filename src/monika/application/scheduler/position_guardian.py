@@ -43,6 +43,7 @@ class PositionGuardian:
         self.settings = settings
         self.execution_service = execution_service
         self.recovery_event: Optional[asyncio.Event] = recovery_event
+        self.mt5: Optional[Any] = None
         from monika.application.scheduler.position_state_cache import get_position_state_cache
 
         self.state_cache = state_cache or get_position_state_cache()
@@ -895,6 +896,20 @@ class PositionGuardian:
                     actions_taken.append({"symbol": position.symbol, "action": "defensive_sl_tighten", "sl": entry_px})
             except Exception as mod_err:
                 logger.warning(f"[PositionGuardian] Defensive SL tighten failed for {position.symbol}: {mod_err}")
+            return
+        elif self.mt5 is not None and hasattr(self.mt5, "modify_position"):
+            try:
+                res = await self.mt5.modify_position(
+                    position.mt5_ticket,
+                    sl=entry_px,
+                    tp=getattr(position, "tp", None),
+                )
+                if isinstance(res, dict) and res.get("success"):
+                    actions_taken.append({"symbol": position.symbol, "action": "defensive_sl_tighten", "sl": entry_px})
+            except Exception as mod_err:
+                logger.warning(
+                    f"[PositionGuardian] Defensive SL tighten via mt5 failed for {position.symbol}: {mod_err}"
+                )
             return
         logger.warning(
             f"[PositionGuardian] ExecutionService missing or lacks modify_position_sl_tp; "

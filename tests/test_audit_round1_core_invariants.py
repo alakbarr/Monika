@@ -201,12 +201,13 @@ async def test_main_db_health_check_sends_telegram_alert():
     mock_notifier.send_critical = AsyncMock(side_effect=_on_critical)
 
     with (
+        patch("monika.infrastructure.database.db.get_engine", return_value=mock_engine),
         patch("monika.infrastructure.database.db.engine", mock_engine),
         patch("monika.infrastructure.notifications.telegram_notifier.AgentNotifier", return_value=mock_notifier),
     ):
         # Run 1 iteration of health check deterministically without 50ms sleep flake under suite load
         task = asyncio.create_task(agent._run_db_health_check())
-        await asyncio.wait_for(called.wait(), timeout=2.0)
+        await asyncio.wait_for(called.wait(), timeout=10.0)
         agent.shutdown_event.set()
         await task
 

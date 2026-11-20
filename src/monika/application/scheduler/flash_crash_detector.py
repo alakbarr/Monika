@@ -97,6 +97,33 @@ class FlashCrashDetector:
             return atr_mult, min_pct
         return self.default_atr_multiplier, self.default_min_pct_move
 
+    async def get_latest_atr(self, session: AsyncSession, symbol: str) -> Optional[float]:
+        """Fetch latest H1 ATR_14 value for symbol from TechnicalIndicator table."""
+        try:
+            now = clock.now()
+            atr_row = (
+                await session.execute(
+                    select(TechnicalIndicator)
+                    .where(TechnicalIndicator.symbol == symbol)
+                    .where(TechnicalIndicator.timeframe == "H1")
+                    .where(TechnicalIndicator.indicator_name == "ATR_14")
+                    .where(TechnicalIndicator.timestamp <= now)
+                    .order_by(TechnicalIndicator.timestamp.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if not atr_row:
+                return None
+            try:
+                atr_data = json.loads(atr_row.value_json)
+                return float(atr_data.get("atr", atr_data)) if isinstance(atr_data, dict) else float(atr_data)
+            except Exception:
+                val_attr = getattr(atr_row, "value", None)
+                return float(val_attr) if val_attr is not None else None
+        except Exception as e:
+            logger.debug(f"Failed to query latest ATR for {symbol}: {e}")
+            return None
+
     async def load_persisted_blocks(self, session: AsyncSession) -> None:
         """Memuat status karantina aktif dari database SystemConfig saat inisialisasi/restart."""
         try:
@@ -205,28 +232,7 @@ class FlashCrashDetector:
         for symbol in symbols:
             try:
                 # 1. Ambil nilai ATR_14 H1 terbaru
-                atr_row = (
-                    await session.execute(
-                        select(TechnicalIndicator)
-                        .where(TechnicalIndicator.symbol == symbol)
-                        .where(TechnicalIndicator.timeframe == "H1")
-                        .where(TechnicalIndicator.indicator_name == "ATR_14")
-                        .where(TechnicalIndicator.timestamp <= now)
-                        .order_by(TechnicalIndicator.timestamp.desc())
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-
-                if not atr_row:
-                    continue
-
-                try:
-                    atr_data = json.loads(atr_row.value_json)
-                    atr_h1 = float(atr_data.get("atr", atr_data)) if isinstance(atr_data, dict) else float(atr_data)
-                except Exception:
-                    val_attr = getattr(atr_row, "value", None)
-                    atr_h1 = float(val_attr) if val_attr is not None else None
-
+                atr_h1 = await self.get_latest_atr(session, symbol)
                 if not atr_h1 or atr_h1 <= 0:
                     continue
 
@@ -435,10 +441,13 @@ class FlashCrashDetector:
                 if current_price is None and pos_curr_price is not None:
                     current_price = pos_curr_price
 
-                try:
-                    current_price = float(current_price) if current_price is not None else None
-                except TypeError, ValueError:
-                    current_price = None
+                parsed_price: Optional[float] = None
+                if isinstance(current_price, (int, float, str)):
+                    try:
+                        parsed_price = float(current_price)
+                    except ValueError, TypeError:
+                        parsed_price = None
+                current_price = parsed_price
 
                 should_tighten = False
                 new_sl: Optional[float] = None
