@@ -214,7 +214,7 @@ async def get_market_structure_levels(
 
             engine = TimesFMEngine()
             fc = await engine.get_latest_forecast(session, sym, timeframe=timeframe.upper())
-            if fc and isinstance(fc, dict):
+            if fc and isinstance(fc, dict) and not fc.get("is_fallback", False):
                 timesfm_cone = {
                     "generated_at": fc.get("generated_at"),
                     "quantiles": fc.get("quantiles", {}),
@@ -590,7 +590,7 @@ async def get_chart_workspace(
 
         engine = TimesFMEngine()
         fc = await engine.get_latest_forecast(session, sym, timeframe=tf)
-        if fc and isinstance(fc, dict):
+        if fc and isinstance(fc, dict) and not fc.get("is_fallback", False):
             timesfm_cone = {
                 "generated_at": fc.get("generated_at"),
                 "quantiles": fc.get("quantiles", {}),

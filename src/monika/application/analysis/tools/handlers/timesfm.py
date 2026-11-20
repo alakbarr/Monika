@@ -70,7 +70,7 @@ async def handle_get_timesfm_forecast(
         engine = TimesFMEngine(effective_settings)
         forecast = await engine.get_or_generate_forecast(effective_session, symbol=sym, timeframe=tf, horizon=hs)
 
-        if not forecast:
+        if not forecast or forecast.get("is_fallback", False):
             return {
                 "symbol": sym,
                 "timeframe": tf,

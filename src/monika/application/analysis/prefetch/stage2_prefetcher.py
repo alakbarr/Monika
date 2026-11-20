@@ -658,7 +658,7 @@ class Stage2DataBundler:
             tfm_fc = await tfm_engine.get_latest_forecast(
                 self.executor.session, symbol, timeframe="H1", max_age_hours=8.0
             )
-            if tfm_fc:
+            if tfm_fc and not tfm_fc.get("is_fallback", False):
                 data["timesfm_forecast"] = tfm_fc
         except Exception as e:
             fetch_errors.append(self._format_fetch_error("timesfm_forecast", e))

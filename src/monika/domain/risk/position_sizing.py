@@ -496,9 +496,9 @@ class PositionSizer:
                     if provider
                     else None
                 )
-                if isinstance(tfm_fc, dict) and tfm_fc:
+                if isinstance(tfm_fc, dict) and tfm_fc and not tfm_fc.get("is_fallback", False):
                     vol_ratio = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
-                    if vol_ratio >= 1.40:
+                    if math.isfinite(vol_ratio) and vol_ratio >= 1.40:
                         risk_pct *= 0.75
                         logger.info(
                             f"[{symbol}] TimesFM high dispersion tail-risk reduction applied: 0.75x (expansion_ratio={vol_ratio:.2f})"

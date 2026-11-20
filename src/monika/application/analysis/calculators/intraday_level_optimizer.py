@@ -252,7 +252,7 @@ async def compute_optimal_levels(
 
     q10_target = None
     q90_target = None
-    if tfm_forecast and "quantiles" in tfm_forecast:
+    if tfm_forecast and not tfm_forecast.get("is_fallback", False) and "quantiles" in tfm_forecast:
         q_dict = tfm_forecast["quantiles"]
         if "q10" in q_dict and q_dict["q10"]:
             q10_target = float(q_dict["q10"][-1])

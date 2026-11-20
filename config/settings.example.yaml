@@ -281,6 +281,7 @@ trading:
     context_length: 512
     horizon_hours: 24
     cache_ttl_hours: 8.0
+    allow_statistical_fallback: false
     multivariate_covariates:
       - DXY
       - US10Y

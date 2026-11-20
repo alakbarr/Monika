@@ -819,7 +819,7 @@ class SignalArbitrator:
 
                     tfm_engine = TimesFMEngine(self.settings)
                     tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
-                    if tfm_fc:
+                    if tfm_fc and not tfm_fc.get("is_fallback", False):
                         raw_skew = tfm_fc.get("quantile_skew", 0.0)
                 except Exception as tfm_err:
                     logger.debug(f"[{symbol}] TimesFM lookup in arbitrator failed (non-fatal): {tfm_err}")

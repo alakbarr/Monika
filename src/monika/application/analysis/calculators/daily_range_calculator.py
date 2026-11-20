@@ -175,7 +175,7 @@ async def compute_daily_range_context(
     except Exception as tfm_err:
         logger.debug(f"[{symbol}] TimesFM forecast lookup failed (non-fatal): {tfm_err}")
 
-    if timesfm_data and timesfm_data.get("expected_range", 0) > 0:
+    if timesfm_data and not timesfm_data.get("is_fallback", False) and timesfm_data.get("expected_range", 0) > 0:
         tfm_range = float(timesfm_data["expected_range"])
         tfm_ratio = float(timesfm_data.get("volatility_expansion_ratio", 1.0))
         # Blend empirical ADR with forward-looking TimesFM expected range (60% ADR, 40% TimesFM)

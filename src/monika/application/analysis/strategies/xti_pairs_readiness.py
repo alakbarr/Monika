@@ -183,7 +183,7 @@ class XTIPairsReadiness(EdgeStrategy):
 
             tfm_engine = TimesFMEngine(settings)
             xti_fc = await tfm_engine.get_latest_forecast(session, "XTIUSD", timeframe="H1", max_age_hours=8.0)
-            if xti_fc:
+            if xti_fc and not xti_fc.get("is_fallback", False):
                 tfm_skew = float(xti_fc.get("quantile_skew", 0.0))
                 tfm_meta["timesfm_skew"] = tfm_skew
                 tfm_meta["timesfm_expected_range"] = xti_fc.get("expected_range")

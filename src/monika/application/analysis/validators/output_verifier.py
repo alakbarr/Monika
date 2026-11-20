@@ -456,7 +456,7 @@ class OutputVerifier:
 
                     tfm_engine = TimesFMEngine(settings)
                     tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
-                    if tfm_fc and "quantiles" in tfm_fc:
+                    if tfm_fc and not tfm_fc.get("is_fallback", False) and "quantiles" in tfm_fc:
                         q_dict = tfm_fc["quantiles"]
                         if decision == "buy" and "q90" in q_dict and q_dict["q90"]:
                             q90 = float(q_dict["q90"][-1])

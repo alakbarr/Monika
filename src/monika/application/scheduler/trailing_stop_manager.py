@@ -359,7 +359,7 @@ class TrailingStopManager:
 
                 tfm_engine = TimesFMEngine(self.settings)
                 tfm_fc = await tfm_engine.get_latest_forecast(session, pos.symbol, timeframe="H1", max_age_hours=8.0)
-                if tfm_fc:
+                if tfm_fc and not tfm_fc.get("is_fallback", False):
                     vr = float(tfm_fc.get("volatility_expansion_ratio", 1.0))
                     if vr >= 1.30:
                         effective_trail_mult = round(effective_trail_mult * 1.25, 2)

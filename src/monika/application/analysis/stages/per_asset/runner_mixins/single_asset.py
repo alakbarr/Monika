@@ -173,7 +173,7 @@ class SingleAssetAnalysisMixin(_RunnerMixinBase):
 
             tfm_engine = TimesFMEngine(self.settings)
             tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
-            if tfm_fc and tfm_fc.get("quantiles"):
+            if tfm_fc and not tfm_fc.get("is_fallback", False) and tfm_fc.get("quantiles"):
                 alpha_res = TimesFMAlphaCalculator.calculate_skew_from_quantiles(
                     tfm_fc["quantiles"], current_price=float(curr_px) if curr_px is not None else None
                 )

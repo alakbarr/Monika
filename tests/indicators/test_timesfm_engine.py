@@ -53,13 +53,17 @@ async def _seed_test_bars(db_session, symbol="XAUUSD", count=40):
 async def test_timesfm_compute_and_save_forecast(db_session):
     await _seed_test_bars(db_session, "XAUUSD")
 
-    from unittest.mock import patch
+    from unittest.mock import AsyncMock, patch
+    from monika.infrastructure.database.repositories.risk_repository import SqlAlchemyRiskRepository
 
-    engine = TimesFMEngine({"timesfm": {"enabled": True}})
-    with patch.object(TimesFMEngine, "get_model", return_value=None):
+    mock_quantiles = {f"q{d * 10}": [2000.0 + d * 1.5] * 24 for d in range(1, 10)}
+    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar"}})
+    assert engine.allow_statistical_fallback is False
+    with patch.object(engine, "_predict_via_sidecar", new_callable=AsyncMock, return_value=mock_quantiles):
         forecast = await engine.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24)
 
     assert forecast is not None
+    assert forecast["is_fallback"] is False
     assert forecast["symbol"] == "XAUUSD"
     assert forecast["horizon_steps"] == 24
     assert "quantiles" in forecast
@@ -69,17 +73,48 @@ async def test_timesfm_compute_and_save_forecast(db_session):
     assert "volatility_expansion_ratio" in forecast
     assert len(forecast["reachability_envelope"]) == 24
 
-    # Save to database
+    # Save neural forecast to database
     saved = await engine.save_forecast(db_session, forecast)
     await db_session.commit()
     assert saved.id is not None
 
-    # Retrieve from database
+    # Guardrail: synthetic fallback forecasts must never be persisted
+    with pytest.raises(ValueError, match="is_fallback=True"):
+        await engine.save_forecast(db_session, {**forecast, "is_fallback": True})
+
+    # Seed a legacy synthetic fallback row newer than neural row -> both DB read paths must ignore it
+    poisoned = TimesFMForecast(
+        symbol="XAUUSD",
+        timeframe="H1",
+        generated_at=clock.now() + timedelta(minutes=5),
+        horizon_steps=24,
+        quantiles_json='{"q50": [9999.0]}',
+        expected_range=999.0,
+        quantile_skew=0.9,
+        volatility_expansion_ratio=9.0,
+        reachability_envelope="[]",
+        model_backend="statistical_garch_fallback",
+        is_fallback=True,
+    )
+    db_session.add(poisoned)
+    await db_session.commit()
+
+    # Retrieve from database via engine and risk repo -> canonical neural envelope only
     retrieved = await engine.get_latest_forecast(db_session, "XAUUSD", timeframe="H1", max_age_hours=8.0)
     assert retrieved is not None
     assert retrieved["symbol"] == "XAUUSD"
+    assert retrieved["is_fallback"] is False
     assert retrieved["expected_range"] == forecast["expected_range"]
     assert retrieved["quantile_skew"] == forecast["quantile_skew"]
+
+    repo = SqlAlchemyRiskRepository(db_session)
+    risk_fc = await repo.get_latest_timesfm_forecast(
+        symbol="XAUUSD", timeframe="H1", max_age_hours=8.0, session=db_session
+    )
+    assert risk_fc is not None
+    assert risk_fc["is_fallback"] is False
+    assert "quantiles" in risk_fc
+    assert risk_fc["volatility_expansion_ratio"] == forecast["volatility_expansion_ratio"]
 
 
 @pytest.mark.asyncio
@@ -106,16 +141,39 @@ async def test_timesfm_sidecar_fallback_when_offline(db_session):
     from unittest.mock import AsyncMock, patch
 
     await _seed_test_bars(db_session, "XAUUSD")
-    engine = TimesFMEngine({"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8002"}})
 
-    with patch.object(engine, "_predict_via_sidecar", new_callable=AsyncMock) as mock_sidecar:
-        mock_sidecar.return_value = None  # simulate sidecar unreachable/timeout
-        fc = await engine.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24)
+    # 1. Fail-closed default: returns None when neural backend is unreachable
+    engine_closed = TimesFMEngine(
+        {"timesfm": {"enabled": True, "mode": "sidecar", "sidecar_url": "http://127.0.0.1:8002"}}
+    )
+    with (
+        patch.object(engine_closed, "_predict_via_sidecar", new_callable=AsyncMock, return_value=None),
+        patch.object(TimesFMEngine, "get_model", return_value=None),
+    ):
+        assert await engine_closed.compute_forecast(db_session, "XAUUSD", timeframe="H1", horizon_steps=24) is None
+
+    # 2. Explicit opt-in allow_statistical_fallback=True produces statistical prediction without DB persistence
+    engine_opt_in = TimesFMEngine(
+        {
+            "timesfm": {
+                "enabled": True,
+                "mode": "sidecar",
+                "sidecar_url": "http://127.0.0.1:8002",
+                "allow_statistical_fallback": True,
+            }
+        }
+    )
+    with (
+        patch.object(engine_opt_in, "_predict_via_sidecar", new_callable=AsyncMock, return_value=None),
+        patch.object(TimesFMEngine, "get_model", return_value=None),
+    ):
+        fc = await engine_opt_in.get_or_generate_forecast(db_session, "XAUUSD", timeframe="H1", horizon=24)
 
     assert fc is not None
     assert fc["model_backend"] == "statistical_garch_fallback"
     assert fc["is_fallback"] is True
     assert "q50" in fc["quantiles"]
+    assert await engine_opt_in.get_latest_forecast(db_session, "XAUUSD", timeframe="H1", max_age_hours=8.0) is None
 
 
 def test_check_timesfm_sidecar_health():

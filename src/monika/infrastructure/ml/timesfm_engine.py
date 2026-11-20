@@ -25,10 +25,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+from pathlib import Path
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.core.paths import get_data_dir
 from monika.infrastructure.database.models import (
     DXYData,
     PriceOHLCV,
@@ -36,19 +38,42 @@ from monika.infrastructure.database.models import (
     TimesFMForecast,
     TreasuryYield,
 )
+from monika.infrastructure.network.http_client_factory import HttpClientFactory, assert_loopback_url
 
 logger = logging.getLogger("TradingAgent.TimesFMEngine")
 
 _SIDECAR_SPAWN_LOCK = threading.Lock()
 _LAST_SIDECAR_SPAWN_TS: float = 0.0
 _SIDECAR_SPAWN_COOLDOWN_SECONDS: float = 60.0
+_ORIGINAL_GET_MODEL_FUNC: Any = None
+
+
+def get_timesfm_run_dir() -> Path:
+    """Return runtime directory for TimesFM sidecar PID/token state."""
+    return get_data_dir() / "run" / "timesfm"
+
+
+def get_timesfm_sidecar_token() -> Optional[str]:
+    """Read TimesFM sidecar per-boot bearer token from env override or 0o600 runtime file."""
+    env_tok = os.environ.get("MONIKA_TIMESFM_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    token_path = get_timesfm_run_dir() / ".sidecar_token"
+    try:
+        if token_path.is_file():
+            tok = token_path.read_text(encoding="utf-8").strip()
+            return tok or None
+    except OSError:
+        return None
+    return None
 
 
 def check_timesfm_sidecar_health(sidecar_url: str = "http://127.0.0.1:8002", timeout: float = 1.0) -> bool:
-    """Quick synchronous health check for TimesFM sidecar microservice."""
+    """Quick synchronous loopback-validated health check for TimesFM sidecar microservice."""
     try:
         import urllib.request
 
+        assert_loopback_url(sidecar_url)
         url = sidecar_url.rstrip("/") + "/health"
         req = urllib.request.Request(url, headers={"User-Agent": "Monika-TimesFM-Probe/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -78,6 +103,12 @@ def ensure_timesfm_sidecar_running(
     global _LAST_SIDECAR_SPAWN_TS
 
     if not enabled:
+        return False
+
+    try:
+        assert_loopback_url(sidecar_url)
+    except Exception as exc:
+        logger.warning(f"[TimesFMEngine] Non-loopback sidecar URL rejected: {exc}")
         return False
 
     if not force_in_test and (("pytest" in sys.modules) or ("PYTEST_CURRENT_TEST" in os.environ)):
@@ -188,6 +219,7 @@ class TimesFMEngine:
         self.horizon_hours = int(tfm_cfg.get("horizon_hours", 24))
         self.cache_ttl_hours = float(tfm_cfg.get("cache_ttl_hours", 8.0))
         self.multivariate_covariates = tfm_cfg.get("multivariate_covariates", ["DXY", "US10Y", "XTIUSD"])
+        self.allow_statistical_fallback = bool(tfm_cfg.get("allow_statistical_fallback", False))
 
         if self.enabled and self.mode == "sidecar" and self.autospawn:
             try:
@@ -532,6 +564,12 @@ class TimesFMEngine:
         import aiohttp
 
         url = self.sidecar_url.rstrip("/") + "/predict"
+        try:
+            assert_loopback_url(url)
+        except Exception as exc:
+            logger.warning(f"[TimesFMEngine] Refusing non-loopback sidecar URL: {exc}")
+            return None
+
         payload: Dict[str, Any] = {
             "context": [float(v) for v in context],
             "horizon": horizon_steps,
@@ -544,25 +582,30 @@ class TimesFMEngine:
             if covar_dict:
                 payload["past_only_covariates"] = covar_dict
 
+        headers: Dict[str, str] = {}
+        token = get_timesfm_sidecar_token()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+
         try:
             timeout = aiohttp.ClientTimeout(total=self.sidecar_timeout)
-            async with aiohttp.ClientSession(timeout=timeout) as client:
-                async with client.post(url, json=payload) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        raw_q = data.get("quantiles")
-                        if isinstance(raw_q, dict) and "q50" in raw_q:
-                            return raw_q
-                        elif isinstance(raw_q, list):
-                            q_arr = np.asarray(raw_q)
-                            shape = getattr(q_arr, "shape", ())
-                            if len(shape) == 2 and shape[1] >= 9:
-                                return {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
-                    else:
-                        text_err = await resp.text()
-                        logger.warning(f"[TimesFMEngine] Sidecar returned status {resp.status}: {text_err}")
+            client = await HttpClientFactory.get_instance().get_local_session()
+            async with client.post(url, json=payload, headers=headers, timeout=timeout) as resp:
+                if resp.status == 200:
+                    data = await resp.json()
+                    raw_q = data.get("quantiles")
+                    if isinstance(raw_q, dict) and "q50" in raw_q:
+                        return raw_q
+                    elif isinstance(raw_q, list):
+                        q_arr = np.asarray(raw_q)
+                        shape = getattr(q_arr, "shape", ())
+                        if len(shape) == 2 and shape[1] >= 9:
+                            return {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
+                else:
+                    text_err = await resp.text()
+                    logger.warning(f"[TimesFMEngine] Sidecar returned status {resp.status}: {text_err}")
         except Exception as e:
-            logger.debug(f"[TimesFMEngine] Sidecar request failed: {e}. Falling back.")
+            logger.debug(f"[TimesFMEngine] Sidecar request failed: {e}.")
         return None
 
     async def compute_forecast(
@@ -612,23 +655,24 @@ class TimesFMEngine:
 
         # Mode 2: In-Process PyTorch/TimesFM (Fallback or explicit in_process mode)
         if quantiles is None:
-            from unittest.mock import MagicMock
-
             model = None
-            has_mock_or_inprocess = (
-                self.mode == "in_process"
-                or isinstance(getattr(self, "get_model", None), MagicMock)
-                or self._model_initialized
+            get_model_attr = getattr(self, "get_model", None)
+            cls_get_model = getattr(type(self), "get_model", None)
+            has_custom_get_model = ("get_model" in self.__dict__) or (
+                _ORIGINAL_GET_MODEL_FUNC is not None
+                and getattr(cls_get_model, "__func__", None) is not _ORIGINAL_GET_MODEL_FUNC
             )
-            if has_mock_or_inprocess:
-                if isinstance(getattr(self, "get_model", None), MagicMock) or self._model_initialized:
-                    model = self.get_model(self.settings)
+            if self.mode == "in_process" or has_custom_get_model or self._model_initialized:
+                if has_custom_get_model or self._model_initialized:
+                    model = get_model_attr(self.settings) if callable(get_model_attr) else None
                 else:
                     model = await asyncio.to_thread(self.get_model, self.settings)
 
             if model is not None:
                 try:
-                    if hasattr(model, "predict"):
+                    predict_fn = getattr(model, "predict", None)
+                    forecast_fn = getattr(model, "forecast", None)
+                    if callable(predict_fn):
                         predict_kwargs: Dict[str, Any] = {
                             "context": input_ts,
                             "horizon": horizon_steps,
@@ -644,16 +688,17 @@ class TimesFMEngine:
                                 predict_kwargs["past_only_covariates"] = covar_dict
 
                         try:
-                            output = await asyncio.to_thread(model.predict, **predict_kwargs)
+                            output = await asyncio.to_thread(predict_fn, **predict_kwargs)
                         except TypeError:
                             output = await asyncio.to_thread(
-                                model.predict,
+                                predict_fn,
                                 context=input_ts,
                                 horizon=horizon_steps,
                                 return_quantiles=True,
                             )
-                        if output is not None and getattr(output, "quantiles", None) is not None:
-                            q_arr = np.asarray(output.quantiles)
+                        raw_out_q = getattr(output, "quantiles", None) if output is not None else None
+                        if raw_out_q is not None:
+                            q_arr = np.asarray(raw_out_q)
                             if q_arr.shape[1] >= 9 and float(np.mean(q_arr[:, -1] - q_arr[:, 0])) > 1e-4:
                                 quantiles = {
                                     f"q{(idx + 1) * 10}": [float(val) for val in q_arr[:, idx]]
@@ -661,11 +706,11 @@ class TimesFMEngine:
                                 }
                                 model_backend = "neural_timesfm_3.0"
                                 is_fallback = False
-                    elif hasattr(model, "forecast"):
+                    elif callable(forecast_fn):
                         try:
-                            preds = await asyncio.to_thread(model.forecast, [input_ts], freq=[0])
+                            preds = await asyncio.to_thread(forecast_fn, [input_ts], freq=[0])
                         except TypeError:
-                            preds = await asyncio.to_thread(model.forecast, [input_ts], horizon=horizon_steps)
+                            preds = await asyncio.to_thread(forecast_fn, [input_ts], horizon=horizon_steps)
 
                         if isinstance(preds, (list, tuple)) and len(preds) >= 2:
                             raw_quantiles = preds[1]
@@ -677,8 +722,13 @@ class TimesFMEngine:
                 except Exception as infer_err:
                     logger.error(f"[{symbol}] In-process TimesFM forward pass error: {infer_err}. Using fallback.")
 
-        # Fallback to Statistical Quantiles if sidecar/in-process failed or in statistical mode
+        # Fail-closed neural policy: statistical GARCH synthesis requires explicit opt-in
         if quantiles is None:
+            if not self.allow_statistical_fallback:
+                logger.warning(
+                    f"[{symbol}] Neural TimesFM backend unavailable and allow_statistical_fallback=False; returning None."
+                )
+                return None
             quantiles = self._generate_statistical_quantiles(
                 target_df, covariates, horizon_steps, baseline_atr, symbol=symbol
             )
@@ -707,7 +757,10 @@ class TimesFMEngine:
         return forecast_result
 
     async def save_forecast(self, session: AsyncSession, forecast_dict: Dict[str, Any]) -> TimesFMForecast:
-        """Menyimpan hasil proyeksi kuantil TimesFM ke database."""
+        """Menyimpan hasil proyeksi kuantil TimesFM neural ke database (fail-closed terhadap data fallback)."""
+        if bool(forecast_dict.get("is_fallback", False)):
+            raise ValueError("Refusing to persist synthetic statistical fallback TimesFM forecast (is_fallback=True).")
+
         gen_time = forecast_dict.get("generated_at") or clock.now()
         if isinstance(gen_time, str):
             gen_time = datetime.fromisoformat(gen_time.replace("Z", "+00:00"))
@@ -723,7 +776,7 @@ class TimesFMEngine:
             volatility_expansion_ratio=float(forecast_dict["volatility_expansion_ratio"]),
             reachability_envelope=json.dumps(forecast_dict.get("reachability_envelope", [])),
             model_backend=forecast_dict.get("model_backend", "neural_timesfm_3.0"),
-            is_fallback=bool(forecast_dict.get("is_fallback", False)),
+            is_fallback=False,
         )
         session.add(record)
         await session.flush()
@@ -738,7 +791,7 @@ class TimesFMEngine:
         as_of: Optional[datetime] = None,
     ) -> Optional[Dict[str, Any]]:
         """
-        Mengambil proyeksi TimesFM terbaru dari database yang masih valid (belum basi).
+        Mengambil proyeksi TimesFM neural terbaru dari database yang masih valid (belum basi).
         Mendukung as_of point-in-time filtering untuk mencegah look-ahead bias dalam backtest.
         """
         max_age = max_age_hours if max_age_hours is not None else self.cache_ttl_hours
@@ -748,6 +801,7 @@ class TimesFMEngine:
         stmt = (
             select(TimesFMForecast)
             .where(TimesFMForecast.symbol == symbol, TimesFMForecast.timeframe == timeframe)
+            .where(TimesFMForecast.is_fallback.is_(False))
             .where(TimesFMForecast.generated_at >= cutoff)
             .where(TimesFMForecast.generated_at <= ref_time)
             .order_by(desc(TimesFMForecast.generated_at))
@@ -759,7 +813,7 @@ class TimesFMEngine:
             record = exec_res.scalar_one_or_none()
             if asyncio.iscoroutine(record):
                 record = await record
-        if not record or not hasattr(record, "quantiles_json"):
+        if not record or not hasattr(record, "quantiles_json") or getattr(record, "is_fallback", False) is True:
             return None
 
         try:
@@ -777,7 +831,7 @@ class TimesFMEngine:
                 "volatility_expansion_ratio": record.volatility_expansion_ratio,
                 "reachability_envelope": envelope,
                 "model_backend": getattr(record, "model_backend", "neural_timesfm_3.0"),
-                "is_fallback": getattr(record, "is_fallback", False),
+                "is_fallback": False,
             }
         except Exception as e:
             logger.error(f"[{symbol}] Failed to parse stored TimesFM forecast: {e}")
@@ -790,17 +844,18 @@ class TimesFMEngine:
         timeframe: str = "H1",
         horizon: int = 24,
     ) -> Optional[Dict[str, Any]]:
-        """Mengambil proyeksi terbaru atau langsung komputasi & simpan jika belum ada."""
+        """Mengambil proyeksi terbaru atau langsung komputasi & simpan jika neural forecast tersedia."""
         forecast = await self.get_latest_forecast(session, symbol, timeframe=timeframe)
         if forecast:
             return forecast
         computed = await self.compute_forecast(session, symbol, timeframe=timeframe, horizon_steps=horizon)
         if computed:
-            try:
-                await self.save_forecast(session, computed)
-                await session.flush()
-            except Exception as e:
-                logger.debug(f"[{symbol}] Failed to persist computed forecast (non-fatal): {e}")
+            if not computed.get("is_fallback", False):
+                try:
+                    await self.save_forecast(session, computed)
+                    await session.flush()
+                except Exception as e:
+                    logger.debug(f"[{symbol}] Failed to persist computed forecast (non-fatal): {e}")
             return computed
         return None
 
@@ -821,7 +876,7 @@ class TimesFMEngine:
         for sym in symbols:
             try:
                 fc = await self.compute_forecast(session, sym, timeframe=timeframe, horizon_steps=horizon_steps)
-                if fc:
+                if fc and not fc.get("is_fallback", False):
                     await self.save_forecast(session, fc)
                     results[sym] = {
                         "expected_range": fc["expected_range"],
@@ -837,3 +892,6 @@ class TimesFMEngine:
 
         await session.flush()
         return {"status": "success", "count": len(results), "forecasts": results}
+
+
+_ORIGINAL_GET_MODEL_FUNC = TimesFMEngine.get_model.__func__

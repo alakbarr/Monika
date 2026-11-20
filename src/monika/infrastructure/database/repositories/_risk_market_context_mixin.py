@@ -161,6 +161,7 @@ class _RiskMarketContextMixin(_RiskRepositoryBase):
         stmt = (
             select(TimesFMForecast)
             .where(TimesFMForecast.symbol == symbol, TimesFMForecast.timeframe == timeframe)
+            .where(TimesFMForecast.is_fallback.is_(False))
             .where(TimesFMForecast.generated_at >= cutoff)
         )
         if as_of is not None:
@@ -168,10 +169,39 @@ class _RiskMarketContextMixin(_RiskRepositoryBase):
         stmt = stmt.order_by(desc(TimesFMForecast.generated_at)).limit(1)
         res = await session.execute(stmt)
         rec = res.scalar_one_or_none()
+        if rec and getattr(rec, "is_fallback", False) is True:
+            return None
         if rec and rec.quantiles_json:
             try:
-                return json.loads(rec.quantiles_json)
-            except ValueError:
+                quantiles = json.loads(rec.quantiles_json)
+                raw_env = getattr(rec, "reachability_envelope", None)
+                envelope = json.loads(raw_env) if isinstance(raw_env, str) and raw_env else []
+
+                def _num_or(val: Any, default: float) -> float:
+                    if isinstance(val, (int, float)) and not isinstance(val, bool):
+                        return float(val)
+                    return default
+
+                raw_exp = getattr(rec, "expected_range", None)
+                raw_skew = getattr(rec, "quantile_skew", None)
+                raw_vol = getattr(rec, "volatility_expansion_ratio", None)
+                raw_horizon = getattr(rec, "horizon_steps", None)
+                raw_backend = getattr(rec, "model_backend", None)
+                return {
+                    "id": getattr(rec, "id", None),
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "generated_at": getattr(rec, "generated_at", None),
+                    "horizon_steps": int(raw_horizon) if isinstance(raw_horizon, int) else 24,
+                    "quantiles": quantiles,
+                    "expected_range": _num_or(raw_exp, 0.0),
+                    "quantile_skew": _num_or(raw_skew, 0.0),
+                    "volatility_expansion_ratio": _num_or(raw_vol, 1.0),
+                    "reachability_envelope": envelope,
+                    "model_backend": raw_backend if isinstance(raw_backend, str) else "neural_timesfm_3.0",
+                    "is_fallback": False,
+                }
+            except ValueError, TypeError:
                 return None
         return None
 

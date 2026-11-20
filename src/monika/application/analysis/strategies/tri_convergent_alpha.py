@@ -169,7 +169,7 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
         try:
             tfm_engine = TimesFMEngine(settings)
             forecast = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=12.0)
-            if forecast and "quantiles" in forecast:
+            if forecast and not forecast.get("is_fallback", False) and "quantiles" in forecast:
                 skew_data = TimesFMAlphaCalculator.calculate_skew_from_quantiles(
                     forecast["quantiles"], current_price=curr_price
                 )

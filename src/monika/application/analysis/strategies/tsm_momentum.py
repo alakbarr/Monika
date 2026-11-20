@@ -143,7 +143,7 @@ class TimeSeriesMomentum(EdgeStrategy):
 
             tfm_engine = TimesFMEngine(settings)
             tfm_fc = await tfm_engine.get_latest_forecast(session, symbol, timeframe="H1", max_age_hours=8.0)
-            if tfm_fc:
+            if tfm_fc and not tfm_fc.get("is_fallback", False):
                 tfm_skew = float(tfm_fc.get("quantile_skew", 0.0))
                 meta_data["timesfm_skew"] = tfm_skew
                 meta_data["timesfm_range"] = tfm_fc.get("expected_range")

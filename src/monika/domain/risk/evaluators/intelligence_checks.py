@@ -88,7 +88,11 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
         try:
             q: dict[str, Any] | None = None
             if p_meta:
-                q = p_meta.get("timesfm_quantiles") or p_meta.get("timesfm_forecast", {}).get("quantiles")
+                meta_fc = p_meta.get("timesfm_forecast")
+                if isinstance(meta_fc, dict) and not meta_fc.get("is_fallback", False):
+                    q = meta_fc.get("quantiles")
+                if not q and not p_meta.get("timesfm_is_fallback", False):
+                    q = p_meta.get("timesfm_quantiles")
 
             if not q:
                 if is_backtest:
@@ -96,9 +100,12 @@ class RiskIntelligenceChecksMixin(_RiskGateMixinBase):
                 repo = self._resolve_risk_provider(session)
                 if repo is not None:
                     max_age = float(tfm_cfg.get("cache_ttl_hours", 8.0))
-                    q = await repo.get_latest_timesfm_forecast(
+                    raw_fc = await repo.get_latest_timesfm_forecast(
                         symbol=symbol, timeframe="H1", max_age_hours=max_age, session=session
                     )
+                    if isinstance(raw_fc, dict) and raw_fc and not raw_fc.get("is_fallback", False):
+                        nested_q = raw_fc.get("quantiles")
+                        q = nested_q if isinstance(nested_q, dict) else raw_fc
 
             if not q:
                 return True, "No fresh TimesFM forecast available — gate bypassed"

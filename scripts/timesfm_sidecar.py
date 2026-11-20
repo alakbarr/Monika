@@ -6,18 +6,28 @@
 # ==============================================================================
 
 import argparse
+import atexit
+import hmac
 import importlib
 import logging
+import math
 import os
+from pathlib import Path
+import secrets
 import sys
 import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from fastapi import Depends, FastAPI, Header, HTTPException
 import numpy as np
+from pydantic import BaseModel, Field
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+_SRC_ROOT = REPO_ROOT / "src"
+if _SRC_ROOT.is_dir() and str(_SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(_SRC_ROOT))
 
 logging.basicConfig(
     level=logging.INFO,
@@ -25,18 +35,72 @@ logging.basicConfig(
 )
 logger = logging.getLogger("TimesFMSidecar")
 
-app = FastAPI(title="Monika TimesFM 3.0 Sidecar Microservice", version="1.0.0")
+app = FastAPI(title="Monika TimesFM 3.0 Sidecar Microservice", version="1.1.0")
 
-# Global model state
+# Global model & auth state
 _model = None
 _model_lock = threading.Lock()
 _device = "cpu"
 _model_id = "google/timesfm-3.0-pytorch"
+_SIDECAR_AUTH_TOKEN: str = ""
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_MAX_CONTEXT_POINTS = 4096
+_MAX_HORIZON_STEPS = 168
+_MAX_COVARIATE_SERIES = 16
+
+
+def _resolve_run_dir() -> Path:
+    try:
+        from monika.core.paths import get_data_dir
+
+        base_data = get_data_dir()
+    except Exception:
+        base_data = REPO_ROOT / "data"
+    run_dir = base_data / "run" / "timesfm"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            os.chmod(run_dir, 0o700)
+        except OSError:
+            pass
+    return run_dir
+
+
+def _init_sidecar_auth_token(run_dir: Path) -> str:
+    env_tok = os.environ.get("MONIKA_TIMESFM_TOKEN", "").strip()
+    token = env_tok or secrets.token_urlsafe(32)
+    token_path = run_dir / ".sidecar_token"
+    fd = os.open(
+        str(token_path),
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
+    )
+    try:
+        os.write(fd, token.encode("utf-8"))
+    finally:
+        os.close(fd)
+    if os.name != "nt":
+        try:
+            os.chmod(token_path, 0o600)
+        except OSError:
+            pass
+    return token
+
+
+def _verify_bearer_token(authorization: Optional[str] = Header(default=None, alias="Authorization")) -> None:
+    if not _SIDECAR_AUTH_TOKEN:
+        raise HTTPException(status_code=503, detail="Sidecar authentication token not initialized.")
+    raw = (authorization or "").strip()
+    if not raw.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing Bearer authentication header.")
+    supplied = raw[7:].strip()
+    if not supplied or not hmac.compare_digest(supplied, _SIDECAR_AUTH_TOKEN):
+        raise HTTPException(status_code=401, detail="Invalid TimesFM sidecar token.")
 
 
 class PredictRequest(BaseModel):
-    context: List[float]
-    horizon: int = 24
+    context: List[float] = Field(..., min_length=10, max_length=_MAX_CONTEXT_POINTS)
+    horizon: int = Field(default=24, ge=1, le=_MAX_HORIZON_STEPS)
     return_quantiles: bool = True
     past_only_covariates: Optional[Dict[str, List[float]]] = None
 
@@ -115,7 +179,7 @@ def health() -> Dict[str, Any]:
     }
 
 
-@app.post("/predict", response_model=PredictResponse)
+@app.post("/predict", response_model=PredictResponse, dependencies=[Depends(_verify_bearer_token)])
 def predict(req: PredictRequest) -> PredictResponse:
     global _model
     if _model is None:
@@ -124,8 +188,16 @@ def predict(req: PredictRequest) -> PredictResponse:
     if _model is None:
         raise HTTPException(status_code=503, detail="TimesFM model not initialized.")
 
-    if not req.context or len(req.context) < 10:
-        raise HTTPException(status_code=400, detail="Insufficient context data.")
+    if not req.context or len(req.context) < 10 or len(req.context) > _MAX_CONTEXT_POINTS:
+        raise HTTPException(status_code=400, detail="Invalid context sequence length.")
+    if any(not math.isfinite(float(x)) for x in req.context):
+        raise HTTPException(status_code=400, detail="Non-finite value in context sequence.")
+    if req.past_only_covariates:
+        if len(req.past_only_covariates) > _MAX_COVARIATE_SERIES:
+            raise HTTPException(status_code=400, detail="Too many covariate series.")
+        for cov_name, cov_vals in req.past_only_covariates.items():
+            if len(cov_vals) > _MAX_CONTEXT_POINTS or any(not math.isfinite(float(v)) for v in cov_vals):
+                raise HTTPException(status_code=400, detail=f"Invalid or oversized covariate series '{cov_name}'.")
 
     t0 = time.perf_counter()
     ctx_arr = np.asarray(req.context, dtype=np.float64)
@@ -153,7 +225,6 @@ def predict(req: PredictRequest) -> PredictResponse:
 
                 if hasattr(out, "quantiles"):
                     q_arr = np.asarray(out.quantiles)
-                    # Shape is typically (horizon, 9)
                     if q_arr.ndim == 2 and q_arr.shape[1] >= 9:
                         quantiles = {f"q{d * 10}": [float(val) for val in q_arr[:, d - 1]] for d in range(1, 10)}
                     else:
@@ -175,6 +246,8 @@ def predict(req: PredictRequest) -> PredictResponse:
             model_id=_model_id,
             device=_device,
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Inference error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -197,8 +270,10 @@ def parent_watchdog(parent_pid: int) -> None:
 
 
 def main() -> None:
+    global _SIDECAR_AUTH_TOKEN
+
     parser = argparse.ArgumentParser(description="Monika TimesFM 3.0 Sidecar Microservice")
-    parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
+    parser.add_argument("--host", default="127.0.0.1", help="Loopback bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8002, help="Bind port (default: 8002)")
     parser.add_argument("--device", default="cpu", help="Compute device: cpu, cuda (default: cpu)")
     parser.add_argument(
@@ -214,12 +289,29 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if str(args.host).strip().lower() not in _LOOPBACK_HOSTS:
+        raise SystemExit(f"Security violation: TimesFM sidecar refuses non-loopback host {args.host!r}.")
+
+    run_dir = _resolve_run_dir()
+    _SIDECAR_AUTH_TOKEN = _init_sidecar_auth_token(run_dir)
+    pid_path = run_dir / ".sidecar.pid"
+    pid_path.write_text(str(os.getpid()), encoding="utf-8")
+
+    def _cleanup() -> None:
+        (run_dir / ".sidecar_token").unlink(missing_ok=True)
+        pid_path.unlink(missing_ok=True)
+
+    atexit.register(_cleanup)
+
     if args.parent_pid:
         t = threading.Thread(target=parent_watchdog, args=(args.parent_pid,), daemon=True)
         t.start()
 
     init_timesfm_model(args.model_id, args.device)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    finally:
+        _cleanup()
 
 
 if __name__ == "__main__":

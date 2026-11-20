@@ -502,6 +502,7 @@ class TimesFMConfig(SubscriptableConfig):
     sizing_tail_risk_adjustment: bool = True
     stat_arb_confirmation: bool = True
     momentum_anti_exhaustion: bool = True
+    allow_statistical_fallback: bool = False
 
 
 class MT5Config(SubscriptableConfig):
