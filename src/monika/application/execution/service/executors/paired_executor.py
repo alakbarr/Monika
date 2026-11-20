@@ -187,8 +187,15 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
             if not sizing_hedge.is_valid:
                 return {"success": False, "reason": f"Hedge sizing failed: {sizing_hedge.rejection_reasons}"}
 
-            # Apply notional-weighted lots to hedge sizing
+            # Apply notional-weighted lots to hedge sizing and rescale risk fields proportionally
+            orig_lots = float(getattr(sizing_hedge, "recommended_lots", 0.0) or 0.0)
             sizing_hedge.recommended_lots = hedge_lots
+            if orig_lots > 0:
+                scale_factor = hedge_lots / orig_lots
+                if hasattr(sizing_hedge, "risk_amount") and sizing_hedge.risk_amount is not None:
+                    sizing_hedge.risk_amount = float(sizing_hedge.risk_amount) * scale_factor
+                if hasattr(sizing_hedge, "risk_percent") and sizing_hedge.risk_percent is not None:
+                    sizing_hedge.risk_percent = float(sizing_hedge.risk_percent) * scale_factor
 
             # Validate both legs through RiskGate (C-1)
             verdict_primary = await self.gate.check(
@@ -270,7 +277,9 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
 
             try:
                 if adapter is not None:
-                    if effect_gate is not None:
+                    if effect_gate is None:
+                        raise AbortRequested("EffectGate is not initialized — failing closed")
+                    async with asyncio.timeout(10.0):
                         result_primary = await effect_gate.admit(
                             lambda: adapter.submit_order(
                                 order=order_primary,
@@ -279,13 +288,6 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                                 comment=f"PAIR:{pair_group_id[:8]}:LEG1",
                             ),
                             context_name=f"pair_l1_{order_primary.client_order_id}_{primary.symbol}",
-                        )
-                    else:
-                        result_primary = await adapter.submit_order(
-                            order=order_primary,
-                            sl=primary.stop_loss,
-                            tp=primary.take_profit,
-                            comment=f"PAIR:{pair_group_id[:8]}:LEG1",
                         )
                 else:
                     if self.dry_run:
@@ -377,7 +379,9 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
 
             try:
                 if adapter is not None:
-                    if effect_gate is not None:
+                    if effect_gate is None:
+                        raise AbortRequested("EffectGate is not initialized — failing closed")
+                    async with asyncio.timeout(10.0):
                         result_hedge = await effect_gate.admit(
                             lambda: adapter.submit_order(
                                 order=order_hedge,
@@ -386,13 +390,6 @@ class PairedOrderMixin(_ExecutionServiceMixinBase):
                                 comment=f"PAIR:{pair_group_id[:8]}:LEG2",
                             ),
                             context_name=f"pair_l2_{order_hedge.client_order_id}_{hedge.symbol}",
-                        )
-                    else:
-                        result_hedge = await adapter.submit_order(
-                            order=order_hedge,
-                            sl=hedge.stop_loss,
-                            tp=hedge.take_profit,
-                            comment=f"PAIR:{pair_group_id[:8]}:LEG2",
                         )
                 else:
                     if self.dry_run:

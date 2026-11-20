@@ -395,10 +395,12 @@ class CycleScheduler:
     # =====================================================================
 
     async def _handle_weekend_positions(self) -> dict:
-        now = datetime.now(timezone.utc)
-        weekday = now.weekday()
-        hour = now.hour
-        if weekday != 4 or not 16 <= hour <= 20:
+        from zoneinfo import ZoneInfo
+
+        ny_now = datetime.now(ZoneInfo("America/New_York"))
+        weekday = ny_now.weekday()
+        hour = ny_now.hour
+        if weekday != 4 or not 14 <= hour <= 17:
             return {}
         weekend_cfg = self.settings.get("trading", {}).get("weekend_management", {})
         if not weekend_cfg.get("enabled", True):
@@ -411,12 +413,23 @@ class CycleScheduler:
         from monika.infrastructure.database.models import Position
 
         async with get_session() as session:
-            open_positions = (await session.execute(select(Position).where(Position.status == "open"))).scalars().all()
+            open_positions = (
+                (
+                    await session.execute(
+                        select(Position).where(
+                            Position.status == "open",
+                            Position.is_paper == bool(self.dry_run),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
             positions_at_risk = [p for p in open_positions if p.symbol not in exempted_symbols]
             if not positions_at_risk:
                 return {"positions_checked": 0}
             msg_lines = [
-                f" <b>Weekend Gap Alert — Friday {hour}:00 UTC</b>\n",
+                f" <b>Weekend Gap Alert — Friday {hour}:00 ET</b>\n",
                 f"Open positions exposed to weekend gap risk:\n",
             ]
             for p in positions_at_risk:
@@ -427,10 +440,8 @@ class CycleScheduler:
                 msg_lines.append(f"\n<b>AUTO-CLOSING non-exempt positions before weekend.</b>")
                 from monika.application.execution.execution_service import ExecutionService
 
-                exec_svc = (
-                    ExecutionService(self.settings, self._mt5, dry_run=self.dry_run)
-                    if not hasattr(self, "_execution_service")
-                    else self._execution_service
+                exec_svc = getattr(self, "_execution_service", None) or ExecutionService(
+                    self.settings, self._mt5, dry_run=self.dry_run
                 )
                 for p in positions_at_risk:
                     if p.mt5_ticket and exec_svc:
@@ -445,10 +456,8 @@ class CycleScheduler:
                 threshold = weekend_cfg.get("profit_threshold_pct", 0.5)
                 from monika.application.execution.execution_service import ExecutionService
 
-                exec_svc = (
-                    ExecutionService(self.settings, self._mt5, dry_run=self.dry_run)
-                    if not hasattr(self, "_execution_service")
-                    else self._execution_service
+                exec_svc = getattr(self, "_execution_service", None) or ExecutionService(
+                    self.settings, self._mt5, dry_run=self.dry_run
                 )
                 for p in positions_at_risk:
                     if p.mt5_ticket and exec_svc and self._mt5:
@@ -1456,9 +1465,6 @@ class CycleScheduler:
             except Exception as e:
                 logger.warning(f"Backup failed (non-fatal): {e}")
             await self.run_once()
-            task = asyncio.create_task(self._update_analysis_ground_truth())
-            self._background_tasks.add(task)
-            task.add_done_callback(self._background_tasks.discard)
         except Exception as e:
             logger.exception(f"Unhandled exception in analysis cycle: {e}")
             async with get_session() as session:

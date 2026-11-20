@@ -247,7 +247,9 @@ class EdgeStrategyRunner:
 
         data_quality_cfg = self.settings.get("data_quality", {}) if isinstance(self.settings, dict) else {}
         max_ohlcv = data_quality_cfg.get("max_ohlcv_age_hours", {"H4": 8.0})
-        eff_is_paper = bool(trading_cfg.get("paper_trading", {}).get("enabled", True))
+        from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
+        eff_is_paper = resolve_paper_trading_enabled(self.settings)
 
         def _extract_stale(errors: list[str], candidates_syms: list[str]) -> set[str]:
             found: set[str] = set()
@@ -912,8 +914,10 @@ class EdgeStrategyRunner:
             analyses_to_execute.append(hedge_analysis)
 
         # Evidence Store Gate: Unvalidated/Experimental Alphas blocked from live execution
+        from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+
         tier = StrategyRegistry.get_tier(sig.strategy_id, symbol=sig.symbol)
-        is_live = not bool(self.settings.get("trading", {}).get("paper_trading", {}).get("enabled", True))
+        is_live = not resolve_paper_trading_enabled(self.settings)
         if is_live and tier != StrategyTier.VALIDATED:
             logger.warning(
                 f"[{sig.strategy_id}] Blocked from live execution: StrategyTier is {tier.value}. "

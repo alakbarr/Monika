@@ -151,8 +151,11 @@ class RiskEvaluatorMixin(_ExecutionServiceMixinBase):
 
             return round(scaled, 2)
         except Exception as e:
-            logger.debug(f"Dynamic risk scaling failed (non-fatal), using default: {e}")
-            return base_risk_pct
+            risk_cfg = self.settings.get("trading", {}).get("risk", {}) if isinstance(self.settings, dict) else {}
+            min_pct = float(risk_cfg.get("dynamic_risk_min_pct", 0.5))
+            safe_pct = min(float(base_risk_pct), min_pct)
+            logger.error("Dynamic risk scaling failed (failing closed to %s%%): %s", safe_pct, e)
+            return safe_pct
 
     async def _get_current_price(self, symbol: str, direction: str = "buy") -> tuple[float, bool, float]:
         """

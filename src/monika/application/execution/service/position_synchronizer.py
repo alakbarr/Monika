@@ -222,7 +222,7 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                 except Exception as linker_err:
                                     logger.debug(f"Background OutcomeLinker failed for analysis {an_id}: {linker_err}")
 
-                            asyncio.create_task(
+                            bg_task = asyncio.create_task(
                                 _bg_link_outcome(
                                     related_analysis.id,
                                     pos.pnl or 0.0,
@@ -232,6 +232,16 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                                     else ("tp_hit" if reason == mt5.DEAL_REASON_TP else "other"),
                                 )
                             )
+                            if not hasattr(self, "_bg_tasks"):
+                                self._bg_tasks = set()
+                            self._bg_tasks.add(bg_task)
+
+                            def _on_bg_done(t: asyncio.Task[Any]) -> None:
+                                self._bg_tasks.discard(t)
+                                if not t.cancelled() and t.exception() is not None:
+                                    logger.error("Background OutcomeLinker task failed: %s", t.exception())
+
+                            bg_task.add_done_callback(_on_bg_done)
 
                         # Update trade trajectory outcome for learning loop
                         try:
@@ -340,8 +350,14 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
         sl: Optional[float] = None,
         tp: Optional[float] = None,
         requested_by: str = "system",
+        allow_sl_widen: bool = False,
     ) -> dict:
-        """Modifikasi SL/TP pada posisi yang terbuka."""
+        """Modifikasi SL/TP pada posisi yang terbuka (dengan penjaga SL monotonik fail-closed)."""
+        if sl is not None and (not math.isfinite(float(sl)) or float(sl) <= 0.0):
+            return {"success": False, "error": f"Invalid non-finite/non-positive SL={sl} (fail-closed)"}
+        if tp is not None and (not math.isfinite(float(tp)) or float(tp) <= 0.0):
+            return {"success": False, "error": f"Invalid non-finite/non-positive TP={tp} (fail-closed)"}
+
         if hasattr(self, "_closing_tickets") and ticket in self._closing_tickets:
             logger.warning(f"Position {ticket} modification rejected: close in progress")
             return {"success": False, "error": f"Position {ticket} is currently closing"}
@@ -352,13 +368,40 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                 logger.warning(f"Position {ticket} modification rejected: close in progress")
                 return {"success": False, "error": f"Position {ticket} is currently closing"}
 
-            # P1-1: Paper positions — update DB only, no real MT5 call
             async with get_session() as session:
                 db_pos = (
                     await session.execute(select(Position).where(Position.mt5_ticket == ticket))
                 ).scalar_one_or_none()
                 if db_pos and db_pos.status == "closed":
                     return {"success": False, "error": f"Position {ticket} already closed"}
+
+                if db_pos and sl is not None and not allow_sl_widen and db_pos.sl is not None:
+                    cur_sl = float(db_pos.sl)
+                    if math.isfinite(cur_sl) and cur_sl > 0.0:
+                        pos_dir = str(getattr(db_pos, "direction", "") or "").lower()
+                        if pos_dir == "buy" and float(sl) < (cur_sl - 1e-9):
+                            logger.warning(
+                                "[MonotonicSL] Rejected BUY SL downgrade on ticket=%s: %s -> %s",
+                                ticket,
+                                cur_sl,
+                                sl,
+                            )
+                            return {
+                                "success": False,
+                                "error": f"Monotonic SL guard rejected BUY SL downgrade ({cur_sl} -> {sl})",
+                            }
+                        if pos_dir == "sell" and float(sl) > (cur_sl + 1e-9):
+                            logger.warning(
+                                "[MonotonicSL] Rejected SELL SL downgrade on ticket=%s: %s -> %s",
+                                ticket,
+                                cur_sl,
+                                sl,
+                            )
+                            return {
+                                "success": False,
+                                "error": f"Monotonic SL guard rejected SELL SL downgrade ({cur_sl} -> {sl})",
+                            }
+
                 if db_pos and getattr(db_pos, "is_paper", False):
                     if sl is not None:
                         db_pos.sl = sl
@@ -385,7 +428,11 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                         "retry_after": throttle_verdict.retry_after,
                     }
 
-            result = await self.mt5.modify_position(ticket, sl=sl, tp=tp)
+            adapter = getattr(self, "broker_adapter", None)
+            if adapter is not None and hasattr(adapter, "modify_position"):
+                result = await adapter.modify_position(ticket, sl=sl, tp=tp)
+            else:
+                result = await self.mt5.modify_position(ticket, sl=sl, tp=tp)
         async with get_session() as session:
             pos_symbol = "UNKNOWN"
             if result.get("success"):
@@ -593,17 +640,29 @@ class PositionSynchronizerMixin(_ExecutionServiceMixinBase):
                 order_dir = (order.direction or "").lower()
                 order_vol = float(order.requested_volume or 0.0)
 
-                for bp in broker_positions:
-                    bp_sym = bp.get("symbol", "")
-                    raw_type = bp.get("type")
-                    bp_type = str(
-                        bp.get("direction") or ("buy" if raw_type == 0 else "sell" if raw_type == 1 else raw_type or "")
-                    ).lower()
-                    bp_vol = float(bp.get("volume", 0.0))
+                order_cid = str(getattr(order, "client_order_id", "") or "").strip()
+                # Prefer deterministic client_order_id / comment nonce match before fuzzy (symbol, dir, vol)
+                if order_cid:
+                    for bp in broker_positions:
+                        bp_cid = str(bp.get("client_order_id") or "").strip()
+                        bp_comment = str(bp.get("comment") or "")
+                        if bp_cid == order_cid or order_cid in bp_comment:
+                            matched_pos = bp
+                            break
 
-                    if bp_sym == order.symbol and bp_type == order_dir and abs(bp_vol - order_vol) < 0.001:
-                        matched_pos = bp
-                        break
+                if matched_pos is None:
+                    for bp in broker_positions:
+                        bp_sym = bp.get("symbol", "")
+                        raw_type = bp.get("type")
+                        bp_type = str(
+                            bp.get("direction")
+                            or ("buy" if raw_type == 0 else "sell" if raw_type == 1 else raw_type or "")
+                        ).lower()
+                        bp_vol = float(bp.get("volume", 0.0))
+
+                        if bp_sym == order.symbol and bp_type == order_dir and abs(bp_vol - order_vol) < 0.001:
+                            matched_pos = bp
+                            break
 
                 if matched_pos:
                     ticket = matched_pos.get("ticket")

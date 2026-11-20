@@ -241,21 +241,28 @@ async def action_position_breakeven(ticket: int, request: Request):
 
         res = None
         if exec_svc and hasattr(exec_svc, "modify_position_sl_tp"):
-            try:
-                res = await exec_svc.modify_position_sl_tp(
-                    ticket=ticket, new_sl=entry_price, new_tp=pos.tp, comment="BE:dashboard"
+            res = await exec_svc.modify_position_sl_tp(
+                ticket=ticket, sl=entry_price, tp=pos.tp, requested_by="dashboard"
+            )
+            if isinstance(res, dict) and not res.get("success"):
+                return JSONResponse(
+                    status_code=400,
+                    content={"status": "error", "message": res.get("error") or "Breakeven rejected"},
                 )
-            except Exception as e:
-                logger.warning(f"Execution service breakeven failed: {e}")
-
-        await TradingService.modify_position(
-            session=session,
-            ticket=ticket,
-            sl=entry_price,
-            tp=pos.tp,
-            actor="dashboard",
-            broker_adapter=mt5_client,
-        )
+        else:
+            ok = await TradingService.modify_position(
+                session=session,
+                ticket=ticket,
+                sl=entry_price,
+                tp=pos.tp,
+                actor="dashboard",
+                broker_adapter=mt5_client,
+            )
+            if not ok:
+                return JSONResponse(
+                    status_code=400,
+                    content={"status": "error", "message": f"Failed to move position #{ticket} to breakeven."},
+                )
 
     await broadcast_live_event(
         "position_breakeven",

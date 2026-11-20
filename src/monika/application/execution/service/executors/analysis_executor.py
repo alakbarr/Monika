@@ -76,6 +76,55 @@ class AnalysisOrderMixin(AnalysisPreflightMixin, AnalysisSubmissionMixin, _Execu
         **kwargs,
     ) -> ExecutionResult:
         """Memproses satu AssetAnalysis melalui pipeline eksekusi lengkap."""
+        tranche_cfg = (
+            (self.settings or {}).get("trading", {}).get("execution", {}).get("tranche_scaling", {})
+            if isinstance(getattr(self, "settings", None), dict)
+            else {}
+        )
+        if (
+            isinstance(tranche_cfg, dict)
+            and tranche_cfg.get("enabled") is True
+            and not kwargs.get("skip_tranche")
+            and getattr(analysis, "take_profit", None)
+            and float(getattr(analysis, "take_profit", 0.0) or 0.0) > 0
+            and hasattr(self, "execute_tranche_order")
+        ):
+            import monika.core.primitives.clock as clock
+            from monika.application.execution.service.order_executor import ExecutionResult
+
+            ratios = tuple(tranche_cfg.get("ratios", (0.5, 0.5)))
+            tranche_res = await self.execute_tranche_order(
+                session=session,
+                analysis=analysis,
+                tranche_ratios=(float(ratios[0]), float(ratios[1])) if len(ratios) == 2 else (0.5, 0.5),
+                account_equity=account_equity,
+            )
+            if isinstance(tranche_res, dict) and tranche_res.get("single_execution") and tranche_res.get("result"):
+                return tranche_res["result"]
+            tickets = tranche_res.get("tickets") or [] if isinstance(tranche_res, dict) else []
+            lots_list = tranche_res.get("lots") or [] if isinstance(tranche_res, dict) else []
+            ok = bool(isinstance(tranche_res, dict) and tranche_res.get("success"))
+            return ExecutionResult(
+                symbol=str(getattr(analysis, "symbol", "")),
+                analysis_id=getattr(analysis, "id", None),
+                decision=str(getattr(analysis, "decision", "hold") or "hold").lower(),
+                sizing=None,
+                risk_approved=ok,
+                risk_checks_passed=["tranche_scaling"] if ok else [],
+                risk_checks_failed=[] if ok else ["tranche_execution_failed"],
+                risk_rejection_reasons=[]
+                if ok
+                else [str((tranche_res or {}).get("reason", "Tranche execution failed"))],
+                executed=ok,
+                mt5_ticket=tickets[0] if tickets else None,
+                executed_price=getattr(analysis, "entry_price", None),
+                executed_lots=sum(float(x) for x in lots_list) if lots_list else None,
+                mt5_error=None if ok else str((tranche_res or {}).get("reason", "Tranche failed")),
+                position_id=None,
+                timestamp=clock.now(),
+                elapsed_ms=0.0,
+            )
+
         return await self._execute_analysis_internal(
             session, analysis, account_equity, is_post_release=is_post_release, **kwargs
         )

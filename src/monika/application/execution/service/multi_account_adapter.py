@@ -10,6 +10,7 @@ with proportional equity lot-sizing and parallel order dispatch.
 
 import asyncio
 import copy
+from decimal import Decimal, ROUND_DOWN
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -39,6 +40,8 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         self.slaves: Dict[str, BrokerAdapter] = slaves or {}
         self.min_lot = min_lot
         self.max_lot = max_lot
+        self.risk_gate = kwargs.get("risk_gate")
+        self._ticket_correlations: Dict[int, Dict[str, int]] = {}
 
     def add_slave(self, account_id: str, adapter: BrokerAdapter) -> None:
         """Register a new slave copier account adapter."""
@@ -82,28 +85,63 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
 
         # 2. Compute proportional sizing and replicate to Slaves concurrently
         master_info = await master.get_account_info()
-        master_equity = float(master_info.get("equity") or master_info.get("balance") or 10000.0)
+        raw_master_eq = master_info.get("equity") or master_info.get("balance")
+        if raw_master_eq is None or float(raw_master_eq) <= 0:
+            logger.error("[MultiAccount] Master equity invalid/<=0; skipping slave replication (fail-closed)")
+            return master_res
+        master_equity_d = Decimal(str(raw_master_eq))
+        master_ticket = master_res.get("ticket")
+        lot_step_d = Decimal("0.01")
+        min_lot_d = Decimal(str(self.min_lot))
+        max_lot_d = Decimal(str(self.max_lot))
 
         replication_results: Dict[str, Any] = {}
 
         async def _replicate_to_slave(acc_id: str, slave_adapter: BrokerAdapter):
             try:
                 slave_info = await slave_adapter.get_account_info()
-                slave_equity = float(slave_info.get("equity") or slave_info.get("balance") or master_equity)
+                raw_slave_eq = slave_info.get("equity") or slave_info.get("balance")
+                if raw_slave_eq is None or float(raw_slave_eq) <= 0:
+                    return acc_id, {"success": False, "error": "Slave equity invalid/<=0 (fail-closed)"}
+                free_margin = slave_info.get("free_margin")
+                if free_margin is not None and float(free_margin) <= 0:
+                    return acc_id, {"success": False, "error": "Slave free_margin <= 0 (fail-closed)"}
 
-                # Proportional sizing formula: L_slave = round(L_master * (E_slave / E_master), 2)
-                ratio = max(0.01, slave_equity / max(master_equity, 100.0))
-                slave_lot = round(req.volume * ratio, 2)
-                slave_lot = max(self.min_lot, min(self.max_lot, slave_lot))
+                slave_equity_d = Decimal(str(raw_slave_eq))
+                ratio_d = slave_equity_d / master_equity_d
+                raw_slave_lot_d = Decimal(str(req.volume)) * ratio_d
+                floored_lot_d = (
+                    (raw_slave_lot_d / lot_step_d).to_integral_value(rounding=ROUND_DOWN) * lot_step_d
+                ).quantize(lot_step_d, rounding=ROUND_DOWN)
+                if floored_lot_d < min_lot_d:
+                    return acc_id, {
+                        "success": False,
+                        "error": f"Slave lot {floored_lot_d} < min_lot {min_lot_d} (fail-closed, no round-up)",
+                    }
+                slave_lot = float(min(max_lot_d, floored_lot_d))
+
+                if self.risk_gate is not None and hasattr(self.risk_gate, "check_slave_limits"):
+                    allowed, reason = await self.risk_gate.check_slave_limits(
+                        account_id=acc_id,
+                        symbol=req.symbol,
+                        volume=slave_lot,
+                        slave_info=slave_info,
+                    )
+                    if not allowed:
+                        return acc_id, {"success": False, "error": f"Slave RiskGate rejected: {reason}"}
 
                 slave_req = copy.deepcopy(req)
                 slave_req.volume = slave_lot
-                slave_req.comment = f"Copy:{req.comment or 'Monika'}"
+                tag = f"Copy:{master_ticket}" if master_ticket is not None else f"Copy:{req.comment or 'Monika'}"
+                slave_req.comment = tag[:31]
 
                 res = await slave_adapter.submit_order(slave_req, **kwargs)
+                slave_ticket = res.get("ticket")
+                if res.get("success") and master_ticket is not None and slave_ticket is not None:
+                    self._ticket_correlations.setdefault(int(master_ticket), {})[acc_id] = int(slave_ticket)
                 return acc_id, {
                     "success": res.get("success", False),
-                    "ticket": res.get("ticket"),
+                    "ticket": slave_ticket,
                     "allocated_lot": slave_lot,
                     "price": res.get("price"),
                     "error": res.get("error"),
@@ -211,28 +249,36 @@ class MultiAccountBrokerAdapter(BrokerAdapter):
         }
 
     async def close_position(self, ticket: int, lots: Optional[float] = None) -> dict:
-        """Close position on master account and all corresponding replicated positions on slaves."""
+        """Close position on master account and only its correlated slave positions."""
         master = self._ensure_master()
         master_res = await master.close_position(ticket, lots)
 
-        # Concurrently close any open positions on slaves that match
+        correlated_map = self._ticket_correlations.get(int(ticket), {})
+        copy_tag = f"Copy:{ticket}"
         slave_close_tasks = []
         for acc_id, slave in self.slaves.items():
 
-            async def _close_slave(slv, aid):
+            async def _close_slave(slv: BrokerAdapter, aid: str) -> None:
                 try:
+                    mapped_ticket = correlated_map.get(aid)
+                    if mapped_ticket is not None:
+                        await slv.close_position(mapped_ticket, lots)
+                        return
                     positions = await slv.get_positions()
                     for p in positions:
                         p_ticket = p.get("ticket")
-                        if p_ticket:
-                            await slv.close_position(p_ticket)
+                        p_comment = str(p.get("comment") or "")
+                        if p_ticket and copy_tag in p_comment:
+                            await slv.close_position(p_ticket, lots)
                 except Exception as e:
-                    logger.error(f"[MultiAccount] Error closing slave {aid} position: {e}")
+                    logger.error(f"[MultiAccount] Error closing correlated slave {aid} position: {e}")
 
             slave_close_tasks.append(_close_slave(slave, acc_id))
         if slave_close_tasks:
             await asyncio.gather(*slave_close_tasks, return_exceptions=True)
 
+        if master_res.get("success") and lots is None:
+            self._ticket_correlations.pop(int(ticket), None)
         return master_res
 
     async def close_all_positions(self, comment: str = "KillSwitch") -> dict:

@@ -82,8 +82,18 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
         )
         sl_price = float(analysis.stop_loss or 0.0)
         tp_price = float(analysis.take_profit or 0.0)
-        if not math.isfinite(entry_price) or entry_price <= 0 or not math.isfinite(sl_price) or sl_price <= 0:
-            return {"success": False, "reason": "Tranche order requires valid positive entry_price and stop_loss"}
+        if (
+            not math.isfinite(entry_price)
+            or entry_price <= 0
+            or not math.isfinite(sl_price)
+            or sl_price <= 0
+            or not math.isfinite(tp_price)
+            or tp_price <= 0
+        ):
+            return {
+                "success": False,
+                "reason": "Tranche order requires valid positive entry_price, stop_loss, and take_profit",
+            }
 
         if account_equity is None and self.dry_run:
             raw_pt_bal = (self.settings.get("paper_trading") or {}).get("initial_balance")
@@ -152,6 +162,8 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                 tp_2 = round(entry_price + (r_dist * 1.5), spec_digits)
             else:
                 tp_2 = round(entry_price - (r_dist * 1.5), spec_digits)
+        if not math.isfinite(float(tp_2)) or float(tp_2) <= 0:
+            return {"success": False, "reason": f"Invalid computed TP2 ({tp_2}) for tranche order (fail-closed)"}
 
         max_spread_mult = self.settings.get("execution", {}).get("max_spread_multiplier", {}).get(symbol, 10.0)
 
@@ -197,7 +209,9 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
 
             try:
                 if adapter is not None:
-                    if effect_gate is not None:
+                    if effect_gate is None:
+                        return order, {"success": False, "error": "EffectGate unavailable (fail-closed)"}
+                    async with asyncio.timeout(10.0):
                         res = await effect_gate.admit(
                             lambda: adapter.submit_order(
                                 order=order,
@@ -207,14 +221,6 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                                 max_spread_multiplier=max_spread_mult,
                             ),
                             context_name=f"tranche_l{leg_num}_{order.client_order_id}_{symbol}",
-                        )
-                    else:
-                        res = await adapter.submit_order(
-                            order=order,
-                            sl=sl_price,
-                            tp=tp,
-                            comment=f"TRANCHE:{group_id[:6]}:{comment_tag}",
-                            max_spread_multiplier=max_spread_mult,
                         )
                 else:
                     if self.dry_run:
@@ -265,14 +271,14 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
                 )
             return order, res
 
-        # Place Leg 1
-        order_leg1, res_leg1 = await _submit_tranche_leg(1, lots_1, tp_price, "L1")
-        if not res_leg1.get("success"):
-            await session.commit()
-            return {"success": False, "reason": f"Leg 1 order failed: {res_leg1.get('error')}"}
+        # Place Leg 1 & Leg 2 under transactional advisory lock
+        async with transactional_advisory_lock(session, f"tranche_{symbol}_{analysis.id}"):
+            order_leg1, res_leg1 = await _submit_tranche_leg(1, lots_1, tp_price, "L1")
+            if not res_leg1.get("success"):
+                await session.commit()
+                return {"success": False, "reason": f"Leg 1 order failed: {res_leg1.get('error')}"}
 
-        # Place Leg 2
-        order_leg2, res_leg2 = await _submit_tranche_leg(2, lots_2, tp_2, "L2")
+            order_leg2, res_leg2 = await _submit_tranche_leg(2, lots_2, tp_2, "L2")
         if not res_leg2.get("success"):
             logger.error(
                 f"Leg 2 order failed ({res_leg2.get('error')}). Rolling back Leg 1 ticket {res_leg1.get('ticket')}"
@@ -381,6 +387,22 @@ class TrancheOrderMixin(_ExecutionServiceMixinBase):
         except Exception as db_save_err:
             logger.critical(f"Failed to persist tranche positions to DB: {db_save_err}", exc_info=True)
             await session.rollback()
+            adapter = getattr(self, "broker_adapter", None)
+            for leg_label, leg_res in (("L1", res_leg1), ("L2", res_leg2)):
+                ticket = leg_res.get("ticket")
+                if not self.dry_run and ticket:
+                    try:
+                        if adapter and hasattr(adapter, "close_position"):
+                            await adapter.close_position(int(ticket))
+                        elif self.mt5:
+                            await self.mt5.close_position(int(ticket))
+                    except Exception as rb_err:
+                        logger.critical(
+                            "EMERGENCY: Failed to rollback %s ticket=%s after DB save failure: %s",
+                            leg_label,
+                            ticket,
+                            rb_err,
+                        )
             return {"success": False, "reason": f"Database save failed: {db_save_err}"}
 
         _EXECUTED_ANALYSIS_IDS[analysis.id] = time.time()

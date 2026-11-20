@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import inspect
 import logging
 import os
 import time
@@ -102,14 +103,16 @@ class TradingService:
         stop_loss: Optional[float] = None,
         take_profit: Optional[float] = None,
     ) -> str:
-        """Generate HMAC-SHA256 signature for pre-trade verification confirmation."""
-        components = [symbol, action, str(volume), str(expires_at)]
-        if price is not None:
-            components.append(str(price))
-        if stop_loss is not None:
-            components.append(str(stop_loss))
-        if take_profit is not None:
-            components.append(str(take_profit))
+        """Generate HMAC-SHA256 signature bound to full 7-tuple order parameters."""
+        components = [
+            symbol,
+            action,
+            str(volume),
+            str(expires_at),
+            "" if price is None else str(price),
+            "" if stop_loss is None else str(stop_loss),
+            "" if take_profit is None else str(take_profit),
+        ]
         payload = ":".join(components).encode()
         key = cls._get_signing_key(is_live=False)
         return hmac.new(key, payload, hashlib.sha256).hexdigest()
@@ -127,7 +130,7 @@ class TradingService:
         stop_loss: Optional[float] = None,
         take_profit: Optional[float] = None,
     ) -> bool:
-        """Verify validity and non-expiration of pre-trade confirmation token."""
+        """Verify validity, non-expiration, and full 7-tuple integrity of confirmation token."""
         if time.time() > expires_at:
             return False
         try:
@@ -135,21 +138,17 @@ class TradingService:
         except ValueError:
             return False
 
-        # Check extended payload first
-        components = [symbol, action, str(volume), str(expires_at)]
-        if price is not None:
-            components.append(str(price))
-        if stop_loss is not None:
-            components.append(str(stop_loss))
-        if take_profit is not None:
-            components.append(str(take_profit))
+        components = [
+            symbol,
+            action,
+            str(volume),
+            str(expires_at),
+            "" if price is None else str(price),
+            "" if stop_loss is None else str(stop_loss),
+            "" if take_profit is None else str(take_profit),
+        ]
         expected_extended = hmac.new(key, ":".join(components).encode(), hashlib.sha256).hexdigest()
-        if hmac.compare_digest(token, expected_extended):
-            return True
-
-        # Fallback to legacy 4-tuple payload for backward compatibility
-        expected_base = hmac.new(key, f"{symbol}:{action}:{volume}:{expires_at}".encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(token, expected_base)
+        return hmac.compare_digest(token, expected_extended)
 
     @classmethod
     async def preview_manual_order(
@@ -409,8 +408,17 @@ class TradingService:
                     error_message=f"RiskGate evaluation failure: {e}",
                 )
 
-            # 4. Paper Execution vs Live MT5 Execution
-            if is_paper or broker_adapter is None:
+            # 4. Paper Execution vs Live MT5 Execution (fail-closed when live has no broker_adapter)
+            if not is_paper and broker_adapter is None:
+                return TradeExecutionResult(
+                    success=False,
+                    symbol=sym,
+                    action=act,
+                    volume=volume,
+                    is_paper=False,
+                    error_message="Live execution refused: broker_adapter is unavailable (fail-closed)",
+                )
+            if is_paper:
                 # Deterministic simulated ticket
                 sim_ticket = int(time.time() * 1000) % 2147483647
                 pos = await pos_repo.create_position(
@@ -630,7 +638,10 @@ class TradingService:
             logger.warning(f"[TradingService] Open position with ticket {ticket} not found.")
             return False
 
-        if not pos.is_paper and broker_adapter is not None:
+        if not pos.is_paper:
+            if broker_adapter is None:
+                logger.error(f"[TradingService] Live modification refused for #{ticket}: broker_adapter unavailable")
+                return False
             try:
                 if hasattr(broker_adapter, "modify_position"):
                     res = await broker_adapter.modify_position(ticket=ticket, sl=sl, tp=tp)
@@ -681,7 +692,11 @@ class TradingService:
                 failed_count += 1
                 continue
             realized_pnl: Optional[float] = None
-            if not pos.is_paper and broker_adapter is not None:
+            if not pos.is_paper:
+                if broker_adapter is None:
+                    logger.error(f"[TradingService] Live close refused for #{ticket}: broker_adapter unavailable")
+                    failed_count += 1
+                    continue
                 try:
                     res = await broker_adapter.close_position(ticket=ticket)
                     if isinstance(res, dict):
@@ -733,32 +748,62 @@ class TradingService:
             pos_repo = PositionRepository(session)
             activity_repo = ActivityLogRepository(session)
 
-        # Synchronize live MT5 positions if broker_adapter is supplied
-        if broker_adapter is not None:
-            open_positions = await pos_repo.get_open_positions(symbol=symbol)
+        # Synchronize live MT5 positions first; update DB only for confirmed positions
+        succeeded_positions = []
+        failed = 0
+        raw_positions = pos_repo.get_open_positions(symbol=symbol)
+        open_positions = await raw_positions if inspect.isawaitable(raw_positions) else []
+        if isinstance(open_positions, (list, tuple)):
             for pos in open_positions:
+                entry_px = getattr(pos, "entry_price", None)
+                if entry_px is None or float(entry_px) <= 0:
+                    failed += 1
+                    continue
                 if not pos.is_paper:
+                    if broker_adapter is None or not hasattr(broker_adapter, "modify_position"):
+                        logger.error(
+                            f"[TradingService] Live breakeven refused for #{pos.ticket}: broker_adapter unavailable"
+                        )
+                        failed += 1
+                        continue
                     try:
-                        if hasattr(broker_adapter, "modify_position"):
-                            await broker_adapter.modify_position(
-                                ticket=pos.ticket,
-                                sl=pos.entry_price,
-                                tp=pos.take_profit,
-                            )
+                        mod_res = await broker_adapter.modify_position(
+                            ticket=pos.ticket,
+                            sl=entry_px,
+                            tp=getattr(pos, "take_profit", None),
+                        )
+                        if (isinstance(mod_res, dict) and not mod_res.get("success", False)) or mod_res is False:
+                            failed += 1
+                            continue
                     except Exception as e:
                         logger.warning(f"[TradingService] Broker breakeven sync failed for #{pos.ticket}: {e}")
+                        failed += 1
+                        continue
+                succeeded_positions.append(pos)
 
-        updated = await pos_repo.apply_bulk_breakeven(symbol=symbol)
+        if failed == 0:
+            updated = await pos_repo.apply_bulk_breakeven(symbol=symbol)
+        else:
+            updated = 0
+            for pos in succeeded_positions:
+                await pos_repo.update_sl_tp(
+                    ticket=pos.ticket,
+                    sl=pos.entry_price,
+                    tp=getattr(pos, "take_profit", None),
+                )
+                updated += 1
+
         await activity_repo.log_activity(
             category="TRADING",
-            description=f"Bulk breakeven applied to {updated} positions (symbol={symbol})",
+            description=f"Bulk breakeven applied to {updated} positions, failed={failed} (symbol={symbol})",
             actor=actor,
         )
         await session.commit()
         return {
-            "success": True,
+            "success": failed == 0,
             "updated_count": updated,
-            "message": f"Updated {updated} positions to BE.",
+            "failed_count": failed,
+            "message": f"Updated {updated} positions to BE (failed={failed}).",
         }
 
     @classmethod

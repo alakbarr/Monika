@@ -16,9 +16,11 @@ Tindakan saat terdeteksi:
 4. Persistensi status karantina ke PostgreSQL SystemConfig agar tahan restart.
 """
 
+from collections import deque
 import inspect
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -26,6 +28,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
+from monika.core.primitives.event_bus import CircuitBreakerEvent, get_event_bus
+from monika.domain.market.instrument_identity import canonical_tick_symbol
 from monika.infrastructure.database.models import ActivityLog, Position, PriceOHLCV, SystemConfig, TechnicalIndicator
 
 logger = logging.getLogger("TradingAgent.FlashCrashDetector")
@@ -74,6 +78,7 @@ class FlashCrashDetector:
 
         # Simpan waktu expiry blokir per simbol {symbol: datetime_utc}
         self._blocked_symbols: dict[str, datetime] = {}
+        self._tick_windows: dict[str, deque[tuple[float, float]]] = {}
         self._persisted_loaded: bool = False
 
     def set_breakeven_callback(self, callback: Any, mt5_client: Any = None) -> None:
@@ -84,7 +89,7 @@ class FlashCrashDetector:
 
     def get_symbol_thresholds(self, symbol: str) -> tuple[float, float]:
         """Mengembalikan (atr_multiplier, min_pct_move) untuk simbol tertentu."""
-        sym_clean = symbol.strip().upper().replace("/", "")
+        sym_clean = canonical_tick_symbol(symbol)
         rule = self.symbol_rules.get(sym_clean) or DEFAULT_SYMBOL_RULES.get(sym_clean)
         if rule:
             atr_mult = float(rule.get("atr_multiplier", self.default_atr_multiplier))
@@ -123,7 +128,7 @@ class FlashCrashDetector:
         """Mengecek apakah simbol sedang dalam status karantina flash crash."""
         if not self.enabled:
             return False
-        sym_clean = symbol.strip().upper().replace("/", "")
+        sym_clean = canonical_tick_symbol(symbol)
         blocked_until = self._blocked_symbols.get(sym_clean)
         if not blocked_until:
             return False
@@ -139,6 +144,32 @@ class FlashCrashDetector:
             self._blocked_symbols.pop(sym_clean, None)
             return False
 
+    def record_tick(
+        self, symbol: str, price: float, atr_h1: Optional[float] = None, now_ts: Optional[float] = None
+    ) -> bool:
+        """Record a tick in the 30-second sliding ring buffer (PRD FR-4.3).
+
+        Returns True when the 30s tick range breaches Dual-Threshold Confluence.
+        """
+        if not self.enabled or not math.isfinite(price) or price <= 0.0:
+            return False
+        sym_clean = canonical_tick_symbol(symbol)
+        ts = now_ts if now_ts is not None else clock.now().timestamp()
+        buf = self._tick_windows.setdefault(sym_clean, deque(maxlen=600))
+        buf.append((ts, float(price)))
+        cutoff = ts - 30.0
+        while buf and buf[0][0] < cutoff:
+            buf.popleft()
+        if len(buf) < 2:
+            return False
+        prices = [p for _, p in buf]
+        move = max(prices) - min(prices)
+        move_pct = (move / float(price)) * 100.0
+        atr_mult_thresh, min_pct_thresh = self.get_symbol_thresholds(sym_clean)
+        if atr_h1 is not None and atr_h1 > 0.0:
+            return (move >= (atr_mult_thresh * atr_h1)) and (move_pct >= min_pct_thresh)
+        return move_pct >= min_pct_thresh
+
     async def check(self, session: AsyncSession) -> list[dict]:
         """
         Memeriksa semua simbol universe terhadap kondisi flash crash menggunakan Dual-Threshold Confluence.
@@ -150,9 +181,25 @@ class FlashCrashDetector:
             await self.load_persisted_blocks(session)
 
         now = clock.now()
-        symbols = self.settings.get("trading", {}).get(
+        trading_cfg = self.settings.get("trading", {}) if isinstance(self.settings, dict) else {}
+        asset_u = trading_cfg.get(
             "asset_universe", ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "BTCUSD", "XTIUSD", "XBRUSD"]
         )
+        quant_u = trading_cfg.get("quant_universe", []) or []
+        open_pos_syms: list[str] = []
+        try:
+            pos_rows = (await session.execute(select(Position.symbol).where(Position.status == "open"))).scalars().all()
+            open_pos_syms = [str(s) for s in pos_rows if s]
+        except Exception:
+            open_pos_syms = []
+
+        seen_clean: set[str] = set()
+        symbols: list[str] = []
+        for raw_s in list(asset_u) + list(quant_u) + open_pos_syms:
+            clean_s = canonical_tick_symbol(str(raw_s))
+            if clean_s and clean_s not in seen_clean:
+                seen_clean.add(clean_s)
+                symbols.append(clean_s)
         alerts = []
 
         for symbol in symbols:
@@ -234,14 +281,14 @@ class FlashCrashDetector:
                 is_flash_crash = (range_move >= (atr_mult_thresh * atr_h1)) and (move_pct >= min_pct_thresh)
 
                 if is_flash_crash:
-                    # Jika simbol sudah dalam blokir aktif, hindari notifikasi berulang
-                    if self.is_symbol_blocked(symbol):
+                    sym_clean = canonical_tick_symbol(symbol)
+                    if self.is_symbol_blocked(sym_clean):
                         continue
 
                     blocked_until = now + timedelta(minutes=self.cooldown_minutes)
-                    self._blocked_symbols[symbol] = blocked_until
+                    self._blocked_symbols[sym_clean] = blocked_until
                     try:
-                        cfg_key = f"flash_crash_blocked_{symbol}"
+                        cfg_key = f"flash_crash_blocked_{sym_clean}"
                         existing_cfg = (
                             await session.execute(select(SystemConfig).where(SystemConfig.key == cfg_key))
                         ).scalar_one_or_none()
@@ -271,7 +318,19 @@ class FlashCrashDetector:
                     )
 
                     # 4. Emergency SL tighten ke breakeven untuk posisi terbuka
-                    await self._protect_open_positions(session, symbol, now)
+                    await self._protect_open_positions(session, sym_clean, now)
+
+                    try:
+                        await get_event_bus().publish(
+                            CircuitBreakerEvent(
+                                component=f"flash_crash:{sym_clean}",
+                                reason=f"FLASH_CRASH {sym_clean} move={move_pct:.2f}% ({multiplier}x ATR)",
+                                is_active=True,
+                                cooldown_seconds=int(self.cooldown_minutes) * 60,
+                            )
+                        )
+                    except Exception as bus_err:
+                        logger.error(f"Failed to publish CircuitBreakerEvent for {sym_clean}: {bus_err}")
 
                     # 5. Kirim notifikasi Telegram (mendukung .send() dan .send_critical())
                     if self.notifier:

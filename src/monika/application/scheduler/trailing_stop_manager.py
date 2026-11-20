@@ -14,6 +14,7 @@ Strategi:
 import asyncio
 import json
 import logging
+import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -76,24 +77,17 @@ class TrailingStopManager:
         self._is_forex_blocked = is_friday_close or is_sunday_open or is_saturday
 
         async with get_session() as session:
-            # Check pause / kill-switch state
+            # PRD NFR-4: Trailing stop & capital protection remain active during trading_paused/system_paused;
+            # only skip when emergency kill_switch is actively liquidating everything.
             from monika.infrastructure.database.models import SystemConfig
 
-            cfgs = (
-                (
-                    await session.execute(
-                        select(SystemConfig).where(
-                            SystemConfig.key.in_(("kill_switch", "trading_paused", "system_paused"))
-                        )
-                    )
-                )
-                .scalars()
-                .all()
+            kill_cfgs = (
+                (await session.execute(select(SystemConfig).where(SystemConfig.key == "kill_switch"))).scalars().all()
             )
-            for c in cfgs:
-                if c.value and c.value.lower().startswith("true"):
-                    logger.debug(f"TrailingStopManager: Skipped check because {c.key} is active ({c.value})")
-                    return {"skipped": True, "reason": f"{c.key}_active"}
+            for kill_cfg in kill_cfgs:
+                if kill_cfg and kill_cfg.value and str(kill_cfg.value).lower().startswith("true"):
+                    logger.debug("TrailingStopManager: Skipped check because kill_switch is active")
+                    return {"skipped": True, "reason": "kill_switch_active"}
 
             if prefetched_positions is not None:
                 open_positions = list(prefetched_positions)
@@ -1053,8 +1047,7 @@ class TrailingStopManager:
         from monika.infrastructure.database.db import get_session
         from monika.infrastructure.database.models import Position
 
-        is_mock_session = hasattr(get_session, "_mock_name") or hasattr(get_session, "assert_called")
-        if not is_mock_session and not self.state_cache.is_fresh():
+        if not self.state_cache.is_fresh():
             await self.state_cache.ensure_fresh(session_factory=get_session)
             if self.state_cache.is_fresh() and not self.state_cache.has_open_position(sym_clean):
                 return
@@ -1080,7 +1073,7 @@ class TrailingStopManager:
                 self.state_cache.mark_symbol_open(sym_clean)
 
                 for pos in positions:
-                    if pos.pair_group_id:
+                    if pos.pair_group_id and not pos.pair_group_id.startswith("tranche_"):
                         continue
                     from monika.application.validation.data_validator import is_crypto_symbol
 
@@ -1090,9 +1083,11 @@ class TrailingStopManager:
                     bid = getattr(event, "bid", 0.0)
                     ask = getattr(event, "ask", 0.0)
                     tick_price = getattr(event, "last", 0.0)
-                    if not tick_price or tick_price <= 0:
+                    if not tick_price or not math.isfinite(float(tick_price)) or float(tick_price) <= 0:
                         direction = (pos.direction or "").upper()
                         tick_price = bid if direction == "BUY" else (ask or bid)
+                    if not tick_price or not math.isfinite(float(tick_price)) or float(tick_price) <= 0:
+                        continue
 
                     adj = await self._check_position(session, pos, current_price_override=tick_price)
                     if adj:

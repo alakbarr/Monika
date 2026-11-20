@@ -634,618 +634,636 @@ class GraphCycleScheduler(CycleScheduler):
 
             lease_mgr = SymbolTurnLeaseManager.get_instance()
             cycle_holder_id = f"cycle_{cycle_id}"
+            target_symbols = list(
+                weekend_symbols_override if weekend_symbols_override is not None else self.asset_universe
+            )
             leased_symbols = []
-            for sym in self.asset_universe:
+            for sym in target_symbols:
                 if await lease_mgr.acquire_lease(sym, holder_id=cycle_holder_id, ttl_seconds=1800.0):
                     leased_symbols.append(sym)
 
-            config = {
-                "configurable": {
-                    "scheduler": self,
-                    "forced": forced,
-                    "thread_id": cycle_id,  # Unique per cycle untuk checkpointing
-                }
-            }
             try:
-                from monika.application.analysis.event_broadcaster import emit_analysis_event
-
-                emit_analysis_event(
-                    "analysis_cycle_start",
-                    {
-                        "cycle_id": cycle_id,
-                        "symbol": "PORTFOLIO",
-                        "symbols": self.asset_universe,
+                config = {
+                    "configurable": {
+                        "scheduler": self,
                         "forced": forced,
-                    },
-                )
-                from monika.infrastructure.llm.context_tracker import get_context_tracker
-
-                get_context_tracker().reset(cycle_id=cycle_id)
-            except Exception as e:
-                logger.debug(f"Failed emitting analysis_cycle_start: {e}")
-
-            try:
-                from monika.infrastructure.database.event_store import TradingEventStore
-
-                async with get_session() as start_session:
-                    await TradingEventStore.emit(
-                        session=start_session,
-                        event_type="cycle.started",
-                        payload={"cycle_id": cycle_id, "forced": forced, "symbols": self.asset_universe},
-                        correlation_id=cycle_id,
-                        actor="graph_cycle_scheduler",
-                    )
-            except Exception:
-                pass
-
-            # Load prior cycle insights dari DB
-            prior_insights = {}
-            try:
-                async with get_session() as session:
-                    import json
-
-                    from sqlalchemy import select
-
-                    from monika.infrastructure.database.models import SystemConfig
-
-                    cfg = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == "prior_cycle_state"))
-                    ).scalar_one_or_none()
-                    if cfg and cfg.value:
-                        prior_insights = json.loads(cfg.value)
-                        logger.info(
-                            f"Loaded prior cycle state: consecutive_wait={prior_insights.get('consecutive_wait_count', 0)}"
-                        )
-            except Exception as e:
-                logger.warning(f"Failed to load prior cycle state: {e}")
-
-            from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
-
-            weekend_symbols_override = None
-            if not forced and is_forex_market_closed(start):
-                weekend_symbols_override = [s for s in self.asset_universe if is_crypto_symbol(s)]
-                logger.info(
-                    f"[Graph] Forex market closed for weekend. Restricting symbols to crypto 24/7: {weekend_symbols_override}"
-                )
-
-            base_symbols = weekend_symbols_override if weekend_symbols_override is not None else self.asset_universe
-            active_symbols = [s for s in base_symbols if s in leased_symbols]
-            if not active_symbols:
-                logger.info("[Graph] No symbols acquired for execution cycle. All symbols actively leased. Skipping.")
-                return {"status": "skipped", "reason": "all_symbols_leased"}
-
-            state = {
-                "symbols": active_symbols,
-                "market_regime": "unknown",
-                "vix_level": None,
-                "brief_confidence": None,
-                "asset_analyses": {},
-                "debate_states": {},
-                "risk_debate_states": {},
-                "investment_verdicts": {},
-                "portfolio_decisions": {},
-                "approved_trades": [],
-                "errors": [],
-                "node_errors": {},
-                "data_quality_scores": {},
-                "cycle_id": cycle_id,
-                "fundamental_retry_count": 0,
-                "should_pause": False,
-                "weekend_symbols_override": weekend_symbols_override,
-                "stale_assets": [],
-                "summary": summary,
-                "actionable_trades": [],
-                "reflection_applied": False,
-                "prior_cycle_insights": prior_insights,
-                "consecutive_wait_count": prior_insights.get("consecutive_wait_count", 0),
-                "last_buy_sell_cycle": prior_insights.get("last_buy_sell_cycle"),
-                "ssvp_per_symbol_contexts": {},
-                "ssvp_cds_score": None,
-                "ssvp_blocked": False,
-                "ssvp_reconciliation_context": None,
-                "context_snapshot_id": None,
-                "ssvp_retry_count": 0,
-                "user_market_intel": [],
-                "refinement_count": 0,
-                "rejection_feedback": None,
-                "is_negotiable_rejection": False,
-            }
-
-            # Stream the graph execution with distributed cycle_span and crash-recovery turn marker
-            final_state = dict(state)
-            turn_marker_mgr = TurnMarkerManager()
-            turn_marker_mgr.record_start(
-                TurnMarker(
-                    session_id=cycle_id,
-                    task_type="recurring_cycle",
-                    symbol=",".join(active_symbols[:5]) if active_symbols else None,
-                    stage="graph_execution",
-                    started_at=time.time(),
-                    context={"forced": forced},
-                )
-            )
-            try:
-                from monika.core.telemetry.tracing.spans import cycle_span
-
-                with cycle_span(cycle_id, symbols=self.asset_universe):
-                    async for event in self.graph.astream(state, config=config):
-                        if not isinstance(event, dict):
-                            continue
-                        for node_name, node_output in event.items():
-                            logger.info(f"[Graph] Node '{node_name}' completed")
-                            if not isinstance(node_output, dict):
-                                continue
-                            # Merge node output ke final_state via deep recursive merge
-                            for k, v in node_output.items():
-                                if isinstance(v, dict) and isinstance(final_state.get(k), dict):
-                                    final_state[k] = merge_dicts(final_state[k], v)
-                                elif k == "errors" and isinstance(v, list):
-                                    existing = final_state.get("errors", [])
-                                    final_state[k] = list(dict.fromkeys(existing + v))
-                                elif isinstance(v, list) and k in ("stale_assets", "user_market_intel"):
-                                    existing = final_state.get(k, [])
-                                    final_state[k] = existing + [x for x in v if x not in existing]
-                                else:
-                                    final_state[k] = v
-
-                            if node_output.get("should_pause"):
-                                logger.warning(f"Graph paused at '{node_name}'")
-            except Exception as e:
-                logger.error(f"Graph execution failed: {e}")
-                final_state["errors"] = final_state.get("errors", []) + [str(e)]
-            finally:
-                turn_marker_mgr.clear()
-
-            # FIX-INF-01: Tambah SSVP CDS monitoring alert jika konsisten tinggi
-            try:
-                pa_results = final_state.get("asset_analyses", {})
-                if pa_results:
-                    high_cds_symbols = [
-                        sym
-                        for sym, r in pa_results.items()
-                        if r.get("decision") == "wait" and "SSVP" in (r.get("rationale", "") or "")
-                    ]
-                    if len(high_cds_symbols) >= 3:
-                        logger.warning(
-                            f"[SSVP] {len(high_cds_symbols)} symbols WAIT due to SSVP this cycle: {high_cds_symbols}. "
-                            f"Consider running Stage 1 re-analysis if this persists."
-                        )
-            except Exception:
-                pass
-
-            elapsed = (datetime.now(timezone.utc) - start).total_seconds()
-            final_state["summary"]["elapsed_total_s"] = elapsed
-
-            try:
-                from monika.application.analysis.event_broadcaster import emit_analysis_event
-
-                appr = final_state.get("approved_trades", [])
-                if appr:
-                    dec_list = []
-                    for t in appr:
-                        if isinstance(t, dict):
-                            dec_list.append(f"{t.get('symbol')} {t.get('direction', '').upper()}".strip())
-                        elif isinstance(t, tuple) and len(t) == 2:
-                            sym, plan = t
-                            d = ""
-                            if isinstance(plan, dict):
-                                d = plan.get("direction", "")
-                            elif hasattr(plan, "direction"):
-                                d = getattr(plan, "direction", "")
-                            dec_list.append(f"{sym} {str(d).upper()}".strip())
-                    dec_str = ", ".join(dec_list) if dec_list else "APPROVED"
-                else:
-                    dec_str = "WAIT" if not final_state.get("errors") else "ERROR"
-                emit_analysis_event(
-                    "analysis_cycle_complete",
-                    {
-                        "cycle_id": cycle_id,
-                        "decision": dec_str,
-                        "outcome_details": f"{len(appr)} trade(s) approved, {len(final_state.get('errors', []))} error(s)",
-                        "elapsed_s": elapsed,
-                    },
-                )
-            except Exception as e:
-                logger.debug(f"Failed emitting analysis_cycle_complete: {e}")
-
-            # Ensure API Cost and token logs are persisted even if execution_node was bypassed (e.g. non-actionable cycle)
-            summary_data = final_state.get("summary", {})
-            if summary_data.get("api_cost_usd") is None:
+                        "thread_id": cycle_id,  # Unique per cycle untuk checkpointing
+                    }
+                }
                 try:
-                    from monika.infrastructure.database.cost_tracker import CostTracker
+                    from monika.application.analysis.event_broadcaster import emit_analysis_event
 
-                    stage1_in = summary_data.get("fundamental", {}).get("input_tokens", 0)
-                    stage1_out = summary_data.get("fundamental", {}).get("output_tokens", 0)
-                    stage2_in = sum(
-                        r.get("input_tokens", 0)
-                        for r in summary_data.get("per_asset", {}).values()
-                        if isinstance(r, dict)
+                    emit_analysis_event(
+                        "analysis_cycle_start",
+                        {
+                            "cycle_id": cycle_id,
+                            "symbol": "PORTFOLIO",
+                            "symbols": self.asset_universe,
+                            "forced": forced,
+                        },
                     )
-                    stage2_out = sum(
-                        r.get("output_tokens", 0)
-                        for r in summary_data.get("per_asset", {}).values()
-                        if isinstance(r, dict)
-                    )
-                    cycle_id_val = final_state.get("cycle_id") or summary_data.get("cycle_id")
-                    async with get_session() as cost_session:
-                        cost_usd = await CostTracker.log_cycle_cost(
-                            cost_session,
-                            stage1_in,
-                            stage1_out,
-                            stage2_in,
-                            stage2_out,
-                            settings=self.settings,
-                            cycle_id=cycle_id_val,
-                        )
-                        summary_data["api_cost_usd"] = cost_usd
-                except Exception as cost_err:
-                    logger.debug(f"Post-cycle cost tracking fallback failed: {cost_err}")
+                    from monika.infrastructure.llm.context_tracker import get_context_tracker
 
-            await self._log_summary(final_state.get("summary", {}))
+                    get_context_tracker().reset(cycle_id=cycle_id)
+                except Exception as e:
+                    logger.debug(f"Failed emitting analysis_cycle_start: {e}")
 
-            try:
-                async with get_session() as session:
-                    await self._check_system_health_trend(session)
-
-                    # Task 1.3: Confidence Calibration Check
-                    from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
-
-                    calibration = await compute_confidence_calibration(session)
-                    if not calibration.get("confidence_is_calibrated") and calibration.get("total_analyzed", 0) >= 30:
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                        await AgentNotifier().send_warning(
-                            f"[PERINGATAN] <b>Confidence Calibration Issue</b>\n"
-                            f"Higher confidence scores do NOT reliably predict higher win rates.\n"
-                            f"{calibration.get('recommendation', '')}"
-                        )
-            except Exception as e:
-                logger.debug(f"Health trend check failed (non-fatal): {e}")
-
-            # Track cost & cleanup
-            # DB Cleanup (using correct import)
-            try:
-                from monika.infrastructure.database.cleanup import cleanup_old_data, run_post_cleanup_maintenance
-
-                async with get_session() as session:
-                    await cleanup_old_data(session, settings=self.settings)
-                logger.debug("Post-cycle DB cleanup completed")
-
-                # Maintain Macro Chronicle lifecycle in application layer post-cleanup
                 try:
-                    from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
+                    from monika.infrastructure.database.event_store import TradingEventStore
 
-                    cw = ChronicleWriter(self.settings)
-                    async with get_session() as chron_session:
-                        chron_res = await cw.maintain_chronicle_lifecycle(chron_session)
-                        if isinstance(chron_res, dict) and chron_res.get("status") == "success":
-                            logger.info(f"MarketChronicle lifecycle consolidation successful: {chron_res.get('stats')}")
-                except Exception as chron_err:
-                    logger.debug(f"MarketChronicle lifecycle maintenance skip: {chron_err}")
-                try:
-                    await run_post_cleanup_maintenance()
-                    logger.debug("Post-cycle DB autocommit maintenance completed")
-                except Exception as maint_err:
-                    logger.debug(f"Post-cycle DB maintenance skipped (non-fatal): {maint_err}")
-            except Exception as e:
-                logger.error(f"Post-cycle DB cleanup failed: {e}")
-
-            # Memory Lifecycle GC (decay & archival pass)
-            try:
-                gc_report = await self.run_memory_lifecycle_gc()
-                logger.debug(f"Post-cycle memory lifecycle GC completed: {gc_report}")
-            except Exception as e:
-                logger.debug(f"Post-cycle memory lifecycle GC skip (non-fatal): {e}")
-
-            # Cost projection check (cost tracking itself sudah dilakukan di execution_node.py)
-            try:
-                from monika.infrastructure.database.cost_tracker import CostTracker
-
-                async with get_session() as session:
-                    rolling = await CostTracker.get_rolling_7day_cost(session)
-                    from monika.core.config.settings import DEFAULT_MONTHLY_BUDGET_USD
-
-                    monthly_budget = self.settings.get("cost_tracking", {}).get(
-                        "monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD
-                    )
-                    if rolling["projected_monthly"] > monthly_budget * 0.9:
-                        logger.warning(
-                            f"Cost projection: ${rolling['projected_monthly']:.2f}/month "
-                            f"(budget: ${monthly_budget:.2f})"
-                        )
-            except Exception as e:
-                logger.debug(f"Cost projection check failed (non-fatal): {e}")
-
-            # Simpan cycle performance metrics
-            try:
-                from monika.infrastructure.database.models import CyclePerformance
-
-                async with get_session() as perf_session:
-                    summary_data = final_state.get("summary", {})
-                    pa_results = summary_data.get("per_asset", {})
-
-                    decisions = {"buy": 0, "sell": 0, "wait": 0, "avoid": 0}
-                    skipped_symbols_info = []
-                    error_symbols_info = []
-
-                    for sym, r in pa_results.items():
-                        if isinstance(r, dict):
-                            d = r.get("decision", "wait")
-                            if d in decisions:
-                                decisions[d] += 1
-                            elif d == "skip":
-                                reason = (
-                                    "cooldown"
-                                    if r.get("skipped_by_cooldown")
-                                    else "prescreen"
-                                    if r.get("skipped_by_prescreen")
-                                    else "data_quality"
-                                    if r.get("skipped_by_data_quality")
-                                    else "weekend_guard"
-                                    if r.get("skipped_by_weekend_guard")
-                                    else "brief_staleness"
-                                    if r.get("skipped_by_brief_staleness")
-                                    else "no_brief"
-                                    if r.get("skipped_no_brief")
-                                    else "unknown"
-                                )
-                                skipped_symbols_info.append(f"{sym}({reason})")
-                            elif d == "error":
-                                error_symbols_info.append(f"{sym}({r.get('error', 'unknown')[:20]})")
-
-                    stage1_data = summary_data.get("fundamental", {})
-
-                    # Calculate total stage2 tokens
-                    stage2_in = sum(r.get("input_tokens", 0) for r in pa_results.values() if isinstance(r, dict))
-                    stage2_out = sum(r.get("output_tokens", 0) for r in pa_results.values() if isinstance(r, dict))
-
-                    actionable = final_state.get("actionable_trades", [])
-                    execution_stats = summary_data.get("execution_stats", {})
-                    trades_executed = int(execution_stats.get("executed", 0) or 0)
-
-                    api_cost_val = summary_data.get("api_cost_usd")
-                    if api_cost_val is None:
-                        api_cost_val = 0.0
-
-                    def _is_skipped(res: dict) -> bool:
-                        return bool(
-                            res.get("skipped_by_cooldown")
-                            or res.get("skipped_by_prescreen")
-                            or res.get("skipped_by_data_quality")
-                            or res.get("skipped_by_weekend_guard")
-                            or res.get("skipped_by_brief_staleness")
-                            or res.get("skipped_no_brief")
-                            or res.get("decision") == "skip"
-                        )
-
-                    cycle_record = CyclePerformance(
-                        cycle_at=start,
-                        elapsed_seconds=elapsed,
-                        stage1_success=stage1_data.get("success", False),
-                        stage1_tokens_in=stage1_data.get("input_tokens", 0),
-                        stage1_tokens_out=stage1_data.get("output_tokens", 0),
-                        assets_analyzed=sum(
-                            1 for r in pa_results.values() if isinstance(r, dict) and not _is_skipped(r)
-                        ),
-                        assets_skipped=sum(1 for r in pa_results.values() if isinstance(r, dict) and _is_skipped(r)),
-                        decisions_buy=decisions["buy"],
-                        decisions_sell=decisions["sell"],
-                        decisions_wait=decisions["wait"],
-                        decisions_avoid=decisions["avoid"],
-                        stage2_tokens_in=stage2_in,
-                        stage2_tokens_out=stage2_out,
-                        trades_proposed=len(actionable),
-                        trades_executed=trades_executed,
-                        api_cost_usd=api_cost_val,
-                    )
-
-                    # Count context drift events this cycle
-                    try:
-                        from sqlalchemy import select as _sel2
-
-                        from monika.infrastructure.database.models import SystemConfig
-
-                        today_str = datetime.now(timezone.utc).strftime("%Y%m%d")
-                        drift_keys = (
-                            (
-                                await perf_session.execute(
-                                    _sel2(SystemConfig.key).where(
-                                        SystemConfig.key.like(f"context_drift_%_{today_str}%")
-                                    )
-                                )
-                            )
-                            .scalars()
-                            .all()
-                        )
-                        if drift_keys:
-                            logger.info(
-                                f"Context drift events today: {len(drift_keys)} "
-                                f"({[k.split('_')[2] for k in drift_keys[:5]]})"
-                            )
-                            # Add to summary for monitoring dashboard
-                            summary["context_drift_events_today"] = len(drift_keys)
-                    except Exception:
-                        pass
-
-                    perf_session.add(cycle_record)
-                    try:
-                        from monika.infrastructure.database.event_store import TradingEventStore
-
+                    async with get_session() as start_session:
                         await TradingEventStore.emit(
-                            session=perf_session,
-                            event_type="cycle.completed",
-                            payload={
-                                "cycle_id": cycle_id,
-                                "elapsed_seconds": elapsed,
-                                "decisions": decisions,
-                                "trades_proposed": len(actionable),
-                                "api_cost_usd": api_cost_val,
-                            },
+                            session=start_session,
+                            event_type="cycle.started",
+                            payload={"cycle_id": cycle_id, "forced": forced, "symbols": self.asset_universe},
                             correlation_id=cycle_id,
                             actor="graph_cycle_scheduler",
                         )
-                    except Exception:
-                        pass
-                    await perf_session.commit()
+                except Exception:
+                    pass
 
-                    skip_log = (
-                        f", skipped={len(skipped_symbols_info)} ({', '.join(skipped_symbols_info)})"
-                        if skipped_symbols_info
-                        else ""
+                # Load prior cycle insights dari DB
+                prior_insights = {}
+                try:
+                    async with get_session() as session:
+                        import json
+
+                        from sqlalchemy import select
+
+                        from monika.infrastructure.database.models import SystemConfig
+
+                        cfg = (
+                            await session.execute(select(SystemConfig).where(SystemConfig.key == "prior_cycle_state"))
+                        ).scalar_one_or_none()
+                        if cfg and cfg.value:
+                            prior_insights = json.loads(cfg.value)
+                            logger.info(
+                                f"Loaded prior cycle state: consecutive_wait={prior_insights.get('consecutive_wait_count', 0)}"
+                            )
+                except Exception as e:
+                    logger.warning(f"Failed to load prior cycle state: {e}")
+
+                from monika.application.validation.data_validator import is_crypto_symbol, is_forex_market_closed
+
+                weekend_symbols_override = None
+                if not forced and is_forex_market_closed(start):
+                    weekend_symbols_override = [s for s in self.asset_universe if is_crypto_symbol(s)]
+                    logger.info(
+                        f"[Graph] Forex market closed for weekend. Restricting symbols to crypto 24/7: {weekend_symbols_override}"
                     )
-                    err_log = (
-                        f", errors={len(error_symbols_info)} ({', '.join(error_symbols_info)})"
-                        if error_symbols_info
-                        else ""
+
+                base_symbols = weekend_symbols_override if weekend_symbols_override is not None else self.asset_universe
+                active_symbols = [s for s in base_symbols if s in leased_symbols]
+                if not active_symbols:
+                    logger.info(
+                        "[Graph] No symbols acquired for execution cycle. All symbols actively leased. Skipping."
                     )
-                    logger.info(f"Cycle performance recorded: {decisions}{skip_log}{err_log}, cost=${api_cost_val:.4f}")
-            except Exception as e:
-                logger.error(f"Failed to record cycle performance (non-fatal): {e}")
+                    return {"status": "skipped", "reason": "all_symbols_leased"}
 
-            # Task 2.4: Cross-Cycle State Persistence
-            try:
-                decisions = final_state.get("summary", {}).get("per_asset", {})
-                has_buy_sell = any(
-                    str(r.get("decision", "")).lower() in ("buy", "sell")
-                    for r in decisions.values()
-                    if isinstance(r, dict)
-                ) or bool(final_state.get("actionable_trades"))
+                state = {
+                    "symbols": active_symbols,
+                    "market_regime": "unknown",
+                    "vix_level": None,
+                    "brief_confidence": None,
+                    "asset_analyses": {},
+                    "debate_states": {},
+                    "risk_debate_states": {},
+                    "investment_verdicts": {},
+                    "portfolio_decisions": {},
+                    "approved_trades": [],
+                    "errors": [],
+                    "node_errors": {},
+                    "data_quality_scores": {},
+                    "cycle_id": cycle_id,
+                    "fundamental_retry_count": 0,
+                    "should_pause": False,
+                    "weekend_symbols_override": weekend_symbols_override,
+                    "stale_assets": [],
+                    "summary": summary,
+                    "actionable_trades": [],
+                    "reflection_applied": False,
+                    "prior_cycle_insights": prior_insights,
+                    "consecutive_wait_count": prior_insights.get("consecutive_wait_count", 0),
+                    "last_buy_sell_cycle": prior_insights.get("last_buy_sell_cycle"),
+                    "ssvp_per_symbol_contexts": {},
+                    "ssvp_cds_score": None,
+                    "ssvp_blocked": False,
+                    "ssvp_reconciliation_context": None,
+                    "context_snapshot_id": None,
+                    "ssvp_retry_count": 0,
+                    "user_market_intel": [],
+                    "refinement_count": 0,
+                    "rejection_feedback": None,
+                    "is_negotiable_rejection": False,
+                }
 
-                from datetime import timedelta
-                import json
-                from sqlalchemy import select
-                from monika.infrastructure.database.models import AssetAnalysis, SystemConfig
+                # Stream the graph execution with distributed cycle_span and crash-recovery turn marker
+                final_state = dict(state)
+                turn_marker_mgr = TurnMarkerManager()
+                turn_marker_mgr.record_start(
+                    TurnMarker(
+                        session_id=cycle_id,
+                        task_type="recurring_cycle",
+                        symbol=",".join(active_symbols[:5]) if active_symbols else None,
+                        stage="graph_execution",
+                        started_at=time.time(),
+                        context={"forced": forced},
+                    )
+                )
+                try:
+                    from monika.core.telemetry.tracing.spans import cycle_span
 
-                async with get_session() as state_session:
-                    if not has_buy_sell:
+                    with cycle_span(cycle_id, symbols=self.asset_universe):
+                        async for event in self.graph.astream(state, config=config):
+                            if not isinstance(event, dict):
+                                continue
+                            for node_name, node_output in event.items():
+                                logger.info(f"[Graph] Node '{node_name}' completed")
+                                if not isinstance(node_output, dict):
+                                    continue
+                                # Merge node output ke final_state via deep recursive merge
+                                for k, v in node_output.items():
+                                    if isinstance(v, dict) and isinstance(final_state.get(k), dict):
+                                        final_state[k] = merge_dicts(final_state[k], v)
+                                    elif k == "errors" and isinstance(v, list):
+                                        existing = final_state.get("errors", [])
+                                        final_state[k] = list(dict.fromkeys(existing + v))
+                                    elif isinstance(v, list) and k in ("stale_assets", "user_market_intel"):
+                                        existing = final_state.get(k, [])
+                                        final_state[k] = existing + [x for x in v if x not in existing]
+                                    else:
+                                        final_state[k] = v
+
+                                if node_output.get("should_pause"):
+                                    logger.warning(f"Graph paused at '{node_name}'")
+                except Exception as e:
+                    logger.error(f"Graph execution failed: {e}")
+                    final_state["errors"] = final_state.get("errors", []) + [str(e)]
+                finally:
+                    turn_marker_mgr.clear()
+
+                # FIX-INF-01: Tambah SSVP CDS monitoring alert jika konsisten tinggi
+                try:
+                    pa_results = final_state.get("asset_analyses", {})
+                    if pa_results:
+                        high_cds_symbols = [
+                            sym
+                            for sym, r in pa_results.items()
+                            if r.get("decision") == "wait" and "SSVP" in (r.get("rationale", "") or "")
+                        ]
+                        if len(high_cds_symbols) >= 3:
+                            logger.warning(
+                                f"[SSVP] {len(high_cds_symbols)} symbols WAIT due to SSVP this cycle: {high_cds_symbols}. "
+                                f"Consider running Stage 1 re-analysis if this persists."
+                            )
+                except Exception:
+                    pass
+
+                elapsed = (datetime.now(timezone.utc) - start).total_seconds()
+                final_state["summary"]["elapsed_total_s"] = elapsed
+
+                try:
+                    from monika.application.analysis.event_broadcaster import emit_analysis_event
+
+                    appr = final_state.get("approved_trades", [])
+                    if appr:
+                        dec_list = []
+                        for t in appr:
+                            if isinstance(t, dict):
+                                dec_list.append(f"{t.get('symbol')} {t.get('direction', '').upper()}".strip())
+                            elif isinstance(t, tuple) and len(t) == 2:
+                                sym, plan = t
+                                d = ""
+                                if isinstance(plan, dict):
+                                    d = plan.get("direction", "")
+                                elif hasattr(plan, "direction"):
+                                    d = getattr(plan, "direction", "")
+                                dec_list.append(f"{sym} {str(d).upper()}".strip())
+                        dec_str = ", ".join(dec_list) if dec_list else "APPROVED"
+                    else:
+                        dec_str = "WAIT" if not final_state.get("errors") else "ERROR"
+                    emit_analysis_event(
+                        "analysis_cycle_complete",
+                        {
+                            "cycle_id": cycle_id,
+                            "decision": dec_str,
+                            "outcome_details": f"{len(appr)} trade(s) approved, {len(final_state.get('errors', []))} error(s)",
+                            "elapsed_s": elapsed,
+                        },
+                    )
+                except Exception as e:
+                    logger.debug(f"Failed emitting analysis_cycle_complete: {e}")
+
+                # Ensure API Cost and token logs are persisted even if execution_node was bypassed (e.g. non-actionable cycle)
+                summary_data = final_state.get("summary", {})
+                if summary_data.get("api_cost_usd") is None:
+                    try:
+                        from monika.infrastructure.database.cost_tracker import CostTracker
+
+                        stage1_in = summary_data.get("fundamental", {}).get("input_tokens", 0)
+                        stage1_out = summary_data.get("fundamental", {}).get("output_tokens", 0)
+                        stage2_in = sum(
+                            r.get("input_tokens", 0)
+                            for r in summary_data.get("per_asset", {}).values()
+                            if isinstance(r, dict)
+                        )
+                        stage2_out = sum(
+                            r.get("output_tokens", 0)
+                            for r in summary_data.get("per_asset", {}).values()
+                            if isinstance(r, dict)
+                        )
+                        cycle_id_val = final_state.get("cycle_id") or summary_data.get("cycle_id")
+                        async with get_session() as cost_session:
+                            cost_usd = await CostTracker.log_cycle_cost(
+                                cost_session,
+                                stage1_in,
+                                stage1_out,
+                                stage2_in,
+                                stage2_out,
+                                settings=self.settings,
+                                cycle_id=cycle_id_val,
+                            )
+                            summary_data["api_cost_usd"] = cost_usd
+                    except Exception as cost_err:
+                        logger.debug(f"Post-cycle cost tracking fallback failed: {cost_err}")
+
+                await self._log_summary(final_state.get("summary", {}))
+
+                try:
+                    async with get_session() as session:
+                        await self._check_system_health_trend(session)
+
+                        # Task 1.3: Confidence Calibration Check
+                        from monika.application.calibration.confidence_calibrator import compute_confidence_calibration
+
+                        calibration = await compute_confidence_calibration(session)
+                        if (
+                            not calibration.get("confidence_is_calibrated")
+                            and calibration.get("total_analyzed", 0) >= 30
+                        ):
+                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+
+                            await AgentNotifier().send_warning(
+                                f"[PERINGATAN] <b>Confidence Calibration Issue</b>\n"
+                                f"Higher confidence scores do NOT reliably predict higher win rates.\n"
+                                f"{calibration.get('recommendation', '')}"
+                            )
+                except Exception as e:
+                    logger.debug(f"Health trend check failed (non-fatal): {e}")
+
+                # Track cost & cleanup
+                # DB Cleanup (using correct import)
+                try:
+                    from monika.infrastructure.database.cleanup import cleanup_old_data, run_post_cleanup_maintenance
+
+                    async with get_session() as session:
+                        await cleanup_old_data(session, settings=self.settings)
+                    logger.debug("Post-cycle DB cleanup completed")
+
+                    # Maintain Macro Chronicle lifecycle in application layer post-cleanup
+                    try:
+                        from monika.application.analysis.memory.chronicle_writer import ChronicleWriter
+
+                        cw = ChronicleWriter(self.settings)
+                        async with get_session() as chron_session:
+                            chron_res = await cw.maintain_chronicle_lifecycle(chron_session)
+                            if isinstance(chron_res, dict) and chron_res.get("status") == "success":
+                                logger.info(
+                                    f"MarketChronicle lifecycle consolidation successful: {chron_res.get('stats')}"
+                                )
+                    except Exception as chron_err:
+                        logger.debug(f"MarketChronicle lifecycle maintenance skip: {chron_err}")
+                    try:
+                        await run_post_cleanup_maintenance()
+                        logger.debug("Post-cycle DB autocommit maintenance completed")
+                    except Exception as maint_err:
+                        logger.debug(f"Post-cycle DB maintenance skipped (non-fatal): {maint_err}")
+                except Exception as e:
+                    logger.error(f"Post-cycle DB cleanup failed: {e}")
+
+                # Memory Lifecycle GC (decay & archival pass)
+                try:
+                    gc_report = await self.run_memory_lifecycle_gc()
+                    logger.debug(f"Post-cycle memory lifecycle GC completed: {gc_report}")
+                except Exception as e:
+                    logger.debug(f"Post-cycle memory lifecycle GC skip (non-fatal): {e}")
+
+                # Cost projection check (cost tracking itself sudah dilakukan di execution_node.py)
+                try:
+                    from monika.infrastructure.database.cost_tracker import CostTracker
+
+                    async with get_session() as session:
+                        rolling = await CostTracker.get_rolling_7day_cost(session)
+                        from monika.core.config.settings import DEFAULT_MONTHLY_BUDGET_USD
+
+                        monthly_budget = self.settings.get("cost_tracking", {}).get(
+                            "monthly_budget_usd", DEFAULT_MONTHLY_BUDGET_USD
+                        )
+                        if rolling["projected_monthly"] > monthly_budget * 0.9:
+                            logger.warning(
+                                f"Cost projection: ${rolling['projected_monthly']:.2f}/month "
+                                f"(budget: ${monthly_budget:.2f})"
+                            )
+                except Exception as e:
+                    logger.debug(f"Cost projection check failed (non-fatal): {e}")
+
+                # Simpan cycle performance metrics
+                try:
+                    from monika.infrastructure.database.models import CyclePerformance
+
+                    async with get_session() as perf_session:
+                        summary_data = final_state.get("summary", {})
+                        pa_results = summary_data.get("per_asset", {})
+
+                        decisions = {"buy": 0, "sell": 0, "wait": 0, "avoid": 0}
+                        skipped_symbols_info = []
+                        error_symbols_info = []
+
+                        for sym, r in pa_results.items():
+                            if isinstance(r, dict):
+                                d = r.get("decision", "wait")
+                                if d in decisions:
+                                    decisions[d] += 1
+                                elif d == "skip":
+                                    reason = (
+                                        "cooldown"
+                                        if r.get("skipped_by_cooldown")
+                                        else "prescreen"
+                                        if r.get("skipped_by_prescreen")
+                                        else "data_quality"
+                                        if r.get("skipped_by_data_quality")
+                                        else "weekend_guard"
+                                        if r.get("skipped_by_weekend_guard")
+                                        else "brief_staleness"
+                                        if r.get("skipped_by_brief_staleness")
+                                        else "no_brief"
+                                        if r.get("skipped_no_brief")
+                                        else "unknown"
+                                    )
+                                    skipped_symbols_info.append(f"{sym}({reason})")
+                                elif d == "error":
+                                    error_symbols_info.append(f"{sym}({r.get('error', 'unknown')[:20]})")
+
+                        stage1_data = summary_data.get("fundamental", {})
+
+                        # Calculate total stage2 tokens
+                        stage2_in = sum(r.get("input_tokens", 0) for r in pa_results.values() if isinstance(r, dict))
+                        stage2_out = sum(r.get("output_tokens", 0) for r in pa_results.values() if isinstance(r, dict))
+
+                        actionable = final_state.get("actionable_trades", [])
+                        execution_stats = summary_data.get("execution_stats", {})
+                        trades_executed = int(execution_stats.get("executed", 0) or 0)
+
+                        api_cost_val = summary_data.get("api_cost_usd")
+                        if api_cost_val is None:
+                            api_cost_val = 0.0
+
+                        def _is_skipped(res: dict) -> bool:
+                            return bool(
+                                res.get("skipped_by_cooldown")
+                                or res.get("skipped_by_prescreen")
+                                or res.get("skipped_by_data_quality")
+                                or res.get("skipped_by_weekend_guard")
+                                or res.get("skipped_by_brief_staleness")
+                                or res.get("skipped_no_brief")
+                                or res.get("decision") == "skip"
+                            )
+
+                        cycle_record = CyclePerformance(
+                            cycle_at=start,
+                            elapsed_seconds=elapsed,
+                            stage1_success=stage1_data.get("success", False),
+                            stage1_tokens_in=stage1_data.get("input_tokens", 0),
+                            stage1_tokens_out=stage1_data.get("output_tokens", 0),
+                            assets_analyzed=sum(
+                                1 for r in pa_results.values() if isinstance(r, dict) and not _is_skipped(r)
+                            ),
+                            assets_skipped=sum(
+                                1 for r in pa_results.values() if isinstance(r, dict) and _is_skipped(r)
+                            ),
+                            decisions_buy=decisions["buy"],
+                            decisions_sell=decisions["sell"],
+                            decisions_wait=decisions["wait"],
+                            decisions_avoid=decisions["avoid"],
+                            stage2_tokens_in=stage2_in,
+                            stage2_tokens_out=stage2_out,
+                            trades_proposed=len(actionable),
+                            trades_executed=trades_executed,
+                            api_cost_usd=api_cost_val,
+                        )
+
+                        # Count context drift events this cycle
                         try:
-                            recent_cutoff = datetime.now(timezone.utc) - timedelta(hours=4)
-                            recent_p = (
+                            from sqlalchemy import select as _sel2
+
+                            from monika.infrastructure.database.models import SystemConfig
+
+                            today_str = datetime.now(timezone.utc).strftime("%Y%m%d")
+                            drift_keys = (
                                 (
-                                    await state_session.execute(
-                                        select(AssetAnalysis.id).where(
-                                            AssetAnalysis.generated_at >= recent_cutoff,
-                                            AssetAnalysis.decision.in_(["buy", "sell", "BUY", "SELL"]),
+                                    await perf_session.execute(
+                                        _sel2(SystemConfig.key).where(
+                                            SystemConfig.key.like(f"context_drift_%_{today_str}%")
                                         )
                                     )
                                 )
                                 .scalars()
-                                .first()
+                                .all()
                             )
-                            if recent_p:
-                                has_buy_sell = True
-                        except Exception as p_err:
-                            logger.debug(f"Recent proposals check note: {p_err}")
+                            if drift_keys:
+                                logger.info(
+                                    f"Context drift events today: {len(drift_keys)} "
+                                    f"({[k.split('_')[2] for k in drift_keys[:5]]})"
+                                )
+                                # Add to summary for monitoring dashboard
+                                summary["context_drift_events_today"] = len(drift_keys)
+                        except Exception:
+                            pass
 
-                    has_analysis_errors = bool(summary.get("per_asset_errors")) or any(
-                        r.get("decision") in ("error", None) for r in decisions.values() if isinstance(r, dict)
-                    )
+                        perf_session.add(cycle_record)
+                        try:
+                            from monika.infrastructure.database.event_store import TradingEventStore
 
-                    consecutive_wait = 0 if has_buy_sell else (prior_insights.get("consecutive_wait_count", 0) + 1)
+                            await TradingEventStore.emit(
+                                session=perf_session,
+                                event_type="cycle.completed",
+                                payload={
+                                    "cycle_id": cycle_id,
+                                    "elapsed_seconds": elapsed,
+                                    "decisions": decisions,
+                                    "trades_proposed": len(actionable),
+                                    "api_cost_usd": api_cost_val,
+                                },
+                                correlation_id=cycle_id,
+                                actor="graph_cycle_scheduler",
+                            )
+                        except Exception:
+                            pass
+                        await perf_session.commit()
 
-                    cycle_state_to_save = {
-                        "consecutive_wait_count": consecutive_wait,
-                        "last_buy_sell_cycle": datetime.now(timezone.utc).isoformat()
-                        if has_buy_sell
-                        else prior_insights.get("last_buy_sell_cycle"),
-                        "last_cycle_vix": summary.get("data_validation", {}).get("vix_latest", None),
-                        "last_cycle_decisions": {
-                            sym: r.get("decision") for sym, r in decisions.items() if isinstance(r, dict)
-                        },
-                    }
-
-                    if consecutive_wait >= 5 and not has_analysis_errors:
-                        logger.warning(
-                            f"5+ consecutive WAIT-only cycles. Possible threshold too high or market regime issue."
+                        skip_log = (
+                            f", skipped={len(skipped_symbols_info)} ({', '.join(skipped_symbols_info)})"
+                            if skipped_symbols_info
+                            else ""
                         )
-                        from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
-
-                        await AgentNotifier().send_warning(
-                            f"[PERINGATAN] <b>No Trades for {consecutive_wait} Cycles</b>\n"
-                            f"All assets returning WAIT/AVOID for {consecutive_wait} consecutive cycles.\n"
-                            f"Consider reviewing: (1) VIX threshold, (2) confluence threshold, "
-                            f"(3) market regime, (4) data quality."
+                        err_log = (
+                            f", errors={len(error_symbols_info)} ({', '.join(error_symbols_info)})"
+                            if error_symbols_info
+                            else ""
                         )
+                        logger.info(
+                            f"Cycle performance recorded: {decisions}{skip_log}{err_log}, cost=${api_cost_val:.4f}"
+                        )
+                except Exception as e:
+                    logger.error(f"Failed to record cycle performance (non-fatal): {e}")
 
-                    cfg = (
-                        await state_session.execute(select(SystemConfig).where(SystemConfig.key == "prior_cycle_state"))
-                    ).scalar_one_or_none()
-                    state_json = json.dumps(cycle_state_to_save)
-                    if cfg:
-                        cfg.value = state_json
-                    else:
-                        state_session.add(SystemConfig(key="prior_cycle_state", value=state_json))
-                    await state_session.commit()
-            except Exception as e:
-                logger.debug(f"Prior cycle state save failed (non-fatal): {e}")
-
-            # Lesson Consolidation Check (weekly or when overdue)
-            try:
-                from sqlalchemy import select
-
-                from monika.application.analysis.memory.lesson_consolidator import consolidate_lessons_to_playbook
-                from monika.infrastructure.database.models import SystemConfig
-
-                async with get_session() as session:
-                    key = "lesson_consolidation_last_run"
-                    cfg = (
-                        await session.execute(select(SystemConfig).where(SystemConfig.key == key))
-                    ).scalar_one_or_none()
-                    should_run = True
-                    if cfg and cfg.value:
-                        last_run = datetime.fromisoformat(cfg.value)
-                        if last_run.tzinfo is None:
-                            last_run = last_run.replace(tzinfo=timezone.utc)
-                        should_run = (datetime.now(timezone.utc) - last_run).total_seconds() > 7 * 86400
-                    if should_run:
-                        content = await consolidate_lessons_to_playbook(session, self.settings)
-                        if content:
-                            logger.info("Lessons Learned playbook consolidated and updated.")
-                            now_iso = datetime.now(timezone.utc).isoformat()
-                            if cfg:
-                                cfg.value = now_iso
-                            else:
-                                session.add(SystemConfig(key=key, value=now_iso))
-                            await session.commit()
-            except Exception as e:
-                logger.error(f"Lesson consolidation failed: {e}")
-
-            # Post-cycle cleanup for UserMarketIntel (Lifecycle Management)
-            try:
-                await self.cleanup_user_market_intel(cycle_id)
-            except Exception as e:
-                logger.warning(f"UserMarketIntel lifecycle cleanup failed (non-fatal): {e}")
-
-            # Generate and save Markdown Report
-            try:
-                from monika.core.telemetry.report_writer import ReportWriter
-
-                writer = ReportWriter()
-                await writer.write_cycle_report_async(cycle_id, final_state)
-                logger.info(f"Cycle report saved for cycle {cycle_id}")
-            except Exception as e:
-                logger.debug(f"Report generation failed (non-fatal): {e}")
-
-            # Emit POST_CYCLE plugin hook
-            try:
-                from monika.application.plugins.manager.manager import PluginHook, get_plugin_manager
-
-                await get_plugin_manager().emit(
-                    PluginHook.POST_CYCLE,
-                    cycle_id=cycle_id,
-                    final_state=final_state,
-                    summary=final_state.get("summary", summary),
-                )
-            except Exception as e:
-                logger.debug(f"POST_CYCLE hook execution failed (non-fatal): {e}")
-
-            logger.info(f"=== Graph Analysis Cycle Finished in {elapsed:.1f}s ===")
-            for sym in leased_symbols:
+                # Task 2.4: Cross-Cycle State Persistence
                 try:
-                    await lease_mgr.release_lease(sym, holder_id=cycle_holder_id)
-                except Exception as rel_err:
-                    logger.debug(f"Failed releasing lease for {sym}: {rel_err}")
-            return final_state.get("summary", summary)
+                    decisions = final_state.get("summary", {}).get("per_asset", {})
+                    has_buy_sell = any(
+                        str(r.get("decision", "")).lower() in ("buy", "sell")
+                        for r in decisions.values()
+                        if isinstance(r, dict)
+                    ) or bool(final_state.get("actionable_trades"))
+
+                    from datetime import timedelta
+                    import json
+                    from sqlalchemy import select
+                    from monika.infrastructure.database.models import AssetAnalysis, SystemConfig
+
+                    async with get_session() as state_session:
+                        if not has_buy_sell:
+                            try:
+                                recent_cutoff = datetime.now(timezone.utc) - timedelta(hours=4)
+                                recent_p = (
+                                    (
+                                        await state_session.execute(
+                                            select(AssetAnalysis.id).where(
+                                                AssetAnalysis.generated_at >= recent_cutoff,
+                                                AssetAnalysis.decision.in_(["buy", "sell", "BUY", "SELL"]),
+                                            )
+                                        )
+                                    )
+                                    .scalars()
+                                    .first()
+                                )
+                                if recent_p:
+                                    has_buy_sell = True
+                            except Exception as p_err:
+                                logger.debug(f"Recent proposals check note: {p_err}")
+
+                        has_analysis_errors = bool(summary.get("per_asset_errors")) or any(
+                            r.get("decision") in ("error", None) for r in decisions.values() if isinstance(r, dict)
+                        )
+
+                        consecutive_wait = 0 if has_buy_sell else (prior_insights.get("consecutive_wait_count", 0) + 1)
+
+                        cycle_state_to_save = {
+                            "consecutive_wait_count": consecutive_wait,
+                            "last_buy_sell_cycle": datetime.now(timezone.utc).isoformat()
+                            if has_buy_sell
+                            else prior_insights.get("last_buy_sell_cycle"),
+                            "last_cycle_vix": summary.get("data_validation", {}).get("vix_latest", None),
+                            "last_cycle_decisions": {
+                                sym: r.get("decision") for sym, r in decisions.items() if isinstance(r, dict)
+                            },
+                        }
+
+                        if consecutive_wait >= 5 and not has_analysis_errors:
+                            logger.warning(
+                                f"5+ consecutive WAIT-only cycles. Possible threshold too high or market regime issue."
+                            )
+                            from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
+
+                            await AgentNotifier().send_warning(
+                                f"[PERINGATAN] <b>No Trades for {consecutive_wait} Cycles</b>\n"
+                                f"All assets returning WAIT/AVOID for {consecutive_wait} consecutive cycles.\n"
+                                f"Consider reviewing: (1) VIX threshold, (2) confluence threshold, "
+                                f"(3) market regime, (4) data quality."
+                            )
+
+                        cfg = (
+                            await state_session.execute(
+                                select(SystemConfig).where(SystemConfig.key == "prior_cycle_state")
+                            )
+                        ).scalar_one_or_none()
+                        state_json = json.dumps(cycle_state_to_save)
+                        if cfg:
+                            cfg.value = state_json
+                        else:
+                            state_session.add(SystemConfig(key="prior_cycle_state", value=state_json))
+                        await state_session.commit()
+                except Exception as e:
+                    logger.debug(f"Prior cycle state save failed (non-fatal): {e}")
+
+                # Lesson Consolidation Check (weekly or when overdue)
+                try:
+                    from sqlalchemy import select
+
+                    from monika.application.analysis.memory.lesson_consolidator import consolidate_lessons_to_playbook
+                    from monika.infrastructure.database.models import SystemConfig
+
+                    async with get_session() as session:
+                        key = "lesson_consolidation_last_run"
+                        cfg = (
+                            await session.execute(select(SystemConfig).where(SystemConfig.key == key))
+                        ).scalar_one_or_none()
+                        should_run = True
+                        if cfg and cfg.value:
+                            last_run = datetime.fromisoformat(cfg.value)
+                            if last_run.tzinfo is None:
+                                last_run = last_run.replace(tzinfo=timezone.utc)
+                            should_run = (datetime.now(timezone.utc) - last_run).total_seconds() > 7 * 86400
+                        if should_run:
+                            content = await consolidate_lessons_to_playbook(session, self.settings)
+                            if content:
+                                logger.info("Lessons Learned playbook consolidated and updated.")
+                                now_iso = datetime.now(timezone.utc).isoformat()
+                                if cfg:
+                                    cfg.value = now_iso
+                                else:
+                                    session.add(SystemConfig(key=key, value=now_iso))
+                                await session.commit()
+                except Exception as e:
+                    logger.error(f"Lesson consolidation failed: {e}")
+
+                # Post-cycle cleanup for UserMarketIntel (Lifecycle Management)
+                try:
+                    await self.cleanup_user_market_intel(cycle_id)
+                except Exception as e:
+                    logger.warning(f"UserMarketIntel lifecycle cleanup failed (non-fatal): {e}")
+
+                # Generate and save Markdown Report
+                try:
+                    from monika.core.telemetry.report_writer import ReportWriter
+
+                    writer = ReportWriter()
+                    await writer.write_cycle_report_async(cycle_id, final_state)
+                    logger.info(f"Cycle report saved for cycle {cycle_id}")
+                except Exception as e:
+                    logger.debug(f"Report generation failed (non-fatal): {e}")
+
+                # Emit POST_CYCLE plugin hook
+                try:
+                    from monika.application.plugins.manager.manager import PluginHook, get_plugin_manager
+
+                    await get_plugin_manager().emit(
+                        PluginHook.POST_CYCLE,
+                        cycle_id=cycle_id,
+                        final_state=final_state,
+                        summary=final_state.get("summary", summary),
+                    )
+                except Exception as e:
+                    logger.debug(f"POST_CYCLE hook execution failed (non-fatal): {e}")
+
+                logger.info(f"=== Graph Analysis Cycle Finished in {elapsed:.1f}s ===")
+                return final_state.get("summary", summary)
+            finally:
+                for sym in leased_symbols:
+                    try:
+                        await lease_mgr.release_lease(sym, holder_id=cycle_holder_id)
+                    except Exception as rel_err:
+                        logger.debug(f"Failed releasing lease for {sym}: {rel_err}")
 
     async def _check_system_health_trend(self, session) -> None:
         """Detect if system health is degrading over recent cycles."""

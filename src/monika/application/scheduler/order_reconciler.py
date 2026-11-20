@@ -37,7 +37,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import monika.core.primitives.clock as clock
 from monika.core.primitives.event_bus import OrderStateChangedEvent, get_event_bus
-from monika.infrastructure.database.db import get_session
+from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
+from monika.infrastructure.database.db import get_session, transactional_advisory_lock
 from monika.infrastructure.database.models import (
     AssetAnalysis,
     Order,
@@ -95,7 +96,10 @@ class OrderReconciler:
         self._running = True
         self._stop_event = shutdown_event or asyncio.Event()
         self._running_task: Optional[asyncio.Task] = None
-        self.dry_run = bool(self.settings.get("trading", {}).get("dry_run", False))
+        self._reconcile_lock = asyncio.Lock()
+        self.dry_run = resolve_paper_trading_enabled(
+            self.settings, dry_run=bool(self.settings.get("trading", {}).get("dry_run", False))
+        )
 
     @property
     def is_running(self) -> bool:
@@ -203,7 +207,7 @@ class OrderReconciler:
             if comm:
                 term_positions_by_comment[str(comm)] = p
 
-        # Query in-flight orders from DB
+        # Query live/non-paper in-flight orders (never reconcile paper orders against live terminal)
         stmt = (
             select(Order)
             .where(
@@ -213,7 +217,8 @@ class OrderReconciler:
                         OrderStatus.ACCEPTED,
                         OrderStatus.PARTIALLY_FILLED,
                     ]
-                )
+                ),
+                Order.is_paper.is_not(True),
             )
             .order_by(Order.created_at.asc())
         )
@@ -589,12 +594,11 @@ class OrderReconciler:
                 except ValueError, TypeError:
                     pass
 
-        # Query all DB positions with status == 'open'
-        stmt = select(Position).where(Position.status == "open")
+        # Query live DB positions with status == 'open'
+        stmt = select(Position).where(Position.status == "open", Position.is_paper.is_(False))
         open_db_positions = (await session.execute(stmt)).scalars().all()
 
         for db_pos in open_db_positions:
-            # Skip paper trade records if we are checking real MT5 positions
             if getattr(db_pos, "is_paper", False):
                 continue
 
@@ -607,6 +611,11 @@ class OrderReconciler:
             # Position Closed Externally in Terminal
             # -------------------------------------------------------------
             if ticket not in term_positions_by_ticket:
+                closing_active = hasattr(self.execution_service, "_closing_tickets") and db_pos.mt5_ticket in getattr(
+                    self.execution_service, "_closing_tickets", set()
+                )
+                if closing_active:
+                    continue
                 db_pos.status = "closed"
                 db_pos.closed_at = clock.now()
                 stats["positions_closed"] += 1
@@ -757,10 +766,26 @@ class OrderReconciler:
                 ).scalar_one_or_none()
 
                 if existing_any is None:
+                    raw_dir = t_pos.get("direction")
+                    raw_type = t_pos.get("type")
+                    if raw_dir in ("buy", "sell", "BUY", "SELL"):
+                        adopted_dir = str(raw_dir).lower()
+                    elif raw_type == 0:
+                        adopted_dir = "buy"
+                    elif raw_type == 1:
+                        adopted_dir = "sell"
+                    else:
+                        logger.error(
+                            "[OrderReconciler] Refusing to adopt ticket #%s with unknown direction=%r type=%r (fail-closed)",
+                            t_ticket,
+                            raw_dir,
+                            raw_type,
+                        )
+                        continue
                     adopted_pos = Position(
                         mt5_ticket=t_ticket,
                         symbol=t_pos.get("symbol", ""),
-                        direction=t_pos.get("direction", "buy"),
+                        direction=adopted_dir,
                         volume=float(t_pos.get("volume", 0.1)),
                         entry_price=float(t_pos.get("price_open", t_pos.get("open_price", 0.0))),
                         sl=t_pos.get("sl"),
@@ -783,27 +808,30 @@ class OrderReconciler:
         """
         Execute one full reconciliation cycle across orders and positions.
         """
-        terminal_orders = await self.get_terminal_orders()
-        terminal_positions = await self.get_terminal_positions()
+        async with self._reconcile_lock:
+            terminal_orders = await self.get_terminal_orders()
+            terminal_positions = await self.get_terminal_positions()
 
-        if terminal_orders is None or terminal_positions is None:
-            logger.warning(
-                f"[OrderReconciler] Terminal state unavailable (orders={terminal_orders is not None}, "
-                f"positions={terminal_positions is not None}). Skipping reconciliation pass."
-            )
-            return {"skipped": True, "reason": "terminal_unavailable"}
+            if terminal_orders is None or terminal_positions is None:
+                logger.warning(
+                    f"[OrderReconciler] Terminal state unavailable (orders={terminal_orders is not None}, "
+                    f"positions={terminal_positions is not None}). Skipping reconciliation pass."
+                )
+                return {"skipped": True, "reason": "terminal_unavailable"}
 
-        if session is not None:
-            order_stats = await self.reconcile_orders(session, terminal_orders, terminal_positions)
-            pos_stats = await self.reconcile_positions(session, terminal_positions)
-            await session.flush()
-            merged = {**order_stats, **pos_stats}
-        else:
-            async with get_session() as new_session:
-                order_stats = await self.reconcile_orders(new_session, terminal_orders, terminal_positions)
-                pos_stats = await self.reconcile_positions(new_session, terminal_positions)
-                await new_session.commit()
-                merged = {**order_stats, **pos_stats}
+            if session is not None:
+                async with transactional_advisory_lock(session, "order_reconciler_pass"):
+                    order_stats = await self.reconcile_orders(session, terminal_orders, terminal_positions)
+                    pos_stats = await self.reconcile_positions(session, terminal_positions)
+                    await session.flush()
+                    merged = {**order_stats, **pos_stats}
+            else:
+                async with get_session() as new_session:
+                    async with transactional_advisory_lock(new_session, "order_reconciler_pass"):
+                        order_stats = await self.reconcile_orders(new_session, terminal_orders, terminal_positions)
+                        pos_stats = await self.reconcile_positions(new_session, terminal_positions)
+                        await new_session.commit()
+                        merged = {**order_stats, **pos_stats}
 
         pam = getattr(self.mt5_client, "pending_action_manager", None)
         if pam is not None and hasattr(pam, "reconcile_at_boot"):

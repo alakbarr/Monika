@@ -14,6 +14,10 @@ from typing import Any, Dict, List, Optional, Type, Union
 logger = logging.getLogger("TradingAgent.BrokerRegistry")
 
 
+class BrokerUnavailableError(RuntimeError):
+    """Raised when a requested or active broker adapter cannot be resolved."""
+
+
 class BrokerAdapterRegistry:
     """
     Central registry for broker execution adapters and pluggable broker implementations.
@@ -54,15 +58,13 @@ class BrokerAdapterRegistry:
         logger.info(f"[BrokerAdapterRegistry] Active broker adapter set to: {key}")
 
     @classmethod
-    def get_active(cls, **kwargs) -> Optional[Any]:
-        """Retrieve the currently active broker adapter."""
+    def get_active(cls, **kwargs) -> Any:
+        """Retrieve the currently active broker adapter, failing closed if unresolved."""
         adapter = cls.get(cls._active_name, **kwargs)
         if adapter is None:
-            # Fallback to simulated if active is not found
-            logger.warning(
-                f"[BrokerAdapterRegistry] Active broker '{cls._active_name}' not resolved; falling back to simulated"
+            raise BrokerUnavailableError(
+                f"Active broker '{cls._active_name}' could not be resolved; refusing silent simulated fallback."
             )
-            return cls.get("simulated", **kwargs)
         return adapter
 
     @classmethod
@@ -106,7 +108,9 @@ def _register_builtins():
 
         master = kwargs.pop("master_adapter", None)
         if master is None:
-            master = BrokerAdapterRegistry.get("mt5_live") or BrokerAdapterRegistry.get("simulated")
+            master = BrokerAdapterRegistry.get("mt5_live")
+        if master is None:
+            raise BrokerUnavailableError("Master broker adapter 'mt5_live' unavailable for multi_account")
         return MultiAccountBrokerAdapter(master_adapter=master, **kwargs)
 
     BrokerAdapterRegistry.register("mt5_live", _create_mt5)
@@ -135,6 +139,7 @@ def get_active_broker(**kwargs: Any) -> Optional[Any]:
 
 __all__ = [
     "BrokerAdapterRegistry",
+    "BrokerUnavailableError",
     "get_broker",
     "get_active_broker",
 ]

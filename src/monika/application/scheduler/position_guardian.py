@@ -407,12 +407,6 @@ class PositionGuardian:
                 "event": event.event_name,
                 "minutes_to_event": minutes_to_event,
             }
-        if len(self._alerted_position_events) > 500:
-            excess = len(self._alerted_position_events) - 250
-            for k in list(self._alerted_position_events)[:excess]:
-                self._alerted_position_events.discard(k)
-        self._alerted_position_events.add(event_key)
-
         if self.strategy == "close_before_news":
             msg += f"Action: <b>AUTO-CLOSING position before news.</b>"
             logger.warning(
@@ -420,18 +414,29 @@ class PositionGuardian:
             )
             if self.execution_service and position.mt5_ticket:
                 try:
-                    await self.execution_service.close_position_by_ticket(
+                    close_res = await self.execution_service.close_position_by_ticket(
                         position.mt5_ticket,
                         requested_by="position_guardian",
                         reason=f"Pre-news close: {event.event_name}",
                     )
-                    action_type = "closed"
+                    if isinstance(close_res, dict) and close_res.get("success", True):
+                        action_type = "closed"
+                        if len(self._alerted_position_events) > 500:
+                            for k in list(self._alerted_position_events)[: len(self._alerted_position_events) - 250]:
+                                self._alerted_position_events.discard(k)
+                        self._alerted_position_events.add(event_key)
+                    else:
+                        action_type = "close_failed"
                 except Exception as e:
                     logger.error(f"Pre-news close failed: {e}")
                     action_type = "close_failed"
             else:
                 action_type = "no_execution_service"
         else:  # alert_only
+            if len(self._alerted_position_events) > 500:
+                for k in list(self._alerted_position_events)[: len(self._alerted_position_events) - 250]:
+                    self._alerted_position_events.discard(k)
+            self._alerted_position_events.add(event_key)
             msg += (
                 f"Action: <b>ALERT ONLY</b> — Manual action recommended.\nConsider closing or widening SL before news."
             )
@@ -833,25 +838,20 @@ class PositionGuardian:
         )
         if not can_tighten:
             return
-        if threat_policy == "approval_then_tighten":
-            hub = getattr(self, "approval_hub", None)
-            if hub is not None and hasattr(hub, "request_approval"):
-                try:
-                    approved = await asyncio.wait_for(
-                        hub.request_approval(
-                            action="tighten_sl_on_threat",
-                            symbol=position.symbol,
-                            ticket=position.mt5_ticket,
-                            target_sl=entry_px,
-                        ),
-                        timeout=5.0,
-                    )
-                    if approved is False:
-                        return
-                except asyncio.TimeoutError, Exception:
-                    logger.warning(
-                        f"[PositionGuardian] Headless approval timed out/unavailable for {position.symbol}; tightening SL defensively."
-                    )
+        # PRD NFR-4: Deterministic capital protection routes through locked ExecutionService without blocking on HITL.
+        if self.execution_service is not None and hasattr(self.execution_service, "modify_position_sl_tp"):
+            try:
+                res = await self.execution_service.modify_position_sl_tp(
+                    position.mt5_ticket,
+                    sl=entry_px,
+                    tp=getattr(position, "tp", None),
+                    requested_by="position_guardian_threat",
+                )
+                if isinstance(res, dict) and res.get("success"):
+                    actions_taken.append({"symbol": position.symbol, "action": "defensive_sl_tighten", "sl": entry_px})
+            except Exception as mod_err:
+                logger.warning(f"[PositionGuardian] Defensive SL tighten failed for {position.symbol}: {mod_err}")
+            return
         mt5_cli = getattr(self, "mt5", None)
         if mt5_cli is not None and hasattr(mt5_cli, "modify_position"):
             try:

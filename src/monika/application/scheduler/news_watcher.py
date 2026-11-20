@@ -158,9 +158,9 @@ class NewsWatcher:
         )
 
         # Pre-compile regex untuk performa yang optimal
-        high_pattern = "|".join(re.escape(k) for k in HIGH_IMPACT_KEYWORDS)
-        medium_pattern = "|".join(re.escape(k) for k in MEDIUM_IMPACT_KEYWORDS)
-        shock_pattern = "|".join(re.escape(k) for k in SHOCK_KEYWORDS)
+        high_pattern = r"\b(?:" + "|".join(re.escape(k) for k in HIGH_IMPACT_KEYWORDS) + r")\b"
+        medium_pattern = r"\b(?:" + "|".join(re.escape(k) for k in MEDIUM_IMPACT_KEYWORDS) + r")\b"
+        shock_pattern = r"\b(?:" + "|".join(re.escape(k) for k in SHOCK_KEYWORDS) + r")\b"
         self._high_re = re.compile(high_pattern, re.IGNORECASE)
         self._medium_re = re.compile(medium_pattern, re.IGNORECASE)
         self._shock_re = re.compile(shock_pattern, re.IGNORECASE)
@@ -413,11 +413,29 @@ class NewsWatcher:
                     processor = getattr(self, "_news_processor", None) or NewsDigestProcessor(self.settings)
                     self._news_processor = processor
                     async with get_session() as session:
+                        budget_paused = False
                         try:
-                            async with asyncio.timeout(classify_timeout):
-                                await processor.classify_unscored_news(session, hours_back=1)
-                        except asyncio.TimeoutError:
-                            logger.warning(f"[NewsWatcher] News classification timed out after {classify_timeout:.0f}s")
+                            from monika.infrastructure.database.cost_tracker import CostTracker
+
+                            budget_paused = CostTracker.is_budget_paused_cached() or await CostTracker.is_budget_paused(
+                                session, settings=self.settings
+                            )
+                        except Exception as budget_err:
+                            logger.error(
+                                f"[NewsWatcher] CostTracker check failed (failing closed, skipping LLM): {budget_err}"
+                            )
+                            budget_paused = True
+
+                        if budget_paused:
+                            logger.info("[NewsWatcher] Paid AI budget paused; skipping LLM news classification.")
+                        else:
+                            try:
+                                async with asyncio.timeout(classify_timeout):
+                                    await processor.classify_unscored_news(session, hours_back=1)
+                            except asyncio.TimeoutError:
+                                logger.warning(
+                                    f"[NewsWatcher] News classification timed out after {classify_timeout:.0f}s"
+                                )
 
             # Re-query dengan impact filter (Fix 5.9: by ID instead of URL)
             async with get_session() as session:
@@ -811,31 +829,35 @@ class NewsWatcher:
                     except Exception as shock_err:
                         logger.debug(f"NewsWatcher Jev shock check error (non-fatal): {shock_err}")
 
-                # AI budget circuit breaker: hard pause
-                from monika.infrastructure.database.cost_tracker import CostTracker
+                # AI budget circuit breaker (isolated fail-closed guard)
+                try:
+                    from monika.infrastructure.database.cost_tracker import CostTracker
 
-                if CostTracker.is_budget_paused_cached() or await CostTracker.is_budget_paused(
-                    session_inner, settings=self.settings
-                ):
-                    logger.info("NewsWatcher: Paid AI budget is paused. Running news re-analysis in free-tier mode.")
+                    if CostTracker.is_budget_paused_cached() or await CostTracker.is_budget_paused(
+                        session_inner, settings=self.settings
+                    ):
+                        logger.info(
+                            "NewsWatcher: Paid AI budget is paused. Running news re-analysis in free-tier mode."
+                        )
 
-                # Soft limit (90% of daily or weekly budget): throttle re-analysis for idle assets
-                cost_cfg = self.settings.get("cost_tracking", {})
-                from monika.core.config.settings import (
-                    DEFAULT_DAILY_BUDGET_USD,
-                    DEFAULT_WEEKLY_BUDGET_USD,
-                )
+                    cost_cfg = self.settings.get("cost_tracking", {})
+                    from monika.core.config.settings import (
+                        DEFAULT_DAILY_BUDGET_USD,
+                        DEFAULT_WEEKLY_BUDGET_USD,
+                    )
 
-                daily_budget = float(cost_cfg.get("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD))
-                weekly_budget = float(cost_cfg.get("weekly_budget_usd", DEFAULT_WEEKLY_BUDGET_USD))
-                if daily_budget > 0 or weekly_budget > 0:
                     budget_summary = await CostTracker.evaluate_budget(session_inner, settings=self.settings)
-                    daily_cost = budget_summary.get("daily_cost", 0.0)
-                    weekly_cost = budget_summary.get("weekly_cost", 0.0)
+                    daily_budget = float(
+                        budget_summary.get("daily_limit", cost_cfg.get("daily_budget_usd", DEFAULT_DAILY_BUDGET_USD))
+                    )
+                    weekly_budget = float(
+                        budget_summary.get("weekly_limit", cost_cfg.get("weekly_budget_usd", DEFAULT_WEEKLY_BUDGET_USD))
+                    )
+                    daily_cost = float(budget_summary.get("daily_cost", 0.0) or 0.0)
+                    weekly_cost = float(budget_summary.get("weekly_cost", 0.0) or 0.0)
                     is_near_daily = daily_budget > 0 and daily_cost >= 0.90 * daily_budget
                     is_near_weekly = weekly_budget > 0 and weekly_cost >= 0.90 * weekly_budget
                     if is_near_daily or is_near_weekly:
-                        # Filter affected_symbols: only keep symbols with an active open position
                         symbols_with_pos = set(
                             (
                                 await session_inner.execute(
@@ -869,6 +891,9 @@ class NewsWatcher:
                                 "NewsWatcher: No affected symbols have open positions. Re-analysis suppressed under budget throttle."
                             )
                             return
+                except Exception as budget_err:
+                    logger.error(f"NewsWatcher budget guard failed (failing closed): {budget_err}")
+                    return
 
                 today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
                 today_end = today_start + timedelta(days=1)

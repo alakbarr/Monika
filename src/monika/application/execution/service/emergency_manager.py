@@ -440,6 +440,15 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
             # Quiesce the orderbook by canceling all pending/resting orders FIRST.
             # Prevents resting limit/stop orders from getting filled post-liquidation.
             logger.info("Executing Cancel-Before-Flatten: canceling all resting pending orders...")
+            if adapter and hasattr(adapter, "get_orders") and hasattr(adapter, "cancel_order"):
+                try:
+                    pending = await adapter.get_orders()
+                    for p_ord in pending or []:
+                        cid = p_ord.get("client_order_id") or p_ord.get("ticket")
+                        if cid is not None:
+                            await adapter.cancel_order(str(cid))
+                except Exception as ace:
+                    logger.error(f"Error canceling pending orders via broker_adapter during kill switch: {ace}")
             if hasattr(self, "mt5") and hasattr(self.mt5, "cancel_all_pending_orders"):
                 try:
                     cancel_res = await self.mt5.cancel_all_pending_orders()
@@ -663,8 +672,16 @@ class EmergencyManagerMixin(_ExecutionServiceMixinBase):
         - Clears suspended symbols in PaperTracker
         - Logs audit trail
         """
-        if hasattr(self, "effect_gate") and self.effect_gate is not None:
-            self.effect_gate.reset()
+        effect_gate = getattr(self, "effect_gate", None)
+        if effect_gate is not None:
+            if getattr(effect_gate, "needs_reconciliation", False) and hasattr(self, "reconcile_inflight_orders"):
+                rec_res = await self.reconcile_inflight_orders()
+                if isinstance(rec_res, dict) and rec_res.get("error"):
+                    return {
+                        "success": False,
+                        "message": f"Cannot resume trading: broker reconciliation failed ({rec_res['error']})",
+                    }
+            effect_gate.reset()
 
         from monika.application.agent.estop import disarm_estop
         from monika.core.paths import get_data_dir

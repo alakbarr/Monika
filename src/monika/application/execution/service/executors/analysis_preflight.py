@@ -586,19 +586,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                     elapsed_ms=elapsed,
                 ), None
 
-        # Check if post-release exemption applies
-        if not is_post_release and analysis:
-            txt = (
-                str(getattr(analysis, "execution_notes", "") or "")
-                + " "
-                + str(getattr(analysis, "catalyst", "") or "")
-                + " "
-                + str(getattr(analysis, "reasoning", "") or "")
-            ).lower()
-            if "post-release" in txt or "post_release" in txt:
-                is_post_release = True
-
-        # News Blackout Check
+        # News Blackout Check (is_post_release must ONLY be passed explicitly by PostReleaseAnalyzer)
         from monika.domain.market.currency_utils import get_symbol_currencies
         from monika.infrastructure.database.models import EconomicCalendar
 
@@ -1025,7 +1013,7 @@ class AnalysisPreflightMixin(_ExecutionServiceMixinBase):
                                         await session.execute(
                                             select(Position.symbol).where(
                                                 Position.status == "open",
-                                                Position.is_paper == False,  # noqa: E712
+                                                Position.is_paper.is_(False),
                                                 Position.source_strategy_id == "connors_rsi2_equity",
                                             )
                                         )

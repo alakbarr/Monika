@@ -14,7 +14,7 @@ from typing import Any, Optional, Set
 
 logger = logging.getLogger("TradingAgent.PositionStateCache")
 
-DEFAULT_CACHE_TTL_SECONDS = 10.0
+DEFAULT_CACHE_TTL_SECONDS = 5.0
 
 
 class ActivePositionStateCache:
@@ -31,6 +31,8 @@ class ActivePositionStateCache:
         self._kill_switch_active: bool = False
         self._disk_kill_active: bool = False
         self._last_refresh_mono: float = 0.0
+        self._last_positions_refresh_mono: float = 0.0
+        self._last_kill_refresh_mono: float = 0.0
         self._lock: asyncio.Lock = asyncio.Lock()
 
     @staticmethod
@@ -75,7 +77,11 @@ class ActivePositionStateCache:
             self._kill_switch_active = bool(kill_switch_active)
         if disk_kill_active is not None:
             self._disk_kill_active = bool(disk_kill_active)
-        self._last_refresh_mono = time.monotonic()
+        now = time.monotonic()
+        self._last_positions_refresh_mono = now
+        if kill_switch_active is not None or disk_kill_active is not None:
+            self._last_kill_refresh_mono = now
+        self._last_refresh_mono = now
 
     @property
     def kill_switch_active(self) -> bool:
@@ -121,13 +127,11 @@ class ActivePositionStateCache:
         Consolidates kill_switch status and position lookups into ONE single read transaction.
         If database query fails, fails closed by leaving cache marked as stale.
         """
-        # Fast path outside lock
-        is_mock = hasattr(session_factory, "_mock_name") or hasattr(session_factory, "assert_called")
-        if self.is_fresh() and not is_mock:
+        if self.is_fresh():
             return
 
         async with self._lock:
-            if self.is_fresh() and not is_mock:
+            if self.is_fresh():
                 return
 
             from monika.core.paths import get_data_dir
@@ -191,7 +195,10 @@ class ActivePositionStateCache:
                 self._orphan_symbols = new_orphan
                 self._disk_kill_active = disk_flag
                 self._kill_switch_active = db_kill
-                self._last_refresh_mono = time.monotonic()
+                now = time.monotonic()
+                self._last_positions_refresh_mono = now
+                self._last_kill_refresh_mono = now
+                self._last_refresh_mono = now
             except Exception as e:
                 logger.warning(f"[ActivePositionStateCache] Refresh failed (failing closed): {e}")
                 self._last_refresh_mono = 0.0

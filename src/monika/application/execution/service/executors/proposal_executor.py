@@ -178,44 +178,114 @@ class ProposalOrderMixin(_ExecutionServiceMixinBase):
             "trailing_override_json": str(trailing_override_json) if trailing_override_json else None,
         }
 
-        # Pre-order waterfall hook
+        # Mandatory RiskGate proposal check before admission
+        risk_gate = getattr(self, "gate", None) or getattr(self, "risk_gate", None)
+        if risk_gate is None or not hasattr(risk_gate, "evaluate_proposal"):
+            await guard.release_lock(idem_key)
+            elapsed = (clock.now() - start).total_seconds() * 1000
+            return ExecutionResult(
+                symbol=proposal.symbol,
+                analysis_id=analysis_id,
+                decision=proposal.direction.lower(),
+                sizing=None,
+                risk_approved=False,
+                risk_checks_passed=[],
+                risk_checks_failed=["risk_gate_unavailable"],
+                risk_rejection_reasons=["RiskGate unavailable for TradeProposal evaluation (fail-closed)"],
+                executed=False,
+                mt5_ticket=None,
+                executed_price=None,
+                executed_lots=None,
+                mt5_error="RiskGate unavailable",
+                position_id=None,
+                timestamp=start,
+                elapsed_ms=elapsed,
+            )
+
+        prop_verdict = await risk_gate.evaluate_proposal(
+            session,
+            proposal,
+            account_equity=account_equity or getattr(proposal, "account_equity", None),
+            is_paper=getattr(self, "dry_run", True),
+        )
+        if not getattr(prop_verdict, "approved", False):
+            await guard.release_lock(idem_key)
+            elapsed = (clock.now() - start).total_seconds() * 1000
+            return ExecutionResult(
+                symbol=proposal.symbol,
+                analysis_id=analysis_id,
+                decision=proposal.direction.lower(),
+                sizing=None,
+                risk_approved=False,
+                risk_checks_passed=list(getattr(prop_verdict, "checks_passed", []) or []),
+                risk_checks_failed=list(getattr(prop_verdict, "checks_failed", []) or ["risk_gate_rejected"]),
+                risk_rejection_reasons=list(getattr(prop_verdict, "rejection_reasons", []) or ["RiskGate rejected"]),
+                executed=False,
+                mt5_ticket=None,
+                executed_price=None,
+                executed_lots=None,
+                mt5_error="RiskGate rejected proposal",
+                position_id=None,
+                timestamp=start,
+                elapsed_ms=elapsed,
+            )
+
+        # Pre-order waterfall hook (veto-only, fail-closed on hook failure; never mutates order_plan)
         try:
             from monika.application.plugins.engine.engine import get_plugin_engine
 
             engine = get_plugin_engine()
             if engine:
-                allowed, plan_or_reason = await engine.emit_waterfall(
+                allowed, veto_reason = await engine.emit_waterfall(
                     "pre_order",
-                    order_plan,
+                    dict(order_plan),
                     proposal=proposal,
                     symbol=proposal.symbol,
                 )
                 if not allowed:
                     await guard.release_lock(idem_key)
                     elapsed = (clock.now() - start).total_seconds() * 1000
-                    logger.warning(f"[{proposal.symbol}] Pre-order vetoed by plugin hook: {plan_or_reason}")
+                    logger.warning(f"[{proposal.symbol}] Pre-order vetoed by plugin hook: {veto_reason}")
                     return ExecutionResult(
                         symbol=proposal.symbol,
-                        analysis_id=proposal.metadata.get("analysis_id"),
+                        analysis_id=analysis_id,
                         decision=proposal.direction.lower(),
                         sizing=None,
                         risk_approved=False,
                         risk_checks_passed=[],
                         risk_checks_failed=["plugin_hook_veto"],
-                        risk_rejection_reasons=[str(plan_or_reason)],
+                        risk_rejection_reasons=[str(veto_reason)],
                         executed=False,
                         mt5_ticket=None,
                         executed_price=None,
                         executed_lots=None,
-                        mt5_error=f"Plugin hook veto: {plan_or_reason}",
+                        mt5_error=f"Plugin hook veto: {veto_reason}",
                         position_id=None,
                         timestamp=start,
                         elapsed_ms=elapsed,
                     )
-                if isinstance(plan_or_reason, dict):
-                    order_plan = plan_or_reason
         except Exception as hook_err:
-            logger.debug(f"[OrderExecutor] pre_order hook notice: {hook_err}")
+            await guard.release_lock(idem_key)
+            elapsed = (clock.now() - start).total_seconds() * 1000
+            logger.error(f"[OrderExecutor] pre_order hook error (failing closed): {hook_err}")
+            return ExecutionResult(
+                symbol=proposal.symbol,
+                analysis_id=analysis_id,
+                decision=proposal.direction.lower(),
+                sizing=None,
+                risk_approved=False,
+                risk_checks_passed=[],
+                risk_checks_failed=["plugin_hook_error"],
+                risk_rejection_reasons=[f"Plugin pre_order hook failed: {hook_err}"],
+                executed=False,
+                mt5_ticket=None,
+                executed_price=None,
+                executed_lots=None,
+                mt5_error=f"Plugin hook error: {hook_err}",
+                position_id=None,
+                timestamp=start,
+                elapsed_ms=elapsed,
+            )
 
         res = await self.execute_preplanned_order(
             session=session,

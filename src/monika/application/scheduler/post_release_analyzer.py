@@ -142,9 +142,9 @@ class PostReleaseAnalyzer:
             except asyncio.CancelledError:
                 return
 
-        # Run targeted Stage 2 re-analysis (NOT Stage 1)
-        await self._run_targeted_reanalysis(affected_symbols, surprise_context, events)
+        # Reserve daily rerun slot atomically BEFORE awaiting reanalysis
         self._today_reruns += 1
+        await self._run_targeted_reanalysis(affected_symbols, surprise_context, events)
 
     async def _check_releases(self):
         """Check for recently-released high-impact events and trigger re-analysis."""
@@ -475,38 +475,9 @@ class PostReleaseAnalyzer:
                         routed_via_graph = True
                     except Exception as g_err:
                         logger.error(
-                            f"[PostReleaseAnalyzer] LangGraph reactive execution failed: {g_err}", exc_info=True
+                            f"[PostReleaseAnalyzer] LangGraph reactive execution failed (fail-closed, no bypass): {g_err}",
+                            exc_info=True,
                         )
-
-                    # Fallback to direct execution service only if graph routing failed and exec_svc available
-                    if not routed_via_graph and self._exec_svc:
-                        equity = None
-                        try:
-                            if self._mt5:
-                                account = await self._mt5.get_account_info()
-                                equity = account.get("equity") if account else None
-                        except Exception:
-                            pass
-
-                        from sqlalchemy import select
-
-                        from monika.infrastructure.database.models import AssetAnalysis
-
-                        for sym, r in actionable:
-                            async with _gs() as session:
-                                ana = (
-                                    await session.execute(
-                                        select(AssetAnalysis).where(AssetAnalysis.id == r["analysis_id"])
-                                    )
-                                ).scalar_one_or_none()
-                                if ana:
-                                    try:
-                                        await self._exec_svc.execute_analysis(session, ana, equity)
-                                        logger.info(
-                                            f"[PostReleaseAnalyzer] Direct execution fallback {sym}: {r['decision']}"
-                                        )
-                                    except Exception as e:
-                                        logger.error(f"[PostReleaseAnalyzer] Execution failed {sym}: {e}")
 
             # Log activity
             ev_names = ", ".join(str(e.event_name)[:30] for e in events[:3])

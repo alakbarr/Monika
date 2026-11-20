@@ -536,7 +536,8 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         elapsed_ms=elapsed,
                     )
 
-            await _EXECUTION_LOCK.acquire()
+            exec_lock = getattr(self, "_execution_lock", None) or _EXECUTION_LOCK
+            await exec_lock.acquire()
             is_pending: bool = False
             mt5_result: dict[str, Any] = {}
             position_id: Optional[int] = None
@@ -753,6 +754,32 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                         timestamp=start,
                         elapsed_ms=elapsed,
                     )
+                except (asyncio.TimeoutError, TimeoutError) as timeout_err:
+                    elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
+                    effect_gate = getattr(self, "effect_gate", None)
+                    if effect_gate is not None and hasattr(effect_gate, "require_reconciliation"):
+                        effect_gate.require_reconciliation(
+                            f"Broker submit_order timeout for {symbol} ({order.client_order_id}): {timeout_err}"
+                        )
+                    await session.flush()
+                    return ExecutionResult(
+                        symbol=symbol,
+                        analysis_id=analysis.id,
+                        decision=decision,
+                        sizing=sizing,
+                        risk_approved=True,
+                        risk_checks_passed=verdict.checks_passed,
+                        risk_checks_failed=["broker_submit_timeout_reconciliation_required"],
+                        risk_rejection_reasons=[],
+                        executed=False,
+                        mt5_ticket=None,
+                        executed_price=None,
+                        executed_lots=None,
+                        mt5_error="Broker submission timeout; reconciliation required",
+                        position_id=None,
+                        timestamp=start,
+                        elapsed_ms=elapsed,
+                    )
 
                 is_pending: bool = False
                 slippage: float = 0.0
@@ -822,12 +849,40 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                             details={"analysis_id": analysis.id, "order_type": order.order_type, "status": "filled"},
                         )
                 else:
-                    await self._transition_order_state(
-                        session,
-                        order,
-                        OrderStatus.REJECTED,
-                        reason=mt5_result.get("error") or "Broker order rejected",
+                    err_text = str(mt5_result.get("error") or "")
+                    retcode = mt5_result.get("retcode")
+                    is_ambiguous = (
+                        bool(mt5_result.get("reconciliation_required"))
+                        or retcode
+                        in (
+                            -1,
+                            10011,
+                            10012,
+                            10031,
+                        )
+                        or any(
+                            tok in err_text.lower()
+                            for tok in ("timeout", "timed out", "disconnect", "connection", "network")
+                        )
                     )
+                    if is_ambiguous:
+                        effect_gate = getattr(self, "effect_gate", None)
+                        if effect_gate is not None and hasattr(effect_gate, "require_reconciliation"):
+                            effect_gate.require_reconciliation(
+                                f"Ambiguous broker result for {symbol} ({order.client_order_id}): {err_text or retcode}"
+                            )
+                        logger.error(
+                            "[OrderExecutor] Ambiguous broker result for %s (%s); keeping order in SUBMITTED for reconciliation.",
+                            symbol,
+                            order.client_order_id,
+                        )
+                    else:
+                        await self._transition_order_state(
+                            session,
+                            order,
+                            OrderStatus.REJECTED,
+                            reason=err_text or "Broker order rejected",
+                        )
 
                 elapsed = (datetime.now(timezone.utc) - start).total_seconds() * 1000
 
@@ -926,7 +981,7 @@ class AnalysisSubmissionMixin(_ExecutionServiceMixinBase):
                     except Exception as plugin_err:
                         logger.debug(f"Post-trade plugin dispatch note (non-fatal): {plugin_err}")
             finally:
-                _EXECUTION_LOCK.release()
+                exec_lock.release()
 
             # Post-execution recording only if broker execution was successful
             if mt5_result.get("success", False):

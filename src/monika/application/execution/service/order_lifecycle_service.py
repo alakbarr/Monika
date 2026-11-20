@@ -81,7 +81,7 @@ class OrderLifecycleService:
                 actor="order_lifecycle_service",
             )
         except Exception as es_err:
-            logger.debug(f"[OrderLifecycle] TradingEventStore emit error: {es_err}")
+            logger.error(f"[OrderLifecycle] TradingEventStore emit error: {es_err}")
 
         # Publish to EventBus
         try:
@@ -103,6 +103,6 @@ class OrderLifecycleService:
                 )
             )
         except Exception as eb_err:
-            logger.debug(f"[OrderLifecycle] EventBus publish error: {eb_err}")
+            logger.error(f"[OrderLifecycle] EventBus publish error: {eb_err}")
 
         return evt

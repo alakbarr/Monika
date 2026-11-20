@@ -28,6 +28,7 @@ from monika.application.execution.service.order_executor import (
 )
 from monika.application.execution.service.position_synchronizer import PositionSynchronizerMixin
 from monika.application.execution.service.risk_evaluator import RiskEvaluatorMixin
+from monika.domain.risk.mode_resolver import resolve_paper_trading_enabled
 from monika.domain.risk.position_sizing import PositionSizer, SizingResult
 from monika.domain.risk.risk_gate import RiskGate
 from monika.infrastructure.brokers.broker_adapter import BrokerAdapter, MT5LiveAdapter
@@ -74,29 +75,8 @@ class ExecutionService(OrderExecutorMixin, RiskEvaluatorMixin, PositionSynchroni
         self.sizer = PositionSizer(settings, mt5_client=self.mt5)
         self.gate = risk_gate if risk_gate is not None else RiskGate(settings, mt5_client=self.mt5)
         self.risk_gate = self.gate  # Backward-compatible alias
-        paper_cfg = (
-            self.settings.get("trading", {}).get("paper_trading")
-            if isinstance(self.settings.get("trading"), dict)
-            else None
-        )
-        if paper_cfg is not None:
-            if isinstance(paper_cfg, dict):
-                paper_enabled = bool(paper_cfg.get("enabled", True))
-            elif isinstance(paper_cfg, bool):
-                paper_enabled = paper_cfg
-            else:
-                paper_enabled = False
-        elif "paper_trading" in self.settings:
-            root_pt = self.settings.get("paper_trading")
-            if isinstance(root_pt, dict):
-                paper_enabled = bool(root_pt.get("enabled", True))
-            elif isinstance(root_pt, bool):
-                paper_enabled = root_pt
-            else:
-                paper_enabled = True
-        else:
-            paper_enabled = True
-        self.dry_run = dry_run or paper_enabled
+        self.dry_run = resolve_paper_trading_enabled(self.settings, dry_run=dry_run)
+        self._execution_lock = asyncio.Lock()
 
         if broker_adapter is not None:
             self.broker_adapter = broker_adapter

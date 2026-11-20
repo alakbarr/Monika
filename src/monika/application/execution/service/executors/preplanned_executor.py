@@ -760,8 +760,11 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
             try:
                 if self.broker_adapter is None:
                     raise RuntimeError("Broker adapter is not initialized")
-                if hasattr(self, "effect_gate") and self.effect_gate is not None:
-                    mt5_result = await self.effect_gate.admit(
+                effect_gate = getattr(self, "effect_gate", None)
+                if effect_gate is None:
+                    raise AbortRequested("EffectGate is not initialized — failing closed")
+                async with asyncio.timeout(10.0):
+                    mt5_result = await effect_gate.admit(
                         lambda: self.broker_adapter.submit_order(
                             order=order,
                             sl=sl_price,
@@ -771,16 +774,8 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                         ),
                         context_name=f"preplanned_order_{order.client_order_id}_{symbol}",
                     )
-                else:
-                    mt5_result = await self.broker_adapter.submit_order(
-                        order=order,
-                        sl=sl_price,
-                        tp=tp_price,
-                        comment=comment,
-                        max_spread_multiplier=max_spread_mult,
-                    )
 
-                # Self-Healing Execution: Attempt autonomous micro-repair on broker rejection
+                # Post-failure reconciliation only (no automatic order retries)
                 if not mt5_result.get("success"):
                     try:
                         from monika.application.execution.service.self_healing_executor import MT5SelfHealingExecutor
@@ -788,6 +783,8 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                         healer = MT5SelfHealingExecutor(
                             broker_adapter=self.broker_adapter,
                             mt5_client=getattr(self.broker_adapter, "mt5_client", None),
+                            risk_gate=getattr(self, "gate", None),
+                            effect_gate=effect_gate,
                         )
                         mt5_result = await healer.heal_and_reexecute(
                             order=order,
@@ -806,7 +803,36 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                             is_paper=self.dry_run,
                         )
                     except Exception as heal_err:
-                        logger.error(f"[OrderExecutor] SelfHealingExecutor error: {heal_err}")
+                        logger.error(f"[OrderExecutor] Execution reconcile error: {heal_err}")
+                        effect_gate.require_reconciliation(
+                            f"Preplanned execution reconciliation error for {symbol}: {heal_err}"
+                        )
+            except (asyncio.TimeoutError, TimeoutError) as timeout_err:
+                elapsed = (clock.now() - start).total_seconds() * 1000
+                effect_gate = getattr(self, "effect_gate", None)
+                if effect_gate is not None and hasattr(effect_gate, "require_reconciliation"):
+                    effect_gate.require_reconciliation(
+                        f"Preplanned submit_order timeout for {symbol} ({order.client_order_id}): {timeout_err}"
+                    )
+                await session.flush()
+                return ExecutionResult(
+                    symbol=symbol,
+                    analysis_id=eff_analysis_id,
+                    decision=decision,
+                    sizing=sizing,
+                    risk_approved=True,
+                    risk_checks_passed=verdict.checks_passed,
+                    risk_checks_failed=["broker_submit_timeout_reconciliation_required"],
+                    risk_rejection_reasons=[],
+                    executed=False,
+                    mt5_ticket=None,
+                    executed_price=None,
+                    executed_lots=None,
+                    mt5_error="Broker submission timeout; reconciliation required",
+                    position_id=None,
+                    timestamp=start,
+                    elapsed_ms=elapsed,
+                )
             except AbortRequested as abort_err:
                 elapsed = (clock.now() - start).total_seconds() * 1000
                 logger.warning(f"[EffectGate] Preplanned order blocked for {symbol}: {abort_err}")
@@ -903,12 +929,40 @@ class PreplannedOrderMixin(_ExecutionServiceMixinBase):
                         details={"trigger_id": trigger_id, "order_type": order.order_type, "status": "filled"},
                     )
             else:
-                await self._transition_order_state(
-                    session,
-                    order,
-                    OrderStatus.REJECTED,
-                    reason=mt5_result.get("error") or "Broker order rejected",
+                err_text = str(mt5_result.get("error") or "")
+                retcode = mt5_result.get("retcode")
+                is_ambiguous = (
+                    bool(mt5_result.get("reconciliation_required"))
+                    or retcode
+                    in (
+                        -1,
+                        10011,
+                        10012,
+                        10031,
+                    )
+                    or any(
+                        tok in err_text.lower()
+                        for tok in ("timeout", "timed out", "disconnect", "connection", "network")
+                    )
                 )
+                if is_ambiguous:
+                    effect_gate = getattr(self, "effect_gate", None)
+                    if effect_gate is not None and hasattr(effect_gate, "require_reconciliation"):
+                        effect_gate.require_reconciliation(
+                            f"Ambiguous preplanned broker result for {symbol} ({order.client_order_id}): {err_text or retcode}"
+                        )
+                    logger.error(
+                        "[OrderExecutor] Ambiguous preplanned broker result for %s (%s); keeping order in SUBMITTED.",
+                        symbol,
+                        order.client_order_id,
+                    )
+                else:
+                    await self._transition_order_state(
+                        session,
+                        order,
+                        OrderStatus.REJECTED,
+                        reason=err_text or "Broker order rejected",
+                    )
 
             elapsed = (clock.now() - start).total_seconds() * 1000
             position_id = None

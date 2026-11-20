@@ -181,8 +181,17 @@ class PositionExitReviewer:
                                     .limit(1)
                                 )
                             ).scalar_one_or_none()
-                            if lb and getattr(lb, "close", None) is not None:
-                                cur_price = float(lb.close)
+                            if (
+                                lb
+                                and getattr(lb, "close", None) is not None
+                                and getattr(lb, "timestamp", None) is not None
+                            ):
+                                bar_ts = lb.timestamp
+                                if bar_ts.tzinfo is None:
+                                    bar_ts = bar_ts.replace(tzinfo=timezone.utc)
+                                age_sec = abs((datetime.now(timezone.utc) - bar_ts).total_seconds())
+                                if age_sec <= 7200:
+                                    cur_price = float(lb.close)
                     except Exception:
                         cur_price = None
                 if cur_price is None or float(cur_price) <= 0.0:
@@ -268,8 +277,7 @@ class PositionExitReviewer:
             should_auto_close = (
                 auto_close_enabled
                 and holding_hours >= min_holding_hours
-                and (current_pnl_pct < 0)
-                and (abs(current_pnl_pct) < max_loss_pct)
+                and (current_pnl_pct >= 0 or abs(current_pnl_pct) < max_loss_pct)
             )
             if should_auto_close:
                 logger.warning(

@@ -14,6 +14,7 @@ dan barulah re-analisis (Stage 2) dipicu untuk aset tersebut.
 import asyncio
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -309,41 +310,46 @@ class TriggerChecker:
 
                                 dec = analysis_res.get("decision", "").lower() if isinstance(analysis_res, dict) else ""
                                 if dec in ("buy", "sell") and analysis_res.get("analysis_id"):
-                                    try:
-                                        from monika.application.graph.reactive_graph import get_reactive_graph
-
-                                        reactive_graph = get_reactive_graph()
-                                        curr_price = analysis_res.get("current_price") or analysis_res.get(
-                                            "entry_price"
-                                        )
-                                        reactive_state = {
-                                            "symbols": [symbol],
-                                            "event_type": "price_trigger",
-                                            "event_data": {
-                                                "trigger_id": trigger.id,
-                                                "analysis_id": analysis_res.get("analysis_id"),
-                                                "symbol": symbol,
-                                                "current_price": curr_price,
-                                            },
-                                            "actionable_trades": [(symbol, analysis_res)],
-                                            "market_regime": "normal",
-                                            "summary": {},
-                                            "errors": [],
-                                            "should_pause": False,
-                                        }
-                                        config = {"configurable": {"scheduler": self._cycle_scheduler or self}}
-                                        logger.info(
-                                            f"Routing trigger re-analysis for {symbol} through LangGraph ReactiveStateGraph..."
-                                        )
-                                        await reactive_graph.ainvoke(reactive_state, config=config)
-                                    except Exception as e:
-                                        logger.error(
-                                            f"LangGraph reactive trigger execution failed for {symbol}: {e}",
-                                            exc_info=True,
-                                        )
-                                    logger.info(
-                                        f"auto_execute=false — sending trade proposal for {symbol} (analysis #{analysis_res.get('analysis_id')}) from trigger re-analysis"
+                                    auto_exec = bool(
+                                        (self._settings or {}).get("trading", {}).get("auto_execute", False)
                                     )
+                                    if auto_exec:
+                                        try:
+                                            from monika.application.graph.reactive_graph import get_reactive_graph
+
+                                            reactive_graph = get_reactive_graph()
+                                            curr_price = analysis_res.get("current_price") or analysis_res.get(
+                                                "entry_price"
+                                            )
+                                            reactive_state = {
+                                                "symbols": [symbol],
+                                                "event_type": "price_trigger",
+                                                "event_data": {
+                                                    "trigger_id": trigger.id,
+                                                    "analysis_id": analysis_res.get("analysis_id"),
+                                                    "symbol": symbol,
+                                                    "current_price": curr_price,
+                                                },
+                                                "actionable_trades": [(symbol, analysis_res)],
+                                                "market_regime": "normal",
+                                                "summary": {},
+                                                "errors": [],
+                                                "should_pause": False,
+                                            }
+                                            config = {"configurable": {"scheduler": self._cycle_scheduler or self}}
+                                            logger.info(
+                                                f"Routing trigger re-analysis for {symbol} through LangGraph ReactiveStateGraph..."
+                                            )
+                                            await reactive_graph.ainvoke(reactive_state, config=config)
+                                        except Exception as e:
+                                            logger.error(
+                                                f"LangGraph reactive trigger execution failed for {symbol}: {e}",
+                                                exc_info=True,
+                                            )
+                                    else:
+                                        logger.info(
+                                            f"auto_execute=false — sending trade proposal for {symbol} (analysis #{analysis_res.get('analysis_id')}) from trigger re-analysis"
+                                        )
                                     try:
                                         from monika.infrastructure.notifications.telegram_notifier import AgentNotifier
 
@@ -458,13 +464,17 @@ class TriggerChecker:
                         )
                         continue
                     current_price = last_bar.close
+                    if not current_price or not math.isfinite(float(current_price)) or float(current_price) <= 0.0:
+                        continue
 
                 invalidation_triggered = False
                 trigger_desc = ""
 
                 # Priority 1: Use structured invalidation fields (reliable)
-                if analysis.invalidation_price and analysis.invalidation_direction:
-                    inv_price = analysis.invalidation_price
+                if analysis.invalidation_price is not None and analysis.invalidation_direction:
+                    inv_price = float(analysis.invalidation_price)
+                    if not math.isfinite(inv_price) or inv_price <= 0.0:
+                        continue
                     inv_dir = analysis.invalidation_direction
 
                     if inv_dir == "above" and current_price > inv_price:
@@ -773,17 +783,25 @@ class TriggerChecker:
                 .all()
             )
             for p in pending_pos:
-                p.status = "cancelled"
-                p.closed_at = datetime.now(timezone.utc)
-                if p.mt5_ticket and self._execution_service:
-                    try:
-                        adapter = getattr(self._execution_service, "_broker", None) or getattr(
-                            self._execution_service, "broker", None
-                        )
-                        if adapter and hasattr(adapter, "cancel_order"):
-                            await adapter.cancel_order(p.mt5_ticket)
-                    except Exception as e:
-                        logger.error(f"[TriggerChecker] Failed to cancel broker order {p.mt5_ticket}: {e}")
+                broker_cancelled = True
+                if p.mt5_ticket and not getattr(p, "is_paper", False):
+                    broker_cancelled = False
+                    if self._execution_service:
+                        try:
+                            adapter = (
+                                getattr(self._execution_service, "broker_adapter", None)
+                                or getattr(self._execution_service, "_broker", None)
+                                or getattr(self._execution_service, "broker", None)
+                            )
+                            if adapter and hasattr(adapter, "cancel_order"):
+                                res = await adapter.cancel_order(p.mt5_ticket)
+                                broker_cancelled = bool(res.get("success", True) if isinstance(res, dict) else res)
+                        except Exception as e:
+                            logger.error(f"[TriggerChecker] Failed to cancel broker order {p.mt5_ticket}: {e}")
+                            broker_cancelled = False
+                if broker_cancelled:
+                    p.status = "cancelled"
+                    p.closed_at = datetime.now(timezone.utc)
 
             # 2. Batalkan pending paper trade
             pending_paper = (
