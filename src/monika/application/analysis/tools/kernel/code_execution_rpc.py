@@ -706,7 +706,7 @@ _BLOCKED_PTC_ATTRS = frozenset(
 class PTCExecutor:
     """Canonical PTC 2.0 executor backed by AST safety validation, CodeExecutionRpcServer, and `-I -B` subprocess."""
 
-    def __init__(self, tool_executor: Any, settings: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, tool_executor: Any = None, settings: Optional[Dict[str, Any]] = None) -> None:
         self.tool_executor = tool_executor
         self.settings = settings or {}
 
