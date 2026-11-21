@@ -28,12 +28,12 @@ class XTIUSDATRExhaustionStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.ema_period: int = int(self.settings.get("ema_period", 20))
-        self.atr_multiplier: float = float(self.settings.get("atr_multiplier", 2.5))
-        self.rsi_period: int = int(self.settings.get("rsi_period", 14))
-        self.rsi_oversold: float = float(self.settings.get("rsi_oversold", 30.0))
-        self.rsi_overbought: float = float(self.settings.get("rsi_overbought", 70.0))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.ema_period: int = int(self.param("ema_period", 20))
+        self.atr_multiplier: float = float(self.param("atr_multiplier", 2.5))
+        self.rsi_period: int = int(self.param("rsi_period", 14))
+        self.rsi_oversold: float = float(self.param("rsi_oversold", 30.0))
+        self.rsi_overbought: float = float(self.param("rsi_overbought", 70.0))
 
     async def evaluate(
         self, session: AsyncSession, symbol: str, settings: Dict[str, Any], as_of: Optional[datetime] = None
@@ -51,7 +51,7 @@ class XTIUSDATRExhaustionStrategy(EdgeStrategy):
 
         try:
             candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe="H1", limit=100, as_of=as_of
+                session=session, symbol=symbol, timeframe="H1", limit=100, as_of=as_of, closed_only=True
             )
             if not candles or len(candles) < max(self.atr_period, self.ema_period, self.rsi_period) + 5:
                 return EdgeSignal(
@@ -73,7 +73,7 @@ class XTIUSDATRExhaustionStrategy(EdgeStrategy):
                 data.append({"open": c_open, "high": c_high, "low": c_low, "close": c_close})
 
             df = pd.DataFrame(data)
-            df = df.replace([np.inf, -np.inf], np.nan).ffill().bfill()
+            df = df.replace([np.inf, -np.inf], np.nan).ffill()
 
             # Indicators
             df["prev_close"] = df["close"].shift(1)
@@ -100,7 +100,7 @@ class XTIUSDATRExhaustionStrategy(EdgeStrategy):
             df["upper_band"] = df["ema"] + (self.atr_multiplier * df["atr"])
             df["lower_band"] = df["ema"] - (self.atr_multiplier * df["atr"])
 
-            df = df.bfill().ffill()
+            df = df.ffill()
             if df.empty:
                 return EdgeSignal(
                     strategy_id=self.strategy_id,

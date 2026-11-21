@@ -34,7 +34,9 @@ class LiquiditySweepStructuralShift(EdgeStrategy):
 
         direction = "buy" if r["valid_for_direction"] == "buy" else "sell"
 
-        candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=2, as_of=now)
+        candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe="H1", limit=2, as_of=now, closed_only=True
+        )
         if not candles:
             entry_price = float(r.get("sweep_price", 0.0) or r.get("entry_price", 0.0) or 1.0)
         else:

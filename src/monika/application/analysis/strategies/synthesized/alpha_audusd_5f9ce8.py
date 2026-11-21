@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,14 +11,14 @@ class SynthesizedStrategy_alpha_audusd_5f9ce8(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.htf_timeframe: str = self.settings.get("htf_timeframe", "H1")
-        self.ltf_timeframe: str = self.settings.get("ltf_timeframe", "M15")
-        self.htf_lookback: int = int(self.settings.get("htf_lookback", 100))
-        self.ltf_lookback: int = int(self.settings.get("ltf_lookback", 60))
-        self.pivot_window: int = int(self.settings.get("pivot_window", 3))
-        self.sweep_lookback_ltf: int = int(self.settings.get("sweep_lookback_ltf", 8))
-        self.displacement_atr_mult: float = float(self.settings.get("displacement_atr_mult", 1.25))
-        self.min_body_ratio: float = float(self.settings.get("min_body_ratio", 0.60))
+        self.htf_timeframe: str = self.param("htf_timeframe", "H1")
+        self.ltf_timeframe: str = self.param("ltf_timeframe", "M15")
+        self.htf_lookback: int = int(self.param("htf_lookback", 100))
+        self.ltf_lookback: int = int(self.param("ltf_lookback", 60))
+        self.pivot_window: int = int(self.param("pivot_window", 3))
+        self.sweep_lookback_ltf: int = int(self.param("sweep_lookback_ltf", 8))
+        self.displacement_atr_mult: float = float(self.param("displacement_atr_mult", 1.25))
+        self.min_body_ratio: float = float(self.param("min_body_ratio", 0.60))
 
     def _to_dataframe(self, candles: List[Any]) -> pd.DataFrame:
         data = []
@@ -64,7 +65,7 @@ class SynthesizedStrategy_alpha_audusd_5f9ce8(EdgeStrategy):
         for i in range(1, len(df)):
             tr[i] = max(high[i] - low[i], abs(high[i] - close[i - 1]), abs(low[i] - close[i - 1]))
 
-        atr = pd.Series(tr).rolling(window=period, min_periods=period).mean().bfill()
+        atr = pd.Series(tr).rolling(window=period, min_periods=period).mean().ffill()
         return np.asarray(atr, dtype=float)
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:

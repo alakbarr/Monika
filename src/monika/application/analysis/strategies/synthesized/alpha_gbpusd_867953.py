@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,13 +11,13 @@ class SynthesizedStrategy_alpha_gbpusd_867953(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.ema_period: int = int(self.settings.get("ema_period", 20))
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.rsi_period: int = int(self.settings.get("rsi_period", 14))
-        self.stretch_threshold: float = float(self.settings.get("stretch_threshold", 2.2))
-        self.rsi_ob: float = float(self.settings.get("rsi_ob", 70.0))
-        self.rsi_os: float = float(self.settings.get("rsi_os", 30.0))
-        self.min_wick_ratio: float = float(self.settings.get("min_wick_ratio", 0.25))
+        self.ema_period: int = int(self.param("ema_period", 20))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.rsi_period: int = int(self.param("rsi_period", 14))
+        self.stretch_threshold: float = float(self.param("stretch_threshold", 2.2))
+        self.rsi_ob: float = float(self.param("rsi_ob", 70.0))
+        self.rsi_os: float = float(self.param("rsi_os", 30.0))
+        self.min_wick_ratio: float = float(self.param("min_wick_ratio", 0.25))
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         try:
@@ -74,7 +75,7 @@ class SynthesizedStrategy_alpha_gbpusd_867953(EdgeStrategy):
             df["rsi"] = 100.0 - (100.0 / (1.0 + rs))
 
             # ATR Exhaustion Stretch
-            atr_safe = df["atr"].replace(0.0, np.nan).ffill().bfill().fillna(1e-4)
+            atr_safe = df["atr"].replace(0.0, np.nan).ffill().fillna(1e-4)
             df["atr_stretch"] = (df["close"] - df["ema"]) / atr_safe
 
             # Candlestick Rejection Analysis
@@ -85,7 +86,7 @@ class SynthesizedStrategy_alpha_gbpusd_867953(EdgeStrategy):
             df["upper_wick_ratio"] = (df["high"] - body_max) / candle_span
 
             # Sanitize numerical metrics
-            df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"]).ffill().bfill()
+            df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"]).ffill()
             if df.empty or len(df) < 2:
                 return EdgeSignal(
                     strategy_id=self.strategy_id,

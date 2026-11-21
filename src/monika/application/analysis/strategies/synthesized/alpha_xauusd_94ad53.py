@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,12 +11,12 @@ class SynthesizedStrategy_alpha_xauusd_94ad53(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.htf_timeframe: str = self.settings.get("htf_timeframe", "H1")
-        self.ltf_timeframe: str = self.settings.get("ltf_timeframe", "M15")
-        self.htf_swing_window: int = int(self.settings.get("htf_swing_window", 5))
-        self.displacement_body_ratio: float = float(self.settings.get("displacement_body_ratio", 0.60))
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.atr_multiplier: float = float(self.settings.get("atr_multiplier", 1.25))
+        self.htf_timeframe: str = self.param("htf_timeframe", "H1")
+        self.ltf_timeframe: str = self.param("ltf_timeframe", "M15")
+        self.htf_swing_window: int = int(self.param("htf_swing_window", 5))
+        self.displacement_body_ratio: float = float(self.param("displacement_body_ratio", 0.60))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.atr_multiplier: float = float(self.param("atr_multiplier", 1.25))
 
     def _parse_candles(self, candles: List[Any]) -> pd.DataFrame:
         if not candles:
@@ -41,7 +42,7 @@ class SynthesizedStrategy_alpha_xauusd_94ad53(EdgeStrategy):
         df = pd.DataFrame(records)
         if df.empty:
             return df
-        return df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"]).ffill().bfill()
+        return df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"]).ffill()
 
     def _calculate_atr(self, df: pd.DataFrame, period: int = 14) -> pd.Series:
         if len(df) < 2:
@@ -50,7 +51,7 @@ class SynthesizedStrategy_alpha_xauusd_94ad53(EdgeStrategy):
         high_prev_close = (df["high"] - df["close"].shift(1)).abs()
         low_prev_close = (df["low"] - df["close"].shift(1)).abs()
         tr = pd.concat([high_low, high_prev_close, low_prev_close], axis=1).max(axis=1)
-        atr = tr.rolling(window=period, min_periods=1).mean().ffill().bfill()
+        atr = tr.rolling(window=period, min_periods=1).mean().ffill()
         return pd.Series(atr)
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:

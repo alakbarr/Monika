@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -71,14 +72,14 @@ class SynthesizedStrategy_alpha_xbrusd_e55dbf(EdgeStrategy):
 
             # Sanitize any NaN/Inf in price arrays
             for col in ("open", "high", "low", "close"):
-                htf_df[col] = htf_df[col].replace([np.inf, -np.inf], np.nan).ffill().bfill()
-                ltf_df[col] = ltf_df[col].replace([np.inf, -np.inf], np.nan).ffill().bfill()
+                htf_df[col] = htf_df[col].replace([np.inf, -np.inf], np.nan).ffill()
+                ltf_df[col] = ltf_df[col].replace([np.inf, -np.inf], np.nan).ffill()
 
             # --- Identify HTF swing highs/lows (liquidity pools) ---
             win = self.swing_window
-            # Centered rolling to find confirmed pivots
-            htf_roll_max = htf_df["high"].rolling(window=2 * win + 1, center=True, min_periods=win + 1).max()
-            htf_roll_min = htf_df["low"].rolling(window=2 * win + 1, center=True, min_periods=win + 1).min()
+            # Causal trailing rolling window to find confirmed pivots (no center=True lookahead)
+            htf_roll_max = htf_df["high"].rolling(window=2 * win + 1, min_periods=win + 1).max()
+            htf_roll_min = htf_df["low"].rolling(window=2 * win + 1, min_periods=win + 1).min()
             htf_df["is_swing_high"] = (htf_df["high"] == htf_roll_max) & htf_df["high"].notna()
             htf_df["is_swing_low"] = (htf_df["low"] == htf_roll_min) & htf_df["low"].notna()
 
@@ -109,8 +110,8 @@ class SynthesizedStrategy_alpha_xbrusd_e55dbf(EdgeStrategy):
             tr1 = ltf_df["high"] - ltf_df["low"]
             tr2 = (ltf_df["high"] - prev_close).abs()
             tr3 = (ltf_df["low"] - prev_close).abs()
-            ltf_df["tr"] = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1).ffill().bfill()
-            ltf_df["atr"] = ltf_df["tr"].rolling(window=self.atr_period, min_periods=1).mean().ffill().bfill()
+            ltf_df["tr"] = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1).ffill()
+            ltf_df["atr"] = ltf_df["tr"].rolling(window=self.atr_period, min_periods=1).mean().ffill()
             current_atr = float(ltf_df["atr"].iloc[-1])
 
             if not np.isfinite(current_atr) or current_atr <= 0:

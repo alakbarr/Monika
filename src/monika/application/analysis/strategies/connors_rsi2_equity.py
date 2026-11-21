@@ -152,8 +152,8 @@ class ConnorsRsi2EquityStrategy(EdgeStrategy):
         if not ((9 * 60 + 30) <= et_mins <= window_end_mins):
             return self._invalid(symbol, f"Outside NYSE cash open 09:30-09:40 ET ({et_now.strftime('%H:%M')} ET)")
 
-        eq_bars = await self.get_historical_candles(session, symbol, "D1", 170, as_of=utc_now)
-        spx_bars = await self.get_historical_candles(session, "US500", "D1", 70, as_of=utc_now)
+        eq_bars = await self.get_historical_candles(session, symbol, "D1", 170, as_of=utc_now, closed_only=True)
+        spx_bars = await self.get_historical_candles(session, "US500", "D1", 70, as_of=utc_now, closed_only=True)
 
         # Strictly separate closed prior D1 bars from any forming today (or future) bar
         today_bar: Optional[CandleDict] = None

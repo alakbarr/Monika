@@ -52,9 +52,9 @@ class BTCUSMomentumStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.sl_mult: float = float(self.settings.get("sl_mult", 2.0))
-        self.tp_mult: float = float(self.settings.get("tp_mult", 3.5))
-        self.max_hold_hours: int = int(self.settings.get("max_hold_hours", 30))
+        self.sl_mult: float = float(self.param("sl_mult", 2.0))
+        self.tp_mult: float = float(self.param("tp_mult", 3.5))
+        self.max_hold_hours: int = int(self.param("max_hold_hours", 30))
 
     async def evaluate(
         self,
@@ -87,7 +87,9 @@ class BTCUSMomentumStrategy(EdgeStrategy):
                 tags=["outside_window"],
             )
 
-        candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=40, as_of=now)
+        candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe="H1", limit=40, as_of=now, closed_only=True
+        )
         if not candles or len(candles) < 25:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -121,7 +123,7 @@ class BTCUSMomentumStrategy(EdgeStrategy):
         c_close = float(curr.close if hasattr(curr, "close") else curr["close"])
 
         closes = [float(c.close if hasattr(c, "close") else c["close"]) for c in candles]
-        ema_20 = float(np.mean(closes[-20:]))
+        ema_20 = self.compute_ema(closes, 20)
 
         direction: Optional[str] = None
         reasons = []

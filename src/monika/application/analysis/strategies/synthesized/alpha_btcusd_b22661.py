@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,13 +11,13 @@ class SynthesizedStrategy_alpha_btcusd_b22661(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.base_lookback: int = self.settings.get("base_lookback", 24)
-        self.min_lookback: int = self.settings.get("min_lookback", 12)
-        self.max_lookback: int = self.settings.get("max_lookback", 48)
-        self.atr_period: int = self.settings.get("atr_period", 14)
-        self.volume_ma_period: int = self.settings.get("volume_ma_period", 20)
-        self.rvol_threshold: float = self.settings.get("rvol_threshold", 1.35)
-        self.expansion_threshold: float = self.settings.get("expansion_threshold", 1.15)
+        self.base_lookback: int = self.param("base_lookback", 24)
+        self.min_lookback: int = self.param("min_lookback", 12)
+        self.max_lookback: int = self.param("max_lookback", 48)
+        self.atr_period: int = self.param("atr_period", 14)
+        self.volume_ma_period: int = self.param("volume_ma_period", 20)
+        self.rvol_threshold: float = self.param("rvol_threshold", 1.35)
+        self.expansion_threshold: float = self.param("expansion_threshold", 1.15)
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         if symbol not in self.applicable_symbols:

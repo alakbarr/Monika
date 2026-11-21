@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,14 +11,14 @@ class SynthesizedStrategy_alpha_xtiusd_fd5506(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.timeframe: str = self.settings.get("timeframe", "H1")
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.ema_period: int = int(self.settings.get("ema_period", 20))
-        self.rsi_period: int = int(self.settings.get("rsi_period", 14))
-        self.exhaustion_multiplier: float = float(self.settings.get("exhaustion_multiplier", 2.2))
-        self.rsi_overbought: float = float(self.settings.get("rsi_overbought", 70.0))
-        self.rsi_oversold: float = float(self.settings.get("rsi_oversold", 30.0))
-        self.history_limit: int = int(self.settings.get("history_limit", 120))
+        self.timeframe: str = self.param("timeframe", "H1")
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.ema_period: int = int(self.param("ema_period", 20))
+        self.rsi_period: int = int(self.param("rsi_period", 14))
+        self.exhaustion_multiplier: float = float(self.param("exhaustion_multiplier", 2.2))
+        self.rsi_overbought: float = float(self.param("rsi_overbought", 70.0))
+        self.rsi_oversold: float = float(self.param("rsi_oversold", 30.0))
+        self.history_limit: int = int(self.param("history_limit", 120))
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         try:
@@ -82,7 +83,7 @@ class SynthesizedStrategy_alpha_xtiusd_fd5506(EdgeStrategy):
             df["rsi"] = df["rsi"].fillna(50.0)
 
             # Clean and sanitize NaNs
-            df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close", "open"]).ffill().bfill()
+            df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close", "open"]).ffill()
             if df.empty or len(df) < max(self.atr_period, self.ema_period, self.rsi_period) + 2:
                 return EdgeSignal(
                     strategy_id=self.strategy_id,

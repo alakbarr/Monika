@@ -69,7 +69,9 @@ class SMTDivergenceStrategy(EdgeStrategy):
     async def evaluate(self, session, symbol: str, settings: dict, as_of: Optional[datetime] = None) -> EdgeSignal:
         now = as_of or clock.now()
 
-        candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=40, as_of=now)
+        candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe="H1", limit=40, as_of=now, closed_only=True
+        )
         if not candles or len(candles) < 20:
             return EdgeSignal(
                 strategy_id=self.strategy_id,

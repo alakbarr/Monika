@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -11,19 +12,19 @@ class SynthesizedStrategy_alpha_usdjpy_13a603(EdgeStrategy):
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
         # Hyperparameters for the multi-timeframe liquidity sweep displacement strategy
-        self.htf_ema_fast = int(self.settings.get("htf_ema_fast", 21))
-        self.htf_ema_slow = int(self.settings.get("htf_ema_slow", 55))
-        self.swing_lookback = int(self.settings.get("swing_lookback", 5))
-        self.atr_period = int(self.settings.get("atr_period", 14))
-        self.displacement_atr_mult = float(self.settings.get("displacement_atr_mult", 1.5))
-        self.sweep_wick_ratio = float(self.settings.get("sweep_wick_ratio", 0.55))
-        self.fvg_lookback = int(self.settings.get("fvg_lookback", 3))
-        self.risk_atr_mult = float(self.settings.get("risk_atr_mult", 1.2))
-        self.reward_atr_mult = float(self.settings.get("reward_atr_mult", 2.0))
-        self.confidence_threshold = float(self.settings.get("confidence_threshold", 0.55))
-        self.htf_limit = int(self.settings.get("htf_limit", 200))
-        self.mtf_limit = int(self.settings.get("mtf_limit", 200))
-        self.ltf_limit = int(self.settings.get("ltf_limit", 100))
+        self.htf_ema_fast = int(self.param("htf_ema_fast", 21))
+        self.htf_ema_slow = int(self.param("htf_ema_slow", 55))
+        self.swing_lookback = int(self.param("swing_lookback", 5))
+        self.atr_period = int(self.param("atr_period", 14))
+        self.displacement_atr_mult = float(self.param("displacement_atr_mult", 1.5))
+        self.sweep_wick_ratio = float(self.param("sweep_wick_ratio", 0.55))
+        self.fvg_lookback = int(self.param("fvg_lookback", 3))
+        self.risk_atr_mult = float(self.param("risk_atr_mult", 1.2))
+        self.reward_atr_mult = float(self.param("reward_atr_mult", 2.0))
+        self.confidence_threshold = float(self.param("confidence_threshold", 0.55))
+        self.htf_limit = int(self.param("htf_limit", 200))
+        self.mtf_limit = int(self.param("mtf_limit", 200))
+        self.ltf_limit = int(self.param("ltf_limit", 100))
         self.logger = logging.getLogger(__name__)
 
     def _to_df(self, candles: List[Any]) -> pd.DataFrame:
@@ -85,7 +86,6 @@ class SynthesizedStrategy_alpha_usdjpy_13a603(EdgeStrategy):
                 df.replace([np.inf, -np.inf], np.nan, inplace=True)
                 df.dropna(subset=["high", "low", "close"], inplace=True)
                 df.ffill(inplace=True)
-                df.bfill(inplace=True)
 
             if any(df.empty or len(df) < 5 for df in (htf_df, mtf_df, ltf_df)):
                 return EdgeSignal(
@@ -273,4 +273,4 @@ class SynthesizedStrategy_alpha_usdjpy_13a603(EdgeStrategy):
         prev_close = close.shift(1)
         tr = pd.concat([high - low, (high - prev_close).abs(), (low - prev_close).abs()], axis=1).max(axis=1)
         atr = tr.ewm(span=period, adjust=False).mean()
-        return pd.Series(atr.bfill().ffill())
+        return pd.Series(atr.ffill())

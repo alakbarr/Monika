@@ -81,7 +81,7 @@ async def test_connors_rsi2_equity_causal_signal_and_guards():
     eq_bars.append(CandleDict(timestamp=nyse_open_utc, open=158.5, high=159.0, low=158.0, close=158.5, volume=5000.0))
     spx_bars = _make_d1_series(60, start_price=5000.0, step=15.0, end_dt=prior_close_dt)
 
-    async def _fake_hist(session, symbol, timeframe, limit, as_of=None):
+    async def _fake_hist(session, symbol, timeframe, limit, as_of=None, closed_only=True):
         if symbol == "US500":
             return spx_bars
         return eq_bars
@@ -124,7 +124,7 @@ async def test_connors_rsi2_equity_causal_signal_and_guards():
     with patch.object(
         strat,
         "get_historical_candles",
-        side_effect=lambda sess, sym, tf, lim, as_of=None: spx_bars if sym == "US500" else split_eq,
+        side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: spx_bars if sym == "US500" else split_eq,
     ):
         sig_split = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
     assert sig_split.valid is False
@@ -184,7 +184,9 @@ async def test_connors_rsi2_mt5_midnight_and_broker_shifted_d1_causality():
     with patch.object(
         strat,
         "get_historical_candles",
-        side_effect=lambda sess, sym, tf, lim, as_of=None: spx_bars if sym == "US500" else eq_with_today_midnight,
+        side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: (
+            spx_bars if sym == "US500" else eq_with_today_midnight
+        ),
     ):
         sig = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
     assert sig.valid is False
@@ -207,7 +209,9 @@ async def test_connors_rsi2_mt5_midnight_and_broker_shifted_d1_causality():
     with patch.object(
         strat,
         "get_historical_candles",
-        side_effect=lambda sess, sym, tf, lim, as_of=None: spx_bars if sym == "US500" else eq_pullback,
+        side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: (
+            spx_bars if sym == "US500" else eq_pullback
+        ),
     ):
         sig_ok = await strat.evaluate(create_mock_async_session(), "#ABBV", settings=settings, as_of=nyse_open_utc)
     assert sig_ok.valid is True
@@ -263,7 +267,7 @@ async def test_asia_brk_metals_and_donchian_trend_signals():
 
     asia_strat = AsiaBrkMetalsStrategy(settings={"trading": {"decision_mode": "hybrid"}})
 
-    async def _hist_asia(session, symbol, tf, limit, as_of=None):
+    async def _hist_asia(session, symbol, tf, limit, as_of=None, closed_only=True):
         if tf == "M15":
             return m15_bars
         if tf == "H4":
@@ -296,7 +300,7 @@ async def test_asia_brk_metals_and_donchian_trend_signals():
     with patch.object(
         don_strat,
         "get_historical_candles",
-        side_effect=lambda sess, sym, tf, lim, as_of=None: don_h4 if tf == "H4" else d1_bars,
+        side_effect=lambda sess, sym, tf, lim, as_of=None, closed_only=True: don_h4 if tf == "H4" else d1_bars,
     ):
         don_sig = await don_strat.evaluate(create_mock_async_session(), "XAUUSD", as_of=don_now)
 

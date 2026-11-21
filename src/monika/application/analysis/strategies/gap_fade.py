@@ -5,6 +5,7 @@ from typing import Optional
 import monika.core.primitives.clock as clock
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
+from monika.domain.market.instrument_identity import resolve_instrument_identity
 
 
 def _calc_atr(candles, period: int = 14) -> float:
@@ -45,7 +46,9 @@ class DailyReopenGapFade(EdgeStrategy):
             )
 
         now = as_of or clock.now()
-        candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=30, as_of=now)
+        candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe="H1", limit=30, as_of=now, closed_only=True
+        )
         if len(candles) < 16:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -107,15 +110,16 @@ class DailyReopenGapFade(EdgeStrategy):
             sl_p = entry_p + sl_dist
             tp_p = entry_p - tp_dist
 
+        digits = resolve_instrument_identity(symbol).digits
         return EdgeSignal(
             strategy_id=self.strategy_id,
             symbol=symbol,
             direction=direction,
             valid=True,
             confidence=0.76,
-            entry_price=round(entry_p, 5),
-            stop_loss=round(sl_p, 5),
-            take_profit=round(tp_p, 5),
+            entry_price=round(entry_p, digits),
+            stop_loss=round(sl_p, digits),
+            take_profit=round(tp_p, digits),
             max_hold_minutes=20 * 60,
             ttl_minutes=2 * 60,
             factor_family="mean_reversion",

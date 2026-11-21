@@ -77,8 +77,9 @@ class GarchVolatilityEngine:
 
         # Compute log returns if input is raw prices
         if not is_returns:
+            series = series[series > 0]
             if len(series) < 30:
-                return cls._create_error_result("Insufficient price bars (minimum 30 required)")
+                return cls._create_error_result("Insufficient positive price bars (minimum 30 required)")
             returns = pd.Series(np.log(series / series.shift(1)), index=series.index).dropna()
         else:
             returns = series.dropna()
@@ -228,10 +229,10 @@ class GarchVolatilityEngine:
         return GarchForecastResult(
             status="ERROR",
             model_type="NONE",
-            current_volatility=0.01,
-            forecasted_volatility_1step=0.01,
-            annualized_current_vol=1.0,
-            annualized_forecast_vol=1.0,
+            current_volatility=0.0,
+            forecasted_volatility_1step=0.0,
+            annualized_current_vol=0.0,
+            annualized_forecast_vol=0.0,
             persistence=0.0,
             half_life_bars=None,
             unconditional_volatility=None,

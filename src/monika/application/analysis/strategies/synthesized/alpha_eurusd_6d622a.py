@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,11 +11,11 @@ class SynthesizedStrategy_alpha_eurusd_6d622a(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.timeframe = self.settings.get("timeframe", "H1")
-        self.limit = self.settings.get("limit", 150)
-        self.base_window = self.settings.get("base_window", 24)
-        self.k = self.settings.get("k", 0.5)
-        self.vol_threshold = self.settings.get("vol_threshold", 1.2)
+        self.timeframe = self.param("timeframe", "H1")
+        self.limit = self.param("limit", 150)
+        self.base_window = self.param("base_window", 24)
+        self.k = self.param("k", 0.5)
+        self.vol_threshold = self.param("vol_threshold", 1.2)
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         current_settings = {**self.settings, **settings}

@@ -15,7 +15,6 @@ Uses pure NumPy/SciPy for zero external pip dependency overhead.
 import asyncio
 import logging
 import math
-import random
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Union
 
@@ -35,18 +34,19 @@ class ParameterSpec:
     step: Optional[float] = None
     choices: Optional[List[Any]] = None
 
-    def sample(self) -> Any:
+    def sample(self, rng: Optional[np.random.Generator] = None) -> Any:
+        r = rng if rng is not None else np.random.default_rng()
         if self.param_type == "choice" and self.choices:
-            return random.choice(self.choices)
+            return self.choices[int(r.integers(0, len(self.choices)))]
         elif self.param_type == "int":
             low_i = int(self.low)
             high_i = int(self.high)
             if self.step:
                 steps = int((high_i - low_i) / self.step) + 1
-                return low_i + int(random.randint(0, max(0, steps - 1)) * self.step)
-            return random.randint(low_i, high_i)
+                return low_i + int(int(r.integers(0, max(1, steps))) * self.step)
+            return int(r.integers(low_i, high_i + 1))
         else:  # float
-            val = random.uniform(self.low, self.high)
+            val = float(r.uniform(self.low, self.high))
             if self.step:
                 steps = round((val - self.low) / self.step)
                 val = self.low + steps * self.step
@@ -116,26 +116,25 @@ class QuantPlateauOptimizer:
         self.n_neighbors_per_candidate = n_neighbors_per_candidate
         self.lambda_stability = lambda_stability
         self.min_trade_count = min_trade_count
-        if seed is not None:
-            random.seed(seed)
-            np.random.seed(seed)
+        self._rng = np.random.default_rng(seed)
 
     def _sample_candidate(self, good_trials: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Adaptive TPE-inspired sampling: With probability 0.70, sample near previously
         successful plateau candidates; with probability 0.30, explore uniformly.
         """
-        if good_trials and random.random() < 0.70:
-            parent = random.choice(good_trials)["params"]
+        if good_trials and float(self._rng.random()) < 0.70:
+            parent = good_trials[int(self._rng.integers(0, len(good_trials)))]["params"]
             candidate = {}
             for p in self.param_space:
                 val = parent[p.name]
                 # Perturb parent
-                neighbors = p.perturb(val, step_factor=random.choice([0.5, 1.0, 1.5]))
-                candidate[p.name] = random.choice(neighbors)
+                step_factor = float(self._rng.choice([0.5, 1.0, 1.5]))
+                neighbors = p.perturb(val, step_factor=step_factor)
+                candidate[p.name] = neighbors[int(self._rng.integers(0, len(neighbors)))]
             return candidate
         else:
-            return {p.name: p.sample() for p in self.param_space}
+            return {p.name: p.sample(rng=self._rng) for p in self.param_space}
 
     async def optimize(
         self,

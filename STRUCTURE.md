@@ -1328,6 +1328,7 @@ Monika/
 │       │   │   ├── candlestick_patterns.py
 │       │   │   ├── chart_patterns.py
 │       │   │   ├── classic.py
+│       │   │   ├── cointegration.py
 │       │   │   ├── factor_primitives.py
 │       │   │   ├── microstructure.py
 │       │   │   ├── order_flow.py
@@ -2422,7 +2423,8 @@ Monika/
 │   │   ├── test_report_generator_daily_sharpe_sortino.py
 │   │   ├── test_statistical_tests.py
 │   │   ├── test_time_machine.py
-│   │   └── test_walk_forward_purged.py
+│   │   ├── test_walk_forward_purged.py
+│   │   └── test_wave3_quant_extractions.py
 │   ├── benchmark/
 │   │   ├── test_alpha_arena.py
 │   │   ├── test_benchmark_engine_and_integration.py
@@ -3358,4 +3360,4 @@ Monika/
 ├── STRUCTURE.md
 ```
 
-**Total Tracked Directories**: 318 | **Total Tracked Files**: 3010
+**Total Tracked Directories**: 318 | **Total Tracked Files**: 3012

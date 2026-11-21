@@ -54,9 +54,9 @@ class CrudeLondonBreakoutStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.sl_mult: float = float(self.settings.get("sl_mult", 1.5))
-        self.tp_mult: float = float(self.settings.get("tp_mult", 3.0))
-        self.max_hold_hours: int = int(self.settings.get("max_hold_hours", 24))
+        self.sl_mult: float = float(self.param("sl_mult", 1.5))
+        self.tp_mult: float = float(self.param("tp_mult", 3.0))
+        self.max_hold_hours: int = int(self.param("max_hold_hours", 24))
 
     async def evaluate(
         self,
@@ -89,7 +89,9 @@ class CrudeLondonBreakoutStrategy(EdgeStrategy):
                 tags=["outside_window"],
             )
 
-        candles = await self.get_historical_candles(session=session, symbol=symbol, timeframe="H1", limit=35, as_of=now)
+        candles = await self.get_historical_candles(
+            session=session, symbol=symbol, timeframe="H1", limit=35, as_of=now, closed_only=True
+        )
         if not candles or len(candles) < 20:
             return EdgeSignal(
                 strategy_id=self.strategy_id,

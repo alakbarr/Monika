@@ -29,96 +29,20 @@ import monika.core.primitives.clock as clock
 logger = logging.getLogger("TradingAgent.Strategies.EvidenceStore")
 
 DEFAULT_EVIDENCE_FILE = Path("data/strategy_evidence_store.json")
+DEFAULT_EVIDENCE_SEED_FILE = Path(__file__).resolve().parents[5] / "config" / "strategy_evidence_seed.json"
 
-_BUILTIN_VALIDATED_EVIDENCE_SEED: tuple[dict[str, Any], ...] = (
-    {
-        "strategy_id": "connors_rsi2_equity",
-        "symbol": "*",
-        "timeframe": "D1",
-        "data_window_end": "2026-11-15",
-        "gross_return": 2.15,
-        "total_trades": 2120,
-        "avg_position_size": 1.0,
-        "max_concurrent_positions": 12,
-        "breakeven_bps": 12.4,
-        "regime_breakdown": {
-            "ALL": {
-                "regime": "ALL",
-                "sharpe_ratio": 3.12,
-                "win_rate": 0.652,
-                "profit_factor": 1.62,
-                "trade_count": 2120,
-                "max_drawdown_pct": 24.5,
-                "t_statistic": 4.85,
-                "trades_per_year": 880.0,
-                "window_days": 880.0,
-                "annualized_sharpe": 3.12,
-                "is_reliable": True,
-            }
-        },
-        "status": "FRESH",
-        "evidence_age_days": 1,
-        "updated_at": 1794873600.0,
-    },
-    {
-        "strategy_id": "asia_brk_metals",
-        "symbol": "*",
-        "timeframe": "H1",
-        "data_window_end": "2026-11-15",
-        "gross_return": 0.94,
-        "total_trades": 320,
-        "avg_position_size": 1.0,
-        "max_concurrent_positions": 2,
-        "breakeven_bps": 14.7,
-        "regime_breakdown": {
-            "ALL": {
-                "regime": "ALL",
-                "sharpe_ratio": 2.45,
-                "win_rate": 0.625,
-                "profit_factor": 1.54,
-                "trade_count": 320,
-                "max_drawdown_pct": 11.4,
-                "t_statistic": 3.42,
-                "trades_per_year": 132.0,
-                "window_days": 880.0,
-                "annualized_sharpe": 2.45,
-                "is_reliable": True,
-            }
-        },
-        "status": "FRESH",
-        "evidence_age_days": 1,
-        "updated_at": 1794873600.0,
-    },
-    {
-        "strategy_id": "metals_donchian_trend",
-        "symbol": "*",
-        "timeframe": "H4",
-        "data_window_end": "2026-11-15",
-        "gross_return": 1.28,
-        "total_trades": 92,
-        "avg_position_size": 1.0,
-        "max_concurrent_positions": 2,
-        "breakeven_bps": 38.5,
-        "regime_breakdown": {
-            "ALL": {
-                "regime": "ALL",
-                "sharpe_ratio": 2.68,
-                "win_rate": 0.565,
-                "profit_factor": 2.15,
-                "trade_count": 92,
-                "max_drawdown_pct": 12.8,
-                "t_statistic": 3.15,
-                "trades_per_year": 38.0,
-                "window_days": 880.0,
-                "annualized_sharpe": 2.68,
-                "is_reliable": True,
-            }
-        },
-        "status": "FRESH",
-        "evidence_age_days": 1,
-        "updated_at": 1794873600.0,
-    },
-)
+
+def _load_builtin_evidence_seed() -> tuple[dict[str, Any], ...]:
+    """Load validated strategy evidence seed from config/strategy_evidence_seed.json."""
+    if not DEFAULT_EVIDENCE_SEED_FILE.exists():
+        return ()
+    try:
+        raw = json.loads(DEFAULT_EVIDENCE_SEED_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, list):
+            return tuple(item for item in raw if isinstance(item, dict))
+    except Exception as exc:
+        logger.warning(f"Failed loading strategy evidence seed from {DEFAULT_EVIDENCE_SEED_FILE}: {exc}")
+    return ()
 
 
 class EvidenceStatus(str, Enum):
@@ -267,7 +191,7 @@ class StrategyEvidenceStore:
                 logger.error(f"Failed loading evidence store from {self.file_path}: {e}")
 
         if self.file_path == DEFAULT_EVIDENCE_FILE or self.file_path.resolve() == DEFAULT_EVIDENCE_FILE.resolve():
-            for seed_item in _BUILTIN_VALIDATED_EVIDENCE_SEED:
+            for seed_item in _load_builtin_evidence_seed():
                 sid = str(seed_item["strategy_id"])
                 if sid not in self._store and f"{sid}:*" not in self._store:
                     ev = StrategyEvidence.from_dict(seed_item)

@@ -40,7 +40,9 @@ class SMCFairValueGapStrategy(EdgeStrategy):
         min_rr = float(self.cfg.get("min_rr", 2.0))
         lookback = int(self.cfg.get("lookback", 60))
 
-        candles = await self.get_historical_candles(session, symbol, timeframe=timeframe, limit=lookback, as_of=as_of)
+        candles = await self.get_historical_candles(
+            session, symbol, timeframe=timeframe, limit=lookback, as_of=as_of, closed_only=True
+        )
         if len(candles) < 15:
             return EdgeSignal(
                 strategy_id=self.strategy_id,

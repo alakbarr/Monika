@@ -9,6 +9,7 @@ import monika.core.primitives.clock as clock
 from monika.application.analysis.calculators.technical_regime_calculator import classify_market_regime
 from monika.application.analysis.strategies.base_strategy import EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
+from monika.domain.market.instrument_identity import resolve_instrument_identity
 from monika.infrastructure.database.models import PriceOHLCV, StructureBreak
 
 logger = logging.getLogger("TradingAgent.TSMMomentum")
@@ -177,10 +178,11 @@ class TimeSeriesMomentum(EdgeStrategy):
         sl_p, tp_p = None, None
         if entry_p > 0 and direction:
             # Standard ATR/volatility bracket for TSM trend following
+            digits = resolve_instrument_identity(symbol).digits
             sl_dist = entry_p * 0.015
             tp_dist = sl_dist * 1.5
-            sl_p = round(entry_p - sl_dist if direction == "buy" else entry_p + sl_dist, 5)
-            tp_p = round(entry_p + tp_dist if direction == "buy" else entry_p - tp_dist, 5)
+            sl_p = round(entry_p - sl_dist if direction == "buy" else entry_p + sl_dist, digits)
+            tp_p = round(entry_p + tp_dist if direction == "buy" else entry_p - tp_dist, digits)
 
         return EdgeSignal(
             self.strategy_id,

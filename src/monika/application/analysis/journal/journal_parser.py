@@ -86,13 +86,10 @@ class JournalParser:
 
     @classmethod
     def _parse_float(cls, val: Any, default: float = 0.0) -> float:
-        if val is None:
-            return default
-        cleaned = re.sub(r"[^\d.-]", "", str(val).replace(",", "."))
-        try:
-            return float(cleaned)
-        except ValueError:
-            return default
+        from monika.application.analysis.schemas.common import coerce_float
+
+        parsed = coerce_float(val, default=default)
+        return float(parsed) if parsed is not None else default
 
     @classmethod
     def parse_csv(cls, text_content: str) -> List[BrokerTrade]:
@@ -287,11 +284,15 @@ class JournalParser:
                     continue
                 ticket = str(item.get("ticket") or item.get("id") or item.get("order_id") or "0")
                 symbol = str(item.get("symbol") or "").upper().replace("/", "")
-                action = str(item.get("action") or item.get("type") or item.get("side") or "buy").lower()
-                if "buy" in action:
+                action = str(item.get("action") or item.get("type") or item.get("side") or "").lower().strip()
+                if any(skip_kw in action for skip_kw in ("balance", "deposit", "withdraw", "credit", "swap", "fee")):
+                    continue
+                if "buy" in action or action in ("long", "bid"):
                     action = "buy"
-                elif "sell" in action:
+                elif "sell" in action or action in ("short", "ask"):
                     action = "sell"
+                else:
+                    continue
                 lots = cls._parse_float(
                     item.get("lots") or item.get("volume") or item.get("size") or item.get("qty"), 0.01
                 )

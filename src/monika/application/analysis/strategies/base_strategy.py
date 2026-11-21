@@ -120,6 +120,12 @@ class EdgeStrategy(ABC):
         strat_id = getattr(self, "strategy_id", "")
         self.cfg = self.resolve_strategy_cfg(self.settings, strat_id)
 
+    def param(self, key: str, default: Any = None) -> Any:
+        """Read a strategy-specific parameter from resolved `self.cfg` (SSoT)."""
+        if isinstance(self.cfg, dict) and key in self.cfg:
+            return self.cfg[key]
+        return default
+
     @staticmethod
     def resolve_strategy_cfg(settings: Optional[dict], strategy_id: str) -> dict[str, Any]:
         """Resolve per-strategy config supporting both edge_strategy.strategies.<id> and legacy edge_strategy.<id>."""
@@ -368,6 +374,7 @@ class EdgeStrategy(ABC):
         atr_period: int = 14,
         atr_multiplier_sl: float = 1.5,
         risk_reward_ratio: float = 1.5,
+        symbol: Optional[str] = None,
     ) -> tuple[float, float]:
         """Compute robust ATR-based Stop Loss and Take Profit levels."""
         if entry_price <= 0:
@@ -404,7 +411,12 @@ class EdgeStrategy(ABC):
         if sl <= 0 or tp <= 0:
             raise ValueError(f"Calculated bracket non-positive: sl={sl}, tp={tp}")
 
-        return round(sl, 5), round(tp, 5)
+        digits = 5
+        if symbol:
+            from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+            digits = int(resolve_instrument_identity(symbol).digits)
+        return round(sl, digits), round(tp, digits)
 
     @classmethod
     def build_bracket(
@@ -414,9 +426,10 @@ class EdgeStrategy(ABC):
         atr: float,
         atr_multiplier_sl: float = 1.5,
         risk_reward_ratio: float = 1.8,
+        symbol: Optional[str] = None,
     ) -> tuple[float, float]:
-        """Compute robust, geometrically sound Stop Loss and Take Profit levels."""
-        if entry_price <= 0 or atr <= 0:
+        """Compute robust, geometrically sound Stop Loss and Take Profit levels using InstrumentIdentity digits."""
+        if not (math.isfinite(entry_price) and math.isfinite(atr)) or entry_price <= 0 or atr <= 0:
             raise ValueError(f"Invalid entry ({entry_price}) or ATR ({atr}) for bracket calculation")
         if atr_multiplier_sl <= 0 or risk_reward_ratio <= 0:
             raise ValueError("atr_multiplier_sl and risk_reward_ratio must be strictly positive")
@@ -434,10 +447,15 @@ class EdgeStrategy(ABC):
         else:
             raise ValueError(f"Invalid direction: {direction}")
 
-        if sl <= 0 or tp <= 0:
+        if not (math.isfinite(sl) and math.isfinite(tp)) or sl <= 0 or tp <= 0:
             raise ValueError(f"Calculated bracket non-positive: sl={sl}, tp={tp}")
 
-        return round(sl, 5), round(tp, 5)
+        digits = 5
+        if symbol:
+            from monika.domain.market.instrument_identity import resolve_instrument_identity
+
+            digits = int(resolve_instrument_identity(symbol).digits)
+        return round(sl, digits), round(tp, digits)
 
     @abstractmethod
     async def evaluate(

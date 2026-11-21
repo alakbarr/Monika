@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,11 +11,11 @@ class SynthesizedStrategy_alpha_xauusd_96d26b(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.ma_period: int = int(self.settings.get("ma_period", 20))
-        self.exhaustion_multiplier: float = float(self.settings.get("exhaustion_multiplier", 2.4))
-        self.rsi_period: int = int(self.settings.get("rsi_period", 14))
-        self.timeframe: str = str(self.settings.get("timeframe", "H1"))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.ma_period: int = int(self.param("ma_period", 20))
+        self.exhaustion_multiplier: float = float(self.param("exhaustion_multiplier", 2.4))
+        self.rsi_period: int = int(self.param("rsi_period", 14))
+        self.timeframe: str = str(self.param("timeframe", "H1"))
         self.min_history_required: int = max(self.atr_period, self.ma_period, self.rsi_period) + 10
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:

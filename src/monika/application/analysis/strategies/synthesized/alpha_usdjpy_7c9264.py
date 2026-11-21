@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -43,7 +44,7 @@ class SynthesizedStrategy_alpha_usdjpy_7c9264(EdgeStrategy):
                 df[col] = pd.to_numeric(df[col], errors="coerce")
 
             df = df.replace([np.inf, -np.inf], np.nan)
-            df = df.dropna(subset=["high", "low", "close"]).ffill().bfill()
+            df = df.dropna(subset=["high", "low", "close"]).ffill()
             if df.empty or len(df) < self.lookback_period:
                 return EdgeSignal(
                     strategy_id=self.strategy_id,
@@ -55,9 +56,9 @@ class SynthesizedStrategy_alpha_usdjpy_7c9264(EdgeStrategy):
                     tags=["insufficient_data"],
                 )
 
-            # Calculate Donchian Channels
-            df["donchian_high"] = df["high"].rolling(window=self.lookback_period, min_periods=1).max()
-            df["donchian_low"] = df["low"].rolling(window=self.lookback_period, min_periods=1).min()
+            # Calculate Donchian Channels (causal prior-bar window so breakout is testable)
+            df["donchian_high"] = df["high"].shift(1).rolling(window=self.lookback_period, min_periods=1).max()
+            df["donchian_low"] = df["low"].shift(1).rolling(window=self.lookback_period, min_periods=1).min()
             df["donchian_mid"] = (df["donchian_high"] + df["donchian_low"]) / 2
             df["donchian_width"] = df["donchian_high"] - df["donchian_low"]
 
@@ -66,7 +67,7 @@ class SynthesizedStrategy_alpha_usdjpy_7c9264(EdgeStrategy):
             df["vol_weighted_close"] = (df["close"] * df["volume"]).rolling(
                 window=self.volume_lookback, min_periods=1
             ).sum() / df["volume"].rolling(window=self.volume_lookback, min_periods=1).sum().replace(0, np.nan)
-            df["vol_weighted_close"] = df["vol_weighted_close"].ffill().bfill().fillna(df["close"])
+            df["vol_weighted_close"] = df["vol_weighted_close"].ffill().fillna(df["close"])
 
             # Calculate dynamic expansion factor based on volume
             # Higher volume should allow for wider Donchian bands to be considered significant

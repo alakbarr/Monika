@@ -67,8 +67,10 @@ class MetalsDonchianTrendStrategy(EdgeStrategy):
             return self._invalid(symbol, f"Skipped rollover/thin liquidity window ({utc_now.hour:02d}:00 UTC)")
 
         don_period = int(self.cfg.get("donchian_period", self.donchian_period))
-        h4_bars = await self.get_historical_candles(session, sym_up, "H4", don_period + 30, as_of=utc_now)
-        d1_bars = await self.get_historical_candles(session, sym_up, "D1", 40, as_of=utc_now)
+        h4_bars = await self.get_historical_candles(
+            session, sym_up, "H4", don_period + 30, as_of=utc_now, closed_only=True
+        )
+        d1_bars = await self.get_historical_candles(session, sym_up, "D1", 40, as_of=utc_now, closed_only=True)
 
         cur_h4_bucket = utc_now.replace(hour=(utc_now.hour // 4) * 4, minute=0, second=0, microsecond=0)
         closed_h4 = [

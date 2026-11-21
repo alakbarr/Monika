@@ -66,9 +66,9 @@ class AsiaBrkMetalsStrategy(EdgeStrategy):
         if not (6 <= utc_now.hour <= 11):
             return self._invalid(symbol, f"Outside 06:00-11:59 UTC breakout window ({utc_now.hour:02d}:00 UTC)")
 
-        m15_bars = await self.get_historical_candles(session, sym_up, "M15", 80, as_of=utc_now)
-        h4_bars = await self.get_historical_candles(session, sym_up, "H4", 40, as_of=utc_now)
-        d1_bars = await self.get_historical_candles(session, sym_up, "D1", 65, as_of=utc_now)
+        m15_bars = await self.get_historical_candles(session, sym_up, "M15", 80, as_of=utc_now, closed_only=True)
+        h4_bars = await self.get_historical_candles(session, sym_up, "H4", 40, as_of=utc_now, closed_only=True)
+        d1_bars = await self.get_historical_candles(session, sym_up, "D1", 65, as_of=utc_now, closed_only=True)
 
         # Exclude unclosed forming M15 bar anchored at current 15m bucket
         cur_m15_bucket = utc_now.replace(minute=(utc_now.minute // 15) * 15, second=0, microsecond=0)

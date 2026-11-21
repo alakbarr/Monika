@@ -5,6 +5,7 @@
 import functools
 import logging
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,14 @@ class InstrumentIdentity:
     cot_code: Optional[str] = None
     trading_sessions: Tuple[str, ...] = ("London", "New York")
     is_24_7: bool = False
+
+    @property
+    def digits(self) -> int:
+        """Decimal price digits derived from point_size (e.g. 0.00001 -> 5, 0.001 -> 3, 0.01 -> 2)."""
+        if self.point_size <= 0:
+            return 5
+        exp = Decimal(str(self.point_size)).normalize().as_tuple().exponent
+        return max(0, -exp) if isinstance(exp, int) else 5
 
     def to_dict(self) -> dict:
         return {

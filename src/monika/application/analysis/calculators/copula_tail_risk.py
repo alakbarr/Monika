@@ -172,7 +172,11 @@ def evaluate_joint_tail_risk(
     # Align series on common timestamps
     df_returns = pd.DataFrame({"a": returns_a, "b": returns_b}).dropna()
 
-    if len(df_returns) < 10:
+    if (
+        len(df_returns) < 10
+        or float(np.std(df_returns["a"].to_numpy(), ddof=1)) <= 0.0
+        or float(np.std(df_returns["b"].to_numpy(), ddof=1)) <= 0.0
+    ):
         return {
             "theta": 0.0,
             "lambda_lower_tail": 0.0,

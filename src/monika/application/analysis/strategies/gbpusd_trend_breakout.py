@@ -36,10 +36,10 @@ class GBPUSDTrendBreakoutStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.period: int = int(self.settings.get("period", 12))
-        self.ema_filter: int = int(self.settings.get("ema_filter", 100))
-        self.sl_mult: float = float(self.settings.get("sl_mult", 2.0))
-        self.tp_mult: float = float(self.settings.get("tp_mult", 4.0))
+        self.period: int = int(self.param("period", 12))
+        self.ema_filter: int = int(self.param("ema_filter", 100))
+        self.sl_mult: float = float(self.param("sl_mult", 2.0))
+        self.tp_mult: float = float(self.param("tp_mult", 4.0))
 
     async def evaluate(
         self, session: AsyncSession, symbol: str, settings: Dict[str, Any], as_of: Optional[datetime] = None
@@ -83,7 +83,7 @@ class GBPUSDTrendBreakoutStrategy(EdgeStrategy):
             records.append({"open": c_open, "high": c_high, "low": c_low, "close": c_close})
 
         df = pd.DataFrame.from_records(records)
-        df = df.replace([np.inf, -np.inf], np.nan).ffill().bfill()
+        df = df.replace([np.inf, -np.inf], np.nan).ffill()
 
         # Trend filter (EMA)
         df["ema"] = df["close"].ewm(span=ema_filter, adjust=False).mean()

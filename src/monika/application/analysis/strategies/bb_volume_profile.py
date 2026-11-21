@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from monika.application.analysis.calculators.volume_profile import compute_volume_profile
 from monika.application.analysis.strategies.base_strategy import CandleDict, EdgeSignal, EdgeStrategy
 from monika.application.analysis.strategies.registry import StrategyRegistry
+from monika.domain.market.instrument_identity import resolve_instrument_identity
 
 
 @StrategyRegistry.register
@@ -31,7 +32,9 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
         bb_std = float(self.cfg.get("bb_std", 2.0))
         lookback = int(self.cfg.get("lookback", 60))
 
-        candles = await self.get_historical_candles(session, symbol, timeframe=timeframe, limit=lookback, as_of=as_of)
+        candles = await self.get_historical_candles(
+            session, symbol, timeframe=timeframe, limit=lookback, as_of=as_of, closed_only=True
+        )
         if len(candles) < bb_period + 5:
             return EdgeSignal(
                 strategy_id=self.strategy_id,
@@ -88,6 +91,7 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
             risk = current_price - sl
             reward = tp - current_price
             if risk > 0 and reward > 0:
+                digits = resolve_instrument_identity(symbol).digits
                 confidence = 0.82 if reward >= risk * 1.5 else 0.70
                 return EdgeSignal(
                     strategy_id=self.strategy_id,
@@ -95,9 +99,9 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
                     direction="buy",
                     valid=True,
                     confidence=confidence,
-                    entry_price=current_price,
-                    stop_loss=round(sl, 5),
-                    take_profit=round(tp, 5),
+                    entry_price=round(current_price, digits),
+                    stop_loss=round(sl, digits),
+                    take_profit=round(tp, digits),
                     factor_family="mean_reversion",
                     exit_style="intraday_adr",
                     ttl_minutes=120,
@@ -113,6 +117,7 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
             risk = sl - current_price
             reward = current_price - tp
             if risk > 0 and reward > 0:
+                digits = resolve_instrument_identity(symbol).digits
                 confidence = 0.82 if reward >= risk * 1.5 else 0.70
                 return EdgeSignal(
                     strategy_id=self.strategy_id,
@@ -120,9 +125,9 @@ class BBVolumeProfileMeanReversion(EdgeStrategy):
                     direction="sell",
                     valid=True,
                     confidence=confidence,
-                    entry_price=current_price,
-                    stop_loss=round(sl, 5),
-                    take_profit=round(tp, 5),
+                    entry_price=round(current_price, digits),
+                    stop_loss=round(sl, digits),
+                    take_profit=round(tp, digits),
                     factor_family="mean_reversion",
                     exit_style="intraday_adr",
                     ttl_minutes=120,

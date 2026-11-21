@@ -28,15 +28,15 @@ class BTCUSDDynamicDonchianStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.base_lookback: int = int(self.settings.get("base_lookback", 24))
-        self.min_lookback: int = int(self.settings.get("min_lookback", 12))
-        self.max_lookback: int = int(self.settings.get("max_lookback", 48))
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.volume_ma_period: int = int(self.settings.get("volume_ma_period", 20))
-        self.rvol_threshold: float = float(self.settings.get("rvol_threshold", 1.35))
-        self.expansion_threshold: float = float(self.settings.get("expansion_threshold", 1.15))
-        self.atr_multiplier_sl: float = float(self.settings.get("atr_multiplier_sl", 1.8))
-        self.risk_reward_ratio: float = float(self.settings.get("risk_reward_ratio", 2.0))
+        self.base_lookback: int = int(self.param("base_lookback", 24))
+        self.min_lookback: int = int(self.param("min_lookback", 12))
+        self.max_lookback: int = int(self.param("max_lookback", 48))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.volume_ma_period: int = int(self.param("volume_ma_period", 20))
+        self.rvol_threshold: float = float(self.param("rvol_threshold", 1.35))
+        self.expansion_threshold: float = float(self.param("expansion_threshold", 1.15))
+        self.atr_multiplier_sl: float = float(self.param("atr_multiplier_sl", 1.8))
+        self.risk_reward_ratio: float = float(self.param("risk_reward_ratio", 2.0))
 
     async def evaluate(
         self, session: AsyncSession, symbol: str, settings: Dict[str, Any], as_of: Optional[datetime] = None
@@ -54,7 +54,7 @@ class BTCUSDDynamicDonchianStrategy(EdgeStrategy):
 
         lookback_fetch = max(self.max_lookback + self.volume_ma_period + 10, 100)
         candles = await self.get_historical_candles(
-            session=session, symbol=symbol, timeframe="H1", limit=lookback_fetch, as_of=as_of
+            session=session, symbol=symbol, timeframe="H1", limit=lookback_fetch, as_of=as_of, closed_only=True
         )
         if not candles or len(candles) < lookback_fetch * 0.8:
             return EdgeSignal(

@@ -69,16 +69,16 @@ def fit_gpd_tail(
     arr = np.asarray(returns, dtype=np.float64) if returns is not None else np.array([], dtype=np.float64)
     clean_rets = arr[np.isfinite(arr)]
     if len(clean_rets) < 50:
-        # Insufficient data to fit EVT tail reliably; default to neutral
+        # Insufficient data to fit EVT tail reliably; fail-closed conservative sizing multiplier
         return TailRiskProfile(
             shape_xi=0.0,
             scale_sigma=0.0,
             shape_stderr=0.0,
             threshold_u=0.0,
             n_exceedances=0,
-            tail_class="exponential",
+            tail_class="unknown",
             is_statistically_significant=False,
-            risk_sizing_multiplier=1.0,
+            risk_sizing_multiplier=0.5,
             worst_observed_loss=float(clean_rets.min()) if len(clean_rets) > 0 else 0.0,
         )
 
@@ -91,9 +91,9 @@ def fit_gpd_tail(
             shape_stderr=0.0,
             threshold_u=0.0,
             n_exceedances=0,
-            tail_class="exponential",
+            tail_class="unknown",
             is_statistically_significant=False,
-            risk_sizing_multiplier=1.0,
+            risk_sizing_multiplier=0.5,
             worst_observed_loss=float(losses.max()) if len(losses) > 0 else 0.0,
         )
 
@@ -108,9 +108,9 @@ def fit_gpd_tail(
             shape_stderr=0.0,
             threshold_u=threshold_u,
             n_exceedances=n_exceed,
-            tail_class="exponential",
+            tail_class="unknown",
             is_statistically_significant=False,
-            risk_sizing_multiplier=1.0,
+            risk_sizing_multiplier=0.5,
             worst_observed_loss=float(losses.max()),
         )
 

@@ -24,12 +24,12 @@ class USDJPYATRExhaustionStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.baseline_period: int = int(self.settings.get("baseline_period", 20))
-        self.exhaustion_mult: float = float(self.settings.get("exhaustion_mult", 2.25))
-        self.rsi_period: int = int(self.settings.get("rsi_period", 14))
-        self.rsi_ob: float = float(self.settings.get("rsi_ob", 68.0))
-        self.rsi_os: float = float(self.settings.get("rsi_os", 32.0))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.baseline_period: int = int(self.param("baseline_period", 20))
+        self.exhaustion_mult: float = float(self.param("exhaustion_mult", 2.25))
+        self.rsi_period: int = int(self.param("rsi_period", 14))
+        self.rsi_ob: float = float(self.param("rsi_ob", 68.0))
+        self.rsi_os: float = float(self.param("rsi_os", 32.0))
 
     async def evaluate(
         self, session: AsyncSession, symbol: str, settings: Dict[str, Any], as_of: Optional[datetime] = None
@@ -47,7 +47,7 @@ class USDJPYATRExhaustionStrategy(EdgeStrategy):
                 )
 
             candles = await self.get_historical_candles(
-                session=session, symbol=symbol, timeframe="H1", limit=120, as_of=as_of
+                session=session, symbol=symbol, timeframe="H1", limit=120, as_of=as_of, closed_only=True
             )
             if not candles or len(candles) < max(self.baseline_period, self.atr_period, self.rsi_period) + 15:
                 return EdgeSignal(
@@ -70,7 +70,7 @@ class USDJPYATRExhaustionStrategy(EdgeStrategy):
                 records.append({"open": c_open, "high": c_high, "low": c_low, "close": c_close})
 
             df = pd.DataFrame.from_records(records)
-            df = df.replace([np.inf, -np.inf], np.nan).ffill().bfill()
+            df = df.replace([np.inf, -np.inf], np.nan).ffill()
 
             # Baseline (Exponential Moving Average)
             df["baseline"] = df["close"].ewm(span=self.baseline_period, adjust=False).mean()
@@ -97,7 +97,7 @@ class USDJPYATRExhaustionStrategy(EdgeStrategy):
             loss = (-delta.where(delta < 0.0, 0.0)).ewm(alpha=1.0 / self.rsi_period, adjust=False).mean()
             rs = gain / loss.replace(0.0, np.nan)
             df["rsi"] = 100.0 - (100.0 / (1.0 + rs))
-            df["rsi"] = df["rsi"].ffill().bfill().fillna(50.0)
+            df["rsi"] = df["rsi"].ffill().fillna(50.0)
 
             # Analyze latest completed bar
             curr = df.iloc[-1]

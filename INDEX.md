@@ -1606,6 +1606,17 @@
   - `compute_obv(close: pd.Series, volume: pd.Series) -> pd.Series`: Computes On-Balance Volume (OBV).
   - `compute_cvd_series(open_: pd.Series, high: pd.Series, low: pd.Series, ...) -> pd.Series`: Computes Cumulative Volume Delta (CVD) via intrabar Close Location Value (CLV).
 
+#### `cointegration.py` - *Cointegration & Mean-Reversion Analysis for Commodity, Equity, and FX Pairs.*
+- **Path**: [`src/monika/domain/indicators/cointegration.py`](src/monika/domain/indicators/cointegration.py)
+- **Classes**:
+  - `class CointegrationResult`
+    - `hedge_ratio() -> float`
+    - `ou_half_life_bars() -> float`
+- **Top-Level Functions**:
+  - `adf_test_approx(series: np.ndarray, max_lags: int) -> Tuple[float, float, dict[str, float]]`: Augmented Dickey-Fuller test with constant drift and `max_lags` lagged dy terms.
+  - `fit_ornstein_uhlenbeck(spread: np.ndarray, dt: float) -> Tuple[float, float, float]`: Fits discrete AR(1) specification of continuous Ornstein-Uhlenbeck process:
+  - `analyze_pairs_cointegration(series_y: Any, series_x: Any, max_lags: int) -> CointegrationResult`: Performs Engle-Granger two-step cointegration test between series Y and X:
+
 #### `factor_primitives.py` - *Factor Primitives Facade.*
 - **Path**: [`src/monika/domain/indicators/factor_primitives.py`](src/monika/domain/indicators/factor_primitives.py)
 
@@ -3399,6 +3410,7 @@
 - **Path**: [`src/monika/domain/market/instrument_identity.py`](src/monika/domain/market/instrument_identity.py)
 - **Classes**:
   - `class InstrumentIdentity`: Canonical, deterministic identity of a traded instrument (H-4).
+    - `digits() -> int` - *Decimal price digits derived from point_size (e.g. 0.00001 -> 5, 0.001 -> 3, 0.01 -> 2).*
     - `to_dict() -> dict`
 - **Top-Level Functions**:
   - `set_equity_universe(exact: set[str] | frozenset[str], canonical: set[str] | frozenset[str]) -> None`: Explicitly inject curated US equity CFD universe (test/DI hook).
@@ -5310,7 +5322,7 @@
 - **Path**: [`src/monika/application/analysis/calculators/quant_plateau_optimizer.py`](src/monika/application/analysis/calculators/quant_plateau_optimizer.py)
 - **Classes**:
   - `class ParameterSpec`
-    - `sample() -> Any`
+    - `sample(rng: Optional[np.random.Generator]) -> Any`
     - `perturb(val: Any, step_factor: float) -> List[Any]` - *Returns adjacent neighbor parameter values for plateau testing.*
   - `class PlateauOptimizationResult`
     - `best_parameters() -> Dict[str, Any]` - *Backward-compatible alias for best_params.*
@@ -6469,6 +6481,7 @@
     - `is_executable(min_rr: float) -> bool` - *Validate physical geometry and completeness of executable trading signal.*
   - `class EdgeStrategy(ABC)`
     - `__init__(settings: Optional[dict])`
+    - `param(key: str, default: Any) -> Any` - *Read a strategy-specific parameter from resolved `self.cfg` (SSoT).*
     - `resolve_strategy_cfg(settings: Optional[dict], strategy_id: str) -> dict[str, Any]` - *Resolve per-strategy config supporting both edge_strategy.strategies.<id> and legacy edge_strategy.<id>.*
     - `parse_candle_utc(ts_raw: Any) -> Optional[datetime]` - *Parse a candle timestamp (datetime or ISO string) into timezone-aware UTC.*
     - `compute_ema(closes: list[float], period: int) -> float` - *Compute causal Exponential Moving Average on a close sequence.*
@@ -6477,7 +6490,7 @@
     - `is_regime_compatible(regime: str) -> bool` - *Evaluates whether this strategy is designed to operate under the given market regime.*
     - `async get_historical_candles(session: AsyncSession, symbol: str, timeframe: str, ...) -> list[CandleDict]` - *Built-in helper for quantitative strategies to retrieve historical OHLCV candles.*
     - `derive_atr_brackets(entry_price: float, candles: list[CandleDict], direction: str, ...) -> tuple[float, float]` - *Compute robust ATR-based Stop Loss and Take Profit levels.*
-    - `build_bracket(entry_price: float, direction: str, atr: float, ...) -> tuple[float, float]` - *Compute robust, geometrically sound Stop Loss and Take Profit levels.*
+    - `build_bracket(entry_price: float, direction: str, atr: float, ...) -> tuple[float, float]` - *Compute robust, geometrically sound Stop Loss and Take Profit levels using InstrumentIdentity digits.*
     - `async evaluate(session: AsyncSession, symbol: str, settings: dict, ...) -> EdgeSignal`
 
 #### `bb_volume_profile.py`

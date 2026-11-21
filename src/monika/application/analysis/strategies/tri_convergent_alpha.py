@@ -128,7 +128,9 @@ class TriConvergentAlphaStrategy(EdgeStrategy):
                 rationale="Strategy disabled for this symbol in configuration.",
             )
 
-        candles = await self.get_historical_candles(session, symbol, timeframe="H1", limit=120, as_of=as_of)
+        candles = await self.get_historical_candles(
+            session, symbol, timeframe="H1", limit=120, as_of=as_of, closed_only=True
+        )
         if len(candles) < self.min_sample_size:
             return EdgeSignal(
                 strategy_id=self.strategy_id,

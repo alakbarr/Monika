@@ -29,10 +29,10 @@ class XAUUSDATRExhaustionStrategy(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.ma_period: int = int(self.settings.get("ma_period", 20))
-        self.exhaustion_multiplier: float = float(self.settings.get("exhaustion_multiplier", 2.4))
-        self.rsi_period: int = int(self.settings.get("rsi_period", 14))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.ma_period: int = int(self.param("ma_period", 20))
+        self.exhaustion_multiplier: float = float(self.param("exhaustion_multiplier", 2.4))
+        self.rsi_period: int = int(self.param("rsi_period", 14))
         self.min_history_required: int = max(self.atr_period, self.ma_period, self.rsi_period) + 10
 
     async def evaluate(
@@ -50,7 +50,7 @@ class XAUUSDATRExhaustionStrategy(EdgeStrategy):
             )
 
         candles = await self.get_historical_candles(
-            session=session, symbol=symbol, timeframe="H1", limit=100, as_of=as_of
+            session=session, symbol=symbol, timeframe="H1", limit=100, as_of=as_of, closed_only=True
         )
         if not candles or len(candles) < self.min_history_required:
             return EdgeSignal(

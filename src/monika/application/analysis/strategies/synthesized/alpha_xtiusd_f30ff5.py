@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -35,14 +36,14 @@ class SynthesizedStrategy_alpha_xtiusd_f30ff5(EdgeStrategy):
 
         try:
             # Resolve hyperparameters
-            atr_period = int(settings.get("atr_period", self.settings.get("atr_period", 14)))
-            ema_period = int(settings.get("ema_period", self.settings.get("ema_period", 20)))
-            atr_multiplier = float(settings.get("atr_multiplier", self.settings.get("atr_multiplier", 2.5)))
-            rsi_period = int(settings.get("rsi_period", self.settings.get("rsi_period", 14)))
-            rsi_oversold = float(settings.get("rsi_oversold", self.settings.get("rsi_oversold", 30.0)))
-            rsi_overbought = float(settings.get("rsi_overbought", self.settings.get("rsi_overbought", 70.0)))
-            timeframe = str(settings.get("timeframe", self.settings.get("timeframe", "H1")))
-            limit = int(settings.get("limit", self.settings.get("limit", 100)))
+            atr_period = int(settings.get("atr_period", self.param("atr_period", 14)))
+            ema_period = int(settings.get("ema_period", self.param("ema_period", 20)))
+            atr_multiplier = float(settings.get("atr_multiplier", self.param("atr_multiplier", 2.5)))
+            rsi_period = int(settings.get("rsi_period", self.param("rsi_period", 14)))
+            rsi_oversold = float(settings.get("rsi_oversold", self.param("rsi_oversold", 30.0)))
+            rsi_overbought = float(settings.get("rsi_overbought", self.param("rsi_overbought", 70.0)))
+            timeframe = str(settings.get("timeframe", self.param("timeframe", "H1")))
+            limit = int(settings.get("limit", self.param("limit", 100)))
 
             # Fetch historical candles
             candles = await self.get_historical_candles(
@@ -80,7 +81,6 @@ class SynthesizedStrategy_alpha_xtiusd_f30ff5(EdgeStrategy):
             df = pd.DataFrame(data)
             df.replace([np.inf, -np.inf], np.nan, inplace=True)
             df.ffill(inplace=True)
-            df.bfill(inplace=True)
 
             # Calculate Indicators
             df["prev_close"] = df["close"].shift(1)
@@ -104,7 +104,6 @@ class SynthesizedStrategy_alpha_xtiusd_f30ff5(EdgeStrategy):
             df["lower_band"] = df["ema"] - (atr_multiplier * df["atr"])
 
             # Final sanitization
-            df.bfill(inplace=True)
             df.ffill(inplace=True)
 
             if df.empty:

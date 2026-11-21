@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -58,8 +59,8 @@ class SynthesizedStrategy_alpha_xauusd_78210e(EdgeStrategy):
             df["price_deviation"] = (df["close"] - df["close_mean"]) / df["atr"].replace(0, np.nan)
 
             # Sanitize NaNs and Infs
-            df["atr_ratio"] = df["atr_ratio"].replace([np.inf, -np.inf], np.nan).ffill().bfill()
-            df["price_deviation"] = df["price_deviation"].replace([np.inf, -np.inf], np.nan).ffill().bfill()
+            df["atr_ratio"] = df["atr_ratio"].replace([np.inf, -np.inf], np.nan).ffill()
+            df["price_deviation"] = df["price_deviation"].replace([np.inf, -np.inf], np.nan).ffill()
             if bool(df["atr_ratio"].isna().any()) or bool(df["price_deviation"].isna().any()):
                 return EdgeSignal(
                     strategy_id=self.strategy_id,

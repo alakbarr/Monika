@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -10,11 +11,11 @@ class SynthesizedStrategy_alpha_xauusd_a6d004(EdgeStrategy):
 
     def __init__(self, settings: Optional[Dict[str, Any]] = None, *args, **kwargs) -> None:
         super().__init__(settings or {}, *args, **kwargs)
-        self.donchian_period: int = int(self.settings.get("donchian_period", 20))
-        self.atr_period: int = int(self.settings.get("atr_period", 14))
-        self.volume_ma_period: int = int(self.settings.get("volume_ma_period", 20))
-        self.ema_trend_period: int = int(self.settings.get("ema_trend_period", 50))
-        self.min_rvol: float = float(self.settings.get("min_rvol", 1.25))
+        self.donchian_period: int = int(self.param("donchian_period", 20))
+        self.atr_period: int = int(self.param("atr_period", 14))
+        self.volume_ma_period: int = int(self.param("volume_ma_period", 20))
+        self.ema_trend_period: int = int(self.param("ema_trend_period", 50))
+        self.min_rvol: float = float(self.param("min_rvol", 1.25))
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         try:
@@ -51,29 +52,27 @@ class SynthesizedStrategy_alpha_xauusd_a6d004(EdgeStrategy):
             )
 
             # Handle zero or flat volumes gracefully
-            volumes = volumes.replace(0.0, 1.0).ffill().bfill()
+            volumes = volumes.replace(0.0, 1.0).ffill()
 
             # 1. Standard ATR calculation for volatility baseline
             tr1 = highs - lows
             tr2 = (highs - closes.shift(1)).abs()
             tr3 = (lows - closes.shift(1)).abs()
             tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
-            atr = tr.rolling(window=self.atr_period, min_periods=1).mean().ffill().bfill()
+            atr = tr.rolling(window=self.atr_period, min_periods=1).mean().ffill()
 
             # 2. Dynamic Donchian Channels based on prior bars (excluding current candle to prevent lookahead)
-            upper_donchian = highs.shift(1).rolling(window=self.donchian_period, min_periods=1).max().ffill().bfill()
-            lower_donchian = lows.shift(1).rolling(window=self.donchian_period, min_periods=1).min().ffill().bfill()
+            upper_donchian = highs.shift(1).rolling(window=self.donchian_period, min_periods=1).max().ffill()
+            lower_donchian = lows.shift(1).rolling(window=self.donchian_period, min_periods=1).min().ffill()
             donchian_width = upper_donchian - lower_donchian
-            donchian_width_ma = (
-                donchian_width.rolling(window=self.donchian_period, min_periods=1).mean().ffill().bfill()
-            )
+            donchian_width_ma = donchian_width.rolling(window=self.donchian_period, min_periods=1).mean().ffill()
 
             # 3. Relative Volume (RVOL) calculation
-            volume_ma = volumes.rolling(window=self.volume_ma_period, min_periods=1).mean().ffill().bfill()
-            rvol = (volumes / (volume_ma + 1e-9)).ffill().bfill()
+            volume_ma = volumes.rolling(window=self.volume_ma_period, min_periods=1).mean().ffill()
+            rvol = (volumes / (volume_ma + 1e-9)).ffill()
 
             # 4. Trend Baseline Filter
-            ema_trend = closes.ewm(span=self.ema_trend_period, adjust=False).mean().ffill().bfill()
+            ema_trend = closes.ewm(span=self.ema_trend_period, adjust=False).mean().ffill()
 
             curr_close = float(closes.iloc[-1])
             curr_upper = float(upper_donchian.iloc[-1])

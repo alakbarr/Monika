@@ -496,7 +496,7 @@ class StrategyRegistry:
                     continue
 
                 # Isolate per-symbol / per-cycle evaluation copy so dynamic overrides never leak across symbols
-                strat = copy.copy(base_strat)
+                strat = copy.deepcopy(base_strat)
                 strat.settings = settings if isinstance(settings, dict) else getattr(base_strat, "settings", {})
                 strat_id = getattr(strat, "strategy_id", None) or strat_name
                 if hasattr(EdgeStrategy, "resolve_strategy_cfg"):
@@ -591,7 +591,7 @@ class StrategyRegistry:
                             logger.debug(f"[{strat_name}] Dynamic ATR SL/TP injection non-fatal: {sl_err}")
 
                     # Tier assignment & execution geometry validation
-                    tier = cls.get_tier(strat_id)
+                    tier = cls.get_tier(strat_id, symbol=symbol)
                     sig.meta["strategy_tier"] = tier.value
                     if tier == StrategyTier.EXPERIMENTAL:
                         sig.meta["is_incubating"] = True

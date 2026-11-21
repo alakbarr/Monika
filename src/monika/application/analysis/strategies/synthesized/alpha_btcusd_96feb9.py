@@ -1,3 +1,4 @@
+from datetime import datetime
 from monika.application.analysis.strategies.base_strategy import EdgeStrategy, EdgeSignal
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, Dict, Any, List
@@ -37,7 +38,7 @@ class SynthesizedStrategy_alpha_btcusd_96feb9(EdgeStrategy):
         df = pd.DataFrame(records)
         if df.empty:
             return df
-        return df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"]).ffill().bfill()
+        return df.replace([np.inf, -np.inf], np.nan).dropna(subset=["high", "low", "close"]).ffill()
 
     def _calculate_atr(self, df: pd.DataFrame, period: int) -> pd.Series:
         high = df["high"]
@@ -48,7 +49,7 @@ class SynthesizedStrategy_alpha_btcusd_96feb9(EdgeStrategy):
         tr3 = (low - close_prev).abs()
         tr = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
         atr = tr.rolling(window=period, min_periods=1).mean()
-        return pd.Series(atr.replace([np.inf, -np.inf], np.nan).ffill().bfill())
+        return pd.Series(atr.replace([np.inf, -np.inf], np.nan).ffill())
 
     async def evaluate(self, session: AsyncSession, symbol: str, settings: Dict[str, Any]) -> EdgeSignal:
         try:
@@ -107,7 +108,7 @@ class SynthesizedStrategy_alpha_btcusd_96feb9(EdgeStrategy):
             sellside_liquidity = float(htf_subset["low"].min())
 
             atr_series = self._calculate_atr(df_ltf, period=self.atr_period)
-            vol_sma_series = df_ltf["volume"].rolling(window=20, min_periods=1).mean().ffill().bfill()
+            vol_sma_series = df_ltf["volume"].rolling(window=20, min_periods=1).mean().ffill()
 
             curr_candle = df_ltf.iloc[-1]
             recent_candles = df_ltf.iloc[-4:]
